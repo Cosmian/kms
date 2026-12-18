@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="518" viewBox="0 0 820 518" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
-  <title id="t">Re-Key of a wrapped key: unwrap in memory, generate, re-wrap, store</title>
-  <desc id="d">The client sends Re-Key for the wrapped key. The KMS retrieves the wrapped key and its wrapping key, unwraps in memory (plaintext never stored), generates new key material and re-wraps it with the same wrapping key. It stores the new wrapped key, retires the old one and returns the new key UID.</desc>
+  <title id="t">Re-Key of a wrapped key: generate, wrap with the same key, store</title>
+  <desc id="d">The client sends Re-Key for the wrapped key. The KMS reads how the old key is wrapped, without unwrapping it, generates new key material and wraps it with the same wrapping key. It stores the new wrapped key and retires the old one in one atomic batch, and returns the new key UID.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -97,22 +97,22 @@
     <text class="lbl" x="215.0" y="88" text-anchor="middle">Re-Key(wrapped_key_uid)</text>
     <circle cx="58" cy="96" r="10" fill="#f14611"/>
     <text class="num" x="58" y="100" text-anchor="middle">1</text>
-    <text class="lbl" x="540.0" y="132" text-anchor="middle">retrieve wrapped key + wrapping key</text>
+    <text class="lbl" x="540.0" y="132" text-anchor="middle">retrieve old key + its wrapping parameters</text>
     <circle cx="328" cy="140" r="10" fill="#f14611"/>
     <text class="num" x="328" y="144" text-anchor="middle">2</text>
-    <text class="nt" x="350" y="194" text-anchor="middle">unwrap in-memory (plaintext never stored)</text>
+    <text class="nt" x="350" y="194" text-anchor="middle">the old key is never unwrapped</text>
     <text class="lbl" x="394" y="240">generate new key material</text>
     <circle cx="328" cy="236" r="10" fill="#f14611"/>
     <text class="num" x="328" y="240" text-anchor="middle">3</text>
-    <text class="lbl" x="394" y="284">re-wrap with same wrapping key</text>
+    <text class="lbl" x="394" y="284">wrap with the same wrapping key</text>
     <circle cx="328" cy="280" r="10" fill="#f14611"/>
     <text class="num" x="328" y="284" text-anchor="middle">4</text>
-    <text class="lbl" x="540.0" y="330" text-anchor="middle">store new wrapped key (new UID,</text>
-    <text class="lbl" x="540.0" y="346" text-anchor="middle">same WrappingKeyLink)</text>
+    <text class="lbl" x="540.0" y="330" text-anchor="middle">one atomic batch: store new wrapped key</text>
+    <text class="lbl" x="540.0" y="346" text-anchor="middle">(new UID, same WrappingKeyLink)</text>
     <circle cx="328" cy="354" r="10" fill="#f14611"/>
     <text class="num" x="328" y="358" text-anchor="middle">5</text>
-    <text class="lbl" x="540.0" y="390" text-anchor="middle">retire old key (Deactivated,</text>
-    <text class="lbl" x="540.0" y="406" text-anchor="middle">ReplacementObjectLink → new key)</text>
+    <text class="lbl" x="540.0" y="390" text-anchor="middle">same batch: retire old key (Deactivated</text>
+    <text class="lbl" x="540.0" y="406" text-anchor="middle">if Active, ReplacementObjectLink → new)</text>
     <circle cx="328" cy="414" r="10" fill="#f14611"/>
     <text class="num" x="328" y="418" text-anchor="middle">6</text>
     <text class="lbl" x="215.0" y="450" text-anchor="middle">Re-KeyResponse(new_key_uid)</text>

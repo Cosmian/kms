@@ -87,7 +87,7 @@ Renewing a derived key is a new derivation. Derive again with the next counter, 
 ckms sym keys re-key --key-id dk-payments-42
 ```
 
-Re-Key derives from the latest generation of the master key, with the same label, length, usage and `KEK_S`, and the counter after the highest one of the family. It checks the master key as DeriveKey does: Derive Key permission, Active state, process window, Derive Key usage and AES-256. The old key gets a replacement link. Distribute the new key as above, then retire the old copy on each HSM with Revoke and Destroy. Re-Key of an `hsm-bound` key without derivation metadata, such as an imported blob, is refused.
+Re-Key derives from the latest generation of the master key, with the same label, length, usage and `KEK_S`, and the counter after the highest one of the family. It checks the master key as DeriveKey does: Derive Key permission, Active state, process window, Derive Key usage and AES-256. The old key gets a replacement link and, if it was Active, becomes Deactivated. Distribute the new key as above, then retire the old copy on each HSM with Revoke and Destroy. Re-Key of an `hsm-bound` key without derivation metadata, such as an imported blob, is refused. Re-Key of an `hsm-bound` key refuses request `Attributes`; an `Offset` delays the new key's Activation Date, and the key stays Pre-Active until then.
 
 ## Guarantee levels
 
