@@ -105,6 +105,10 @@ pub struct FindOptions {
     /// returned row is visible to the caller. Stores that filter by user in their own query
     /// ignore it.
     pub hsm_granted_uids: Option<Arc<BTreeSet<String>>>,
+    /// Routing prefixes of the HSM instances the caller administers. Only read with
+    /// `hsm_granted_uids`: the store of such an instance lists all its keys instead of the granted
+    /// ones, because an administrator of one HSM instance holds no right on another.
+    pub hsm_admin_prefixes: Arc<BTreeSet<String>>,
 }
 
 impl FindOptions {

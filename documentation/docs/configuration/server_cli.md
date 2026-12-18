@@ -584,7 +584,7 @@ Options:
           Product Name and Version of the EKMS to report in the /info endpoint
 
           [env: KMS_AZURE_EKM_PRODUCT=]
-          [default: "Cosmian KMS v5.30.0"]
+          [default: "Cosmian KMS v5.31.0"]
 
       --root-data-path <ROOT_DATA_PATH>
           The root folder where the KMS will store its data A relative path is taken relative to the user's HOME directory
@@ -647,6 +647,12 @@ Options:
           Defaults to `kms` if not set.
 
           [env: KMS_ROLLING_LOG_NAME=]
+
+      --rolling-log-max-files <ROLLING_LOG_MAX_FILES>
+          The number of daily rolling log files to keep; older ones are deleted at start-up and
+          then hourly. Defaults to 30. `0` keeps every file (the disk usage is then unbounded).
+
+          [env: KMS_ROLLING_LOG_MAX_FILES=]
 
       --enable-metering
           Enable metering in addition to tracing when telemetry is enabled

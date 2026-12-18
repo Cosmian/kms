@@ -196,6 +196,7 @@
   - [Upgrading](installation/upgrading/index.md)
     - [Upgrading with cosmian_kms upgrade](installation/upgrading/automatic_upgrade.md)
     - [Database Migrations](installation/upgrading/database_migrations.md)
+    - [Upgrading to 5.31](installation/upgrading/upgrade_to_5_31.md)
     - [Upgrading to 5.30](installation/upgrading/upgrade_to_5_30.md)
 - [Configuration]()
   - [Server configuration]()

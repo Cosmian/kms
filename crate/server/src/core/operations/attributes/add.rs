@@ -14,9 +14,9 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::{debug, trace};
 
 use super::policy::{
-    apply_hsm_validity_date, apply_kmip_tag_edit, check_grant, check_read_only,
-    check_rotation_attribute, check_sql_rotate_name, check_vendor_attribute, parse_kmip_user_tags,
-    read_only_error, single_valued, validity_date_attribute,
+    apply_hsm_validity_date, apply_kmip_tag_edit, check_deactivation_date_state, check_grant,
+    check_read_only, check_rotation_attribute, check_sql_rotate_name, check_vendor_attribute,
+    parse_kmip_user_tags, read_only_error, single_valued, validity_date_attribute,
 };
 use crate::{
     core::{
@@ -96,6 +96,7 @@ pub(crate) async fn add_attribute(
     .await?;
 
     let echoed_attribute = Some(request.new_attribute.clone());
+    check_deactivation_date_state("AddAttribute", &request.new_attribute, owm.state())?;
     let validity_attribute = validity_date_attribute(&request.new_attribute);
     let (id, mut object, mut attributes) = owm.into_parts();
     // Check if the attribute is allowed to be set

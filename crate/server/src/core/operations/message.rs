@@ -30,7 +30,7 @@ use cosmian_logger::{error, info, trace};
 use serde::{Deserialize, de::DeserializeOwned};
 use strum::IntoEnumIterator;
 
-use super::{batch_undo, modify_attribute};
+use super::{batch_undo, modify_attribute, work_budget};
 use crate::{
     core::{KMS, otel_metrics::outcome_label},
     error::KmsError,
@@ -41,6 +41,19 @@ use crate::{
 /// Maximum number of batch items processed from one `RequestMessage`: items run
 /// sequentially, so an unbounded batch would monopolise a worker and DB connections.
 pub(crate) const MAX_BATCH_ITEMS: usize = 10_000;
+
+/// Size of the response to a multi-item batch beyond which the following items are refused
+/// (`Response_Too_Large`) instead of run, so the response stays below this plus one item. A
+/// client `Maximum Response Size` is only honoured for Query (see below), so without this a
+/// batch of `RNGRetrieve` items would build a response of hundreds of megabytes in memory.
+#[cfg(not(test))]
+const MAX_BATCH_RESPONSE_SIZE: usize = 64 * 1024 * 1024;
+/// Small enough for a test to reach it with a few items; encoding 64 MiB takes minutes unoptimised.
+#[cfg(test)]
+const MAX_BATCH_RESPONSE_SIZE: usize = 2 * 1024 * 1024;
+
+/// Largest `Log Message` accepted, in bytes.
+const MAX_LOG_MESSAGE_BYTES: usize = 64 * 1024;
 
 /// Lazily formats the operations of the first batch items as a list (same output as a
 /// `Vec<OperationEnumeration>` debug print, without allocating the `Vec`).
@@ -569,11 +582,16 @@ pub(crate) async fn process_message(
                 "MaximumResponseSize must be non-negative".to_owned(),
             )
         })?;
-    // Maximum Response Size bounds the whole encoded response (KMIP 2.1 §9.12)
-    let mut response_size = match maximum_response_size {
-        Some(_) => encoded_size(Some(&response_header), None, message_flavor).unwrap_or(0),
-        None => 0,
+    // Maximum Response Size bounds the whole encoded response (KMIP 2.1 §9.12). A single item
+    // is bounded by its own operation caps; only multi-item batches have the server-side cap.
+    let batch_len = request_items.len();
+    let track_response_size = maximum_response_size.is_some() || batch_len > 1;
+    let mut response_size = if track_response_size {
+        encoded_size(Some(&response_header), None, message_flavor).unwrap_or(0)
+    } else {
+        0
     };
+    let work = work_budget::new_budget();
     let batch_error_mode = request_header
         .batch_error_continuation_option
         .unwrap_or(BatchErrorContinuationOption::Stop);
@@ -666,13 +684,24 @@ pub(crate) async fn process_message(
                         "this operation cannot be undone, so it is refused in an Undo batch"
                             .to_owned(),
                     )),
-                    Ok(()) => {
-                        Box::pin(process_operation(
-                            kms,
-                            user,
-                            request_operation,
-                            Some(request_header.protocol_version),
+                    // The cap is checked before running the item, never on its response: an item
+                    // that ran (a Create, say) must not have its response replaced.
+                    Ok(()) if batch_len > 1 && response_size > MAX_BATCH_RESPONSE_SIZE => {
+                        Err(KmsError::Kmip21Error(
+                            ErrorReason::Response_Too_Large,
+                            "TOO_LARGE".to_owned(),
                         ))
+                    }
+                    Ok(()) => {
+                        work_budget::with_budget(
+                            work.clone(),
+                            Box::pin(process_operation(
+                                kms,
+                                user,
+                                request_operation,
+                                Some(request_header.protocol_version),
+                            )),
+                        )
                         .await
                     }
                     Err(error) => Err(error),
@@ -763,12 +792,13 @@ pub(crate) async fn process_message(
 
         let mut response_item = to_versioned(response_message_batch_item, kmip_version)?;
 
-        if let Some(maximum_response_size) = maximum_response_size {
+        if track_response_size {
             let mut item_size = encoded_size(None, Some(&response_item), kmip_version).unwrap_or(0);
             // Enforced for Query only, as before: deployed clients send a fixed value (9999 bytes
             // or 1 MiB) on every operation without expecting it to be applied.
             if operation == OperationEnumeration::Query
-                && response_size.saturating_add(item_size) > maximum_response_size
+                && maximum_response_size
+                    .is_some_and(|limit| response_size.saturating_add(item_size) > limit)
                 && status_of(&response_item) == ResultStatusEnumeration::Success
             {
                 response_item = failed_item(
@@ -845,6 +875,15 @@ pub(super) fn process_log_operation(request: Log, user: &UserId) -> KResult<Oper
             "Log: the Log Message is required".to_owned(),
         )
     })?;
+    if message.len() > MAX_LOG_MESSAGE_BYTES {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Server_Limit_Exceeded,
+            format!(
+                "Log: the Log Message has {} bytes; the maximum is {MAX_LOG_MESSAGE_BYTES}",
+                message.len()
+            ),
+        ));
+    }
     info!("KMIP Log operation from user {user:?}: {message:?}");
     Ok(Operation::LogResponse(LogResponse { log_message: None }))
 }
@@ -1914,8 +1953,9 @@ mod batch_tests {
             kmip_messages::RequestMessageBatchItem,
             kmip_objects::ObjectType,
             kmip_operations::{
-                AddAttribute, Certify, Create, Export, Get, GetAttributeList, GetAttributes, Login,
-                Operation, Query, ReKey, Register, SetAttribute,
+                AddAttribute, Certify, Create, CreateKeyPair, Export, Get, GetAttributeList,
+                GetAttributes, Locate, Log, Login, Operation, Query, RNGRetrieve, ReKey, Register,
+                SetAttribute,
             },
             kmip_types::{
                 AttributeReference, CertificateAttributes, CryptographicAlgorithm, Link, LinkType,
@@ -2292,6 +2332,134 @@ mod batch_tests {
         };
         assert_eq!(get.object_type, ObjectType14::Certificate);
         assert_eq!(get.unique_identifier, certify.unique_identifier);
+        Ok(())
+    }
+
+    /// Runs `operations` as one KMIP 2.1 message that goes on after a failed item, and returns the
+    /// `(status, reason)` of every response item.
+    async fn run_continuing(
+        operations: Vec<Operation>,
+    ) -> KResult<Vec<(ResultStatusEnumeration, Option<ErrorReason>)>> {
+        let kms = test_kms().await?;
+        let mut request = batch(2, 1, operations.into_iter().map(versioned).collect())?;
+        request.request_header.batch_error_continuation_option =
+            Some(BatchErrorContinuationOption::Continue);
+        let response = message(&kms, request, &UserId::from(OWNER)).await?;
+        response
+            .batch_item
+            .iter()
+            .map(|item| match item {
+                ResponseMessageBatchItemVersioned::V21(item) => {
+                    Ok((item.result_status, item.result_reason))
+                }
+                ResponseMessageBatchItemVersioned::V14(_) => {
+                    Err(KmsError::ServerError("unexpected KMIP 1.x item".to_owned()))
+                }
+            })
+            .collect()
+    }
+
+    /// An unsupported RSA modulus is refused at once and costs nothing: it must not use up the
+    /// CPU budget of the message and make the following (valid) items fail as "too costly".
+    #[tokio::test]
+    async fn refused_rsa_sizes_do_not_spend_the_cpu_budget() -> KResult<()> {
+        let oversized_rsa = || {
+            Operation::CreateKeyPair(Box::new(CreateKeyPair {
+                common_attributes: Some(Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                    cryptographic_length: Some(16_385),
+                    ..Attributes::default()
+                }),
+                ..CreateKeyPair::default()
+            }))
+        };
+        let results = run_continuing(vec![oversized_rsa(), oversized_rsa()]).await?;
+        let refused = (
+            ResultStatusEnumeration::OperationFailed,
+            Some(ErrorReason::Cryptographic_Failure),
+        );
+        assert_eq!(results, vec![refused, refused]);
+        Ok(())
+    }
+
+    /// A multi-item batch whose responses exceed the server cap (2 MiB in tests, 64 MiB otherwise)
+    /// is cut off even though the client set no Maximum Response Size.
+    #[tokio::test]
+    async fn multi_item_response_over_the_cap_is_cut_off() -> KResult<()> {
+        let rng = || {
+            Operation::RNGRetrieve(RNGRetrieve {
+                data_length: 64 * 1024,
+            })
+        };
+        // the final Create is small but must not run once the cap is reached
+        let mut operations: Vec<Operation> = (0..40).map(|_| rng()).collect();
+        operations.push(create_aes());
+        let results = run_continuing(operations).await?;
+        let last = results
+            .last()
+            .ok_or_else(|| KmsError::ServerError("no item".to_owned()))?;
+        assert_eq!(
+            *last,
+            (
+                ResultStatusEnumeration::OperationFailed,
+                Some(ErrorReason::Response_Too_Large)
+            )
+        );
+        assert!(
+            results
+                .iter()
+                .filter(|(status, _)| *status == ResultStatusEnumeration::Success)
+                .count()
+                >= 30,
+            "the first 2 MiB of responses must be delivered"
+        );
+        Ok(())
+    }
+
+    /// A Locate over 32 tags is refused, 32 are accepted.
+    #[tokio::test]
+    async fn locate_with_more_than_32_tags_is_refused() -> KResult<()> {
+        let locate = |tag_count: usize| -> KResult<Operation> {
+            let mut attributes = Attributes::default();
+            attributes.set_tags(VENDOR_ID_COSMIAN, (0..tag_count).map(|i| format!("tag{i}")))?;
+            Ok(Operation::Locate(Box::new(Locate {
+                attributes,
+                ..Locate::default()
+            })))
+        };
+        let results = run_continuing(vec![locate(32)?, locate(33)?]).await?;
+        assert_eq!(
+            results,
+            vec![
+                (ResultStatusEnumeration::Success, None),
+                (
+                    ResultStatusEnumeration::OperationFailed,
+                    Some(ErrorReason::Server_Limit_Exceeded)
+                ),
+            ]
+        );
+        Ok(())
+    }
+
+    /// A Log message over 64 KiB is refused, 64 KiB is accepted.
+    #[tokio::test]
+    async fn log_message_over_64_kib_is_refused() -> KResult<()> {
+        let log = |len: usize| {
+            Operation::Log(Log {
+                log_message: Some("x".repeat(len)),
+            })
+        };
+        let results = run_continuing(vec![log(64 * 1024), log(64 * 1024 + 1)]).await?;
+        assert_eq!(
+            results,
+            vec![
+                (ResultStatusEnumeration::Success, None),
+                (
+                    ResultStatusEnumeration::OperationFailed,
+                    Some(ErrorReason::Server_Limit_Exceeded)
+                ),
+            ]
+        );
         Ok(())
     }
 

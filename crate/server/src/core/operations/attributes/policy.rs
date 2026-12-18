@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use cosmian_kms_interfaces::{HSM_ACTIVATION_CLOCK_SKEW, ObjectWithMetadata};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::ErrorReason,
+    kmip_0::kmip_types::{ErrorReason, State},
     kmip_2_1::{
         KmipOperation,
         attribute_policy::AttributeEditPolicy,
@@ -70,6 +70,28 @@ pub(crate) fn validity_date_attribute(attribute: &Attribute) -> Option<Attribute
         Attribute::ActivationDate(_) | Attribute::DeactivationDate(_)
     )
     .then(|| attribute.clone())
+}
+
+/// KMIP 2.1 §4.18: a Deactivation Date can only be changed while the object is Pre-Active or
+/// Active. `state` is the state the KMS reports for the object (derived from the dates for HSM
+/// keys), so a Deactivated key cannot be revived by moving its end date.
+pub(crate) fn check_deactivation_date_state(
+    operation: &str,
+    attribute: &Attribute,
+    state: State,
+) -> KResult<()> {
+    if matches!(attribute, Attribute::DeactivationDate(_))
+        && !matches!(state, State::PreActive | State::Active)
+    {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!(
+                "{operation}: DeactivationDate can only be changed on a Pre-Active or Active \
+                 object (current state: {state:?})"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn hsm_dates_unsupported(operation: &str, what: &str) -> KmsError {
@@ -447,6 +469,28 @@ pub(crate) async fn check_grant(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deactivation_date_change_requires_pre_active_or_active() {
+        let date = Attribute::DeactivationDate(time::OffsetDateTime::UNIX_EPOCH);
+        for state in [State::PreActive, State::Active] {
+            check_deactivation_date_state("SetAttribute", &date, state).unwrap();
+        }
+        for state in [State::Deactivated, State::Compromised, State::Destroyed] {
+            let err = check_deactivation_date_state("SetAttribute", &date, state).unwrap_err();
+            assert!(matches!(
+                err,
+                KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)
+            ));
+        }
+        // other attributes are untouched by the guard
+        check_deactivation_date_state(
+            "SetAttribute",
+            &Attribute::Sensitive(true),
+            State::Deactivated,
+        )
+        .unwrap();
+    }
 
     #[test]
     fn attribute_labels_exclude_values() {

@@ -4393,7 +4393,7 @@ Download a redacted diagnostic archive for Eviden support
 ### Usage
 `ckms server support-bundle [options]`
 ### Arguments
-`--output [-o] <OUTPUT>` Path of the `.tar.gz` archive to write
+`--output [-o] <OUTPUT>` Path of the `.tar.gz` archive to write, readable by its owner only
 
 
 

@@ -399,8 +399,9 @@ pub(crate) async fn create_split_key(
 
         // Build attributes for the share object — include crypto metadata so
         // GetAttributes and the WebUI Locate table can display algorithm / length / format.
-        // `sensitive = true` ensures Get/Export of a share require explicit key-wrapping
-        // (same protection as any other raw key material — CWE-312).
+        // `sensitive` defaults to true so Get/Export of a share require explicit key-wrapping
+        // (same protection as any other raw key material — CWE-312); a client-supplied
+        // value (KMIP 2.1 §4.55: "Initially set by: Client or Server") is honored.
         // KMIP 2.1 §4.57 / §6.1.10: a requested future Activation Date leaves the share Pre-Active.
         let activation_date = requested_attrs.activation_date.unwrap_or(now);
         let state = if activation_date > now {
@@ -424,7 +425,7 @@ pub(crate) async fn create_split_key(
                 .ok()
                 .and_then(|kb| kb.cryptographic_length),
             key_format_type: Some(KeyFormatType::Opaque),
-            sensitive: Some(true),
+            sensitive: requested_attrs.sensitive.or(Some(true)),
             ..Attributes::default()
         };
         let mut share_attrs = share_attrs;
@@ -865,6 +866,74 @@ mod tests {
             return Err(KmsError::Default(format!(
                 "expected both shares to be located: {located:?}"
             )));
+        }
+        Ok(())
+    }
+
+    /// KMIP 2.1 §4.55: Sensitive is "Initially set by: Client or Server"; a client value on
+    /// Create Split Key must reach the shares instead of being overridden by the server default.
+    #[tokio::test]
+    async fn split_key_shares_honor_client_sensitive() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::{
+            Create, GetAttributes,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("split-sensitive@example.com");
+        for requested in [None, Some(false), Some(true)] {
+            // A source key can be split only once.
+            let source = kms
+                .create(
+                    Create {
+                        object_type: ObjectType::SymmetricKey,
+                        attributes: Attributes {
+                            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                            cryptographic_length: Some(256),
+                            ..Attributes::default()
+                        },
+                        protection_storage_masks: None,
+                    },
+                    &user,
+                )
+                .await?;
+            let shares = kms
+                .create_split_key(
+                    CreateSplitKey {
+                        object_type: ObjectType::SplitKey,
+                        unique_identifier: Some(source.unique_identifier.clone()),
+                        split_key_parts: 2,
+                        split_key_threshold: 2,
+                        split_key_method: SplitKeyMethod::XOR,
+                        attributes: Some(Attributes {
+                            sensitive: requested,
+                            ..Attributes::default()
+                        }),
+                        prime_field_size: None,
+                        protection_storage_masks: None,
+                    },
+                    &user,
+                )
+                .await?
+                .unique_identifier;
+            for share in shares {
+                let attributes = kms
+                    .get_attributes(
+                        GetAttributes {
+                            unique_identifier: Some(share),
+                            attribute_reference: None,
+                        },
+                        &user,
+                    )
+                    .await?
+                    .attributes;
+                // Unrequested: the secure server default (shares need wrapping).
+                if attributes.sensitive != requested.or(Some(true)) {
+                    return Err(KmsError::Default(format!(
+                        "requested {requested:?}, share has {:?}",
+                        attributes.sensitive
+                    )));
+                }
+            }
         }
         Ok(())
     }

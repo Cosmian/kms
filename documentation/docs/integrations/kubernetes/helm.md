@@ -151,8 +151,11 @@ revocation with HTTP 422: send them to the leader region. Every other operation 
 each region, with the exceptions listed in
 [Scheduled jobs and cluster coordination](../../configuration/database/multi_region.md#scheduled-jobs-and-cluster-coordination).
 
-The chart refuses a `kms.regionRole` other than `leader` or `follower`, and `follower` on the
-`sqlite` and `redis-findex` backends.
+Set `kms.multiRegion: true` in every region (the example values do): the chart then refuses an empty
+`kms.regionRole`, because a region installed without a role runs as a leader and two leaders both
+generate CRLs and activate ceremonies. Neither the chart nor the server can see the other regions, so
+nothing else detects a second leader. The chart also refuses a `kms.regionRole` other than `leader` or
+`follower`, and `follower` on the `sqlite` and `redis-findex` backends.
 
 The chart ships example values in
 [`examples/multi-region/`](https://github.com/Cosmian/kms/tree/develop/charts/cosmian-kms/examples/multi-region)
@@ -220,6 +223,7 @@ for the full list of configurable parameters. Key settings:
 | `kms.database.type` | `sqlite`, `postgresql`, `mysql`, or `redis-findex` (non-FIPS only) |
 | `kms.database.url` / `kms.database.existingSecret` | Connection string or existing Secret for non-sqlite backends |
 | `kms.uiEnabled` | Serve the bundled web UI (default `true`) |
+| `kms.multiRegion` | `true` on every release of a multi-region deployment: the chart then requires `kms.regionRole`; default `false` |
 | `kms.regionRole` | Role of the region in a multi-region deployment: `leader` or `follower`, rendered as `KMS_REGION_ROLE`; empty (default) for a single region. See [Multi-region](#multi-region-active-active) |
 | `kms.tls.enabled` / `kms.tls.existingSecret` | Terminate TLS on the KMS listener using a `kubernetes.io/tls` Secret |
 | `kms.corsAllowedOrigins` | Comma-separated CORS allowed origins (required for UI with non-localhost access) |

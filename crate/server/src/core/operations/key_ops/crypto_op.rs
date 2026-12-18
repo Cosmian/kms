@@ -644,8 +644,8 @@ impl KMS {
         keyset_member: bool,
         user: &UserId,
     ) -> KResult<Op::Response> {
-        // shortcut: the AES-GCM invocation count and usage limits are not tracked for transported HSM
-        // keys (the HSM store keeps none); add a database counter if a deployment needs the cap
+        // The AES-GCM invocation cap of a transported key is counted in the default database
+        // under the HSM uid (`Database::reserve_gcm_invocations`); the HSM keeps no usage limits.
         if matches!(Op::KMIP_OP, KmipOperation::Encrypt | KmipOperation::Decrypt)
             && let Some(local) = transported_hsm_key(self, uid, owm, prefix).await?
         {

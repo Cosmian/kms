@@ -100,7 +100,7 @@ grep -A6 '^ *command:' <<<"$command_out" | tr -d ' ' | tr '\n' ' ' |
   print_error "'command' is not rendered as [env, -u, OPENSSL_CONF, cosmian_kms] followed by args"
 
 # 8. `kms.regionRole` renders KMS_REGION_ROLE only when set, rejects anything but
-# leader/follower, and rejects a follower on a backend that cannot replicate across regions.
+# leader/follower, rejects `multiRegion` without a role, and rejects a follower on a backend that cannot replicate across regions.
 echo "Running helm template (multi-region role)..."
 EXAMPLES_DIR="${CHART_DIR}/examples/multi-region"
 if grep -q 'KMS_REGION_ROLE' <<<"$default_out"; then
@@ -119,12 +119,20 @@ done
 if helm template cosmian-kms "${CHART_DIR}" --set kms.regionRole=primary >/dev/null 2>&1; then
   print_error "kms.regionRole=primary must be rejected"
 fi
+if helm template cosmian-kms "${CHART_DIR}" --set kms.multiRegion=true >/dev/null 2>&1; then
+  print_error "kms.multiRegion=true without kms.regionRole must be rejected"
+fi
 for backend in sqlite redis-findex; do
   if helm template cosmian-kms "${CHART_DIR}" \
     --set kms.regionRole=follower --set "kms.database.type=${backend}" >/dev/null 2>&1; then
     print_error "kms.regionRole=follower must be rejected on ${backend}"
   fi
 done
+
+# 9. `kms.httpWorkers` renders the variable the server reads (KMS_HTTP_WORKERS).
+workers_out=$(helm template cosmian-kms "${CHART_DIR}" --set kms.httpWorkers=4)
+grep -A1 'name: KMS_HTTP_WORKERS' <<<"$workers_out" | grep -q 'value: "4"' ||
+  print_error "kms.httpWorkers does not render KMS_HTTP_WORKERS=4"
 
 print_success "Helm chart static validation completed"
 
