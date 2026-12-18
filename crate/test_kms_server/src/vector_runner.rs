@@ -2622,7 +2622,6 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/fips/asymmetric/rsa2048_pkcs1v15_sha256_sign").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_rsa2048_pkcs1v15_padding_only_sign() -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -2630,7 +2629,6 @@ ObjectType = "SymmetricKey"
             .await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_ec_p384_hashing_algorithm_only_sign() -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -2638,7 +2636,6 @@ ObjectType = "SymmetricKey"
             .await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_sign_contradictory_parameters() -> Result<(), KmsClientError> {
         crate::init_test_logging();
