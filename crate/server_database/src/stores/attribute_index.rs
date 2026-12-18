@@ -855,6 +855,48 @@ mod tests {
         }
     }
 
+    /// Locate refuses a filter tag that is not an `Attributes` field (#1680): the tag every
+    /// attribute gets back from binary TTLV must be one of those names.
+    #[test]
+    fn every_attribute_is_a_known_locate_filter_tag() {
+        use cosmian_kmip::ttlv::{KmipFlavor, TTLV, TTLValue, to_ttlv};
+
+        let (full, fields) = every_attribute();
+        let TTLValue::Structure(children) = to_ttlv(&full).unwrap().value else {
+            panic!("Attributes must serialize to a structure");
+        };
+        // Only the tags travel: a Text String stands in for each value. Vendor extension fields
+        // with no KMIP 2.1 tag (`AttributeIndex`, `Critical`) cannot be sent in binary TTLV.
+        let children: Vec<TTLV> = children
+            .into_iter()
+            .map(|child| TTLV {
+                tag: child.tag,
+                value: TTLValue::TextString(String::new()),
+            })
+            .filter(|child| child.to_bytes(KmipFlavor::Kmip2).is_ok())
+            .collect();
+        assert!(children.len() > fields / 2, "too few attributes have a tag");
+        let sent = children.len();
+        let tags_only = TTLV {
+            tag: "Attributes".into(),
+            value: TTLValue::Structure(children),
+        };
+        let bytes = tags_only.to_bytes(KmipFlavor::Kmip2).unwrap();
+        let TTLValue::Structure(decoded) =
+            TTLV::from_bytes(&bytes, KmipFlavor::Kmip2).unwrap().value
+        else {
+            panic!("Attributes must decode to a structure");
+        };
+        assert_eq!(decoded.len(), sent);
+        for child in decoded {
+            assert!(
+                Attributes::field_names().contains(&&*child.tag),
+                "binary tag {} is not an Attributes field name",
+                child.tag
+            );
+        }
+    }
+
     /// KMIP 2.1 §6.1.28: "Returned objects SHALL match all of the attributes in the request".
     /// Each attribute, alone in a filter, must be a criterion that its holder matches and an
     /// object without it does not; the skipped keys are filtered outside the index (`objects.id`,

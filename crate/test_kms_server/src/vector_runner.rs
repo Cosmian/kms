@@ -4902,6 +4902,12 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_locate_unknown_attribute() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/locate/unknown_attribute").await
+    }
+
+    #[tokio::test]
     async fn test_vec_locate_by_usage_mask() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/locate_by_usage_mask").await

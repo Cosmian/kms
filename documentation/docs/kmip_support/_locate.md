@@ -91,6 +91,9 @@ Locate allows finding objects:
   item of the same batch (KMIP 2.1 §4.58). Outside a batch it is rejected with `Feature_Not_Supported`.
 - An attribute sent with no value in it (an empty structure such as `Cryptographic Parameters`) is rejected with
   `Invalid_Field`.
+- An attribute name (tag) that is not a KMIP attribute known to the server, for example an unknown name in JSON or
+  an unknown `0x54xxxx` extension tag in binary TTLV, is rejected with `Invalid_Attribute`. Vendor attributes are
+  sent as `Attribute` (Vendor Identification, Attribute Name, Attribute Value) and are accepted.
 - HSM keys are matched on their Unique Identifier, State, Object Type, Cryptographic Algorithm, Cryptographic Length,
   Cryptographic Usage Mask, Cryptographic Domain Parameters, Sensitive, Activation Date, Deactivation Date,
   Rotate Name, Rotate Date, Rotate Interval, Rotate Generation, the `hsm-label` vendor attribute and tags only.

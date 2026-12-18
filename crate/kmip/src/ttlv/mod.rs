@@ -14,7 +14,7 @@ mod ttlv_struct;
 mod wire;
 pub mod xml;
 
-pub use error::{TtlvError, UNKNOWN_ENUMERATION, UNKNOWN_TAG};
+pub use error::{TtlvError, UNKNOWN_ENUMERATION, UNKNOWN_LOCATE_ATTRIBUTE, UNKNOWN_TAG};
 pub use interval::{INTERVAL_NEWTYPE, Interval};
 pub(crate) use kmip_big_int::KmipBigInt;
 pub use kmip_ttlv_deserializer::{TtlvDeserializer, from_ttlv};
