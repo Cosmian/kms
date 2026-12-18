@@ -768,7 +768,7 @@
         "title": "Révocation : {{label}} {{typeString}}",
         "warningTitle": "Avertissement :",
         "warningCannotUndo": "Cette action est irréversible.",
-        "warningOnceRevoked": "Une fois qu'un(e) {{label}} est révoqué(e), il/elle ne peut être exporté(e) que par le propriétaire à l'aide de l'option <i>allow-revoked</i>.",
+        "warningOnceRevoked": "Un(e) {{label}} révoqué(e) peut toujours être exporté(e).",
         "warningKeyPair": "Révoquer la clé publique ou la clé privée révoquera l'ensemble de la paire de clés.",
         "warningCertificate": "Révoquer un certificat ne révoque pas sa clé privée associée.",
         "irreversible": "Révoquer un(e) {{label}} est irréversible et peut affecter les applications dépendantes.",

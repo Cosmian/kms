@@ -768,7 +768,7 @@
         "title": "Revoke {{typeString}} {{label}}",
         "warningTitle": "Warning:",
         "warningCannotUndo": "This action cannot be undone.",
-        "warningOnceRevoked": "Once a {{label}} is revoked, it can only be exported by the owner using the <i>allow-revoked</i> flag.",
+        "warningOnceRevoked": "A revoked {{label}} can still be exported.",
         "warningKeyPair": "Revoking either the public or private key will revoke the whole key pair.",
         "warningCertificate": "Revoking a certificate does not revoke its associated private key.",
         "irreversible": "Revoking a {{label}} is irreversible and may affect dependent applications.",
