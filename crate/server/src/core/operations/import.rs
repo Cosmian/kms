@@ -37,7 +37,10 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::{
-    attributes::policy::{check_attributes_rotate_name_type, reject_server_vendor_attributes},
+    attributes::{
+        policy::{check_attributes_rotate_name_type, reject_server_vendor_attributes},
+        set_certificate_metadata,
+    },
     pgp_ops,
 };
 use crate::{
@@ -467,6 +470,7 @@ pub(super) fn process_certificate(
     attributes.unique_identifier = Some(UniqueIdentifier::TextString(uid.clone()));
     // set the certificate attributes
     attributes.certificate_attributes = Some(Box::new(cert_attrs));
+    set_certificate_metadata(&mut attributes, &certificate)?;
     // Set Certificate Length as the DER length, per KMIP guidance
     attributes.certificate_length = cert_len;
     // KMIP 2.1 §4.21: the server SHALL set the Digest (SHA-256 of the Certificate Value) when
@@ -1043,6 +1047,12 @@ async fn process_pkcs12(
         },
         true,
     );
+    if let Object::Certificate(Certificate {
+        certificate_value, ..
+    }) = &leaf_certificate
+    {
+        set_certificate_metadata(&mut leaf_attributes, &X509::from_der(certificate_value)?)?;
+    }
     // Ensure InitialDate is set for PKCS#12-derived leaf certificate
     if leaf_attributes.initial_date.is_none() {
         leaf_attributes.initial_date = Some(creation_time()?);
@@ -1112,6 +1122,12 @@ async fn process_pkcs12(
             },
             true,
         );
+        if let Object::Certificate(Certificate {
+            certificate_value, ..
+        }) = &chain_certificate
+        {
+            set_certificate_metadata(&mut chain_attributes, &X509::from_der(certificate_value)?)?;
+        }
         // Ensure InitialDate is set for PKCS#12-derived chain certificate
         if chain_attributes.initial_date.is_none() {
             chain_attributes.initial_date = Some(creation_time()?);

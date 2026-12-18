@@ -94,6 +94,11 @@ Results are returned newest first: descending Initial Date, ties broken by ascen
 the database and HSMs. A request returns at most 1000 identifiers. A negative `Offset Items` returns
 `Invalid_Field`. `Maximum Items` set to 0 returns an empty response.
 
+The certificate metadata the server sets (KMIP 2.1 §4.6 `Certificate Subject *` / `Certificate Issuer *`,
+X.509 Certificate Identifier, Digital Signature Algorithm) is stored when a certificate is registered,
+imported or certified, so Locate matches it. Certificates stored before 5.32.0 report these values in
+Get Attributes but are not found by them until they are re-registered.
+
 ## Example - Symmetric Keys using the `_kk` tag
 
 All symmetric keys are tagged with the system tag `_kk`.

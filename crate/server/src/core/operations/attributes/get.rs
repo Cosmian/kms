@@ -102,10 +102,10 @@ const CERTIFICATE_NAME_ITEMS: [Nid; 12] = [
     Nid::DNQUALIFIER,
 ];
 
-/// KMIP 2.1 §4.6, §4.22, §4.61-§4.63: the metadata the server SHALL set on a certificate,
-/// derived from its DER value when not stored (supplied values win, §6.1.25).
-fn fill_certificate_metadata(attributes: &mut Attributes, der: &[u8]) -> KResult<()> {
-    let x509 = X509::from_der(der)?;
+/// KMIP 2.1 §4.6, §4.22, §4.61: the metadata the server SHALL set on a certificate and stores
+/// (so that Locate matches it), filled from `x509` where absent: supplied values win (§6.1.25).
+/// Register, Import and Certify call it; Get Attributes calls it again for rows stored before.
+pub(crate) fn set_certificate_metadata(attributes: &mut Attributes, x509: &X509) -> KResult<()> {
     let (subject, issuer) = (x509.subject_name(), x509.issuer_name());
     if attributes.x_509_certificate_identifier.is_none() {
         attributes.x_509_certificate_identifier = Some(X509CertificateIdentifier {
@@ -129,6 +129,15 @@ fn fill_certificate_metadata(attributes: &mut Attributes, der: &[u8]) -> KResult
             *value = Some(text.clone());
         }
     }
+    Ok(())
+}
+
+/// [`set_certificate_metadata`] plus the response-only X.509 Certificate Issuer/Subject
+/// Structures (§4.62, §4.63), derived from the certificate DER on read.
+fn fill_certificate_metadata(attributes: &mut Attributes, der: &[u8]) -> KResult<()> {
+    let x509 = X509::from_der(der)?;
+    set_certificate_metadata(attributes, &x509)?;
+    let (subject, issuer) = (x509.subject_name(), x509.issuer_name());
     // OpenSSL accepts encodings the stricter `x509-cert` parser refuses: the alternative names of
     // such a certificate are left out rather than failing Get Attributes.
     let tbs = x509_cert::Certificate::from_der(der)

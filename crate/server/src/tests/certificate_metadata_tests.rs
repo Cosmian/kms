@@ -12,7 +12,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         extra::{VENDOR_ATTR_X509_EXTENSION, tagging::VENDOR_ID_COSMIAN},
         kmip_attributes::Attributes,
         kmip_objects::{Certificate, Object, ObjectType, OpaqueObject},
-        kmip_operations::{Certify, Get, GetAttributes, GetAttributesResponse, Register},
+        kmip_operations::{Certify, Get, GetAttributes, GetAttributesResponse, Locate, Register},
         kmip_types::{
             AttributeReference, CertificateAttributes, CertificateRequestType,
             CryptographicAlgorithm, LinkType, LinkedObjectIdentifier, OpaqueDataType, Tag,
@@ -320,12 +320,16 @@ fn name(cn: &str) -> KResult<X509Name> {
 
 /// A leaf certificate for `CN=leaf` issued by `CN=Test Issuer`, signed with ECDSA SHA-384.
 fn issued_certificate() -> KResult<X509> {
+    issued_certificate_named("leaf", "Test Issuer", 0x1A2B_3C4D)
+}
+
+fn issued_certificate_named(subject: &str, issuer: &str, serial: u32) -> KResult<X509> {
     let issuer_key = ec_key()?;
     let mut builder = X509::builder()?;
     builder.set_version(2)?;
-    let serial = BigNum::from_u32(0x1A2B_3C4D)?;
+    let serial = BigNum::from_u32(serial)?;
     builder.set_serial_number(serial.to_asn1_integer()?.as_ref())?;
-    let (subject, issuer, key) = (name("leaf")?, name("Test Issuer")?, ec_key()?);
+    let (subject, issuer, key) = (name(subject)?, name(issuer)?, ec_key()?);
     builder.set_subject_name(&subject)?;
     builder.set_issuer_name(&issuer)?;
     builder.set_pubkey(&key)?;
@@ -473,6 +477,57 @@ async fn get_attributes_of_san_only_certificate_returns_subject_alternative_name
             &general_name(0x81, "ops@example.com")?,
         ]
     );
+    Ok(())
+}
+
+/// KMIP 2.1 §6.1.28: "Returned objects SHALL match all of the attributes in the request": the
+/// certificate metadata Get Attributes reports is stored at Register, so Locate finds it.
+#[tokio::test]
+async fn locate_finds_a_registered_certificate_by_its_server_set_metadata() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = owner();
+    let x509 = issued_certificate()?;
+    let (uid, _, _) = registered_certificate_attributes(&kms, &owner, &x509).await?;
+    // A second certificate with another subject, issuer and serial must not match
+    let (other, _, _) = registered_certificate_attributes(
+        &kms,
+        &owner,
+        &issued_certificate_named("other leaf", "Other Issuer", 2)?,
+    )
+    .await?;
+    let reported = kms
+        .get_attributes(GetAttributes::from(uid.to_string()), &owner)
+        .await?
+        .attributes;
+    let filters = [
+        Attributes {
+            certificate_subject_cn: reported.certificate_subject_cn.clone(),
+            ..Attributes::default()
+        },
+        Attributes {
+            certificate_issuer_cn: reported.certificate_issuer_cn.clone(),
+            x_509_certificate_identifier: reported.x_509_certificate_identifier.clone(),
+            ..Attributes::default()
+        },
+    ];
+    for filter in filters {
+        let located = kms
+            .locate(
+                Locate {
+                    attributes: filter.clone(),
+                    ..Locate::default()
+                },
+                &owner,
+            )
+            .await?
+            .unique_identifier
+            .unwrap_or_default();
+        assert_eq!(
+            located,
+            std::slice::from_ref(&uid),
+            "filter {filter:?} (other: {other})"
+        );
+    }
     Ok(())
 }
 
