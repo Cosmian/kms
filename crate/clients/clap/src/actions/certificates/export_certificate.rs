@@ -73,7 +73,8 @@ pub struct ExportCertificateAction {
     #[clap(long = "pkcs12-password", short = 'p')]
     pub(crate) pkcs12_password: Option<String>,
 
-    /// Allow exporting revoked and destroyed certificates or private key (for PKCS#12).
+    /// Allow exporting destroyed certificates or private key (for PKCS#12);
+    /// revoked ones are exported without this flag.
     /// The user must be the owner of the certificate.
     /// Destroyed objects have their key material removed.
     #[clap(

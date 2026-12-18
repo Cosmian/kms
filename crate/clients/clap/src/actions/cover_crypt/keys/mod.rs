@@ -32,8 +32,7 @@ pub enum KeysCommands {
     Unwrap(UnwrapSecretDataOrKeyAction),
     /// Revoke a Covercrypt master or user decryption key.
     ///
-    /// Once a key is revoked, it can only be exported by the owner of the key,
-    /// using the --allow-revoked flag on the export function.
+    /// A revoked key can still be exported (KMIP 2.1 §6.1.19).
     ///
     /// Revoking a master public or private key will revoke the whole key pair
     /// and all the associated user decryption keys present in the KMS.
