@@ -42,7 +42,10 @@ use openssl::pkey::{Id, PKey, Private};
 use zeroize::Zeroizing;
 
 use super::{
-    encrypt::{ensure_multi_part_cipher, openssl_padding, padding_method, tag_length},
+    encrypt::{
+        chacha20_nonce_length, ensure_multi_part_cipher, openssl_padding, padding_method,
+        tag_length,
+    },
     pgp_ops,
 };
 #[cfg(feature = "non-fips")]
@@ -368,24 +371,29 @@ fn decrypt_bulk(
 
         KeyFormatType::TransparentSymmetricKey | KeyFormatType::Raw => {
             let (key_bytes, sym_cipher) = get_aead_and_key(owm, request)?;
+            let nonce_size = if sym_cipher.is_chacha20() {
+                chacha20_nonce_length(
+                    request.cryptographic_parameters.as_ref(),
+                    owm.attributes().cryptographic_parameters.as_ref(),
+                    None,
+                )?
+            } else {
+                sym_cipher.nonce_size()
+            };
             for nonce_ciphertext_tag in <BulkData as Into<Vec<Zeroizing<Vec<u8>>>>>::into(bulk_data)
             {
-                if nonce_ciphertext_tag.len() < sym_cipher.nonce_size() + sym_cipher.tag_size() {
+                if nonce_ciphertext_tag.len() < nonce_size + sym_cipher.tag_size() {
                     return Err(KmsError::InvalidRequest(
                         "Decrypt bulk: invalid nonce/ciphertext/tag length".to_owned(),
                     ));
                 }
-                let nonce = &nonce_ciphertext_tag
-                    .get(0..sym_cipher.nonce_size())
-                    .ok_or_else(|| {
-                        KmsError::ServerError(
-                            "Decrypt bulk: indexing slicing failed for nonce".to_owned(),
-                        )
-                    })?;
-                let ciphertext = &nonce_ciphertext_tag
-                    .get(
-                        sym_cipher.nonce_size()..nonce_ciphertext_tag.len() - sym_cipher.tag_size(),
+                let nonce = &nonce_ciphertext_tag.get(0..nonce_size).ok_or_else(|| {
+                    KmsError::ServerError(
+                        "Decrypt bulk: indexing slicing failed for nonce".to_owned(),
                     )
+                })?;
+                let ciphertext = &nonce_ciphertext_tag
+                    .get(nonce_size..nonce_ciphertext_tag.len() - sym_cipher.tag_size())
                     .ok_or_else(|| {
                         KmsError::ServerError(
                             "Decrypt bulk: indexing slicing failed for ciphertext".to_owned(),
@@ -628,10 +636,12 @@ fn decrypt_single_with_symmetric_key(
         key_bytes.len(),
         aead
     );
-    let nonce_storage = decryption_nonce(
-        request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
-        aead,
-    )?;
+    let provided = request.i_v_counter_nonce.as_deref().map(Vec::as_slice);
+    let nonce_storage = if aead.is_chacha20() {
+        chacha20_decryption_nonce(req_cp, stored_cp, provided)?
+    } else {
+        decryption_nonce(provided, aead)?
+    };
     let nonce: &[u8] = nonce_storage.as_ref();
     let aad = request
         .authenticated_encryption_additional_data
@@ -708,6 +718,31 @@ fn decryption_nonce(provided: Option<&[u8]>, cipher: SymCipher) -> KResult<Cow<'
                 iv.len()
             ),
         )),
+    }
+}
+
+/// IV/Counter/Nonce of a pure `ChaCha20` decryption: like [`decryption_nonce`], with the nonce
+/// length rules of [`chacha20_nonce_length`].
+fn chacha20_decryption_nonce<'a>(
+    request: Option<&CryptographicParameters>,
+    stored: Option<&CryptographicParameters>,
+    provided: Option<&'a [u8]>,
+) -> KResult<Cow<'a, [u8]>> {
+    match provided {
+        None => Err(KmsError::Kmip21Error(
+            ErrorReason::Missing_Initialization_Vector,
+            "missing-iv".to_owned(),
+        )),
+        Some([]) => Ok(Cow::Owned(vec![
+            0_u8;
+            chacha20_nonce_length(
+                request, stored, None
+            )?
+        ])),
+        Some(iv) => {
+            chacha20_nonce_length(request, stored, Some(iv))?;
+            Ok(Cow::Borrowed(iv))
+        }
     }
 }
 

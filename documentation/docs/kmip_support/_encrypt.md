@@ -50,6 +50,18 @@ IV and tag rules:
 - The server counts the server-generated AES-GCM IVs of each key (one per single-part request, per multi-part
   stream and per bulk item) and fails `Encrypt` with `Permission Denied` once a key has made 2^32 of them
   (SP 800-38D §8.3); decryption is not affected. See the [`gcm_invocations` table](../configuration/database/tables.md#gcm_invocations).
+- Pure ChaCha20 (non-FIPS builds only) takes an 8-byte nonce (the original variant used by the KMIP test vectors) or
+  a 12-byte nonce (RFC 8439 §2.4); the block counter starts at 0 and one nonce encrypts at most 2^32 blocks of
+  64 bytes. Other nonce lengths fail with `Invalid Field`. Encrypt and Decrypt apply the same rules:
+    - The key's stored `IV Length` (in its Cryptographic Parameters) pins the nonce: `64` accepts only 8-byte nonces,
+    `96` only 12-byte nonces, and any other value fails with `Invalid Field`.
+    - On a key without that pin, a 12-byte nonce whose first 4 bytes are zero fails with `Invalid Field`: it would
+    reuse the keystream of the 8-byte nonce made of its last 8 bytes. A key pinned to `96` accepts it.
+    - A request `IV Length` must be `64` or `96`, match the key's pin and match the length of a supplied nonce;
+    otherwise the request fails with `Invalid Field`.
+    - With no nonce in the request, the server generates 12 bytes with a non-zero prefix when the request or key
+    `IV Length` is `96`, else 8 bytes. Bulk encryption prefixes each item with a nonce of that length, and bulk
+    decryption reads a prefix of that length.
 - `Random IV` set to false with no IV in the request fails with `Missing Initialization Vector`.
 - `Fixed Field Length`, `Invocation Field Length`, `Counter Length` and `Initial Counter Value` fail with
   `Unsupported Cryptographic Parameters`.

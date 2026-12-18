@@ -1,0 +1,14 @@
+## Bug Fixes
+
+### KMIP / Crypto
+
+- Pure ChaCha20 (non-FIPS) Encrypt and Decrypt accept a 12-byte RFC 8439 nonce (IV = counter ‖ nonce) in addition to
+  the 8-byte nonce of the KMIP test vectors. A key's stored `IV Length` (64 or 96 bits) pins the nonce length; on a key
+  without it, a 12-byte nonce whose first 4 bytes are zero is refused with `Invalid Field`, because it would reuse the
+  keystream of an 8-byte nonce. A server-generated nonce, and the nonce prefix of bulk items, is 12 bytes when the
+  request or key `IV Length` is 96. One nonce encrypts at most 2^32 blocks of 64 bytes
+  ([#1698](https://github.com/Cosmian/kms/issues/1698)).
+
+---
+
+Closes #1698

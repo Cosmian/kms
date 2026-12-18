@@ -3677,6 +3677,13 @@ ObjectType = "SymmetricKey"
 
     #[cfg(feature = "non-fips")]
     #[tokio::test]
+    async fn test_non_fips_cp_chacha20_12_byte_nonce() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/non-fips/chacha20_12_byte_nonce").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
     async fn test_non_fips_cp_chacha20_poly1305_with_explicit_nonce() -> Result<(), KmsClientError>
     {
         crate::init_test_logging();
@@ -3830,6 +3837,13 @@ ObjectType = "SymmetricKey"
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/crypto_params/encrypt_chacha20_with_gcm_mode")
             .await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_neg_chacha20_nonce_mode_mismatch() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/chacha20_nonce_mode_mismatch").await
     }
 
     #[tokio::test]
