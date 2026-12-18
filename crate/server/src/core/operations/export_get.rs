@@ -49,7 +49,7 @@ use crate::{
         },
         retrieve_object_utils::retrieve_object_for_operation,
         uid_utils::{ObjectHandle, from_request},
-        wrapping::{wrap_object, wrap_sensitive_hsm_key},
+        wrapping::{ensure_wrapping_method_supported, wrap_object, wrap_sensitive_hsm_key},
     },
     error::KmsError,
     kms_bail,
@@ -204,6 +204,10 @@ pub(crate) async fn export_get_with_protocol_version(
         ));
     }
 
+    // before any path that could return the object as stored and ignore the specification
+    if let Some(kws) = &request.key_wrapping_specification {
+        ensure_wrapping_method_supported(kws)?;
+    }
     let object_handle = from_request(request.unique_identifier.as_ref(), "Export")?;
     let owm = Box::pin(retrieve_object_for_operation(
         object_handle,

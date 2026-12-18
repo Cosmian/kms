@@ -3747,6 +3747,12 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_get_wrap_mac_sign() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/get_wrap_mac_sign").await
+    }
+
+    #[tokio::test]
     async fn test_neg_empty_data_encrypt() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/empty_data_encrypt").await
