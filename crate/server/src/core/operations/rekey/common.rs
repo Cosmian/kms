@@ -133,6 +133,30 @@ impl KMS {
         }
     }
 
+    /// Take from the replaced key the tags its replacement inherits, so that a lookup by tag
+    /// finds the replacement only. Like the Name attribute (KMIP 2.1 Table 304), a tag moves to
+    /// the replacement; the replaced key stays reachable by its Unique Identifier and keeps the
+    /// tags that [`is_inheritable_tag`] excludes. Returns the tags the replaced key keeps.
+    async fn release_inherited_tags(
+        &self,
+        old_uid: &str,
+        object: &mut Object,
+        attributes: &mut Attributes,
+    ) -> KResult<HashSet<String>> {
+        let kept: HashSet<String> = self
+            .database
+            .retrieve_tags(old_uid)
+            .await?
+            .into_iter()
+            .filter(|tag| !is_inheritable_tag(tag))
+            .collect();
+        attributes.set_tags(self.vendor_id(), &kept)?;
+        if let Ok(object_attributes) = object.attributes_mut() {
+            object_attributes.set_tags(self.vendor_id(), &kept)?;
+        }
+        Ok(kept)
+    }
+
     /// Prepare retirement and dependant updates without persisting them.
     pub(crate) async fn default_prepare_finalization(
         &self,
@@ -143,8 +167,21 @@ impl KMS {
         let mut operations: Vec<AtomicOperation> = Vec::new();
 
         for (c, r) in candidates.iter().zip(replacements.iter()) {
-            let (old_object, old_attributes) = retire_old_key(&c.owm, &r.new_uid)?;
-            operations.push(versioned_update_op(&c.owm, old_object, old_attributes));
+            let (mut old_object, mut old_attributes) = retire_old_key(&c.owm, &r.new_uid)?;
+            let kept_tags = if r.object.object_type() == ObjectType::Certificate {
+                None
+            } else {
+                Some(
+                    self.release_inherited_tags(c.owm.id(), &mut old_object, &mut old_attributes)
+                        .await?,
+                )
+            };
+            operations.push(versioned_update_op_with_tags(
+                &c.owm,
+                old_object,
+                old_attributes,
+                kept_tags,
+            ));
             // see `retire_old_key`: only an Active object is moved to Deactivated
             if c.owm.effective_state() == State::Active {
                 operations.push(AtomicOperation::UpdateState((
@@ -588,7 +625,8 @@ pub(crate) async fn execute_rekey<T: RekeyOperation>(
 
 // ─── Replacement setup and retirement helpers ────────────────────────────────
 
-/// Give a replacement key the user tags of the key it replaces.
+/// Give a replacement key the user tags of the key it replaces (the replaced key then loses
+/// them, see `KMS::release_inherited_tags`).
 ///
 /// The replacement is generated from attributes stripped of their tags
 /// (`Attributes::clean_for_generation`), so it only carries its own system tag. The user tags
@@ -805,15 +843,25 @@ pub(crate) fn versioned_update_op(
     object: Object,
     attributes: Attributes,
 ) -> AtomicOperation {
+    versioned_update_op_with_tags(owm, object, attributes, None)
+}
+
+/// [`versioned_update_op`] that also replaces the tag index of the object when `tags` is set.
+pub(crate) fn versioned_update_op_with_tags(
+    owm: &ObjectWithMetadata,
+    object: Object,
+    attributes: Attributes,
+    tags: Option<HashSet<String>>,
+) -> AtomicOperation {
     match owm.version() {
         Some(version) => AtomicOperation::UpdateObjectIfVersion((
             owm.id().to_owned(),
             object,
             attributes,
-            None,
+            tags,
             version,
         )),
-        None => AtomicOperation::UpdateObject((owm.id().to_owned(), object, attributes, None)),
+        None => AtomicOperation::UpdateObject((owm.id().to_owned(), object, attributes, tags)),
     }
 }
 

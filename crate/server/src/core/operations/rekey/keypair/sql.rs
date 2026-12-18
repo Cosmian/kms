@@ -488,6 +488,21 @@ mod tests {
                 assert!(tags.contains(expected), "{expected} missing from {tags:?}");
             }
         }
+        // the user tags moved: the replaced pair only keeps its system tags
+        for (old_uid, system_tag) in [
+            (pair.private_key_unique_identifier.to_string(), "_sk"),
+            (pair.public_key_unique_identifier.to_string(), "_pk"),
+        ] {
+            let tags = kms.database.retrieve_tags(&old_uid).await?;
+            assert!(
+                tags.contains(system_tag),
+                "{system_tag} missing from {tags:?}"
+            );
+            assert!(
+                !tags.contains("signing") && !tags.contains("team-b"),
+                "user tags left on the replaced key: {tags:?}"
+            );
+        }
         Ok(())
     }
 

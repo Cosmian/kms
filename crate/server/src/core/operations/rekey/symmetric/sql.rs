@@ -205,7 +205,9 @@ mod tests {
             kmip_2_1::{
                 extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
                 kmip_attributes::Attributes,
-                kmip_operations::{Decrypt, Encrypt, EncryptResponse, ReKey, ReKeyResponse},
+                kmip_operations::{
+                    Decrypt, Encrypt, EncryptResponse, Locate, ReKey, ReKeyResponse,
+                },
                 kmip_types::{
                     CryptographicAlgorithm, CryptographicParameters, LinkType, UniqueIdentifier,
                 },
@@ -522,6 +524,153 @@ mod tests {
     async fn rekey_without_user_tags_adds_none() -> KResult<()> {
         let tags = rekeyed_tags(&["_kk"]).await?;
         assert_eq!(tags, HashSet::from(["_kk".to_owned()]));
+        Ok(())
+    }
+
+    /// Unique Identifiers returned by a Locate on one tag.
+    async fn located_by_tag(kms: &KMS, user: &UserId, tag: &str) -> KResult<Vec<String>> {
+        let mut attributes = Attributes::default();
+        attributes.set_tags(VENDOR_ID_COSMIAN, [tag])?;
+        let response = kms
+            .locate(
+                Locate {
+                    maximum_items: Some(100),
+                    attributes,
+                    ..Locate::default()
+                },
+                user,
+            )
+            .await?;
+        Ok(response
+            .unique_identifier
+            .unwrap_or_default()
+            .iter()
+            .map(ToString::to_string)
+            .collect())
+    }
+
+    /// Like KMIP 2.1 Table 304 for the Name attribute, the user tags move to the replacement: a
+    /// lookup by tag no longer reaches the replaced key, which stays readable by its Unique
+    /// Identifier and keeps its system tags.
+    #[tokio::test]
+    async fn rekey_moves_user_tags_to_the_replacement() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_tag_move_user@example.com");
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            ["move-a", "move-b"],
+            false,
+            None,
+        )?;
+        let uid = kms
+            .create(request, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        assert_eq!(
+            located_by_tag(&kms, &user, "move-a").await?,
+            std::slice::from_ref(&uid)
+        );
+
+        let new_uid = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+
+        for tag in ["move-a", "move-b"] {
+            assert_eq!(
+                located_by_tag(&kms, &user, tag).await?,
+                std::slice::from_ref(&new_uid),
+                "{tag} must find the replacement only"
+            );
+        }
+        let old_tags = kms.database.retrieve_tags(&uid).await?;
+        assert_eq!(old_tags, HashSet::from(["_kk".to_owned()]));
+        let old = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .expect("the replaced key is still stored");
+        assert_eq!(old.state(), State::Deactivated);
+        assert_eq!(
+            old.attributes().get_tags(VENDOR_ID_COSMIAN),
+            old_tags,
+            "the tag copy in the stored attributes follows the index"
+        );
+        let new_tags = kms.database.retrieve_tags(&new_uid).await?;
+        assert!(new_tags.contains("move-a") && new_tags.contains("move-b"));
+        Ok(())
+    }
+
+    /// The Vault transit tags are not inherited, so they are not taken from the replaced key
+    /// either: transit still resolves its version `N` to that key.
+    #[tokio::test]
+    async fn rekey_leaves_transit_tags_on_the_replaced_key() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_transit_tag_user@example.com");
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        let uid = kms
+            .create(request, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        let stored = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .expect("created key");
+        let tags = HashSet::from([
+            "_kk".to_owned(),
+            "vault_transit:ledger".to_owned(),
+            "vault_transit_version:1".to_owned(),
+            "ledger-team".to_owned(),
+        ]);
+        kms.database
+            .update_object(&uid, stored.object(), stored.attributes(), Some(&tags))
+            .await?;
+        let new_uid = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+
+        assert_eq!(
+            located_by_tag(&kms, &user, "vault_transit_version:1").await?,
+            std::slice::from_ref(&uid)
+        );
+        assert_eq!(located_by_tag(&kms, &user, "ledger-team").await?, [new_uid]);
+        assert_eq!(
+            kms.database.retrieve_tags(&uid).await?,
+            HashSet::from([
+                "_kk".to_owned(),
+                "vault_transit:ledger".to_owned(),
+                "vault_transit_version:1".to_owned(),
+            ])
+        );
         Ok(())
     }
 
