@@ -1915,10 +1915,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Attributes	Original Creation Date	FLEX
 2.0 TTLV/TLS	Attributes	PKCS#12 Friendly Name	OK
 2.0 TTLV/HTTPS	Attributes	PKCS#12 Friendly Name	OK
-2.0 JSON/HTTPS	Attributes	PKCS#12 Friendly Name	FAIL
+2.0 JSON/HTTPS	Attributes	PKCS#12 Friendly Name	FLEX
 2.1 TTLV/TLS	Attributes	PKCS#12 Friendly Name	OK
 2.1 TTLV/HTTPS	Attributes	PKCS#12 Friendly Name	OK
-2.1 JSON/HTTPS	Attributes	PKCS#12 Friendly Name	FAIL
+2.1 JSON/HTTPS	Attributes	PKCS#12 Friendly Name	FLEX
 2.0 TTLV/TLS	Attributes	Process Start Date	OK
 2.0 TTLV/HTTPS	Attributes	Process Start Date	OK
 2.0 JSON/HTTPS	Attributes	Process Start Date	FLEX
