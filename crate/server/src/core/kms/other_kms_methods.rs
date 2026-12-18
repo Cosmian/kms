@@ -663,8 +663,8 @@ impl KMS {
     }
 }
 
-/// FPE-FF1 and pure `ChaCha20` are not approved in FIPS mode: refuse creating a key that could
-/// never be used, with a clear error.
+/// FPE-FF1, `ChaCha20` and `ChaCha20-Poly1305` are not approved in FIPS mode: refuse creating a
+/// key that could never be used, with a clear error.
 #[cfg(not(feature = "non-fips"))]
 fn fips_create_refusal(algorithm: CryptographicAlgorithm) -> Option<KmsError> {
     match algorithm {
@@ -672,6 +672,10 @@ fn fips_create_refusal(algorithm: CryptographicAlgorithm) -> Option<KmsError> {
             "FPE_FF1 key creation is not supported in FIPS mode".to_owned(),
         )),
         CryptographicAlgorithm::ChaCha20 => Some(chacha20_not_in_fips()),
+        CryptographicAlgorithm::ChaCha20Poly1305 => Some(KmsError::Kmip21Error(
+            ErrorReason::Unsupported_Cryptographic_Parameters,
+            "ChaCha20-Poly1305 is not available in FIPS mode".to_owned(),
+        )),
         _ => None,
     }
 }
@@ -699,22 +703,33 @@ mod fips_tests {
     #[tokio::test]
     async fn test_fips_create_chacha20_refused() {
         let kms = test_kms().await.unwrap();
-        let create = symmetric_key_create_request(
-            VENDOR_ID_COSMIAN,
-            None,
-            256,
-            CryptographicAlgorithm::ChaCha20,
-            EMPTY_TAGS,
-            false,
-            None,
-        )
-        .unwrap();
-        match kms.create(create, &UserId::from("user")).await {
-            Err(KmsError::Kmip21Error(
-                ErrorReason::Unsupported_Cryptographic_Parameters,
-                message,
-            )) => assert_eq!(message, "ChaCha20 is not available in FIPS mode"),
-            other => panic!("expected Unsupported_Cryptographic_Parameters, got {other:?}"),
+        for (algorithm, expected) in [
+            (
+                CryptographicAlgorithm::ChaCha20,
+                "ChaCha20 is not available in FIPS mode",
+            ),
+            (
+                CryptographicAlgorithm::ChaCha20Poly1305,
+                "ChaCha20-Poly1305 is not available in FIPS mode",
+            ),
+        ] {
+            let create = symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                algorithm,
+                EMPTY_TAGS,
+                false,
+                None,
+            )
+            .unwrap();
+            match kms.create(create, &UserId::from("user")).await {
+                Err(KmsError::Kmip21Error(
+                    ErrorReason::Unsupported_Cryptographic_Parameters,
+                    message,
+                )) => assert_eq!(message, expected),
+                other => panic!("expected Unsupported_Cryptographic_Parameters, got {other:?}"),
+            }
         }
     }
 }
