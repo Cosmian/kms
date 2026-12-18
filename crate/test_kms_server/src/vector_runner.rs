@@ -2431,6 +2431,15 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_vec_register_certificate_derives_metadata() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/register_certificate_derives_metadata",
+        )
+        .await
+    }
+
+    #[tokio::test]
     async fn test_vec_get_attributes_certificate_server_set() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector(
@@ -4373,6 +4382,12 @@ ObjectType = "SymmetricKey"
     async fn test_neg_spec_get_attribute_list_item_not_found() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/get_attribute_list/item_not_found").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_spec_locate_x509_name_structure() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/locate/x509_name_structure").await
     }
 
     #[tokio::test]
