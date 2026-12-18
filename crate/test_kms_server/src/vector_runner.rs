@@ -2534,21 +2534,18 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/fips/kmip_operations/get_attributes").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_get_deactivated_key() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/get_deactivated_key").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_add_nist_key_type_once() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/add_nist_key_type_once").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_signature_verify_with_certificate() -> Result<(), KmsClientError> {
         crate::init_test_logging();
