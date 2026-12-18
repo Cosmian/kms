@@ -687,7 +687,7 @@ fn normalize_enumerations_names_and_extension_values() {
             enumeration("PaddingMethod", 0x7FFF_FFFF, "Unknown"),
         ]),
     };
-    ttlv.normalize_enumerations();
+    ttlv.normalize_spec_names();
     let json = serde_json::to_value(&ttlv).unwrap();
     let values: Vec<&Value> = [
         &json["value"][0]["value"],
@@ -722,4 +722,73 @@ fn normalize_enumerations_names_and_extension_values() {
         decode::<KeyFormatType>("KeyFormatType", &json!("0x88800007")),
         Ok(KeyFormatType::OpenPgpSecretKey)
     );
+}
+
+/// Tags whose server name differs from their §5.5.1.1 normalized name (`X509…`, `PKCS12…`,
+/// the `CertificateSubjectCn` spellings) take the normalized name at any depth; the JSON
+/// decodes back into the same `Attributes`.
+#[test]
+fn normalize_spec_names_renames_tags() {
+    use crate::{
+        kmip_0::kmip_types::X509CertificateIdentifier,
+        kmip_2_1::{kmip_attributes::Attributes, kmip_types::CertificateAttributes},
+        ttlv::{TTLValue, to_ttlv},
+    };
+    let attributes = Attributes {
+        certificate_attributes: Some(CertificateAttributes {
+            certificate_subject_cn: "cn".to_owned(),
+            certificate_issuer_dn_qualifier: "dnq".to_owned(),
+            ..CertificateAttributes::default()
+        }),
+        pkcs_12_friendly_name: Some("alice".to_owned()),
+        x_509_certificate_identifier: Some(X509CertificateIdentifier {
+            issuer_distinguished_name: vec![0x30, 0x00],
+            certificate_serial_number: vec![0x01],
+        }),
+        x_509_certificate_issuer: Some("CN=issuer".to_owned()),
+        x_509_certificate_subject: Some("CN=subject".to_owned()),
+        ..Attributes::default()
+    };
+    let mut ttlv = TTLV {
+        tag: "ResponsePayload".into(),
+        value: TTLValue::Structure(vec![to_ttlv(&attributes).unwrap()]),
+    };
+    ttlv.normalize_spec_names();
+    let json = serde_json::to_string(&ttlv).unwrap();
+    for tag in [
+        "PKCS_12FriendlyName",
+        "X_509CertificateIdentifier",
+        "X_509CertificateIssuer",
+        "X_509CertificateSubject",
+        "CertificateSubjectCN",
+        "CertificateIssuerDNQualifier",
+        // children keep their names
+        "IssuerDistinguishedName",
+        "CertificateSerialNumber",
+        "CertificateSubjectO",
+    ] {
+        assert!(
+            json.contains(&format!(r#""tag":"{tag}""#)),
+            "{tag} not in {json}"
+        );
+    }
+    for tag in [
+        "PKCS12",
+        "X509",
+        "CertificateSubjectCn",
+        "CertificateIssuerDnQ",
+    ] {
+        assert!(
+            !json.contains(&format!(r#""tag":"{tag}"#)),
+            "{tag} in {json}"
+        );
+    }
+    let decoded: TTLV = serde_json::from_str(&json).unwrap();
+    let TTLValue::Structure(children) = decoded.value else {
+        panic!("not a structure: {json}");
+    };
+    let [child] = children.as_slice() else {
+        panic!("one child expected: {json}");
+    };
+    assert_eq!(from_ttlv::<Attributes>(child).unwrap(), attributes);
 }

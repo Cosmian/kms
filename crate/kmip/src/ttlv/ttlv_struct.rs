@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 
 use super::{
     TTLVBytesDeserializer, TTLVBytesSerializer,
-    enum_lookup::{lookup_enum_code_for_tag, lookup_normalized_name},
+    enum_lookup::{lookup_enum_code_for_tag, lookup_normalized_name, lookup_normalized_tag},
     error::TtlvError,
     kmip_big_int::KmipBigInt,
     wire::encoded_len,
@@ -171,13 +171,13 @@ impl TTLV {
         }
     }
 
-    /// Recursively rename enumeration values for the KMIP Profiles 2.1 JSON encoding: an
-    /// extension value (`0x8000_0000..=0x8FFF_FFFF`) loses its name so it serializes as
-    /// `0x%08X`; any other value known for its tag takes its §5.5.1.1 normalized name
-    /// (e.g. `PKCS1V1_5`). Unknown tags and values keep their name. Renaming goes by value: the
-    /// tree must carry the enumeration values, as `to_ttlv` builds it (a JSON-decoded tree only
-    /// has names).
-    pub fn normalize_enumerations(&mut self) {
+    /// Recursively rename tags and enumeration values for the KMIP Profiles 2.1 JSON encoding:
+    /// a tag takes its §5.5.1.1 normalized name (e.g. `PKCS_12FriendlyName`); an extension
+    /// value (`0x8000_0000..=0x8FFF_FFFF`) loses its name so it serializes as `0x%08X`; any
+    /// other value known for its tag takes its §5.5.1.1 normalized name (e.g. `PKCS1V1_5`).
+    /// Unknown tags and values keep their name. Renaming goes by value: the tree must carry the
+    /// enumeration values, as `to_ttlv` builds it (a JSON-decoded tree only has names).
+    pub fn normalize_spec_names(&mut self) {
         match &mut self.value {
             TTLValue::Enumeration(en) => {
                 if (0x8000_0000..=0x8FFF_FFFF).contains(&en.value) {
@@ -188,10 +188,14 @@ impl TTLV {
             }
             TTLValue::Structure(children) => {
                 for child in children {
-                    child.normalize_enumerations();
+                    child.normalize_spec_names();
                 }
             }
             _ => {}
+        }
+        // after the value: enumerations are looked up under the server's tag name
+        if let Some(name) = lookup_normalized_tag(&self.tag) {
+            self.tag = Cow::Borrowed(name);
         }
     }
 }

@@ -76,6 +76,13 @@ pub fn lookup_normalized_name(tag: &str, code: u32) -> Option<&'static str> {
     NORMALIZED_TABLE.get(tag)?.get(&code).copied()
 }
 
+/// KMIP Profiles 2.1 §5.5.1.1 name of the TTLV tag the server names `tag`, `None` when they
+/// are the same or the tag is unknown (e.g. `PKCS12FriendlyName` → `PKCS_12FriendlyName`).
+#[must_use]
+pub fn lookup_normalized_tag(tag: &str) -> Option<&'static str> {
+    NORMALIZED_TAGS.get(tag).copied()
+}
+
 // ─── Table construction macros ───────────────────────────────────────────────
 
 /// Insert all variants of one or more enums into the forward table, and queue their
@@ -432,6 +439,24 @@ static REVERSE_TABLE: LazyLock<HashMap<u32, &'static str>> = LazyLock::new(|| {
 });
 
 // ─── Normalized names ────────────────────────────────────────────────────────
+
+/// Server tag name → §5.5.1.1 name, for the tags where they differ. A server name is a `Tag`
+/// name, or a forward-table alias the binary serializer resolves to a tag (the `PascalCase`
+/// `CertificateSubjectCn` of `CertificateAttributes`); either takes the `Tag` enumeration's
+/// normalized name, checked against the KMIP 2.1 Tag table like every other enumeration.
+static NORMALIZED_TAGS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
+    let own_names = k21::Tag::iter().map(|tag| (<&'static str>::from(tag), u32::from(tag)));
+    let aliases = FORWARD_TABLE.iter().map(|(&name, &(code, _))| (name, code));
+    own_names
+        .chain(aliases)
+        .filter_map(|(name, code)| {
+            k21::Tag::from_repr(code)?;
+            lookup_normalized_name("Tag", code)
+                .filter(|normalized| *normalized != name)
+                .map(|normalized| (name, normalized))
+        })
+        .collect()
+});
 
 /// TTLV tag → enumeration value → KMIP Profiles 2.1 §5.5.1.1 name, for the KMIP 2.1
 /// enumerations (KMIP 1.x shares their values).
