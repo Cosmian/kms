@@ -13,6 +13,10 @@
 //! - `value`: the leaf as text (a Vendor Attribute value is prefixed by its type, so that
 //!   `Integer 5` and `LongInteger 5` differ);
 //! - `num`: the integer value, for range / mask / `>=` predicates.
+//!
+//! A `name` or `value` that is too long for the key, starts with `#` or ends with a space is
+//! stored as `#` and its SHA-256 (see [`cap`]), so that `=` compares it byte for byte on every
+//! backend.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -56,8 +60,10 @@ pub(crate) struct IndexEntry {
 /// bytes: equality stays exact up to a SHA-256 collision, ordering and `num` are unaffected.
 /// The `#` namespace is reserved for those digests: a literal starting with `#` is hashed too,
 /// so that a literal shaped like a digest never equals the digest of another value.
+/// A text ending with a space is hashed as well: MySQL's `utf8mb4_bin` is a PAD SPACE collation,
+/// so `'a' = 'a '` there; the digests of `a ` and `a` differ on every backend.
 fn cap(text: String, max: usize) -> String {
-    if text.len() > max || text.starts_with('#') {
+    if text.len() > max || text.starts_with('#') || text.ends_with(' ') {
         format!("#{}", hex::encode(openssl::sha::sha256(text.as_bytes())))
     } else {
         text
@@ -421,6 +427,16 @@ mod tests {
             .filter(|e| e.name == name)
             .map(|e| (e.inst, e.value.clone(), e.num))
             .collect()
+    }
+
+    #[test]
+    fn cap_hashes_long_reserved_and_space_padded_text() {
+        let digest = |t: &str| format!("#{}", hex::encode(openssl::sha::sha256(t.as_bytes())));
+        assert_eq!(cap("a".to_owned(), 3), "a");
+        assert_eq!(cap(" a".to_owned(), 3), " a");
+        assert_eq!(cap("a ".to_owned(), 3), digest("a "));
+        assert_eq!(cap("#a".to_owned(), 3), digest("#a"));
+        assert_eq!(cap("abcd".to_owned(), 3), digest("abcd"));
     }
 
     #[test]

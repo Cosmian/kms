@@ -654,7 +654,61 @@ pub(super) async fn locate_each_attribute<DB: ObjectsStore>(db: &DB) -> DbResult
         db.delete(uid).await?;
     }
     hashed_and_literal_values_stay_distinct(db, &owner, &run).await?;
-    vendor_and_attribute_names_stay_distinct(db, &owner, &run).await
+    vendor_and_attribute_names_stay_distinct(db, &owner, &run).await?;
+    trailing_spaces_stay_distinct(db, &owner, &run).await
+}
+
+/// MySQL `utf8mb4_bin` ignores trailing spaces in `=`: a Comment `a` and a Comment `a `, or two
+/// Vendor Attribute names that only differ by a trailing space, must still not match each other
+/// (KMIP 2.1 §6.1.28).
+async fn trailing_spaces_stay_distinct<DB: ObjectsStore>(
+    db: &DB,
+    owner: &UserId,
+    run: &str,
+) -> DbResult<()> {
+    let comment = |c: String| Attributes {
+        comment: Some(c),
+        ..Attributes::default()
+    };
+    let bare = comment(run.to_owned());
+    let padded = comment(format!("{run} "));
+    let a = create(db, owner, bare.clone()).await?;
+    let b = create(db, owner, padded.clone()).await?;
+    assert_eq!(
+        locate(db, owner, &bare, vec![]).await?,
+        set([&a]),
+        "Locate by a Comment without a trailing space"
+    );
+    assert_eq!(
+        locate(db, owner, &padded, vec![]).await?,
+        set([&b]),
+        "Locate by a Comment with a trailing space"
+    );
+    let attribute = |name: &str| {
+        vendor_filter(vec![VendorAttribute {
+            vendor_identification: "x".to_owned(),
+            attribute_name: name.to_owned(),
+            attribute_value: text(run),
+        }])
+    };
+    let bare_name = attribute("z");
+    let padded_name = attribute("z ");
+    let c = create(db, owner, bare_name.clone()).await?;
+    let d = create(db, owner, padded_name.clone()).await?;
+    assert_eq!(
+        locate(db, owner, &bare_name, vec![]).await?,
+        set([&c]),
+        "Locate by a Vendor Attribute name without a trailing space"
+    );
+    assert_eq!(
+        locate(db, owner, &padded_name, vec![]).await?,
+        set([&d]),
+        "Locate by a Vendor Attribute name with a trailing space"
+    );
+    for uid in [&a, &b, &c, &d] {
+        db.delete(uid).await?;
+    }
+    Ok(())
 }
 
 /// Vendor `x:y` with name `z` and vendor `x` with name `y:z` are two Vendor Attributes: a Locate
