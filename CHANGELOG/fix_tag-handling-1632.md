@@ -8,7 +8,7 @@
 - `POST` and `DELETE /v1/crypto/keys/{kid}/tags` on an HSM key (`hsm::…`) return `422 Unprocessable Entity` instead of `200 OK`: the tags of an HSM key are set when the key is created, and the edit was never saved. KMIP `AddAttribute` / `DeleteAttribute` already refused it ([#1632](https://github.com/Cosmian/kms/issues/1632))
 
 ### DB
-- The KV store and the Redis-findex administrator listing read object tags from the tag index instead of the JSON copy in the stored attributes, which can be stale for objects written by earlier versions ([#1632](https://github.com/Cosmian/kms/issues/1632))
+- The KV store and the Redis-findex administrator listing read object tags from the tag index instead of the JSON copy in the stored attributes, which can be stale for objects written by earlier versions. A KV record with no indexed tags falls back to that copy, as before ([#1632](https://github.com/Cosmian/kms/issues/1632))
 
 ---
 

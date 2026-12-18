@@ -49,7 +49,7 @@ use self::{
         MAX_KV_GENERATIONS, MAX_KV_LIST_CANDIDATES, MAX_KV_VERSIONS, PathLookup, PathMetadata,
         VersionEntry, authorize, create_object_operation, create_version_operation,
         destroy_version_operations, find_metadata, lookup_path, meta_tag, metadata_tags,
-        metadata_update_operation, now, save_metadata, secret_bytes, ttl_active_tag,
+        metadata_update_operation, now, save_metadata, secret_bytes, stored_tags, ttl_active_tag,
         validate_path_length, version_tag,
     },
     types::{
@@ -384,11 +384,8 @@ async fn find_version_object(
     let Some(version_owm) = kms.database.retrieve_object(&entry.object_uid).await? else {
         return Ok(None);
     };
-    // The tag index, not the JSON copy in the attributes, which can be stale.
     if version_owm.owner() != metadata_owm.owner()
-        || !kms
-            .database
-            .retrieve_tags(version_owm.id())
+        || !stored_tags(kms, &version_owm)
             .await?
             .contains(&version_tag(path, version))
     {

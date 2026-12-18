@@ -201,6 +201,53 @@ async fn arbitrary_json_round_trips_through_put_and_get() {
     assert_eq!(metadata.generation, 0);
 }
 
+/// A version record with no indexed tags (a Redis record written before the index held tags)
+/// is still read through the tag copy in its attributes, as before the index became the source.
+///
+/// Guards: Cosmian/kms#1632
+#[tokio::test]
+async fn version_without_indexed_tags_falls_back_to_the_attribute_copy() {
+    let kms = test_kms_instance().await;
+    let app = kv_app(kms.clone()).await;
+    let secret = json!({"k": "v"});
+    let (status, body) = send(
+        &app,
+        put_request("legacy/path", &secret, &json!({})),
+        "alice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (_, metadata) = path_metadata(&kms, "legacy/path").await;
+    let version_uid = metadata.versions[&1].object_uid.clone();
+    let stored = kms
+        .database
+        .retrieve_object(&version_uid)
+        .await
+        .expect("version lookup")
+        .expect("version exists");
+    kms.database
+        .update_object(
+            &version_uid,
+            stored.object(),
+            stored.attributes(),
+            Some(&HashSet::new()),
+        )
+        .await
+        .expect("clear indexed tags");
+    assert!(
+        kms.database
+            .retrieve_tags(&version_uid)
+            .await
+            .expect("tags")
+            .is_empty()
+    );
+
+    let (status, body) = send(&app, get_request("legacy/path"), "alice").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["data"], secret);
+}
+
 #[tokio::test]
 async fn versions_are_kept_and_version_zero_is_the_latest() {
     let app = kv_app(test_kms_instance().await).await;
