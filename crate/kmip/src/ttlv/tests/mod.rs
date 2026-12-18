@@ -1,5 +1,6 @@
 mod covercrypt_serialize;
 mod enum_names;
+mod json_ttlv_input;
 mod kmip_1_4_tests;
 mod kmip_2_1_tests;
 mod mongodb;
