@@ -65,7 +65,7 @@ under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 
-**764 vectors** across 16 categories (including KAT):
+**766 vectors** across 16 categories (including KAT):
 
 | Category | Vector Directory Name | KMIP Operations | Steps |
 |----------|-----------------------|-----------------|-------|
@@ -407,7 +407,9 @@ replays the steps sequentially.
 | Negative / Protocol | `negative/create_split_key_object_type_mismatch` | A CreateSplitKey request whose Object Type is neither Split Key nor the type of the key to split fails with Invalid_Object_Type (KMIP 2.1 Table 195) | 2 |
 | Negative / Protocol | `negative/create_split_key_parts_less_than_threshold` | A CreateSplitKey request where split_key_parts < split_key_threshold must be rejected. | 3 |
 | Negative / Protocol | `negative/create_split_key_threshold_too_low` | A CreateSplitKey request with split_key_threshold = 1 must be rejected by the server. | 3 |
+| Negative / CryptoParams | `negative/crypto_params/create_chacha20_fips` | A FIPS build refuses to create ChaCha20-Poly1305 and pure ChaCha20 symmetric keys (not FIPS-approved) instead of creating keys that could never be used | 2 |
 | Negative / CryptoParams | `negative/crypto_params/decrypt_wrong_mode` | Tests that decryption fails when using CBC mode to decrypt data that was encrypted with GCM | 3 |
+| Negative / CryptoParams | `negative/crypto_params/encrypt_chacha20_with_aes_key` | Encrypt and Decrypt naming pure ChaCha20 in their CryptographicParameters are refused on an AES-256 key: pure ChaCha20 runs only under a ChaCha20 key (key-usage separation, and the IV Length lock only covers ChaCha20 keys) | 3 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_chacha20_with_gcm_mode` | Documents that ChaCha20Poly1305 key with BlockCipherMode GCM succeeds — server routes to AES-256-GCM since GCM mode overrides the key's algorithm | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_caller_iv_fips` | A FIPS build generates every AES-GCM IV inside the FIPS module (SP 800-38D 9.1, FIPS 140-3 IG C.H) and refuses an IV supplied by the caller | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_invalid_tag_length` | Tests that AES-GCM encryption fails with an invalid authentication tag length | 2 |

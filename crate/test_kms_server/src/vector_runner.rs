@@ -3810,6 +3810,14 @@ ObjectType = "SymmetricKey"
             .await
     }
 
+    // A FIPS build refuses to create ChaCha20-Poly1305 and pure ChaCha20 keys.
+    #[cfg(not(feature = "non-fips"))]
+    #[tokio::test]
+    async fn test_neg_cp_create_chacha20_fips() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/crypto_params/create_chacha20_fips").await
+    }
+
     // MD5 is not FIPS-approved; this test documents that RSA-PSS/MD5 succeeds
     // only when the legacy OpenSSL provider is active (non-FIPS mode).
     #[cfg(feature = "non-fips")]
@@ -3836,6 +3844,14 @@ ObjectType = "SymmetricKey"
     async fn test_neg_cp_encrypt_chacha20_with_gcm_mode() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/crypto_params/encrypt_chacha20_with_gcm_mode")
+            .await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_neg_cp_encrypt_chacha20_with_aes_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/crypto_params/encrypt_chacha20_with_aes_key")
             .await
     }
 
