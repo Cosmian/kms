@@ -616,16 +616,39 @@ impl Database {
         .await
     }
 
-    /// [`Self::list_uids_for_tags`] on the main database only, for tags that only KMS-written
-    /// rows carry: an HSM store would enumerate and read every key of every slot, and one
-    /// failing slot would fail the lookup.
-    pub async fn list_main_store_uids_for_tags(
+    /// Reserve a NIST800-108-C derivation tuple in the main database (see
+    /// [`ObjectsStore::reserve_derivation`]): the master keys live in an HSM store, which keeps
+    /// no reservations. `true` when newly reserved, `false` when already reserved.
+    pub async fn reserve_derivation(
         &self,
-        tags: &HashSet<String>,
-    ) -> DbResult<HashSet<String>> {
-        self.record("list_uids_for_tags", async move {
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> DbResult<bool> {
+        self.record("reserve_derivation", async move {
             let db = self.get_object_store("").await?;
-            Ok(db.list_uids_for_tags(tags).await?)
+            Ok(db
+                .reserve_derivation(master_uid, keyset_base, label_digest, length_bits, counter)
+                .await?)
+        })
+        .await
+    }
+
+    /// The highest derivation counter reserved in the main database for the keyset, label
+    /// digest and length (see [`ObjectsStore::max_derivation_counter`]).
+    pub async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> DbResult<Option<u32>> {
+        self.record("max_derivation_counter", async move {
+            let db = self.get_object_store("").await?;
+            Ok(db
+                .max_derivation_counter(keyset_base, label_digest, length_bits)
+                .await?)
         })
         .await
     }

@@ -25,10 +25,10 @@ use crate::{
     tests::{
         database_tests::{
             atomic, block_cipher_mode_migration_after_json_deserialization, compare_and_swap_test,
-            count_non_destroyed_keys_test, create_duplicate_uid_test, find_due_for_rotation_test,
-            find_with_options_test, gcm_invocations_orphan_purge_test, gcm_invocations_test,
-            key_inventory_test, lifecycle_state_contract_test, ui_session_revocation_test,
-            update_if_version_test, wrapping_key_link_test,
+            count_non_destroyed_keys_test, create_duplicate_uid_test, derivation_reservations_test,
+            find_due_for_rotation_test, find_with_options_test, gcm_invocations_orphan_purge_test,
+            gcm_invocations_test, key_inventory_test, lifecycle_state_contract_test,
+            ui_session_revocation_test, update_if_version_test, wrapping_key_link_test,
         },
         list_uids_for_tags_test::list_uids_for_tags_test,
     },
@@ -146,6 +146,10 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
         get_redis_fixed_key(false)
     })
     .await?;
+    derivation_reservations_test(&get_redis_fixed_key(true).await?, || {
+        get_redis_fixed_key(false)
+    })
+    .await?;
     crate::stores::redis::redis_with_findex::tests::test_db_redis_revoked_ceremony_record_is_tombstoned()
         .await?;
     redis_kdf_salt_tests::test_redis_fresh_db_uses_random_salt().await?;
@@ -197,6 +201,10 @@ pub(crate) async fn test_db_sqlite() -> DbResult<()> {
     gcm_invocations_test(&get_sqlite(&db_file).await?).await?;
     ui_session_revocation_test(&get_sqlite(&db_file).await?).await?;
     gcm_invocations_orphan_purge_test(&get_sqlite(&db_file).await?, || {
+        SqlitePool::instantiate(&db_file, false, None)
+    })
+    .await?;
+    derivation_reservations_test(&get_sqlite(&db_file).await?, || {
         SqlitePool::instantiate(&db_file, false, None)
     })
     .await?;
@@ -265,6 +273,15 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     ui_session_revocation_test(&get_pgsql().await?).await?;
     lifecycle_state_contract_test(&get_pgsql().await?).await?;
     gcm_invocations_orphan_purge_test(&get_pgsql().await?, || async {
+        PgPool::instantiate(
+            option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms"),
+            false,
+            None,
+        )
+        .await
+    })
+    .await?;
+    derivation_reservations_test(&get_pgsql().await?, || async {
         PgPool::instantiate(
             option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms"),
             false,
@@ -1147,6 +1164,49 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         }
     }
 
+    // S10: `derivation_reservations` replicates, so a derivation reserved in one region is
+    // refused in the other. While partitioned, both regions can reserve the same tuple (the lag
+    // window); the identical rows then converge.
+    let keyset = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    let master = format!("{keyset}@1");
+    let digest = "c".repeat(64);
+    if !pg1
+        .reserve_derivation(&master, &keyset, &digest, 256, 1)
+        .await?
+    {
+        return Err(DbError::ServerError(
+            "S10 pg1: a fresh derivation tuple was refused".to_owned(),
+        ));
+    }
+    sync_both(&pg1, &pg2).await?;
+    if pg2
+        .reserve_derivation(&master, &keyset, &digest, 256, 1)
+        .await?
+    {
+        return Err(DbError::ServerError(
+            "S10: derivation_reservations was not replicated".to_owned(),
+        ));
+    }
+    set_replication(&pg1, &pg2, false).await?;
+    pg1.reserve_derivation(&master, &keyset, &digest, 256, 2)
+        .await?;
+    pg2.reserve_derivation(&master, &keyset, &digest, 256, 2)
+        .await?;
+    set_replication(&pg1, &pg2, true).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        let max = pg.max_derivation_counter(&keyset, &digest, 256).await?;
+        if max != Some(2)
+            || pg
+                .reserve_derivation(&master, &keyset, &digest, 256, 2)
+                .await?
+        {
+            return Err(DbError::ServerError(format!(
+                "S10 {name}: concurrent reservations did not converge (max {max:?})"
+            )));
+        }
+    }
+
     // Grants: whole-row last-update-wins is the accepted contract; the nodes must agree and
     // the row is either gone or holds both operations.
     let uid = new_object(false).await?;
@@ -1206,6 +1266,15 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
     ui_session_revocation_test(&get_mysql().await?).await?;
     lifecycle_state_contract_test(&get_mysql().await?).await?;
     gcm_invocations_orphan_purge_test(&get_mysql().await?, || async {
+        MySqlPool::instantiate(
+            option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms"),
+            false,
+            None,
+        )
+        .await
+    })
+    .await?;
+    derivation_reservations_test(&get_mysql().await?, || async {
         MySqlPool::instantiate(
             option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms"),
             false,
@@ -1405,6 +1474,32 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
     if !my2.is_ui_session_revoked(&sid).await? {
         return Err(DbError::ServerError(
             "G7b: ui_session_revocations was not replicated".to_owned(),
+        ));
+    }
+
+    // G7c: a derivation tuple reserved on one node is refused on the other, and a concurrent
+    // reservation of the same tuple on both nodes is won by exactly one (certification).
+    let keyset = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    let master = format!("{keyset}@1");
+    let digest = "c".repeat(64);
+    if !my1
+        .reserve_derivation(&master, &keyset, &digest, 256, 1)
+        .await?
+        || my2
+            .reserve_derivation(&master, &keyset, &digest, 256, 1)
+            .await?
+    {
+        return Err(DbError::ServerError(
+            "G7c: derivation_reservations was not replicated".to_owned(),
+        ));
+    }
+    let (r1, r2) = tokio::join!(
+        my1.reserve_derivation(&master, &keyset, &digest, 256, 2),
+        my2.reserve_derivation(&master, &keyset, &digest, 256, 2)
+    );
+    if !(r1? ^ r2?) {
+        return Err(DbError::ServerError(
+            "G7c: a concurrent derivation reservation was not won by exactly one node".to_owned(),
         ));
     }
 

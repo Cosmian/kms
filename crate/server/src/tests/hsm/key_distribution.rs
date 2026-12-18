@@ -224,7 +224,7 @@ pub(super) async fn test_hsm_key_distribution() -> KResult<()> {
     );
     assert_eq!(stored.object().wrapping_key_uid(), Some(kek_uid.clone()));
 
-    // 3. uniqueness: same tuple refused with the existing DK named, counter 43 accepted
+    // 3. uniqueness: same tuple refused without naming the existing DK, counter 43 accepted
     let err = kms
         .derive_key(
             derive_request(&mk_uid, &kek_uid, b"payments", 42, None)?,
@@ -232,7 +232,8 @@ pub(super) async fn test_hsm_key_distribution() -> KResult<()> {
         )
         .await
         .expect_err("a duplicate derivation must be refused");
-    assert!(err.to_string().contains(&dk_42), "{err}");
+    assert!(err.to_string().contains("already reserved"), "{err}");
+    assert!(!err.to_string().contains(&dk_42), "{err}");
     let dk_43 = format!("dk-43-{run}");
     kms.derive_key(
         derive_request(&mk_uid, &kek_uid, b"payments", 43, Some(&dk_43))?,

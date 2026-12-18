@@ -307,6 +307,8 @@ impl SqlitePool {
             sqlite_query("create-table-crls")?,
             sqlite_query("create-table-ui_session_revocations")?,
             sqlite_query("create-table-gcm_invocations")?,
+            sqlite_query("create-table-derivation_reservations")?,
+            sqlite_query("create-index-derivation_reservations-keyset")?,
             sqlite_query("create-table-cluster-nodes")?,
         ];
         let cleanup = [
@@ -316,6 +318,7 @@ impl SqlitePool {
             sqlite_query("clean-table-crls")?,
             sqlite_query("clean-table-ui_session_revocations")?,
             sqlite_query("clean-table-gcm_invocations")?,
+            sqlite_query("clean-table-derivation_reservations")?,
         ];
         let purge_gcm_invocations = sqlite_query("purge-orphan-gcm-invocations")?;
         let tombstone_revoked_co = sqlite_query("tombstone-revoked-crypto-officer-activations")?;
@@ -1276,6 +1279,51 @@ impl ObjectsStore for SqlitePool {
             )
             .await?;
         Ok(())
+    }
+
+    async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> InterfaceResult<bool> {
+        let sql = sqlite_query("reserve-derivation")?;
+        let params = (
+            master_uid.to_owned(),
+            label_digest.to_owned(),
+            length_bits,
+            counter,
+            keyset_base.to_owned(),
+        );
+        let inserted = self
+            .writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<usize, rusqlite::Error> {
+                    c.execute(sql, params)
+                },
+            )
+            .await?;
+        Ok(inserted == 1)
+    }
+
+    async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> InterfaceResult<Option<u32>> {
+        let sql = sqlite_query("max-derivation-counter")?;
+        let params = (keyset_base.to_owned(), label_digest.to_owned(), length_bits);
+        Ok(self
+            .reader()
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<Option<u32>, rusqlite::Error> {
+                    c.query_row(sql, params, |row| row.get(0))
+                },
+            )
+            .await?)
     }
 
     async fn count_non_destroyed_keys(&self) -> InterfaceResult<u64> {

@@ -7,8 +7,6 @@
 - HSM AES keys created with the `DeriveKey` usage mask (and no other) are derive-only master keys.
 - HSM models declare their support in `HsmCapabilities::key_distribution`; a model without key-template support refuses these operations. Kryoptic and Proteccio take part; neither stores the templates, so on them only the KMS-side guarantee level applies.
 
-- Known limitation: the uniqueness check and the next-counter choice of a derived key only look at keys owned by the caller. Two users deriving with the same parameters can obtain the same key twice (a duplicate, not a disclosure).
-
 ### CLI
 - `ckms derive-key --derivation-method nist800-108-c --key-id hsm::<model>::<slot>::<id> --counter <n> [--label <text>] --wrapping-key-id <hsm key>` derives a key in the HSM and stores it wrapped.
 - `ckms sym keys create --key-usage <usage>` (repeatable) sets the usage of the generated key, for example `derive-key` for an HSM master key.
@@ -24,10 +22,13 @@
 - The KMS never opens an `hsm-bound` key, nor any key wrapped under a distribution KEK: Decrypt, unwrapped Export/Get, unwrapped database Import and software Re-Key are refused.
 - Destroy of an HSM key that still wraps objects stored in the KMS database is refused (permission denied), for every owner of those objects.
 - A derived key can be derived into a database identifier only: an `hsm::` identifier in the Derive Key request is refused. The default unwrap types never apply to an `hsm-bound` key. A master key not marked sensitive is refused.
-- DeriveKey and Re-Key never reuse the counter of a destroyed derived key, so destroyed key material cannot be re-derived.
+- Each (master key generation, label, length, counter) is reserved for good in the new `derivation_reservations` table before the HSM derives, across all owners and distribution KEKs, and survives Destroy and Destroy with `remove`: DeriveKey of a reserved tuple is refused without naming the existing key, and Re-Key takes the counter after the highest one reserved.
 - Export lifts the Not Extractable check for an `hsm-bound` key only when it is stored wrapped under a distribution KEK; a client-set marker on any other object does not.
 - Re-Key of a derived key honours the Offset: the replacement is derived with the next counter and its Activation Date is now + Offset (Pre-Active until then), so scheduled rotation with a Rotate Offset no longer fails. An out-of-range Offset and request attributes are refused.
 - Import into an HSM is reserved to the HSM admin, like any other HSM object creation, and a distribution KEK cannot wrap a caller-chosen key (key-wrap Encrypt, or wrapping an object with it): it only wraps inside an HSM, through Derive Key.
+
+### Database
+- New `derivation_reservations` table (Redis-with-Findex: `derivation_reservations::*` and `derivation_max_counter::*` keys), created at startup; an older KMS ignores it. **Upgrade action:** on a multi-region PostgreSQL/Spock deployment, run `SELECT spock.repset_add_table('default', 'derivation_reservations');` on every node.
 
 ## Bug Fixes
 - `GetAttributes`, `Get` and `Export` of a retired keyset generation report `Rotate Latest = false`; they returned a stale `true` because Re-Key cleared the rotation flags only on the stored attributes, not on the copy inside the key block.

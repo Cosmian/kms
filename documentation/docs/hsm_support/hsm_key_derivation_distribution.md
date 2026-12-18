@@ -51,10 +51,10 @@ A database key as the base is refused (`NIST800-108-C is only supported for HSM 
 
 ### The counter and uniqueness
 
-The counter is not secret, and the KMS keeps it with each derived key. The same master key generation, label, counter, length and `KEK_S` always give the same key, so a second derivation with those values is refused with an error naming the existing key. An explicit counter is used as given; it does not have to grow.
+The counter is not secret, and the KMS keeps it with each derived key. The same master key generation, label, counter and length always give the same key material, whatever the owner or the `KEK_S` that wraps it. The KMS therefore reserves each (master key generation, label, length, counter) in the database before the HSM derives, across all owners and wrapping keys, and never releases it, not even when the derived key is destroyed or removed (Destroy with `remove`); see the [`derivation_reservations` table](../configuration/database/tables.md#derivation_reservations). A second derivation of a reserved tuple is refused with `Invalid_Field` (`DeriveKey: this label, counter and length are already reserved for this master key`), which names no existing key, owner or `KEK_S`. A derivation that fails after the reservation, for example on a non-conforming `KEK_S`, burns its counter. An explicit counter is used as given; it does not have to grow.
 
-!!! warning "Uniqueness is per owner and best effort"
-    The check, and the choice of the next counter by Re-Key, only look at derived keys **owned by the caller**. Two users deriving with the same parameters can obtain the same key twice, and a caller re-keying someone else's key may reuse a counter. The result is a duplicate of the same key, never a disclosure. The check is also best effort when two KMS nodes of a cluster derive at the same time.
+!!! note "Multi-region"
+    The reservation is atomic for every KMS instance sharing one database. Between the regions of an asynchronous multi-region PostgreSQL deployment, two regions can reserve the same tuple within the replication lag and derive the same key once each: a duplicate of the same key, never a disclosure.
 
 ## Distribute the key
 
@@ -87,7 +87,7 @@ Renewing a derived key is a new derivation. Derive again with the next counter, 
 ckms sym keys re-key --key-id dk-payments-42
 ```
 
-Re-Key derives from the latest generation of the master key, with the same label, length, usage and `KEK_S`, and the counter after the highest one of the family, destroyed keys included: a destroyed key's counter is never reused, by Re-Key or by DeriveKey. It checks the master key as DeriveKey does: Derive Key permission, Active state, process window, Derive Key usage and AES-256. The old key gets a replacement link and, if it was Active, becomes Deactivated. Distribute the new key as above, then retire the old copy on each HSM with Revoke and Destroy. Re-Key of an `hsm-bound` key without derivation metadata, such as an imported blob, is refused. Re-Key of an `hsm-bound` key refuses request `Attributes`; an `Offset` delays the new key's Activation Date, and the key stays Pre-Active until then.
+Re-Key derives from the latest generation of the master key, with the same label, length, usage and `KEK_S`, and the counter after the highest one reserved for that label and length on any generation of the master key, by any owner and under any `KEK_S`: the counter of a destroyed or removed key is never reused, by Re-Key or by DeriveKey. It checks the master key as DeriveKey does: Derive Key permission, Active state, process window, Derive Key usage and AES-256. The old key gets a replacement link and, if it was Active, becomes Deactivated. Distribute the new key as above, then retire the old copy on each HSM with Revoke and Destroy. Re-Key of an `hsm-bound` key without derivation metadata, such as an imported blob, is refused. Re-Key of an `hsm-bound` key refuses request `Attributes`; an `Offset` delays the new key's Activation Date, and the key stays Pre-Active until then.
 
 ## Guarantee levels
 

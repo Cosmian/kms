@@ -1193,6 +1193,57 @@ impl ObjectsStore for MySqlPool {
         Ok(())
     }
 
+    async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> InterfaceResult<bool> {
+        let sql = mysql_query("reserve-derivation")?;
+        for attempt in 0..MYSQL_DEADLOCK_MAX_RETRIES {
+            let mut conn = self.get_configured_conn().await?;
+            match conn
+                .exec_drop(
+                    sql,
+                    (master_uid, label_digest, length_bits, counter, keyset_base),
+                )
+                .await
+            {
+                Ok(()) => return Ok(conn.affected_rows() == 1),
+                // Galera: the other node certified the same row first; the retry sees it.
+                Err(mysql_async::Error::Server(e))
+                    if e.code == 1213 && attempt + 1 < MYSQL_DEADLOCK_MAX_RETRIES =>
+                {
+                    tokio::time::sleep(Duration::from_millis(mysql_deadlock_backoff_ms(attempt)))
+                        .await;
+                }
+                Err(e) => return Err(InterfaceError::from(DbError::from(e))),
+            }
+        }
+        Err(InterfaceError::from(DbError::DatabaseError(
+            "too much contention: too many attempts".to_owned(),
+        )))
+    }
+
+    async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> InterfaceResult<Option<u32>> {
+        let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
+        let max: Option<Option<u32>> = conn
+            .exec_first(
+                mysql_query("max-derivation-counter")?,
+                (keyset_base, label_digest, length_bits),
+            )
+            .await
+            .map_err(DbError::from)?;
+        Ok(max.flatten())
+    }
+
     async fn count_non_destroyed_keys(&self) -> InterfaceResult<u64> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         // Filters on the ObjectType attribute instead of parsing the full
@@ -1356,6 +1407,7 @@ impl Migrate for MySqlPool {
             "create-table-crls",
             "create-table-ui_session_revocations",
             "create-table-gcm_invocations",
+            "create-table-derivation_reservations",
             "create-table-cluster-nodes",
             "create-table-cron-locks",
             "create-table-cron-leases",
@@ -1468,6 +1520,7 @@ impl Migrate for MySqlPool {
                 "clean-table-crls",
                 "clean-table-ui_session_revocations",
                 "clean-table-gcm_invocations",
+                "clean-table-derivation_reservations",
             ] {
                 if let Some(sql) = queries.get(name) {
                     conn.query_drop(sql).await.map_err(DbError::from)?;

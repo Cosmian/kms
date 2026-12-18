@@ -270,7 +270,8 @@ impl FakeHsm {
     }
 
     /// Support `hsm-bound` key distribution: the derive-only master key keyset `MK_KEYSET` with
-    /// two generations, the conforming distribution KEK `kek_s` and the non-conforming `bad_kek`.
+    /// two generations, the conforming distribution KEKs `kek_s` and `kek_s2` and the
+    /// non-conforming `bad_kek`.
     fn with_distribution(mut self) -> Self {
         let plain = |byte, rotate_generation| FakeKey {
             bytes: Zeroizing::new(vec![byte; 32]),
@@ -283,7 +284,7 @@ impl FakeHsm {
         self.keys.insert(b"mk_g2".to_vec(), plain(8, 2));
         self.derive_only.insert(b"mk_g1".to_vec());
         self.derive_only.insert(b"mk_g2".to_vec());
-        for (id, byte) in [(&b"kek_s"[..], 9), (b"bad_kek", 10)] {
+        for (id, byte) in [(&b"kek_s"[..], 9), (b"kek_s2", 11), (b"bad_kek", 10)] {
             self.keys.insert(
                 id.to_vec(),
                 FakeKey {
@@ -295,6 +296,7 @@ impl FakeHsm {
             );
         }
         self.unwrap_templates.insert(b"kek_s".to_vec());
+        self.unwrap_templates.insert(b"kek_s2".to_vec());
         self.distribution = true;
         self.key_templates = true;
         self
@@ -518,7 +520,7 @@ impl HSM for FakeHsm {
             return not_supported();
         }
         let violation = match key_id {
-            b"kek_s" => return Ok(()),
+            b"kek_s" | b"kek_s2" => return Ok(()),
             b"bad_kek" => "CKA_DECRYPT must be FALSE",
             _ => "CKA_UNWRAP_TEMPLATE must be set",
         };
@@ -3814,8 +3816,12 @@ async fn test_destroy_of_a_referenced_hsm_key_is_refused() -> KResult<()> {
 /// generation is `hsm::0::mk_g2`).
 const MK_KEYSET: &str = "hsm::0::mk";
 const MK_LATEST: &str = "hsm::0::mk_g2";
-/// The conforming distribution KEK of `FakeHsm::with_distribution`.
+/// The conforming distribution KEKs of `FakeHsm::with_distribution`.
 const KEK_S: &str = "hsm::0::kek_s";
+const KEK_S2: &str = "hsm::0::kek_s2";
+/// The answer to a derivation tuple already reserved: it names no key, owner or KEK.
+const ALREADY_RESERVED: &str = "this label, counter and length are already reserved for this \
+                                master key";
 
 async fn kms_with_distribution_hsm() -> KResult<(Arc<KMS>, Arc<FakeHsm>)> {
     Box::pin(kms_with_given_fake_hsm(
@@ -3868,23 +3874,31 @@ async fn test_hsm_derive_key_orchestration() -> KResult<()> {
     };
     assert_eq!(blob.len(), 32 + 8, "AES-256 under AES-KWP");
 
-    // uniqueness: the same tuple is refused and names the existing DK; the next counter is fine
-    let err = derive(&kms, ADMIN, MK_KEYSET, KEK_S, 42, None)
-        .await
-        .expect_err("a duplicate derivation must be refused");
-    assert!(err.to_string().contains(&dk_42), "{err}");
+    // uniqueness: the same tuple is refused without naming the existing DK, also under another
+    // KEK_S (the derived material does not depend on it); the next counter is fine
+    for kek in [KEK_S, KEK_S2] {
+        let err = derive(&kms, ADMIN, MK_KEYSET, kek, 42, None)
+            .await
+            .expect_err("a duplicate derivation must be refused");
+        assert!(
+            matches!(&err, KmsError::Kmip21Error(ErrorReason::Invalid_Field, m)
+                if m == &format!("DeriveKey: {ALREADY_RESERVED}")),
+            "{err:?}"
+        );
+        assert!(!err.to_string().contains(&dk_42), "{err}");
+    }
     derive(&kms, ADMIN, MK_KEYSET, KEK_S, 43, Some("dk-43")).await?;
 
-    // KEK_S requirements and slot
-    let err = derive(&kms, ADMIN, MK_KEYSET, "hsm::0::bad_kek", 1, None)
+    // KEK_S requirements and slot (each failed derivation burns its counter)
+    let err = derive(&kms, ADMIN, MK_KEYSET, "hsm::0::bad_kek", 10, None)
         .await
         .expect_err("a non-conforming KEK must be refused");
     assert!(err.to_string().contains("CKA_DECRYPT"), "{err}");
-    let err = derive(&kms, ADMIN, MK_KEYSET, "hsm::0::wrapping_key", 1, None)
+    let err = derive(&kms, ADMIN, MK_KEYSET, "hsm::0::wrapping_key", 11, None)
         .await
         .expect_err("an ordinary key is not a distribution KEK");
     assert!(err.to_string().contains("CKA_UNWRAP_TEMPLATE"), "{err}");
-    let err = derive(&kms, ADMIN, MK_KEYSET, "hsm::1::kek_s", 1, None)
+    let err = derive(&kms, ADMIN, MK_KEYSET, "hsm::1::kek_s", 12, None)
         .await
         .expect_err("KEK_S must be on the slot of the master key");
     assert!(err.to_string().contains("same HSM slot"), "{err}");
@@ -3901,6 +3915,12 @@ async fn test_hsm_derive_key_orchestration() -> KResult<()> {
     assert!(matches!(err, KmsError::Unauthorized(_)), "{err:?}");
     grant(&kms, KEK_S, GRANTEE, KmipOperation::Encrypt).await?;
     derive(&kms, GRANTEE, MK_KEYSET, KEK_S, 2, None).await?;
+    // another owner cannot re-derive ADMIN's key, nor learn its identifier
+    let err = derive(&kms, GRANTEE, MK_KEYSET, KEK_S, 42, None)
+        .await
+        .expect_err("another owner must not re-derive an existing key");
+    assert!(err.to_string().contains(ALREADY_RESERVED), "{err}");
+    assert!(!err.to_string().contains(&dk_42), "{err}");
 
     // the master key is sensitive: the HSM refuses to export it, so the KMS holds a stub and
     // derivation cannot have used its bytes (the control shows a plain key's bytes would show)
@@ -4099,8 +4119,8 @@ async fn test_hsm_derive_key_refusals() -> KResult<()> {
     Ok(())
 }
 
-/// A destroyed derived key keeps its counter: neither `DeriveKey` nor Re-Key re-derives its
-/// material.
+/// A derived key destroyed and removed from the database keeps its counter: neither `DeriveKey`
+/// nor Re-Key re-derives (resurrects) its material.
 #[tokio::test]
 async fn test_hsm_bound_destroyed_counter_is_never_reused() -> KResult<()> {
     let (kms, _hsm) = kms_with_distribution_hsm().await?;
@@ -4123,17 +4143,18 @@ async fn test_hsm_bound_destroyed_counter_is_never_reused() -> KResult<()> {
     kms.destroy(
         Destroy {
             unique_identifier: Some(text_uid(&dk_2)),
-            remove: false,
+            remove: true,
             cascade: true,
             expected_object_type: None,
         },
         &admin,
     )
     .await?;
+    assert!(kms.database.retrieve_object(&dk_2).await?.is_none());
     let err = derive(&kms, ADMIN, MK_KEYSET, KEK_S, 2, None)
         .await
-        .expect_err("a destroyed key's counter must stay taken");
-    assert!(err.to_string().contains(&dk_2), "{err}");
+        .expect_err("a removed key's counter must stay taken");
+    assert!(err.to_string().contains(ALREADY_RESERVED), "{err}");
     let next = kms
         .rekey(
             ReKey {

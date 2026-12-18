@@ -51,6 +51,8 @@ pub(crate) struct HsmDerivation<'a> {
     pub label: &'a [u8],
     pub counter: u32,
     pub length_in_bits: usize,
+    /// The KMIP operation (`DeriveKey`, `ReKey`) that prefixes the error messages.
+    pub operation: &'a str,
 }
 
 /// The derived key as it is stored: wrapped under `KEK_S`, tagged `hsm-bound`.
@@ -146,27 +148,6 @@ pub(crate) async fn derive_key_nist800_108c(
         .unwrap_or_else(|| base_handle.as_str().to_owned());
     check_master_key(kms, user, &base_uid).await?;
 
-    let keyset_base = ObjectHandle::from(base_uid.as_str())
-        .hsm_parts()?
-        .full_base_uid();
-    let family = derived_family(kms, user, &keyset_base).await?;
-    if let Some((existing_uid, _)) = family.iter().find(|(_, existing)| {
-        existing.derivation_counter(kms.vendor_id()) == Some(counter)
-            && existing.derivation_label(kms.vendor_id()) == Some(label)
-            && existing.cryptographic_length == attributes.cryptographic_length
-            && existing.get_link(LinkType::DerivationBaseObjectLink)
-                == Some(LinkedObjectIdentifier::TextString(base_uid.clone()))
-            && wrapping_kek(existing).as_deref() == Some(kek_uid.as_str())
-    }) {
-        kms_bail!(KmsError::Kmip21Error(
-            ErrorReason::Invalid_Field,
-            format!(
-                "DeriveKey: {existing_uid} already holds the key derived from {base_uid} with \
-                 this label, counter, length and wrapping key"
-            )
-        ));
-    }
-
     let uid = requested_derived_object_id(&request.attributes);
     // An `hsm::` identifier would route the create to the HSM, which would ignore the wrapped
     // blob and generate an unrelated random key: the derived key is stored in the database.
@@ -187,6 +168,7 @@ pub(crate) async fn derive_key_nist800_108c(
             label,
             counter,
             length_in_bits,
+            operation: "DeriveKey",
         },
         usage_mask,
     )
@@ -278,18 +260,20 @@ async fn check_master_key(kms: &KMS, user: &UserId, base_uid: &str) -> KResult<(
     Ok(())
 }
 
-/// The KEK a stored wrapped key names, if any.
-fn wrapping_kek(attributes: &Attributes) -> Option<String> {
-    match attributes.get_link(LinkType::WrappingKeyLink)? {
-        LinkedObjectIdentifier::TextString(uid) => Some(uid),
-        _ => None,
-    }
+/// The SHA-256 hex digest of a derivation label: how the reservations name a label of any
+/// length in a fixed-size database index.
+fn label_digest(label: &[u8]) -> String {
+    hex::encode(openssl::sha::sha256(label))
 }
 
 /// Run the derivation in the HSM that holds `derivation.base_uid` and build the `hsm-bound`
 /// object that stores the result wrapped under `derivation.kek_uid`.
 ///
 /// The caller must hold `Encrypt` on the KEK (the same grant as any wrapping with an HSM key).
+/// The derived material depends only on the master key generation, the label, the counter and
+/// the length, so the tuple is reserved for good before the HSM derives (see
+/// `ObjectsStore::reserve_derivation`): a tuple already reserved, by any owner, under any KEK, or
+/// for a key since destroyed or removed, is refused without naming the existing key.
 /// The returned attributes carry the lifecycle state, the derivation metadata, the
 /// `DerivationBaseObjectLink` and the `_derived_from` tag.
 pub(crate) async fn derive_hsm_bound_key(
@@ -304,6 +288,7 @@ pub(crate) async fn derive_hsm_bound_key(
         label,
         counter,
         length_in_bits,
+        operation,
     } = *derivation;
     if !kms
         .is_user_authorized_with_get_wildcard(kek_uid, user, KmipOperation::Encrypt)
@@ -314,6 +299,26 @@ pub(crate) async fn derive_hsm_bound_key(
         )));
     }
     let base_parts = ObjectHandle::from(base_uid).hsm_parts()?;
+    // Reserved before the HSM call: a derivation that fails afterwards burns its counter.
+    if !kms
+        .database
+        .reserve_derivation(
+            base_uid,
+            &base_parts.full_base_uid(),
+            &label_digest(label),
+            u32::try_from(length_in_bits)?,
+            counter,
+        )
+        .await?
+    {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            format!(
+                "{operation}: this label, counter and length are already reserved for this \
+                 master key"
+            )
+        ));
+    }
     let wrapped = {
         let oracles = kms.crypto_oracles.read().await;
         let oracle = oracles.get(&base_parts.prefix).ok_or_else(|| {
@@ -394,36 +399,6 @@ pub(crate) async fn derive_hsm_bound_key(
     })
 }
 
-/// Every `hsm-bound` key of `user` derived from the master keyset `keyset_base`
-/// (`hsm::<prefix>::<slot>::<id>`, no generation), with their attributes.
-///
-/// Destroyed keys are included: their counters stay taken, so neither `DeriveKey` nor Re-Key can
-/// re-derive (resurrect) a destroyed key's material. A key removed from the database (Destroy
-/// with `remove`) loses that protection.
-///
-/// Known limitation: the scan is per owner. Two users deriving the same (master key, label,
-/// counter, length, `KEK_S`) are not told apart, and Re-Key picks the next counter among the
-/// caller's own keys. The result is a duplicate of the same key, never a disclosure; the
-/// uniqueness check is best-effort, as it already is across cluster nodes.
-pub(crate) async fn derived_family(
-    kms: &KMS,
-    user: &UserId,
-    keyset_base: &str,
-) -> KResult<Vec<(String, Attributes)>> {
-    let tags = HashSet::from([derived_from_tag(keyset_base)]);
-    let mut family = Vec::new();
-    // `_derived_from` tags exist only on database rows.
-    for uid in kms.database.list_main_store_uids_for_tags(&tags).await? {
-        let Some(owm) = kms.database.retrieve_object(&uid).await? else {
-            continue;
-        };
-        if owm.owner() == user {
-            family.push((uid, owm.attributes().clone()));
-        }
-    }
-    Ok(family)
-}
-
 /// What Re-Key needs to repeat a derivation: read from the stored `hsm-bound` key.
 struct DerivationSource {
     label: Vec<u8>,
@@ -489,7 +464,7 @@ pub(crate) fn check_rederivable(
 
 /// Re-Key of an `hsm-bound` derived key: derive again, with the same label, length, usage and
 /// `KEK_S`, from the latest generation of the master key keyset and with the counter after the
-/// highest one the family already uses.
+/// highest one reserved for this label and length on any generation of the keyset.
 pub(crate) async fn rederive_hsm_bound_key(
     kms: &KMS,
     user: &UserId,
@@ -507,15 +482,16 @@ pub(crate) async fn rederive_hsm_bound_key(
     .await?
     .unwrap_or_else(|| source.keyset_base.clone());
     check_master_key(kms, user, &latest).await?;
-    let highest = derived_family(kms, user, &source.keyset_base)
+    let highest = kms
+        .database
+        .max_derivation_counter(
+            &source.keyset_base,
+            &label_digest(&source.label),
+            u32::try_from(source.length_in_bits)?,
+        )
         .await?
-        .iter()
-        .filter(|(_, family)| {
-            family.derivation_label(vendor_id) == Some(source.label.as_slice())
-                && wrapping_kek(family).as_deref() == Some(source.kek_uid.as_str())
-        })
-        .filter_map(|(_, family)| family.derivation_counter(vendor_id))
-        .fold(source.counter, u32::max);
+        .unwrap_or_default()
+        .max(source.counter);
     let counter = highest.checked_add(1).ok_or_else(|| {
         KmsError::InvalidRequest(
             "ReKey: the derivation counter space (u32) of this key family is exhausted".to_owned(),
@@ -530,6 +506,7 @@ pub(crate) async fn rederive_hsm_bound_key(
             label: &source.label,
             counter,
             length_in_bits: source.length_in_bits,
+            operation: "ReKey",
         },
         source.usage_mask,
     )
