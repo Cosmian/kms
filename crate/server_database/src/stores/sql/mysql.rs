@@ -2466,6 +2466,7 @@ mod tests {
             assert!(is_mysql_deadlock(&retryable), "{retryable}");
         }
         for fatal in [
+            "",
             "ERROR 1062 (23000): Duplicate entry 'a' for key 'objects.PRIMARY'",
             "ERROR 1180 (HY000): Got error 28 - 'No space left on device' during COMMIT",
         ] {
