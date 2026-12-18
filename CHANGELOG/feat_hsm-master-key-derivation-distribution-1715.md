@@ -29,6 +29,7 @@
 
 ## Bug Fixes
 - `GetAttributes` on a retired keyset generation reports `Rotate Latest = false`; it returned a stale `true` because the copy inside the key block took precedence over the stored attributes.
+- `ckms sym keys re-key --key-id` help text describes the key identifier (it described tags).
 
 ## Build
 - `mise run test:hsm:kryoptic` configures and initialises a second Kryoptic token (`HSM_SLOT_ID_2`) for the two-slot key distribution test.

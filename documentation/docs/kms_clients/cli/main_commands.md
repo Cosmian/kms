@@ -5678,7 +5678,7 @@ Refresh an existing symmetric key
 ### Usage
 `ckms sym keys re-key [options]`
 ### Arguments
-`--key-id [-k] <KEY_ID>` The tag to associate with the key. To specify multiple tags, use the option multiple times
+`--key-id [-k] <KEY_ID>` The unique identifier of the symmetric key to re-key, or a keyset name (`name` or `name@latest` selects the latest generation)
 
 
 
