@@ -108,7 +108,7 @@ jobs:
       timeout: ${{ matrix.timeout }}
       environment: ${{ matrix.environment }}
       # real HSMs: the hsm:* legs
-      skip: ${{ matrix.suite == 'hsm' && 'hsm:crypt2pay hsm:proteccio' || '' }}
+      skip: ${{ matrix.suite == 'hsm' && 'hsm:crypt2pay hsm:idemia-sphere hsm:proteccio' || '' }}
       bench: ${{ matrix.bench }}
     secrets:
       DOCKERHUB_USERNAME: ${{ matrix.setup == 'nix' && !contains(fromJSON('["ui","cloud","xks-remote","hsm:crypt2pay","hsm:proteccio"]'), matrix.suite)
