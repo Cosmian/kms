@@ -392,6 +392,13 @@ fn decrypt_bulk(
                         "Decrypt bulk: indexing slicing failed for nonce".to_owned(),
                     )
                 })?;
+                if sym_cipher.is_chacha20() {
+                    chacha20_nonce_length(
+                        request.cryptographic_parameters.as_ref(),
+                        owm.attributes().cryptographic_parameters.as_ref(),
+                        Some(nonce),
+                    )?;
+                }
                 let ciphertext = &nonce_ciphertext_tag
                     .get(nonce_size..nonce_ciphertext_tag.len() - sym_cipher.tag_size())
                     .ok_or_else(|| {
@@ -733,12 +740,12 @@ fn chacha20_decryption_nonce<'a>(
             ErrorReason::Missing_Initialization_Vector,
             "missing-iv".to_owned(),
         )),
-        Some([]) => Ok(Cow::Owned(vec![
-            0_u8;
-            chacha20_nonce_length(
-                request, stored, None
-            )?
-        ])),
+        Some([]) => {
+            let zero = vec![0_u8; chacha20_nonce_length(request, stored, None)?];
+            // An all-zero 12-byte nonce falls under the zero-prefix rule.
+            chacha20_nonce_length(request, stored, Some(&zero))?;
+            Ok(Cow::Owned(zero))
+        }
         Some(iv) => {
             chacha20_nonce_length(request, stored, Some(iv))?;
             Ok(Cow::Borrowed(iv))

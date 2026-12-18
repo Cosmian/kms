@@ -329,7 +329,22 @@ pub(super) fn encrypt_bulk(
                     Cow::Borrowed(EMPTY_SLICE)
                 } else if cipher.is_chacha20() {
                     let stored = owm.attributes().cryptographic_parameters.as_ref();
-                    chacha20_encryption_nonce(request, stored, rng)?.0
+                    let nonce = chacha20_encryption_nonce(request, stored, rng)?.0;
+                    // Bulk decryption reads a prefix of this length back.
+                    let prefix = chacha20_nonce_length(
+                        request.cryptographic_parameters.as_ref(),
+                        stored,
+                        None,
+                    )?;
+                    if nonce.len() != prefix {
+                        return Err(KmsError::Kmip21Error(
+                            ErrorReason::Invalid_Field,
+                            format!(
+                                "a bulk ChaCha20 nonce must be {prefix} bytes, as set by IV Length"
+                            ),
+                        ));
+                    }
+                    nonce
                 } else {
                     match request.i_v_counter_nonce.as_deref().map(Vec::as_slice) {
                         Some(n) => Cow::Borrowed(n),
@@ -1513,6 +1528,64 @@ mod chacha20_tests {
         let generated = round_trip(&kms, &user, &uid, None, None).await;
         assert_eq!(generated.len(), 12);
         assert_ne!(generated[..4], [0; 4]);
+        // Decrypt applies the pin too.
+        invalid_field(
+            kms.decrypt(decrypt(&uid, b"m", &N8, None), &user).await,
+            "a 8-byte ChaCha20 nonce does not match IV Length 96 bits",
+        );
+    }
+
+    /// Decrypt applies the zero-prefix rule to an empty IV (read as all-zero) and to bulk items.
+    #[tokio::test]
+    async fn test_chacha20_unpinned_decrypt_zero_prefix_paths() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let uid = chacha20_key(&kms, &user, &[7; 32], None).await;
+        invalid_field(
+            kms.decrypt(decrypt(&uid, b"m", &[], Some(96)), &user).await,
+            "first 4 bytes are zero",
+        );
+        let mut item = N12_ZERO_PREFIX.to_vec();
+        item.extend_from_slice(b"ciphertext");
+        let bulk = BulkData::from(vec![item]).serialize().unwrap().to_vec();
+        let request = Decrypt {
+            unique_identifier: Some(uid.clone()),
+            cryptographic_parameters: Some(params(96)),
+            data: Some(bulk),
+            ..Decrypt::default()
+        };
+        invalid_field(kms.decrypt(request, &user).await, "first 4 bytes are zero");
+    }
+
+    /// A bulk item's nonce prefix length is fixed by IV Length: a supplied nonce of another
+    /// length would make the item undecryptable.
+    #[tokio::test]
+    async fn test_chacha20_bulk_supplied_nonce_length() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let uid = chacha20_key(&kms, &user, &[7; 32], None).await;
+        let bulk = BulkData::from(vec![b"only".to_vec()])
+            .serialize()
+            .unwrap()
+            .to_vec();
+        invalid_field(
+            kms.encrypt(encrypt(&uid, &bulk, Some(&N12), None), &user)
+                .await,
+            "bulk ChaCha20 nonce must be 8 bytes",
+        );
+        let encrypted = kms
+            .encrypt(encrypt(&uid, &bulk, Some(&N8), None), &user)
+            .await
+            .unwrap()
+            .data
+            .unwrap();
+        let request = Decrypt {
+            unique_identifier: Some(uid.clone()),
+            data: Some(encrypted.to_vec()),
+            ..Decrypt::default()
+        };
+        let decrypted = kms.decrypt(request, &user).await.unwrap().data.unwrap();
+        assert_eq!(decrypted.as_slice(), bulk.as_slice());
     }
 
     #[tokio::test]

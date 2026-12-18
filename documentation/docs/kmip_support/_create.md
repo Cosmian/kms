@@ -20,6 +20,8 @@ Other object types return `Invalid_Object_Type`.
 
 Cryptographic Domain Parameters on a symmetric key or secret data return `Invalid_Attribute`.
 A request that breaches the server constraints (see Set Constraints) returns `Constraint_Violation`.
+In FIPS mode, a ChaCha20 symmetric key returns `Unsupported_Cryptographic_Parameters` ("ChaCha20 is not available in
+FIPS mode").
 
 ## Example - Symmetric Key
 

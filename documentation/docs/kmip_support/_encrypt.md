@@ -60,8 +60,8 @@ IV and tag rules:
     - A request `IV Length` must be `64` or `96`, match the key's pin and match the length of a supplied nonce;
     otherwise the request fails with `Invalid Field`.
     - With no nonce in the request, the server generates 12 bytes with a non-zero prefix when the request or key
-    `IV Length` is `96`, else 8 bytes. Bulk encryption prefixes each item with a nonce of that length, and bulk
-    decryption reads a prefix of that length.
+    `IV Length` is `96`, else 8 bytes. Bulk encryption prefixes each item with a nonce of that length (a nonce
+    supplied for a single bulk item must have it), and bulk decryption reads a prefix of that length.
 - `Random IV` set to false with no IV in the request fails with `Missing Initialization Vector`.
 - `Fixed Field Length`, `Invocation Field Length`, `Counter Length` and `Initial Counter Value` fail with
   `Unsupported Cryptographic Parameters`.
