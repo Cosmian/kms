@@ -437,6 +437,39 @@ fn request_without_data(request: &Encrypt) -> Encrypt {
     }
 }
 
+/// Encrypt with the FPE-FF1 algorithm.
+#[cfg(feature = "non-fips")]
+fn encrypt_fpe_ff1(owm: &ObjectWithMetadata, request: &Encrypt) -> KResult<EncryptResponse> {
+    let plaintext = request.data.as_ref().ok_or_else(|| {
+        KmsError::InvalidRequest("Encrypt: data to encrypt must be provided".to_owned())
+    })?;
+    let ciphertext = encrypt_fpe(
+        owm.object().key_block()?.key_bytes_ref()?,
+        plaintext,
+        request
+            .authenticated_encryption_additional_data
+            .as_deref()
+            .map(Vec::as_slice),
+        request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
+    )
+    .map_err(|e| KmsError::CryptographicError(format!("FPE encrypt failed: {e}")))?;
+    Ok(EncryptResponse {
+        unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+        data: Some(ciphertext.into()),
+        i_v_counter_nonce: None,
+        correlation_value: request.correlation_value.clone(),
+        authenticated_encryption_tag: None,
+    })
+}
+
+/// FPE-FF1 is not an approved algorithm: refused in FIPS mode.
+#[cfg(not(feature = "non-fips"))]
+fn encrypt_fpe_ff1(_owm: &ObjectWithMetadata, _request: &Encrypt) -> KResult<EncryptResponse> {
+    Err(KmsError::NotSupported(
+        "FPE_FF1 encryption is not supported in FIPS mode".to_owned(),
+    ))
+}
+
 fn encrypt_with_symmetric_key(
     request: &Encrypt,
     owm: &ObjectWithMetadata,
@@ -453,35 +486,8 @@ fn encrypt_with_symmetric_key(
         .or_else(|| key_block.cryptographic_algorithm().copied())
         .unwrap_or(CryptographicAlgorithm::AES);
 
-    #[cfg(not(feature = "non-fips"))]
     if cryptographic_algorithm == CryptographicAlgorithm::FPE_FF1 {
-        return Err(KmsError::NotSupported(
-            "FPE_FF1 encryption is not supported in FIPS mode".to_owned(),
-        ));
-    }
-
-    #[cfg(feature = "non-fips")]
-    if cryptographic_algorithm == CryptographicAlgorithm::FPE_FF1 {
-        let plaintext = request.data.as_ref().ok_or_else(|| {
-            KmsError::InvalidRequest("Encrypt: data to encrypt must be provided".to_owned())
-        })?;
-        let ciphertext = encrypt_fpe(
-            key_block.key_bytes_ref()?,
-            plaintext,
-            request
-                .authenticated_encryption_additional_data
-                .as_deref()
-                .map(Vec::as_slice),
-            request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
-        )
-        .map_err(|e| KmsError::CryptographicError(format!("FPE encrypt failed: {e}")))?;
-        return Ok(EncryptResponse {
-            unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
-            data: Some(ciphertext.into()),
-            i_v_counter_nonce: None,
-            correlation_value: request.correlation_value.clone(),
-            authenticated_encryption_tag: None,
-        });
+        return encrypt_fpe_ff1(owm, request);
     }
     let (key_bytes, aead) = get_key_and_cipher(request, owm)?;
     let plaintext = request.data.as_ref().ok_or_else(|| {
@@ -1317,6 +1323,33 @@ fn encrypt_with_rsa(
     Ok(ciphertext)
 }
 
+/// No key `Attributes` are available when encrypting with a raw certificate: an ECIES-capable
+/// certificate key falls back to strict `PKey`-id enforcement.
+#[cfg(feature = "non-fips")]
+fn certificate_ecies_refusal(
+    server_params: &ServerParams,
+    key_id: &str,
+    public_key: &PKey<Public>,
+) -> Option<KmsError> {
+    match public_key.id() {
+        Id::EC | Id::X25519 | Id::ED25519 => {
+            enforce_ecies_fixed_suite_for_pkey_id(server_params, "Encrypt", key_id, public_key.id())
+                .err()
+        }
+        _ => None,
+    }
+}
+
+/// ECIES does not exist in a FIPS build.
+#[cfg(not(feature = "non-fips"))]
+const fn certificate_ecies_refusal(
+    _server_params: &ServerParams,
+    _key_id: &str,
+    _public_key: &PKey<Public>,
+) -> Option<KmsError> {
+    None
+}
+
 fn encrypt_with_certificate(
     request: &Encrypt,
     server_params: &ServerParams,
@@ -1332,21 +1365,8 @@ fn encrypt_with_certificate(
     let public_key = cert.public_key().map_err(|e| {
         KmipError::ConversionError(format!("invalid certificate public key: error: {e:?}"))
     })?;
-    // No key `Attributes` are available when encrypting with a raw certificate.
-    // If the certificate key is an ECIES-capable key type, fall back to strict PKey-id enforcement.
-    #[cfg(feature = "non-fips")]
-    {
-        match public_key.id() {
-            Id::EC | Id::X25519 | Id::ED25519 => {
-                enforce_ecies_fixed_suite_for_pkey_id(
-                    server_params,
-                    "Encrypt",
-                    key_id,
-                    public_key.id(),
-                )?;
-            }
-            _ => {}
-        }
+    if let Some(error) = certificate_ecies_refusal(server_params, key_id, &public_key) {
+        return Err(error);
     }
     encrypt_with_pkey(
         request,
