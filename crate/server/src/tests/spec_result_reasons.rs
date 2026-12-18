@@ -1,5 +1,5 @@
 //! KMIP 2.1 result reasons and eligibility rules checked against the specification text
-//! (issue #1686 and the KMIPKit report #1674).
+//! (issue #1686 and the `KMIPKit` report #1674).
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{ErrorReason, PaddingMethod, RevocationReason, RevocationReasonCode},

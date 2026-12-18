@@ -81,12 +81,12 @@ impl CryptoOpSpec for SignatureVerifyOp {
             // the public component is extracted at execution time.
             // Use Verify mask with lenient=true so imported keys without an explicit mask
             // still work.
-            Object::PublicKey { .. } | Object::PrivateKey { .. } => {
-                owm.has_usage_mask(CryptographicUsageMask::Verify, true)
-            }
             // KMIP 2.1 §2.1: a Certificate is a Managed Cryptographic Object; its public key
             // verifies (no chain or trust validation), as for Encrypt
-            Object::PGPKey { .. } | Object::Certificate { .. } => {
+            Object::PublicKey { .. }
+            | Object::PrivateKey { .. }
+            | Object::PGPKey { .. }
+            | Object::Certificate { .. } => {
                 owm.has_usage_mask(CryptographicUsageMask::Verify, true)
             }
             _ => false,

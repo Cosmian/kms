@@ -20,6 +20,9 @@ impl Tag {
         use KmipOperation::{AddAttribute, DeleteAttribute};
 
         match (self, operation) {
+            // KMIP 2.1 §4.34 "MAY be set by the client": one Add Attribute on an object without
+            // it (a second one is Attribute_Single_Valued); never set, modified or deleted.
+            (Self::NISTKeyType, AddAttribute) => Allowed,
             // Read-only attributes (KMIP 2.1 §4 rule tables: modifiable by server No,
             // modifiable by client No, deletable by client No) SHALL NOT be added
             // (§6.1.2), set (§6.1.51), modified (§6.1.34) or deleted (§6.1.13).
@@ -58,7 +61,8 @@ impl Tag {
                 | Self::LastChangeDate
                 | Self::NeverExtractable
                 | Self::RotateLatest
-                | Self::State,
+                | Self::State
+                | Self::NISTKeyType,
                 _,
             )
             // Modifiable by client, but "Deletable by client: No".
@@ -71,10 +75,6 @@ impl Tag {
                 DeleteAttribute,
             )
             | (Self::RotateAutomatic, AddAttribute | DeleteAttribute) => ServerManaged,
-            // KMIP 2.1 §4.34 "MAY be set by the client": one Add Attribute on an object without
-            // it (a second one is Attribute_Single_Valued); never set, modified or deleted.
-            (Self::NISTKeyType, AddAttribute) => Allowed,
-            (Self::NISTKeyType, _) => ServerManaged,
             // Attributes that weaken or redirect key usage need ownership or an explicit grant
             // of the edit operation: a generic `Get` grant is not enough.
             (
