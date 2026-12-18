@@ -63,6 +63,28 @@ SPEC_FILES = {
     '3.0': 'v3.0/kmip-spec-v3.0-csd01.html',
 }
 
+# The items of the KMIP 2.x "Certificate Attributes" section (2.0 §4.6). They are rows of a
+# table, not section headings, so the heading parser does not see them; KMIP 1.4 only assigns
+# them tags.
+CERTIFICATE_ATTRIBUTE_ITEMS = frozenset(
+    f'Certificate {role} {item}'
+    for role in ('Subject', 'Issuer')
+    for item in (
+        'CN',
+        'O',
+        'OU',
+        'Email',
+        'C',
+        'ST',
+        'L',
+        'UID',
+        'Serial Number',
+        'Title',
+        'DC',
+        'DN Qualifier',
+    )
+)
+
 
 def normalize_operation_name(op_name: str) -> str:
     """
@@ -893,6 +915,8 @@ def get_attributes_in_spec_version(version: str) -> Set[str]:
                     continue
                 attrs.add(name)
             if attrs:
+                if 'Certificate Attributes' in attrs:
+                    attrs |= CERTIFICATE_ATTRIBUTE_ITEMS
                 return attrs
         except Exception as exc:
             print(f'  Warning: Failed to parse spec {version}: {exc}', file=sys.stderr)
@@ -975,25 +999,7 @@ def get_attributes_in_spec_version(version: str) -> Set[str]:
     v20: Set[str] = {
         'Key Format Type',
         'Certificate Attributes',
-        # KMIP 2.0 §4.6 Certificate Attributes items (KMIP 1.4 only assigns them tags)
-        *(
-            f'Certificate {role} {item}'
-            for role in ('Subject', 'Issuer')
-            for item in (
-                'CN',
-                'O',
-                'OU',
-                'Email',
-                'C',
-                'ST',
-                'L',
-                'UID',
-                'Serial Number',
-                'Title',
-                'DC',
-                'DN Qualifier',
-            )
-        ),
+        *CERTIFICATE_ATTRIBUTE_ITEMS,
         'Opaque Data Type',
         'Short Unique Identifier',
         'NIST Key Type',
