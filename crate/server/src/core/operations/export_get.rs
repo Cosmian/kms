@@ -97,11 +97,11 @@ pub(crate) fn check_extractable_and_sensitive(
     // For PKCS#12 export, the password is recovered from the key wrapping spec's
     // encryption_key_information. A dummy wrapping spec with no password would yield
     // an empty password and return sensitive key material unprotected.
-    // The export path never wraps PGP keys, Opaque Objects or Split Keys, so a wrapping
-    // specification does not protect them.
+    // The export path never wraps PGP keys or Opaque Objects, so a wrapping specification does
+    // not protect them.
     let unwrappable = matches!(
         owm.object().object_type(),
-        ObjectType::PGPKey | ObjectType::OpaqueObject | ObjectType::SplitKey
+        ObjectType::PGPKey | ObjectType::OpaqueObject
     );
     let is_wrapped = if is_pkcs12 {
         key_wrapping_specification
@@ -555,6 +555,15 @@ pub(crate) async fn export_get_with_protocol_version(
                 ObjectType::SplitKey,
             ))
             .await?;
+            // KMIP 2.1 §4.55: a Sensitive share leaves only wrapped, like a symmetric key
+            if let Some(kws) = &request.key_wrapping_specification {
+                if owm.object().is_wrapped() {
+                    let unwrapped =
+                        Box::pin(kms.get_unwrapped(owm.id(), owm.object(), user)).await?;
+                    owm.set_object(unwrapped);
+                }
+                wrap_export_object(owm.object_mut(), kws, kms, user, strip_kmip2_0_rotate).await?;
+            }
         }
         ObjectType::CertificateRequest => {
             kms_bail!(

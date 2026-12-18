@@ -938,6 +938,112 @@ mod tests {
         Ok(())
     }
 
+    /// KMIP 2.1 §4.55: a Sensitive share cannot be retrieved "unless it is wrapped by another
+    /// key": a Get wrapped by an AES key succeeds and unwraps to the stored share bytes.
+    #[tokio::test]
+    async fn create_split_key_share_wrapped_get() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::{
+            cosmian_kmip::{
+                kmip_0::kmip_types::BlockCipherMode,
+                kmip_2_1::{
+                    extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+                    kmip_data_structures::KeyWrappingSpecification,
+                    kmip_operations::Get,
+                    kmip_types::{
+                        CryptographicParameters, EncodingOption, EncryptionKeyInformation,
+                        WrappingMethod,
+                    },
+                    requests::symmetric_key_create_request,
+                },
+            },
+            cosmian_kms_crypto::crypto::symmetric::rfc5649::rfc5649_unwrap,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("split-wrapped-get@example.com");
+        let aes = || {
+            symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )
+        };
+        let source = kms.create(aes()?, &user).await?.unique_identifier;
+        let kek = kms.create(aes()?, &user).await?.unique_identifier;
+        let shares = kms
+            .create_split_key(
+                CreateSplitKey {
+                    object_type: ObjectType::SplitKey,
+                    unique_identifier: Some(source),
+                    split_key_parts: 3,
+                    split_key_threshold: 3,
+                    split_key_method: SplitKeyMethod::XOR,
+                    attributes: None,
+                    prime_field_size: None,
+                    protection_storage_masks: None,
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier;
+        let share = shares
+            .first()
+            .ok_or_else(|| KmsError::Default("no share".to_owned()))?;
+        let stored_bytes = |uid: String| {
+            let kms = kms.clone();
+            async move {
+                let owm = kms
+                    .database
+                    .retrieve_object(&uid)
+                    .await?
+                    .ok_or_else(|| KmsError::ItemNotFound(uid))?;
+                Ok::<_, KmsError>(owm.object().key_block()?.key_bytes()?)
+            }
+        };
+
+        let wrapped = kms
+            .get(
+                Get {
+                    unique_identifier: Some(share.clone()),
+                    key_wrapping_specification: Some(KeyWrappingSpecification {
+                        wrapping_method: WrappingMethod::Encrypt,
+                        encryption_key_information: Some(EncryptionKeyInformation {
+                            unique_identifier: kek.clone(),
+                            cryptographic_parameters: Some(CryptographicParameters {
+                                block_cipher_mode: Some(BlockCipherMode::AESKeyWrapPadding),
+                                ..CryptographicParameters::default()
+                            }),
+                        }),
+                        encoding_option: Some(EncodingOption::NoEncoding),
+                        ..KeyWrappingSpecification::default()
+                    }),
+                    ..Get::default()
+                },
+                &user,
+            )
+            .await?
+            .object;
+        let key_block = wrapped.key_block()?;
+        if key_block.key_wrapping_data.is_none() {
+            return Err(KmsError::Default("the share is not wrapped".to_owned()));
+        }
+        let Some(KeyValue::ByteString(wrapped_bytes)) = &key_block.key_value else {
+            return Err(KmsError::Default("no wrapped byte string".to_owned()));
+        };
+        let kek_bytes = stored_bytes(kek.to_string()).await?;
+        let unwrapped = rfc5649_unwrap(wrapped_bytes, &kek_bytes)?;
+        if *unwrapped != *stored_bytes(share.to_string()).await? {
+            return Err(KmsError::Default(
+                "the unwrapped share differs from the stored one".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Issue #1490: a Sensitive or non-extractable key must not be split (the shares hold its
     /// plaintext); an ordinary key still splits, joins and returns the original bytes.
     #[tokio::test]
