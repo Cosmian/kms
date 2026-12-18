@@ -48,6 +48,7 @@ The following table shows operation support across all KMIP versions.
 | Decrypt                |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Delegated Login        |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ❌    |    ❌    |
 | Delete Attribute       |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
+| Derive Key (Derivation Method Asymmetric Key) |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |
 | DeriveKey              |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Destroy                |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Discover Versions      |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
@@ -62,12 +63,14 @@ The following table shows operation support across all KMIP versions.
 | Import                 |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |
 | Join Split Key         |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Locate                 |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
+| Log                    |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |
 | Login                  |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |
 | Logout                 |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |
 | MAC                    |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | MAC Verify             |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Notify                 |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
 | Obtain Lease           |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
+| Ping                   |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |
 | Poll                   |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
 | Put                    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
 | Query                  |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
@@ -106,8 +109,9 @@ The following table shows operation support across all KMIP versions.
   `Feature Not Supported` (without consuming `Login` tickets), since asynchronous operations
   (`Poll`, `Cancel`) are not implemented; `Optional` and `Prohibited` execute synchronously.
 - **Set Constraints** replaces the server-wide constraint set; a request without Constraints
-  clears it. **Get Constraints** returns it as set. When roles are configured, only Crypto
-  Officers may set constraints; otherwise any authenticated user may.
+  clears it. **Get Constraints** returns it as set. Set Constraints requires the Crypto Officer
+  role; when no Crypto Officer is configured the request is refused with `Permission Denied`
+  (fail-closed since 5.30.0).
 - While constraints are set, every object stored by Create, Create Key Pair, Register,
   Import, Derive Key, Re-key, Re-key Key Pair (including automatic rotation), Re-certify,
   Certify, Create Split Key and Join Split Key must satisfy at least one constraint (Object
@@ -118,6 +122,11 @@ The following table shows operation support across all KMIP versions.
   between server instances.
 
 PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when both are configured.
+
+- **Ping** (KMIP 2.1 only) answers with an empty response; **Log** (KMIP 2.0 and 2.1) records
+  the message in the server log.
+- **Derive Key** with Derivation Method `Asymmetric Key` is available in non-FIPS builds only;
+  FIPS builds refuse it with `Feature Not Supported`.
 
 ### Methodology
 
@@ -147,6 +156,10 @@ The following table shows managed object support across all KMIP versions.
 Notes:
 
 - Opaque Object import support is present (see `import.rs`).
+- Split Key objects are produced by Create Split Key with Split Key Method `XOR` (n-of-n) only;
+  the polynomial sharing methods return `Feature Not Supported`
+  ([#1362](https://github.com/Cosmian/kms/issues/1362)). Register of a Split Key is refused.
+- Certificate Request objects cannot be registered: send the PKCS#10 request inline in Certify.
 - PGP Key objects are supported (Create, Import, Export, Encrypt, Decrypt, Sign, SignatureVerify) in non-FIPS mode.
 - Template objects are deprecated in newer KMIP versions.
 
@@ -246,7 +259,7 @@ Note: EC/ECDSA/ECDH and transparent DSA structures are supported; DH and ECMQV a
 | Key Value Location                       |  N/A  |  N/A  |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |
 | Key Value Present                        |  N/A  |  N/A  |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |
 | Last Change Date                         |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |
-| Lease Time                               |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |
+| Lease Time                               |   ❌   |   ❌   |   ❌   |   ❌   |   ❌   |   ❌   |   ❌   |
 | Link                                     |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |
 | Name                                     |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |
 | Never Extractable                        |  N/A  |  N/A  |  N/A  |  N/A  |   ✅   |   ✅   |   ✅   |
@@ -306,3 +319,42 @@ Notes:
 - A key registered without its Key Value gets `Key Value Present` = false and keeps its
   `Key Value Location` (one instance); Get returns it as registered, and a Get or Export asking
   for a Key Format Type or key wrapping fails with `Key Value Not Present`.
+- `Lease Time` is not supported: the server never sets it and Obtain Lease is not implemented.
+
+## Deviations from the KMIP specification
+
+- **Sign and Signature Verify without Cryptographic Parameters.** KMIP 2.1 §6.1.55 (Table 334)
+  and §6.1.56 (Table 337): "If there are no Cryptographic Parameters associated with the Managed
+  Cryptographic Object and the algorithm requires parameters then the operation SHALL return with
+  a Result Status of Operation Failed." When neither the request nor the key names a scheme, the
+  server signs with defaults instead: RSASSA-PSS with SHA-256 for software RSA keys, ECDSA with
+  SHA-256 for software EC keys, and PKCS#1 v1.5 with SHA-256 for RSA keys on an HSM. See
+  [signature scheme selection](https://docs.cosmian.com/key_management_system/kmip_support/_signature.html#signature-scheme-selection).
+- **Rotate Automatic is modifiable by the client.** KMIP 2.1 §4.48 (Table 126) lists
+  "Modifiable by client" and "Deletable by client" as "No". The server refuses Add Attribute and
+  Delete Attribute for it, but accepts Set Attribute and Modify Attribute, which the `ckms`
+  rotation policy relies on.
+- **Post-quantum algorithms use KMIP 3.0 values in KMIP 2.x.** KMIP 2.1 §11: "Values not listed
+  (outside the range 80000000 to 8FFFFFFF) are reserved for future KMIP versions." Until KMIP 3.0
+  is supported ([#952](https://github.com/Cosmian/kms/issues/952)), KMIP 2.0 and 2.1 requests use
+  the KMIP 3.0 Cryptographic Algorithm values: ML-KEM `0x00000039` to `0x0000003B`, ML-DSA
+  `0x0000003C` to `0x0000003E` and SLH-DSA `0x0000003F` to `0x0000004A`.
+- **Register of a Certificate Request is refused.** KMIP 2.1 §6.1.43 (Table 291) accepts "Any
+  Object (Section 2)", and §2.2 defines the Certificate Request as "A Managed Cryptographic Object
+  containing the Certificate Request." The server returns `Feature Not Supported`: send the
+  PKCS#10 request inline in Certify.
+- **Register of a Split Key is refused.** §2.8 defines the Split Key as "A Managed Cryptographic
+  Object that is a Split Key." The server returns `Feature Not Supported`: Split Keys come from
+  Create Split Key only.
+- **3DES Cryptographic Length 112 is accepted.** KMIP Profiles 2.1 §5.7.4 (Symmetric Key Foundry
+  Server) lists "168 (3DES)" as the only 3DES value of Cryptographic Length. Create also accepts
+  112 (two-key 3DES); any other length, including 192, returns `Invalid Attribute Value`.
+- **3DES Encrypt is refused.** NIST SP 800-131A Rev. 2 disallows Triple-DES encryption, so an
+  Encrypt with a 3DES key returns `Unsupported Cryptographic Parameters`.
+- **Set Constraints requires the Crypto Officer role.** KMIP 2.1 §6.1.52 sets no authorization
+  rule for it; requiring a configured Crypto Officer is an implementation choice.
+- **JSON mask strings are not supported yet.** KMIP Profiles 2.1 §5.5.1.6.4: "Integer mask
+  values can also be encoded as a String containing mask components. JSON uses | as the
+  separator." The server accepts only a JSON number or a `0x` hex string for Cryptographic Usage
+  Mask and Storage Status Mask; a string such as `"Encrypt|Decrypt"` fails with
+  `Invalid value for integer hex String`.
