@@ -98,6 +98,8 @@ use `Encrypt | Decrypt`, resp. `Sign | Verify`.
 import only) and `key_ops` (`encrypt`, `wrapKey`, `verify`; default `encrypt` + `verify`).
 `e` must be odd and below 2^256.
 
+When `key_ops` is omitted, the key is imported with `["encrypt", "verify"]`. Duplicate values in a supplied `key_ops` are removed from the echoed array, order preserved ([RFC 7517 §4.3](https://www.rfc-editor.org/rfc/rfc7517#section-4.3) forbids duplicates). An empty array or any other value is refused with HTTP 400.
+
 #### Examples
 
 **Symmetric key generation (AES-256-GCM)**:

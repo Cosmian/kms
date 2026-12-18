@@ -523,7 +523,7 @@ Section Install
   ; =========================================================================
   ; add_path_entry.ps1 edits the raw registry value: ReadRegStr is limited to 1024 characters and
   ; returns an empty string for a longer PATH, which would replace the whole PATH.
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\add_path_entry.ps1" -Scope User -Entry "$INSTDIR"'
+  nsExec::ExecToLog '$SYSDIR\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\add_path_entry.ps1" -Scope User -Entry "$INSTDIR"'
   Pop $0
   ${If} $0 != 0
     DetailPrint "Warning: could not add $INSTDIR to the user PATH (exit code $0)"
@@ -607,7 +607,7 @@ Section Uninstall
   ${EndIf}
   Delete "$SYSDIR\ckms.toml"
   ; The script keeps unexpanded %VAR% entries intact (REG_EXPAND_SZ).
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\remove_path_entry.ps1" -Scope User -Entry "$INSTDIR"'
+  nsExec::ExecToLog '$SYSDIR\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\remove_path_entry.ps1" -Scope User -Entry "$INSTDIR"'
   Pop $0
   ; Notify running applications that environment variables have changed
   SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000

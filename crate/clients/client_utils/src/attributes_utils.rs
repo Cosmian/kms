@@ -10,7 +10,7 @@ use cosmian_kmip::kmip_2_1::{
 };
 use serde_json::Value;
 use strum::{EnumIter, EnumString, IntoEnumIterator};
-use time::{OffsetDateTime, format_description};
+use time::OffsetDateTime;
 
 use crate::{
     error::UtilsError,
@@ -95,6 +95,18 @@ fn add_if_not_empty(tag: Tag, new_value: &str, results: &mut HashMap<String, Val
     }
 }
 
+/// Insert a serializable value into the results map if it is `Some`.
+macro_rules! insert_if_some {
+    ($results:expr, $key:expr, $opt:expr) => {
+        if let Some(v) = $opt {
+            $results.insert(
+                $key.to_string(),
+                serde_json::to_value(v).unwrap_or_default(),
+            );
+        }
+    };
+}
+
 pub fn parse_selected_attributes(
     vendor_id: &str,
     attributes: &Attributes,
@@ -112,6 +124,14 @@ pub fn parse_selected_attributes(
         match tag {
             Tag::ActivationDate => {
                 if let Some(v) = attributes.activation_date.as_ref() {
+                    results.insert(
+                        tag.to_string(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
+                    );
+                }
+            }
+            Tag::DeactivationDate => {
+                if let Some(v) = attributes.deactivation_date.as_ref() {
                     results.insert(
                         tag.to_string(),
                         serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
@@ -332,6 +352,32 @@ pub fn parse_selected_attributes(
                     results.insert(tag.to_string(), serde_json::to_value(v).unwrap_or_default());
                 }
             }
+            Tag::RotateDate => {
+                if let Some(v) = attributes.rotate_date.as_ref() {
+                    results.insert(
+                        tag.to_string(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
+                    );
+                }
+            }
+            Tag::RotateAutomatic => {
+                insert_if_some!(results, tag, attributes.rotate_automatic.as_ref());
+            }
+            Tag::RotateGeneration => {
+                insert_if_some!(results, tag, attributes.rotate_generation.as_ref());
+            }
+            Tag::RotateInterval => {
+                insert_if_some!(results, tag, attributes.rotate_interval.as_ref());
+            }
+            Tag::RotateLatest => {
+                insert_if_some!(results, tag, attributes.rotate_latest.as_ref());
+            }
+            Tag::RotateName => {
+                insert_if_some!(results, tag, attributes.rotate_name.as_ref());
+            }
+            Tag::RotateOffset => {
+                insert_if_some!(results, tag, attributes.rotate_offset.as_ref());
+            }
             _x => {}
         }
     }
@@ -389,15 +435,6 @@ pub fn parse_selected_attributes_flatten(
     attributes: &Attributes,
     selected_attributes: Vec<String>,
 ) -> Result<HashMap<String, Value>, UtilsError> {
-    /// Insert a serializable value into the results map if it is `Some`.
-    macro_rules! insert_if_some {
-        ($results:expr, $key:expr, $opt:expr) => {
-            if let Some(v) = $opt {
-                $results.insert($key.to_owned(), serde_json::to_value(v).unwrap_or_default());
-            }
-        };
-    }
-
     let mut results: HashMap<String, Value> = HashMap::new();
     if selected_attributes.is_empty() {
         let values = serde_json::to_value(attributes)?;
@@ -601,20 +638,21 @@ pub fn parse_selected_attributes_flatten(
     Ok(results)
 }
 
+/// Parse a Unix timestamp in seconds, the format the CLI and the Web UI both send.
+fn unix_seconds_to_date(value: &str) -> Result<OffsetDateTime, UtilsError> {
+    let secs = value
+        .trim()
+        .parse::<i64>()
+        .map_err(|e| UtilsError::Default(format!("invalid Unix timestamp '{value}': {e}")))?;
+    OffsetDateTime::from_unix_timestamp(secs).map_err(|e| UtilsError::Default(e.to_string()))
+}
+
 pub fn build_selected_attribute(
     attribute_name: &str,
     attribute_value: String,
 ) -> Result<Attribute, UtilsError> {
     let attribute = match attribute_name {
-        "activation_date" => {
-            let format = format_description::parse_borrowed::<2>(
-                "[year]-[month]-[day]T[hour]:[minute]:[second]Z",
-            )
-            .map_err(|e| UtilsError::Default(e.to_string()))?;
-            let activation_date = OffsetDateTime::parse(&attribute_value, &format)
-                .map_err(|e| UtilsError::Default(e.to_string()))?;
-            Attribute::ActivationDate(activation_date)
-        }
+        "activation_date" => Attribute::ActivationDate(unix_seconds_to_date(&attribute_value)?),
         "cryptographic_algorithm" => {
             let cryptographic_algorithm =
                 CryptographicAlgorithm::from_str(attribute_value.as_str())
@@ -695,15 +733,7 @@ pub fn build_selected_attribute(
                 .map_err(|e| UtilsError::Default(e.to_string()))?;
             Attribute::RotateAutomatic(v)
         }
-        "deactivation_date" => {
-            let format = format_description::parse_borrowed::<2>(
-                "[year]-[month]-[day]T[hour]:[minute]:[second]Z",
-            )
-            .map_err(|e| UtilsError::Default(e.to_string()))?;
-            let deactivation_date = OffsetDateTime::parse(&attribute_value, &format)
-                .map_err(|e| UtilsError::Default(e.to_string()))?;
-            Attribute::DeactivationDate(deactivation_date)
-        }
+        "deactivation_date" => Attribute::DeactivationDate(unix_seconds_to_date(&attribute_value)?),
         "description" => Attribute::Description(attribute_value),
         "comment" => Attribute::Comment(attribute_value),
         "contact_information" => Attribute::ContactInformation(attribute_value),
@@ -833,5 +863,20 @@ mod tests {
             result.contains_key("Tag"),
             "Tag field should still be present"
         );
+    }
+}
+
+#[cfg(test)]
+mod date_tests {
+    use super::*;
+
+    #[test]
+    fn dates_are_unix_seconds() {
+        for name in ["activation_date", "deactivation_date"] {
+            build_selected_attribute(name, "1893456000".to_owned())
+                .expect("Unix seconds must parse");
+            build_selected_attribute(name, "2030-01-01T00:00:00Z".to_owned())
+                .expect_err("ISO strings are not accepted");
+        }
     }
 }

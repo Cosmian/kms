@@ -14,7 +14,10 @@ use cosmian_kms_client::{
 };
 
 use crate::{
-    actions::{console, shared::RotationPolicyArgs},
+    actions::{
+        console,
+        shared::{RotationPolicyArgs, ValidityDateArgs},
+    },
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
@@ -82,6 +85,10 @@ pub struct CreateKeyAction {
     /// Optional rotation policy to apply immediately after key creation.
     #[clap(flatten)]
     pub rotation_policy: RotationPolicyArgs,
+
+    /// Optional activation and deactivation dates of the new key.
+    #[clap(flatten)]
+    pub validity_dates: ValidityDateArgs,
 }
 
 impl CreateKeyAction {
@@ -108,7 +115,7 @@ impl CreateKeyAction {
                 let attributes = object.attributes_mut()?;
                 attributes.set_wrapping_key_id(vendor_id, wrapping_key_id);
             }
-            let import_object_request = import_object_request(
+            let mut import_object_request = import_object_request(
                 vendor_id,
                 self.key_id.clone(),
                 object,
@@ -117,6 +124,9 @@ impl CreateKeyAction {
                 false,
                 &self.tags,
             )?;
+            // `import_object_request` stamps activation = now: override it afterwards
+            self.validity_dates
+                .apply(&mut import_object_request.attributes)?;
             kms_rest_client
                 .import(import_object_request)
                 .await
@@ -139,6 +149,8 @@ impl CreateKeyAction {
             if self.sensitive == Some(false) {
                 create_key_request.attributes.sensitive = Some(false);
             }
+            self.validity_dates
+                .apply(&mut create_key_request.attributes)?;
             kms_rest_client
                 .create(create_key_request)
                 .await

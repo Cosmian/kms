@@ -57,10 +57,9 @@ impl Default for CertGenOptions {
         #[cfg(not(target_os = "windows"))]
         let default_dir = PathBuf::from("/etc/cosmian");
         #[cfg(target_os = "windows")]
-        let default_dir = PathBuf::from(std::env::var("LOCALAPPDATA").map_or_else(
-            |_| String::from("C:\\ProgramData\\cosmian\\certs"),
-            |localappdata| format!("{localappdata}\\Cosmian KMS Server\\certs"),
-        ));
+        let default_dir = crate::config::windows_install_dir()
+            .join("data")
+            .join("certs");
 
         Self {
             output_dir: default_dir,

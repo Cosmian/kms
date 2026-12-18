@@ -39,7 +39,10 @@ const MAX_LOG_FILES: usize = 3;
 const MAX_LOG_BYTES_PER_FILE: u64 = 16 * 1024 * 1024;
 const UNAUTHORIZED: &str = "downloading a support bundle requires an active Crypto Officer (see [roles] crypto_officer_users)";
 const TRUNCATION_MARKER: &str = "[... earlier content truncated by the support bundle ...]\n";
+#[cfg(not(windows))]
 const NO_FILE_LOGGING_NOTE: &str = "File logging is disabled (rolling_log_dir is empty, or its directory was not writable at startup): attach the service logs (journalctl -u cosmian_kms, docker logs <container>) to the support request separately.";
+#[cfg(windows)]
+const NO_FILE_LOGGING_NOTE: &str = "File logging is disabled (rolling_log_dir is empty, or its directory was not writable at startup): run `cosmian_kms.exe -c <kms.toml>` from an elevated console to capture the server output, and attach it with the System event log entries of the CosmianKMS service to the support request separately.";
 /// Classic ustar limit: names are not split in a prefix field.
 const TAR_MAX_NAME_LEN: usize = 100;
 const TAR_BLOCK: usize = 512;
@@ -173,7 +176,7 @@ const NOT_COLLECTED: &str = "not collected by cosmian_kms --support-bundle (no c
 /// the required privilege. Never opens the database, HSMs, audit store or telemetry (so health
 /// and cluster status are not collected); the only filesystem side effects are the empty data
 /// directories that building `ServerParams` creates, as at server start, and the archive.
-/// Returns the written path.
+/// Fails if the archive already exists. Returns the written path.
 pub fn write_support_bundle(params: &ServerParams, dir: &Path) -> KResult<PathBuf> {
     let now = OffsetDateTime::now_utc();
     let not_collected = pretty(&serde_json::json!({ "error": NOT_COLLECTED }))?;
@@ -188,10 +191,31 @@ pub fn write_support_bundle(params: &ServerParams, dir: &Path) -> KResult<PathBu
     )?;
     let output = dir.join(format!("kms-support-bundle-{}.tar.gz", bundle_stamp(now)?));
     let bundle = assemble_bundle(input)?;
-    std::fs::write(&output, bundle)
+    create_new_owner_only(&output)
+        .and_then(|mut file| file.write_all(&bundle))
         .map_err(|e| server_error(&format!("cannot write {}", output.display()), e))?;
     Ok(output)
 }
+
+/// Create `path`, failing if it exists: `O_EXCL` never follows a symlink planted at the
+/// predictable archive name by another local user, and the archive is readable by its owner only.
+fn create_new_owner_only(path: &Path) -> std::io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    restrict_to_owner(&mut options);
+    options.open(path)
+}
+
+#[cfg(unix)]
+fn restrict_to_owner(options: &mut std::fs::OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    options.mode(0o600);
+}
+
+// shortcut: the archive inherits the ACL of the current directory on Windows, where the
+// documented use is an elevated shell in the user's profile; add an icacls step if that changes.
+#[cfg(not(unix))]
+const fn restrict_to_owner(_options: &mut std::fs::OpenOptions) {}
 
 struct LogFile {
     entry: String,
@@ -328,7 +352,7 @@ fn collect_logs(
 }
 
 /// `YYYY-MM-DD`, the suffix `tracing-appender` gives a daily rolling file.
-fn is_rolling_log_date(suffix: &str) -> bool {
+pub(crate) fn is_rolling_log_date(suffix: &str) -> bool {
     suffix.len() == 10
         && suffix.bytes().enumerate().all(|(i, b)| match i {
             4 | 7 => b == b'-',
@@ -464,12 +488,12 @@ impl Scrubber {
                     "${1} [REDACTED]",
                 ),
                 (
-                    compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@:]+(?::[^/\s@]*)?@")?,
+                    compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@:]*(?::[^/\s@]*)?@")?,
                     "${1}[REDACTED]@",
                 ),
                 (
                     compile(
-                        r#"(?i)\b((?:[a-z0-9_-]*(?:password|passwd|pwd|secret|token|api_?key|access_key|private_key|salt|cookie)[a-z0-9_-]*)|(?:[a-z0-9]+[_-])*pin(?:[_-][a-z0-9]+)*)(\s*[:=]\s*(?:Some\()?"?)([^\s",}&;)]+)"#,
+                        r#"(?i)\b((?:[a-z0-9_-]*(?:password|passwd|pwd|secret|token|api_?key|access_key|private_key|salt|cookie)[a-z0-9_-]*)|(?:[a-z0-9]+[_-])*pin(?:[_-][a-z0-9]+)*)("?\s*[:=]\s*(?:Some\(\s*)?)("[^"\n]*"|"?[^\s",}&;)]+)"#,
                     )?,
                     "${1}${2}[REDACTED]",
                 ),
@@ -658,6 +682,27 @@ mod tests {
         }
         assert!(out.contains("db.example.com"));
         assert!(out.contains("[REDACTED"));
+    }
+
+    /// Shapes of the key/value and URL patterns that used to leak.
+    #[test]
+    fn scrub_removes_quoted_multiline_and_empty_user_secrets() {
+        let input = "{\"password\": \"json-secret\", \"client_secret\":\"second-json-secret\"}\n\
+                     client_secret: Some(\n    \"multi-line-secret\",\n)\n\
+                     password = \"two words\"\n\
+                     redis://:redis-secret@cache.example.com:6379/0\n\
+                     api_key=\"unterminated tail\n";
+        let out = scrubber(1, &[]).scrub(input);
+        for leaked in [
+            "json-secret",
+            "second-json-secret",
+            "multi-line-secret",
+            "two words",
+            "redis-secret",
+        ] {
+            assert!(!out.contains(leaked), "{leaked} leaked in:\n{out}");
+        }
+        assert!(out.contains("cache.example.com"), "{out}");
     }
 
     #[test]
@@ -872,6 +917,30 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn host_bundle_is_private_and_never_follows_a_planted_symlink() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("bundle.tar.gz");
+        create_new_owner_only(&path)
+            .unwrap()
+            .write_all(b"x")
+            .unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // existing file (or symlink) at the name: refused, target untouched
+        let victim = tmp.path().join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        let link = tmp.path().join("link.tar.gz");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        create_new_owner_only(&link).unwrap_err();
+        create_new_owner_only(&path).unwrap_err();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+    }
+
     #[test]
     fn scrub_keeps_diagnostics_and_paths() {
         let path =
@@ -886,6 +955,13 @@ mod tests {
         for leaked in ["1234", "9876", blob] {
             assert!(!out.contains(leaked), "{leaked} leaked in:\n{out}");
         }
+    }
+
+    #[test]
+    fn scrub_keeps_windows_paths() {
+        let input = "OPENSSLDIR: \"C:/Users/Build01/kms/target/debug/build/openssl-sys-0123abcd/out/openssl-install/ssl\"\nrolling_log_dir: Some(\"C:\\\\Program Files\\\\Cosmian KMS Server\\\\logs\")\n";
+        let out = scrubber(1, &[]).scrub(input);
+        assert_eq!(out, input);
     }
 
     /// Every possible cut position, including the ones inside a multi-byte character.

@@ -81,11 +81,11 @@
     <text class="zl" x="518" y="42" fill="#37474f">HSM (ONE SLOT)</text>
     <text class="t" x="46" y="83">Ephemeral e, e_pk</text>
     <text class="s" x="46" y="106">one per wrapped object</text>
-    <text class="t" x="46" y="163">eph, eph_pk (P-256)</text>
+    <text class="t" x="46" y="163">eph, eph_pk (P-384)</text>
     <text class="s" x="46" y="186">one per unwrap, memory only</text>
     <text class="t" x="72" y="243">Unwrapped cache</text>
     <text class="s" x="46" y="266">the clear key, memory only</text>
-    <text class="t" x="560" y="83">kek, kek_pk (EC P-256)</text>
+    <text class="t" x="560" y="83">kek, kek_pk (EC P-384)</text>
     <text class="s" x="534" y="106">CKA_DERIVE, kek never leaves the HSM</text>
     <text xml:space="preserve" class="t" x="534" y="163">Session copy T<tspan dy="4">s</tspan></text>
     <text class="s" x="534" y="186">derived from e_pk, never read</text>

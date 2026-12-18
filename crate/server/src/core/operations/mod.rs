@@ -40,6 +40,7 @@ mod rng_seed;
 mod sign;
 mod signature_verify;
 mod validate;
+pub(crate) mod work_budget;
 
 pub(crate) use activate::activate;
 pub(crate) use attributes::{
@@ -59,9 +60,11 @@ pub(crate) use destroy::recursively_destroy_object;
 pub(crate) use discover_versions::discover_versions;
 pub(crate) use dispatch::{check_role_permission, dispatch};
 pub(crate) use encrypt::{EncryptOp, encrypt};
-pub(crate) use export::export;
-pub(crate) use export_get::export_get;
+pub(crate) use export::export_with_protocol_version;
+pub(crate) use export_get::export_get_with_protocol_version;
+#[cfg(all(test, feature = "non-fips"))]
 pub(crate) use get::get;
+pub(crate) use get::get_with_protocol_version;
 pub(crate) use hash::hash_operation;
 pub(crate) use import::import;
 pub(crate) use join_split_key::{join_split_key, perform_crypto_officer_ceremony_activation};

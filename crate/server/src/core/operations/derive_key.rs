@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::kmip_2_1::{
@@ -20,6 +18,7 @@ use cosmian_kms_server_database::reexport::{
         },
         kmip_2_1::{
             KmipOperation,
+            extra::tagging::{SYSTEM_TAG_SECRET_DATA, SYSTEM_TAG_SYMMETRIC_KEY},
             kmip_attributes::Attributes,
             kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
             kmip_objects::{Object, ObjectType, SecretData, SymmetricKey},
@@ -49,6 +48,7 @@ use crate::{
         operations::{
             key_ops::crypto_op::ObjectLifecycleExt,
             mac::{compute_hmac, hmac_algorithm_to_hashing},
+            work_budget::run_cpu_heavy,
         },
         retrieve_object_utils::user_has_permission,
         uid_utils::ObjectHandle,
@@ -76,6 +76,8 @@ pub(crate) async fn derive_key(
 ) -> KResult<DeriveKeyResponse> {
     kms.enforce_create_permission(user).await?;
     super::attributes::policy::check_attributes_rotate_name_type("DeriveKey", &request.attributes)?;
+    super::attributes::policy::reject_server_vendor_attributes(&request.attributes)?;
+    Attributes::check_user_tags(&request.attributes.get_tags(kms.vendor_id()))?;
     debug!("DeriveKey operation starting");
     match request.derivation_method {
         DerivationMethod::PBKDF2 | DerivationMethod::HKDF => {
@@ -622,6 +624,13 @@ async fn derive_key_asymmetric(
         peer_identifier.clone().into(),
     );
 
+    let mut tags = attributes.get_tags(kms.vendor_id());
+    tags.insert(SYSTEM_TAG_SECRET_DATA.to_owned());
+    attributes.set_tags(kms.vendor_id(), &tags)?;
+    if let Ok(object_attributes) = derived_object.attributes_mut() {
+        object_attributes.set_tags(kms.vendor_id(), &tags)?;
+    }
+
     Box::pin(wrap_and_cache(
         kms,
         user,
@@ -637,7 +646,7 @@ async fn derive_key_asymmetric(
             user.to_owned(),
             derived_object,
             attributes,
-            HashSet::new(),
+            tags,
         )),
         versioned_update_op(
             &private_link_owm,
@@ -693,12 +702,18 @@ async fn persist_single_base_derived_object(
     mut derived_object: Object,
     attributes: &mut Attributes,
 ) -> KResult<DeriveKeyResponse> {
-    let derived_attributes = derived_object.setup_with_lifecycle(
-        object_type_for_derived_object(&derived_object),
-        attributes.activation_date,
-    )?;
+    let object_type = object_type_for_derived_object(&derived_object);
+    let derived_attributes =
+        derived_object.setup_with_lifecycle(object_type, attributes.activation_date)?;
     *attributes = derived_attributes;
     attributes.reset_usage_limits_count();
+    let mut tags = attributes.get_tags(kms.vendor_id());
+    let system_tag = match object_type {
+        ObjectType::SymmetricKey => SYSTEM_TAG_SYMMETRIC_KEY,
+        _ => SYSTEM_TAG_SECRET_DATA,
+    };
+    tags.insert(system_tag.to_owned());
+    attributes.set_tags(kms.vendor_id(), &tags)?;
     if let Ok(object_attributes) = derived_object.attributes_mut() {
         *object_attributes = attributes.clone();
     }
@@ -713,7 +728,6 @@ async fn persist_single_base_derived_object(
     ))
     .await?;
     derived_object.copy_wrapping_key_link_to(attributes);
-    let tags = HashSet::new();
     let uid = kms
         .database
         .create(
@@ -1076,11 +1090,14 @@ async fn derive_pbkdf2_blocking(
 ) -> KResult<Zeroizing<Vec<u8>>> {
     let key = Zeroizing::new(key.to_vec());
     let salt = salt.to_vec();
-    tokio::task::spawn_blocking(move || {
-        derive_pbkdf2(&key, &salt, iterations, length, hashing_algorithm)
-    })
+    let blocks = u64::try_from(length.div_ceil(get_message_digest(hashing_algorithm)?.size()))
+        .unwrap_or(u64::MAX);
+    run_cpu_heavy(
+        "PBKDF2 derivation",
+        u64::from(iterations).saturating_mul(blocks),
+        move || derive_pbkdf2(&key, &salt, iterations, length, hashing_algorithm),
+    )
     .await
-    .map_err(|e| KmsError::Default(format!("PBKDF2 derivation task failed: {e}")))?
 }
 
 /// HKDF key derivation using OpenSSL's native HKDF implementation

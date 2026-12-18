@@ -45,7 +45,7 @@ Crate path: `crate/server`
 | `error` | `Socket server failed to get local address for stop signal` | `src/socket_server.rs` | - | Network/IPC failure. Check connectivity and port availability. |
 | `error` | `Socket server failed to write stop request` | `src/socket_server.rs` | - | Network/IPC failure. Check connectivity and port availability. |
 | `error` | `Socket server stop signal contained error: {}` | `src/socket_server.rs` | - | Stop channel returned an error. Inspect the formatted error value. |
-| `error` | `Windows service failed: {e}` | `src/windows_service.rs` | `e`: caught error | Fatal Windows service error. Check Windows Event Log for the full stack trace. |
+| `error` | `Windows service failed: {e}` | `src/windows_service.rs` | `e`: caught error | Fatal Windows service error, logged to the rolling log file when logging had started. The service stops with service-specific exit code 1 (`sc query CosmianKMS`; System event log). Run the service command line from an elevated console to see errors raised before logging starts. |
 | `error` | `{:?} {} 401 unauthorized: Client and server authentication tokens mismatch` | `src/middlewares/api_token/api_token_auth.rs` | - | API token mismatch - rotate the `kms_api_token_id` / `kms_api_token` config values. |
 | `error` | `{status_code} - {message}` | `src/routes/mod.rs` | `status_code`: HTTP status code<br>`message`: human-readable message text | Unhandled HTTP error response emitted to the client. |
 | `error` | `{}` | `src/start_kms_server.rs` | - | Catch-all error log. Inspect the formatted value for the actual error. |
@@ -63,7 +63,7 @@ Crate path: `crate/server`
 | `info` | `AUTHORIZATION token headers: {:?}` | `src/routes/google_cse/jwt.rs` | - | - |
 | `info` | `AUTHORIZATION token: {:?}` | `src/routes/google_cse/jwt.rs` | - | - |
 | `info` | `azure EKM API enabled at {}` | `src/routes/azure_ekm/mod.rs` | - | - |
-| `info` | `Command line / file config: {clap_config:#?}` | `src/main.rs` | `clap_config`: parsed CLI configuration | - |
+| `info` | `Command line / file config: {clap_config:#?}` | `src/startup.rs` | `clap_config`: parsed CLI configuration | - |
 | `info` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
 | `info` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
 | `info` | `Creating key pair for certification - private key: {sk_uid}, public key: {pk_uid}` | `src/core/operations/certify/resolve_subject.rs` | `sk_uid`: private key UID<br>`pk_uid`: public key UID | - |
@@ -91,7 +91,7 @@ Crate path: `crate/server`
 | `info` | `Load FIPS provider` | `src/openssl_providers.rs` | - | - |
 | `info` | `Load legacy provider` | `src/openssl_providers.rs` | - | - |
 | `info` | `No migration key found, creating new RSA keypair.` | `src/start_kms_server.rs` | - | - |
-| `info` | `OpenSSL version: {ossl_version}, in {ossl_dir}, number: {ossl_number:x}` | `src/main.rs` | `ossl_version`: OpenSSL version string<br>`ossl_dir`: OpenSSL modules directory<br>`ossl_number`: OpenSSL version number (hex) | - |
+| `info` | `OpenSSL version: {ossl_version}, in {ossl_dir}, number: {ossl_number:x}` | `src/startup.rs` | `ossl_version`: OpenSSL version string<br>`ossl_dir`: OpenSSL modules directory<br>`ossl_number`: OpenSSL version number (hex) | - |
 | `info` | `POST /access/grant` | `src/routes/access.rs` | - | - |
 | `info` | `POST /access/revoke` | `src/routes/access.rs` | - | - |
 | `info` | `POST /aws/kms/xks/v1/health - request id {} - operation {}` | `src/routes/aws_xks/health_status.rs` | - | - |
@@ -121,7 +121,7 @@ Crate path: `crate/server`
 | `info` | `Starting the HTTPS KMS server...` | `src/start_kms_server.rs` | - | - |
 | `info` | `Windows service received Stop signal, shutting down...` | `src/windows_service.rs` | - | - |
 | `info` | `Windows service reporting Running to SCM` | `src/windows_service.rs` | - | - |
-| `info` | `{}` | `src/main.rs` | - | - |
+| `info` | `{}` | `src/startup.rs` | - | - |
 | `debug` | `<== encrypted {} ciphertexts` | `src/core/operations/encrypt.rs` | - | - |
 | `debug` | `==> encrypting {} clear texts` | `src/core/operations/encrypt.rs` | - | - |
 | `debug` | `[metrics-cron] Failed to build runtime: {}` | `src/cron.rs` | - | - |
@@ -376,7 +376,7 @@ Crate path: `crate/server`
 | `trace` | `{info_msg} request received` | `src/routes/google_cse/mod.rs` | `info_msg` — … | — |
 | `trace` | `{jwt_authorization_config:#?}` | `src/routes/google_cse/jwt.rs` | `jwt_authorization_config` — … | — |
 | `error` | `Failed to convert response message to TTLV: {}` | `src/routes/kmip/handlers.rs` | — | ×2 in this file |
-| `error` | `OpenSSL does not appear to be available (version number is 0).              Please verify that OpenSSL is correctly installed and accessible.` | `src/main.rs` | — | — |
+| `error` | `OpenSSL does not appear to be available (version number is 0).              Please verify that OpenSSL is correctly installed and accessible.` | `src/startup.rs` | — | — |
 | `warn` | `Import: CRL check could not be completed ({e}),                              proceeding with {desired_state:?} state` | `src/core/operations/import.rs` | `e`, `desired_state` | — |
 | `warn` | `The UI index HTML folder does not contain an index.html file:                  {ui_index_html_folder:#?}` | `src/config/params/server_params.rs` | `ui_index_html_folder` | — |
 | `warn` | `Unsupported Block Cipher Mode for AES: {x:?}. The Authenticated                                  Encryption Tag will NOT be extracted.` | `src/routes/kmip/handlers.rs` | `x` | — |
@@ -515,7 +515,7 @@ Crate path: `crate/server`
 | `trace` | `{log_prefix}: no X-Vault-Token; deferring to native auth` | `src/middlewares/spire_token.rs` | `log_prefix` | - |
 | `trace` | `{} vault transit keys/{name} type={}` | `src/routes/spire/transit.rs` | `name` | - |
 | `trace` | `{} vault transit sign/{name}/{hash_alg_path}` | `src/routes/spire/transit.rs` | `name`, `hash_alg_path` | - |
-| `info` | `Starting Cosmian KMS server version {}` | `src/main.rs` | - | - |
+| `info` | `Starting Cosmian KMS server version {}` | `src/startup.rs` | - | - |
 | `trace` | `ModifyAttribute: Extractable: {:?}` | `src/core/operations/attributes/modify.rs` | - | - |
 | `trace` | `ModifyAttribute: Sensitive: {:?}` | `src/core/operations/attributes/modify.rs` | - | - |
 | `trace` | `Set Attribute: Sensitive: {:?}` | `src/core/operations/attributes/set.rs` | - | - |
@@ -632,9 +632,7 @@ Crate path: `crate/server`
 | `debug` | `Object with unique identifier: {id} revoked` | `src/core/operations/revoke.rs` | `id` | - |
 | `debug` | `SetAttribute: implicitly enabling rotate_automatic for key '{id}' (RotateInterval > 0 with no explicit RotateAutomatic)` | `src/core/operations/attributes/set.rs` | `id` | - |
 | `trace` | `Locate: filtering out HSM key {uid} — user {user} has no grants` | `src/core/operations/locate.rs` | `uid`, `user` | - |
-| `trace` | `SetAttribute: clearing CKA_START_DATE / CKA_END_DATE on HSM key '{id}' (rotation disabled)` | `src/core/operations/attributes/set.rs` | `id` | - |
 | `trace` | `SetAttribute: writing CKA_LABEL '{label}' on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `label`, `id` | - |
-| `trace` | `SetAttribute: writing CKA_START_DATE={today} CKA_END_DATE={end_date} on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `today`, `end_date`, `id` | - |
 | `warn` | `SECURITY: no authentication method is configured: every request is served as the default user '{}'. Configure mTLS, JWT/OIDC, an API token or the Auth Verifier for production deployments.` | `src/start_kms_server.rs` | - | - |
 | `warn` | `SECURITY: rate_limit_per_second is not set: request rate limiting is disabled.` | `src/start_kms_server.rs` | - | - |
 | `warn` | `Socket server: {MAX_SOCKET_CONNECTIONS} connections already active, dropping new connection` | `src/socket_server.rs` | `MAX_SOCKET_CONNECTIONS` | - |
@@ -815,7 +813,8 @@ Crate path: `crate/server`
 | `debug` | `KACLS migration token validation skipped: {e}` | `src/routes/google_cse/jwt.rs` | `e` | - |
 | `trace` | `authentication token validated for {email}` | `src/routes/google_cse/jwt.rs` | `email` | - |
 | `warn` | `HSM instance '{}': hsm_admin "*" grants HSM administration to every authenticated user` | `src/core/kms/mod.rs` | - | - |
-| `warn` | `secret passed on the command line via {flag}: it is visible in the process list; use the KMS_* environment variable or the config file` | `src/main.rs` | `flag` | - |
+| `warn` | `secret passed on the command line via {flag}: it is visible in the process list; use the KMS_* environment variable or the config file` | `src/startup.rs` | `flag` | - |
+| `warn` | `log_to_syslog is ignored on Windows: logs go to stdout and the rolling log files` | `src/startup.rs` | - | - |
 | `error` | `[audit-checkpoint] cannot write the checkpoint at id={}: {e}` | `src/core/audit/checkpoint.rs` | `e` | - |
 | `error` | `[audit-checkpoint] timestamp authority failure: {e}` | `src/core/audit/checkpoint.rs` | `e` | - |
 | `error` | `audit: event not recorded — rejecting response` | `src/middlewares/audit/mod.rs` | - | - |
@@ -842,6 +841,29 @@ Crate path: `crate/server`
 | `info` | `stored objects already migrated from the previous key encryption key {previous}: skipping the scan` | `src/core/wrapping/wrap.rs` | `previous`: previous key encryption key UID | `kek_migrated_from` marker matches: no scan |
 | `info` | `stored objects already re-wrapped with rsa-aes-key-wrap for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `info` | `waiting for another server instance holding '{lock_name}'` | `src/core/wrapping/wrap.rs` | `lock_name` | - |
+| `debug` | `{uid}: not extractable, the operation runs in the HSM` | `src/core/wrapping/hsm_transport_key.rs` | `uid` | - |
+| `debug` | `{uid}: {e}, the previous transport key generation may stand in` | `src/core/wrapping/hsm_transport_key.rs` | `uid`, `e` | - |
+| `warn` | `HSM ReKey: failed to set the Activation Date of '{new}': {e}` | `src/core/operations/rekey/hsm.rs` | `new`, `e` | - |
+| `warn` | `HSM ReKey: failed to set the Deactivation Date of '{old}': {e}` | `src/core/operations/rekey/hsm.rs` | `old`, `e` | - |
+| `trace` | `create_base_openssl_acceptor: setting TLS groups for {server_type}: {groups}` | `src/tls_config.rs` | `server_type`, `groups` | - |
+| `trace` | `SetAttribute: disabling rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `id` | - |
+| `trace` | `SetAttribute: writing a {days}-day rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `days`, `id` | - |
+| `warn` | `Locate: failed to persist transition of object {uid} to {target}: {e}` | `src/core/operations/locate.rs` | `uid`, `target`, `e` | - |
+| `warn` | `Azure EKM: failed to stamp {AZURE_EKM_SYSTEM_TAG} on '{key_name}': {e}` | `src/routes/azure_ekm/mod.rs` | `AZURE_EKM_SYSTEM_TAG`, `key_name`, `e` | - |
+| `warn` | `[expiry-alert-cron] Failed to build runtime: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[expiry-alert] Cannot parse certificate {uid}: {e}` | `src/cron.rs` | `uid`, `e` | - |
+| `warn` | `[expiry-alert] Failed to list objects: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[expiry-alert] Failed to load certificate {uid}: {e}` | `src/cron.rs` | `uid`, `e` | - |
+| `warn` | `[expiry-alert] {} {} expires in {days_left} day(s) at {expires_at} ({})` | `src/cron.rs` | `days_left`, `expires_at` | - |
+| `info` | `expiry_check` | `src/cron.rs` | - | - |
+| `debug` | `[expiry-alert-cron] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
+| `debug` | `[expiry-alert] Skipping expiry check on follower region` | `src/cron.rs` | - | - |
+| `warn` | `[expiry-alert] Failed to write {n} expiry event(s) to the audit trail` | `src/cron.rs` | `n` | - |
+| `warn` | `cannot delete the old log file {old}: {e}` | `src/startup.rs` | `old`, `e` | - |
+| `warn` | `cannot prune the rolling log files in {}: {e}` | `src/startup.rs` | `e` | - |
+| `warn` | `` JWT provider `{issuer}` has no audience: any token it issued for another application is accepted. Append the expected audience to `jwt_auth_provider` (`issuer,jwks_uri,audience`). `` | `src/config/params/server_params.rs` | `issuer` | - |
+| `warn` | `rolling log retention is not running: {e}` | `src/startup.rs` | `e` | - |
+| `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1165,6 +1187,7 @@ Crate path: `crate/interfaces`
 | `warn` | `key_deactivation_dates not implemented for this ObjectsStore backend — kms.keys.expiring_soon.count will not include its keys` | `src/stores/objects_store.rs` | - | - |
 | `warn` | `key_inventory not implemented for this ObjectsStore backend — kms.keys.active.count will not include its keys` | `src/stores/objects_store.rs` | - | - |
 | `debug` | `HSM key_inventory: slot {slot_id} query failed: {e}` | `src/hsm/hsm_store.rs` | `slot_id`, `e` | - |
+| `warn` | `Failed deleting HSM key {key_id} after its validity dates could not be written: {delete_error}` | `src/hsm/hsm_store.rs` | `key_id`, `delete_error` | - |
 
 ### `cosmian_kms_access`
 
@@ -1204,6 +1227,7 @@ Crate path: `crate/hsm/base_hsm`
 | `debug` | `PKCS#11 v3 message AES-GCM failed; trying classic AES-GCM: {message_error}` | `src/session/session_impl.rs` | `message_error` | - |
 | `debug` | `PKCS#11 v3 message AES-GCM unsupported; using classic AES-GCM: {reason}` | `src/session/session_impl.rs` | `reason` | - |
 | `warn` | `could not hide OPENSSL_CONF from msvcrt-based PKCS#11 libraries: {e}` | `src/hsm_lib.rs` | `e` | - |
+| `warn` | `{e}` | `src/slots.rs` | `e` | - |
 
 ---
 
@@ -1551,8 +1575,6 @@ Crate path: `ui/src/`
 | `error` | `Error parsing tags JSON:`                               | `actions/CloudProviders/AwsExportKeyMaterial.tsx` | —                                                             | —               |
 | `error` | `Error parsing tags JSON:`                               | `utils/azureByok.ts`                              | —                                                             | —               |
 | `error` | `Fallback Locate without KFT failed:`                    | `components/common/Locate.tsx`                    | —                                                             | —               |
-| `error` | `FPE decrypt error:`                                     | `actions/FPE/FpeDecrypt.tsx`                      | —                                                             | —               |
-| `error` | `FPE encrypt error:`                                     | `actions/FPE/FpeEncrypt.tsx`                      | —                                                             | —               |
 | `error` | `Hash tokenize error:`                                   | `actions/Tokenize/TokenizeHash.tsx`               | —                                                             | —               |
 | `error` | `Login error:`                                           | `contexts/AuthContext.tsx`                        | —                                                             | —               |
 | `error` | `Login error:`                                           | `pages/LoginPage.tsx`                             | —                                                             | —               |
@@ -1565,10 +1587,6 @@ Crate path: `ui/src/`
 | `warn`  | `[KMS] Could not query server vendor_id, using default:` | `App.tsx`                                         | —                                                             | —               |
 | `warn`  | `State+KFT fallback Locate without KFT failed:`          | `components/common/Locate.tsx`                    | —                                                             | —               |
 | `warn`  | `Symmetric google_cse key check failed:`                 | `actions/Keys/CseInfo.tsx`                        | —                                                             | —               |
-| `debug` | `ECSign: signature length`                               | `actions/EC/ECSign.tsx`                           | —                                                             | —               |
-| `debug` | `ECVerify: dataBuf len`                                  | `actions/EC/ECVerify.tsx`                         | —                                                             | —               |
-| `debug` | `RsaSign: signature length`                              | `actions/RSA/RsaSign.tsx`                         | —                                                             | —               |
-| `debug` | `RsaVerify: dataBuf len`                                 | `actions/RSA/RsaVerify.tsx`                       | —                                                             | —               |
 | `error` | `Auth Verifier login failed:` | `pages/LoginPage.tsx` | - | - |
 | `error` | `Error loading OpenPGP algorithms from WASM:` | `actions/Pgp/PgpKeysCreate.tsx` | - | - |
 | `error` | `Error fetching Get for ${row.object_id}:` | `components/common/Locate.tsx` | `row.object_id`: UID whose attributes could not be retrieved | The Locate row remains un-enriched and shows unavailable attributes. Check the browser network request and KMS response for this UID. |
@@ -1576,6 +1594,7 @@ Crate path: `ui/src/`
 | `error` | `Error loading EC algorithms from WASM:` | `actions/Secrets/SshCa.tsx` | - | - |
 | `error` | `Error loading MAC options from WASM:` | `actions/MAC/macParams.ts` | - | - |
 | `warn` | `Could not load UI configuration; retaining existing menu behavior` | `utils/uiConfig.ts` | - | - |
+| `error` | `FPE ${mode} error:` | `actions/FPE/FpeCipherForm.tsx` | `mode`: `encrypt` or `decrypt` | The Web UI also reports the failure. Check the browser console for details. |
 
 ---
 

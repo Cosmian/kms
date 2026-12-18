@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="360" viewBox="0 0 820 360" role="img" aria-labelledby="t d" class="d">
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="456" viewBox="0 0 820 456" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">KMIP algorithm policy: policy_id selects the allowlists applied to each request</title>
-  <desc id="d">The policy_id setting, from kms.toml, the --kmip-policy-id flag or the KMS_POLICY_ID variable, selects the behaviour. Unset disables the policy layer, DEFAULT applies the built-in allowlists and CUSTOM applies the kmip.allowlists section. The policy check validates the declared parameters of the request and the retrieved keys, always rejects RSA keys under 2048 bits, and allows or denies the request.</desc>
+  <desc id="d">The policy_id setting, from kms.toml, the --kmip-policy-id flag or the KMS_POLICY_ID variable, selects the behaviour. Unset disables the policy layer, DEFAULT applies the built-in allowlists, PQC applies the built-in post-quantum allowlists and CUSTOM applies the kmip.allowlists section. The policy check validates the declared parameters of the request and the retrieved keys, always rejects RSA keys under 2048 bits, and allows or denies the request.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -32,8 +32,11 @@
     <clipPath id="c3">
       <rect x="412" y="130" width="190" height="80" rx="10"/>
     </clipPath>
+    <clipPath id="c6">
+      <rect x="412" y="232" width="190" height="80" rx="10"/>
+    </clipPath>
     <clipPath id="c4">
-      <rect x="412" y="240" width="190" height="100" rx="10"/>
+      <rect x="412" y="334" width="190" height="100" rx="10"/>
     </clipPath>
     <clipPath id="c5">
       <rect x="646" y="122" width="162" height="96" rx="10"/>
@@ -45,8 +48,10 @@
     <path class="edge" d="M192 170L217 170" marker-end="url(#ah)"/>
     <path class="edge" d="M272 128L272 84Q272 76 280 76L412 76" marker-end="url(#ah)"/>
     <path class="edge" d="M327 170L412 170" marker-end="url(#ah)"/>
-    <path class="edge" d="M272 212L272 282Q272 290 280 290L412 290" marker-end="url(#ah)"/>
-    <path class="edge hot" d="M602 290L616 290Q624 290 624 282L624 178Q624 170 632 170L646 170" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M272 212L272 264Q272 272 280 272L412 272" marker-end="url(#ah)"/>
+    <path class="edge" d="M272 212L272 376Q272 384 280 384L412 384" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M602 272L616 272Q624 272 624 264L624 178Q624 170 632 170L646 170" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M602 384L616 384Q624 384 624 376L624 178Q624 170 632 170L646 170" marker-end="url(#ah-hot)"/>
     <path class="edge hot" d="M602 170L646 170" marker-end="url(#ah-hot)"/>
     <path class="edge" d="M685 218L685 262" marker-end="url(#ah)"/>
     <path class="edge" d="M769 218L769 262" marker-end="url(#ah)"/>
@@ -68,13 +73,19 @@
     <text class="s" x="507" y="168" text-anchor="middle">built-in conservative</text>
     <text class="s" x="507" y="184" text-anchor="middle">allowlist; file values</text>
     <text class="s" x="507" y="200" text-anchor="middle">are ignored</text>
-    <rect x="412" y="240" width="190" height="100" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
-    <rect x="412" y="240" width="190" height="4" fill="#f14611" clip-path="url(#c4)"/>
-    <text class="t" x="507" y="264" text-anchor="middle">CUSTOM</text>
-    <text class="s" x="507" y="280" text-anchor="middle">[kmip.allowlists]</text>
-    <text class="s" x="507" y="296" text-anchor="middle">omitted: no restriction</text>
-    <text class="s" x="507" y="312" text-anchor="middle">[]: deny everything</text>
-    <text class="s" x="507" y="328" text-anchor="middle">list: only listed values</text>
+    <rect x="412" y="232" width="190" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="412" y="232" width="190" height="4" fill="#f14611" clip-path="url(#c6)"/>
+    <text class="t" x="507" y="254" text-anchor="middle">PQC</text>
+    <text class="s" x="507" y="270" text-anchor="middle">built-in post-quantum</text>
+    <text class="s" x="507" y="286" text-anchor="middle">allowlists; file values</text>
+    <text class="s" x="507" y="302" text-anchor="middle">are ignored</text>
+    <rect x="412" y="334" width="190" height="100" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="412" y="334" width="190" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <text class="t" x="507" y="358" text-anchor="middle">CUSTOM</text>
+    <text class="s" x="507" y="374" text-anchor="middle">[kmip.allowlists]</text>
+    <text class="s" x="507" y="390" text-anchor="middle">omitted: no restriction</text>
+    <text class="s" x="507" y="406" text-anchor="middle">[]: deny everything</text>
+    <text class="s" x="507" y="422" text-anchor="middle">list: only listed values</text>
     <rect x="646" y="122" width="162" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
     <rect x="646" y="122" width="162" height="4" fill="#f14611" clip-path="url(#c5)"/>
     <text class="t" x="727" y="144" text-anchor="middle">Policy check</text>
@@ -90,9 +101,11 @@
   <g id="labels">
     <rect class="pill" x="317" y="65" width="50" height="22" rx="9"/>
     <text class="lbl" x="342" y="81" text-anchor="middle" fill="#1a1a1a">unset</text>
-    <rect class="pill" x="338" y="159" width="64" height="22" rx="9"/>
-    <text class="lbl" x="370" y="175" text-anchor="middle" fill="#1a1a1a">DEFAULT</text>
-    <rect class="pill" x="314" y="279" width="57" height="22" rx="9"/>
-    <text class="lbl" x="342" y="295" text-anchor="middle" fill="#1a1a1a">CUSTOM</text>
+    <rect class="pill" x="330" y="159" width="72" height="22" rx="9"/>
+    <text class="lbl" x="366" y="175" text-anchor="middle" fill="#1a1a1a">DEFAULT</text>
+    <rect class="pill" x="321" y="261" width="42" height="22" rx="9"/>
+    <text class="lbl" x="342" y="277" text-anchor="middle" fill="#1a1a1a">PQC</text>
+    <rect class="pill" x="310" y="373" width="64" height="22" rx="9"/>
+    <text class="lbl" x="342" y="389" text-anchor="middle" fill="#1a1a1a">CUSTOM</text>
   </g>
 </svg>

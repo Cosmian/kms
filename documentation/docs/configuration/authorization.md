@@ -220,7 +220,7 @@ Request arrives for operation OP on key hsm::<model>::<slot>::<id>
     `decrypt`, `sign`, or any other operation**. Each operation must be granted
     individually.
 
-See the [HSM key authorization model](../hsm_support/hsm_authorization.md) page for HSM admin
+See the [Who can manage and use HSM keys](../hsm_support/hsm_authorization.md) page for HSM admin
 configuration details.
 
 ## Authentication vs. authorization

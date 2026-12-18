@@ -1,10 +1,12 @@
 import { Button, Card, Checkbox, Form, Input, InputNumber, Select, Space } from "antd";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sendKmipRequest } from "../../utils/utils";
+import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
+import type { Dayjs } from "dayjs";
+import ValidityDateFields from "../../components/common/ValidityDateFields";
 
 interface PgpKeyCreateFormData {
     keyId?: string;
@@ -14,6 +16,8 @@ interface PgpKeyCreateFormData {
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
+    activationDate?: Dayjs;
+    deactivationDate?: Dayjs;
 }
 
 type CreateResponse = {
@@ -45,7 +49,7 @@ const PgpKeyCreateForm: React.FC = () => {
                 values.algorithm === "RSA" ? values.keySize : undefined,
                 values.userId,
                 values.sensitive,
-                values.wrappingKeyId,
+                toCreateOptions(values),
             );
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
@@ -116,6 +120,7 @@ const PgpKeyCreateForm: React.FC = () => {
                         <Form.Item name="sensitive" valuePropName="checked" help={t("pgpKeysCreate.sensitiveHelp")}>
                             <Checkbox>{t("pgpKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
+                        <ValidityDateFields />
 
                         <Form.Item
                             name="wrappingKeyId"

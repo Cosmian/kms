@@ -184,7 +184,7 @@ fn test_hsm_kryoptic_all() -> HResult<()> {
     shared::generate_aes_key(&slot)?;
     shared::generate_rsa_keypair(&slot)?;
     shared::wrap_key_through_hsm_trait(&hsm, &test_cfg)?;
-    shared::bpce_scenarios(&hsm, &test_cfg)?;
+    shared::kek_and_transport_scenarios(&hsm, &test_cfg)?;
     shared::generate_ec_keypair(&slot)?;
     shared::rsa_key_wrap(&slot, shared::TEST_RSA_OAEP_DIGEST)?;
     shared::rsa_pkcs_encrypt(&slot)?;
@@ -214,4 +214,39 @@ fn test_hsm_kryoptic_all() -> HResult<()> {
     shared::check_message_based_aes_gcm_round_trip(&hsm, &test_cfg)?;
 
     Ok(())
+}
+
+/// Config of a token already bootstrapped by `test_hsm_kryoptic_all`, for the two-process
+/// transport key test.
+fn transport_key_cfg() -> HResult<(String, shared::HsmTestConfig)> {
+    let dir = std::env::var("HSM_TRANSPORT_KEY_DIR").map_err(|e| {
+        cosmian_kms_base_hsm::HError::Default(format!("HSM_TRANSPORT_KEY_DIR must be set: {e}"))
+    })?;
+    let cfg = shared::HsmTestConfig {
+        lib_path: kryoptic_pkcs11_lib_path().to_string_lossy().into_owned(),
+        slot_ids_and_passwords: HashMap::from([(SLOT_ID, Some(USER_PIN.to_owned()))]),
+        slot_id_for_tests: SLOT_ID,
+        threads: 1,
+    };
+    Ok((dir, cfg))
+}
+
+/// First of the two phases of the RSA certificate transport key test: load the public key of a
+/// new RSA certificate in the HSM and write its PKCS#12 material in `HSM_TRANSPORT_KEY_DIR`;
+/// `tests::hsm::test_hsm_transport_key_certificate` of `cosmian_kms_server` is the second.
+#[test]
+#[ignore = "Requires the kryoptic cdylib and a token bootstrapped by test_hsm_kryoptic_all"]
+fn kryoptic_provision_transport_key() -> HResult<()> {
+    let (dir, cfg) = transport_key_cfg()?;
+    let hsm = shared::instantiate::<KryopticCapabilityProvider>(&cfg)?;
+    shared::provision_rsa_transport_key(&hsm, &cfg, Path::new(&dir), "tk_cert")
+}
+
+/// Last phase of the RSA certificate transport key test: destroy the copy loaded by the provisioning test.
+#[test]
+#[ignore = "Requires the kryoptic cdylib and a token bootstrapped by test_hsm_kryoptic_all"]
+fn kryoptic_destroy_transport_key() -> HResult<()> {
+    let (dir, cfg) = transport_key_cfg()?;
+    let hsm = shared::instantiate::<KryopticCapabilityProvider>(&cfg)?;
+    shared::destroy_rsa_transport_key(&hsm, &cfg, Path::new(&dir), "tk_cert")
 }

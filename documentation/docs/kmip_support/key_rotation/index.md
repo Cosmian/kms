@@ -19,7 +19,7 @@ On every rotation the server:
 
 > **Auto-rotation** (scheduler-driven, policy-based) is covered separately in
 > [Auto-Rotation Policy](auto_rotation_policy.md).
-> **HSM key rotation** is covered in [HSM Key Rotation](hsm.md).
+> **HSM key rotation** is covered in [Rotating HSM keys](hsm.md).
 > **Concurrent rotations** of the same object, and the `Conflict` error the
 > losing request receives, are explained in
 > [Concurrent Re-Key and Conflicts](concurrent_rekey.md).
@@ -469,7 +469,7 @@ continue to work.  Once all consumers have migrated, destroy the old key:
 
 ```bash
 # Find the old key UID from the new key's ReplacedObjectLink attribute
-ckms objects get-attributes --key-id <NEW_KEY_UID>
+ckms attributes get --id <NEW_KEY_UID> --attribute Link
 
 # Destroy the old key directly (Deactivated keys do not need a prior Revoke)
 ckms sym keys destroy --key-id <OLD_KEY_UID>

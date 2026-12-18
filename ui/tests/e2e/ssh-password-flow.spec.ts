@@ -26,7 +26,7 @@ test.describe("SSH CA and role forms", () => {
             body = route.request().postDataJSON();
             await route.fulfill({ status: 204 });
         });
-        await gotoAndWait(page, "/ui/ssh-ca");
+        await gotoAndWait(page, "/ui/ssh/ca");
         await expect(page.getByTestId("submit-ssh-role")).toBeVisible({ timeout: UI_READY_TIMEOUT });
         await page.getByTestId("ssh-role-name").fill("defaults");
         await page.getByTestId("ssh-role-principals").fill("alice");
@@ -36,7 +36,7 @@ test.describe("SSH CA and role forms", () => {
     });
 
     test("offers only the curves an SSH CA accepts", async ({ page }) => {
-        await gotoAndWait(page, "/ui/ssh-ca");
+        await gotoAndWait(page, "/ui/ssh/ca");
         await expect(page.getByTestId("submit-ssh-ca")).toBeVisible({ timeout: UI_READY_TIMEOUT });
         await page.getByTestId("ssh-ca-curve").click();
         // P-384 is preselected, so scope to the dropdown options to avoid matching the selected item too.
@@ -50,7 +50,7 @@ test.describe("SSH CA and role forms", () => {
 
 test.describe("SSH CA, roles and certificates", () => {
     test("creates a CA, saves a role and signs a browser-generated key", async ({ page }) => {
-        await gotoAndWait(page, "/ui/ssh-ca");
+        await gotoAndWait(page, "/ui/ssh/ca");
         await expect(page.getByTestId("submit-ssh-ca")).toBeVisible({ timeout: UI_READY_TIMEOUT });
 
         // Empty key ID: the UI creates a new EC key pair and uses it as the CA.
@@ -82,7 +82,7 @@ test.describe("SSH CA, roles and certificates", () => {
         await page.getByTestId("submit-ssh-role").click();
         await expect(page.getByTestId("ssh-role-result")).toContainText("e2e-role");
 
-        await gotoAndWait(page, "/ui/ssh-certificate");
+        await gotoAndWait(page, "/ui/ssh/certificate");
         await expect(page.getByTestId("ssh-generate-key")).toBeVisible({ timeout: UI_READY_TIMEOUT });
         await page.getByTestId("ssh-generate-key").click();
         await expect(page.getByTestId("ssh-public-key")).toHaveValue(/^ecdsa-sha2-nistp256 AAAA/);
@@ -96,7 +96,7 @@ test.describe("SSH CA, roles and certificates", () => {
     });
 
     test("rejects an invalid role name before calling the server", async ({ page }) => {
-        await gotoAndWait(page, "/ui/ssh-ca");
+        await gotoAndWait(page, "/ui/ssh/ca");
         await expect(page.getByTestId("submit-ssh-role")).toBeVisible({ timeout: UI_READY_TIMEOUT });
         await page.getByTestId("ssh-role-name").fill("bad name!");
         await page.getByTestId("ssh-role-principals").fill("alice");

@@ -14,7 +14,7 @@ use cosmian_kms_interfaces::{
     ObjectsStore, UserId,
 };
 use cosmian_logger::warn;
-use time::Date;
+use time::OffsetDateTime;
 
 use crate::{
     Database,
@@ -441,6 +441,13 @@ impl Database {
         Ok(())
     }
 
+    /// The store that keeps the AES-GCM invocation counters: always the default one. A store
+    /// of a prefixed UID (an HSM) keeps no count of its own, yet its keys used by the KMS
+    /// (`hsm_transport_key`) still need the cap of NIST SP 800-38D §8.3.
+    async fn gcm_counter_store(&self) -> DbResult<Arc<dyn ObjectsStore + Sync + Send>> {
+        self.get_object_store("").await
+    }
+
     fn gcm_leases(&self) -> MutexGuard<'_, HashMap<String, u64>> {
         self.gcm_leases
             .lock()
@@ -472,7 +479,7 @@ impl Database {
         let missing = invocations - leased;
         let reserved = self
             .record("reserve_gcm_invocations", async move {
-                let db = self.get_object_store(uid).await?;
+                let db = self.gcm_counter_store().await?;
                 // Lease a whole block; near the cap, fall back to exactly what is missing.
                 if db
                     .reserve_gcm_invocations(uid, missing.saturating_add(GCM_LEASE_BLOCK - 1))
@@ -511,7 +518,7 @@ impl Database {
     /// still holds in its lease (the leases of other nodes count as handed out).
     pub async fn gcm_invocations(&self, uid: &str) -> DbResult<u64> {
         let stored = self
-            .get_object_store(uid)
+            .gcm_counter_store()
             .await?
             .reserve_gcm_invocations(uid, 0)
             .await?
@@ -522,7 +529,7 @@ impl Database {
     /// Forget the AES-GCM invocation count of a destroyed key.
     async fn delete_gcm_invocations(&self, uid: &str) -> DbResult<()> {
         self.gcm_leases().remove(uid);
-        let db = self.get_object_store(uid).await?;
+        let db = self.gcm_counter_store().await?;
         Ok(db.delete_gcm_invocations(uid).await?)
     }
 
@@ -904,21 +911,40 @@ impl Database {
         Ok(())
     }
 
-    /// Rewrite the PKCS#11 rotation dates on an HSM key identified by `uid`.
+    /// Persist the KMS auto-rotation schedule of an HSM key identified by `uid`.
     ///
     /// Routes to the object store responsible for `uid`. SQL stores silently ignore this.
-    pub async fn set_key_rotation_dates(
+    pub async fn set_key_rotation_schedule(&self, uid: &str, interval_days: u32) -> DbResult<()> {
+        let store = self.get_object_store(uid).await?;
+        store.set_key_rotation_schedule(uid, interval_days).await?;
+        self.object_cache.invalidate(uid).await;
+        Ok(())
+    }
+
+    /// Store the Activation / Deactivation Date of an HSM key identified by `uid`
+    /// (`CKA_START_DATE` / `CKA_END_DATE`). Only the `Some` dates are written.
+    ///
+    /// Routes to the object store responsible for `uid`. SQL stores silently ignore this.
+    pub async fn set_key_validity_dates(
         &self,
         uid: &str,
-        start_date: Option<Date>,
-        end_date: Option<Date>,
+        activation: Option<OffsetDateTime>,
+        deactivation: Option<OffsetDateTime>,
     ) -> DbResult<()> {
         let store = self.get_object_store(uid).await?;
         store
-            .set_key_rotation_dates(uid, start_date, end_date)
+            .set_key_validity_dates(uid, activation, deactivation)
             .await?;
         self.object_cache.invalidate(uid).await;
         Ok(())
+    }
+
+    /// Whether the object store responsible for `uid` can persist validity dates itself.
+    pub async fn supports_key_validity_dates(&self, uid: &str) -> DbResult<bool> {
+        Ok(self
+            .get_object_store(uid)
+            .await?
+            .supports_key_validity_dates())
     }
 
     /// Perform an atomic set of operations on the database.
@@ -1128,6 +1154,30 @@ mod tests {
         assert_eq!(db.gcm_invocations(uid).await.expect("count"), 100);
         db.delete_gcm_invocations(uid).await.expect("delete");
         assert_eq!(db.gcm_invocations(uid).await.expect("count"), 0);
+    }
+
+    /// A key of a prefixed (HSM) store is counted in the default store and capped: the HSM store
+    /// itself keeps no count. The counter also survives the startup purge of orphan counters.
+    #[tokio::test]
+    async fn test_gcm_invocations_of_prefixed_store_are_counted_and_capped() {
+        let (db, _tmp) = test_db().await;
+        let real = db.get_object_store("").await.expect("default store");
+        db.register_objects_store("hsm::fake", Arc::new(FailingGcmCleanupStore(real, false)))
+            .await;
+        let uid = "hsm::fake::1::aes";
+        db.reserve_gcm_invocations(uid, 3).await.expect("reserve");
+        assert_eq!(db.gcm_invocations(uid).await.expect("count"), 3);
+        db.reserve_gcm_invocations(uid, super::GCM_MAX_INVOCATIONS)
+            .await
+            .expect_err("the cap must refuse");
+        let default_store = db.get_object_store("").await.expect("default store");
+        assert!(
+            default_store
+                .reserve_gcm_invocations(uid, 0)
+                .await
+                .expect("count")
+                .is_some_and(|stored| stored >= 3)
+        );
     }
 
     /// Direct unit coverage of the reserved-uid check (issue #909).

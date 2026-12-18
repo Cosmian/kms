@@ -37,20 +37,39 @@ bitflags::bitflags! {
     }
 }
 
+/// KMS auto-rotation schedule of an HSM key, persisted in the tagged `CKA_LABEL`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RotationSchedule {
+    /// Whole days between rotations; 0 = no automatic rotation.
+    pub interval_days: u32,
+    /// UTC day the current interval started; `None` when `interval_days == 0`.
+    pub anchor: Option<time::Date>,
+    /// `CKA_END_DATE` still holds a pre-upgrade rotation due date, not a Deactivation Date.
+    pub legacy_end_date: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct KeyMetadata {
     pub key_type: KeyType,
     pub key_length_in_bits: usize,
     pub sensitive: bool,
     pub id: String,
+    /// Raw PKCS#11 `CKA_LABEL` as stored on the token: UTF-8 text, or lowercase hex when the
+    /// bytes are not UTF-8 (compact binary tag envelope). Empty when the key has no label.
+    pub label: String,
     /// Application tags persisted with the key.
     pub tags: HashSet<String>,
     /// Curve metadata for EC-family keys, including Edwards/Montgomery curves when enabled.
     pub curve: Option<crate::EcCurve>,
-    /// PKCS#11 `CKA_START_DATE` — when the key became active.
+    /// Raw PKCS#11 `CKA_START_DATE` (KMIP Activation Date). Use [`KeyMetadata::validity`]
+    /// to ignore a pre-upgrade rotation date.
     pub start_date: Option<time::Date>,
-    /// PKCS#11 `CKA_END_DATE` — when the key is due for rotation.
+    /// Raw PKCS#11 `CKA_END_DATE` (KMIP Deactivation Date). Use [`KeyMetadata::validity`]
+    /// to ignore a pre-upgrade rotation date.
     pub end_date: Option<time::Date>,
+    /// Rotation schedule read from the tagged `CKA_LABEL`.
+    /// `None`: the label carries no schedule section.
+    pub rotation_schedule: Option<RotationSchedule>,
     /// Keyset name parsed from `CKA_LABEL` (`rotate_name::generation::key_id[@latest]`).
     /// `None` means the key has no keyset membership.
     pub rotate_name: Option<String>,
@@ -58,6 +77,41 @@ pub struct KeyMetadata {
     pub rotate_generation: Option<i32>,
     /// Usage attributes; None when not read (EC keys) or the HSM rejects them.
     pub usage: Option<KeyUsageFlags>,
+}
+
+impl KeyMetadata {
+    /// Rotation schedule of the key, falling back to the pre-upgrade encoding.
+    ///
+    /// Before the schedule moved into the label, keyset keys stored the interval start in
+    /// `CKA_START_DATE` and the next rotation in `CKA_END_DATE`. Such keys have no schedule
+    /// section, so it is inferred from the two dates and flagged `legacy_end_date`. This also
+    /// covers Proteccio keys whose rotation was disabled (`start == end`).
+    #[must_use]
+    pub fn effective_rotation_schedule(&self) -> Option<RotationSchedule> {
+        if self.rotation_schedule.is_some() {
+            return self.rotation_schedule;
+        }
+        let (start, end) = (self.start_date?, self.end_date?);
+        self.rotate_name.as_ref()?;
+        let interval_days = u32::try_from((end - start).whole_days().max(0)).unwrap_or(0);
+        Some(RotationSchedule {
+            interval_days,
+            anchor: (interval_days > 0).then_some(start),
+            legacy_end_date: true,
+        })
+    }
+
+    /// KMIP validity period `(Activation Date, Deactivation Date)` stored in the HSM.
+    ///
+    /// A pre-upgrade rotation due date in `CKA_END_DATE` is not a Deactivation Date and is
+    /// ignored, so old-format keys read as Active.
+    #[must_use]
+    pub fn validity(&self) -> (Option<time::Date>, Option<time::Date>) {
+        let legacy = self
+            .effective_rotation_schedule()
+            .is_some_and(|schedule| schedule.legacy_end_date);
+        (self.start_date, if legacy { None } else { self.end_date })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +273,10 @@ pub enum KeyWrapAlgorithm {
     AesKeyWrap,
     /// `CKM_AES_KEY_WRAP_KWP` (RFC 5649)
     AesKeyWrapPad,
+    /// `CKM_ECDH_AES_KEY_WRAP` (PKCS#11 3.0) under an EC public key: an ephemeral key on its curve,
+    /// ECDH, ANSI X9.63 SHA-256 KDF without `SharedInfo`, then AES-256 KWP (RFC 5649). The HSM
+    /// returns the uncompressed SEC1 point of the ephemeral key followed by the KWP output.
+    EcdhAesKeyWrapSha256,
 }
 
 impl KeyWrapAlgorithm {
@@ -306,6 +364,11 @@ impl KeyWrapAlgorithm {
             Self::RsaAesKeyWrapSha256 => rsa(PaddingMethod::None, HashingAlgorithm::SHA256),
             Self::AesKeyWrap => aes(BlockCipherMode::NISTKeyWrap),
             Self::AesKeyWrapPad => aes(BlockCipherMode::AESKeyWrapPadding),
+            Self::EcdhAesKeyWrapSha256 => CryptographicParameters {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..Default::default()
+            },
         }
     }
 }
@@ -814,11 +877,11 @@ pub struct EncryptedContent {
 /// ECDH-derived key: see [`CryptoOracle::rewrap_under_ecdh`].
 #[derive(Debug, Clone, Copy)]
 pub struct EcdhRewrap<'a> {
-    /// Uncompressed SEC1 point `e_pk` of the wrap-time ephemeral P-256 key, stored with the object.
+    /// Uncompressed SEC1 point `e_pk` of the wrap-time ephemeral P-384 key, stored with the object.
     pub encapsulated_point: &'a [u8],
     /// `SharedInfo` of the X9.63 SHA-256 KDF that derives the wrapping value from `encapsulated_point`.
     pub encapsulation_info: &'a [u8],
-    /// Uncompressed SEC1 point of the requester's ephemeral P-256 key for this unwrap.
+    /// Uncompressed SEC1 point of the requester's ephemeral P-384 key for this unwrap.
     pub peer_point: &'a [u8],
     /// `SharedInfo` of the KDF deriving the key that wraps the value on its way back (a fixed
     /// 32-byte hash: HSMs may cap the `SharedInfo` length).
@@ -833,7 +896,7 @@ pub struct RsaOaepRewrap<'a> {
     pub wrapped: &'a [u8],
     /// `true`: OAEP with SHA-256 and MGF1-SHA-256; `false`: SHA-1 and MGF1-SHA-1.
     pub oaep_sha256: bool,
-    /// Uncompressed SEC1 point of the requester's ephemeral P-256 key.
+    /// Uncompressed SEC1 point of the requester's ephemeral P-384 key.
     pub peer_point: &'a [u8],
     /// `SharedInfo` of the ANSI X9.63 SHA-256 KDF (a fixed 32-byte hash).
     pub shared_info: &'a [u8],
@@ -886,7 +949,8 @@ pub trait CryptoOracle: Send + Sync {
     /// `C_WrapKey` of the key `uid` under the key `wrapping_key_id` with the mechanism `algorithm`:
     /// the wrapped key never leaves the HSM in clear. `wrapping_key_id` is either an HSM UID of
     /// this oracle on the same slot as `uid`, or a KMS UID that the HSM holds as a trusted copy
-    /// (`CKA_ID` or `CKA_LABEL`).
+    /// (`CKA_ID` or `CKA_LABEL`). A wrapping key absent from the slot of `uid` gives
+    /// [`InterfaceError::ItemNotFound`].
     async fn wrap_key(
         &self,
         _uid: &str,

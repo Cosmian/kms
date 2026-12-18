@@ -269,7 +269,7 @@ To rotate a secret:
 | `connection refused` to KMS | Wrong `server_url` or KMS unreachable | Verify `server_url` from inside the node |
 | `KMS UID '…' is not allowed for namespace '…'` | UID missing from `allowed_uids_by_namespace` | Add the UID under the pod's namespace and restart the provider |
 | `pod namespace missing` | `podInfoOnMount` disabled on the `CSIDriver` | Enable `podInfoOnMount: true` |
-| `object not found` in mount | Wrong `kmsUID` in `SecretProviderClass` | Verify the UID with `ckms objects get <uid>` |
+| `object not found` in mount | Wrong `kmsUID` in `SecretProviderClass` | Verify the UID with `ckms attributes get --id <uid>` |
 | File not updating on rotation | `enableSecretRotation` not enabled | Reinstall CSI driver with `--set enableSecretRotation=true` |
 
 ### Inspect provider logs

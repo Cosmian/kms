@@ -2,17 +2,21 @@ import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
 import React from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { FormUploadDragger } from "../../components/common/FormUpload";
-import { sendKmipRequest } from "../../utils/utils";
+import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
 import { create_cc_master_keypair_ttlv_request, parse_create_keypair_ttlv_response } from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import KeyIdInput from "../../components/common/KeyIdInput";
+import type { Dayjs } from "dayjs";
+import ValidityDateFields from "../../components/common/ValidityDateFields";
 
 interface CovercryptMasterKeyFormData {
     specification: string;
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
+    activationDate?: Dayjs;
+    deactivationDate?: Dayjs;
 }
 
 const SPECIFICATION_EXAMPLE = `{
@@ -41,7 +45,7 @@ const CovercryptMasterKeyForm: React.FC = () => {
                 values.specification,
                 values.tags,
                 values.sensitive,
-                values.wrappingKeyId,
+                toCreateOptions(values),
             );
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
@@ -186,6 +190,7 @@ const CovercryptMasterKeyForm: React.FC = () => {
                                 <span>{t("covercryptMasterKey.sensitive")}</span>
                             </Checkbox>
                         </Form.Item>
+                        <ValidityDateFields />
                     </Card>
 
                     <Form.Item>
