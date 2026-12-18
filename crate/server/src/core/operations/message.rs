@@ -1573,8 +1573,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     kmip_attributes::Attribute, kmip_types::LinkedObjectIdentifier,
 };
 
-/// Unique Identifiers returned by an item, in response order, each with the Unique Identifier
-/// Enumeration value designating it (KMIP 2.1 batch-relative identifiers).
+/// Unique Identifiers returned by the items of a batch, in response order, each with the
+/// Unique Identifier Enumeration value designating it, if any (KMIP 2.1 batch-relative
+/// identifiers). An Integer designator counts every entry (§4.58 Table 145: "nth Unique
+/// Identifier in the response"); an Enumeration designator only the entries it names.
 type ReturnedIds = Vec<(
     Option<UniqueIdentifierEnumeration>,
     v21types::UniqueIdentifier,
@@ -1583,6 +1585,8 @@ type ReturnedIds = Vec<(
 fn returned_unique_identifiers(item: &V21ResponseMessageBatchItem) -> ReturnedIds {
     use UniqueIdentifierEnumeration as E;
     let one = |designator, uid: &v21types::UniqueIdentifier| vec![(Some(designator), uid.clone())];
+    // Counted by Integer designators only: no Unique Identifier Enumeration names it
+    let undesignated = |uid: &v21types::UniqueIdentifier| vec![(None, uid.clone())];
     // The enumeration designates the first identifier only
     let first_designated = |designator, uids: &[v21types::UniqueIdentifier]| -> ReturnedIds {
         uids.iter()
@@ -1607,7 +1611,28 @@ fn returned_unique_identifiers(item: &V21ResponseMessageBatchItem) -> ReturnedId
             first_designated(E::CreateSplitKey, &r.unique_identifier)
         }
         Some(Operation::DeriveKeyResponse(r)) => one(E::DeriveKey, &r.unique_identifier),
-        Some(Operation::ExportResponse(r)) => vec![(None, r.unique_identifier.clone())],
+        Some(Operation::ExportResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::GetResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::GetAttributesResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::ActivateResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::AddAttributeResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::DecryptResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::DeleteAttributeResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::DestroyResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::EncryptResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::GetAttributeListResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::MACResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::MACVerifyResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::RevokeResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::SetAttributeResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::SignResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::SignatureVerifyResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::CheckResponse(r)) => {
+            r.unique_identifier.iter().flat_map(undesignated).collect()
+        }
+        Some(Operation::ModifyAttributeResponse(r)) => {
+            r.unique_identifier.iter().flat_map(undesignated).collect()
+        }
         Some(Operation::ImportResponse(r)) => one(E::Import, &r.unique_identifier),
         Some(Operation::JoinSplitKeyResponse(r)) => one(E::JoinSplitKey, &r.unique_identifier),
         Some(Operation::LocateResponse(r)) => first_designated(
@@ -2677,28 +2702,44 @@ mod batch_tests {
     async fn batch_relative_unique_identifiers_resolve_2_1() -> KResult<()> {
         let kms = test_kms().await?;
         let owner = UserId::from(OWNER);
-        let get = |unique_identifier| {
-            Operation::Get(Get {
-                unique_identifier: Some(unique_identifier),
-                ..Get::default()
-            })
-        };
         let items = vec![
             create_aes(),
             create_aes(),
-            // returned: [A, B] (a Get returns no new object)
-            get(UniqueIdentifier::Integer(1)),
-            get(UniqueIdentifier::Integer(-2)),
-            get(UniqueIdentifier::Enumeration(
+            // returned: [A, B], then [A, B, B]: a Get's identifier counts too
+            get_by(UniqueIdentifier::Integer(1)),
+            get_by(UniqueIdentifier::Integer(-3)),
+            get_by(UniqueIdentifier::Enumeration(
                 UniqueIdentifierEnumeration::Create,
             )),
-        ]
-        .into_iter()
-        .map(versioned)
-        .collect();
+        ];
 
-        let response = message(&kms, batch(2, 1, items)?, &owner).await?;
-        let mut uids = Vec::new();
+        let uids = successful_uids(&kms, &owner, items).await?;
+        let [a, b, get_1, get_minus_3, get_create] = uids.as_slice() else {
+            return Err(KmsError::ServerError(format!("expected 5 items: {uids:?}")));
+        };
+        assert_eq!(get_1, b);
+        assert_eq!(get_minus_3, a);
+        assert_eq!(get_create, b);
+        Ok(())
+    }
+
+    fn get_by(unique_identifier: UniqueIdentifier) -> Operation {
+        Operation::Get(Get {
+            unique_identifier: Some(unique_identifier),
+            ..Get::default()
+        })
+    }
+
+    /// Runs a KMIP 2.1 batch whose items must all succeed and returns the Unique Identifier
+    /// of each Create or Get response, in response order.
+    async fn successful_uids(
+        kms: &KMS,
+        owner: &UserId,
+        items: Vec<Operation>,
+    ) -> KResult<Vec<UniqueIdentifier>> {
+        let items = items.into_iter().map(versioned).collect();
+        let response = message(kms, batch(2, 1, items)?, owner).await?;
+        let mut uids = Vec::with_capacity(response.batch_item.len());
         for item in &response.batch_item {
             let ResponseMessageBatchItemVersioned::V21(item) = item else {
                 return Err(KmsError::ServerError(format!(
@@ -2721,14 +2762,65 @@ mod batch_tests {
                 }
             }
         }
-        let [a, b, get_1, get_minus_2, get_create] = uids.as_slice() else {
-            return Err(KmsError::ServerError(format!(
-                "expected 5 items: {response}"
-            )));
+        Ok(uids)
+    }
+
+    /// KMIP 2.1 §4.58 Table 145: an Integer Unique Identifier is the "zero based nth Unique
+    /// Identifier in the response", so the identifier a Get returns counts like a created one.
+    #[tokio::test]
+    async fn integer_unique_identifiers_count_every_returned_identifier() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let [a] = successful_uids(&kms, &owner, vec![create_aes()])
+            .await?
+            .try_into()
+            .map_err(|uids| KmsError::ServerError(format!("expected 1 key: {uids:?}")))?;
+
+        // Get(A), Create(B), Get(0) → A
+        let uids = successful_uids(
+            &kms,
+            &owner,
+            vec![
+                get_by(a.clone()),
+                create_aes(),
+                get_by(UniqueIdentifier::Integer(0)),
+            ],
+        )
+        .await?;
+        let [got_a, b, get_0] = uids.as_slice() else {
+            return Err(KmsError::ServerError(format!("expected 3 items: {uids:?}")));
         };
+        assert_eq!(got_a, &a);
+        assert_eq!(
+            get_0, &a,
+            "Integer 0 designates the Get's identifier, not {b}"
+        );
+
+        // Get(A), Get(-1) → A
+        let uids = successful_uids(
+            &kms,
+            &owner,
+            vec![get_by(a.clone()), get_by(UniqueIdentifier::Integer(-1))],
+        )
+        .await?;
+        assert_eq!(uids, [a.clone(), a.clone()]);
+
+        // Get(A), Create(B), Get(1) → B
+        let uids = successful_uids(
+            &kms,
+            &owner,
+            vec![
+                get_by(a.clone()),
+                create_aes(),
+                get_by(UniqueIdentifier::Integer(1)),
+            ],
+        )
+        .await?;
+        let [got_a, b, get_1] = uids.as_slice() else {
+            return Err(KmsError::ServerError(format!("expected 3 items: {uids:?}")));
+        };
+        assert_eq!(got_a, &a);
         assert_eq!(get_1, b);
-        assert_eq!(get_minus_2, a);
-        assert_eq!(get_create, b);
         Ok(())
     }
 
