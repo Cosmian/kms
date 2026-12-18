@@ -108,15 +108,15 @@ fn configure_client_identity(
     Ok(ssl_opts)
 }
 
+/// True for errors that a retry of the whole transaction cures. `mysql_async` renders server
+/// errors as `ERROR <code> (<sqlstate>): <message>` (wrapped in a "Server error" message on the
+/// commit path):
+/// - 1213 `ER_LOCK_DEADLOCK`: an `InnoDB` deadlock, or a Galera certification conflict
+///   ("WSREP detected deadlock/conflict and aborted the transaction");
+/// - handler error 149 (`HA_ERR_LOCK_DEADLOCK`), e.g. 1180 `ER_ERROR_DURING_COMMIT` "Got error 149 -
+///   'Lock deadlock; Retry transaction' during COMMIT": a Galera certification conflict at COMMIT.
 fn is_mysql_deadlock(msg: &str) -> bool {
-    // Match common forms from MySQL/MariaDB drivers and servers
-    // Examples:
-    // - "Deadlock found when trying to get lock; try restarting transaction"
-    // - "ERROR 40001 (1213): Deadlock found when trying to get lock; ..."
-    // - "ER_LOCK_DEADLOCK"
-    msg.contains("Deadlock found when trying to get lock")
-        || msg.contains("(1213)")
-        || msg.contains("ER_LOCK_DEADLOCK")
+    msg.contains("ERROR 1213 (") || msg.contains("Got error 149 ")
 }
 
 fn mysql_deadlock_backoff_ms(attempt: u32) -> u64 {
@@ -2444,6 +2444,35 @@ pub(super) async fn atomic_(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Galera reports a certification conflict at COMMIT as 1180 / handler error 149 (nightly
+    /// `db:galera`, Percona `XtraDB` Cluster): the transaction must be retried, not failed.
+    #[test]
+    fn is_mysql_deadlock_matches_innodb_and_galera_conflicts() {
+        let commit_conflict = mysql_async::Error::Server(mysql_async::ServerError {
+            code: 1180,
+            state: "HY000".to_owned(),
+            message: "Got error 149 - 'Lock deadlock; Retry transaction' during COMMIT".to_owned(),
+        });
+        for retryable in [
+            "ERROR 1213 (40001): Deadlock found when trying to get lock; try restarting transaction"
+                .to_owned(),
+            "ERROR 1213 (40001): WSREP detected deadlock/conflict and aborted the transaction. \
+             Try restarting the transaction"
+                .to_owned(),
+            commit_conflict.to_string(),
+            DbError::from(commit_conflict).to_string(),
+        ] {
+            assert!(is_mysql_deadlock(&retryable), "{retryable}");
+        }
+        for fatal in [
+            "",
+            "ERROR 1062 (23000): Duplicate entry 'a' for key 'objects.PRIMARY'",
+            "ERROR 1180 (HY000): Got error 28 - 'No space left on device' during COMMIT",
+        ] {
+            assert!(!is_mysql_deadlock(fatal), "{fatal}");
+        }
+    }
 
     #[test]
     fn verify_ssl_opts_pins_the_configured_ca() {
