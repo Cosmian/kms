@@ -552,3 +552,101 @@ fn enum_lookup_resolves_normalized_names() {
         ))
     );
 }
+
+/// Every value of every KMIP 2.1 §11 enumeration table the library holds is named by its
+/// §5.5.1.1 normalized spec name, under the tag named after the table.
+#[test]
+fn normalize_enumerations_uses_kmip_2_1_spec_names() {
+    use crate::ttlv::enum_lookup::lookup_normalized_name;
+    // windows-1252 file: read as Latin-1 so a 0xA0 no-break space stays white space
+    let html: String = std::fs::read("../../kmip/v2.1/kmip-spec-v2.1-os.html")
+        .expect("kmip/ submodule: run `git submodule update --init kmip`")
+        .into_iter()
+        .map(char::from)
+        .collect();
+    let mut checked = 0_usize;
+    let mut failures = Vec::new();
+    for (title, rows) in spec_enumeration_tables(&html) {
+        let tag: String = title.chars().filter(char::is_ascii_alphanumeric).collect();
+        for (spec_name, code) in rows {
+            // `None`: no library variant holds this value
+            let Some(name) = lookup_normalized_name(&tag, code) else {
+                continue;
+            };
+            checked += 1;
+            let expected = normalize(&spec_name);
+            if name != expected {
+                failures.push(format!("{tag} {code:#x}: {name}, expected {expected}"));
+            }
+        }
+    }
+    assert!(checked > 900, "{checked} rows");
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// Extension values become `0x%08X` in JSON, standard ones their normalized name, at any
+/// depth; tags that are not KMIP enumerations keep their name.
+#[test]
+fn normalize_enumerations_names_and_extension_values() {
+    use crate::{
+        kmip_0::kmip_types::PaddingMethod,
+        kmip_2_1::kmip_types::{KeyFormatType, RecommendedCurve},
+        ttlv::{KmipEnumerationVariant, TTLValue},
+    };
+    let enumeration = |tag: &'static str, value: u32, name: &'static str| TTLV {
+        tag: tag.into(),
+        value: TTLValue::Enumeration(KmipEnumerationVariant {
+            value,
+            name: name.into(),
+        }),
+    };
+    let mut ttlv = TTLV {
+        tag: "ResponseMessage".into(),
+        value: TTLValue::Structure(vec![
+            enumeration(
+                "PaddingMethod",
+                u32::from(PaddingMethod::PKCS1v15),
+                "PKCS1v15",
+            ),
+            TTLV {
+                tag: "KeyBlock".into(),
+                value: TTLValue::Structure(vec![
+                    enumeration(
+                        "RecommendedCurve",
+                        u32::from(RecommendedCurve::CURVEED25519),
+                        "CURVEED25519",
+                    ),
+                    enumeration(
+                        "KeyFormatType",
+                        u32::from(KeyFormatType::OpenPgpSecretKey),
+                        "OpenPgpSecretKey",
+                    ),
+                ]),
+            },
+            enumeration("AttributeValue", 0x08, "PKCS1v15"),
+        ]),
+    };
+    ttlv.normalize_enumerations();
+    let json = serde_json::to_value(&ttlv).unwrap();
+    let values: Vec<&Value> = [
+        &json["value"][0]["value"],
+        &json["value"][1]["value"][0]["value"],
+        &json["value"][1]["value"][1]["value"],
+        &json["value"][2]["value"],
+    ]
+    .into();
+    assert_eq!(
+        values,
+        [
+            &json!("PKCS1V1_5"),
+            &json!("0x80000001"),
+            &json!("0x88800007"),
+            &json!("PKCS1v15"),
+        ]
+    );
+}
