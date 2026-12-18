@@ -336,6 +336,11 @@ Notes:
   "Modifiable by client" and "Deletable by client" as "No". The server refuses Add Attribute and
   Delete Attribute for it, but accepts Set Attribute and Modify Attribute, which the `ckms`
   rotation policy relies on.
+- **Rotate Name must equal the key's Unique Identifier at Create.** This is a server rule, not a
+  deviation: KMIP 2.1 §4.53 says "The key management system MAY specify rules by which the
+  client creates valid rotate names." A Create whose Rotate Name differs from the new object's
+  Unique Identifier is refused with `Invalid_Field`; set the Unique Identifier to the key set
+  name when creating the first key of a rotated set.
 - **Post-quantum algorithms use KMIP 3.0 values in KMIP 2.x.** KMIP 2.1 §11: "Values not listed
   (outside the range 80000000 to 8FFFFFFF) are reserved for future KMIP versions." Until KMIP 3.0
   is supported ([#952](https://github.com/Cosmian/kms/issues/952)), KMIP 2.0 and 2.1 requests use
