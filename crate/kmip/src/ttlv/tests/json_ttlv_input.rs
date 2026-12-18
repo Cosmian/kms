@@ -1,5 +1,6 @@
 //! KMIP JSON-TTLV input as KMIP Profiles 2.1 §5.5.1 allows it (GitHub #1681): hex and
-//! normalized underscore tags, and `value` before `type`.
+//! normalized underscore tags, `value` before `type`, and the Unique Identifier Enumeration
+//! and Integer encodings.
 
 use std::str::FromStr;
 
@@ -9,8 +10,8 @@ use crate::{
     kmip_0::kmip_types as k0,
     kmip_2_1::{
         kmip_attributes::Attribute,
-        kmip_operations::{AddAttribute, Create, GetAttributes},
-        kmip_types::{AttributeReference, Tag},
+        kmip_operations::{Activate, AddAttribute, Create, GetAttributes, ReKeyKeyPair},
+        kmip_types::{AttributeReference, Tag, UniqueIdentifier, UniqueIdentifierEnumeration},
     },
     ttlv::{TTLV, TTLValue, from_ttlv},
 };
@@ -122,6 +123,50 @@ fn value_may_precede_type() {
                 value: 0,
                 name: "AES".into(),
             }
+        ))
+    );
+}
+
+#[test]
+fn unique_identifier_enumeration_and_integer_decode() {
+    let activate = |value: Value| -> UniqueIdentifier {
+        from_ttlv::<Activate>(&json_ttlv(json!({"tag": "Activate", "value": [value]})))
+            .unwrap()
+            .unique_identifier
+    };
+    assert_eq!(
+        activate(
+            json!({"tag": "UniqueIdentifier", "type": "Enumeration", "value": "IDPlaceholder"})
+        ),
+        UniqueIdentifier::Enumeration(UniqueIdentifierEnumeration::IDPlaceholder)
+    );
+    assert_eq!(
+        activate(json!({"tag": "UniqueIdentifier", "type": "Enumeration", "value": "ReKey"})),
+        UniqueIdentifier::Enumeration(UniqueIdentifierEnumeration::Rekey)
+    );
+    assert_eq!(
+        activate(json!({"tag": "UniqueIdentifier", "type": "Integer", "value": 1})),
+        UniqueIdentifier::Integer(1)
+    );
+    assert_eq!(
+        activate(json!({"tag": "UniqueIdentifier", "type": "Integer", "value": -1})),
+        UniqueIdentifier::Integer(-1)
+    );
+    assert_eq!(
+        activate(
+            json!({"tag": "UniqueIdentifier", "type": "TextString", "value": "IDPlaceholder"})
+        ),
+        UniqueIdentifier::TextString("IDPlaceholder".to_owned())
+    );
+
+    let rekey: ReKeyKeyPair = from_ttlv(&json_ttlv(json!({"tag": "ReKeyKeyPair", "value": [
+        {"tag": "PrivateKeyUniqueIdentifier", "type": "Enumeration", "value": "IDPlaceholder"}
+    ]})))
+    .unwrap();
+    assert_eq!(
+        rekey.private_key_unique_identifier,
+        Some(UniqueIdentifier::Enumeration(
+            UniqueIdentifierEnumeration::IDPlaceholder
         ))
     );
 }
