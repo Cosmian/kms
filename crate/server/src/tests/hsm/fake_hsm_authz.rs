@@ -3786,13 +3786,13 @@ async fn test_hsm_bound_attributes_are_read_only() -> KResult<()> {
                 unique_identifier: Some(text_uid(uid)),
                 new_attribute: attribute.clone(),
             };
-            assert_refused(kms.set_attribute(set, &admin).await, "server-managed");
+            assert_refused(kms.set_attribute(set, &admin).await, "read-only");
             let delete = DeleteAttribute {
                 unique_identifier: Some(text_uid(uid)),
                 current_attribute: Some(attribute),
                 attribute_references: None,
             };
-            assert_refused(kms.delete_attribute(delete, &admin).await, "server-managed");
+            assert_refused(kms.delete_attribute(delete, &admin).await, "read-only");
         }
     }
     let attributes = |uid: &str| {

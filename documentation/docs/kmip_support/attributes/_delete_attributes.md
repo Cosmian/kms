@@ -28,6 +28,10 @@ The following attributes are **read-only** for `DeleteAttribute` (KMIP 2.1 §6.1
 - `RotateAutomatic`, `RotateGeneration`, `RotateDate`, `RotateLatest`
 - server-owned KMIP 1.x vendor attributes (names starting with `y-`)
 
+`NISTKeyType` is set at Create/Register or by one `AddAttribute` on an object that has none; it is never modified or
+deleted. `RotateAutomatic` cannot be added or deleted; it is changed with `SetAttribute` or `ModifyAttribute` (a
+deviation from KMIP 2.1 §4.48).
+
 ### Other rules
 
 - A Current Attribute that matches no instance returns `Attribute_Instance_Not_Found` if the attribute exists, else `Attribute_Not_Found`.

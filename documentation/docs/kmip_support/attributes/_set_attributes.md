@@ -14,7 +14,7 @@ This operation can be applied to all [supported objects](../objects.md). One or 
 
 The following attributes are **read-only** for `SetAttribute` (KMIP 2.1 §6.1.51). Any attempt returns a
 `Read_Only_Attribute` error before the object is touched; the message begins with
-`DENIED: this attribute is server-managed`:
+`DENIED: this attribute is read-only`:
 
 - `UniqueIdentifier`, `ObjectType`, `ShortUniqueIdentifier`, `KeyFormatType`, `KeyValuePresent`, `OpaqueDataType`
 - `CryptographicAlgorithm`, `CryptographicDomainParameters`, `CryptographicLength`, `DigitalSignatureAlgorithm`,
@@ -27,7 +27,13 @@ The following attributes are **read-only** for `SetAttribute` (KMIP 2.1 §6.1.51
 - `AlwaysSensitive`, `NeverExtractable`
 - `RotateGeneration`, `RotateDate`, `RotateLatest`
 
-`AddAttribute` refuses the same attributes, plus `RotateAutomatic`, with the same `Read_Only_Attribute` error.
+`AddAttribute` refuses the same attributes, plus `RotateAutomatic`, with the same `Read_Only_Attribute` error, except
+`NISTKeyType`.
+
+- `NISTKeyType` (KMIP 2.1 §4.34, "MAY be set by the client") is set at Create/Register or by one `AddAttribute` on an
+  object that has none (a second one returns `Attribute_Single_Valued`); it is never set, modified or deleted.
+- `RotateAutomatic` cannot be added or deleted; it is changed with `SetAttribute` or `ModifyAttribute` (a deviation
+  from KMIP 2.1 §4.48, which makes it not modifiable by the client).
 
 ### Attributes requiring a grant
 

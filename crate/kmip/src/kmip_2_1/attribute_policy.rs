@@ -39,7 +39,6 @@ impl Tag {
                 | Self::InitialDate
                 | Self::KeyFormatType
                 | Self::KeyValuePresent
-                | Self::NISTKeyType
                 | Self::ObjectType
                 | Self::OpaqueDataType
                 | Self::OriginalCreationDate
@@ -72,6 +71,10 @@ impl Tag {
                 DeleteAttribute,
             )
             | (Self::RotateAutomatic, AddAttribute | DeleteAttribute) => ServerManaged,
+            // KMIP 2.1 §4.34 "MAY be set by the client": one Add Attribute on an object without
+            // it (a second one is Attribute_Single_Valued); never set, modified or deleted.
+            (Self::NISTKeyType, AddAttribute) => Allowed,
+            (Self::NISTKeyType, _) => ServerManaged,
             // Attributes that weaken or redirect key usage need ownership or an explicit grant
             // of the edit operation: a generic `Get` grant is not enough.
             (
@@ -204,7 +207,6 @@ mod tests {
                 Tag::DigitalSignatureAlgorithm,
                 Tag::Digest,
                 Tag::KeyFormatType,
-                Tag::NISTKeyType,
                 Tag::ShortUniqueIdentifier,
                 Tag::X509CertificateIdentifier,
                 Tag::X509CertificateIssuer,
@@ -234,6 +236,11 @@ mod tests {
         (
             &[Tag::RotateAutomatic],
             [ServerManaged, Allowed, Allowed, ServerManaged],
+        ),
+        // KMIP 2.1 §4.34 "MAY be set by the client": added once, never changed or deleted.
+        (
+            &[Tag::NISTKeyType],
+            [Allowed, ServerManaged, ServerManaged, ServerManaged],
         ),
         (
             &[
