@@ -1587,7 +1587,19 @@ fn resolve_batch_relative_links(
         }
         Operation::CreateSplitKey(r) => links.extend(optional_attributes_links(&mut r.attributes)),
         Operation::JoinSplitKey(r) => links.extend(optional_attributes_links(&mut r.attributes)),
-        Operation::Locate(r) => links.extend(attributes_links(&mut r.attributes)),
+        Operation::Locate(r) => {
+            // A Unique Identifier filter designates an earlier item the same way (KMIP 2.1 §4.58)
+            if let Some(uid) = r
+                .attributes
+                .unique_identifier
+                .take_if(|uid| uid.as_str().is_none())
+            {
+                let mut link = LinkedObjectIdentifier::from(uid);
+                resolve_batch_relative_link(&mut link, returned, id_placeholder)?;
+                r.attributes.unique_identifier = Some(v21types::UniqueIdentifier::try_from(link)?);
+            }
+            links.extend(attributes_links(&mut r.attributes));
+        }
         Operation::AddAttribute(r) => links.extend(attribute_link(&mut r.new_attribute)),
         Operation::SetAttribute(r) => links.extend(attribute_link(&mut r.new_attribute)),
         Operation::ModifyAttribute(r) => {
@@ -2559,6 +2571,68 @@ mod batch_tests {
                 "{link_type:?}"
             );
         }
+        Ok(())
+    }
+
+    /// A Locate in a batch may designate an earlier item by an Enumeration or Integer Unique
+    /// Identifier (KMIP 2.1 §4.58, §11.58): it finds that object only.
+    #[tokio::test]
+    async fn locate_by_batch_relative_unique_identifier_2_1() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let locate = |uid: UniqueIdentifier| {
+            Operation::Locate(Box::new(Locate {
+                attributes: Attributes {
+                    unique_identifier: Some(uid),
+                    ..Attributes::default()
+                },
+                ..Locate::default()
+            }))
+        };
+        let items = vec![
+            create_aes(),
+            create_aes(),
+            locate(UniqueIdentifier::Enumeration(
+                UniqueIdentifierEnumeration::IDPlaceholder,
+            )),
+            // returned: [A, B, B]; -3 counts back from this item to A
+            locate(UniqueIdentifier::Integer(-3)),
+        ]
+        .into_iter()
+        .map(versioned)
+        .collect();
+
+        let response = message(&kms, batch(2, 1, items)?, &owner).await?;
+        let mut created = Vec::new();
+        let mut located = Vec::new();
+        for item in &response.batch_item {
+            let ResponseMessageBatchItemVersioned::V21(item) = item else {
+                return Err(KmsError::ServerError(format!(
+                    "unexpected item: {response}"
+                )));
+            };
+            assert_eq!(
+                item.result_status,
+                ResultStatusEnumeration::Success,
+                "{:?}",
+                item.result_message
+            );
+            match &item.response_payload {
+                Some(Operation::CreateResponse(create)) => {
+                    created.push(create.unique_identifier.clone());
+                }
+                Some(Operation::LocateResponse(found)) => {
+                    located.push(found.unique_identifier.clone());
+                }
+                _ => {}
+            }
+        }
+        let [a, b] = created.as_slice() else {
+            return Err(KmsError::ServerError(format!(
+                "expected 2 keys: {response}"
+            )));
+        };
+        assert_eq!(located, vec![Some(vec![b.clone()]), Some(vec![a.clone()])]);
         Ok(())
     }
 

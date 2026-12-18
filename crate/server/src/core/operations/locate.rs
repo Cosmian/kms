@@ -71,7 +71,8 @@ pub(crate) async fn locate(
     let storage_status_mask = request.storage_status_mask;
     let attributes = request.attributes;
     // The stores match a Text String identifier only: a batch-relative one (Integer, ID
-    // Placeholder, ...) would be ignored and return every object (KMIP 2.1 §6.1.28, #1680).
+    // Placeholder, ...) left unresolved by the batch, or sent outside one, would be ignored and
+    // return every object (KMIP 2.1 §6.1.28, #1680).
     if let Some(uid) = attributes
         .unique_identifier
         .as_ref()
