@@ -36,8 +36,8 @@ pub struct HsmCapabilities {
     /// Crypt2pay and AWS `CloudHSM` return `CKR_ATTRIBUTE_TYPE_INVALID` for these attributes;
     /// `SoftHSM2` accepts the write on private objects but then fails every read of them
     /// with `CKR_GENERAL_ERROR`.
-    /// When `false`, reads report no dates and writes are refused, so HSM key
-    /// auto-rotation scheduling is unavailable.
+    /// When `false`, reads report no dates and dated requests are refused with
+    /// `Feature_Not_Supported`; the label-based auto-rotation schedule is unaffected.
     pub supports_key_dates: bool,
 
     /// Whether the provider crashes when the PKCS#11 library is finalized during drop.

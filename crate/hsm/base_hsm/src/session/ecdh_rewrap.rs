@@ -13,9 +13,20 @@ use pkcs11_sys::{
 };
 
 use crate::{
-    HResult, hsm_call,
+    HError, HResult, hsm_call,
     session::{RsaOaepDigest, Session, session_impl::checked_output_length},
 };
+
+/// A FIPS build refuses SHA-1 OAEP, like the HSM encrypt/decrypt and key-wrap paths.
+#[cfg(not(feature = "non-fips"))]
+const fn is_oaep_digest_supported(digest: RsaOaepDigest) -> bool {
+    !matches!(digest, RsaOaepDigest::SHA1)
+}
+
+#[cfg(feature = "non-fips")]
+const fn is_oaep_digest_supported(_: RsaOaepDigest) -> bool {
+    true
+}
 
 /// Length of the AES-256 key derived by ECDH.
 const DERIVED_KEY_LENGTH: CK_ULONG = 32;
@@ -88,6 +99,11 @@ impl Session {
         peer_point: &[u8],
         shared_info: &[u8],
     ) -> HResult<Vec<u8>> {
+        if !is_oaep_digest_supported(digest) {
+            return Err(HError::Default(
+                "RSA-OAEP with SHA-1 is not supported in a FIPS build".to_owned(),
+            ));
+        }
         let unwrapped = self.unwrap_rsa_oaep_to_session_key(rsa_key, digest, wrapped)?;
         let rewrapped = self.wrap_under_ecdh_key(unwrapped, ec_key, peer_point, shared_info);
         let destroyed = self.destroy_object(unwrapped);
@@ -242,5 +258,27 @@ impl Session {
         let wrapped = wrapped?;
         destroyed?;
         Ok(wrapped)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RsaOaepDigest, is_oaep_digest_supported};
+
+    #[test]
+    fn sha256_oaep_is_always_supported() {
+        assert!(is_oaep_digest_supported(RsaOaepDigest::SHA256));
+    }
+
+    #[cfg(not(feature = "non-fips"))]
+    #[test]
+    fn fips_build_refuses_sha1_oaep() {
+        assert!(!is_oaep_digest_supported(RsaOaepDigest::SHA1));
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn non_fips_build_keeps_sha1_oaep() {
+        assert!(is_oaep_digest_supported(RsaOaepDigest::SHA1));
     }
 }

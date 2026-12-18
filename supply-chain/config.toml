@@ -25,6 +25,12 @@ url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 [imports.zcash]
 url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/audits.toml"
 
+[policy.aws_cloudhsm_pkcs11_loader]
+audit-as-crates-io = false
+
+[policy.azure_cloud_hsm_pkcs11_loader]
+audit-as-crates-io = false
+
 [policy.ckms]
 audit-as-crates-io = false
 
@@ -58,6 +64,9 @@ audit-as-crates-io = false
 [policy.cosmian_kms_csi_provider]
 audit-as-crates-io = false
 
+[policy.cosmian_kms_csi_provider_proto]
+audit-as-crates-io = false
+
 [policy.cosmian_kms_interfaces]
 audit-as-crates-io = false
 
@@ -65,6 +74,12 @@ audit-as-crates-io = false
 audit-as-crates-io = false
 
 [policy.cosmian_kms_k8s_plugin]
+audit-as-crates-io = false
+
+[policy.cosmian_kms_k8s_plugin_proto]
+audit-as-crates-io = false
+
+[policy.cosmian_kms_secret_backends]
 audit-as-crates-io = false
 
 [policy.cosmian_kms_server]
@@ -82,7 +97,19 @@ audit-as-crates-io = false
 [policy.crypt2pay_pkcs11_loader]
 audit-as-crates-io = false
 
+[policy.gcp_cloud_hsm_pkcs11_loader]
+audit-as-crates-io = false
+
+[policy.idemia_sphere_pkcs11_loader]
+audit-as-crates-io = false
+
 [policy.kmip-derive]
+audit-as-crates-io = false
+
+[policy.kryoptic_pkcs11_loader]
+audit-as-crates-io = false
+
+[policy.luna_pkcs11_loader]
 audit-as-crates-io = false
 
 [policy.proteccio_pkcs11_loader]
@@ -218,11 +245,6 @@ criteria = "safe-to-deploy"
 [[exemptions.backon]]
 version = "1.6.0"
 criteria = "safe-to-deploy"
-
-[[exemptions.base64]]
-version = "0.23.1"
-criteria = "safe-to-deploy"
-notes = "transitive or direct dependency of the workspace (dependency bump to 0.23.1) — unaudited, pending review"
 
 [[exemptions.bitfields]]
 version = "1.0.3"
@@ -517,9 +539,9 @@ version = "0.15.7"
 criteria = "safe-to-deploy"
 
 [[exemptions.ecdsa]]
-version = "0.17.0"
+version = "0.17.1"
 criteria = "safe-to-deploy"
-notes = "transitive or direct dependency of the workspace (dependency bump to 0.17.0) — unaudited, pending review"
+notes = "security update (RUSTSEC-2026-0675, P-521 prehash nonce reuse) of the 0.17.0 dependency of k256 0.14 — unaudited, pending review"
 
 [[exemptions.ed25519-dalek]]
 version = "2.2.0"
@@ -531,9 +553,9 @@ criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
 [[exemptions.elliptic-curve]]
-version = "0.14.1"
+version = "0.14.3"
 criteria = "safe-to-deploy"
-notes = "transitive or direct dependency of the workspace (dependency bump to 0.14.1) — unaudited, pending review"
+notes = "bump to 0.14.3 required by ecdsa 0.17.1 (RUSTSEC-2026-0675) — unaudited, pending review"
 
 [[exemptions.encode_unicode]]
 version = "1.0.0"
@@ -773,33 +795,13 @@ criteria = "safe-to-deploy"
 version = "4.2.1"
 criteria = "safe-to-deploy"
 
-[[exemptions.kube]]
-version = "4.2.1"
-criteria = "safe-to-deploy"
-notes = "Required by the Kubernetes CSI provider and operator integrations — unaudited, pending review"
-
 [[exemptions.kube-client]]
-version = "4.2.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.kube-client]]
-version = "4.2.1"
-criteria = "safe-to-deploy"
-notes = "Required by the Kubernetes CSI provider and operator integrations — unaudited, pending review"
-
-[[exemptions.kube-core]]
 version = "4.2.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.kube-core]]
 version = "4.2.1"
 criteria = "safe-to-deploy"
-notes = "Required by the Kubernetes CSI provider and operator integrations — unaudited, pending review"
-
-[[exemptions.kube-derive]]
-version = "4.2.1"
-criteria = "safe-to-deploy"
-notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
 [[exemptions.kube-derive]]
 version = "4.2.1"
@@ -809,11 +811,6 @@ notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual au
 [[exemptions.kube-runtime]]
 version = "4.2.1"
 criteria = "safe-to-deploy"
-
-[[exemptions.kube-runtime]]
-version = "4.2.1"
-criteria = "safe-to-deploy"
-notes = "Required by the Kubernetes CSI provider and operator integrations — unaudited, pending review"
 
 [[exemptions.language-tags]]
 version = "0.3.2"
@@ -1042,8 +1039,9 @@ criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
 [[exemptions.pin-project-lite]]
-version = "0.2.17"
+version = "0.2.19"
 criteria = "safe-to-deploy"
+notes = "transitive dependency of the async runtime, bumped from 0.2.17 by the lock file — unaudited, pending review"
 
 [[exemptions.pkcs11-sys]]
 version = "0.2.25"
@@ -1061,11 +1059,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.portable-atomic]]
 version = "1.14.0"
-criteria = "safe-to-deploy"
-notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
-
-[[exemptions.portable-atomic-util]]
-version = "0.2.8"
 criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
@@ -1144,16 +1137,6 @@ version = "0.42.0"
 criteria = "safe-to-deploy"
 notes = "transitive or direct dependency of the workspace (dependency bump to 0.42.0) — unaudited, pending review"
 
-[[exemptions.quinn-proto]]
-version = "0.11.19"
-criteria = "safe-to-deploy"
-notes = "RUSTSEC-2026-0523/0524 fix for the lock-only QUIC stack — unaudited, pending review"
-
-[[exemptions.quinn-udp]]
-version = "0.5.16"
-criteria = "safe-to-deploy"
-notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
-
 [[exemptions.r-efi]]
 version = "5.3.0"
 criteria = "safe-to-deploy"
@@ -1178,11 +1161,6 @@ criteria = "safe-to-deploy"
 [[exemptions.rand_chacha]]
 version = "0.10.0"
 criteria = "safe-to-deploy"
-
-[[exemptions.rand_xorshift]]
-version = "0.5.0"
-criteria = "safe-to-run"
-notes = "transitive or direct dependency of the workspace (dependency bump to 0.5.0) — unaudited, pending review"
 
 [[exemptions.raw-cpuid]]
 version = "11.6.0"
@@ -1242,11 +1220,6 @@ criteria = "safe-to-deploy"
 [[exemptions.rusticata-macros]]
 version = "4.1.0"
 criteria = "safe-to-deploy"
-
-[[exemptions.rustix]]
-version = "1.1.6"
-criteria = "safe-to-deploy"
-notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
 [[exemptions.rustls-platform-verifier]]
 version = "0.7.1"
@@ -1310,11 +1283,6 @@ criteria = "safe-to-deploy"
 [[exemptions.serde-wasm-bindgen]]
 version = "0.6.5"
 criteria = "safe-to-deploy"
-
-[[exemptions.serde_json]]
-version = "1.0.157"
-criteria = "safe-to-deploy"
-notes = "workspace-wide JSON serialisation; security bump for RUSTSEC-2026-0649/0650 — unaudited, pending review"
 
 [[exemptions.serde_urlencoded]]
 version = "0.7.1"
@@ -1562,11 +1530,6 @@ criteria = "safe-to-deploy"
 version = "0.9.10"
 criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
-
-[[exemptions.url]]
-version = "2.5.9"
-criteria = "safe-to-deploy"
-notes = "bump fixes RUSTSEC-2026-0592 (>=2.5.9) — unaudited, pending review"
 
 [[exemptions.uuid]]
 version = "1.28.0"

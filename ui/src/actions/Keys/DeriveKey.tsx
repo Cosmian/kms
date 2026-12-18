@@ -108,7 +108,7 @@ const DeriveKeyForm: React.FC = () => {
                     throw new Error(t("deriveKey.passwordRequired"));
                 }
                 // Import password as a SecretData object, then derive from it
-                const importRequest = create_secret_data_ttlv_request("Password", values.password, undefined, [], true);
+                const importRequest = create_secret_data_ttlv_request("Password", values.password, undefined, [], true, undefined);
                 const importStr = await sendKmipRequest(importRequest, serverUrl);
                 if (!importStr) throw new Error(t("deriveKey.importPasswordFailed"));
                 const importResp: ImportResponse = await parse_import_ttlv_response(importStr);

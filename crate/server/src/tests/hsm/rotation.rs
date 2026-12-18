@@ -7,7 +7,7 @@
 //! `CKA_START_DATE` / `CKA_END_DATE`, the auto-rotation scheduler.
 use std::{collections::HashSet, fmt::Debug, sync::Arc};
 
-use cosmian_kms_interfaces::as_hsm_uid;
+use cosmian_kms_interfaces::{RotationSchedule, as_hsm_uid};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{BlockCipherMode, ErrorReason, PaddingMethod},
     kmip_2_1::{
@@ -486,37 +486,30 @@ async fn schedule(kms: &Arc<KMS>, slot: usize, created: &mut Vec<String>) -> KRe
         "{automatic:?}"
     );
 
-    let armed = set_attribute(kms, &key, Attribute::RotateInterval(THIRTY_DAYS_SECS)).await;
-    let dates_supported = match (hsm_key_dates_support(), armed.as_ref().err()) {
-        (Some(true) | None, None) => true,
-        (Some(false) | None, Some(error))
-            if error
-                .to_string()
-                .contains("does not support CKA_START_DATE") =>
-        {
-            false
-        }
-        (expected, _) => panic!("unexpected scheduling outcome (expected {expected:?}): {armed:?}"),
-    };
-    if !dates_supported {
-        info!("HSM keyset rotation: this token stores no key dates, scheduling is refused");
-        assert_refused_with(&armed, "rotation scheduling is unavailable");
-        assert!(
-            members(kms, &key).await?.is_empty(),
-            "a refused schedule must not enroll the key"
-        );
-        return Ok(());
-    }
+    // The schedule lives in the label, which every token supports.
+    set_attribute(kms, &key, Attribute::RotateInterval(THIRTY_DAYS_SECS)).await?;
 
     // Arming enrolls the key and stores the interval on the token.
     assert_eq!(members(kms, &key).await?, vec![(key.clone(), 0)]);
     assert_eq!(rotate_interval(kms, &key).await?, Some(THIRTY_DAYS_SECS));
 
-    // The end date elapses: the scheduler rotates the keyset head once and re-arms it.
+    // The interval elapses: the scheduler rotates the keyset head once and re-arms it.
     let today = OffsetDateTime::now_utc().date();
-    kms.database
-        .set_key_rotation_dates(&key, Some(today - Duration::days(30)), Some(today))
-        .await?;
+    let hsm = kms
+        .hsm
+        .as_ref()
+        .ok_or_else(|| KmsError::Default("no HSM configured".to_owned()))?;
+    let key_id = key.rsplit("::").next().unwrap_or_default();
+    hsm.set_key_rotation_schedule(
+        slot,
+        key_id.as_bytes(),
+        RotationSchedule {
+            interval_days: 30,
+            anchor: Some(today - Duration::days(30)),
+            legacy_end_date: false,
+        },
+    )
+    .await?;
     run_auto_rotation(kms).await;
     let new_key = format!("{key}@1");
     created.push(new_key.clone());
@@ -534,7 +527,7 @@ async fn schedule(kms: &Arc<KMS>, slot: usize, created: &mut Vec<String>) -> KRe
     );
     encrypt(kms, &key, Some(cbc())).await?;
 
-    // The retired generation keeps its past end date and is never rotated again.
+    // The retired generation keeps its past anchor and is never rotated again.
     run_auto_rotation(kms).await;
     assert_eq!(members(kms, &key).await?.len(), 2);
 
@@ -542,9 +535,15 @@ async fn schedule(kms: &Arc<KMS>, slot: usize, created: &mut Vec<String>) -> KRe
     let foreign = new_uid(slot);
     create_aes(kms, &foreign).await?;
     created.push(foreign.clone());
-    kms.database
-        .set_key_rotation_dates(&foreign, Some(today - Duration::days(30)), Some(today))
-        .await?;
+    if kms.database.supports_key_validity_dates(&foreign).await? {
+        kms.database
+            .set_key_validity_dates(
+                &foreign,
+                Some(OffsetDateTime::now_utc() - Duration::days(30)),
+                Some(OffsetDateTime::now_utc()),
+            )
+            .await?;
+    }
     run_auto_rotation(kms).await;
     assert_eq!(members(kms, &foreign).await?, Vec::<(String, i32)>::new());
     let located: HashSet<String> = locate_keys(ADMIN, kms, None)
@@ -557,9 +556,25 @@ async fn schedule(kms: &Arc<KMS>, slot: usize, created: &mut Vec<String>) -> KRe
         "a key without a keyset label must not be rotated"
     );
 
-    // Disarm: the dates are cleared, the key stays in its keyset.
+    // Disarm: the schedule is cleared, the key stays in its keyset.
     set_attribute(kms, &new_key, Attribute::RotateInterval(0)).await?;
     assert_eq!(rotate_interval(kms, &new_key).await?, None);
     assert_eq!(members(kms, &key).await?.len(), 2);
+
+    // A Deactivation Date is stored in CKA_END_DATE where the token can, and enforced;
+    // otherwise it is refused rather than accepted and ignored.
+    let dated = new_uid(slot);
+    create_aes(kms, &dated).await?;
+    created.push(dated.clone());
+    let past = OffsetDateTime::now_utc() - Duration::hours(1);
+    let outcome = set_attribute(kms, &dated, Attribute::DeactivationDate(past)).await;
+    match (hsm_key_dates_support(), &outcome) {
+        (Some(false), Err(_)) => assert_reason(&outcome, ErrorReason::Feature_Not_Supported),
+        (Some(true) | None, Ok(())) => assert_reason(
+            &encrypt(kms, &dated, Some(cbc())).await,
+            ErrorReason::Wrong_Key_Lifecycle_State,
+        ),
+        (expected, _) => panic!("unexpected dates outcome (expected {expected:?}): {outcome:?}"),
+    }
     Ok(())
 }

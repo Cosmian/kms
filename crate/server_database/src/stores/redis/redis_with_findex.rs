@@ -475,7 +475,7 @@ impl RedisWithFindex {
         Ok((redis_with_findex, applied))
     }
 
-    /// Delete AES-GCM invocation counters whose object no longer exists.
+    /// Delete AES-GCM invocation counters whose object no longer exists (HSM keys excepted).
     ///
     /// An older KMS deletes keys without deleting their counters; a reused UID
     /// would otherwise inherit the stale count.
@@ -498,6 +498,10 @@ impl RedisWithFindex {
                 let uid = key
                     .strip_prefix(GCM_INVOCATIONS_KEY_PREFIX)
                     .unwrap_or(key.as_str());
+                // an HSM key has no object row: its counter stays
+                if uid.starts_with("hsm::") {
+                    continue;
+                }
                 let exists: u64 = redis::cmd("EXISTS")
                     .arg(ObjectsDB::object_key(uid))
                     .query_async(&mut self.mgr.clone())

@@ -1,4 +1,4 @@
-# Symmetric KEK
+# Creating and using wrapped keys
 
 How to create, use and unwrap a KMS key protected by an HSM key. The settings shared by every wrapping mode (server key encryption key, algorithms, cache) are on [Protecting KMS keys with an HSM key](hsm_wrapping.md).
 

@@ -562,6 +562,9 @@ pub async fn start_kms_server(
     crate::core::wrapping::ensure_kek_wrapping(&kms_server)
         .await
         .context("start KMS server: key_encryption_key wrapping check")?;
+    crate::core::wrapping::ensure_hsm_transport_key(&kms_server)
+        .await
+        .context("start KMS server: hsm_transport_key check")?;
     crate::core::wrapping::migrate_from_previous_kek(&kms_server)
         .await
         .context(
@@ -586,6 +589,13 @@ pub async fn start_kms_server(
     // Spawn background auto-rotation cron thread and retain shutdown signal
     let auto_rotation_shutdown_tx = if kms_server.params.auto_rotation_check_interval_secs > 0 {
         Some(cron::spawn_auto_rotation_cron(kms_server.clone()))
+    } else {
+        None
+    };
+
+    // Spawn the expiry alert cron thread (WARN log per object about to expire).
+    let expiry_alert_shutdown_tx = if kms_server.params.expiry_alert_check_interval_secs > 0 {
+        Some(cron::spawn_expiry_alert_cron(kms_server.clone()))
     } else {
         None
     };
@@ -658,6 +668,10 @@ pub async fn start_kms_server(
     }
     // Signal the auto-rotation cron thread to stop
     if let Some(tx) = auto_rotation_shutdown_tx {
+        let _ = tx.send(());
+    }
+    // Signal the expiry alert cron thread to stop
+    if let Some(tx) = expiry_alert_shutdown_tx {
         let _ = tx.send(());
     }
     // Signal the CRL refresh cron thread to stop
@@ -1937,8 +1951,7 @@ pub async fn prepare_kms_server(
                 "/hsm-status{_:.*}",
                 "/server-health{_:.*}",
                 "/support-bundle{_:.*}",
-                "/ssh-certificate{_:.*}",
-                "/ssh-ca{_:.*}",
+                "/ssh{_:.*}",
                 "/generate-password{_:.*}",
             ];
             let mut auth_routes = web::scope("/ui")
@@ -2203,6 +2216,7 @@ pub(crate) fn create_openssl_acceptor(server_config: &TlsParams) -> KResult<SslA
         #[cfg(feature = "non-fips")]
         p12: server_config.p12.as_ref(),
         cipher_suites: server_config.cipher_suites.as_deref(),
+        groups: server_config.groups.as_deref(),
         server_cert_pem: &server_config.server_cert_pem,
         server_key_pem: &server_config.server_key_pem,
         server_chain_pem: server_config.server_chain_pem.as_deref(),

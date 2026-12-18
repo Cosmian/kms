@@ -692,7 +692,10 @@ pub(super) fn find_by_rotate_name_query<P: PlaceholderTrait>(
 }
 
 /// Build the SQL query to find objects that are candidates for rotation.
-/// Selects active objects where `RotateAutomatic = true` and `RotateInterval > 0`.
+/// Selects active objects, and Pre-Active ones that carry an Activation Date, where
+/// `RotateAutomatic = true` and `RotateInterval > 0`. A Pre-Active key only moves to Active
+/// lazily, on access, so it would otherwise never be rotated; `is_due_for_rotation` holds it
+/// back until its Activation Date has passed.
 /// Per KMIP 2.1 §4.48, automatic rotation only occurs when explicitly enabled by the client.
 /// The actual "due" check (comparing timestamps) is done in Rust via `is_due_for_rotation`.
 ///
@@ -701,6 +704,7 @@ pub(super) fn find_by_rotate_name_query<P: PlaceholderTrait>(
 #[must_use]
 pub(super) fn find_due_for_rotation_query<P: PlaceholderTrait>() -> String {
     let interval_extract = P::extract_attribute_path(&["RotateInterval"]);
+    let activation_extract = P::extract_attribute_path(&["ActivationDate"]);
     let auto_extract = P::extract_attribute_path(&["RotateAutomatic"]);
     let cast_and_compare = if P::NEEDS_INTEGER_CAST {
         format!("CAST({interval_extract} AS {}) > 0", P::TYPE_INTEGER)
@@ -710,7 +714,8 @@ pub(super) fn find_due_for_rotation_query<P: PlaceholderTrait>() -> String {
     };
     format!(
         "SELECT objects.id, objects.owner, objects.attributes FROM objects \
-         WHERE objects.state = 'Active' \
+         WHERE (objects.state = 'Active' \
+                OR (objects.state = 'PreActive' AND {activation_extract} IS NOT NULL)) \
          AND {auto_extract} = {} \
          AND {interval_extract} IS NOT NULL \
          AND {cast_and_compare}",
@@ -721,13 +726,22 @@ pub(super) fn find_due_for_rotation_query<P: PlaceholderTrait>() -> String {
 /// Determine whether a key object (already known to have `rotate_interval > 0`)
 /// is past its scheduled rotation time.
 ///
-/// The next rotation time is computed as:
+/// The next rotation time is computed as (KMIP 2.1 §4.51):
 /// - `rotate_date + rotate_interval` if `rotate_date` is set (last rotation timestamp)
-/// - `initial_date + rotate_offset + rotate_interval` otherwise (first rotation from creation)
+/// - `initial_date + rotate_interval` otherwise (first rotation from creation)
+///
+/// `rotate_offset` plays no part: it is the Offset of the re-key (KMIP 2.1 §4.54), applied to
+/// the replacement's dates.
 ///
 /// Returns `true` if `now >= next_rotation_time`. Returns `false` when the schedule leaves the
-/// supported date range.
+/// supported date range, or while the Activation Date is still in the future.
 pub(crate) fn is_due_for_rotation(attrs: &Attributes, now: time::OffsetDateTime) -> bool {
+    // A Pre-Active key joins the schedule once its Activation Date has passed: Re-key only
+    // accepts Active, Deactivated and Compromised keys, and the key turns Active at that date
+    // (KMIP 2.1 §4.57). Server policy: §4.51 itself does not condition rotation on the state.
+    if attrs.activation_date.is_some_and(|date| date > now) {
+        return false;
+    }
     let interval_secs = match attrs.rotate_interval {
         Some(secs) if secs > 0 => secs,
         _ => return false,
@@ -737,10 +751,7 @@ pub(crate) fn is_due_for_rotation(attrs: &Attributes, now: time::OffsetDateTime)
     let next_rotation = if let Some(last_rotate) = attrs.rotate_date {
         last_rotate.checked_add(interval)
     } else if let Some(initial) = attrs.initial_date {
-        let offset = time::Duration::seconds(attrs.rotate_offset.unwrap_or(0));
-        initial
-            .checked_add(offset)
-            .and_then(|t| t.checked_add(interval))
+        initial.checked_add(interval)
     } else {
         // No anchor date available — cannot determine schedule
         return false;
@@ -922,34 +933,61 @@ mod tests {
     }
 
     #[test]
+    fn filter_due_for_rotation_waits_for_the_activation_date() {
+        let now = time::OffsetDateTime::now_utc();
+        let mut attrs = Attributes {
+            rotate_interval: Some(10),
+            rotate_date: Some(now - time::Duration::seconds(20)),
+            activation_date: Some(now + time::Duration::hours(1)),
+            ..Attributes::default()
+        };
+        let row = |attrs: &Attributes| vec![("a".to_owned(), "alice".to_owned(), attrs.clone())];
+        assert_eq!(
+            filter_due_for_rotation(row(&attrs), now),
+            Vec::<(String, String)>::new()
+        );
+        attrs.activation_date = Some(now - time::Duration::hours(1));
+        assert_eq!(
+            filter_due_for_rotation(row(&attrs), now),
+            vec![("a".to_owned(), "alice".to_owned())]
+        );
+    }
+
+    #[test]
     fn filter_due_for_rotation_skips_out_of_range_schedules() {
         let now = time::OffsetDateTime::now_utc();
-        let rows = [
+        let rows = vec![(
+            "a".to_owned(),
+            "alice".to_owned(),
             Attributes {
                 rotate_interval: Some(i64::MAX),
                 rotate_date: Some(now),
                 ..Attributes::default()
             },
-            Attributes {
-                rotate_interval: Some(10),
-                rotate_offset: Some(i64::MIN),
-                initial_date: Some(now),
-                ..Attributes::default()
-            },
-            Attributes {
-                rotate_interval: Some(10),
-                rotate_offset: Some(i64::MAX),
-                initial_date: Some(now),
-                ..Attributes::default()
-            },
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(i, attrs)| (i.to_string(), "alice".to_owned(), attrs))
-        .collect::<Vec<_>>();
+        )];
         assert_eq!(
             filter_due_for_rotation(rows, now),
             Vec::<(String, String)>::new()
+        );
+    }
+
+    /// The Rotate Offset is the re-key Offset, not a delay of the first rotation.
+    #[test]
+    fn filter_due_for_rotation_ignores_the_rotate_offset() {
+        let now = time::OffsetDateTime::now_utc();
+        let rows = vec![(
+            "a".to_owned(),
+            "alice".to_owned(),
+            Attributes {
+                rotate_interval: Some(10),
+                rotate_offset: Some(3600),
+                initial_date: Some(now - time::Duration::seconds(20)),
+                ..Attributes::default()
+            },
+        )];
+        assert_eq!(
+            filter_due_for_rotation(rows, now),
+            vec![("a".to_owned(), "alice".to_owned())]
         );
     }
 

@@ -1,14 +1,12 @@
-# HSM keys & operations
+# Keys stored in the HSM
 
-In addition to managing its keys, Eviden KMS can act as a proxy to an HSM, storing and managing keys within the HSM.
+Besides the keys it stores in its own database, Eviden KMS can create, use and destroy keys that live in the HSM and never leave it. This page explains how these keys are named and who may create them; the pages below cover authorization, KMIP operations, labels, AES-GCM IVs, running HSM AES keys in the KMS, and rotation.
 
-See [Algorithm support by model](algorithm_support.md) for a per-vendor PKCS#11 algorithm and
+See [Algorithms supported by each HSM model](algorithm_support.md) for a per-vendor PKCS#11 algorithm and
 capability comparison.
 
 The HSM's slot-local object-handle and OAEP hash caches are documented in
 [Cache mechanisms](../configuration/object-cache.md#hsm-slot-caches).
-The current implementation reads key metadata from PKCS#11 on demand; it has
-no `KeyMetadataCache`.
 
 ![HSM keys live in the HSM; KMS keys are stored wrapped by an HSM key](diagrams/hsm_operations_overview.svg)
 
@@ -23,6 +21,8 @@ hsm::<slot_number>::<key_identifier>
 
 For instance, the key `hsm::1::mykey` is stored in the HSM slot 1 with the identifier `mykey`. Technically, the identifier
 is stored in the `LABEL` field of the key object in the HSM.
+
+With HSMs configured in `[[hsm_instances]]` sections, the UID also names the instance: `hsm::<model>::<slot_number>::<key_identifier>` (for example `hsm::softhsm2::0::mykey`); see [Connecting several HSMs](multi_hsm.md).
 
 !!! warning Labels must be unique within a slot
     The PKCS#11 standard does **not** enforce label uniqueness: multiple key objects can share the same `LABEL`
@@ -69,9 +69,21 @@ KMS_HSM_ADMIN=alice@example.com,bob@example.com cosmian_kms ...
     HSM key without themselves being HSM admins.
     See [HSM keys and authorization](../configuration/authorization.md#hsm-keys-and-authorization) for details.
 
+An HSM admin creates a key that never leaves the HSM, uses it, and destroys it with `ckms`:
+
+```shell
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::0::k
+ckms sym encrypt --key-id hsm::0::k --data-encryption-algorithm aes-gcm -o secret.enc secret.txt
+ckms sym keys destroy --key-id hsm::0::k
+```
+
 ## In this section
 
-- [HSM key authorization model](hsm_authorization.md): who may create, destroy, grant and use HSM keys.
-- [Protecting KMS keys with an HSM key](hsm_wrapping.md): the ways to wrap KMS keys, the server key encryption key, wrapping algorithms and the unwrapped objects cache; its sub-pages cover [wrapped keys](hsm_wrapped_keys.md), the [RSA KEK](hsm_rsa_kek.md) and the [ECDH KEK](hsm_ecdh_kek.md).
-- [HSM KMIP operations](hsm_kmip_operations.md): Create, Destroy, Get, Export, Encrypt, Decrypt and Sign on HSM keys.
-- [PKCS#11 protocol version compatibility](hsm_pkcs11_compatibility.md): PKCS#11 v2.40 and v3.0 mechanisms, per role.
+- [Who can manage and use HSM keys](hsm_authorization.md): who may create, destroy, grant and use HSM keys.
+- [KMIP operations on HSM keys](hsm_kmip_operations.md): Create, Destroy, Get, Export, Encrypt, Decrypt and Sign.
+- [HSM key labels and tags](tagging.md): how tags are stored in `CKA_LABEL` and found with Locate.
+- [AES-GCM IVs with HSM keys](hsm_aes_gcm_iv.md): who generates the IV, by KMS build and HSM.
+- [Running HSM AES keys in the KMS](hsm_transport_key.md): `hsm_transport_key`.
+- [Rotating HSM keys](../kmip_support/key_rotation/hsm.md): rotate HSM keys with keysets.
+
+To protect the keys stored in the KMS database with an HSM key, see [Protecting KMS keys with an HSM key](hsm_wrapping.md).

@@ -292,7 +292,7 @@ pub fn export_public_key_spki(client: &KmsClient, uid: &str) -> KspResult<Vec<u8
 ///
 /// This is used by `NCryptExportKey` with the `PKCS8_PRIVATEKEY` blob type
 /// (e.g. Intune `Export-IntunePrivateKey`).
-pub fn export_private_key_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Vec<u8>> {
+pub fn export_private_key_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Zeroizing<Vec<u8>>> {
     debug!("CNG KSP: export_private_key_pkcs8 uid={uid}");
     RUNTIME.block_on(async {
         let params = ExportObjectParams {
@@ -302,7 +302,7 @@ pub fn export_private_key_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Vec<
         let (_, obj, _) = export_object(client, uid, params)
             .await
             .map_err(|e| KspError::Backend(e.to_string()))?;
-        key_bytes_from_object(&obj)
+        key_bytes_from_object(&obj).map(Zeroizing::new)
     })
 }
 

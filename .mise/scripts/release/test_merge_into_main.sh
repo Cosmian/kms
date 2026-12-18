@@ -25,6 +25,12 @@ setup_case() {
   printf 'old\n' >only-on-main.txt
   git add .
   git commit -qm 'build: release 1'
+  printf 'main sbom 2\n' >sbom.json
+  git add .
+  git commit -qm 'build: update SBOM reports for 1 [skip ci]'
+  printf 'docs\n' >docs-generated.txt
+  git add .
+  git commit -qm 'docs: regenerate generated files for 1 [skip ci]'
   if [[ "${scenario}" == hotfix ]]; then
     printf 'hotfix\n' >hotfix.txt
     git add .
@@ -35,7 +41,7 @@ setup_case() {
   printf 'version = "3"\n' >Cargo.toml
   printf 'release sbom\n' >sbom.json
   git add .
-  git commit -qm release
+  git commit -qm 'build: release 3'
   RELEASE_HEAD="$(git rev-parse HEAD)"
   git checkout -q main
 }
@@ -47,6 +53,7 @@ bash "${SCRIPT_DIR}/merge_into_main.sh" release/test
 [[ "$(git rev-parse HEAD^2)" == "${RELEASE_HEAD}" ]]
 git diff --exit-code HEAD release/test
 [[ ! -e only-on-main.txt ]]
+[[ ! -e docs-generated.txt ]]
 [[ -z "$(git status --porcelain)" ]]
 
 # (c) a non-release commit on main must fail loudly and leave main untouched.
@@ -56,5 +63,27 @@ if bash "${SCRIPT_DIR}/merge_into_main.sh" release/test; then
   exit 1
 fi
 [[ "$(git rev-parse HEAD)" == "${MAIN_HEAD}" ]]
+[[ -z "$(git status --porcelain)" ]]
+
+# (d) main already merged an older build of the same version (tag push failed, release branch
+# rebuilt from a newer develop): equal versions, different trees -> re-merge; equal trees -> no-op.
+setup_case rebuilt
+bash "${SCRIPT_DIR}/merge_into_main.sh" release/test >/dev/null
+git checkout -q -b release/rebuilt release/test~1
+printf 'feature\n' >develop-feature.txt
+git add .
+git commit -qm 'feat: landed on develop after the first build'
+printf 'version = "3"\n' >Cargo.toml
+printf 'rebuilt sbom\n' >sbom.json
+git add .
+git commit -qm 'build: release 3'
+git checkout -q main
+OLD_MERGE="$(git rev-parse HEAD)"
+bash "${SCRIPT_DIR}/merge_into_main.sh" release/rebuilt
+[[ "$(git rev-parse HEAD^1)" == "${OLD_MERGE}" ]]
+git diff --exit-code HEAD release/rebuilt
+REBUILT_MERGE="$(git rev-parse HEAD)"
+bash "${SCRIPT_DIR}/merge_into_main.sh" release/rebuilt
+[[ "$(git rev-parse HEAD)" == "${REBUILT_MERGE}" ]]
 [[ -z "$(git status --porcelain)" ]]
 printf 'Release main-merge regression checks passed.\n'

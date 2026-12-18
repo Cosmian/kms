@@ -37,11 +37,13 @@ use async_trait::async_trait;
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EcdhRewrap, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
     HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, InterfaceError, InterfaceResult, KeyMetadata,
-    KeyType, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RsaOaepRewrap, SigningAlgorithm,
-    SigningKeyMetadata,
+    KeyType, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule, RsaOaepRewrap,
+    SigningAlgorithm, SigningKeyMetadata,
 };
 use cosmian_logger::debug;
-use pkcs11_sys::{CK_OBJECT_HANDLE, CKF_WRAP, CKM_RSA_AES_KEY_WRAP, CKM_RSA_PKCS_OAEP};
+use pkcs11_sys::{
+    CK_OBJECT_HANDLE, CKF_WRAP, CKM_ECDH_AES_KEY_WRAP, CKM_RSA_AES_KEY_WRAP, CKM_RSA_PKCS_OAEP,
+};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -449,6 +451,16 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
             // before the mechanism: a non-extractable key is `Sensitive` on any slot
             let key = session.get_object_handle(&key_id)?;
             session.ensure_extractable(key)?;
+            // `ItemNotFound` tells the caller that this slot has no such wrapping key
+            let wrapping = session
+                .get_object_handle(&wrapping_key_id)
+                .map_err(|e| match e {
+                    HError::ObjectNotFound(_) => InterfaceError::ItemNotFound(format!(
+                        "wrapping key {} on HSM slot {slot_id}",
+                        String::from_utf8_lossy(&wrapping_key_id)
+                    )),
+                    other => other.into(),
+                })?;
             let mechanism_type = match algorithm {
                 KeyWrapAlgorithm::AesKeyWrap => {
                     aes_key_wrap_mechanism(slot, slot_id, &CryptoAlgorithm::AesKeyWrap, false)?
@@ -464,6 +476,7 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
                 KeyWrapAlgorithm::RsaAesKeyWrapSha1 | KeyWrapAlgorithm::RsaAesKeyWrapSha256 => {
                     CKM_RSA_AES_KEY_WRAP
                 }
+                KeyWrapAlgorithm::EcdhAesKeyWrapSha256 => CKM_ECDH_AES_KEY_WRAP,
             };
             // OAEP is left to `C_WrapKey` itself (and `supports_oaep_key_wrap`); an AES mechanism
             // may be offered single-part only, and `CKM_RSA_AES_KEY_WRAP` is not on every token
@@ -481,7 +494,6 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
                 ))
                 .into());
             }
-            let wrapping = session.get_object_handle(&wrapping_key_id)?;
             Ok(session.wrap_key(wrapping, key, mechanism_type, algorithm)?)
         })
         .await
@@ -697,20 +709,39 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
         .await
     }
 
-    /// Sets `CKA_START_DATE` and `CKA_END_DATE` on the key identified by `key_id`. Pass `None` to clear a date.
-    async fn set_key_dates(
+    /// Writes the KMIP validity period into `CKA_START_DATE`/`CKA_END_DATE` of the key.
+    async fn set_key_validity_dates(
         &self,
         slot_id: usize,
         key_id: &[u8],
-        start_date: Option<time::Date>,
-        end_date: Option<time::Date>,
+        start: Option<time::Date>,
+        end: Option<time::Date>,
     ) -> InterfaceResult<()> {
         let key_id = key_id.to_vec();
         self.with_session(slot_id, false, move |_, session| {
             let handle = session.get_object_handle(&key_id)?;
-            Ok(session.set_key_dates(handle, start_date, end_date)?)
+            Ok(session.set_validity_dates(handle, start, end)?)
         })
         .await
+    }
+
+    /// Persists the rotation schedule in the tagged `CKA_LABEL` of the key.
+    async fn set_key_rotation_schedule(
+        &self,
+        slot_id: usize,
+        key_id: &[u8],
+        schedule: RotationSchedule,
+    ) -> InterfaceResult<()> {
+        let key_id = key_id.to_vec();
+        self.with_session(slot_id, false, move |_, session| {
+            let handle = session.get_object_handle(&key_id)?;
+            Ok(session.set_rotation_schedule(handle, &schedule)?)
+        })
+        .await
+    }
+
+    fn supports_key_dates(&self) -> bool {
+        P::capabilities().supports_key_dates
     }
 
     /// Sets `CKA_LABEL` on the key identified by `key_id`.

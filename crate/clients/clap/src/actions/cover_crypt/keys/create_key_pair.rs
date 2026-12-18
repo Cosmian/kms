@@ -8,7 +8,7 @@ use cosmian_kms_client::{
 use cosmian_logger::debug;
 
 use crate::{
-    actions::console,
+    actions::{console, shared::ValidityDateArgs},
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
@@ -72,6 +72,10 @@ pub struct CreateMasterKeyPairAction {
         verbatim_doc_comment
     )]
     pub(crate) wrapping_key_id: Option<String>,
+
+    /// Optional activation and deactivation dates of the new key pair.
+    #[clap(flatten)]
+    pub(crate) validity_dates: ValidityDateArgs,
 }
 
 impl CreateMasterKeyPairAction {
@@ -83,14 +87,17 @@ impl CreateMasterKeyPairAction {
 
         debug!("access_structure: {access_structure:?}");
 
+        let mut request = build_create_covercrypt_master_keypair_request(
+            kms_rest_client.config.vendor_id.as_str(),
+            &access_structure,
+            &self.tags,
+            self.sensitive,
+            self.wrapping_key_id.as_ref(),
+        )?;
+        self.validity_dates.apply_to_key_pair(&mut request)?;
+
         let res = kms_rest_client
-            .create_key_pair(build_create_covercrypt_master_keypair_request(
-                kms_rest_client.config.vendor_id.as_str(),
-                &access_structure,
-                &self.tags,
-                self.sensitive,
-                self.wrapping_key_id.as_ref(),
-            )?)
+            .create_key_pair(request)
             .await
             .with_context(|| "failed creating a Covercrypt Master Key Pair")?;
 

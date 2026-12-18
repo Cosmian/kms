@@ -249,7 +249,7 @@ Verify before closing the task:
 - [ ] Step 0 lists no untested clap action (every added/changed subcommand, flag, value or default has a `ckms` binary test in the same commit).
 - [ ] Happy path: default flags succeed and produce a parseable output.
 - [ ] Every non-default flag exercised at least once.
-- [ ] At least one error case: invalid input, object not found, or permission denied.
+- [ ] Positive, negative and edge tests (`rust.instructions.md` § Positive, negative and edge tests): at least one error case (invalid input, object not found, permission denied) and the edge inputs (empty, boundary, malformed, wrong case) of every new flag.
 - [ ] CO-gated commands: operator rejection test exists (`#[cfg(feature = "non-fips")]`).
 - [ ] Helper function is `pub(crate)` and re-exported from `mod.rs` if other tests need it.
 - [ ] New module registered in `crate/clients/ckms/src/tests/mod.rs` with correct feature gate.

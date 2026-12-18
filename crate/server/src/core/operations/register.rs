@@ -138,14 +138,19 @@ mod tests {
         kmip_2_1::{
             kmip_attributes::Attributes,
             kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
-            kmip_objects::{Object, ObjectType, SymmetricKey},
+            kmip_objects::{Object, ObjectType, PublicKey, SymmetricKey},
             kmip_operations::{Export, Get, GetAttributes, Register},
-            kmip_types::{CryptographicAlgorithm, CryptographicParameters, Digest, KeyFormatType},
+            kmip_types::{
+                CryptographicAlgorithm, CryptographicParameters, Digest, KeyFormatType,
+                UniqueIdentifier,
+            },
         },
     };
+    use num_bigint_dig::BigInt;
 
     use crate::{
-        error::KmsError, middlewares::UserId, result::KResult, tests::test_utils::test_kms,
+        core::KMS, error::KmsError, middlewares::UserId, result::KResult,
+        tests::test_utils::test_kms,
     };
 
     /// KMIP 2.1 §4.27-§4.28 (TC-MDO-*): a key registered without its Key Value gets Key Value
@@ -448,6 +453,328 @@ mod tests {
             .get(Get::new(registered, false, None, None), &owner)
             .await?;
         assert!(matches!(got.object, Object::PGPKey(_)));
+        Ok(())
+    }
+
+    /// Registers a public key holding `material` in `format`.
+    async fn register_public_key(
+        kms: &KMS,
+        owner: &UserId,
+        algorithm: CryptographicAlgorithm,
+        bits: i32,
+        format: KeyFormatType,
+        material: KeyMaterial,
+    ) -> KResult<UniqueIdentifier> {
+        let register = Register {
+            object_type: ObjectType::PublicKey,
+            attributes: Attributes {
+                cryptographic_algorithm: Some(algorithm),
+                cryptographic_length: Some(bits),
+                cryptographic_usage_mask: Some(CryptographicUsageMask::Verify),
+                ..Attributes::default()
+            },
+            object: Object::PublicKey(PublicKey {
+                key_block: KeyBlock {
+                    key_format_type: format,
+                    key_compression_type: None,
+                    key_value: Some(KeyValue::Structure {
+                        key_material: material,
+                        attributes: None,
+                    }),
+                    cryptographic_algorithm: Some(algorithm),
+                    cryptographic_length: Some(bits),
+                    key_wrapping_data: None,
+                },
+            }),
+            protection_storage_masks: None,
+        };
+        Ok(kms.register(register, owner).await?.unique_identifier)
+    }
+
+    async fn get_key(
+        kms: &KMS,
+        owner: &UserId,
+        uid: &UniqueIdentifier,
+        format: Option<KeyFormatType>,
+    ) -> KResult<Object> {
+        Ok(kms
+            .get(Get::new(uid.clone(), false, None, format), owner)
+            .await?
+            .object)
+    }
+
+    async fn digest_formats(
+        kms: &KMS,
+        owner: &UserId,
+        uid: &UniqueIdentifier,
+    ) -> KResult<Vec<Option<KeyFormatType>>> {
+        let attributes = kms
+            .get_attributes(GetAttributes::from(uid.to_string()), owner)
+            .await?
+            .attributes;
+        Ok(attributes
+            .digest
+            .unwrap_or_default()
+            .iter()
+            .map(|digest| digest.key_format_type)
+            .collect())
+    }
+
+    fn assert_format_not_supported<T>(result: &KResult<T>) {
+        assert!(matches!(
+            *result,
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Key_Format_Type_Not_Supported,
+                _
+            ))
+        ));
+    }
+
+    /// A toy DSA group (p=23, q=11, g=4, y=4^3): registration never validates DSA parameters.
+    fn toy_dsa_material() -> KeyMaterial {
+        let [p, q, g, y] = [23, 11, 4, 18].map(|v| Box::new(BigInt::from(v)));
+        KeyMaterial::TransparentDSAPublicKey { p, q, g, y }
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn register_public_key_x509_roundtrips_via_get_and_export() -> KResult<()> {
+        use openssl::{
+            ec::{EcGroup, EcKey},
+            nid::Nid,
+            pkey::PKey,
+            rsa::Rsa,
+        };
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("x509-pubkey@example.com");
+
+        let rsa = Rsa::generate(2048)?;
+        let rsa_spki = PKey::from_rsa(Rsa::from_public_components(
+            rsa.n().to_owned()?,
+            rsa.e().to_owned()?,
+        )?)?
+        .public_key_to_der()?;
+        let ec_group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
+        let ec = EcKey::generate(&ec_group)?;
+        let ec_spki = PKey::from_ec_key(EcKey::from_public_key(&ec_group, ec.public_key())?)?
+            .public_key_to_der()?;
+
+        for (alg, bits, spki, default_fmt) in [
+            (
+                CryptographicAlgorithm::RSA,
+                2048,
+                rsa_spki,
+                KeyFormatType::PKCS1,
+            ),
+            (
+                CryptographicAlgorithm::EC,
+                256,
+                ec_spki,
+                KeyFormatType::TransparentECPublicKey,
+            ),
+        ] {
+            let material = KeyMaterial::ByteString(spki.clone().into());
+            let uid =
+                register_public_key(&kms, &owner, alg, bits, KeyFormatType::X509, material).await?;
+
+            let got = get_key(&kms, &owner, &uid, Some(KeyFormatType::X509)).await?;
+            assert_eq!(got.key_block()?.key_format_type, KeyFormatType::X509);
+            assert_eq!(got.key_block()?.key_bytes()?.as_slice(), spki.as_slice());
+
+            let export = Export {
+                unique_identifier: Some(uid.clone()),
+                key_format_type: Some(KeyFormatType::X509),
+                ..Export::default()
+            };
+            let exported = kms.export(export, &owner).await?;
+            assert_eq!(
+                exported.object.key_block()?.key_format_type,
+                KeyFormatType::X509
+            );
+
+            let default = get_key(&kms, &owner, &uid, None).await?;
+            assert_eq!(default.key_block()?.key_format_type, default_fmt);
+            assert_eq!(
+                digest_formats(&kms, &owner, &uid).await?,
+                [Some(KeyFormatType::X509), Some(default_fmt)]
+            );
+            for unsupported in [KeyFormatType::Raw, KeyFormatType::TransparentDSAPublicKey] {
+                assert_format_not_supported(&get_key(&kms, &owner, &uid, Some(unsupported)).await);
+            }
+        }
+
+        // RSA-PSS SPKI keys have a non-RSA OpenSSL key id and must keep PKCS8/X509 support.
+        let pss_spki = hex::decode(
+            "30820120300b06092a864886f70d01010a0382010f003082010a0282010100af168444ecac1803b096\
+             f928ce5a9f2023b30826ea2ccbff0f74ea52a277cd92bded520eceaf162129b1cb98e3e70b4dfc6800\
+             779cd7af8e86ea0a560ba22f40a2dd428205689e12fb995c662b8e2ea67e6492c9c61296d0c2884f15\
+             c272795beab301818a83427b1e21560c7c34e49edfa33e42ea7b37221bbe30d81877cce16525a8b78e\
+             4354888f23fe3ab7af9f10ae1972ed0d7e4dc91c0e6f1931f0a9b7b986eca19572da1ee15f5366c2e4\
+             efaefe17ea1275601538950eba2df03f010c4e4ab0fe73d12255eb4790f5f069887ff41f0aa9326c79\
+             f5a595f2ac4703ae16b76f545c7fab62afafdd1475b6ed08045fb5635afa2bc75865c7217807acc00b\
+             0203010001",
+        )
+        .map_err(|e| KmsError::Default(e.to_string()))?;
+        let material = KeyMaterial::ByteString(pss_spki.clone().into());
+        let pss_uid = register_public_key(
+            &kms,
+            &owner,
+            CryptographicAlgorithm::RSA,
+            2048,
+            KeyFormatType::X509,
+            material,
+        )
+        .await?;
+        for format in [KeyFormatType::PKCS8, KeyFormatType::X509] {
+            let got = get_key(&kms, &owner, &pss_uid, Some(format)).await?;
+            assert_eq!(got.key_block()?.key_format_type, format);
+            assert_eq!(
+                got.key_block()?.key_bytes()?.as_slice(),
+                pss_spki.as_slice()
+            );
+        }
+        assert_format_not_supported(
+            &get_key(&kms, &owner, &pss_uid, Some(KeyFormatType::PKCS1)).await,
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn register_dsa_public_key_roundtrips_transparent_and_spki() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("dsa-pubkey@example.com");
+        let dsa = CryptographicAlgorithm::DSA;
+        let transparent = KeyFormatType::TransparentDSAPublicKey;
+
+        let uid =
+            register_public_key(&kms, &owner, dsa, 5, transparent, toy_dsa_material()).await?;
+        let default = get_key(&kms, &owner, &uid, None).await?;
+        let block = default.key_block()?;
+        assert_eq!(block.key_format_type, transparent);
+        assert_eq!(block.cryptographic_algorithm, Some(dsa));
+        assert_eq!(block.cryptographic_length, Some(5));
+        assert_eq!(block.key_material()?, &toy_dsa_material());
+        assert_eq!(
+            digest_formats(&kms, &owner, &uid).await?,
+            [Some(transparent)]
+        );
+
+        // The same key registered as SPKI reads back as transparent by default.
+        let spki = get_key(&kms, &owner, &uid, Some(KeyFormatType::X509)).await?;
+        assert_eq!(spki.key_block()?.key_format_type, KeyFormatType::X509);
+        let spki_material =
+            KeyMaterial::ByteString(spki.key_block()?.key_bytes_ref()?.to_vec().into());
+        let spki_uid =
+            register_public_key(&kms, &owner, dsa, 5, KeyFormatType::X509, spki_material).await?;
+        assert_eq!(
+            digest_formats(&kms, &owner, &spki_uid).await?,
+            [Some(KeyFormatType::X509), Some(transparent)]
+        );
+        let spki_default = get_key(&kms, &owner, &spki_uid, None).await?;
+        assert_eq!(spki_default.key_block()?.key_format_type, transparent);
+
+        // Incompatible formats return Key_Format_Type_Not_Supported, never General_Failure.
+        assert_format_not_supported(&get_key(&kms, &owner, &uid, Some(KeyFormatType::PKCS1)).await);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn export_wrapped_dsa_public_key_respects_encoding_option() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::{
+            cosmian_kmip::{
+                kmip_0::kmip_types::BlockCipherMode,
+                kmip_2_1::{
+                    kmip_data_structures::KeyWrappingSpecification,
+                    kmip_operations::Create,
+                    kmip_types::{EncodingOption, EncryptionKeyInformation, WrappingMethod},
+                },
+                time_normalize,
+            },
+            cosmian_kms_crypto::crypto::wrap::unwrap_key_block,
+        };
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("dsa-wrap@example.com");
+        let dsa = CryptographicAlgorithm::DSA;
+        let transparent = KeyFormatType::TransparentDSAPublicKey;
+        let uid =
+            register_public_key(&kms, &owner, dsa, 5, transparent, toy_dsa_material()).await?;
+        let spki = get_key(&kms, &owner, &uid, Some(KeyFormatType::X509)).await?;
+
+        let create = Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes: Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::WrapKey | CryptographicUsageMask::UnwrapKey,
+                ),
+                activation_date: Some(time_normalize()?),
+                ..Attributes::default()
+            },
+            protection_storage_masks: None,
+        };
+        let kek_uid = kms.create(create, &owner).await?.unique_identifier;
+        let kek = get_key(&kms, &owner, &kek_uid, None).await?;
+        let wrapping_spec = |encoding| KeyWrappingSpecification {
+            wrapping_method: WrappingMethod::Encrypt,
+            encryption_key_information: Some(EncryptionKeyInformation {
+                unique_identifier: kek_uid.clone(),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    block_cipher_mode: Some(BlockCipherMode::AESKeyWrapPadding),
+                    ..CryptographicParameters::default()
+                }),
+            }),
+            mac_or_signature_key_information: None,
+            attribute_name: None,
+            encoding_option: Some(encoding),
+        };
+        let get_wrapped = |encoding, format| {
+            let get = Get::new(uid.clone(), false, Some(wrapping_spec(encoding)), format);
+            kms.get(get, &owner)
+        };
+
+        // NoEncoding cannot carry a transparent structure: it defaults to SPKI and refuses
+        // an explicit transparent format.
+        let mut no_encoding = get_wrapped(EncodingOption::NoEncoding, None).await?.object;
+        assert_eq!(
+            no_encoding.key_block()?.key_format_type,
+            KeyFormatType::PKCS8
+        );
+        unwrap_key_block(no_encoding.key_block_mut()?, &kek)?;
+        assert_eq!(
+            no_encoding.key_block()?.key_bytes()?,
+            spki.key_block()?.key_bytes()?
+        );
+        assert_format_not_supported(
+            &get_wrapped(EncodingOption::NoEncoding, Some(transparent)).await,
+        );
+
+        let mut ttlv_encoding = get_wrapped(EncodingOption::TTLVEncoding, None)
+            .await?
+            .object;
+        assert_eq!(ttlv_encoding.key_block()?.key_format_type, transparent);
+        unwrap_key_block(ttlv_encoding.key_block_mut()?, &kek)?;
+        assert_eq!(
+            ttlv_encoding.key_block()?.key_material()?,
+            &toy_dsa_material()
+        );
+        assert_eq!(
+            ttlv_encoding.key_block()?.attributes()?.key_format_type,
+            Some(transparent)
+        );
         Ok(())
     }
 }

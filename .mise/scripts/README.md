@@ -212,8 +212,6 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 
 | Task | Description |
 |------|-------------|
-| `audit` / `audit:_default` | Run all security audits (OWASP + crypto + multi-framework) |
-| `audit:owasp` | OWASP Top 10 / ASVS security checks |
 | `audit:crypto` | Cryptographic inventory scan |
 | `audit:runtime` | Runtime network security assessment against a live KMS |
 

@@ -60,6 +60,37 @@ const KMIP2_ONLY: [Tag; 11] = [
     Tag::ShortUniqueIdentifier,
 ];
 
+/// Attributes added in KMIP 2.1 (§4.48–§4.54); never listed to KMIP 2.0 clients.
+const KMIP2_1_ONLY: [Tag; 7] = [
+    Tag::RotateAutomatic,
+    Tag::RotateDate,
+    Tag::RotateGeneration,
+    Tag::RotateInterval,
+    Tag::RotateLatest,
+    Tag::RotateName,
+    Tag::RotateOffset,
+];
+
+fn is_tag_supported_for_version(tag: Tag, protocol_version: Option<ProtocolVersion>) -> bool {
+    let Some(pv) = protocol_version else {
+        return true;
+    };
+    if pv.protocol_version_major == 1 {
+        let introduced = TL_PROFILE_ATTRIBUTES
+            .iter()
+            .find(|(t, _)| *t == tag)
+            .map_or_else(
+                || i32::from(KMIP2_ONLY.contains(&tag)) * i32::MAX,
+                |(_, m)| *m,
+            );
+        return pv.protocol_version_minor >= introduced;
+    }
+    if pv.protocol_version_major == 2 && pv.protocol_version_minor == 0 {
+        return !KMIP2_1_ONLY.contains(&tag);
+    }
+    true
+}
+
 /// Returns the names of all attributes currently set on the object.
 pub(crate) async fn get_attribute_list(
     kms: &KMS,
@@ -75,14 +106,6 @@ pub(crate) async fn get_attribute_list_with_protocol_version(
     user: &UserId,
     protocol_version: Option<ProtocolVersion>,
 ) -> KResult<GetAttributeListResponse> {
-    // KMIP 1.x clients MUST NOT be told about attributes their protocol version does not
-    // define. KMIP 2.x defines all of them, hence the `i32::MAX` fallback (which also
-    // covers the version-agnostic call site).
-    let kmip1_minor = protocol_version
-        .as_ref()
-        .filter(|pv| pv.protocol_version_major == 1)
-        .map_or(i32::MAX, |pv| pv.protocol_version_minor);
-
     // The object's real attribute set, exactly as Get Attributes returns it
     // (this also performs the permission / existence check and resolves the object UID).
     let response = super::get::get_attributes(
@@ -122,14 +145,7 @@ pub(crate) async fn get_attribute_list_with_protocol_version(
             .unwrap_or(usize::MAX)
     });
     for tag in tags {
-        let introduced = TL_PROFILE_ATTRIBUTES
-            .iter()
-            .find(|(t, _)| *t == tag)
-            .map_or_else(
-                || i32::from(KMIP2_ONLY.contains(&tag)) * i32::MAX,
-                |(_, m)| *m,
-            );
-        if kmip1_minor >= introduced {
+        if is_tag_supported_for_version(tag, protocol_version) {
             refs.push(AttributeReference::Standard(tag));
         }
     }
@@ -156,4 +172,42 @@ pub(crate) async fn get_attribute_list_with_protocol_version(
         unique_identifier: response.unique_identifier,
         attribute_references,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::ProtocolVersion, kmip_2_1::kmip_types::Tag,
+    };
+
+    use super::{KMIP2_1_ONLY, is_tag_supported_for_version};
+
+    #[test]
+    fn kmip_2_0_excludes_only_kmip21_rotate_tags() {
+        let v20 = Some(ProtocolVersion {
+            protocol_version_major: 2,
+            protocol_version_minor: 0,
+        });
+        let v21 = Some(ProtocolVersion {
+            protocol_version_major: 2,
+            protocol_version_minor: 1,
+        });
+        for tag in KMIP2_1_ONLY {
+            assert!(!is_tag_supported_for_version(tag, v20), "{tag:?}");
+            assert!(is_tag_supported_for_version(tag, v21), "{tag:?}");
+            assert!(is_tag_supported_for_version(tag, None), "{tag:?}");
+        }
+        for kmip20_tag in [
+            Tag::NISTKeyType,
+            Tag::ShortUniqueIdentifier,
+            Tag::ProtectionPeriod,
+            Tag::QuantumSafe,
+            Tag::PKCS12FriendlyName,
+        ] {
+            assert!(
+                is_tag_supported_for_version(kmip20_tag, v20),
+                "{kmip20_tag:?}"
+            );
+        }
+    }
 }

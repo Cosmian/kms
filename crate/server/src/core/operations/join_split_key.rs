@@ -5,7 +5,12 @@ use cosmian_kms_server_database::reexport::{
         kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             KmipOperation,
-            extra::VENDOR_ID_COSMIAN,
+            extra::{
+                VENDOR_ID_COSMIAN,
+                tagging::{
+                    SYSTEM_TAG_OPAQUE_OBJECT, SYSTEM_TAG_SECRET_DATA, SYSTEM_TAG_SYMMETRIC_KEY,
+                },
+            },
             kmip_attributes::Attributes,
             kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
             kmip_objects::{Object, ObjectType, SymmetricKey},
@@ -398,9 +403,22 @@ pub(crate) async fn join_split_key(
     kms.constraints
         .check(reconstructed_object.object_type(), &reconstructed_attrs)?;
 
-    // Store the reconstructed key
+    // Store the reconstructed key with protected system markers + legacy alias.
     let mut tags: HashSet<String> = requested_tags;
+    tags.insert("_reconstructed_split_key".to_owned());
     tags.insert("reconstructed-split-key".to_owned());
+    match reconstructed_object.object_type() {
+        ObjectType::SymmetricKey => {
+            tags.insert(SYSTEM_TAG_SYMMETRIC_KEY.to_owned());
+        }
+        ObjectType::SecretData => {
+            tags.insert(SYSTEM_TAG_SECRET_DATA.to_owned());
+        }
+        ObjectType::OpaqueObject => {
+            tags.insert(SYSTEM_TAG_OPAQUE_OBJECT.to_owned());
+        }
+        _ => {}
+    }
 
     // Session ID for audit-log correlation of this JoinSplitKey invocation.
     let join_session_id = Uuid::new_v4();

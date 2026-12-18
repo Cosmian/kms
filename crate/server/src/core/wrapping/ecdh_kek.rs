@@ -1,4 +1,4 @@
-//! `ecdh-aes-key-wrap`: an HSM EC P-256 key encryption key `kek` wraps each object under a value
+//! `ecdh-aes-key-wrap`: an HSM EC P-384 key encryption key `kek` wraps each object under a value
 //! `T` that only the HSM can re-derive, so neither the object nor `T` crosses the KMS↔HSM channel
 //! in clear.
 //!
@@ -43,8 +43,8 @@ use crate::{core::KMS, error::KmsError, kms_bail, result::KResult};
 /// Length of the AES-256 keys derived by ECDH (`T` and `K`).
 const DERIVED_KEY_LENGTH: usize = 32;
 
-/// Length of an uncompressed SEC1 P-256 point.
-const P256_POINT_LENGTH: usize = 65;
+/// Length of an uncompressed SEC1 P-384 point.
+const P384_POINT_LENGTH: usize = 97;
 
 const WRAP_LABEL: &[u8] = b"cosmian-kms ecdh-kek wrap v1";
 const TRANSPORT_LABEL: &[u8] = b"cosmian-kms ecdh-kek transport v1";
@@ -65,12 +65,12 @@ async fn hsm_public_key(kms: &KMS, uid: &str) -> KResult<PKey<Public>> {
     Ok(kmip_public_key_to_openssl(owm.object())?)
 }
 
-/// The P-256 public key of the HSM key encryption key `kek_uid` and its uncompressed point.
+/// The P-384 public key of the HSM key encryption key `kek_uid` and its uncompressed point.
 async fn kek_public(kms: &KMS, kek_uid: &str) -> KResult<(PKey<Public>, Vec<u8>)> {
     let public = hsm_public_key(kms, &format!("{kek_uid}{SYSTEM_TAG_PUBLIC_KEY}")).await?;
     let ec_key = public.ec_key()?;
-    if ec_key.group().curve_name() != Some(Nid::X9_62_PRIME256V1) {
-        kms_bail!("key_encryption_key {kek_uid} must be an HSM EC P-256 key for ecdh-aes-key-wrap");
+    if ec_key.group().curve_name() != Some(Nid::SECP384R1) {
+        kms_bail!("key_encryption_key {kek_uid} must be an HSM EC P-384 key for ecdh-aes-key-wrap");
     }
     let point = point_bytes(&ec_key)?;
     Ok((public, point))
@@ -83,9 +83,9 @@ fn point_bytes<T: openssl::pkey::HasPublic>(ec_key: &EcKey<T>) -> KResult<Vec<u8
         .to_bytes(ec_key.group(), PointConversionForm::UNCOMPRESSED, &mut ctx)?)
 }
 
-/// A fresh P-256 key pair and its uncompressed public point.
+/// A fresh P-384 key pair and its uncompressed public point.
 fn ephemeral() -> KResult<(PKey<Private>, Vec<u8>)> {
-    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
+    let group = EcGroup::from_curve_name(Nid::SECP384R1)?;
     let ec_key = EcKey::generate(&group)?;
     let point = point_bytes(&ec_key)?;
     Ok((PKey::from_ec_key(ec_key)?, point))
@@ -106,7 +106,7 @@ fn shared_info(
 }
 
 /// X9.63 SHA-256 KDF over the ECDH shared secret of `private` and `peer`.
-fn derive(
+pub(super) fn derive(
     private: &PKey<Private>,
     peer: &PKey<Public>,
     info: &[u8],
@@ -136,7 +136,7 @@ pub(super) async fn ecdh_kek_unwrap(
     kek_uid: &str,
     stored: &[u8],
 ) -> KResult<Zeroizing<Vec<u8>>> {
-    let (e_pk, wk) = stored.split_at_checked(P256_POINT_LENGTH).ok_or_else(|| {
+    let (e_pk, wk) = stored.split_at_checked(P384_POINT_LENGTH).ok_or_else(|| {
         KmsError::InvalidRequest("unwrap: ecdh-aes-key-wrap ciphertext too short".to_owned())
     })?;
     let (kek_pk, kek_point) = kek_public(kms, kek_uid).await?;
@@ -190,7 +190,7 @@ pub(crate) async fn ecdh_kek_rsa_oaep_unwrap(
 }
 
 /// Startup check of `ecdh-aes-key-wrap`: one wrap and one HSM unwrap round trip, so a KEK that is
-/// not P-256, lacks `CKA_DERIVE`, or an HSM without `CKM_ECDH1_DERIVE`/`CKD_SHA256_KDF`/
+/// not P-384, lacks `CKA_DERIVE`, or an HSM without `CKM_ECDH1_DERIVE`/`CKD_SHA256_KDF`/
 /// `CKM_AES_KEY_WRAP` fails at startup rather than at the first unwrap of a key created meanwhile.
 pub(super) async fn probe_ecdh_kek(
     kms: &KMS,
@@ -206,7 +206,7 @@ pub(super) async fn probe_ecdh_kek(
     let recovered = round_trip.await.map_err(|e| {
         KmsError::ServerError(format!(
             "key_encryption_key {kek_uid}: the ecdh-aes-key-wrap round trip failed: {e}. The key \
-             encryption key must be an HSM EC P-256 private key with CKA_DERIVE and its public \
+             encryption key must be an HSM EC P-384 private key with CKA_DERIVE and its public \
              key {kek_uid}{SYSTEM_TAG_PUBLIC_KEY}, and the HSM must support CKM_ECDH1_DERIVE with \
              CKD_SHA256_KDF, an extractable derived AES key, and CKM_AES_KEY_WRAP"
         ))

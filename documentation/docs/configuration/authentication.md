@@ -202,7 +202,7 @@ The JWT authentication provider configuration uses the format: `"JWT_ISSUER_URI,
 
 - **JWT_ISSUER_URI**: The issuer URI of the JWT token (required)
 - **JWKS_URI**: The JWKS (JSON Web Key Set) URI (optional, defaults to `<JWT_ISSUER_URI>/.well-known/jwks.json`)
-- **JWT_AUDIENCE_n**: Zero or more allowed audiences (optional). If multiple are provided, validation succeeds if the token `aud` contains any of them (any-of). If omitted, audience validation is skipped.
+- **JWT_AUDIENCE_n**: Zero or more allowed audiences (optional). If multiple are provided, validation succeeds if the token `aud` contains any of them (any-of). If omitted, audience validation is skipped and the server logs a warning at startup: a token the IdP issued to another application for the same user would be accepted. Always set the audience.
 
 Examples:
 
