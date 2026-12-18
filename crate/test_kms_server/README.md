@@ -65,7 +65,7 @@ under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 
-**766 vectors** across 16 categories (including KAT):
+**767 vectors** across 16 categories (including KAT):
 
 | Category | Vector Directory Name | KMIP Operations | Steps |
 |----------|-----------------------|-----------------|-------|
@@ -152,6 +152,7 @@ replays the steps sequentially.
 | KMIP Operations | `discover_versions` | Queries supported KMIP protocol versions from the server | 1 |
 | KMIP Operations | `get_attribute_list` | Creates a key and retrieves the list of its attribute names | 4 |
 | KMIP Operations | `get_attributes` | Creates a symmetric key, retrieves its attributes, then cleans up | 4 |
+| KMIP Operations | `get_deactivated_key` | KMIP 2.1 §6.1.19: Get does not forbid a Deactivated object (§4.57 only forbids applying protection with it). An active AES key revoked with reason Unspecified (Deactivated) is still returned by Get, with its key material. | 4 |
 | KMIP Operations | `get_x509_public_key` | Non-regression for #1702: Get of a public key with Key Format Type X509 returns the SubjectPublicKeyInfo DER instead of failing. | 4 |
 | KMIP Operations | `hash_sha256` | Computes a SHA-256 hash of data | 1 |
 | KMIP Operations | `hash_sha384` | Computes a SHA-384 hash of data | 1 |

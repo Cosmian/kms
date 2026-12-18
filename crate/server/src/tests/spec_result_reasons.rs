@@ -2,12 +2,12 @@
 //! (issue #1686 and the KMIPKit report #1674).
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{ErrorReason, PaddingMethod},
+    kmip_0::kmip_types::{ErrorReason, PaddingMethod, RevocationReason, RevocationReasonCode},
     kmip_2_1::{
         extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
         kmip_attributes::Attributes,
         kmip_data_structures::KeyWrappingSpecification,
-        kmip_operations::{Certify, Encrypt, Get, Sign, SignatureVerify},
+        kmip_operations::{Certify, Encrypt, Get, Revoke, Sign, SignatureVerify},
         kmip_types::{
             CertificateAttributes, CryptographicAlgorithm, CryptographicParameters,
             EncryptionKeyInformation, UniqueIdentifier, ValidityIndicator, WrappingMethod,
@@ -210,6 +210,58 @@ async fn test_signature_verify_with_certificate() -> KResult<()> {
     assert_eq!(
         tampered.validity_indicator,
         Some(ValidityIndicator::Invalid)
+    );
+    Ok(())
+}
+
+/// KMIP 2.1 §6.1.19: Get does not forbid a Deactivated object (§4.57 only forbids applying
+/// protection with it): Get returns the key material.
+#[tokio::test]
+async fn test_get_deactivated_key_succeeds() -> KResult<()> {
+    log_init(None);
+    let kms = test_kms().await?;
+    let owner = UserId::from("get_deactivated_key");
+    let uid = kms
+        .create(
+            symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?
+        .unique_identifier;
+    kms.revoke(
+        Revoke {
+            unique_identifier: Some(uid.clone()),
+            revocation_reason: RevocationReason {
+                revocation_reason_code: RevocationReasonCode::Unspecified,
+                revocation_message: None,
+            },
+            compromise_occurrence_date: None,
+            cascade: false,
+        },
+        &owner,
+    )
+    .await?;
+    let response = kms
+        .get(
+            Get {
+                unique_identifier: Some(uid),
+                ..Get::default()
+            },
+            &owner,
+        )
+        .await?;
+    assert_eq!(
+        response.object.key_block()?.key_bytes()?.len(),
+        32,
+        "the Deactivated key is returned with its key material"
     );
     Ok(())
 }
