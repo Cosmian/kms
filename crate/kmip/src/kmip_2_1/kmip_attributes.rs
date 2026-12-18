@@ -2618,6 +2618,12 @@ mod tests {
                 Attribute::ShortUniqueIdentifier("0102".to_owned()),
                 TTLValue::ByteString(vec![1, 2]),
             ),
+            // Legacy values that do not fit: a negative Interval and an odd-length identifier.
+            (Attribute::RotateOffset(-1), TTLValue::LongInteger(-1)),
+            (
+                Attribute::ShortUniqueIdentifier("abc".to_owned()),
+                TTLValue::TextString("abc".to_owned()),
+            ),
         ] {
             let ttlv = to_ttlv(&attribute).map(|t| t.value);
             assert_eq!(ttlv.ok(), Some(expected), "{attribute:?}");
