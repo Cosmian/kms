@@ -259,6 +259,7 @@ impl HsmStore {
                 return Ok(uids);
             }
         };
+        let metadata_filter = metadata_filter(&search_attributes, vendor_id);
         let key_size_filter = search_attributes.get_cryptographic_length();
         let requested_tags = search_attributes.get_tags(vendor_id);
         let rotate_name_filter = search_attributes.rotate_name.take();
@@ -288,6 +289,9 @@ impl HsmStore {
                     || meta.is_some_and(|m| requested_tags.is_subset(&m.tags)))
                 && key_size_filter
                     .is_none_or(|size| meta.is_some_and(|m| m.key_length_in_bits == size))
+                && metadata_filter.as_ref().is_none_or(|wanted| {
+                    meta.is_some_and(|m| metadata_matches(wanted, vendor_id, m))
+                })
                 && rotate_name_filter.as_ref().is_none_or(|rn| {
                     // HSM keys only ever carry an `UninterpretedTextString` rotate name; a
                     // type-only filter matches every named key (KMIP 2.1 §6.1.28).
@@ -2081,6 +2085,59 @@ fn build_find_attributes(meta: &Option<KeyMetadata>, filter: HsmObjectFilter) ->
     attrs
 }
 
+/// The filter fields an HSM key answers from its metadata besides type, length, tags and rotate
+/// name, the way `retrieve` reports them; `None` when the filter sets none of them.
+fn metadata_filter(filter: &Attributes, vendor_id: &str) -> Option<Attributes> {
+    // A Date at its largest value means "undefined", as in the attribute index.
+    let defined = |date: Option<time::OffsetDateTime>| date.filter(|d| d.date() != time::Date::MAX);
+    let mut wanted = Attributes {
+        sensitive: filter.sensitive,
+        cryptographic_usage_mask: filter.cryptographic_usage_mask,
+        activation_date: defined(filter.activation_date),
+        deactivation_date: defined(filter.deactivation_date),
+        rotate_date: defined(filter.rotate_date),
+        rotate_interval: filter.rotate_interval,
+        rotate_generation: filter.rotate_generation,
+        cryptographic_domain_parameters: filter.cryptographic_domain_parameters,
+        ..Attributes::default()
+    };
+    if let Some(label) = filter.get_vendor_attribute_value(vendor_id, VENDOR_ATTR_HSM_LABEL) {
+        wanted.set_vendor_attribute(vendor_id, VENDOR_ATTR_HSM_LABEL, label.clone());
+    }
+    (wanted != Attributes::default()).then_some(wanted)
+}
+
+/// Whether the HSM key of `meta` holds every value of `wanted`, compared as the attribute index
+/// compares them: a usage mask holds every requested bit, a Date is equal to the second.
+fn metadata_matches(wanted: &Attributes, vendor_id: &str, meta: &KeyMetadata) -> bool {
+    let mut held = build_sensitive_stub_attributes(meta);
+    set_hsm_label(&mut held, vendor_id, meta);
+    let same_second = |want: Option<time::OffsetDateTime>, have: Option<time::OffsetDateTime>| {
+        want.is_none_or(|w| have.is_some_and(|h| h.unix_timestamp() == w.unix_timestamp()))
+    };
+    wanted.sensitive.is_none_or(|w| held.sensitive == Some(w))
+        && wanted
+            .cryptographic_usage_mask
+            .is_none_or(|w| held.cryptographic_usage_mask.is_some_and(|m| m.contains(w)))
+        && same_second(wanted.activation_date, held.activation_date)
+        && same_second(wanted.deactivation_date, held.deactivation_date)
+        && same_second(wanted.rotate_date, held.rotate_date)
+        && wanted
+            .rotate_interval
+            .is_none_or(|w| held.rotate_interval == Some(w))
+        && wanted
+            .rotate_generation
+            .is_none_or(|w| held.rotate_generation == Some(w))
+        && wanted
+            .cryptographic_domain_parameters
+            .is_none_or(|w| held.cryptographic_domain_parameters == Some(w))
+        && wanted
+            .get_vendor_attribute_value(vendor_id, VENDOR_ATTR_HSM_LABEL)
+            .is_none_or(|w| {
+                held.get_vendor_attribute_value(vendor_id, VENDOR_ATTR_HSM_LABEL) == Some(w)
+            })
+}
+
 fn check_basic_compatibility(
     vendor_id: &str,
     researched_attributes: &Attributes,
@@ -2095,9 +2152,10 @@ fn check_basic_compatibility(
         )));
     }
 
-    // Allow-list of what `find_matching` evaluates on the HSM key metadata. An HSM key carries no
-    // other attribute, so a filter on one matches no HSM key (KMIP 2.1 §6.1.28: every requested
-    // attribute must match) rather than being ignored, which returned every key (#1680, #935).
+    // Allow-list of what `find_matching` evaluates on the HSM key metadata (the fields below and
+    // those of `metadata_filter`). An HSM key carries no other attribute, so a filter on one
+    // matches no HSM key (KMIP 2.1 §6.1.28: every requested attribute must match) rather than
+    // being ignored, which returned every key (#1680, #935).
     let mut unevaluated = Attributes {
         unique_identifier: None,
         state: None,
@@ -2105,15 +2163,26 @@ fn check_basic_compatibility(
         cryptographic_algorithm: None,
         cryptographic_length: None,
         rotate_name: None,
+        sensitive: None,
+        cryptographic_usage_mask: None,
+        activation_date: None,
+        deactivation_date: None,
+        rotate_date: None,
+        rotate_interval: None,
+        rotate_generation: None,
+        cryptographic_domain_parameters: None,
         ..researched_attributes.clone()
     };
-    // Tags are served from the HSM key metadata; any other Vendor Attribute is not stored there.
+    // Tags and the HSM label are served from the HSM key metadata; any other Vendor Attribute is
+    // not stored there.
     unevaluated.vendor_attributes = unevaluated
         .vendor_attributes
         .map(|vas| {
             vas.into_iter()
                 .filter(|va| {
-                    !(va.vendor_identification == vendor_id && va.attribute_name == VENDOR_ATTR_TAG)
+                    !(va.vendor_identification == vendor_id
+                        && (va.attribute_name == VENDOR_ATTR_TAG
+                            || va.attribute_name == VENDOR_ATTR_HSM_LABEL))
                 })
                 .collect::<Vec<_>>()
         })
@@ -4289,15 +4358,7 @@ mod characterization_tests {
                 .len()
         };
         let none = Attributes::default;
-        let date = time::OffsetDateTime::UNIX_EPOCH;
         for (attribute, filter) in [
-            (
-                "Sensitive",
-                Attributes {
-                    sensitive: Some(true),
-                    ..none()
-                },
-            ),
             (
                 "Extractable",
                 Attributes {
@@ -4306,16 +4367,9 @@ mod characterization_tests {
                 },
             ),
             (
-                "DeactivationDate",
+                "InitialDate",
                 Attributes {
-                    deactivation_date: Some(date),
-                    ..none()
-                },
-            ),
-            (
-                "ActivationDate",
-                Attributes {
-                    activation_date: Some(date),
+                    initial_date: Some(time::OffsetDateTime::UNIX_EPOCH),
                     ..none()
                 },
             ),
@@ -4361,6 +4415,107 @@ mod characterization_tests {
             ..none()
         };
         assert_eq!(find(evaluated).await, 1);
+    }
+
+    /// The attributes an HSM key reports from its metadata (Sensitive, usage mask, validity
+    /// dates, the `hsm-label` Vendor Attribute) are evaluated, not used to exclude every HSM key
+    /// (KMIP 2.1 §6.1.28, #1680).
+    #[tokio::test]
+    async fn find_evaluates_the_attributes_hsm_metadata_carries() {
+        use cosmian_kmip::{
+            kmip_0::kmip_types::CryptographicUsageMask,
+            kmip_2_1::{extra::VENDOR_ATTR_HSM_LABEL, kmip_types::VendorAttributeValue},
+        };
+
+        use crate::crypto_oracle::KeyUsageFlags;
+
+        let activation = time::macros::datetime!(2030-01-01 0:00 UTC);
+        let find = |attrs: Attributes| async move {
+            let mut mock = MockHsm::new();
+            mock.expect_get_available_slot_list()
+                .returning(|| Ok(vec![1]));
+            mock.expect_find()
+                .returning(|_, _| Ok(vec![b"aes".to_vec()]));
+            mock.expect_get_key_metadata().returning(move |_, _| {
+                let mut meta = metadata(KeyType::AesKey, 256, None);
+                meta.sensitive = true;
+                meta.label = "payments".to_owned();
+                meta.start_date = Some(activation.date());
+                meta.usage = Some(KeyUsageFlags::ENCRYPT | KeyUsageFlags::DECRYPT);
+                Ok(Some(meta))
+            });
+            store(mock)
+                .find(Some(&attrs), None, &UserId::from("admin"), false, "cosmian")
+                .await
+                .unwrap()
+                .len()
+        };
+        let none = Attributes::default;
+        let label = |value: &str| {
+            let mut attrs = none();
+            attrs.set_vendor_attribute(
+                "cosmian",
+                VENDOR_ATTR_HSM_LABEL,
+                VendorAttributeValue::TextString(value.to_owned()),
+            );
+            attrs
+        };
+        for (expected, attribute, filter) in [
+            (
+                1,
+                "Sensitive = true",
+                Attributes {
+                    sensitive: Some(true),
+                    ..none()
+                },
+            ),
+            (
+                0,
+                "Sensitive = false",
+                Attributes {
+                    sensitive: Some(false),
+                    ..none()
+                },
+            ),
+            (
+                1,
+                "usage Encrypt",
+                Attributes {
+                    cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
+                    ..none()
+                },
+            ),
+            (
+                0,
+                "usage Encrypt | WrapKey",
+                Attributes {
+                    cryptographic_usage_mask: Some(
+                        CryptographicUsageMask::Encrypt | CryptographicUsageMask::WrapKey,
+                    ),
+                    ..none()
+                },
+            ),
+            (
+                1,
+                "its ActivationDate",
+                Attributes {
+                    activation_date: Some(activation),
+                    ..none()
+                },
+            ),
+            (
+                0,
+                "another ActivationDate",
+                Attributes {
+                    activation_date: Some(activation + time::Duration::DAY),
+                    ..none()
+                },
+            ),
+            (1, "its hsm-label", label("payments")),
+            (0, "another hsm-label", label("billing")),
+        ] {
+            assert_eq!(find(filter).await, expected, "Locate by {attribute}");
+        }
     }
 
     #[tokio::test]
