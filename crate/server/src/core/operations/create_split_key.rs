@@ -1005,6 +1005,22 @@ mod tests {
             }
         };
 
+        // without a wrapping specification the sensitive share stays refused
+        let plain = kms
+            .get(
+                Get {
+                    unique_identifier: Some(share.clone()),
+                    ..Get::default()
+                },
+                &user,
+            )
+            .await;
+        if !matches!(plain, Err(KmsError::Kmip21Error(ErrorReason::Sensitive, _))) {
+            return Err(KmsError::Default(format!(
+                "an unwrapped Get of a sensitive share must be refused: {plain:?}"
+            )));
+        }
+
         let wrapped = kms
             .get(
                 Get {
