@@ -58,7 +58,7 @@ The counter is not secret, and the KMS keeps it with each derived key. The same 
 
 ## Distribute the key
 
-Export of an `hsm-bound` key returns the object **as stored**, wrapped under `KEK_S`, with its attributes. That file is the distribution artifact. Exporting it unwrapped, or wrapped under another key, is refused.
+Export of an `hsm-bound` key returns the object **as stored**, wrapped under `KEK_S`, with its attributes. That file is the distribution artifact. Exporting it unwrapped, or wrapped under another key, is refused. The Not Extractable check is lifted only for an object stored wrapped under a distribution KEK; any other object carrying the `hsm-bound` marker gets the full check.
 
 ```shell
 ckms sym keys export --key-id dk-payments-42 --key-format json-ttlv dk42.json
@@ -68,7 +68,7 @@ Import it into the target HSM. The file names the `KEK_S` of the source HSM, so 
 
 ```shell
 ckms sym keys import --key-format json-ttlv --unwrap \
-  --unwrapping-key-id hsm::utimaco::0::kek-s dk42.json hsm::utimaco::0::dk-payments-42
+  --unwrapping-key-id hsm::kryoptic::0::kek-s dk42.json hsm::kryoptic::0::dk-payments-42
 ```
 
 In the Web UI, check **Unwrap before import** in **Import Key** and fill **Unwrapping key ID**.
@@ -87,7 +87,7 @@ Renewing a derived key is a new derivation. Derive again with the next counter, 
 ckms sym keys re-key --key-id dk-payments-42
 ```
 
-Re-Key derives from the latest generation of the master key, with the same label, length, usage and `KEK_S`, and the counter after the highest one of the family. It checks the master key as DeriveKey does: Derive Key permission, Active state, process window, Derive Key usage and AES-256. The old key gets a replacement link and, if it was Active, becomes Deactivated. Distribute the new key as above, then retire the old copy on each HSM with Revoke and Destroy. Re-Key of an `hsm-bound` key without derivation metadata, such as an imported blob, is refused. Re-Key of an `hsm-bound` key refuses request `Attributes`; an `Offset` delays the new key's Activation Date, and the key stays Pre-Active until then.
+Re-Key derives from the latest generation of the master key, with the same label, length, usage and `KEK_S`, and the counter after the highest one of the family, destroyed keys included: a destroyed key's counter is never reused, by Re-Key or by DeriveKey. It checks the master key as DeriveKey does: Derive Key permission, Active state, process window, Derive Key usage and AES-256. The old key gets a replacement link and, if it was Active, becomes Deactivated. Distribute the new key as above, then retire the old copy on each HSM with Revoke and Destroy. Re-Key of an `hsm-bound` key without derivation metadata, such as an imported blob, is refused. Re-Key of an `hsm-bound` key refuses request `Attributes`; an `Offset` delays the new key's Activation Date, and the key stays Pre-Active until then.
 
 ## Guarantee levels
 
@@ -99,6 +99,7 @@ Re-Key derives from the latest generation of the master key, with the same label
 | Model | Takes part | Level |
 |---|---|---|
 | Kryoptic | Yes | 1. Kryoptic stores neither the templates nor `CKA_TRUSTED`/`CKA_WRAP_WITH_TRUSTED`, so the KMS omits them and neither requires nor reads them back. |
+| Proteccio | Yes | 1. Proteccio refuses `CKA_DERIVE_TEMPLATE` on key generation, so the KMS sends no templates and does not rely on `CKA_TRUSTED`/`CKA_WRAP_WITH_TRUSTED`. |
 | Every other model | No, refused | None. A model is enabled only once its template support and, for Level 2, its enforcement are proven on the hardware. |
 
 A shared test run by every model's CI creates a key with an unwrap template, unwraps a key with `CKA_SENSITIVE=FALSE` and reads its value. It expects the read to fail if and only if the model declares that it enforces templates.

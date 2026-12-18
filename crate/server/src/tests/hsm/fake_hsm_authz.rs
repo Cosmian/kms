@@ -25,7 +25,8 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{
             BlockCipherMode, CertificateType, CryptographicUsageMask, ErrorReason,
-            HashingAlgorithm, KeyWrapType, PaddingMethod, SecretDataType, State,
+            HashingAlgorithm, KeyWrapType, PaddingMethod, RevocationReason, RevocationReasonCode,
+            SecretDataType, State,
         },
         kmip_2_1::{
             KmipOperation,
@@ -40,7 +41,7 @@ use cosmian_kms_server_database::reexport::{
             kmip_objects::{Certificate, Object, ObjectType, SecretData, SymmetricKey},
             kmip_operations::{
                 Certify, Create, Decrypt, DeleteAttribute, Destroy, Encrypt, Export, Get, Import,
-                ReKey, ReKeyKeyPair, Register, SetAttribute,
+                ReKey, ReKeyKeyPair, Register, Revoke, SetAttribute,
             },
             kmip_types::{
                 CertificateAttributes, CryptographicAlgorithm, CryptographicParameters,
@@ -132,6 +133,8 @@ struct FakeKey {
     rotate_generation: Option<i32>,
     /// A sensitive key cannot be exported: only `C_WrapKey` gets it out.
     sensitive: bool,
+    /// `CKA_END_DATE`: a past date makes the key Deactivated.
+    end_date: Option<time::Date>,
 }
 
 /// Bytes held by one RSA-2048 OAEP (SHA-256) block.
@@ -274,6 +277,7 @@ impl FakeHsm {
             rotate_name: Some("hsm::0::mk".to_owned()),
             rotate_generation: Some(rotate_generation),
             sensitive: true,
+            end_date: None,
         };
         self.keys.insert(b"mk_g1".to_vec(), plain(8, 1));
         self.keys.insert(b"mk_g2".to_vec(), plain(8, 2));
@@ -323,9 +327,31 @@ impl FakeHsm {
                 rotate_name: None,
                 rotate_generation: None,
                 sensitive: true,
+                end_date: None,
             },
         );
         Ok(self)
+    }
+
+    /// Derive-only AES keys that each fail one master key requirement: `mk_expired` (past
+    /// `CKA_END_DATE`), `mk_plain` (not sensitive) and `mk_128` (128 bits).
+    fn with_flawed_master_keys(mut self) -> Self {
+        let derive_only = |len, sensitive, end_date| FakeKey {
+            bytes: Zeroizing::new(vec![11; len]),
+            sensitive,
+            end_date,
+            ..FakeKey::default()
+        };
+        let yesterday = time::OffsetDateTime::now_utc().date() - time::Duration::days(1);
+        for (id, key) in [
+            (&b"mk_expired"[..], derive_only(32, true, Some(yesterday))),
+            (b"mk_plain", derive_only(32, false, None)),
+            (b"mk_128", derive_only(16, true, None)),
+        ] {
+            self.keys.insert(id.to_vec(), key);
+            self.derive_only.insert(id.to_vec());
+        }
+        self
     }
 
     /// Give the key `id` a `CKA_UNWRAP_TEMPLATE`: it becomes a distribution KEK.
@@ -695,6 +721,10 @@ impl HSM for FakeHsm {
                 key.rotate_name.clone(),
                 key.rotate_generation,
             )
+            .map(|meta| KeyMetadata {
+                end_date: key.end_date,
+                ..meta
+            })
         }))
     }
 
@@ -3560,9 +3590,13 @@ async fn test_server_kek_is_exempt_from_the_distribution_kek_guard() -> KResult<
 async fn test_default_unwrap_types_skip_hsm_bound_objects() -> KResult<()> {
     let mut conf = https_clap_config();
     conf.default_unwrap_type = Some(vec!["SymmetricKey".to_owned()]);
-    let (kms, _hsm) = Box::pin(kms_with_given_fake_hsm(conf, FakeHsm::new(false))).await?;
+    let (kms, _hsm) = Box::pin(kms_with_given_fake_hsm(
+        conf,
+        FakeHsm::new(false).with_distribution(),
+    ))
+    .await?;
     let admin = UserId::from(ADMIN);
-    let uid = import_stored(&kms, key_wrapped_by(HSM_KEY, &[0x0F_u8; 32]), true).await?;
+    let uid = import_stored(&kms, key_wrapped_by(KEK_S, &[0x0F_u8; 32]), true).await?;
     let exported = kms
         .export(
             Export {
@@ -3599,11 +3633,24 @@ async fn test_default_unwrap_types_skip_hsm_bound_objects() -> KResult<()> {
 /// its wrapping key is an ordinary HSM key.
 #[tokio::test]
 async fn test_hsm_bound_object_only_leaves_as_stored() -> KResult<()> {
-    let kms = kms_with_fake_hsm(false).await?;
+    let (kms, _hsm) = kms_with_distribution_hsm().await?;
     let admin = UserId::from(ADMIN);
     let ciphertext = [0x0F_u8; 32];
-    let uid = import_stored(&kms, key_wrapped_by(HSM_KEY, &ciphertext), true).await?;
+    let uid = import_stored(&kms, key_wrapped_by(KEK_S, &ciphertext), true).await?;
     let plain = import_stored(&kms, key_wrapped_by(HSM_KEY, &ciphertext), false).await?;
+    // the marker is client-settable: over an ordinary HSM key it lifts no Not-Extractable check
+    let forged = import_stored(&kms, key_wrapped_by(HSM_KEY, &ciphertext), true).await?;
+    assert_refused(
+        kms.export(
+            Export {
+                unique_identifier: Some(text_uid(&forged)),
+                ..Export::default()
+            },
+            &admin,
+        )
+        .await,
+        "DENIED",
+    );
 
     // as stored: wrapped, with the marker
     let exported = kms
@@ -3971,6 +4018,171 @@ async fn test_hsm_derive_key_orchestration() -> KResult<()> {
     Ok(())
 }
 
+/// Each refusal of `DeriveKey` NIST800-108-C with its KMIP reason: the request (length,
+/// algorithm, object type, `KEK_S`), then each master key requirement (Active, sensitive,
+/// `DeriveKey` usage, 256 bits).
+#[tokio::test]
+async fn test_hsm_derive_key_refusals() -> KResult<()> {
+    let (kms, _hsm) = Box::pin(kms_with_given_fake_hsm(
+        https_clap_config(),
+        FakeHsm::new(false)
+            .with_distribution()
+            .with_flawed_master_keys(),
+    ))
+    .await?;
+    let request = |base: &str| derive_request(base, KEK_S, b"payments", 1, None);
+    let mut length_192 = request(MK_KEYSET)?;
+    length_192.attributes.cryptographic_length = Some(192);
+    let mut not_aes = request(MK_KEYSET)?;
+    not_aes.attributes.cryptographic_algorithm = Some(CryptographicAlgorithm::RSA);
+    let mut secret_data = request(MK_KEYSET)?;
+    secret_data.object_type = ObjectType::SecretData;
+    let mut no_kek = request(MK_KEYSET)?;
+    assert!(
+        no_kek
+            .attributes
+            .remove_wrapping_key_id(VENDOR_ID_COSMIAN)
+            .is_some()
+    );
+    let cases = [
+        (
+            length_192,
+            ErrorReason::Invalid_Attribute_Value,
+            "Cryptographic Length of 128 or 256 bits",
+        ),
+        (
+            not_aes,
+            ErrorReason::Invalid_Attribute_Value,
+            "NIST800-108-C derives AES keys",
+        ),
+        (
+            secret_data,
+            ErrorReason::Invalid_Object_Type,
+            "NIST800-108-C derives a SymmetricKey",
+        ),
+        (
+            no_kek,
+            ErrorReason::Missing_Data,
+            "requires the wrapping_key_id vendor attribute",
+        ),
+        (
+            request("hsm::0::mk_expired")?,
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            "base object state Deactivated is not accepted (must be Active)",
+        ),
+        (
+            request("hsm::0::mk_plain")?,
+            ErrorReason::Invalid_Object_Type,
+            "the NIST800-108-C master key must be sensitive",
+        ),
+        (
+            request("hsm::0::external_aes")?,
+            ErrorReason::Incompatible_Cryptographic_Usage_Mask,
+            "base object does not have DeriveKey usage mask",
+        ),
+        (
+            request("hsm::0::mk_128")?,
+            ErrorReason::Invalid_Object_Type,
+            "master key must be an AES-256 symmetric key",
+        ),
+    ];
+    for (request, reason, needle) in cases {
+        let err = kms
+            .derive_key(request, &UserId::from(ADMIN))
+            .await
+            .expect_err(needle);
+        assert!(
+            matches!(&err, KmsError::Kmip21Error(r, m) if *r == reason && m.contains(needle)),
+            "expected {reason:?} `{needle}`, got {err:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A destroyed derived key keeps its counter: neither `DeriveKey` nor Re-Key re-derives its
+/// material.
+#[tokio::test]
+async fn test_hsm_bound_destroyed_counter_is_never_reused() -> KResult<()> {
+    let (kms, _hsm) = kms_with_distribution_hsm().await?;
+    let admin = UserId::from(ADMIN);
+    let dk_1 = derive(&kms, ADMIN, MK_KEYSET, KEK_S, 1, None).await?;
+    let dk_2 = derive(&kms, ADMIN, MK_KEYSET, KEK_S, 2, None).await?;
+    kms.revoke(
+        Revoke {
+            unique_identifier: Some(text_uid(&dk_2)),
+            revocation_reason: RevocationReason {
+                revocation_reason_code: RevocationReasonCode::Unspecified,
+                revocation_message: None,
+            },
+            compromise_occurrence_date: None,
+            cascade: true,
+        },
+        &admin,
+    )
+    .await?;
+    kms.destroy(
+        Destroy {
+            unique_identifier: Some(text_uid(&dk_2)),
+            remove: false,
+            cascade: true,
+            expected_object_type: None,
+        },
+        &admin,
+    )
+    .await?;
+    let err = derive(&kms, ADMIN, MK_KEYSET, KEK_S, 2, None)
+        .await
+        .expect_err("a destroyed key's counter must stay taken");
+    assert!(err.to_string().contains(&dk_2), "{err}");
+    let next = kms
+        .rekey(
+            ReKey {
+                unique_identifier: Some(text_uid(&dk_1)),
+                ..ReKey::default()
+            },
+            &admin,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    let owm = kms.database.retrieve_object(&next).await?.expect("stored");
+    assert_eq!(
+        owm.attributes().derivation_counter(VENDOR_ID_COSMIAN),
+        Some(3),
+        "Re-Key must skip the destroyed key's counter"
+    );
+    Ok(())
+}
+
+/// Re-Key renews a derived key up to the last counter, `u32::MAX`, then refuses.
+#[tokio::test]
+async fn test_hsm_bound_rekey_counter_exhaustion() -> KResult<()> {
+    let (kms, _hsm) = kms_with_distribution_hsm().await?;
+    let admin = UserId::from(ADMIN);
+    let rekey = async |uid: &str| {
+        kms.rekey(
+            ReKey {
+                unique_identifier: Some(text_uid(uid)),
+                ..ReKey::default()
+            },
+            &admin,
+        )
+        .await
+    };
+    let dk = derive(&kms, ADMIN, MK_KEYSET, KEK_S, u32::MAX - 1, None).await?;
+    let last = rekey(&dk).await?.unique_identifier.to_string();
+    let owm = kms.database.retrieve_object(&last).await?.expect("stored");
+    assert_eq!(
+        owm.attributes().derivation_counter(VENDOR_ID_COSMIAN),
+        Some(u32::MAX)
+    );
+    assert_refused(
+        rekey(&last).await,
+        "the derivation counter space (u32) of this key family is exhausted",
+    );
+    Ok(())
+}
+
 /// Scheduled rotation of an hsm-bound key with a Rotate Offset derives the next counter and
 /// delays the replacement's activation by the offset, instead of failing every cycle.
 #[tokio::test]
@@ -4062,6 +4274,96 @@ async fn test_hsm_import_orchestration() -> KResult<()> {
     };
 
     // refusals never reach the HSM
+    let request = |object: Object| Import {
+        unique_identifier: text_uid("hsm::0::twin-x"),
+        object_type: ObjectType::SymmetricKey,
+        replace_existing: None,
+        key_wrap_type: Some(KeyWrapType::NotWrapped),
+        attributes: Attributes::default(),
+        object,
+    };
+    for key_wrap_type in [None, Some(KeyWrapType::AsRegistered)] {
+        assert_refused(
+            kms.import(
+                Import {
+                    key_wrap_type,
+                    ..request(exported.clone())
+                },
+                &admin,
+            )
+            .await,
+            "Import into an HSM requires Key Wrap Type = Not Wrapped",
+        );
+    }
+    assert_refused(
+        kms.import(
+            Import {
+                replace_existing: Some(true),
+                ..request(exported.clone())
+            },
+            &admin,
+        )
+        .await,
+        "Replace Existing is not supported for an HSM target",
+    );
+    let mut unwrapped = exported.clone();
+    unwrapped.key_block_mut()?.key_wrapping_data = None;
+    assert_refused(
+        kms.import(request(unwrapped), &admin).await,
+        "the object is not wrapped, there is nothing to unwrap",
+    );
+    let mut rfc3394 = exported.clone();
+    rfc3394
+        .key_block_mut()?
+        .key_wrapping_data
+        .as_mut()
+        .and_then(|data| data.encryption_key_information.as_mut())
+        .expect("wrapped")
+        .cryptographic_parameters = Some(CryptographicParameters {
+        block_cipher_mode: Some(BlockCipherMode::NISTKeyWrap),
+        ..CryptographicParameters::default()
+    });
+    let mut ttlv = exported.clone();
+    ttlv.key_block_mut()?
+        .key_wrapping_data
+        .as_mut()
+        .expect("wrapped")
+        .encoding_option = Some(EncodingOption::TTLVEncoding);
+    for object in [rfc3394, ttlv] {
+        assert_refused(
+            kms.import(request(object), &admin).await,
+            "Import into an HSM unwraps AES-KWP blobs with No Encoding only",
+        );
+    }
+    // the HSM opens the blob with the unwrapping key: Decrypt on it is required
+    let outsider_key = kms
+        .create(
+            symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )?,
+            &UserId::from(OUTSIDER),
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    let err = import(
+        "hsm::0::twin-x",
+        renamed(&outsider_key),
+        Attributes::default(),
+    )
+    .await
+    .expect_err("no Decrypt grant on the unwrapping key");
+    assert!(
+        matches!(&err, KmsError::Unauthorized(m)
+            if m.contains(&format!("does not have the permission to unwrap with the key {outsider_key}"))),
+        "{err:?}"
+    );
     assert_refused(
         import(
             "hsm::0::twin-x",

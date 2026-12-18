@@ -875,7 +875,7 @@ impl KMS {
             limits.consume(data_len);
             let mut attributes = current.attributes().clone();
             attributes.usage_limits = Some(limits.clone());
-            // GetAttributes lets the key-block copy win over the column: keep both in step.
+            // Get and Export return the key-block copy inside the object: keep both in step.
             // A wrapped object has no readable key-block attributes and stays untouched.
             let mut object = current.object().clone();
             if let Ok(object_attributes) = object.attributes_mut() {

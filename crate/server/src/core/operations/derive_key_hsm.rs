@@ -239,8 +239,9 @@ async fn check_master_key(kms: &KMS, user: &UserId, base_uid: &str) -> KResult<(
             format!("object not found for identifier {base_uid}")
         ));
     }
-    // Level 1 of the guarantees: the master key bytes must stay unreadable from the HSM.
-    if base.attributes().sensitive == Some(false) {
+    // Level 1 of the guarantees: the master key bytes must stay unreadable from the HSM. An
+    // exportable HSM key carries no Sensitive attribute: anything but `true` is refused.
+    if base.attributes().sensitive != Some(true) {
         kms_bail!(KmsError::Kmip21Error(
             ErrorReason::Invalid_Object_Type,
             "DeriveKey: the NIST800-108-C master key must be sensitive".to_owned()
@@ -393,8 +394,12 @@ pub(crate) async fn derive_hsm_bound_key(
     })
 }
 
-/// The non-destroyed `hsm-bound` keys of `user` derived from the master keyset `keyset_base`
+/// Every `hsm-bound` key of `user` derived from the master keyset `keyset_base`
 /// (`hsm::<prefix>::<slot>::<id>`, no generation), with their attributes.
+///
+/// Destroyed keys are included: their counters stay taken, so neither `DeriveKey` nor Re-Key can
+/// re-derive (resurrect) a destroyed key's material. A key removed from the database (Destroy
+/// with `remove`) loses that protection.
 ///
 /// Known limitation: the scan is per owner. Two users deriving the same (master key, label,
 /// counter, length, `KEK_S`) are not told apart, and Re-Key picks the next counter among the
@@ -407,11 +412,12 @@ pub(crate) async fn derived_family(
 ) -> KResult<Vec<(String, Attributes)>> {
     let tags = HashSet::from([derived_from_tag(keyset_base)]);
     let mut family = Vec::new();
-    for uid in kms.database.list_uids_for_tags(&tags).await? {
+    // `_derived_from` tags exist only on database rows.
+    for uid in kms.database.list_main_store_uids_for_tags(&tags).await? {
         let Some(owm) = kms.database.retrieve_object(&uid).await? else {
             continue;
         };
-        if owm.owner() == user && owm.effective_state() != State::Destroyed {
+        if owm.owner() == user {
             family.push((uid, owm.attributes().clone()));
         }
     }

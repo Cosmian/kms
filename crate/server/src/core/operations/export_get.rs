@@ -156,6 +156,26 @@ fn check_hsm_bound(owm: &ObjectWithMetadata, request: &Export, vendor_id: &str) 
     Ok(())
 }
 
+/// The `hsm-bound` marker is client-settable on Import/Register/Create, so it exempts an object
+/// from the extractable check only when the object is stored wrapped under a distribution KEK,
+/// which no KMS path can open. Fails closed: an unreadable KEK template means no exemption.
+async fn is_distribution_artifact(kms: &KMS, owm: &ObjectWithMetadata) -> bool {
+    if !owm.attributes().is_hsm_bound(kms.vendor_id()) {
+        return false;
+    }
+    let Some(kek_uid) = owm.object().wrapping_key_uid() else {
+        return false;
+    };
+    let ObjectHandle::Hsm { prefix, .. } = ObjectHandle::from(kek_uid.as_str()) else {
+        return false;
+    };
+    let oracles = kms.crypto_oracles.read().await;
+    match oracles.get(prefix) {
+        Some(oracle) => oracle.is_distribution_kek(&kek_uid).await.unwrap_or(false),
+        None => false,
+    }
+}
+
 /// Export an object
 ///
 /// This function is used by the KMIP Export and Get operations
@@ -200,10 +220,8 @@ pub(crate) async fn export_get_with_protocol_version(
     check_hsm_bound(&owm, &request, kms.vendor_id())?;
     // An `hsm-bound` key is Sensitive and not Extractable (its plaintext never leaves the HSM), yet
     // its stored, KEK-wrapped file is the distribution artifact: `check_hsm_bound` restricted the
-    // request to that file. The marker is client-settable on Import/Register/Create, so the
-    // exemption holds only for an object actually stored wrapped; a plaintext one gets the full
-    // check.
-    if !(owm.attributes().is_hsm_bound(kms.vendor_id()) && owm.object().is_wrapped()) {
+    // request to that file.
+    if !is_distribution_artifact(kms, &owm).await {
         check_extractable_and_sensitive(&owm, &request.key_wrapping_specification, false)?;
     }
 

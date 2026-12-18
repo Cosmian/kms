@@ -532,6 +532,13 @@ mod tests {
         };
         let old = kms.get_attributes(get(keyset.clone()), &user).await?;
         assert_eq!(old.attributes.rotate_latest, Some(false));
+        // Get/Export return the key-block copy: it must be retired too.
+        let stored = kms
+            .database
+            .retrieve_object(&keyset)
+            .await?
+            .expect("old key");
+        assert_eq!(stored.object().attributes()?.rotate_latest, Some(false));
         let new = kms
             .get_attributes(get(format!("{keyset}@1")), &user)
             .await?;

@@ -616,6 +616,20 @@ impl Database {
         .await
     }
 
+    /// [`Self::list_uids_for_tags`] on the main database only, for tags that only KMS-written
+    /// rows carry: an HSM store would enumerate and read every key of every slot, and one
+    /// failing slot would fail the lookup.
+    pub async fn list_main_store_uids_for_tags(
+        &self,
+        tags: &HashSet<String>,
+    ) -> DbResult<HashSet<String>> {
+        self.record("list_uids_for_tags", async move {
+            let db = self.get_object_store("").await?;
+            Ok(db.list_uids_for_tags(tags).await?)
+        })
+        .await
+    }
+
     /// Return uid, state and attributes of the object identified by its owner,
     /// and possibly by its attributes and/or its `state`
     pub async fn find(
