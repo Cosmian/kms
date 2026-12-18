@@ -65,7 +65,7 @@ under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 
-**762 vectors** across 16 categories (including KAT):
+**763 vectors** across 16 categories (including KAT):
 
 | Category | Vector Directory Name | KMIP Operations | Steps |
 |----------|-----------------------|-----------------|-------|
@@ -138,6 +138,7 @@ replays the steps sequentially.
 | KMIP Operations | `certify_revoke_validate` | Creates a self-signed certificate, validates it (valid), revokes it, then re-validates (invalid) | 10 |
 | KMIP Operations | `certify_validate` | Creates an EC key pair, self-signs a certificate, validates it, then cleans up | 9 |
 | KMIP Operations | `check` | Creates a key, checks its usage mask, activates it, checks again | 4 |
+| KMIP Operations | `create_key_pair_ec_length_256_no_curve` | CreateKeyPair EC with CryptographicLength 256, Sign/Verify usage and no RecommendedCurve creates a P-256 key pair that signs and verifies (#1685, KMIPKit item 19) | 4 |
 | KMIP Operations | `create_split_key_sensitive` | A share created with Sensitive=false reports Sensitive=false; with Sensitive omitted the share stays Sensitive=true (KMIP 2.1 section 4.55: initially set by Client or Server). | 6 |
 | KMIP Operations | `create_split_key_sss` | Creates an AES-256 symmetric key, splits it into 2 shares using XOR-based split knowledge | 14 |
 | KMIP Operations | `create_split_key_xor` | Creates an AES-256 symmetric key, splits it into 2 shares using XOR splitting (both shares | 12 |
@@ -216,7 +217,7 @@ replays the steps sequentially.
 | KMIP Operations | `rekey_kmip14` | Exercises the ReKey operation through the KMIP 1.4 protocol path, verifying that the V14→V21 request conversion and V21→V14 response conversion work correctly. KMIP 1.4 uses TemplateAttribute containers and a required (non-optional) UniqueIdentifier. The ReKey response must return a new UniqueIdentifier as a plain String (not wrapped in UniqueIdentifier enum). | 7 |
 | KMIP Operations | `rekey_locate_by_name` | Verifies that after ReKey, the replacement key inherits the Name attribute and can be found via Locate by name. This is the critical behavior for VAST Data and similar EKM integrations that poll by name after rotation. | 9 |
 | KMIP Operations | `rekey_mac_keyset` | Complex MAC key rotation test: | 10 |
-| KMIP Operations | `rekey_manual_clears_interval` | After a manual ReKey, x-rotate-interval must be set to 0 on the new key. This forces the operator to re-arm the rotation policy explicitly, preventing accidental automatic rotation of the new key. | 8 |
+| KMIP Operations | `rekey_manual_clears_interval` | After a manual ReKey, x-rotate-interval must be set to 0 on the new key. This forces the operator to re-arm the rotation policy explicitly, preventing accidental automatic rotation of the new key. | 9 |
 | KMIP Operations | `rekey_manual_clears_offset` | After a manual ReKey, x-rotate-offset must NOT be inherited by the new key. The spec states the value is 'None (not inherited for manual rekey)'. | 8 |
 | KMIP Operations | `rekey_name_removed_from_old` | Verifies that after ReKey, the old key no longer has the Name attribute (it was transferred to the replacement key). | 7 |
 | KMIP Operations | `rekey_old_key_decrypt_succeeds` | After ReKey, the old key is Deactivated. Per KMIP §3.31 the old key can still be used for Decrypt (processing operations accept Deactivated state). This test encrypts before rotation, then decrypts with the OLD key UID after rotation. | 8 |

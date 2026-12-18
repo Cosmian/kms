@@ -2534,6 +2534,15 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/fips/kmip_operations/get_attributes").await
     }
 
+    #[tokio::test]
+    async fn test_vec_create_key_pair_ec_length_256_no_curve() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/create_key_pair_ec_length_256_no_curve",
+        )
+        .await
+    }
+
     #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_get_attribute_list() -> Result<(), KmsClientError> {
