@@ -376,6 +376,7 @@ pub(crate) async fn kmip(
 
 /// Handle KMIP requests with JSON content type
 pub(crate) async fn kmip_json(req_http: HttpRequest, body: Bytes, kms: Data<KMS>) -> HttpResponse {
+    let spec_enum_names = kms.params.kmip_policy.json_spec_enum_names;
     let mut json =
         kmip_json_inner(req_http, body, kms)
             .await
@@ -385,8 +386,11 @@ pub(crate) async fn kmip_json(req_http: HttpRequest, body: Bytes, kms: Data<KMS>
                 error!(target: "kmip", "Failed to process request: {error_message}");
                 error_response_ttlv_with_reason(major, minor, reason, &error_message)
             });
-    // KMIP Profiles 2.1 §5.5.1 JSON encoding; `/kmip/2_1` keeps the Rust names its clients expect
-    json.normalize_enumerations();
+    // KMIP Profiles 2.1 §5.5.1 JSON encoding, opt-in: clients up to 5.31 decode `/kmip` JSON
+    // responses with the server names; `/kmip/2_1` always keeps them
+    if spec_enum_names {
+        json.normalize_enumerations();
+    }
     let mut buf = Vec::with_capacity(512);
     if let Err(e) = serde_json::to_writer(&mut buf, &json) {
         error!(target: "kmip", "Failed to serialize response to JSON: {e}");

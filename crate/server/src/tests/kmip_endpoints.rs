@@ -94,8 +94,8 @@ async fn test_kmip_json_version_gate() -> KResult<()> {
                 "KMIP {major}.{minor} rejection should mention accepted versions, got: {response_json}"
             );
             assert!(
-                response_json.contains("UnsupportedProtocolVersion"),
-                "KMIP {major}.{minor} rejection should carry UnsupportedProtocolVersion, got: \
+                response_json.contains("Unsupported_Protocol_Version"),
+                "KMIP {major}.{minor} rejection should carry Unsupported_Protocol_Version, got: \
                  {response_json}"
             );
         }
@@ -125,7 +125,7 @@ async fn test_kmip_json_version_gate() -> KResult<()> {
                 "KMIP {major}.{minor} should be accepted by /kmip JSON endpoint, got: {response_json}"
             );
             assert!(
-                !response_json.contains("UnsupportedProtocolVersion"),
+                !response_json.contains("Unsupported_Protocol_Version"),
                 "KMIP {major}.{minor} should be accepted by /kmip JSON endpoint, got: {response_json}"
             );
         }
@@ -155,9 +155,10 @@ fn create_then_get_attributes(operation: &str, payload: &serde_json::Value) -> s
             {"tag": "RequestPayload", "value": []}]}]})
 }
 
-/// `/kmip` JSON responses name enumerations by their KMIP Profiles 2.1 §5.5.1.1 normalized
-/// names and send extension values (`0x8000_0000..=0x8FFF_FFFF`) as hex (#1687); `/kmip/2_1`,
-/// used by ckms and the Web UI, keeps the Rust names.
+/// With `[kmip] json_spec_enum_names = true`, `/kmip` JSON responses, errors included, name
+/// enumerations by their KMIP Profiles 2.1 §5.5.1.1 normalized names and send extension values
+/// (`0x8000_0000..=0x8FFF_FFFF`) as hex (#1687). With the option off (default), `/kmip` keeps the
+/// server names clients up to 5.31 decode; `/kmip/2_1` keeps them either way.
 #[cfg(feature = "non-fips")]
 #[tokio::test]
 async fn test_kmip_json_normalized_response_enums() -> KResult<()> {
@@ -195,29 +196,30 @@ async fn test_kmip_json_normalized_response_enums() -> KResult<()> {
             e("CryptographicAlgorithm", "Ed25519")]}]),
     );
 
+    let unsupported_version = to_ttlv(&build_query_request(3, 0))?;
+    // golden: the names develop sends and clients up to 5.31 decode
+    let server_names = [
+        ("PaddingMethod", "PKCS1v15"),
+        ("HashingAlgorithm", "SHA256"),
+        ("RecommendedCurve", "CURVEED25519"),
+        ("KeyFormatType", "OpenPgpSecretKey"),
+    ];
+    let spec_names = [
+        ("PaddingMethod", "PKCS1V1_5"),
+        ("HashingAlgorithm", "SHA_256"),
+        ("RecommendedCurve", "0x80000001"),
+        ("KeyFormatType", "0x88800007"),
+    ];
+
     let fut = async {
-        let app = test_utils::test_app(None).await;
-        for (uri, expected) in [
-            (
-                "/kmip",
-                [
-                    ("PaddingMethod", "PKCS1V1_5"),
-                    ("HashingAlgorithm", "SHA_256"),
-                    ("RecommendedCurve", "0x80000001"),
-                    ("KeyFormatType", "0x88800007"),
-                ],
-            ),
-            // golden: the names `/kmip/2_1` clients decode today
-            (
-                "/kmip/2_1",
-                [
-                    ("PaddingMethod", "PKCS1v15"),
-                    ("HashingAlgorithm", "SHA256"),
-                    ("RecommendedCurve", "CURVEED25519"),
-                    ("KeyFormatType", "OpenPgpSecretKey"),
-                ],
-            ),
+        for (option, uri, expected) in [
+            (true, "/kmip", spec_names),
+            (false, "/kmip", server_names),
+            (true, "/kmip/2_1", server_names),
         ] {
+            let mut clap_config = test_utils::https_clap_config();
+            clap_config.kmip_policy.json_spec_enum_names = option;
+            let app = test_utils::test_app_with_clap_config(clap_config).await;
             let mut body = String::new();
             for request in [&rsa, &ed25519, &pgp] {
                 let req = TestRequest::post().uri(uri).set_json(request).to_request();
@@ -225,10 +227,28 @@ async fn test_kmip_json_normalized_response_enums() -> KResult<()> {
                     &call_and_read_body(&app, req).await,
                 ));
             }
-            assert!(!body.contains("OperationFailed"), "{uri}: {body}");
+            assert!(!body.contains("OperationFailed"), "{option} {uri}: {body}");
             for (tag, value) in expected {
                 let field = format!(r#""tag":"{tag}","type":"Enumeration","value":"{value}""#);
-                assert!(body.contains(&field), "{uri}: {field} not in {body}");
+                assert!(
+                    body.contains(&field),
+                    "{option} {uri}: {field} not in {body}"
+                );
+            }
+            // error responses follow the option too (`/kmip/2_1` has no version gate)
+            if uri == "/kmip" {
+                let req = TestRequest::post()
+                    .uri(uri)
+                    .set_json(&unsupported_version)
+                    .to_request();
+                let error =
+                    String::from_utf8_lossy(&call_and_read_body(&app, req).await).into_owned();
+                let reason = if option {
+                    "UnsupportedProtocolVersion"
+                } else {
+                    "Unsupported_Protocol_Version"
+                };
+                assert!(error.contains(reason), "{option}: {reason} not in {error}");
             }
         }
         Ok::<(), KmsError>(())
