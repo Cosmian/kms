@@ -128,6 +128,45 @@ fn value_may_precede_type() {
 }
 
 #[test]
+fn malformed_value_first_objects_are_refused() {
+    for text in [
+        // unknown type
+        r#"{"value": "x", "type": "Bogus", "tag": "Name"}"#,
+        // an array is only a Structure
+        r#"{"value": [], "type": "TextString", "tag": "Name"}"#,
+        // a scalar without a type is decoded as a Structure
+        r#"{"value": "x", "tag": "Name"}"#,
+        // a value that does not match its type
+        r#"{"value": "x", "type": "Integer", "tag": "CryptographicLength"}"#,
+        r#"{"value": {}, "type": "TextString", "tag": "Name"}"#,
+        r#"{"value": null, "type": "TextString", "tag": "Name"}"#,
+        // duplicate keys
+        r#"{"value": "a", "type": "TextString", "value": "b", "tag": "Name"}"#,
+        r#"{"value": "a", "type": "TextString", "type": "TextString", "tag": "Name"}"#,
+        // missing tag or value
+        r#"{"value": "a", "type": "TextString"}"#,
+        r#"{"type": "TextString", "tag": "Name"}"#,
+    ] {
+        drop(serde_json::from_str::<TTLV>(text).expect_err(text));
+    }
+}
+
+#[test]
+fn malformed_hex_tags_are_kept_as_sent() {
+    for tag in [
+        "0x42010",
+        "0x4201080",
+        "0x42010G",
+        "0x+42010",
+        "x420108",
+        "0x",
+    ] {
+        let ttlv = json_ttlv(json!({"tag": tag, "type": "TextString", "value": "x"}));
+        assert_eq!(ttlv.tag, tag);
+    }
+}
+
+#[test]
 fn unique_identifier_enumeration_and_integer_decode() {
     let activate = |value: Value| -> UniqueIdentifier {
         from_ttlv::<Activate>(&json_ttlv(json!({"tag": "Activate", "value": [value]})))
@@ -157,6 +196,14 @@ fn unique_identifier_enumeration_and_integer_decode() {
             json!({"tag": "UniqueIdentifier", "type": "TextString", "value": "IDPlaceholder"})
         ),
         UniqueIdentifier::TextString("IDPlaceholder".to_owned())
+    );
+
+    // an Integer Unique Identifier is a 32-bit value
+    drop(
+        serde_json::from_value::<TTLV>(
+            json!({"tag": "UniqueIdentifier", "type": "Integer", "value": 2_147_483_648_i64}),
+        )
+        .expect_err("an i64 Integer"),
     );
 
     let rekey: ReKeyKeyPair = from_ttlv(&json_ttlv(json!({"tag": "ReKeyKeyPair", "value": [

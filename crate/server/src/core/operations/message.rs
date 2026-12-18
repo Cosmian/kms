@@ -2732,6 +2732,63 @@ mod batch_tests {
         Ok(())
     }
 
+    /// An Integer or Enumeration Unique Identifier that designates nothing in the batch is
+    /// refused by its operation, never resolved to another object.
+    #[tokio::test]
+    async fn unresolvable_batch_relative_unique_identifiers_fail_their_item() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let get = |unique_identifier| {
+            Operation::Get(Get {
+                unique_identifier: Some(unique_identifier),
+                ..Get::default()
+            })
+        };
+        let items = vec![
+            create_aes(),
+            get(UniqueIdentifier::Integer(1)),
+            get(UniqueIdentifier::Integer(-2)),
+            get(UniqueIdentifier::Integer(i32::MIN)),
+            get(UniqueIdentifier::Integer(i32::MAX)),
+            get(UniqueIdentifier::Enumeration(
+                UniqueIdentifierEnumeration::Certify,
+            )),
+        ]
+        .into_iter()
+        .map(versioned)
+        .collect();
+        let mut request = batch(2, 1, items)?;
+        request.request_header.batch_error_continuation_option =
+            Some(BatchErrorContinuationOption::Continue);
+
+        let response = message(&kms, request, &owner).await?;
+        let [first, rest @ ..] = response.batch_item.as_slice() else {
+            return Err(KmsError::ServerError(format!(
+                "unexpected response: {response}"
+            )));
+        };
+        assert!(matches!(
+            first,
+            ResponseMessageBatchItemVersioned::V21(item)
+                if item.result_status == ResultStatusEnumeration::Success
+        ));
+        assert_eq!(rest.len(), 5);
+        for item in rest {
+            let ResponseMessageBatchItemVersioned::V21(item) = item else {
+                return Err(KmsError::ServerError(format!(
+                    "unexpected item: {response}"
+                )));
+            };
+            assert_eq!(
+                item.result_status,
+                ResultStatusEnumeration::OperationFailed,
+                "{:?}",
+                item.response_payload
+            );
+        }
+        Ok(())
+    }
+
     /// A batch-relative identifier that designates nothing fails its item with Invalid Field.
     #[tokio::test]
     async fn unresolvable_batch_relative_link_fails_with_invalid_field() -> KResult<()> {
