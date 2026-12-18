@@ -37,6 +37,40 @@ const MAX_LOCATE_ITEMS: i32 = 1000;
 /// unbounded offset would make every Locate scan and discard that many rows.
 const MAX_LOCATE_OFFSET_ITEMS: usize = 1_000_000;
 
+/// HSM visibility of `user`, as the store query options expect it: the routing prefixes of the
+/// HSM instances `user` administers, and the HSM uids granted to `user`, or `None` when no
+/// restriction applies (administrator of every instance, or no HSM).
+///
+/// An HSM admin lists every key of the instances they administer, not of the others. HSMs record
+/// no per-user permissions: a user who is not an HSM admin only sees the HSM keys granted to
+/// them. Resolving those grants first lets the HSM store look up just these keys, so every store
+/// returns only visible rows and a query limit never under-fills a page.
+pub(crate) async fn hsm_visibility(
+    kms: &KMS,
+    user: &UserId,
+) -> KResult<(Arc<BTreeSet<String>>, Option<Arc<BTreeSet<String>>>)> {
+    let hsm_admin_prefixes = kms
+        .params
+        .hsm_instances
+        .iter()
+        .filter(|inst| is_hsm_admin_of(&kms.params.hsm_instances, &inst.prefix, user))
+        .map(|inst| inst.prefix.clone())
+        .collect::<BTreeSet<_>>();
+    // Every instance administered (vacuously so without HSM): no restriction.
+    if hsm_admin_prefixes.len() == kms.params.hsm_instances.len() {
+        return Ok((Arc::new(hsm_admin_prefixes), None));
+    }
+    let granted = kms
+        .database
+        .list_user_operations_granted(user)
+        .await?
+        .into_iter()
+        .filter(|(uid, (_, _, ops))| !ops.is_empty() && ObjectHandle::from(uid.as_str()).is_hsm())
+        .map(|(uid, _)| uid)
+        .collect::<BTreeSet<_>>();
+    Ok((Arc::new(hsm_admin_prefixes), Some(Arc::new(granted))))
+}
+
 /// Largest number of tags in one Locate filter: each tag adds an `INNER JOIN` to the query.
 const MAX_LOCATE_TAGS: usize = 32;
 
@@ -124,15 +158,6 @@ pub(crate) async fn locate(
             unique_identifier: None,
         });
     }
-    // An HSM admin lists every key of the instances they administer, not of the others.
-    let hsm_admin_prefixes = kms
-        .params
-        .hsm_instances
-        .iter()
-        .filter(|inst| is_hsm_admin_of(&kms.params.hsm_instances, &inst.prefix, user))
-        .map(|inst| inst.prefix.clone())
-        .collect::<BTreeSet<_>>();
-    let is_hsm_admin = hsm_admin_prefixes.len() == kms.params.hsm_instances.len();
     let query_limit = offset.checked_add(effective_max).ok_or_else(|| {
         KmsError::InvalidRequest("OffsetItems and MaximumItems are too large".to_owned())
     })?;
@@ -148,24 +173,7 @@ pub(crate) async fn locate(
             unique_identifier: None,
         });
     }
-    // HSMs record no per-user permissions: a user who is not an HSM admin only sees the HSM
-    // keys granted to them. Resolving those grants first lets the HSM store look up just these
-    // keys, so every store returns only visible rows and `query_limit` never under-fills a page.
-    let hsm_granted_uids = if is_hsm_admin || kms.params.hsm_instances.is_empty() {
-        None
-    } else {
-        Some(Arc::new(
-            kms.database
-                .list_user_operations_granted(user)
-                .await?
-                .into_iter()
-                .filter(|(uid, (_, _, ops))| {
-                    !ops.is_empty() && ObjectHandle::from(uid.as_str()).is_hsm()
-                })
-                .map(|(uid, _)| uid)
-                .collect::<BTreeSet<_>>(),
-        ))
-    };
+    let (hsm_admin_prefixes, hsm_granted_uids) = hsm_visibility(kms, user).await?;
     let find_options = FindOptions {
         limit: Some(query_limit),
         destroyed: if include_destroyed {
@@ -178,7 +186,7 @@ pub(crate) async fn locate(
             DestroyedFilter::Exclude
         },
         hsm_granted_uids,
-        hsm_admin_prefixes: Arc::new(hsm_admin_prefixes),
+        hsm_admin_prefixes,
         date_ranges,
     };
     // Find all the objects that match the attributes.

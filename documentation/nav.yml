@@ -276,6 +276,7 @@ nav:
       - Audit:
           - SBOM: certifications_and_compliance/audit/sbom.md
           - CBOM: certifications_and_compliance/audit/cbom.md
+          - Cryptographic inventory: certifications_and_compliance/audit/cryptographic_inventory.md
   - Benchmarks:
       - Software (no HSM):
           - Software Baseline: benchmarks/ckms_bench/report.md

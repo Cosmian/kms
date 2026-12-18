@@ -47,6 +47,7 @@ import SymKeyCreateForm from "./actions/Keys/SymKeysCreate";
 import MacComputeForm from "./actions/MAC/MacCompute";
 import MacVerifyForm from "./actions/MAC/MacVerify";
 import HsmStatus from "./actions/Objects/HsmStatus";
+import CryptographicInventory from "./actions/Inventory/CryptographicInventory";
 import ServerHealth from "./actions/Objects/ServerHealth";
 import SupportBundle from "./actions/Objects/SupportBundle";
 import KvSecrets from "./actions/Secrets/KvSecrets";
@@ -470,6 +471,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                         <Route element={<FeatureRoute feature="kv" />}>
                             <Route path="kv-secrets" element={<KvSecrets />} />
                         </Route>
+                        <Route path="inventory" element={<CryptographicInventory />} />
                         <Route path="server-health" element={<ServerHealth />} />
                         <Route element={<FeatureRoute feature="crypto_officer" />}>
                             <Route path="support-bundle" element={<SupportBundle />} />

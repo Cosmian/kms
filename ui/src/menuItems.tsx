@@ -7,6 +7,7 @@ import {
     DatabaseOutlined,
     ExperimentOutlined,
     EyeInvisibleOutlined,
+    FileSearchOutlined,
     ForkOutlined,
     GoogleOutlined,
     InboxOutlined,
@@ -331,6 +332,12 @@ const baseMenu: MenuItem[] = [
             { key: "access-rights/obtained", label: "Obtained" },
             { key: "access-rights/crypto-officer", label: "Crypto Officer", feature: "crypto_officer" },
         ],
+    },
+    {
+        key: "inventory",
+        label: "Inventory",
+        icon: <FileSearchOutlined />,
+        collapsedlabel: "CBOM",
     },
     {
         key: "hsm-status",
