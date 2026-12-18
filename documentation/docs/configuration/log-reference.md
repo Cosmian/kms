@@ -64,8 +64,6 @@ Crate path: `crate/server`
 | `info` | `AUTHORIZATION token: {:?}` | `src/routes/google_cse/jwt.rs` | - | - |
 | `info` | `azure EKM API enabled at {}` | `src/routes/azure_ekm/mod.rs` | - | - |
 | `info` | `Command line / file config: {clap_config:#?}` | `src/startup.rs` | `clap_config`: parsed CLI configuration | - |
-| `info` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
-| `info` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
 | `info` | `Creating key pair for certification - private key: {sk_uid}, public key: {pk_uid}` | `src/core/operations/certify/resolve_subject.rs` | `sk_uid`: private key UID<br>`pk_uid`: public key UID | - |
 | `info` | `Destroyed object` | `src/core/operations/destroy.rs` | - | - |
 | `info` | `Exported object of type: {}` | `src/core/operations/export_get.rs` | - | - |
@@ -864,6 +862,8 @@ Crate path: `crate/server`
 | `warn` | `` JWT provider `{issuer}` has no audience: any token it issued for another application is accepted. Append the expected audience to `jwt_auth_provider` (`issuer,jwks_uri,audience`). `` | `src/config/params/server_params.rs` | `issuer` | - |
 | `warn` | `rolling log retention is not running: {e}` | `src/startup.rs` | `e` | - |
 | `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
+| `debug` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
+| `debug` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
 
 ### `cosmian_kms_server_database`
 
