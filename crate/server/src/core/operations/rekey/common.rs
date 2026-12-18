@@ -46,7 +46,10 @@ use crate::{
     error::KmsError,
     middlewares::UserId,
     result::KResult,
-    routes::spire::{transit::TRANSIT_TAG_PREFIX, transit_encryption::TRANSIT_VERSION_TAG_PREFIX},
+    routes::{
+        jwks::JWKS_TAG,
+        spire::{transit::TRANSIT_TAG_PREFIX, transit_encryption::TRANSIT_VERSION_TAG_PREFIX},
+    },
 };
 
 impl KMS {
@@ -136,7 +139,9 @@ impl KMS {
     /// Take from the replaced key the tags its replacement inherits, so that a lookup by tag
     /// finds the replacement only. Like the Name attribute (KMIP 2.1 Table 304), a tag moves to
     /// the replacement; the replaced key stays reachable by its Unique Identifier and keeps the
-    /// tags that [`is_inheritable_tag`] excludes. Returns the tags the replaced key keeps.
+    /// tags that [`is_inheritable_tag`] excludes, plus `jwks`: the JWKS endpoint serves Deactivated
+    /// public keys so that tokens signed before the rotation stay verifiable, and the replacement
+    /// inherits `jwks` too. Returns the tags the replaced key keeps.
     async fn release_inherited_tags(
         &self,
         old_uid: &str,
@@ -148,7 +153,7 @@ impl KMS {
             .retrieve_tags(old_uid)
             .await?
             .into_iter()
-            .filter(|tag| !is_inheritable_tag(tag))
+            .filter(|tag| !is_inheritable_tag(tag) || tag == JWKS_TAG)
             .collect();
         attributes.set_tags(self.vendor_id(), &kept)?;
         if let Ok(object_attributes) = object.attributes_mut() {

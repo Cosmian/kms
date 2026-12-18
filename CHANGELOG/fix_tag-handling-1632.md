@@ -1,7 +1,7 @@
 ## Bug Fixes
 
 ### KMIP
-- `ReKey` and `ReKeyKeyPair` move the user tags of the rotated key to its replacement, like KMIP does for the Name attribute: a key tagged `fpe-ff1` lost the tag on rotation and was no longer found by a Locate on that tag, and a Locate on a tag now finds the replacement only. The replaced key stays reachable by its Unique Identifier. System tags (`_` prefix) and the Vault transit tags `vault_transit:<name>` / `vault_transit_version:<N>` are neither inherited nor moved, so a transit key version keeps resolving to a single key ([#1632](https://github.com/Cosmian/kms/issues/1632))
+- `ReKey` and `ReKeyKeyPair` move the user tags of the rotated key to its replacement, like KMIP does for the Name attribute: a key tagged `fpe-ff1` lost the tag on rotation and was no longer found by a Locate on that tag, and a Locate on a tag now finds the replacement only. The replaced key stays reachable by its Unique Identifier. System tags (`_` prefix) and the Vault transit tags `vault_transit:<name>` / `vault_transit_version:<N>` are neither inherited nor moved, so a transit key version keeps resolving to a single key. The `jwks` tag is copied, not moved: the replaced public key stays in the JWKS endpoint (as Deactivated) so that tokens signed before the rotation remain verifiable ([#1632](https://github.com/Cosmian/kms/issues/1632))
 - Creating a Covercrypt user decryption key, or re-keying a Covercrypt master key pair, no longer resets the tags of the master keys and user keys to the copy held in their stored attributes: tags added or removed since an object was written by an earlier version are kept ([#1632](https://github.com/Cosmian/kms/issues/1632))
 
 ### API
