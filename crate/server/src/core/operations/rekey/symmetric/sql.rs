@@ -486,6 +486,59 @@ mod tests {
         Ok(())
     }
 
+    /// After a Re-Key, `GetAttributes` on the retired generation must report the stored
+    /// `Rotate Latest = false`, not the stale `true` kept inside its key block.
+    #[tokio::test]
+    async fn get_attributes_reports_retired_generation_as_not_latest() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_attributes::Attribute,
+            kmip_operations::{GetAttributes, SetAttribute},
+            kmip_types::RotateName,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("stale_latest@example.com");
+        let keyset = format!("stale-latest-{}", uuid::Uuid::new_v4().simple());
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            Some(UniqueIdentifier::TextString(keyset.clone())),
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        kms.create(request, &user).await?;
+        kms.set_attribute(
+            SetAttribute {
+                unique_identifier: Some(UniqueIdentifier::TextString(keyset.clone())),
+                new_attribute: Attribute::RotateName(RotateName::text(&keyset)),
+            },
+            &user,
+        )
+        .await?;
+        kms.rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString(keyset.clone())),
+                ..ReKey::default()
+            },
+            &user,
+        )
+        .await?;
+
+        let get = |uid: String| GetAttributes {
+            unique_identifier: Some(UniqueIdentifier::TextString(uid)),
+            attribute_reference: None,
+        };
+        let old = kms.get_attributes(get(keyset.clone()), &user).await?;
+        assert_eq!(old.attributes.rotate_latest, Some(false));
+        let new = kms
+            .get_attributes(get(format!("{keyset}@1")), &user)
+            .await?;
+        assert_eq!(new.attributes.rotate_latest, Some(true));
+        Ok(())
+    }
+
     /// Encryption concurrent with a failed rotation must never use a replacement
     /// that conflict cleanup can subsequently delete.
     #[tokio::test]
