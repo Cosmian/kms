@@ -157,7 +157,7 @@ fn create_then_get_attributes(operation: &str, payload: &serde_json::Value) -> s
 
 /// `/kmip` JSON responses name enumerations by their KMIP Profiles 2.1 §5.5.1.1 normalized
 /// names and send extension values (`0x8000_0000..=0x8FFF_FFFF`) as hex (#1687); `/kmip/2_1`,
-/// used by ckms, the Web UI and the Rust client, keeps the Rust names.
+/// used by ckms and the Web UI, keeps the Rust names.
 #[cfg(feature = "non-fips")]
 #[tokio::test]
 async fn test_kmip_json_normalized_response_enums() -> KResult<()> {
