@@ -172,8 +172,8 @@ impl PkiMountPolicy {
             } else {
                 allowed_algorithms
             },
-            // The mount constrains URIs and key algorithms; the other names and the EKUs were
-            // never constrained.
+            // The profile constrains URIs and key algorithms only (any EKU, any other name);
+            // `check_csr` also refuses non-URI SANs on `sign-intermediate`.
             allowed_ekus: vec!["anyExtendedKeyUsage".to_owned()],
             allow_any_identity: true,
             allow_ca: true,
