@@ -112,7 +112,7 @@ mkdir -p "${REPORT_DIR}"
 print_status "Running kmipkit-verify..."
 if ! (cd "${KMIPKIT_DIR}" &&
   RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "${REPO_ROOT}/rust-toolchain.toml")" \
-  CARGO_TARGET_DIR="$(get_cargo_target_dir)/kmipkit" \
+    CARGO_TARGET_DIR="$(get_cargo_target_dir)/kmipkit" \
     cargo run --locked --release -p kmipkit-verify -- \
     --host 127.0.0.1 --server-name localhost --tls-port "${KMIP_PORT}" --https-port "${HTTP_PORT}" \
     --ca "${CERTS_DIR}/ca.crt" --cert "${CERTS_DIR}/client.crt" --key "${CERTS_DIR}/client.key" \
