@@ -1,0 +1,36 @@
+---
+# Custom queries for postgres_exporter (--extend.query-path).
+#
+# The exporter's built-in collectors already expose the replication slots (pg_replication_slots_*)
+# and the WAL bytes a walsender is behind (pg_stat_replication_pg_wal_lsn_diff). They do not expose
+# the lag in seconds that PostgreSQL measures per walsender, which is the replication convergence window
+# of a multi-region deployment: this file adds it.
+#
+# Runs on the provider node of each replication link (the node that holds the slot): on a two-region
+# Spock pair, one exporter per node covers both directions. The role used by the exporter needs
+# pg_monitor (or superuser) to read these columns. Needs a postgres_exporter release that still
+# supports --extend.query-path (deprecated upstream; the image is pinned in docker-compose.yml).
+
+pg_walsender:
+  # PostgreSQL stops reporting a lag once a walsender has been caught up and idle for a while: no
+  # row then, rather than a misleading 0.
+  query: >-
+    SELECT application_name,
+           EXTRACT(EPOCH FROM write_lag) AS write_lag_seconds,
+           EXTRACT(EPOCH FROM flush_lag) AS flush_lag_seconds,
+           EXTRACT(EPOCH FROM replay_lag) AS replay_lag_seconds
+    FROM pg_stat_replication
+    WHERE replay_lag IS NOT NULL
+  metrics:
+    - application_name:
+        usage: LABEL
+        description: Application name of the walsender (the slot name for Spock and logical replication)
+    - write_lag_seconds:
+        usage: GAUGE
+        description: Time between a local WAL flush and the receiver acknowledging that it wrote it
+    - flush_lag_seconds:
+        usage: GAUGE
+        description: Time between a local WAL flush and the receiver acknowledging that it flushed it
+    - replay_lag_seconds:
+        usage: GAUGE
+        description: Time between a local WAL flush and the receiver acknowledging that it applied it

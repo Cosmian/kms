@@ -1430,7 +1430,7 @@ sequenceDiagram
 
 ## 8. Audit, SIEM, Monitoring & Observability
 
-**Tasks:** `test:obs:audit`, `test:obs:audit-fixture`, `test:obs:audit-opensearch`, `test:obs:audit-splunk`, `test:obs:audit-postgres`, `test:obs:cef-format`, `test:obs:cef-syslog`, `test:obs:cef-tcp-syslog`, `test:obs:fluent-bit`, `test:obs:filebeat`, `test:obs:monitoring`, `test:obs:otel`
+**Tasks:** `test:obs:alert-rules`, `test:obs:audit`, `test:obs:audit-fixture`, `test:obs:audit-opensearch`, `test:obs:audit-splunk`, `test:obs:audit-postgres`, `test:obs:cef-format`, `test:obs:cef-syslog`, `test:obs:cef-tcp-syslog`, `test:obs:fluent-bit`, `test:obs:filebeat`, `test:obs:monitoring`, `test:obs:otel`
 
 **Orchestrator:** `test:obs` runs every task above except `audit-fixture`, a helper that generates the JSONL fixture. In CI the four `audit*` suites share one job.
 
@@ -1670,6 +1670,55 @@ sequenceDiagram
     VM-->>Test: non-zero value
     Test->>Grafana: GET /api/health
     Grafana-->>Test: HTTP 200
+```
+
+---
+
+### `test:obs:alert-rules`
+
+**Description:** Checks and unit-tests the alert rules of the multi-region monitoring profiles ([`monitoring/alert-rules.yml`](../../../monitoring/alert-rules.yml)) with `promtool`, run from the Prometheus image of the root `docker-compose.yml` (service `prometheus` of the `images` profile, read by `compose_image`). It does not start the stack: [`monitoring/alert-rules.test.yml`](../../../monitoring/alert-rules.test.yml) feeds synthetic series to every rule and asserts, at fixed evaluation times, which alerts fire with which labels and annotations. A rule that never fires, fires too early or too late, or reports on the wrong series fails the leaf.
+
+**Prerequisites:** Docker with a running daemon; the leaf is skipped (exit 77) otherwise outside CI. `--variant` and `--link` are accepted for the group runner and unused.
+
+#### Architecture Overview
+
+```mermaid
+graph TB
+    subgraph Repo["Repository"]
+        Rules["monitoring/alert-rules.yml"]
+        Tests["monitoring/alert-rules.test.yml<br/>synthetic series and expected alerts"]
+        Catalog["docker-compose.yml<br/>service prometheus, profile images"]
+    end
+
+    Leaf["test:obs:alert-rules"]
+
+    subgraph Container["Prometheus image, read-only mount of monitoring/"]
+        Promtool["promtool check rules<br/>promtool test rules"]
+    end
+
+    Leaf --> |compose_image prometheus| Catalog
+    Leaf --> |docker run| Promtool
+    Promtool --> |reads| Rules
+    Promtool --> |reads| Tests
+```
+
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Leaf as alert-rules leaf
+    participant Compose as root docker-compose.yml
+    participant Docker as Docker
+    participant Tool as promtool
+
+    Leaf->>Compose: compose_image prometheus
+    Compose-->>Leaf: image reference pinned by digest
+    Leaf->>Docker: docker run promtool check rules alert-rules.yml
+    Docker->>Tool: parse the rules
+    Tool-->>Leaf: rules found, syntax valid
+    Leaf->>Docker: docker run promtool test rules alert-rules.test.yml
+    Docker->>Tool: evaluate the rules on the synthetic series
+    Tool-->>Leaf: alerts match the expected ones at each evaluation time
 ```
 
 ---
@@ -2219,7 +2268,7 @@ sequenceDiagram
 
 ### `test:interop:kmipkit`
 
-Non-FIPS only; needs `git`, `cargo` and `openssl`. Fetches the pinned `garaguv/KMIPKit` tag `rust-v1.0.1` (skips with exit 77 when the ref cannot be fetched), generates the mTLS PKI with KMIPKit's `verifications/cosmian/certs.sh`, builds and starts the KMS (binary KMIP socket and HTTPS on free ports), then runs the verification battery `kmipkit-verify` over TTLV/TLS, TTLV/HTTPS and JSON/HTTPS for KMIP 2.0 and 2.1, with the 5.30.0 claims as comparison column. The report is written to `target/kmipkit-report/`.
+Non-FIPS only; needs `git`, `cargo` and `openssl`. Fetches the pinned `garaguv/KMIPKit` tag `rust-v1.0.1` (skips with exit 77 when the ref cannot be fetched), generates the mTLS PKI with KMIPKit's `verifications/cosmian/certs.sh`, builds and starts the KMS (binary KMIP socket and HTTPS on free ports), then runs the verification battery `kmipkit-verify` over TTLV/TLS, TTLV/HTTPS and JSON/HTTPS for KMIP 2.0 and 2.1, with the 5.30.0 claims as comparison column. `kmipkit-verify` is linked against this workspace's static non-FIPS OpenSSL (`openssl_non_fips_prefix` in `.mise/lib/openssl.sh`), not the system one: KMIPKit skips the TLS rows its OpenSSL lacks (X25519MLKEM768 needs 3.5), so the result would otherwise differ between hosts. The report is written to `target/kmipkit-report/`.
 
 The battery exits 0 whatever the server supports, so the task is a regression gate: [`compare.sh`](../../scripts/test/kmipkit/compare.sh) reads the "Measured" mark of every row for each of the six configurations (KMIP 2.0 / 2.1 × TTLV/TLS, TTLV/HTTPS, JSON/HTTPS; the report folds the transports of a version into one cell and lists them only when they differ) and compares it with [`expected.tsv`](../../scripts/test/kmipkit/expected.tsv) (`configuration`, `table`, `row`, `expected` ∈ `OK` ✅, `FLEX` 🔧, `N/A`, `FAIL` for ❌ ⚠️ ·). The task fails when an `OK` row is no longer ✅, a `FLEX` row is neither ✅ nor 🔧, or an expected row is missing; a row that got better is printed as `IMPROVED:` and the PR that fixed it flips it in `expected.tsv`. A row that stays `FAIL` because of a documented deviation carries a `# deviation:` comment line above it. `compare.sh --write <report.md>` prints a full `expected.tsv` from a report (baseline refresh after a KMIPKit bump).
 
