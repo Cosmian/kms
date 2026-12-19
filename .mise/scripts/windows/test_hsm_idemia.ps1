@@ -158,7 +158,7 @@ Invoke-KmsTest -Env $KmsStepEnv -Features $FeatureArgs -CargoTestArgs @("-p", "t
 
 Start-NumberedStep "KMS startup with an HSM-held AES-GCM KEK"
 Invoke-KmsTest -Env $KmsStepEnv -Features $FeatureArgs -CargoTestArgs @("-p", "test_kms_server", "--lib", "--",
-    "--ignored", "--exact", "hsm_startup_tests::test_startup_with_hsm_kek_idemia_sphere_simulator", "--nocapture")
+    "--ignored", "--exact", "hsm_startup_tests::test_startup_with_hsm_kek_idemia_sphere", "--nocapture")
 if ($Fips) { Assert-HsmGeneratedIvs -Path $ivMarker }
 
 Start-NumberedStep "Shared-server suite (normal launch)"
