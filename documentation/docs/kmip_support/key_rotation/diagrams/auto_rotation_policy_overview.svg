@@ -108,7 +108,7 @@
     <text class="s" x="117" y="116" text-anchor="middle">sym keys</text>
     <text class="s" x="117" y="132" text-anchor="middle">set-rotation-policy,</text>
     <text class="s" x="117" y="148" text-anchor="middle">SetAttribute (key pairs)</text>
-    <text class="s" x="117" y="164" text-anchor="middle">x-rotate-interval</text>
+    <text class="s" x="117" y="164" text-anchor="middle">Rotate Interval</text>
     <rect x="12" y="208" width="210" height="108" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
     <rect x="12" y="208" width="210" height="4" fill="#6e7781" clip-path="url(#c2)"/>
     <use href="#i-gear" x="107" y="218" width="20" height="20"/>
@@ -121,7 +121,7 @@
     <use href="#i-clock" x="402" y="126" width="20" height="20"/>
     <text class="t" x="412" y="166" text-anchor="middle">Scheduler</text>
     <text class="s" x="412" y="182" text-anchor="middle">on each tick: Active keys with</text>
-    <text class="s" x="412" y="198" text-anchor="middle">x-rotate-interval &gt; 0,</text>
+    <text class="s" x="412" y="198" text-anchor="middle">Rotate Interval &gt; 0,</text>
     <text class="s" x="412" y="214" text-anchor="middle">rotate when the deadline</text>
     <text class="s" x="412" y="230" text-anchor="middle">is in the past</text>
     <rect x="622" y="24" width="186" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
@@ -129,7 +129,7 @@
     <use href="#i-db" x="705" y="28" width="20" height="20"/>
     <text class="t" x="715" y="68" text-anchor="middle">Database</text>
     <text class="s" x="715" y="84" text-anchor="middle">policy stored as</text>
-    <text class="s" x="715" y="100" text-anchor="middle">x-rotate-* attributes</text>
+    <text class="s" x="715" y="100" text-anchor="middle">Rotate * attributes</text>
     <text class="s" x="715" y="116" text-anchor="middle">on the key object</text>
     <rect x="622" y="140" width="186" height="96" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
     <rect x="622" y="140" width="186" height="4" fill="#37474f" clip-path="url(#c5)"/>
@@ -144,7 +144,7 @@
     <text class="t" x="715" y="300" text-anchor="middle">OpenTelemetry</text>
     <text class="s" x="715" y="316" text-anchor="middle">counter</text>
     <text class="s" x="715" y="332" text-anchor="middle">kms.key.auto_rotation</text>
-    <text class="s" x="715" y="348" text-anchor="middle">labels uid, algorithm</text>
+    <text class="s" x="715" y="348" text-anchor="middle">uid, algorithm, outcome</text>
   </g>
   <g id="labels">
   </g>

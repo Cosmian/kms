@@ -95,9 +95,6 @@ pub(super) async fn test_hsm_non_extractable_key_bytes() -> KResult<()> {
         .export(
             Export {
                 unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-                key_format_type: None,
-                key_compression_type: None,
-                key_wrap_type: None,
                 key_wrapping_specification: Some(KeyWrappingSpecification {
                     wrapping_method: WrappingMethod::Encrypt,
                     encryption_key_information: Some(EncryptionKeyInformation {
@@ -106,6 +103,7 @@ pub(super) async fn test_hsm_non_extractable_key_bytes() -> KResult<()> {
                     }),
                     ..Default::default()
                 }),
+                ..Default::default()
             },
             &user,
         )

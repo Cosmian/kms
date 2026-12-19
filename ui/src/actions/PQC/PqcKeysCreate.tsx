@@ -9,6 +9,7 @@ import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import type { Dayjs } from "dayjs";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
+import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 
 interface PqcKeyCreateFormData extends RotationPolicyValues {
     algorithm: string;
@@ -110,6 +111,7 @@ const PqcKeysCreateForm: React.FC = () => {
                             <Checkbox>{t("pqcKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
                         <ValidityDateFields />
+                        <VendorAttributeFields />
 
                         <Divider orientation="left" plain>
                             {t("pqcKeysCreate.rotationPolicy")}
