@@ -246,6 +246,8 @@ impl PkiMountPolicy {
 
     /// Refuse a CSR (DER) the mount profile does not accept. `Certify` enforces the same
     /// profile on the certificate it signs; this gives the client its own error first.
+    /// Subject alternative names other than URIs (DNS, IP, e-mail, ...) are refused too: the
+    /// mount only vets URI SANs, and the issued intermediate is a CA.
     ///
     /// # Errors
     /// A message for the client naming the violated constraint.
@@ -254,7 +256,13 @@ impl PkiMountPolicy {
             return Ok(());
         };
         let csr = X509Req::from_der(csr_der).map_err(|e| format!("invalid CSR: {e}"))?;
-        profile.validate_csr(&csr).map(|_| ()).map_err(reason)
+        let requests = profile.validate_csr(&csr).map_err(reason)?;
+        requests.first_non_uri_san().map_or(Ok(()), |name| {
+            Err(format!(
+                "CSR subject alternative name `{name}` is not a URI, refused by mount `{}`",
+                self.name
+            ))
+        })
     }
 }
 

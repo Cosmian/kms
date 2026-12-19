@@ -226,6 +226,19 @@ pub(crate) struct CsrRequests {
     other_san_types: Vec<&'static str>,
 }
 
+impl CsrRequests {
+    /// The first SAN that is not a URI (its value, or its type when it has no pattern).
+    pub(crate) fn first_non_uri_san(&self) -> Option<&str> {
+        self.dns
+            .iter()
+            .chain(&self.emails)
+            .chain(&self.upns)
+            .map(String::as_str)
+            .chain(self.other_san_types.iter().copied())
+            .next()
+    }
+}
+
 /// Human-readable name of a SAN entry type, for error messages.
 const fn san_kind(name: &GeneralName<'_>) -> &'static str {
     match name {
