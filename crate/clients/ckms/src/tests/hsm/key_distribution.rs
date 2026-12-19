@@ -103,6 +103,10 @@ async fn test_ckms_hsm_key_distribution() -> CosmianResult<()> {
     let args: Vec<&str> = again.iter().map(String::as_str).collect();
     let err = run_ckms_expect_error(&conf, &args)?;
     assert!(
+        err.contains("already reserved"),
+        "unexpected refusal: {err}"
+    );
+    assert!(
         !err.contains(&dk),
         "the refusal must not name the existing key: {err}"
     );
