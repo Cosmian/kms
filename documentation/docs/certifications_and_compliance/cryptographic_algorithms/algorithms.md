@@ -381,6 +381,10 @@ The `Sign` operation is used to perform digital signature operations on provided
 - `RSASSA-PSS` performs digital signatures using RSA keys with PSS padding and NIST-approved hash functions.
 - `ECDSA` performs digital signatures on elliptic curves `P-256`, `P-384`, `P-521` (FIPS), and `secp256k1` (non-FIPS only).
   Note: `X25519` and `X448` are Diffie-Hellman exchange curves and are **not** used for ECDSA signatures.
+- An EC `CreateKeyPair` with no Recommended Curve gets `P-224`, `P-256` or `P-521` from a Cryptographic Length of
+  224, 256 or 521, and `P-384` otherwise, in every build (FIPS and non-FIPS). `P-384` is approved for ECDSA and ECDH
+  by NIST SP 800-186 and required by NSA CNSA 1.0 ([RFC 9151](https://www.rfc-editor.org/rfc/rfc9151)); see
+  [Create Key Pair](../../kmip_support/_create_key_pair.md).
 - `EdDSA` performs digital signatures on Edwards curves `Ed25519` and `Ed448`.
 
 ## Key derivation (KMIP DeriveKey)
