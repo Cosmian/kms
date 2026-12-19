@@ -314,6 +314,9 @@ impl From<CryptoError> for KmsError {
             CryptoError::NotSupported(s) => {
                 Self::Kmip21Error(ErrorReason::Unsupported_Cryptographic_Parameters, s)
             }
+            CryptoError::BadCryptographicParameters(s) => {
+                Self::Kmip21Error(ErrorReason::Bad_Cryptographic_Parameters, s)
+            }
             // Object lookup failures
             CryptoError::ObjectNotFound(s) => Self::Kmip21Error(ErrorReason::Item_Not_Found, s),
             // Serialization / conversion style issues -> Codec_Error
