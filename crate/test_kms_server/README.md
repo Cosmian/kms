@@ -65,7 +65,7 @@ under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 
-**767 vectors** across 16 categories (including KAT):
+**768 vectors** across 16 categories (including KAT):
 
 | Category | Vector Directory Name | KMIP Operations | Steps |
 |----------|-----------------------|-----------------|-------|
@@ -152,7 +152,7 @@ replays the steps sequentially.
 | KMIP Operations | `discover_versions` | Queries supported KMIP protocol versions from the server | 1 |
 | KMIP Operations | `get_attribute_list` | Creates a key and retrieves the list of its attribute names | 4 |
 | KMIP Operations | `get_attributes` | Creates a symmetric key, retrieves its attributes, then cleans up | 4 |
-| KMIP Operations | `get_deactivated_key` | KMIP 2.1 §6.1.19: Get does not forbid a Deactivated object (§4.57 only forbids applying protection with it). An active AES key revoked with reason Unspecified (Deactivated) is still returned by Get, with its key material. | 4 |
+| KMIP Operations | `get_deactivated_key` | KMIP 2.1 §6.1.19: Get does not forbid a Deactivated object (§4.57 only forbids applying protection with it). An active AES key revoked with reason Unspecified (Deactivated) is still returned by Get, with its key material and its current State. | 4 |
 | KMIP Operations | `get_x509_public_key` | Non-regression for #1702: Get of a public key with Key Format Type X509 returns the SubjectPublicKeyInfo DER instead of failing. | 4 |
 | KMIP Operations | `hash_sha256` | Computes a SHA-256 hash of data | 1 |
 | KMIP Operations | `hash_sha384` | Computes a SHA-384 hash of data | 1 |
@@ -271,6 +271,7 @@ replays the steps sequentially.
 | HSM / KEK Create | `hsm/kek_ec_p256_create_sign` | Creates an EC P-256 keypair on a KMS server with SoftHSM2 KEK enabled. | 2 |
 | HSM / KEK Create | `hsm/kek_ed25519_create_sign` | Creates an Ed25519 keypair on a KMS server with SoftHSM2 KEK enabled. | 2 |
 | HSM / KEK | `hsm/kek_encrypt_decrypt` | Imports an AES-256 key into a KMS server backed by a SoftHSM2 KEK. | 3 |
+| HSM / KEK | `hsm/kek_get_deactivated_key` | An AES-256 key created on a KMS server with the SoftHSM2 KEK enabled is stored wrapped at rest, so Revoke cannot update the attributes inside its key block. KMIP 2.1 §6.1.19: Get still returns the key with its current State (Deactivated), not the State it was wrapped with (Active). | 3 |
 | HSM / KEK | `hsm/kek_import_ed25519` | Imports an Ed25519 private key into a KMS server backed by a SoftHSM2 KEK. | 1 |
 | HSM / KEK ReKey | `hsm/kek_rekey_kek` | Creates a dedicated HSM KEK ('hsm::<slot>::vec_kek_rekey') and a DB AES DEK that is explicitly wrapped at rest by that KEK. Re-keys the KEK itself — the HSM rotation generates new key material and a new UID, then automatically re-wraps all dependent DB keys (rewrap_dependants). Verifies via GetAttributes that the DEK's WrappingKeyLink now points to the new KEK UID, and confirms encrypt still works after the rotation. Fully cleans up (DEK + both KEK generations) for idempotent reruns. | 12 |
 | HSM / KEK ReKey | `hsm/kek_rekey_wrapped` | Creates an AES-256 key in a KMS server backed by a SoftHSM2 KEK. The key is auto-wrapped by the HSM-resident KEK at rest. Re-keys the wrapped key (unwrap from KEK, generate new material, re-wrap). Verifies the new key works for encryption. | 9 |

@@ -2,7 +2,9 @@
 //! (issue #1686 and the `KMIPKit` report #1674).
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{ErrorReason, PaddingMethod, RevocationReason, RevocationReasonCode},
+    kmip_0::kmip_types::{
+        ErrorReason, KeyWrapType, PaddingMethod, RevocationReason, RevocationReasonCode, State,
+    },
     kmip_2_1::{
         extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
         kmip_attributes::Attributes,
@@ -19,7 +21,14 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 };
 use cosmian_logger::log_init;
 
-use crate::{error::KmsError, middlewares::UserId, result::KResult, tests::test_utils::test_kms};
+use crate::{
+    error::KmsError,
+    middlewares::UserId,
+    result::KResult,
+    tests::test_utils::{
+        assert_stored_wrapped_by_kek, https_clap_config, test_kms, test_kms_with_kek,
+    },
+};
 
 /// KMIP 2.1 §6.1.17: RSA Encrypt with parameters it cannot apply (an AES algorithm or an
 /// unsupported padding) is `Unsupported_Cryptographic_Parameters`, not `General_Failure`.
@@ -263,5 +272,58 @@ async fn test_get_deactivated_key_succeeds() -> KResult<()> {
         32,
         "the Deactivated key is returned with its key material"
     );
+    Ok(())
+}
+
+/// Get of a revoked key returns its current lifecycle: the key block carries
+/// `State = Deactivated` and the Deactivation Date set by Revoke, not the values sealed in
+/// the key block when the key was stored wrapped by the server KEK.
+#[tokio::test]
+async fn test_get_deactivated_key_returns_current_state() -> KResult<()> {
+    log_init(None);
+    let (kms, kek_id) = test_kms_with_kek("kek-owner", https_clap_config).await?;
+    let owner = UserId::from("get_deactivated_key_state");
+    let uid = kms
+        .create(
+            symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?
+        .unique_identifier;
+    assert_stored_wrapped_by_kek(&kms, &uid.to_string(), &kek_id).await;
+    kms.revoke(
+        Revoke {
+            unique_identifier: Some(uid.clone()),
+            revocation_reason: RevocationReason {
+                revocation_reason_code: RevocationReasonCode::Unspecified,
+                revocation_message: None,
+            },
+            compromise_occurrence_date: None,
+            cascade: false,
+        },
+        &owner,
+    )
+    .await?;
+    let response = kms
+        .get(
+            Get {
+                unique_identifier: Some(uid),
+                key_wrap_type: Some(KeyWrapType::NotWrapped),
+                ..Get::default()
+            },
+            &owner,
+        )
+        .await?;
+    let attributes = response.object.attributes()?;
+    assert_eq!(attributes.state, Some(State::Deactivated));
+    assert!(attributes.deactivation_date.is_some());
     Ok(())
 }

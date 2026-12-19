@@ -563,8 +563,30 @@ pub(crate) async fn export_get_with_protocol_version(
         owm.object().object_type()
     );
 
-    let (uid, object, attributes) = owm.into_parts();
+    let state = owm.state();
+    let (uid, mut object, attributes) = owm.into_parts();
+    if let Ok(key_block_attributes) = object.attributes_mut() {
+        refresh_lifecycle_attributes(key_block_attributes, &attributes, state);
+    }
     Ok(build_response(uid, object, attributes))
+}
+
+/// Overwrite the lifecycle attributes the server maintains (State, and the dates and reason set
+/// by Activate and Revoke) in the returned key block with the object's current ones: a key
+/// block stored wrapped (e.g. under the server KEK) still carries the values it was wrapped with.
+fn refresh_lifecycle_attributes(key_block: &mut Attributes, current: &Attributes, state: State) {
+    key_block.state = Some(state);
+    key_block.activation_date = current.activation_date.or(key_block.activation_date);
+    key_block.deactivation_date = current.deactivation_date.or(key_block.deactivation_date);
+    key_block.compromise_date = current.compromise_date.or(key_block.compromise_date);
+    key_block.compromise_occurrence_date = current
+        .compromise_occurrence_date
+        .or(key_block.compromise_occurrence_date);
+    if current.revocation_reason.is_some() {
+        key_block
+            .revocation_reason
+            .clone_from(&current.revocation_reason);
+    }
 }
 /// Post-process a private key
 ///
