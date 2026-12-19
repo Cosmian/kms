@@ -2539,7 +2539,8 @@ paths:
         active Crypto Officer) as CycloneDX 1.6 `cryptographic-asset` components: algorithm,
         size or curve, state, dates, tags, HSM residency, certificate subject, issuer and
         validity, and a quantum-vulnerability verdict per asset (`cosmian:quantum-safety`:
-        `vulnerable`, `at-risk`, `safe` or `unknown`, per NIST IR 8547; `cosmian:quantum-vulnerable`
+        `vulnerable`, `at-risk`, `safe` or `unknown`, per NIST IR 8547 for public-key algorithms
+        and NSA CNSA 2.0 for symmetric keys; `cosmian:quantum-vulnerable`
         is `true` for `vulnerable` and `at-risk`). Key material is never returned. When a Crypto
         Officer role is configured, only an active Crypto Officer may call this endpoint. The page
         is described by the `cosmian:cbom-*` metadata properties; `cosmian:cbom-next-offset` is
@@ -2561,7 +2562,8 @@ paths:
             type: string
         - name: state
           in: query
-          description: Only objects in this KMIP state. Destroyed objects are omitted otherwise.
+          description: Only objects in this stored KMIP state (an object whose Activation or Deactivation Date has passed but that nobody has used since
+            still matches its previous state; the document reports its effective state). Destroyed objects are omitted otherwise.
           schema:
             type: string
             enum: [PreActive, Active, Deactivated, Compromised, Destroyed, Destroyed_Compromised]

@@ -8,12 +8,13 @@
 
 pub(crate) mod classify;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::State,
         kmip_2_1::{
+            KmipOperation,
             kmip_attributes::Attributes,
             kmip_objects::{Object, ObjectType},
         },
@@ -33,7 +34,10 @@ use self::classify::{
     AlgorithmClass, QuantumSafety, classify_key, classify_public_key, classify_signature_algorithm,
 };
 use crate::{
-    core::{KMS, operations::hsm_visibility, uid_utils::ObjectHandle},
+    core::{
+        KMS, operations::hsm_visibility, retrieve_object_utils::lifecycle_transition,
+        uid_utils::ObjectHandle,
+    },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -69,6 +73,26 @@ fn hsm_key_visible(handle: ObjectHandle<'_>, options: &FindOptions) -> bool {
             .hsm_granted_uids
             .as_ref()
             .is_none_or(|granted| granted.contains(handle.as_str()))
+}
+
+/// `false` when `user` sees the object only through a grant holding neither `Get` nor
+/// `GetAttributes`: an asset exposes what `GetAttributes` returns, so it needs the same grant.
+/// An object absent from `grants` is owned by `user`; an HSM key of an instance `user`
+/// administers needs no grant.
+fn metadata_granted(
+    handle: ObjectHandle<'_>,
+    user: &UserId,
+    options: &FindOptions,
+    grants: &HashMap<String, (String, State, HashSet<KmipOperation>)>,
+) -> bool {
+    handle
+        .hsm_prefix()
+        .is_some_and(|prefix| options.hsm_admin_prefixes.contains(prefix))
+        || grants.get(handle.as_str()).is_none_or(|(owner, _, ops)| {
+            owner == user.as_str()
+                || ops.contains(&KmipOperation::Get)
+                || ops.contains(&KmipOperation::GetAttributes)
+        })
 }
 
 /// Build one page of the CBOM of the objects `user` may see.
@@ -124,6 +148,12 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
         hsm_admin_prefixes,
         ..FindOptions::default()
     };
+    // Only an ordinary caller listing every visible object can see objects of other owners.
+    let grants = if is_crypto_officer || query.owner.is_some() {
+        None
+    } else {
+        Some(kms.database.list_user_operations_granted(user).await?)
+    };
     let mut rows = if let Some(owner) = &query.owner {
         kms.database
             .find_with_options(
@@ -156,6 +186,9 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
         query.state.is_none_or(|wanted| *state == wanted)
             // HSM keys record no owner
             && (!handle.is_hsm() || (query.owner.is_none() && hsm_key_visible(handle, &options)))
+            && grants
+                .as_ref()
+                .is_none_or(|grants| metadata_granted(handle, user, &options, grants))
     });
     // Newest first, like Locate (KMIP 2.1 §6.1.28); the uid breaks ties so pages never overlap.
     rows.sort_by(|a, b| {
@@ -169,6 +202,19 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
     let mut assets = Vec::new();
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
     for (uid, state, attributes) in rows.into_iter().skip(query.offset).take(query.limit) {
+        // Report the effective state: KMIP 2.1 §4.57 time-based transitions are applied lazily,
+        // so the stored state can lag (the `state` filter stays on the stored one). HSM keys
+        // derive their state from their dates on every read.
+        let state = if ObjectHandle::from(uid.as_str()).is_hsm() {
+            state
+        } else {
+            lifecycle_transition(
+                state,
+                attributes.activation_date,
+                attributes.deactivation_date,
+            )?
+            .unwrap_or(state)
+        };
         let mut asset = Asset::new(&uid, state, &attributes);
         if attributes.object_type == Some(ObjectType::Certificate)
             && let Some(owm) = kms.database.retrieve_object(&uid).await?
@@ -245,8 +291,7 @@ struct CertificateInfo {
     issuer: String,
     not_before: Option<String>,
     not_after: Option<String>,
-    signature_algorithm: String,
-    signature_safety: QuantumSafety,
+    signature: AlgorithmClass,
     key: AlgorithmClass,
 }
 
@@ -254,15 +299,13 @@ impl CertificateInfo {
     fn new(x509: &X509) -> Self {
         let signature_algorithm = Nid::from_raw(x509.signature_algorithm().object().nid().as_raw())
             .long_name()
-            .unwrap_or("unknown")
-            .to_owned();
+            .unwrap_or("unknown");
         Self {
             subject: distinguished_name(x509.subject_name()),
             issuer: distinguished_name(x509.issuer_name()),
             not_before: asn1_time(x509.not_before()),
             not_after: asn1_time(x509.not_after()),
-            signature_safety: classify_signature_algorithm(&signature_algorithm),
-            signature_algorithm,
+            signature: classify_signature_algorithm(signature_algorithm),
             key: x509.public_key().map_or_else(
                 |_| classify_key(None, None, None),
                 |k| classify_public_key(&k),
@@ -325,7 +368,7 @@ impl<'a> Asset<'a> {
         self.certificate
             .as_ref()
             .map_or(self.algorithm.safety, |c| {
-                c.key.safety.worst(c.signature_safety)
+                c.key.safety.worst(c.signature.safety)
             })
     }
 
@@ -346,6 +389,11 @@ impl<'a> Asset<'a> {
         algorithms
             .entry(algorithm_ref.clone())
             .or_insert_with(|| algorithm.clone());
+        if let Some(cert) = &self.certificate {
+            algorithms
+                .entry(cert.signature.bom_ref())
+                .or_insert_with(|| cert.signature.clone());
+        }
         let safety = self.safety();
         let object_type = attributes
             .object_type
@@ -382,6 +430,8 @@ impl<'a> Asset<'a> {
             .as_ref()
             .and_then(|names| names.first())
             .map_or(self.uid, |n| n.name_value.as_str());
+        let bom_ref = format!("asset-{}", self.uid);
+        let public_key_ref = format!("{bom_ref}-public-key");
         let crypto_properties = self.certificate.as_ref().map_or_else(
             || {
                 let mut material = Map::new();
@@ -391,7 +441,7 @@ impl<'a> Asset<'a> {
                 );
                 material.insert("id".to_owned(), self.uid.into());
                 material.insert("state".to_owned(), cbom_state(self.state).into());
-                material.insert("algorithmRef".to_owned(), algorithm_ref.into());
+                material.insert("algorithmRef".to_owned(), algorithm_ref.as_str().into());
                 for (key, date) in [
                     ("creationDate", attributes.initial_date),
                     ("activationDate", attributes.activation_date),
@@ -408,10 +458,7 @@ impl<'a> Asset<'a> {
                 json!({ "assetType": "related-crypto-material", "relatedCryptoMaterialProperties": material })
             },
             |cert| {
-                properties.push(prop(
-                    "cosmian:signature-algorithm",
-                    &cert.signature_algorithm,
-                ));
+                properties.push(prop("cosmian:signature-algorithm", &cert.signature.name));
                 json!({
                     "assetType": "certificate",
                     "certificateProperties": {
@@ -419,18 +466,42 @@ impl<'a> Asset<'a> {
                         "issuerName": cert.issuer,
                         "notValidBefore": cert.not_before,
                         "notValidAfter": cert.not_after,
+                        "signatureAlgorithmRef": cert.signature.bom_ref(),
+                        "subjectPublicKeyRef": public_key_ref,
                         "certificateFormat": "X.509",
                     },
                 })
             },
         );
-        json!({
+        let mut component = json!({
             "type": "cryptographic-asset",
-            "bom-ref": format!("asset-{}", self.uid),
+            "bom-ref": bom_ref,
             "name": name,
             "cryptoProperties": crypto_properties,
             "properties": properties,
-        })
+        });
+        // The subject public key is nested in its certificate: it is not a managed object, so
+        // consumers that count the top-level assets do not count it.
+        if self.certificate.is_some()
+            && let Some(component) = component.as_object_mut()
+        {
+            component.insert(
+                "components".to_owned(),
+                json!([{
+                    "type": "cryptographic-asset",
+                    "bom-ref": public_key_ref,
+                    "name": format!("{name} public key"),
+                    "cryptoProperties": {
+                        "assetType": "related-crypto-material",
+                        "relatedCryptoMaterialProperties": {
+                            "type": "public-key",
+                            "algorithmRef": algorithm_ref,
+                        },
+                    },
+                }]),
+            );
+        }
+        component
     }
 }
 
@@ -582,8 +653,28 @@ mod tests {
         let info = CertificateInfo::new(&builder.build());
         assert_eq!(info.subject, "CN=inventory.test");
         assert_eq!(info.key.name, "ECDSA-prime256v1");
-        assert_eq!(info.signature_safety, QuantumSafety::Vulnerable);
+        assert_eq!(info.signature.safety, QuantumSafety::Vulnerable);
         assert!(info.not_before.is_some() && info.not_after.is_some());
+
+        // the certificate points to its signature algorithm and to its nested public key
+        let attrs = Attributes {
+            object_type: Some(ObjectType::Certificate),
+            ..Attributes::default()
+        };
+        let mut asset = Asset::new("cert-1", State::Active, &attrs);
+        asset.certificate = Some(info);
+        let mut algorithms = BTreeMap::new();
+        let component = asset.component("cosmian", None, &mut algorithms);
+        let properties = &component["cryptoProperties"]["certificateProperties"];
+        assert_eq!(properties["signatureAlgorithmRef"], "alg-ecdsa-with-sha256");
+        assert!(algorithms.contains_key("alg-ecdsa-with-sha256"));
+        assert_eq!(properties["subjectPublicKeyRef"], "asset-cert-1-public-key");
+        let public_key = &component["components"][0];
+        assert_eq!(public_key["bom-ref"], "asset-cert-1-public-key");
+        let material = &public_key["cryptoProperties"]["relatedCryptoMaterialProperties"];
+        assert_eq!(material["type"], "public-key");
+        assert_eq!(material["algorithmRef"], "alg-ecdsa-prime256v1");
+        assert!(algorithms.contains_key("alg-ecdsa-prime256v1"));
     }
 
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::Create;
@@ -653,7 +744,8 @@ mod tests {
         let info = CertificateInfo::new(&X509::from_pem(pem).unwrap());
         assert_eq!(info.key.name, "ML-DSA-65");
         assert_eq!(info.key.safety, QuantumSafety::Safe);
-        assert_eq!(info.signature_safety, QuantumSafety::Safe);
+        assert_eq!(info.signature.safety, QuantumSafety::Safe);
+        assert_eq!(info.signature.bom_ref(), info.key.bom_ref());
     }
 
     fn query() -> CbomQuery {
@@ -817,6 +909,77 @@ mod tests {
         assert_eq!(
             asset_refs(&cbom(&kms, &user, &destroyed).await?),
             [format!("asset-{tagged}")]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn granted_object_is_listed_only_with_get_or_get_attributes() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("cbom-grantor@example.com");
+        let user = UserId::from("cbom-grantee@example.com");
+        let mut listed = Vec::new();
+        for operation in [
+            KmipOperation::Encrypt,
+            KmipOperation::Get,
+            KmipOperation::GetAttributes,
+        ] {
+            let uid = create_aes(&kms, &owner, 256, &[]).await?;
+            kms.database
+                .grant_operations(&uid, &user, HashSet::from([operation]))
+                .await?;
+            if operation != KmipOperation::Encrypt {
+                listed.push(format!("asset-{uid}"));
+            }
+        }
+        let mut refs = asset_refs(&cbom(&kms, &user, &query()).await?);
+        refs.sort();
+        listed.sort();
+        assert_eq!(refs, listed);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reports_the_effective_state_and_filters_on_the_stored_one() -> KResult<()> {
+        let kms = test_kms().await?;
+        let user = UserId::from("cbom-lifecycle@example.com");
+        let now = OffsetDateTime::now_utc();
+        let attributes = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            activation_date: Some(now - Duration::seconds(5)),
+            deactivation_date: Some(now + Duration::seconds(1)),
+            ..Attributes::default()
+        };
+        let uid = kms
+            .create(
+                Create {
+                    object_type: ObjectType::SymmetricKey,
+                    attributes,
+                    protection_storage_masks: None,
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+
+        // stored Active, past its Deactivation Date: matched as Active, reported as deactivated
+        let active = CbomQuery {
+            state: Some(State::Active),
+            ..query()
+        };
+        let document = cbom(&kms, &user, &active).await?;
+        assert_eq!(asset_refs(&document), [format!("asset-{uid}")]);
+        let asset = document["components"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["bom-ref"] == format!("asset-{uid}"));
+        assert_eq!(
+            asset.map(|c| &c["cryptoProperties"]["relatedCryptoMaterialProperties"]["state"]),
+            Some(&json!("deactivated"))
         );
         Ok(())
     }

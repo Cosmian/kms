@@ -1,7 +1,7 @@
 ## Features
 
 ### Server
-- `GET /v1/inventory/cbom`: runtime Cryptographic Bill of Materials (CycloneDX 1.6) of the keys and certificates the caller can see. Each asset carries its algorithm, size or curve, state, dates, tags, HSM-resident flag and a quantum-vulnerability verdict (`vulnerable`, `at-risk`, `safe`, `unknown`) per NIST IR 8547. Key material is never exported. Filters: `owner`, `tags`, `state`; paginated with `limit` and `offset`. When a Crypto Officer role is configured, only an active Crypto Officer may export, over every object.
+- `GET /v1/inventory/cbom`: runtime Cryptographic Bill of Materials (CycloneDX 1.6) of the keys and certificates the caller can see. Each asset carries its algorithm, size or curve, state, dates, tags, HSM-resident flag and a quantum-vulnerability verdict (`vulnerable`, `at-risk`, `safe`, `unknown`) per NIST IR 8547 for public-key algorithms and NSA CNSA 2.0 for symmetric keys. Certificates refer to their signature algorithm and subject public key. Objects of other owners are listed only with a `Get` or `GetAttributes` grant; the reported state applies due time-based transitions. Key material is never exported. Filters: `owner`, `tags`, `state`; paginated with `limit` and `offset`. When a Crypto Officer role is configured, only an active Crypto Officer may export, over every object.
 
 ### Clients
 - `ckms inventory cbom` (`--owner`, `--tag`, `--state`, `--output-file`) follows the pages and writes one merged document.

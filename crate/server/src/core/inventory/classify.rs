@@ -1,12 +1,14 @@
 //! Quantum-vulnerability classification of the cryptographic assets held by the KMS.
 //!
-//! Follows NIST IR 8547 (transition to post-quantum cryptography): the public-key algorithms
-//! broken by Shor's algorithm (RSA, DSA, DH, elliptic curves, `EdDSA`) are *vulnerable*; the NIST
-//! post-quantum standards (ML-KEM, ML-DSA, SLH-DSA) and hash-based or code-based schemes are
-//! *safe*. Symmetric keys below 192 bits (AES-128, 3DES, ...) have their security margin halved
-//! by Grover's algorithm and are flagged *at risk*. Fixed hybrids that include an ML-KEM component
-//! (X25519MLKEM768, X448MLKEM1024) are *safe*: the post-quantum part protects the secret. Covercrypt
-//! is *at risk*: its attributes do not tell whether the post-quantum partitions are in use.
+//! Public-key verdicts follow NIST IR 8547 (transition to post-quantum cryptography): the
+//! public-key algorithms broken by Shor's algorithm (RSA, DSA, DH, elliptic curves, `EdDSA`) are
+//! *vulnerable*; the NIST post-quantum standards (ML-KEM, ML-DSA, SLH-DSA) and hash-based or
+//! code-based schemes are *safe*. The symmetric rule follows NSA CNSA 2.0, not IR 8547 (which
+//! keeps AES-128 as category 1): symmetric keys below 192 bits (AES-128, 3DES, ...) have their
+//! security margin halved by Grover's algorithm and are flagged *at risk*. Fixed hybrids that
+//! include an ML-KEM component (X25519MLKEM768, X448MLKEM1024) are *safe*: the post-quantum part
+//! protects the secret. Covercrypt is *at risk*: its attributes do not tell whether the
+//! post-quantum partitions are in use.
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::{
     CryptographicAlgorithm, RecommendedCurve,
@@ -390,10 +392,15 @@ fn classify_named(name: &str) -> AlgorithmClass {
 
 /// Classify the signature algorithm of an X.509 certificate from its OpenSSL long name
 /// (`sha256WithRSAEncryption`, `ecdsa-with-SHA384`, `ED25519`, `ML-DSA-65`, ...).
-pub(crate) fn classify_signature_algorithm(long_name: &str) -> QuantumSafety {
+pub(crate) fn classify_signature_algorithm(long_name: &str) -> AlgorithmClass {
+    // A post-quantum signature is named like its key: share its algorithm component.
+    let named = classify_named(long_name);
+    if named.safety != QuantumSafety::Unknown {
+        return named;
+    }
     let lower = long_name.to_ascii_lowercase();
-    if lower.contains("ml-dsa") || lower.contains("slh-dsa") {
-        QuantumSafety::Safe
+    let (safety, nist_level) = if lower.contains("ml-dsa") || lower.contains("slh-dsa") {
+        (QuantumSafety::Safe, None)
     } else if lower.contains("rsa")
         || lower.contains("dsa")
         || lower.contains("ed25519")
@@ -401,10 +408,11 @@ pub(crate) fn classify_signature_algorithm(long_name: &str) -> QuantumSafety {
         || lower.contains("sm2")
         || lower.contains("gost")
     {
-        QuantumSafety::Vulnerable
+        (QuantumSafety::Vulnerable, Some(0))
     } else {
-        QuantumSafety::Unknown
-    }
+        (QuantumSafety::Unknown, None)
+    };
+    AlgorithmClass::new(long_name, "signature", None, safety, nist_level)
 }
 
 #[cfg(test)]
@@ -517,27 +525,35 @@ mod tests {
 
     #[test]
     fn signature_algorithm_names() {
+        let rsa = classify_signature_algorithm("sha256WithRSAEncryption");
         assert_eq!(
-            classify_signature_algorithm("sha256WithRSAEncryption"),
-            QuantumSafety::Vulnerable
+            (rsa.name.as_str(), rsa.primitive, rsa.safety, rsa.nist_level),
+            (
+                "sha256WithRSAEncryption",
+                "signature",
+                QuantumSafety::Vulnerable,
+                Some(0)
+            )
         );
         assert_eq!(
-            classify_signature_algorithm("ecdsa-with-SHA384"),
+            classify_signature_algorithm("ecdsa-with-SHA384").safety,
             QuantumSafety::Vulnerable
         );
+        // named like the key, with its security category
         assert_eq!(
             classify_signature_algorithm("ML-DSA-65"),
-            QuantumSafety::Safe
+            classify_key(Some(A::MLDSA_65), None, None)
         );
         for name in ["SM2-with-SM3", "GOST R 34.10-2012 with GOST R 34.11-2012"] {
             assert_eq!(
-                classify_signature_algorithm(name),
+                classify_signature_algorithm(name).safety,
                 QuantumSafety::Vulnerable
             );
         }
+        let unknown = classify_signature_algorithm("unknown");
         assert_eq!(
-            classify_signature_algorithm("unknown"),
-            QuantumSafety::Unknown
+            (unknown.safety, unknown.nist_level),
+            (QuantumSafety::Unknown, None)
         );
     }
 }

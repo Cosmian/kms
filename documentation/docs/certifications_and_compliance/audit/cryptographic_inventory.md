@@ -39,18 +39,21 @@ see.
 |---|---|
 | `--owner` / `owner` | Only the objects owned by this user. Filtering on another owner than yourself requires the Crypto Officer role. |
 | `--tag` / `tags` | Only the objects carrying the tag. The CLI option is repeatable; the REST parameter is a comma-separated list; all tags are required. |
-| `--state` / `state` | Only the objects in this KMIP state (`PreActive`, `Active`, `Deactivated`, `Compromised`, `Destroyed`, `Destroyed_Compromised`). Destroyed objects are omitted otherwise. |
+| `--state` / `state` | Only the objects in this KMIP state (`PreActive`, `Active`, `Deactivated`, `Compromised`, `Destroyed`, `Destroyed_Compromised`). Destroyed objects are omitted otherwise. The filter matches the stored state: an object whose Activation or Deactivation Date has passed, but that nobody has used since, still matches its previous state while the document reports its effective state. |
 | `--output-file` | CLI only: write the document to a file. |
 | `limit`, `offset` | REST only: page size (1 to 1000, default 1000) and number of assets to skip (at most 1,000,000). |
 
 ## Who sees what
 
-- An ordinary user sees the objects they own or were granted access to.
+- An ordinary user sees the objects they own, and the objects they were granted `Get` or
+  `GetAttributes` on: the same grant `GetAttributes` requires for the same metadata. An object
+  granted only for other operations (for example `Encrypt`) is not listed.
 - When the server has a [Crypto Officer role](../../configuration/server_configuration_file.md)
   configured (`[roles] crypto_officer_users`), **only an active Crypto Officer may export the
   inventory**; the export then covers every object of the server. Other callers receive
   `401 Unauthorized`.
-- HSM keys appear only to HSM administrators and to the users they were granted to.
+- HSM keys appear only to HSM administrators and to the users they were granted `Get` or
+  `GetAttributes` to.
 
 ## Large stores: pagination
 
@@ -68,8 +71,11 @@ narrow the export.
 Every key and certificate is a `cryptographic-asset` component. Keys are
 `related-crypto-material` (type, id, state, algorithm reference, creation, activation, update
 and expiration dates, size); certificates are `certificate` assets (subject, issuer, validity
-dates). Each algorithm in use is listed once as an `algorithm` component with its primitive,
-parameter set and NIST post-quantum security level, and referred to by the assets.
+dates), referring to their signature algorithm (`signatureAlgorithmRef`) and to their subject
+public key (`subjectPublicKeyRef`), which is nested in the certificate as a
+`related-crypto-material` public key. Each algorithm in use is listed once as an `algorithm`
+component with its primitive, parameter set and NIST post-quantum security level, and referred
+to by the assets.
 
 KMS-specific data is carried as `cosmian:*` properties on each asset:
 
@@ -77,7 +83,7 @@ KMS-specific data is carried as `cosmian:*` properties on each asset:
 |---|---|
 | `cosmian:object-type` | KMIP object type (`SymmetricKey`, `PrivateKey`, `Certificate`, ...). |
 | `cosmian:algorithm` | Algorithm with its size or curve, for example `AES-128`, `RSA-2048`, `ECDSA-P256`, `ML-DSA-65`. For a certificate, the algorithm of its public key. |
-| `cosmian:state` | Exact KMIP state. |
+| `cosmian:state` | Effective KMIP state: a time-based transition whose Activation or Deactivation Date has passed is applied. |
 | `cosmian:quantum-safety` | `vulnerable`, `at-risk`, `safe` or `unknown`. |
 | `cosmian:quantum-vulnerable` | `true` for `vulnerable` and `at-risk`, `false` otherwise. |
 | `cosmian:hsm-resident` | `true` when the key lives in an HSM. |
@@ -93,10 +99,13 @@ The `metadata.properties` of a page carry `cosmian:cbom-offset`, `cosmian:cbom-l
 
 ## Quantum-vulnerability classification
 
-The verdict follows [NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/ipd), *Transition to
-Post-Quantum Cryptography Standards*: public-key algorithms broken by Shor's algorithm are
-vulnerable, the NIST post-quantum standards are safe, and symmetric keys lose part of their
-margin to Grover's algorithm.
+The public-key verdicts follow [NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/ipd),
+*Transition to Post-Quantum Cryptography Standards*: public-key algorithms broken by Shor's
+algorithm are vulnerable and the NIST post-quantum standards are safe. The symmetric rule
+follows the [NSA CNSA 2.0](https://www.nsa.gov/resources/cnsa-suite/) suite, not NIST IR 8547
+(which keeps AES-128 as security category 1): Grover's algorithm halves the margin of a
+symmetric key, so keys shorter than 192 bits are flagged at risk. CNSA 2.0 itself requires
+AES-256.
 
 | Verdict | Algorithms |
 |---|---|
