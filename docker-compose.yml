@@ -268,7 +268,14 @@ services:
     ports:
       - 127.0.0.1::8428
     healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8428/api/v1/query?query=up]
+      # Block sequence: yamlfmt unquotes URLs, and Compose rejects a `:` in an unquoted flow-sequence item.
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:8428/api/v1/query?query=up
       interval: 1s
       timeout: 5s
       retries: 45
@@ -283,7 +290,11 @@ services:
       - GF_SECURITY_ADMIN_PASSWORD=admin
       - GF_LOG_LEVEL=error
     healthcheck:
-      test: [CMD, curl, -sf, http://127.0.0.1:3000/api/health]
+      test:
+        - CMD
+        - curl
+        - -sf
+        - http://127.0.0.1:3000/api/health
       interval: 2s
       timeout: 5s
       retries: 45
