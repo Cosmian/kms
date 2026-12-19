@@ -2409,6 +2409,46 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_vec_interval_wire_types() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/interval_wire_types").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_short_unique_identifier_bytes() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/short_unique_identifier_bytes")
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_vec_certify_standard_subject_attributes() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/certify_standard_subject_attributes",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_vec_register_certificate_derives_metadata() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/register_certificate_derives_metadata",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_vec_get_attributes_certificate_server_set() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/get_attributes_certificate_server_set",
+        )
+        .await
+    }
+
+    #[tokio::test]
     async fn test_vec_rekey_keypair_rsa_old_decrypts() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/rekey_keypair_rsa_old_decrypts")
@@ -4342,6 +4382,12 @@ ObjectType = "SymmetricKey"
     async fn test_neg_spec_get_attribute_list_item_not_found() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/get_attribute_list/item_not_found").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_spec_locate_x509_name_structure() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/locate/x509_name_structure").await
     }
 
     #[tokio::test]

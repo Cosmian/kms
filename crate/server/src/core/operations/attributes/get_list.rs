@@ -131,6 +131,13 @@ pub(crate) async fn get_attribute_list_with_protocol_version(
 
     // Standard attributes: TL-profile order first (XML profile vectors), then the rest.
     let mut tags: Vec<Tag> = Vec::new();
+    // The response-only X.509 Certificate Issuer/Subject Structures have no `Attribute` variant
+    if attrs.x_509_certificate_issuer_structure.is_some() {
+        tags.push(Tag::X509CertificateIssuer);
+    }
+    if attrs.x_509_certificate_subject_structure.is_some() {
+        tags.push(Tag::X509CertificateSubject);
+    }
     for attribute in Vec::<Attribute>::from(attrs) {
         if let Some(tag) = attribute.tag()
             && !tags.contains(&tag)

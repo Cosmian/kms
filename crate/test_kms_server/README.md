@@ -65,7 +65,7 @@ under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 
-**762 vectors** across 16 categories (including KAT):
+**768 vectors** across 16 categories (including KAT):
 
 | Category | Vector Directory Name | KMIP Operations | Steps |
 |----------|-----------------------|-----------------|-------|
@@ -136,6 +136,7 @@ replays the steps sequentially.
 | KMIP Operations | `batch_hash_query` | Sends a single binary KMIP RequestMessage with BatchCount=3: Hash(SHA-256), Hash(SHA-384), and Query in one binary request. All three BatchItems must succeed. Exercises the binary batch endpoint with BatchOrderOption=true and stateless independent operations. | 1 |
 | KMIP Operations | `certify_chain` | Creates a 3-level X.509 chain: | 26 |
 | KMIP Operations | `certify_revoke_validate` | Creates a self-signed certificate, validates it (valid), revokes it, then re-validates (invalid) | 10 |
+| KMIP Operations | `certify_standard_subject_attributes` | Certify with the standard Certificate Subject CN/O/C attributes, then Get Attributes and a conflict. | 5 |
 | KMIP Operations | `certify_validate` | Creates an EC key pair, self-signs a certificate, validates it, then cleans up | 9 |
 | KMIP Operations | `check` | Creates a key, checks its usage mask, activates it, checks again | 4 |
 | KMIP Operations | `create_split_key_sensitive` | A share created with Sensitive=false reports Sensitive=false; with Sensitive omitted the share stays Sensitive=true (KMIP 2.1 section 4.55: initially set by Client or Server). | 6 |
@@ -151,6 +152,7 @@ replays the steps sequentially.
 | KMIP Operations | `discover_versions` | Queries supported KMIP protocol versions from the server | 1 |
 | KMIP Operations | `get_attribute_list` | Creates a key and retrieves the list of its attribute names | 4 |
 | KMIP Operations | `get_attributes` | Creates a symmetric key, retrieves its attributes, then cleans up | 4 |
+| KMIP Operations | `get_attributes_certificate_server_set` | Get Attributes of a registered certificate and opaque object returns the server-set metadata. | 4 |
 | KMIP Operations | `get_x509_public_key` | Non-regression for #1702: Get of a public key with Key Format Type X509 returns the SubjectPublicKeyInfo DER instead of failing. | 4 |
 | KMIP Operations | `hash_sha256` | Computes a SHA-256 hash of data | 1 |
 | KMIP Operations | `hash_sha384` | Computes a SHA-384 hash of data | 1 |
@@ -159,6 +161,7 @@ replays the steps sequentially.
 | KMIP Operations | `hash_sha3_512` | Computes a SHA3_512 hash of data | 1 |
 | KMIP Operations | `hash_sha512` | Computes a SHA512 hash of data | 1 |
 | KMIP Operations | `import_key` | Imports an AES-256 key with explicit UID, gets it, revokes, and destroys | 4 |
+| KMIP Operations | `interval_wire_types` | Protection Period, Rotate Interval and Rotate Offset are KMIP Intervals (KMIP 2.1 §4.43, | 6 |
 | KMIP Operations | `locate` | Creates two AES keys with distinct names, then locates them by ObjectType and Name | 3 |
 | KMIP Operations | `locate_by_state` | Creates two keys (one activated, one pre-active), locates only the active one by state filter | 4 |
 | KMIP Operations | `locate_by_tag` | Creates a key with a Cosmian vendor tag, then locates it using the tag filter | 3 |
@@ -177,6 +180,7 @@ replays the steps sequentially.
 | KMIP Operations | `recertify_self_signed` | Creates a self-signed certificate, performs ReCertify to rotate it, and verifies the new certificate has a fresh UID and Active state. | 11 |
 | KMIP Operations | `recertify_with_links` | Verifies that ReCertify properly sets ReplacementObjectLink on the old certificate and ReplacedObjectLink on the new certificate, forming a bidirectional chain. Also verifies that the new certificate is in Active state. | 12 |
 | KMIP Operations | `recertify_with_offset` | Verifies that ReCertify with Offset=0 produces an Active certificate, and ReCertify with Offset=86400 (24h future) produces a PreActive certificate. | 21 |
+| KMIP Operations | `register_certificate_derives_metadata` | Register with a supplied CertificateSubjectCN stores the CN of the certificate, not the supplied one. | 4 |
 | KMIP Operations | `register_export` | Registers a pre-existing AES key, retrieves it with Get, exports it, then destroys | 5 |
 | KMIP Operations | `rekey` | Creates an AES key, re-keys it, and verifies the new key works for encryption | 5 |
 | KMIP Operations | `rekey_compromised_succeeds` | Verifies that ReKey on a Compromised key succeeds. Per the spec, Active, Deactivated, and Compromised keys can be rotated. Only PreActive and Destroyed states are rejected. | 8 |
@@ -233,6 +237,7 @@ replays the steps sequentially.
 | KMIP Operations | `rng_retrieve` | Retrieves 32 random bytes from the server RNG | 1 |
 | KMIP Operations | `rng_seed` | Seeds the server RNG with entropy and verifies the response | 1 |
 | KMIP Operations | `secret_data` | Registers a password as SecretData, retrieves it with Get, then destroys | 5 |
+| KMIP Operations | `short_unique_identifier_bytes` | KMIP 2.1 §4.56: the Short Unique Identifier SHALL be a 32 byte Byte String. The server | 3 |
 | KMIP Operations | `validate_norevavail_with_crldp` | RFC 9608 section 3: a certificate carrying id-ce-noRevAvail MUST NOT carry CRL Distribution Points; the relying party MUST consider it invalid. The imported self-signed certificate has both extensions, so Validate must report it Invalid (not skip the CRL check). | 3 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_covercrypt` | Verifies that ReKeyKeyPair on a Covercrypt master secret key with a RekeyAccessPolicy action performs an in-place attribute-level rekey, returning the same UIDs (no new key pair is created). | 6 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_ed25519` | Verifies that ReKeyKeyPair succeeds for ed25519. | 6 |
@@ -467,6 +472,7 @@ replays the steps sequentially.
 | Negative / Lifecycle | `negative/lifecycle/double_activate` | Tests that activating an already-active key fails | 3 |
 | Negative / Lifecycle | `negative/lifecycle/encrypt_pre_active_key` | Tests that encryption fails when using a key that has not been activated (no ActivationDate) | 2 |
 | Negative / Lifecycle | `negative/lifecycle/reactivate_deactivated` | Tests that activating a deactivated (revoked) key fails | 4 |
+| Negative / Locate | `negative/locate/x509_name_structure` | Locate by an X.509 Certificate Issuer Structure returns Feature_Not_Supported. | 2 |
 | Negative / MAC | `negative/mac/item_not_found` | Tests that MAC expects Item_Not_Found | 1 |
 | Negative / MAC | `negative/mac/mac_verify_wrong_data` | Tests that MAC verification returns Invalid when data does not match the MAC | 3 |
 | Negative / MAC | `negative/mac/mac_with_non_hmac_key` | Tests that MAC operation fails when using an AES key without proper HMAC algorithm parameters | 2 |

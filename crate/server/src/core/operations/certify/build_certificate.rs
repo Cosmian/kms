@@ -45,6 +45,7 @@ use crate::{
     core::{
         KMS,
         certificate::oracle_signing::{placeholder_signing_key, sign_certificate_with_oracle},
+        operations::attributes::reset_certificate_metadata,
     },
     error::KmsError,
     result::{KResult, KResultHelper},
@@ -193,7 +194,10 @@ pub(crate) async fn build_and_sign_certificate(
     attributes.key_format_type = Some(KeyFormatType::X509);
 
     // Add certificate attributes
-    attributes.certificate_attributes = Some(certificate_attributes);
+    attributes.certificate_attributes = Some(Box::new(certificate_attributes));
+    // The standard Certificate Subject/Issuer attributes describe the issued certificate (a CSR
+    // overrides the requested subject, KMIP 2.1 §6.1.6): they are set from it.
+    reset_certificate_metadata(&mut attributes, &x509)?;
 
     // KMIP §4.48 / §4.51: set initial_date so the auto-rotation scheduler can
     // compute the first rotation deadline via `initial_date + interval`

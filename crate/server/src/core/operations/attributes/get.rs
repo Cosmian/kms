@@ -1,30 +1,37 @@
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::ErrorReason,
+        kmip_0::kmip_types::{ErrorReason, X509CertificateIdentifier},
         kmip_2_1::{
             KmipOperation,
             extra::tagging::VENDOR_ATTR_TAG,
             kmip_attributes::Attributes,
             kmip_data_structures::{KeyMaterial, KeyValue},
             kmip_objects::{
-                Object, PGPKey, PrivateKey, PublicKey, SecretData, SplitKey, SymmetricKey,
+                Certificate, Object, PGPKey, PrivateKey, PublicKey, SecretData, SplitKey,
+                SymmetricKey,
             },
             kmip_operations::{GetAttributes, GetAttributesResponse},
             kmip_types::{
                 AttributeReference, CryptographicAlgorithm, KeyFormatType, LinkType, Tag,
-                UniqueIdentifier, VendorAttribute, VendorAttributeReference,
+                UniqueIdentifier, VendorAttribute, VendorAttributeReference, X509CertificateIssuer,
+                X509CertificateSubject,
             },
         },
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::{debug, trace};
-use openssl::sha;
+use openssl::{nid::Nid, sha, x509::X509};
 use strum::IntoEnumIterator;
+use x509_cert::{
+    der::{Decode, Encode},
+    ext::pkix::{IssuerAltName, SubjectAltName, name::GeneralName},
+};
 
 use crate::{
     core::{
         KMS,
+        operations::algorithm_policy::digital_signature_algorithm_of,
         retrieve_object_utils::retrieve_object_for_operation,
         uid_utils::{ObjectHandle, from_request},
     },
@@ -76,6 +83,118 @@ pub(crate) async fn get_attributes(
         unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
         attributes,
     })
+}
+
+/// The name entry of each standard Certificate Subject/Issuer item, in the order of
+/// `Attributes::certificate_names` (KMIP 2.1 §4.6).
+const CERTIFICATE_NAME_ITEMS: [Nid; 12] = [
+    Nid::COMMONNAME,
+    Nid::ORGANIZATIONNAME,
+    Nid::ORGANIZATIONALUNITNAME,
+    Nid::PKCS9_EMAILADDRESS,
+    Nid::COUNTRYNAME,
+    Nid::STATEORPROVINCENAME,
+    Nid::LOCALITYNAME,
+    Nid::USERID,
+    Nid::SERIALNUMBER,
+    Nid::TITLE,
+    Nid::DOMAINCOMPONENT,
+    Nid::DNQUALIFIER,
+];
+
+/// KMIP 2.1 §4.6, §4.22, §4.61: the metadata the server SHALL set on a certificate and stores
+/// (so that Locate matches it), filled from `x509` where absent: supplied values win (§6.1.25).
+/// Register, Import and Certify call it; Get Attributes calls it again for rows stored before.
+pub(crate) fn set_certificate_metadata(attributes: &mut Attributes, x509: &X509) -> KResult<()> {
+    let (subject, issuer) = (x509.subject_name(), x509.issuer_name());
+    if attributes.x_509_certificate_identifier.is_none() {
+        attributes.x_509_certificate_identifier = Some(X509CertificateIdentifier {
+            issuer_distinguished_name: issuer.to_der()?,
+            certificate_serial_number: x509.serial_number().to_bn()?.to_vec(),
+        });
+    }
+    if attributes.digital_signature_algorithm.is_none() {
+        attributes.digital_signature_algorithm =
+            digital_signature_algorithm_of(x509.signature_algorithm().object().nid());
+    }
+    let entries = [subject, issuer]
+        .into_iter()
+        .flat_map(|name| CERTIFICATE_NAME_ITEMS.map(|nid| name.entries_by_nid(nid).next()));
+    for ((_, value), entry) in attributes.certificate_names_mut().into_iter().zip(entries) {
+        // shortcut: the items are multi-instance (§4.6 Table 40); only the first entry of each is
+        // reported, as the attribute fields are single-valued.
+        if value.is_none()
+            && let Some(Ok(text)) = entry.map(|e| e.data().to_string())
+        {
+            *value = Some(text.clone());
+        }
+    }
+    Ok(())
+}
+
+/// Drop the certificate metadata [`set_certificate_metadata`] derives, so that it is derived again.
+pub(crate) fn clear_certificate_metadata(attributes: &mut Attributes) {
+    for (_, value) in attributes.certificate_names_mut() {
+        *value = None;
+    }
+    attributes.x_509_certificate_identifier = None;
+    attributes.digital_signature_algorithm = None;
+}
+
+/// [`set_certificate_metadata`] ignoring any supplied value: every item describes `x509` itself.
+pub(crate) fn reset_certificate_metadata(attributes: &mut Attributes, x509: &X509) -> KResult<()> {
+    clear_certificate_metadata(attributes);
+    set_certificate_metadata(attributes, x509)
+}
+
+/// [`set_certificate_metadata`] plus the response-only X.509 Certificate Issuer/Subject
+/// Structures (§4.62, §4.63), derived from the certificate DER on read.
+fn fill_certificate_metadata(attributes: &mut Attributes, der: &[u8]) -> KResult<()> {
+    let x509 = X509::from_der(der)?;
+    set_certificate_metadata(attributes, &x509)?;
+    let (subject, issuer) = (x509.subject_name(), x509.issuer_name());
+    // OpenSSL accepts encodings the stricter `x509-cert` parser refuses: the alternative names of
+    // such a certificate are left out rather than failing Get Attributes.
+    let tbs = x509_cert::Certificate::from_der(der)
+        .inspect_err(|e| debug!("alternative names not reported: {e}"))
+        .ok()
+        .map(|certificate| certificate.tbs_certificate);
+    let issuer_alternative_name = tbs
+        .as_ref()
+        .and_then(|tbs| tbs.get::<IssuerAltName>().ok().flatten())
+        .map(|(_, names)| names.0);
+    let subject_alternative_name = tbs
+        .as_ref()
+        .and_then(|tbs| tbs.get::<SubjectAltName>().ok().flatten())
+        .map(|(_, names)| names.0);
+    attributes.x_509_certificate_issuer_structure = Some(X509CertificateIssuer {
+        issuer_distinguished_name: issuer.to_der()?,
+        issuer_alternative_name: der_items(issuer_alternative_name)?,
+    });
+    // §4.63 Table 155: the Subject Distinguished Name "MAY be the empty string"; the Subject
+    // Alternative Name is then REQUIRED.
+    attributes.x_509_certificate_subject_structure = Some(X509CertificateSubject {
+        subject_distinguished_name: if subject.entries().next().is_some() {
+            subject.to_der()?
+        } else {
+            Vec::new()
+        },
+        subject_alternative_name: der_items(subject_alternative_name)?,
+    });
+    Ok(())
+}
+
+/// The DER encoding of each `GeneralName` of an alternative name extension (none when absent).
+fn der_items(names: Option<Vec<GeneralName>>) -> KResult<Vec<Vec<u8>>> {
+    names
+        .unwrap_or_default()
+        .iter()
+        .map(|name| {
+            name.to_der().map_err(|e| {
+                KmsError::Certificate(format!("alternative name cannot be encoded: {e}"))
+            })
+        })
+        .collect()
 }
 
 /// The attributes of `owm` named by `req_attributes` (all of them when empty), as Get
@@ -184,6 +303,16 @@ pub(crate) async fn collect_attributes(
     // The server-wide KEK that wraps objects at rest is an internal detail, not an attribute the
     // client asked for (Export strips this link too); a user-chosen wrapping key stays visible.
     let mut attributes = attributes;
+    if let Object::Certificate(Certificate {
+        certificate_value, ..
+    }) = owm.object()
+    {
+        // A stored certificate OpenSSL no longer parses keeps its stored attributes, as before
+        // this metadata was derived, rather than failing Get Attributes and Export.
+        if let Err(e) = fill_certificate_metadata(&mut attributes, certificate_value) {
+            debug!("certificate metadata of {} not derived: {e}", owm.id());
+        }
+    }
     if let Some(kek) = &kms.params.key_wrapping_key
         && attributes
             .get_link(LinkType::WrappingKeyLink)
@@ -600,15 +729,26 @@ pub(crate) async fn collect_attributes(
                     res.x_509_certificate_identifier
                         .clone_from(&attributes.x_509_certificate_identifier);
                 }
+                // The KMIP Structure of a certificate replaces the historical Text String form
                 Tag::X509CertificateIssuer => {
-                    attributes
-                        .x_509_certificate_issuer
-                        .clone_into(&mut res.x_509_certificate_issuer);
+                    if attributes.x_509_certificate_issuer_structure.is_some() {
+                        res.x_509_certificate_issuer_structure
+                            .clone_from(&attributes.x_509_certificate_issuer_structure);
+                    } else {
+                        attributes
+                            .x_509_certificate_issuer
+                            .clone_into(&mut res.x_509_certificate_issuer);
+                    }
                 }
                 Tag::X509CertificateSubject => {
-                    attributes
-                        .x_509_certificate_subject
-                        .clone_into(&mut res.x_509_certificate_subject);
+                    if attributes.x_509_certificate_subject_structure.is_some() {
+                        res.x_509_certificate_subject_structure
+                            .clone_from(&attributes.x_509_certificate_subject_structure);
+                    } else {
+                        attributes
+                            .x_509_certificate_subject
+                            .clone_into(&mut res.x_509_certificate_subject);
+                    }
                 }
                 Tag::RotateAutomatic => res.rotate_automatic = attributes.rotate_automatic,
                 Tag::RotateDate => res.rotate_date = attributes.rotate_date,
@@ -625,8 +765,21 @@ pub(crate) async fn collect_attributes(
                     }
                 }
                 x => {
-                    // we ignore Tags which do not match to attributes
-                    trace!("Ignoring tag {x:?} which does not match to an attribute");
+                    let value = attributes
+                        .certificate_names()
+                        .into_iter()
+                        .find_map(|(tag, value)| (tag == x).then(|| value.clone()));
+                    if let Some(value) = value {
+                        for (tag, target) in res.certificate_names_mut() {
+                            if tag == x {
+                                *target = value;
+                                break;
+                            }
+                        }
+                    } else {
+                        // we ignore Tags which do not match to attributes
+                        trace!("Ignoring tag {x:?} which does not match to an attribute");
+                    }
                 }
             },
         }

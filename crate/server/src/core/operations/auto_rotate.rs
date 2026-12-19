@@ -384,7 +384,7 @@ mod tests {
                 kmip_attributes::{Attribute, Attributes},
                 kmip_operations::SetAttribute,
                 kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
-                requests::create_symmetric_key_kmip_object,
+                requests::{create_symmetric_key_kmip_object, symmetric_key_create_request},
             },
         },
         cosmian_kms_crypto::crypto::KmsRng,
@@ -610,6 +610,42 @@ mod tests {
             &owner,
         ))
         .await?;
+        Ok(())
+    }
+
+    /// Create refuses Interval attributes (KMIP 2.1 §10.1.2) outside 0..=`u32::MAX` seconds:
+    /// they could not be returned on the TTLV wire as an `Interval`.
+    #[tokio::test]
+    async fn test_create_rejects_out_of_range_interval_values() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("interval_bounds_test@example.com");
+        for set in [
+            |a: &mut Attributes| a.rotate_interval = Some(-1),
+            |a: &mut Attributes| a.rotate_offset = Some(i64::from(u32::MAX) + 1),
+            |a: &mut Attributes| a.protection_period = Some(-1),
+        ] {
+            let mut request = symmetric_key_create_request(
+                kms.vendor_id(),
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                Vec::<String>::new(),
+                false,
+                None,
+            )?;
+            set(&mut request.attributes);
+            let res = Box::pin(kms.create(request, &owner)).await;
+            assert!(
+                matches!(
+                    res,
+                    Err(crate::error::KmsError::Kmip21Error(
+                        ErrorReason::Invalid_Attribute_Value,
+                        _
+                    ))
+                ),
+                "{res:?}"
+            );
+        }
         Ok(())
     }
 
@@ -865,9 +901,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=initial-date-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -943,9 +979,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=policy-at-creation-test",
-                )?),
+                )?)),
                 rotate_automatic: Some(true),
                 rotate_interval: Some(3600), // 1 hour
                 ..Attributes::default()
@@ -1005,9 +1041,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=auto-rotate-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -1267,9 +1303,9 @@ mod tests {
                 cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                 cryptographic_length: Some(2048),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=keypair-rotation-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -1399,9 +1435,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=keyset-uid-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -1517,9 +1553,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=elapsed-lifecycle-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()

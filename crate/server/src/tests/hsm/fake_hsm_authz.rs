@@ -2829,9 +2829,9 @@ async fn transport_key_pair(kms: &KMS, hsm: &FakeHsm, rsa: bool) -> KResult<Stri
     let mut attributes = Attributes {
         object_type: Some(ObjectType::Certificate),
         unique_identifier: Some(UniqueIdentifier::TextString("tk_cert".to_owned())),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
             "CN=kms-transport-key",
-        )?),
+        )?)),
         activation_date: Some(
             cosmian_kms_server_database::reexport::cosmian_kmip::time_normalize()?,
         ),

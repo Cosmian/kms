@@ -1,8 +1,6 @@
 use std::default::Default;
 
 #[cfg(not(feature = "non-fips"))]
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_attributes::Attributes;
-#[cfg(not(feature = "non-fips"))]
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::CryptographicUsageMask,
     kmip_2_1::{
@@ -20,9 +18,12 @@ use cosmian_kms_server_database::reexport::{
         kmip_2_1::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
+            kmip_attributes::Attributes,
             kmip_objects::{Object, ObjectType},
             kmip_operations::{Certify, CreateKeyPair},
-            kmip_types::{CertificateRequestType, LinkType, UniqueIdentifier},
+            kmip_types::{
+                CertificateAttributes, CertificateRequestType, LinkType, UniqueIdentifier,
+            },
         },
     },
     cosmian_kms_crypto::openssl::{
@@ -222,6 +223,94 @@ fn parse_csr(
     })
 }
 
+/// The subject requested in `attributes`: the standard `Certificate Subject *` attributes
+/// (KMIP 2.1 §4.6) merged into the Cosmian `CertificateAttributes`; `None` when neither is set.
+/// An item with a different value in each is `Invalid_Field`.
+fn requested_subject(attributes: &Attributes) -> KResult<Option<CertificateAttributes>> {
+    let mut merged = attributes
+        .certificate_attributes
+        .clone()
+        .unwrap_or_default();
+    let mut standard_set = false;
+    for (item, standard, vendor) in [
+        (
+            "CN",
+            &attributes.certificate_subject_cn,
+            &mut merged.certificate_subject_cn,
+        ),
+        (
+            "O",
+            &attributes.certificate_subject_o,
+            &mut merged.certificate_subject_o,
+        ),
+        (
+            "OU",
+            &attributes.certificate_subject_ou,
+            &mut merged.certificate_subject_ou,
+        ),
+        (
+            "Email",
+            &attributes.certificate_subject_email,
+            &mut merged.certificate_subject_email,
+        ),
+        (
+            "C",
+            &attributes.certificate_subject_c,
+            &mut merged.certificate_subject_c,
+        ),
+        (
+            "ST",
+            &attributes.certificate_subject_st,
+            &mut merged.certificate_subject_st,
+        ),
+        (
+            "L",
+            &attributes.certificate_subject_l,
+            &mut merged.certificate_subject_l,
+        ),
+        (
+            "UID",
+            &attributes.certificate_subject_uid,
+            &mut merged.certificate_subject_uid,
+        ),
+        (
+            "Serial Number",
+            &attributes.certificate_subject_serial_number,
+            &mut merged.certificate_subject_serial_number,
+        ),
+        (
+            "Title",
+            &attributes.certificate_subject_title,
+            &mut merged.certificate_subject_title,
+        ),
+        (
+            "DC",
+            &attributes.certificate_subject_dc,
+            &mut merged.certificate_subject_dc,
+        ),
+        (
+            "DN Qualifier",
+            &attributes.certificate_subject_dn_qualifier,
+            &mut merged.certificate_subject_dn_qualifier,
+        ),
+    ] {
+        let Some(standard) = standard else { continue };
+        standard_set = true;
+        if vendor.is_empty() {
+            standard.clone_into(vendor);
+        } else if vendor != standard {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Invalid_Field,
+                format!(
+                    "Certificate Subject {item} differs between CertificateAttributes and the \
+                     standard attribute"
+                ),
+            ));
+        }
+    }
+    Ok((standard_set || attributes.certificate_attributes.is_some()).then_some(*merged))
+}
+
 /// Determine the subject of the issued certificate.
 /// The subject can be recovered from different sources:
 /// - a public key and a subject name
@@ -324,7 +413,7 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
         )
     })?;
     let subject_name = certificate_attributes_to_subject_name(
-        attributes.certificate_attributes.as_ref().ok_or_else(|| {
+        &requested_subject(attributes)?.ok_or_else(|| {
             KmsError::InvalidRequest(
                 "Certify from Subject: the subject name is not found in the attributes".to_owned(),
             )

@@ -907,6 +907,51 @@ impl Display for CertificateAttributes {
     }
 }
 
+/// X.509 Certificate Issuer (KMIP 2.1 §4.62): the DER Issuer Distinguished Name of a certificate
+/// and the DER `GeneralName` items of its Issuer Alternative Name extension.
+///
+/// Response-only: the server derives it from the certificate on read and never stores it. The
+/// stored `Attributes::x_509_certificate_issuer` keeps its historical Text String form.
+#[derive(Serialize, Clone, Eq, PartialEq, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct X509CertificateIssuer {
+    pub issuer_distinguished_name: Vec<u8>,
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_byte_strings"
+    )]
+    pub issuer_alternative_name: Vec<Vec<u8>>,
+}
+
+/// X.509 Certificate Subject (KMIP 2.1 §4.63): the DER Subject Distinguished Name (empty for an
+/// empty subject) and the DER `GeneralName` items of the Subject Alternative Name extension.
+/// Response-only, like [`X509CertificateIssuer`].
+#[derive(Serialize, Clone, Eq, PartialEq, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct X509CertificateSubject {
+    pub subject_distinguished_name: Vec<u8>,
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_byte_strings"
+    )]
+    pub subject_alternative_name: Vec<Vec<u8>>,
+}
+
+/// Serialize each item as one TTLV Byte String, repeated under the field tag (a plain
+/// `Vec<Vec<u8>>` would serialize each item as a sequence of Integers).
+fn serialize_byte_strings<S: serde::Serializer>(
+    items: &[Vec<u8>],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    struct ByteString<'a>(&'a [u8]);
+    impl Serialize for ByteString<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.serialize_bytes(self.0)
+        }
+    }
+    serializer.collect_seq(items.iter().map(|item| ByteString(item)))
+}
+
 impl CertificateAttributes {
     pub fn parse_subject_line(subject_line: &str) -> Result<Self, KmipError> {
         let mut certificate_attributes = Self::default();

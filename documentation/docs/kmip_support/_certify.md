@@ -68,6 +68,26 @@ and/or an issuer certificate via the Links in the attributes of the request. If 
 one of this parameter is specified, the other one will be inferred
 from the links of the cryptographic object behind the provided parameter.
 
+The subject name of a certificate built from a public key comes from the request Attributes, given
+either as the standard `Certificate Subject *` attributes (KMIP 2.1 §4.6, e.g. `CertificateSubjectCN`,
+`CertificateSubjectO`, `CertificateSubjectC`) or as the Cosmian `CertificateAttributes` structure, or
+both. The two are merged; the same item with two different values returns `Invalid_Field`. With a
+CSR, the CSR subject wins and the subject attributes of the request are ignored.
+
+Get Attributes of a certificate returns, when they are not stored, the values the server derives
+from the certificate: `X509CertificateIdentifier` (issuer DER + serial number),
+`DigitalSignatureAlgorithm`, the `Certificate Subject *` / `Certificate Issuer *` items, and
+`X509CertificateIssuer` / `X509CertificateSubject` as KMIP 2.1 §4.62 / §4.63 Structures (DER
+Distinguished Name, empty for an empty subject, and the DER `GeneralName` of each Alternative Name). The two Structures are returned over
+binary TTLV and `/kmip` JSON only: `/kmip/2_1` (used by `ckms` and the Web UI) leaves them out,
+because earlier clients decode these tags as Text Strings.
+
+Register, Import and Certify store these values, except the two Structures (KMIP 2.1 §4.6:
+"Initially set by: Server"). On Register and Certify the server derives them from the certificate
+and ignores values supplied in the request. Import keeps supplied values (§6.1.25), and derives
+only the missing ones; the CA certificates of an imported PKCS#12 always take theirs from
+themselves.
+
 If no signer is provided, the certificate will be self-signed.
 A CSR is always signed by an existing issuer: the request is rejected if it carries no issuer link.
 
