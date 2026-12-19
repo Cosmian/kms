@@ -55,7 +55,8 @@ openssl_non_fips_prefix() {
   fi
   require_cmd cargo
 
-  local repo_root target_dir
+  local repo_root target_dir version
+  version="$(openssl_version main)"
   repo_root="$(get_repo_root "${MISE_CONFIG_ROOT:-.}")"
   # build.rs puts the prefix in the host target dir; inside nix-shell CARGO_TARGET_DIR is that
   # dir plus a per-variant suffix (shell.nix) and build.rs skips its own OpenSSL build.
@@ -63,39 +64,28 @@ openssl_non_fips_prefix() {
   target_dir="${target_dir%/nix-fips}"
   target_dir="${target_dir%/nix-non-fips}"
 
-  print_status "Building this workspace's non-FIPS OpenSSL $(openssl_version main) (cargo build \
+  print_status "Building this workspace's non-FIPS OpenSSL ${version} (cargo build \
 -p cosmian_kms_crypto --features non-fips), if not already built"
   (cd "$repo_root" && cargo build -p cosmian_kms_crypto --features non-fips)
 
-  # Mirrors crate/crypto/build.rs's prefix naming: `openssl-<version>-<os>-<arch>`
-  # for FIPS, `openssl-non-fips-<version>-<os>-<arch>` for non-FIPS. The version is globbed so
-  # this does not track the pinned OpenSSL version; os/arch are this host's (CARGO_CFG_TARGET_*),
-  # because the target dir can also hold prefixes of other platforms (Docker builds on macOS).
-  local os arch
+  # The exact prefix crate/crypto/build.rs installs (`openssl-non-fips-<version>-<os>-<arch>`, the
+  # pinned version): a shared target dir can hold prefixes of other versions or platforms.
+  local os arch prefix
   os="$(uname -s | tr '[:upper:]' '[:lower:]')"
   [ "$os" = darwin ] && os=macos
   arch="$(uname -m)"
   [ "$arch" = arm64 ] && arch=aarch64
-  # The newest prefix holding an openssl.pc (a stale prefix of an older OpenSSL may have none).
-  _openssl_find_prefix() {
-    local c
-    OPENSSL_NON_FIPS_PREFIX=""
-    for c in "${target_dir}"/openssl-non-fips-*-"${os}"-"${arch}"; do
-      [ -f "${c}/lib/pkgconfig/openssl.pc" ] && OPENSSL_NON_FIPS_PREFIX="$c"
-    done
-    return 0
-  }
-  _openssl_find_prefix
-  if [ -z "$OPENSSL_NON_FIPS_PREFIX" ]; then
+  prefix="${target_dir}/openssl-non-fips-${version}-${os}-${arch}"
+  if [ ! -f "${prefix}/lib/pkgconfig/openssl.pc" ]; then
     # Inside nix-shell build.rs reuses the Nix OpenSSL and builds no prefix: build it here,
     # outside the Nix OpenSSL override, into the host target dir.
     print_status "No usable OpenSSL prefix under ${target_dir}: building one (OPENSSL_DIR unset)"
     (cd "$repo_root" && env -u OPENSSL_DIR CARGO_TARGET_DIR="$target_dir" \
       cargo build -p cosmian_kms_crypto --features non-fips)
-    _openssl_find_prefix
   fi
-  if [ -z "$OPENSSL_NON_FIPS_PREFIX" ]; then
-    print_error "No openssl.pc found under ${target_dir}/openssl-non-fips-*-${os}-${arch}/lib/pkgconfig; \
+  if [ ! -f "${prefix}/lib/pkgconfig/openssl.pc" ]; then
+    print_error "No ${prefix}/lib/pkgconfig/openssl.pc; \
 this workspace's OpenSSL build layout may have changed (see crate/crypto/build.rs)"
   fi
+  export OPENSSL_NON_FIPS_PREFIX="$prefix"
 }
