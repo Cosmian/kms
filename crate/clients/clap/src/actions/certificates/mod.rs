@@ -6,7 +6,8 @@ use self::{
     destroy_certificate::DestroyCertificateAction, encrypt_certificate::EncryptCertificateAction,
     export_certificate::ExportCertificateAction, generate_crl::GenerateCrlAction,
     generate_csr::GenerateCsrAction, import_certificate::ImportCertificateAction,
-    revoke_certificate::RevokeCertificateAction, validate_certificate::ValidateCertificatesAction,
+    list_expiring::ListExpiringAction, revoke_certificate::RevokeCertificateAction,
+    validate_certificate::ValidateCertificatesAction,
 };
 use crate::{
     actions::shared::{ActivateKeyAction, SetRotationPolicyAction},
@@ -21,6 +22,7 @@ pub(crate) mod export_certificate;
 pub(crate) mod generate_crl;
 pub(crate) mod generate_csr;
 pub(crate) mod import_certificate;
+pub(crate) mod list_expiring;
 pub(crate) mod revoke_certificate;
 pub(crate) mod validate_certificate;
 
@@ -35,6 +37,7 @@ pub enum CertificatesCommands {
     GenerateCrl(GenerateCrlAction),
     GenerateCsr(GenerateCsrAction),
     Import(ImportCertificateAction),
+    ListExpiring(ListExpiringAction),
     Revoke(RevokeCertificateAction),
     Destroy(DestroyCertificateAction),
     /// Set the automatic rotation policy on a certificate (interval, offset, keyset name).
@@ -72,6 +75,7 @@ impl CertificatesCommands {
                 Box::pin(action.run(kms_rest_client)).await?;
                 Ok(())
             }
+            Self::ListExpiring(action) => action.run(kms_rest_client).await,
             Self::Revoke(action) => {
                 action.run(kms_rest_client).await?;
                 Ok(())

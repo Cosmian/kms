@@ -840,6 +840,13 @@ Crate path: `crate/server`
 | `info` | `DELETE /events/subscriptions` | `src/routes/events.rs` | - | - |
 | `info` | `POST /events/subscriptions` | `src/routes/events.rs` | - | - |
 | `debug` | `[events] {} delivered to {}` | `src/core/events/dispatcher.rs` | - | - |
+| `warn` | `[certificate-expiry] Failed to build runtime, no expiry scan: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[certificate-expiry] scan failed: {e}` | `src/core/operations/certificate_expiry.rs` | `e` | - |
+| `info` | `GET /certificates` | `src/routes/certificates.rs` | - | - |
+| `debug` | `[certificate-expiry] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
+| `debug` | `[certificate-expiry] skipping '{uid}': not a parsable X.509 certificate` | `src/core/operations/certificate_expiry.rs` | `uid` | - |
+| `debug` | `[certificate-expiry] Skipping the scan on follower region` | `src/cron.rs` | - | - |
+| `info` | `certificate.expiry.warning: {} expires within {threshold_days} day(s)` | `src/core/operations/certificate_expiry.rs` | `threshold_days` | - |
 | `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
 | `error` | `cannot re-wrap stored object {uid} from the previous key encryption key {kek}: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `kek`, `e` | `uid`: row that kept its old wrapping; `kek`: previous key encryption key; `e`: cause. Startup fails after the scan and the next start retries; keep the previous KEK available |
 | `error` | `cannot re-wrap stored object {uid} with rsa-aes-key-wrap: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `e` | - |

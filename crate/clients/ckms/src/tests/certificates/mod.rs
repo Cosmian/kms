@@ -7,6 +7,7 @@ pub(crate) mod encrypt;
 mod export;
 mod generate_csr;
 pub(crate) mod import;
+mod list_expiring;
 pub(crate) mod validate;
 
 #[cfg(feature = "non-fips")] // only used by the non-FIPS certificate encryption tests

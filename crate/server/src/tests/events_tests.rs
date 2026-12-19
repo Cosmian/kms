@@ -35,11 +35,15 @@ use crate::{
     core::{
         KMS,
         events::{self, derive_subscription_secret, sign},
+        operations::certificate_expiry::run_certificate_expiry_scan,
     },
     middlewares::UserId,
     result::KResult,
     routes::events as routes,
-    tests::test_utils::{https_clap_config, test_kms_with_config},
+    tests::{
+        certificate_expiry_tests::certify_valid_days,
+        test_utils::{https_clap_config, test_kms_with_config},
+    },
 };
 
 const SECRET_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -165,6 +169,7 @@ fn events_config(webhook: Option<&str>) -> ClapConfig {
         events_retry_initial_delay_ms: 10,
         events_request_timeout_seconds: 5,
         events_dead_letter_retention_days: 1,
+        ..EventsConfig::default()
     };
     conf
 }
@@ -627,5 +632,39 @@ async fn event_keeps_its_object_type_and_tags_when_the_object_is_removed_at_once
             "{event}"
         );
     }
+    Ok(())
+}
+
+/// The certificate expiry scan publishes one signed `expiring` event per certificate and
+/// window, through the webhooks of the lifecycle events, and none on the next scan.
+#[tokio::test]
+async fn certificate_expiry_scan_publishes_one_expiring_event() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("events_owner@example.com");
+    let uid = certify_valid_days(&kms, &owner, "device-1", 20).await?;
+
+    run_certificate_expiry_scan(&kms).await;
+    run_certificate_expiry_scan(&kms).await;
+    let expiring = || {
+        receiver
+            .events()
+            .into_iter()
+            .filter(|(_, e, _)| e["type"] == "com.cosmian.kms.object.expiring")
+            .collect::<Vec<_>>()
+    };
+    wait_for("expiring", || !expiring().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let events = expiring();
+    assert_eq!(
+        events.len(),
+        1,
+        "one warning, not repeated by the second scan"
+    );
+    let (_, event, _) = &events[0];
+    assert_eq!(event["subject"], uid.clone());
+    assert_eq!(event["data"]["threshold_days"], "30");
+    assert_eq!(event["data"]["subject"], "CN=device-1,C=FR,O=KMS Test");
+    assert!(event["data"]["expiry"].is_string());
     Ok(())
 }
