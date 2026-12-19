@@ -382,10 +382,8 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
     let create_key_pair_request = CreateKeyPair {
         common_attributes: Some(attributes.to_owned()),
         private_key_attributes: private_attributes,
-        common_protection_storage_masks: None,
-        private_protection_storage_masks: None,
-        public_protection_storage_masks: None,
         public_key_attributes: public_attributes,
+        ..Default::default()
     };
     info!("Creating key pair for certification - private key: {sk_uid}, public key: {pk_uid}");
     let key_pair = spawn_generate_key_pair(

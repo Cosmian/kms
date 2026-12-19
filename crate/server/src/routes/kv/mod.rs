@@ -569,6 +569,7 @@ async fn list_child_keys(kms: &KMS, user: &UserId, prefix: &str) -> KvResult<Vec
         limit: Some(MAX_KV_LIST_CANDIDATES + 1),
         destroyed: DestroyedFilter::Exclude,
         hsm_granted_uids: None,
+        ..FindOptions::default()
     };
     // Owned objects plus objects with any grant: the grants are checked below.
     let candidates = kms

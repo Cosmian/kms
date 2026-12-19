@@ -5,6 +5,8 @@
   - [Severity Rating](#severity-rating)
   - [Known Vulnerabilities](#known-vulnerabilities)
     - [2026](#2026)
+      - [COSMIAN-2026-087 — Windows installer upgrade backup of the configuration and data was readable by local users](#cosmian-2026-087--windows-installer-upgrade-backup-of-the-configuration-and-data-was-readable-by-local-users)
+      - [COSMIAN-2026-086 — Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations](#cosmian-2026-086--object-tags-could-be-edited-by-users-holding-only-a-get-grant-and-reserved-system-tags-set-through-several-operations)
       - [COSMIAN-2026-085 — Windows server installer ran a LocalSystem service from a user-writable directory](#cosmian-2026-085--windows-server-installer-ran-a-localsystem-service-from-a-user-writable-directory)
       - [COSMIAN-2026-084 — Kubernetes Operator Pod injection bypassed the namespace UID allowlist](#cosmian-2026-084--kubernetes-operator-pod-injection-bypassed-the-namespace-uid-allowlist)
       - [COSMIAN-2026-083 — A CRL fetch error marked an imported certificate Compromised](#cosmian-2026-083--a-crl-fetch-error-marked-an-imported-certificate-compromised)
@@ -145,6 +147,44 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 ## Known Vulnerabilities
 
 ### 2026
+
+#### COSMIAN-2026-087 — Windows installer upgrade backup of the configuration and data was readable by local users
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Moderate |
+| Published  | Pending |
+| Affected   | from 5.30.0 before 5.31.0 |
+| Fixed in   | 5.31.0 |
+| Found by   | Pre-release threat model review, December 2026 |
+| References | [Branch changelog](CHANGELOG/5.31.0/fix_prerelease-5-31-0-audit.md) |
+
+**Summary:** During an interactive upgrade the Windows server installer copied `kms.toml`, the `data` directory and the `logs` directory to `<install dir>.upgrade-backup`, next to the install directory, without restricting its access list. The live directories were restricted to `SYSTEM` and Administrators, the backup was not.
+
+**Impact:** A local, unprivileged user on the same host could read the copy of the configuration (database credentials, key encryption key settings) and of the SQLite database during and after an interactive upgrade. The backup directory could also be pre-created by a local user so that the installer wrote into a directory it did not control.
+
+**Mitigation:** Upgrade to 5.31.0. The installer now removes any existing backup directory, aborts if it cannot, restricts the new one to `SYSTEM` and Administrators before copying anything, and aborts the upgrade if the access list cannot be applied. After an interactive upgrade from 5.30.0, delete any remaining `<install dir>.upgrade-backup` directory and rotate the secrets stored in the previous `kms.toml`.
+
+---
+
+#### COSMIAN-2026-086 — Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Moderate |
+| Published  | Pending |
+| Affected   | before 5.31.0 |
+| Fixed in   | 5.31.0 |
+| Found by   | Pre-release security review, December 2026 |
+| References | [#1544](https://github.com/Cosmian/kms/issues/1544), [Branch changelog](CHANGELOG/5.31.0/feat_strict_system_tags_issue.md) |
+
+**Summary:** Tags starting with `_` are reserved for the server (`_kk`, `_sk`, `_azure_ekm`, ...). Several operations (`Create`, `CreateKeyPair`, `DeriveKey`, split-key operations, `Certify`/`ReCertify`, replace-mode `Import`, duplicate `(vendor_id, "tag")` vendor attributes) accepted client-supplied `_` tags, and the KMIP attribute operations (`AddAttribute`, `SetAttribute`, `ModifyAttribute`, `DeleteAttribute`) on the tag vendor attribute did not require ownership or an explicit grant, so a user holding only a `Get` grant could edit the tags of the object.
+
+**Impact:** A user could forge or remove server system tags, or alter the tags of an object owned by someone else without the corresponding permission. Tags drive object discovery and server behaviour such as the Azure EKM key stamp, so this affects the integrity of object metadata. Key material is not exposed by this flaw.
+
+**Mitigation:** Upgrade to 5.31.0. All operations now reject `_`-prefixed user tags, tag edits through the KMIP attribute operations and the REST tag endpoint require ownership or an explicit grant and are version-checked, and `Get`-only grantees are refused. Review the tags of shared objects for unexpected `_` tags or missing tags.
+
+---
 
 #### COSMIAN-2026-085 — Windows server installer ran a LocalSystem service from a user-writable directory
 
@@ -2029,6 +2069,8 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 
 | ID                  | Severity | Affected                                                                | Fixed in | Title                                                                                               |
 | ------------------- | -------- | ----------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| COSMIAN-2026-087    | Moderate | from 5.30.0 before 5.31.0 | 5.31.0 | Windows installer upgrade backup of the configuration and data was readable by local users |
+| COSMIAN-2026-086    | Moderate | before 5.31.0 | 5.31.0 | Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations |
 | COSMIAN-2026-085    | High | from 5.0.0 before 5.30.0 | 5.30.0 | Windows server installer ran a LocalSystem service from a user-writable directory |
 | COSMIAN-2026-084    | High     | from 5.29.0 before 5.30.0                                                | 5.30.0    | Kubernetes Operator Pod injection bypassed the namespace UID allowlist                              |
 | COSMIAN-2026-083    | Low | before 5.30.0 | 5.30.0 | A CRL fetch error marked an imported certificate Compromised |

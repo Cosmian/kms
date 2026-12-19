@@ -120,6 +120,16 @@ exclude = '''^crate/server/src/core/operations/(mod|dispatch)\.rs$ | _tests?\.rs
 requires = '''^crate/test_kms_server/src/vector_runner\.rs$ | ^test_data$'''
 
 [[rule]]
+id = "4.10"
+title = "KMIP behavior changed: add or update a non-regression test vector"
+instructions = "test-vectors.instructions.md"
+skill = "kms-test-vector"
+paths = '''^crate/kmip/src/(kmip_0|kmip_1_4|kmip_2_1|ttlv)/ | ^crate/server/src/core/operations/ | ^crate/server/src/routes/kmip/'''
+exclude = '''/tests?/ | _tests?\.rs$'''
+changed = '^\s*(?!//)\S'
+requires = '''^test_data$'''
+
+[[rule]]
 id = "4.11"
 title = "Nix vendor hashes: not renewed in PRs (nightly does it)"
 instructions = "lockfile-hashes.instructions.md"
@@ -220,6 +230,25 @@ instructions = "test-task-readme.instructions.md"
 paths = '''^\.mise/tasks/test/ | ^\.mise/scripts/test/'''
 exclude = '''README\.md$'''
 requires = '''^\.mise/tasks/test/README\.md$'''
+
+[[rule]]
+id = "4.22"
+title = "HSM capabilities / shared steps changed: update the HSM algorithm support matrix"
+instructions = "algorithm-docs.instructions.md"
+skill = "kms-docs-verify"
+paths = '''^crate/hsm/[^/]+/src/(lib|tests)\.rs$ | ^crate/hsm/base_hsm/src/(hsm_capabilities|tests_shared)\.rs$'''
+changed = 'Capabilities|\bCKM_[A-Z0-9_]+|\bshared::[a-z0-9_]+\(|\b(supports|stores|enforces)_[a-z0-9_]+|^\s*pub fn '
+requires = '''^documentation/docs/hsm_support/algorithm_support\.md$'''
+
+[[rule]]
+id = "4.22"
+title = "Algorithm, KDF or mechanism changed: update the cryptographic algorithms page and name its standard"
+instructions = "algorithm-docs.instructions.md"
+skill = "kms-docs-verify"
+paths = '''^crate/crypto/src/ | ^crate/server/src/core/operations/ | ^crate/hsm/base_hsm/src/session/ | ^crate/kmip/src/kmip_2_1/kmip_types\.rs$'''
+exclude = '''/tests?/ | _tests?\.rs$'''
+changed = '\bDerivationMethod\b|\benum\s+\w*(Algorithm|Method|Mode)\b|\bCKM_[A-Z0-9_]+|(?i:\bsp\s?800[-_ ]\d+)'
+requires = '''^documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms\.md$'''
 
 [[rule]]
 id = "changelog"

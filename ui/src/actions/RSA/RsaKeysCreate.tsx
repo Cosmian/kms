@@ -9,6 +9,7 @@ import { ActionResponse } from "../../components/common/ActionResponse";
 import KeyIdInput from "../../components/common/KeyIdInput";
 import type { Dayjs } from "dayjs";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
+import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
 interface RsaKeyCreateFormData extends RotationPolicyValues {
@@ -112,6 +113,7 @@ const RsaKeyCreateForm: React.FC = () => {
                             <Checkbox>{t("rsaKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
                         <ValidityDateFields />
+                        <VendorAttributeFields />
 
                         <RotationPolicyFields i18nPrefix="rsaKeysCreate" testIdPrefix="rsa" />
                     </Card>

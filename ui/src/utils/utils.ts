@@ -411,9 +411,16 @@ export const getObjectLabel = (type: ObjectType): string => {
  * Builds the `options` object of the WASM `create_*_ttlv_request` exports from a create form:
  * wrapping key id and optional activation / deactivation dates, as Unix seconds (UTC).
  * A missing date keeps the server default (activation = creation time, no deactivation).
+ * `vendorAttributes` are custom attributes as `VENDOR:NAME=[TYPE:]VALUE`, created with the object.
  */
-export const toCreateOptions = (values: { wrappingKeyId?: string; activationDate?: Dayjs | null; deactivationDate?: Dayjs | null }) => ({
+export const toCreateOptions = (values: {
+    wrappingKeyId?: string;
+    activationDate?: Dayjs | null;
+    deactivationDate?: Dayjs | null;
+    vendorAttributes?: string[];
+}) => ({
     wrap_key_id: values.wrappingKeyId,
     activation_date: values.activationDate ? values.activationDate.unix() : undefined,
     deactivation_date: values.deactivationDate ? values.deactivationDate.unix() : undefined,
+    vendor_attributes: values.vendorAttributes,
 });

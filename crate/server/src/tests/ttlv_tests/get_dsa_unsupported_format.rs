@@ -92,9 +92,7 @@ fn test_get_dsa_unsupported_format() {
                 request_payload: Operation::Get(Get {
                     unique_identifier: Some(UniqueIdentifier::TextString(uid)),
                     key_format_type: Some(KeyFormatType::PKCS8),
-                    key_compression_type: None,
-                    key_wrap_type: None,
-                    key_wrapping_specification: None,
+                    ..Default::default()
                 }),
                 message_extension: None,
             },

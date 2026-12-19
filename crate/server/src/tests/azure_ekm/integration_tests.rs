@@ -8,7 +8,7 @@ use cosmian_kms_client_utils::reexport::cosmian_kmip::{
         extra::tagging::EMPTY_TAGS,
         kmip_attributes::Attributes,
         kmip_operations::{ReKey, ReKeyKeyPair, Revoke},
-        kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
+        kmip_types::{CryptographicAlgorithm, LinkType, LinkedObjectIdentifier, UniqueIdentifier},
         requests::{
             create_rsa_key_pair_request, create_symmetric_key_kmip_object, import_object_request,
             symmetric_key_create_request,
@@ -20,6 +20,7 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_crypto::{
         crypto::KmsRng, reexport::cosmian_crypto_core::reexport::rand_core::RngCore,
     },
+    cosmian_kms_interfaces::AtomicOperation,
 };
 use cosmian_logger::{log_init, warn};
 
@@ -780,6 +781,94 @@ async fn test_wrap_unwrap_follow_rekey_aes() -> KResult<()> {
     Ok(())
 }
 
+/// A `ReplacementObjectLink` planted by a client towards another key of the owner (no
+/// `ReplacedObjectLink` back, unlike a Re-Key successor) must not make the EKM routes run
+/// Encrypt/Decrypt on that key: the grantee holds no right on it.
+#[tokio::test]
+async fn test_forged_replacement_link_is_not_followed() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("ekm_owner");
+    let grantee = UserId::from("mhsm.managedhsmclient.azure.net");
+    let mut uids = Vec::new();
+    for _ in 0..2 {
+        uids.push(
+            kms.create(
+                symmetric_key_create_request(
+                    VENDOR_ID_COSMIAN,
+                    None,
+                    256,
+                    CryptographicAlgorithm::AES,
+                    EMPTY_TAGS,
+                    false,
+                    None,
+                )?,
+                &owner,
+            )
+            .await?
+            .unique_identifier
+            .to_string(),
+        );
+    }
+    let (registered, other) = (uids[0].clone(), uids[1].clone());
+    kms.database
+        .grant_operations(
+            &registered,
+            &grantee,
+            HashSet::from([
+                KmipOperation::Get,
+                KmipOperation::Encrypt,
+                KmipOperation::Decrypt,
+            ]),
+        )
+        .await?;
+
+    // Forge the link on the registered key towards the owner's other key.
+    let owm = kms
+        .database
+        .retrieve_object_arc(&registered)
+        .await?
+        .expect("registered key");
+    let mut attributes = owm.attributes().clone();
+    attributes.set_link(
+        LinkType::ReplacementObjectLink,
+        LinkedObjectIdentifier::TextString(other.clone()),
+    );
+    kms.database
+        .atomic(
+            &owner,
+            &[AtomicOperation::UpdateObject((
+                registered.clone(),
+                owm.object().clone(),
+                attributes,
+                None,
+            ))],
+        )
+        .await?;
+
+    let alg = WrapAlgorithm::A256KW;
+    let dek = [0x33_u8; 16];
+    let wrapped = wrap_key_handler(&kms, &registered, &grantee, wrap_request(alg.clone(), &dek))
+        .await
+        .expect("wrap through the registered key")
+        .value;
+    // Wrapped by the registered key itself, never by the forged link target.
+    let direct = unwrap_key_handler(
+        &kms,
+        &registered,
+        &owner,
+        unwrap_request(alg.clone(), wrapped.clone()),
+    )
+    .await
+    .expect("the registered key must open its own wrap");
+    assert_eq!(URL_SAFE_NO_PAD.decode(direct.value)?, dek);
+    unwrap_key_handler(&kms, &other, &owner, unwrap_request(alg, wrapped))
+        .await
+        .expect_err("the forged target must not have wrapped the DEK");
+    Ok(())
+}
+
 #[tokio::test]
 async fn test_wrap_unwrap_follow_rekey_rsa_key_pair() -> KResult<()> {
     log_init(option_env!("RUST_LOG"));
@@ -1083,9 +1172,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         &kms,
         ReKey {
             unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
-            offset: None,
-            attributes: None,
-            protection_storage_masks: None,
+            ..Default::default()
         },
         &owner,
     ))
@@ -1104,9 +1191,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         &kms,
         ReKey {
             unique_identifier: Some(UniqueIdentifier::TextString(format!("{aes_keyset}@latest"))),
-            offset: None,
-            attributes: None,
-            protection_storage_masks: None,
+            ..Default::default()
         },
         &owner,
     ))
@@ -1124,9 +1209,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     // 1b. The rotation-retired gen-0 cannot be destroyed until it is explicitly revoked.
     let destroy_gen0 = || Destroy {
         unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
-        remove: false,
-        cascade: false,
-        expected_object_type: None,
+        ..Default::default()
     };
     let err = Box::pin(kms.destroy(destroy_gen0(), &owner))
         .await
@@ -1262,9 +1345,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     .await?;
     let rekey_latest = || ReKey {
         unique_identifier: Some(UniqueIdentifier::TextString(format!("{legacy}@latest"))),
-        offset: None,
-        attributes: None,
-        protection_storage_masks: None,
+        ..Default::default()
     };
     let legacy_head = Box::pin(rekey(&kms, rekey_latest(), &owner))
         .await?

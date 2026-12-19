@@ -399,8 +399,20 @@ impl TryFrom<kmip_2_1::kmip_data_structures::KeyValue> for KeyValue {
                             .map(TryInto::try_into)
                             .filter(|a| {
                                 if let Ok(att) = a {
-                                    // PyKMIP does not support OriginalCreationDate attribute
-                                    if matches!(a, Ok(Attribute::OriginalCreationDate(_))) {
+                                    // PyKMIP-based clients (e.g. VAST Data) cannot decode these
+                                    // encapsulated attributes; they are OPTIONAL in a Key Value
+                                    // (KMIP 1.4 §2.1.4) and Get Attributes still returns them.
+                                    if matches!(
+                                        a,
+                                        Ok(Attribute::OriginalCreationDate(_)
+                                            | Attribute::RandomNumberGenerator(_)
+                                            | Attribute::AlternativeName(_)
+                                            | Attribute::KeyValuePresent(_)
+                                            | Attribute::KeyValueLocation(_)
+                                            | Attribute::Pkcs12FriendlyName(_)
+                                            | Attribute::Description(_)
+                                            | Attribute::Comment(_))
+                                    ) {
                                         return false;
                                     }
                                     if let Attribute::CustomAttribute(custom_attribute) = att {
@@ -2012,5 +2024,85 @@ pub struct ServerInformation {
 impl From<kmip_2_1::kmip_data_structures::ServerInformation> for ServerInformation {
     fn from(_value: kmip_2_1::kmip_data_structures::ServerInformation) -> Self {
         Self::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Attribute, KeyValue};
+    use crate::{
+        SensitiveBytes,
+        kmip_0::kmip_types::{
+            AlternativeName, AlternativeNameType, DRBGAlgorithm, KeyValueLocation,
+            KeyValueLocationType, RNGAlgorithm,
+        },
+        kmip_2_1::{
+            self,
+            kmip_attributes::Attributes,
+            kmip_types::{CryptographicAlgorithm, RandomNumberGenerator},
+        },
+    };
+
+    /// PyKMIP-based clients (e.g. VAST Data 5.6) fail the whole Get when the Key Value embeds an
+    /// attribute they cannot decode. Those attributes must not be embedded; Get Attributes still
+    /// returns them.
+    #[test]
+    fn key_value_1_4_omits_pykmip_undecodable_attributes() {
+        let kv = kmip_2_1::kmip_data_structures::KeyValue::Structure {
+            key_material: kmip_2_1::kmip_data_structures::KeyMaterial::ByteString(
+                SensitiveBytes::from(vec![0_u8; 32]),
+            ),
+            attributes: Some(Box::new(Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                random_number_generator: Some(RandomNumberGenerator {
+                    rng_algorithm: RNGAlgorithm::DRBG,
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(256),
+                    hashing_algorithm: None,
+                    drbg_algorithm: Some(DRBGAlgorithm::CTR),
+                    recommended_curve: None,
+                    fips186_variation: None,
+                    prediction_resistance: Some(false),
+                }),
+                alternative_name: Some(AlternativeName {
+                    alternative_name_type: AlternativeNameType::UninterpretedTextString,
+                    alternative_name_value: "alt".to_owned(),
+                }),
+                key_value_present: Some(true),
+                key_value_location: Some(KeyValueLocation {
+                    key_value_location_value: "loc".to_owned(),
+                    key_value_location_type: KeyValueLocationType::URI,
+                }),
+                pkcs_12_friendly_name: Some("friendly".to_owned()),
+                description: Some("d".to_owned()),
+                comment: Some("c".to_owned()),
+                ..Default::default()
+            })),
+        };
+        let KeyValue::Structure {
+            attribute: Some(attrs),
+            ..
+        } = KeyValue::try_from(kv).expect("Key Value conversion")
+        else {
+            panic!("expected a Key Value structure with attributes");
+        };
+        assert!(
+            !attrs.iter().any(|a| matches!(
+                a,
+                Attribute::RandomNumberGenerator(_)
+                    | Attribute::AlternativeName(_)
+                    | Attribute::KeyValuePresent(_)
+                    | Attribute::KeyValueLocation(_)
+                    | Attribute::Pkcs12FriendlyName(_)
+                    | Attribute::Description(_)
+                    | Attribute::Comment(_)
+            )),
+            "KMIP 1.x Key Value MUST NOT embed attributes PyKMIP cannot decode"
+        );
+        assert!(
+            attrs
+                .iter()
+                .any(|a| matches!(a, Attribute::CryptographicAlgorithm(_)))
+        );
     }
 }

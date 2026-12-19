@@ -1694,12 +1694,8 @@ async fn test_recertify_issues_new_serial_not_listed_in_crl() -> KResult<()> {
         .recertify(
             ReCertify {
                 unique_identifier: Some(UniqueIdentifier::TextString(leaf_id.clone())),
-                certificate_request_unique_identifier: None,
-                certificate_request_type: None,
-                certificate_request_value: None,
-                offset: None,
                 attributes: Some(issuer_links),
-                protection_storage_masks: None,
+                ..Default::default()
             },
             &owner,
         )
@@ -1761,12 +1757,8 @@ async fn test_recertify_authorizes_issuer_as_requester() -> KResult<()> {
         );
         ReCertify {
             unique_identifier: Some(UniqueIdentifier::TextString(leaf_id.clone())),
-            certificate_request_unique_identifier: None,
-            certificate_request_type: None,
-            certificate_request_value: None,
-            offset: None,
             attributes: Some(issuer_links),
-            protection_storage_masks: None,
+            ..Default::default()
         }
     };
     kms.recertify(recertify(), &grantee)

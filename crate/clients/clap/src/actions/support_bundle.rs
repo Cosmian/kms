@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use cosmian_kms_client::{KmsClient, write_bytes_to_file};
+use cosmian_kms_client::{KmsClient, write_private_bytes_to_file};
 
 use super::console;
 use crate::error::result::{KmsCliResult, KmsCliResultHelper};
@@ -13,7 +13,7 @@ use crate::error::result::{KmsCliResult, KmsCliResultHelper};
 #[derive(Parser, Debug)]
 #[clap(verbatim_doc_comment)]
 pub struct SupportBundleAction {
-    /// Path of the `.tar.gz` archive to write.
+    /// Path of the `.tar.gz` archive to write, readable by its owner only.
     #[clap(long, short = 'o', default_value = "kms-support-bundle.tar.gz")]
     output: PathBuf,
 }
@@ -30,7 +30,7 @@ impl SupportBundleAction {
             .support_bundle()
             .await
             .with_context(|| "Can't download the support bundle")?;
-        write_bytes_to_file(&bundle, &self.output)?;
+        write_private_bytes_to_file(&bundle, &self.output)?;
         console::Stdout::new(&format!(
             "Support bundle written to {}",
             self.output.display()

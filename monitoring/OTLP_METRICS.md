@@ -184,11 +184,21 @@ These attributes are never exported as metric labels.
 
 ### Cluster
 
-| Metric              | Type  | Labels |
-| ------------------- | ----- | ------ |
-| `kms.cluster.nodes` | gauge | —      |
+| Metric                  | Type  | Labels |
+| ----------------------- | ----- | ------ |
+| `kms.cluster.nodes`     | gauge | —      |
+| `kms.cluster.is_leader` | gauge | —      |
+| `kms.region.is_leader`  | gauge | —      |
 
 `kms.cluster.nodes` is the number of nodes with a heartbeat in the last 15 s, refreshed every 5 s.
+
+`kms.cluster.is_leader` is `1` on the node that `GET /cluster/status` shows as leader and `0` on the others, refreshed
+every 5 s. That leader is for display only: no job and no request depends on it. It is `0` with Redis with Findex,
+which has no heartbeat.
+
+`kms.region.is_leader` is `1` when the server runs in the leader region (`region_role = leader`, the default) and `0`
+in a follower region. Only the leader region generates CRLs, activates or revokes Crypto Officer ceremonies, and runs
+key auto-rotation. It is set when the server starts.
 
 ### Cache
 

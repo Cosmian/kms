@@ -309,8 +309,26 @@ Function PageLeaveReinstall
       ; (bounded wait) so the SQLite database and its -wal/-shm files are not copied live.
       !insertmacro WaitServiceStopped
       StrCpy $UpgradeBackupDir "$4.upgrade-backup"
+      ; A low-privilege user may have pre-created this directory: remove it, create it fresh and
+      ; lock it to SYSTEM and Administrators (inheritance reset) before any file is copied.
       RMDir /r "$UpgradeBackupDir"
+      ${If} ${FileExists} "$UpgradeBackupDir"
+        MessageBox MB_ICONSTOP "Cannot remove stale $UpgradeBackupDir. Nothing was uninstalled."
+        nsExec::ExecToLog 'sc start "${SERVICENAME}"'
+        Pop $0
+        Abort
+      ${EndIf}
       CreateDirectory "$UpgradeBackupDir"
+      nsExec::ExecToLog 'icacls "$UpgradeBackupDir" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F'
+      Pop $0
+      ${If} $0 != 0
+        RMDir /r "$UpgradeBackupDir"
+        StrCpy $UpgradeBackupDir ""
+        nsExec::ExecToLog 'sc start "${SERVICENAME}"'
+        Pop $0
+        MessageBox MB_ICONSTOP "Cannot restrict access to the upgrade backup (icacls). Nothing was uninstalled."
+        Abort
+      ${EndIf}
       ClearErrors
       ${If} ${FileExists} "$4\kms.toml"
         CopyFiles /SILENT "$4\kms.toml" "$UpgradeBackupDir"
@@ -648,7 +666,7 @@ Section Install
   ; --- Make the service use $INSTDIR\data and $INSTDIR\logs. The packaged kms.toml leaves them
   ; commented out, and an SCM service's working directory is System32. A fresh configuration
   ; also binds to loopback, because the server refuses to start unauthenticated on 0.0.0.0.
-  StrCpy $0 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\finalize_config.ps1" -Config "$INSTDIR\kms.toml" -DataDir "$INSTDIR\data" -LogDir "$INSTDIR\logs"'
+  StrCpy $0 '$SYSDIR\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\finalize_config.ps1" -Config "$INSTDIR\kms.toml" -DataDir "$INSTDIR\data" -LogDir "$INSTDIR\logs"'
   ${If} $KeptExistingConfig != 1
     StrCpy $0 '$0 -Fresh'
   ${EndIf}
@@ -755,7 +773,7 @@ Section Install
   ; =========================================================================
   ; add_path_entry.ps1 edits the raw registry value: ReadRegStr is limited to 1024 characters and
   ; returns an empty string for a longer PATH, which would replace the whole PATH.
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\add_path_entry.ps1" -Scope Machine -Entry "$INSTDIR"'
+  nsExec::ExecToLog '$SYSDIR\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\add_path_entry.ps1" -Scope Machine -Entry "$INSTDIR"'
   Pop $0
   ${If} $0 != 0
     DetailPrint "Warning: could not add $INSTDIR to the machine PATH (exit code $0)"
@@ -812,7 +830,7 @@ Section Uninstall
 
   ; Remove install directory from system PATH. Must run before the resources (including the
   ; script) are deleted below. The script keeps the unexpanded %VAR% entries intact.
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\remove_path_entry.ps1" -Scope Machine -Entry "$INSTDIR"'
+  nsExec::ExecToLog '$SYSDIR\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\remove_path_entry.ps1" -Scope Machine -Entry "$INSTDIR"'
   Pop $0
   ; Notify running applications that environment variables have changed
   SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000

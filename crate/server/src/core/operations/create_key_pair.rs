@@ -13,7 +13,7 @@ use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::elliptic_
 use cosmian_kms_server_database::reexport::{cosmian_kms_crypto::crypto::{
     elliptic_curves::operation::{
         EcKeySpec, create_approved_ecc_key_pair, create_ed25519_key_pair, create_ed448_key_pair
-    }, rsa::operation::create_rsa_key_pair, KeyPair, KeyPairIdentity
+    }, rsa::operation::{MAX_RSA_MODULUS_LENGTH, create_rsa_key_pair}, KeyPair, KeyPairIdentity
 }};
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::{ cosmian_kms_crypto::crypto::{
@@ -45,6 +45,7 @@ use super::{
         check_attributes_rotate_name_type, check_hsm_creation_dates, reject_hsm_rotation_attributes,
     },
     key_ops::ObjectLifecycleExt,
+    work_budget::{rsa_keygen_cost, run_cpu_heavy},
 };
 
 pub(crate) async fn create_key_pair(
@@ -609,8 +610,37 @@ fn generate_key_pair(
     Ok(key_pair)
 }
 
+/// Work units of generating the key pair of `request`: only RSA prime search is expensive.
+fn key_pair_cost(request: &CreateKeyPair) -> u64 {
+    let attributes = [
+        request.common_attributes.as_ref(),
+        request.private_key_attributes.as_ref(),
+        request.public_key_attributes.as_ref(),
+    ];
+    if !attributes
+        .iter()
+        .flatten()
+        .any(|a| a.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA))
+    {
+        return 0;
+    }
+    let bits = attributes
+        .iter()
+        .flatten()
+        .filter_map(|a| a.cryptographic_length)
+        .max()
+        .unwrap_or(0);
+    // An unsupported size is refused at once by `create_rsa_key_pair`: it must not use up the
+    // budget of the request (or wait for a CPU permit).
+    u64::try_from(bits)
+        .ok()
+        .filter(|bits| *bits <= u64::from(MAX_RSA_MODULUS_LENGTH))
+        .map_or(0, rsa_keygen_cost)
+}
+
 /// Runs [`generate_key_pair`] on the blocking pool: RSA prime search (up to
-/// `MAX_RSA_MODULUS_LENGTH` bits) would otherwise stall the HTTP worker for seconds.
+/// `MAX_RSA_MODULUS_LENGTH` bits) would otherwise stall the HTTP worker for seconds. The work
+/// is charged to the request's CPU budget.
 pub(super) async fn spawn_generate_key_pair(
     kms: &KMS,
     request: CreateKeyPair,
@@ -619,11 +649,11 @@ pub(super) async fn spawn_generate_key_pair(
 ) -> KResult<KeyPair> {
     let vendor_id = kms.vendor_id().to_owned();
     let rng = kms.rng.clone();
-    tokio::task::spawn_blocking(move || {
+    let cost = key_pair_cost(&request);
+    Box::pin(run_cpu_heavy("key pair generation", cost, move || {
         generate_key_pair(&vendor_id, request, &private_key_uid, &public_key_uid, &rng)
-    })
+    }))
     .await
-    .map_err(|e| KmsError::Default(format!("key pair generation task failed: {e}")))?
 }
 
 #[cfg(test)]
@@ -716,7 +746,7 @@ mod tests {
     }
 
     /// The server owns the Usage Limits Count: a client Count is ignored on both keys, and
-    /// `GetAttributes` (which prefers the key-block copy) reports the Total.
+    /// `GetAttributes` reports the Total.
     #[tokio::test]
     #[expect(
         clippy::panic_in_result_fn,
@@ -780,12 +810,12 @@ mod tests {
         let request =
             create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, EMPTY_TAGS, 8192, false, None)?;
 
-        let (res, turns) = runtime_turns_during(spawn_generate_key_pair(
+        let (res, turns) = runtime_turns_during(Box::pin(spawn_generate_key_pair(
             &kms,
             request,
             "keygen_off_worker_sk".to_owned(),
             "keygen_off_worker_pk".to_owned(),
-        ))
+        )))
         .await;
         res?;
         if turns < MIN_RUNTIME_TURNS_DURING_OFFLOADED_WORK {

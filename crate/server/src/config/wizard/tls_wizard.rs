@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{config::TlsConfig, result::KResult};
 
+#[derive(Default)]
 pub(crate) struct TlsWizardResult {
     pub(crate) tls: TlsConfig,
     /// CA certificate path when a self-signed PKI was generated.
@@ -36,12 +37,7 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
         .prompt_err()?;
 
     if !enable_tls {
-        return Ok(TlsWizardResult {
-            tls: TlsConfig::default(),
-            generated_ca_cert: None,
-            generated_client_cert: None,
-            generated_client_key: None,
-        });
+        return Ok(TlsWizardResult::default());
     }
 
     let generate_certs: bool = Confirm::with_theme(&theme)
@@ -134,19 +130,14 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
             tls: TlsConfig {
                 tls_cert_file: Some(paths.server_cert),
                 tls_key_file: Some(paths.server_key),
-                tls_chain_file: None,
                 clients_ca_cert_file: if enable_mtls {
                     Some(paths.ca_cert.clone())
                 } else {
                     None
                 },
-                clients_crl_dir: None,
                 tls_cipher_suites: cipher_suites,
                 tls_groups: groups,
-                #[cfg(feature = "non-fips")]
-                tls_p12_file: None,
-                #[cfg(feature = "non-fips")]
-                tls_p12_password: None,
+                ..Default::default()
             },
             generated_ca_cert: Some(paths.ca_cert),
             generated_client_cert: if enable_mtls {
@@ -196,9 +187,6 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
                 tls: TlsConfig {
                     tls_p12_file: Some(PathBuf::from(p12_path)),
                     tls_p12_password: Some(p12_password),
-                    tls_cert_file: None,
-                    tls_key_file: None,
-                    tls_chain_file: None,
                     clients_ca_cert_file: if ca_cert.trim().is_empty() {
                         None
                     } else {
@@ -207,10 +195,9 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
                     clients_crl_dir,
                     tls_cipher_suites: cipher_suites,
                     tls_groups: groups,
+                    ..Default::default()
                 },
-                generated_ca_cert: None,
-                generated_client_cert: None,
-                generated_client_key: None,
+                ..Default::default()
             });
         }
     }
@@ -264,9 +251,7 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
             #[cfg(feature = "non-fips")]
             tls_p12_password: None,
         },
-        generated_ca_cert: None,
-        generated_client_cert: None,
-        generated_client_key: None,
+        ..Default::default()
     })
 }
 

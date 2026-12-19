@@ -202,11 +202,9 @@ pub(crate) async fn decrypt_inner(
                 cryptographic_parameters: Some(cryptographic_parameters),
                 data: Some(data),
                 i_v_counter_nonce: Some(nonce.into()),
-                correlation_value: None,
-                init_indicator: None,
-                final_indicator: None,
                 authenticated_encryption_additional_data: aead.map(Into::into),
                 authenticated_encryption_tag: Some(tag.into()),
+                ..Default::default()
             },
             &user,
         )

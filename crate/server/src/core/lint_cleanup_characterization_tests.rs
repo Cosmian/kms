@@ -319,9 +319,7 @@ async fn characterization_revoke_destroyed_key_with_compromise_becomes_destroyed
     kms.destroy(
         Destroy {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-            remove: false,
-            cascade: false,
-            expected_object_type: None,
+            ..Default::default()
         },
         &user,
     )

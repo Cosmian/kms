@@ -160,10 +160,8 @@ mod tests {
 
     use cosmian_kms_server::{
         config::{
-            AuthVerifierConfig, AzureEkmConfig, ClapConfig, GoogleCseConfig, HttpConfig,
-            IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, LoggingConfig, MainDBConfig,
-            OidcConfig, ProxyConfig, RolesConfig, SocketServerConfig, TlsConfig, UiConfig,
-            WorkspaceConfig,
+            ClapConfig, GoogleCseConfig, HttpConfig, IdpAuthConfig, LoggingConfig, MainDBConfig,
+            OidcConfig, ProxyConfig, SocketServerConfig, TlsConfig, UiConfig, WorkspaceConfig,
         },
         routes::aws_xks::AwsXksConfig,
     };
@@ -173,20 +171,15 @@ mod tests {
     #[test]
     fn test_toml() {
         let config = ClapConfig {
-            config_path: None,
             db: MainDBConfig {
                 database_type: Some("[redis-findex, postgresql,...]".to_owned()),
                 database_url: Some("[redis urls]".to_owned()),
                 sqlite_path: PathBuf::from("[sqlite path]"),
-                max_connections: None,
                 #[cfg(feature = "non-fips")]
                 redis_master_password: Some("[redis master password]".to_owned()),
-                #[cfg(feature = "non-fips")]
-                clear_database: false,
                 unwrapped_cache_max_age: 15,
                 unwrapped_cache_max_size: 1000,
-                unwrapped_cache_max_ttl: None,
-                disable_unwrapped_cache: false,
+                ..Default::default()
             },
             socket_server: SocketServerConfig {
                 start: false,
@@ -203,12 +196,8 @@ mod tests {
             http: HttpConfig {
                 port: 443,
                 hostname: "[hostname]".to_owned(),
-                api_token_id: None,
                 rate_limit_per_second: Some(100),
-                insecure_allow_unauthenticated: false,
-                cors_allowed_origins: None,
-                http_workers: None,
-                jwks_enabled: false,
+                ..Default::default()
             },
             proxy: ProxyConfig {
                 url: Some("https://proxy.example.com:8080".to_owned()),
@@ -226,7 +215,6 @@ mod tests {
                 // SPIRE OIDC Discovery Provider) issuing JWT-SVIDs with no `email` claim.
                 jwt_svid_auth: false,
             },
-            auth_verifier: AuthVerifierConfig::default(),
             ui_config: UiConfig {
                 enable: true,
                 index_html_folder: Some("[ui index html folder]".to_owned()),
@@ -239,56 +227,30 @@ mod tests {
                 },
             },
             google_cse_config: GoogleCseConfig {
-                enable: false,
-                disable_tokens_validation: false,
                 incoming_url_whitelist: Some(vec![
                     "[kacls_url_1]".to_owned(),
                     "[kacls_url_2]".to_owned(),
                 ]),
-                migration_key: None,
                 privileged_users: Some(vec!["[admin_email_1]".to_owned()]),
+                ..Default::default()
             },
-            azure_ekm_config: AzureEkmConfig {
-                enable: false,
-                path_prefix: None,
-                disable_client_auth: false,
-                proxy_vendor: String::new(),
-                proxy_name: String::new(),
-                ekm_vendor: String::new(),
-                ekm_product: String::new(),
-            },
-            jwks_endpoint: JwksEndpointConfig::default(),
             kms_public_url: Some("[kms_public_url]".to_owned()),
             workspace: WorkspaceConfig {
                 root_data_path: PathBuf::from("[root data path]"),
                 tmp_path: PathBuf::from("[tmp path]"),
             },
             default_username: "[default username]".to_owned(),
-            force_default_username: false,
             region_role: cosmian_kms_server::config::RegionRole::Leader,
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
-            kmip_policy: KmipPolicyConfig::default(),
             ms_dke_service_url: Some("[ms dke service url]".to_owned()),
             logging: LoggingConfig {
                 rust_log: Some("info,cosmian_kms=debug".to_owned()),
                 otlp: Some("http://localhost:4317".to_owned()),
-                quiet: false,
-                log_to_syslog: false,
                 rolling_log_dir: Some(PathBuf::from("[rolling log dir]")),
                 rolling_log_name: Some("kms_log".to_owned()),
-                enable_metering: false,
                 environment: Some("development".to_owned()),
-                ansi_colors: false,
-                otlp_allow_insecure: false,
+                ..Default::default()
             },
-            info: false,
-            hsm: cosmian_kms_server::config::HsmConfig {
-                hsm_model: String::new(),
-                hsm_admin: vec![],
-                hsm_slot: vec![],
-                hsm_password: vec![],
-            },
-            hsm_instances: vec![],
             aws_xks_config: AwsXksConfig {
                 enable: true,
                 region: Some("us-east-1".to_owned()),
@@ -299,11 +261,6 @@ mod tests {
                 ),
             },
             key_encryption_key: Some("key wrapping key".to_owned()),
-            default_unwrap_type: None,
-            non_revocable_key_id: None,
-            privileged_users: None,
-            roles: RolesConfig::default(),
-            print_default_config: false,
             ..ClapConfig::default()
         };
 

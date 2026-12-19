@@ -48,6 +48,7 @@ use crate::{
         operations::{
             key_ops::crypto_op::ObjectLifecycleExt,
             mac::{compute_hmac, hmac_algorithm_to_hashing},
+            work_budget::run_cpu_heavy,
         },
         retrieve_object_utils::user_has_permission,
         uid_utils::ObjectHandle,
@@ -96,6 +97,12 @@ pub(crate) async fn derive_key(
         DerivationMethod::Asymmetric_Key => kms_bail!(KmsError::NotSupported(
             "DeriveKey: asymmetric derivation is not supported in FIPS mode".to_owned(),
         )),
+        DerivationMethod::NIST800_108C => {
+            Box::pin(super::derive_key_hsm::derive_key_nist800_108c(
+                kms, request, user,
+            ))
+            .await
+        }
         _ => kms_bail!(KmsError::Kmip21Error(
             ErrorReason::Feature_Not_Supported,
             format!(
@@ -683,7 +690,7 @@ fn decrement_usage_limits_in_attributes(attributes: &mut Attributes, data_len: u
     }
 }
 
-fn requested_derived_object_id(attributes: &Attributes) -> String {
+pub(super) fn requested_derived_object_id(attributes: &Attributes) -> String {
     attributes
         .unique_identifier
         .as_ref()
@@ -1089,11 +1096,14 @@ async fn derive_pbkdf2_blocking(
 ) -> KResult<Zeroizing<Vec<u8>>> {
     let key = Zeroizing::new(key.to_vec());
     let salt = salt.to_vec();
-    tokio::task::spawn_blocking(move || {
-        derive_pbkdf2(&key, &salt, iterations, length, hashing_algorithm)
-    })
+    let blocks = u64::try_from(length.div_ceil(get_message_digest(hashing_algorithm)?.size()))
+        .unwrap_or(u64::MAX);
+    run_cpu_heavy(
+        "PBKDF2 derivation",
+        u64::from(iterations).saturating_mul(blocks),
+        move || derive_pbkdf2(&key, &salt, iterations, length, hashing_algorithm),
+    )
     .await
-    .map_err(|e| KmsError::Default(format!("PBKDF2 derivation task failed: {e}")))?
 }
 
 /// HKDF key derivation using OpenSSL's native HKDF implementation
