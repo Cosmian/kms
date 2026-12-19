@@ -72,7 +72,7 @@ The database records two versions. `db_version` is the newest KMS that wrote it 
 
 Startup is refused only when `min_compatible_version` is newer than the binary. A database without `min_compatible_version` (written before it existed) is refused whenever `db_version` is newer, exactly as before. A 5.30.x patch rollback, or any rollback to a release inside the compatibility window, therefore starts: `db_version` stays at the newer release and the older binary leaves the newer schema untouched (no DDL, no purge).
 
-A newer release that stopped in the middle of a migration (state `upgrading`) is always refused by an older binary, even inside the compatibility window: resume the migration with the newer release, or restore the pre-upgrade backup.
+An interrupted upgrade is not a completed migration. If the state is `upgrading`, binaries that read `upgrading_to` refuse startup when that target is newer, even if `db_version` has not advanced. The original 5.30.0 release does not read `upgrading_to` and can miss that case. Resume the migration with the same or a newer release, or restore the pre-upgrade backup before starting the older release.
 
 ## Clustered MySQL databases created before 5.14.0
 

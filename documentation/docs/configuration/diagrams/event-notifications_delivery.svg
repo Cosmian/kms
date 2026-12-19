@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="460" viewBox="0 0 820 460" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Delivery of a revoked event to a webhook, with a retry</title>
+  <desc id="d">A KMIP client revokes a key and gets its response before any event is sent. The operation then queues a revoked event, the dispatcher posts the signed CloudEvent to the webhook, and retries with backoff after a 503 until the webhook answers 200.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .bad{fill:#cf222e}
+      .ok{fill:#1a7f37}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="7" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="171" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="335" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="499" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="663" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="82" y1="68" x2="82" y2="444"/>
+    <line class="life" x1="246" y1="68" x2="246" y2="444"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="444"/>
+    <line class="life" x1="574" y1="68" x2="574" y2="444"/>
+    <line class="life" x1="738" y1="68" x2="738" y2="444"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M82 112H241" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M241 156H87" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M246 200H410" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 244H574" marker-end="url(#ah)"/>
+    <path class="edge" d="M574 288H733" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M733 332H579" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M574 376H733" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M733 420H579" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="7" y="16" width="150" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="7" y="16" width="150" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="23" y="32" width="20" height="20"/>
+    <text class="t" x="51" y="47">KMIP client</text>
+    <rect x="171" y="16" width="150" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="171" y="16" width="150" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="183" y="32" width="20" height="20"/>
+    <text class="t" x="211" y="47">KMS operation</text>
+    <rect x="335" y="16" width="150" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="335" y="16" width="150" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <text class="t" x="410" y="47" text-anchor="middle">Event queue</text>
+    <rect x="499" y="16" width="150" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="499" y="16" width="150" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-gear" x="521" y="32" width="20" height="20"/>
+    <text class="t" x="549" y="47">Dispatcher</text>
+    <rect x="663" y="16" width="150" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="663" y="16" width="150" height="4" fill="#6e7781" clip-path="url(#c5)"/>
+    <use href="#i-server" x="689" y="32" width="20" height="20"/>
+    <text class="t" x="717" y="47">Webhook</text>
+    <rect x="241" y="104" width="10" height="52" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="733" y="280" width="10" height="52" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.2"/>
+    <rect x="733" y="368" width="10" height="52" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="164" y="104" text-anchor="middle">Revoke</text>
+    <circle cx="60" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="60" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="164" y="148" text-anchor="middle">RevokeResponse</text>
+    <circle cx="263" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="263" y="160" text-anchor="middle">2</text>
+    <text class="lbl" x="328" y="192" text-anchor="middle">revoked event</text>
+    <circle cx="224" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="224" y="204" text-anchor="middle">3</text>
+    <text class="lbl" x="492" y="236" text-anchor="middle">event</text>
+    <circle cx="388" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="248" text-anchor="middle">4</text>
+    <text class="lbl" x="656" y="280" text-anchor="middle">POST signed CloudEvent</text>
+    <circle cx="552" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="552" y="292" text-anchor="middle">5</text>
+    <text class="lbl bad" x="656" y="324" text-anchor="middle">503</text>
+    <circle cx="755" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="755" y="336" text-anchor="middle">6</text>
+    <text class="lbl" x="656" y="368" text-anchor="middle">retry with backoff</text>
+    <circle cx="552" cy="376" r="10" fill="#f14611"/>
+    <text class="num" x="552" y="380" text-anchor="middle">7</text>
+    <text class="lbl ok" x="656" y="412" text-anchor="middle">200</text>
+    <circle cx="755" cy="420" r="10" fill="#f14611"/>
+    <text class="num" x="755" y="424" text-anchor="middle">8</text>
+  </g>
+</svg>

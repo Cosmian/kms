@@ -79,17 +79,16 @@ impl ExportByokAction {
         // Export the key wrapped with the KEK
         // export the object
         let export_params = ExportObjectParams {
-            unwrap: false, // `wrapping_key_id` is ignored if `unwrap` is true
+            // `wrapping_key_id` is ignored when `unwrap` (default: false) is true
             wrapping_key_id: Some(&self.kek_id),
-            allow_revoked: false,
             key_format_type,
-            encode_to_ttlv: false,
             wrapping_cryptographic_parameters: Some(CryptographicParameters {
                 cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                 padding_method: Some(PaddingMethod::None),
                 hashing_algorithm: Some(HashingAlgorithm::SHA1),
                 ..CryptographicParameters::default()
             }),
+            ..Default::default()
         };
 
         let (_id, object, _) =

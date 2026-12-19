@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="340" viewBox="0 0 820 340" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">strongSwan peers authenticate IKEv2 with private keys held in Eviden KMS</title>
+  <desc id="d">Two strongSwan peers in separate network namespaces run an IKEv2 exchange authenticated by RSA signatures. Each peer's charon loads the pkcs11 plugin, which calls libcosmian_pkcs11; every signature is a KMIP Sign operation answered by Eviden KMS, so neither private key exists as a file on the peers.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+  </defs>
+    <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M224 86L596 86"/>
+    <path class="edge hot" d="M124 142L124 275L310 275" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M696 142L696 275L510 275" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="24" y="30" width="200" height="112" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="124" y="70" text-anchor="middle">Peer left (netns)</text>
+    <text class="s" x="124" y="92" text-anchor="middle">charon-systemd</text>
+    <text class="s" x="124" y="110" text-anchor="middle">pkcs11 plugin +</text>
+    <text class="s" x="124" y="128" text-anchor="middle">libcosmian_pkcs11</text>
+    <rect x="596" y="30" width="200" height="112" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="696" y="70" text-anchor="middle">Peer right (netns)</text>
+    <text class="s" x="696" y="92" text-anchor="middle">charon-systemd</text>
+    <text class="s" x="696" y="110" text-anchor="middle">pkcs11 plugin +</text>
+    <text class="s" x="696" y="128" text-anchor="middle">libcosmian_pkcs11</text>
+    <rect x="310" y="220" width="200" height="112" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="410" y="264" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="410" y="284" text-anchor="middle">holds both RSA keys</text>
+    <text class="s" x="410" y="302" text-anchor="middle">signs on request</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="300" y="64" width="220" height="44" rx="9"/>
+    <text class="lbl" x="410" y="82" text-anchor="middle" fill="#1a1a1a">IKEv2 IKE_AUTH</text>
+    <text class="s" x="410" y="100" text-anchor="middle">RSA PKCS#1 v1.5 signatures</text>
+    <rect class="pill" x="130" y="238" width="130" height="22" rx="9"/>
+    <text class="lbl" x="195" y="254" text-anchor="middle" fill="#1a1a1a">KMIP Sign</text>
+    <rect class="pill" x="560" y="238" width="130" height="22" rx="9"/>
+    <text class="lbl" x="625" y="254" text-anchor="middle" fill="#1a1a1a">KMIP Sign</text>
+  </g>
+</svg>

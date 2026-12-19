@@ -73,6 +73,37 @@ pub(crate) async fn destroy_operation(
     Ok(DestroyResponse { unique_identifier })
 }
 
+/// Refuse to destroy the HSM key `uid` while stored objects are wrapped by it: their wrapped
+/// key material could never be opened again.
+///
+/// Looks across all owners (`find_all_wrapped_by`): an HSM key is administered by the HSM
+/// admins, and a hidden dependant of another user is exactly what must not be lost. Objects
+/// already destroyed hold no key material and do not count.
+async fn refuse_destroying_wrapping_key(kms: &KMS, uid: &str) -> KResult<()> {
+    let mut live = Vec::new();
+    for dependant in kms.database.find_all_wrapped_by(uid).await? {
+        if let Some(owm) = kms.database.retrieve_object(&dependant).await?
+            && !matches!(
+                owm.effective_state(),
+                State::Destroyed | State::Destroyed_Compromised
+            )
+        {
+            live.push(dependant);
+        }
+    }
+    if let Some(first) = live.first() {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Permission_Denied,
+            format!(
+                "key {uid} wraps {} object(s) (e.g. {first}): destroying it would make them \
+                 unreadable",
+                live.len()
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// This function is called recursively to destroy all the objects
 /// that are linked to the object being destroyed
 #[async_recursion(?Send)]
@@ -108,6 +139,7 @@ pub(crate) async fn recursively_destroy_object(
                     "Only HSM admins can destroy HSM key `{uid}`"
                 )));
             }
+            refuse_destroying_wrapping_key(kms, &uid).await?;
             kms.database.delete(&uid).await?;
             kms.publish_event(EventType::Destroyed, &uid, user, &[])
                 .await;
@@ -161,6 +193,21 @@ pub(crate) async fn recursively_destroy_object(
             return Err(KmsError::Kmip21Error(
                 ErrorReason::Wrong_Key_Lifecycle_State,
                 "DENIED".to_owned(),
+            ));
+        }
+        // A rotation-retired Azure EKM key may still protect Azure data: it must be revoked
+        // explicitly (after its Managed HSM reference is gone) before it can be destroyed.
+        if effective_state == State::Deactivated
+            && owm.attributes().revocation_reason.is_none()
+            && kms.is_azure_ekm_key(owm.id()).await?
+        {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Permission_Denied,
+                format!(
+                    "Destroy: key {} is bound to Azure EKM; revoke it explicitly once no Azure \
+                     data is wrapped under it",
+                    owm.id()
+                ),
             ));
         }
 

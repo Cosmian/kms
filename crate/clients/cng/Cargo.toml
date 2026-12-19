@@ -30,10 +30,11 @@ doctest = false
 non-fips = ["ckms/non-fips", "test_kms_server/non-fips"]
 
 [dependencies]
-base64 = { workspace = true }
 bitflags = { workspace = true }
 ckms = { workspace = true }
 cosmian_logger = { workspace = true }
+openssl = { workspace = true }
+pem = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 uuid = { workspace = true, features = ["v4"] }
@@ -44,6 +45,7 @@ windows-sys = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
   "Win32_System_LibraryLoader",
   "Win32_System_Registry",
 ] }

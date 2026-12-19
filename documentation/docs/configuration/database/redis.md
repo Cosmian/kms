@@ -96,7 +96,7 @@ Instead it stores:
 | Searchable indexes | Findex encrypted indexes (Redis is used as the Findex memory layer) |
 | Database metadata | Internal keys holding the database state (`ready`/`upgrading`) and version |
 | Ceremony records | Encrypted records under key names obfuscated with the master key |
-| Server parameters | AES-256-GCM encrypted under the database key at `kms::parameter::<name>` (e.g. the KV/SSH identifier key); the first value written wins across replicas |
+| Server parameters | AES-256-GCM encrypted under the database key at `kms::parameter::<name>`; initialization keys (such as `kv_metadata_uid_key`) keep the first value written, while mutable markers (such as `kek_row_bound`) are replaced in place |
 | Web UI session revocations | `ui_session_revoked:<sid>` keys with a time-to-live equal to the session's remaining lifetime |
 | KDF salt | `kms_kdf_salt`: 16 non-secret random bytes, the salt of the master-key derivation (see above); not removed when the database is cleared |
 

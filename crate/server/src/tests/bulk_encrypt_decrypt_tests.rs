@@ -180,10 +180,7 @@ fn encrypt_request(
         i_v_counter_nonce: (block_cipher_mode == BlockCipherMode::CBC)
             .then(|| vec![0; 16])
             .map(Into::into),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
+        ..Default::default()
     }
 }
 
@@ -204,10 +201,6 @@ fn decrypt_request(
         i_v_counter_nonce: (block_cipher_mode == BlockCipherMode::CBC)
             .then(|| vec![0; 16])
             .map(Into::into),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
-        authenticated_encryption_tag: None,
+        ..Default::default()
     }
 }

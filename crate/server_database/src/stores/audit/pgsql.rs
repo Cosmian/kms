@@ -55,10 +55,7 @@ use super::{audit_queries, row::event_from_row};
 use crate::{
     db_error,
     error::{DbError, DbResult},
-    stores::sql::{
-        is_pg_retryable_error, pg_retry_backoff_ms, pg_url_verifies_server_cert,
-        prepare_pg_connection,
-    },
+    stores::sql::{pg_retry_backoff_ms, pg_url_verifies_server_cert, prepare_pg_connection},
 };
 
 /// The SQL text of the named audit query.
@@ -859,10 +856,7 @@ impl AuditSink for PgAuditSink {
             .await
             {
                 Ok(outcome) => return Ok(outcome),
-                Err(e)
-                    if is_pg_retryable_error(&e.to_string())
-                        && attempt + 1 < crate::stores::sql::PG_MAX_RETRIES =>
-                {
+                Err(e) if e.is_transient() && attempt + 1 < crate::stores::sql::PG_MAX_RETRIES => {
                     let delay = pg_retry_backoff_ms(attempt);
                     tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                     last_err = Some(e);

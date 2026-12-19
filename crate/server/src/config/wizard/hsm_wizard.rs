@@ -1,6 +1,7 @@
 //! HSM configuration step of the KMS configuration wizard.
 
 use dialoguer::{Confirm, Input, Select, theme::ColorfulTheme};
+use strum::VariantArray as _;
 
 use super::PromptResultExt;
 use crate::{

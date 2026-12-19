@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{CryptographicUsageMask, HashingAlgorithm, PaddingMethod, State},
+        kmip_0::kmip_types::{CryptographicUsageMask, PaddingMethod, State},
         kmip_2_1::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
@@ -15,7 +15,7 @@ use cosmian_kms_server_database::reexport::{
         symmetric::rfc5649::rfc5649_unwrap,
         wrap::{decode_unwrapped_key, unwrap_key_block},
     },
-    cosmian_kms_interfaces::{CryptoAlgorithm, ObjectWithMetadata},
+    cosmian_kms_interfaces::{CryptoOracle, InterfaceError, ObjectWithMetadata},
 };
 use cosmian_logger::{debug, warn};
 
@@ -25,7 +25,8 @@ use crate::{
         otel_metrics::outcome_label,
         uid_utils::ObjectHandle,
         wrapping::{
-            is_server_kek, is_wrapped_by_server_kek, take_row_binding,
+            ecdh_kek::{ecdh_kek_unwrap, is_ecdh_kek},
+            is_stored_object_kek, take_row_binding,
             wrap::requested_hsm_algorithm,
         },
     },
@@ -66,7 +67,13 @@ pub(crate) async fn unwrap_stored_object(
     kms: &KMS,
     user: &UserId,
 ) -> KResult<()> {
-    let kek_wrapped = is_wrapped_by_server_kek(kms, object);
+    let wrapping_uid = object.wrapping_key_uid();
+    let kek_wrapped = wrapping_uid
+        .as_deref()
+        .is_some_and(|uid| is_stored_object_kek(kms, uid));
+    if !kek_wrapped && wrapping_uid.is_some_and(|w| ObjectHandle::from(w.as_str()).is_hsm()) {
+        refuse_hsm_bound(uid, kms).await?;
+    }
     unwrap(object, kms, user, true).await?;
     if kek_wrapped && take_row_binding(object).as_deref() != Some(uid) {
         return Err(KmsError::ServerError(format!(
@@ -191,13 +198,58 @@ fn unwrapping_key_uid(key_block: &KeyBlock) -> KResult<String> {
         .to_string())
 }
 
+/// Refuse a stored object marked `hsm-bound` that sits under a non-server HSM key.
+///
+/// Secondary to the key-side [`refuse_distribution_kek`]: it gives a clearer error, and also
+/// covers an `hsm-bound` object wrapped by an ordinary HSM key. The attributes are not in the
+/// wrapped `Object`, so this reads the row: only paid for objects wrapped by a non-server HSM key.
+async fn refuse_hsm_bound(uid: &str, kms: &KMS) -> KResult<()> {
+    let hsm_bound = kms
+        .database
+        .retrieve_object(uid)
+        .await?
+        .is_some_and(|owm| owm.attributes().is_hsm_bound(kms.vendor_id()));
+    if hsm_bound {
+        return Err(KmsError::NotSupported(format!(
+            "object {uid} is hsm-bound: it can only be unwrapped inside an HSM (Import with an \
+             hsm:: unique identifier)"
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse to wrap or open any plaintext under the HSM key `uid` when it is a distribution KEK
+/// (a key with a `CKA_UNWRAP_TEMPLATE`).
+///
+/// Such a key must only wrap and unwrap inside an HSM. The check is key-side on purpose: an
+/// exported wrapped key carries no `hsm-bound` marker, and unwrapping it through the KMS would
+/// otherwise read `CKA_VALUE`, which a mere `CKA_UNWRAP` allows. Fails closed: a key whose
+/// template cannot be read is refused.
+pub(crate) async fn refuse_distribution_kek(
+    crypto_oracle: &dyn CryptoOracle,
+    uid: &str,
+) -> KResult<()> {
+    match crypto_oracle.is_distribution_kek(uid).await {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(KmsError::NotSupported(format!(
+            "key {uid} is a distribution KEK: it can only be used inside an HSM (DeriveKey, or \
+             Import with an hsm:: unique identifier)"
+        ))),
+        // a missing key keeps its own error
+        Err(e @ InterfaceError::ItemNotFound(_)) => Err(e.into()),
+        Err(e) => Err(KmsError::NotSupported(format!(
+            "key {uid}: cannot tell whether it is a distribution KEK, refusing: {e}"
+        ))),
+    }
+}
+
 /// Is `uid`, the wrapping key UID recorded in a stored key block, the server
 /// `key_encryption_key` (or its `_pk` public key), usable by every user (stored objects only)?
 ///
 /// Literal match only: the key a UID resolves to through a link is never exempt, since the
 /// link of a user-made public key or certificate is caller-controlled.
 fn is_exempt_server_kek(kms: &KMS, allow_server_kek: bool, uid: &str) -> bool {
-    allow_server_kek && is_server_kek(kms, uid)
+    allow_server_kek && is_stored_object_kek(kms, uid)
 }
 
 /// Fetch the database key `unwrapping_key_uid` (the private key for a public key or
@@ -335,7 +387,7 @@ async fn unwrap_using_kms(
 ///
 /// Unwrapping decrypts with the HSM key: it requires the same explicit `Decrypt` grant (or HSM
 /// ownership) as a direct KMIP Decrypt, except for the server KEK on stored objects.
-async fn authorize_oracle_unwrap(
+pub(crate) async fn authorize_oracle_unwrap(
     kms: &KMS,
     user: &UserId,
     unwrapping_key_uid: &str,
@@ -385,17 +437,20 @@ async fn unwrap_using_crypto_oracle(
         p.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA)
             && p.padding_method == Some(PaddingMethod::None)
     });
-    let requested = match hybrid {
-        Some(p) if p.hashing_algorithm == Some(HashingAlgorithm::SHA1) => {
-            Some(CryptoAlgorithm::RsaOaepSha1)
-        }
-        Some(_) => Some(CryptoAlgorithm::RsaOaepSha256),
-        None => requested_hsm_algorithm(params)?,
+    // ECDH wrapping selects no HSM algorithm: `requested_hsm_algorithm` would refuse it
+    let requested = if is_ecdh_kek(params) {
+        None
+    } else {
+        requested_hsm_algorithm(params)?
     };
     let lock = kms.crypto_oracles.read().await;
     let crypto_oracle = lock.get(prefix).ok_or_else(|| {
         KmsError::InvalidRequest(format!("Encrypt: unknown crypto oracle prefix: {prefix}"))
     })?;
+    // The server KEK unwraps stored objects through the oracle: exempt, and no extra HSM call.
+    if !is_stored_object_kek(kms, unwrapping_key_uid) {
+        refuse_distribution_kek(crypto_oracle.as_ref(), unwrapping_key_uid).await?;
+    }
     let (wrapped_key, wk) = if hybrid.is_some() {
         let bits = crypto_oracle
             .get_key_metadata(unwrapping_key_uid)
@@ -410,24 +465,30 @@ async fn unwrap_using_crypto_oracle(
     } else {
         (wrapped_key.as_slice(), [].as_slice())
     };
-    let plaintext: KResult<_> = match crypto_oracle
-        .decrypt(unwrapping_key_uid, wrapped_key, requested.clone(), None)
-        .await
-    {
-        Ok(plaintext) => Ok(plaintext),
-        Err(e) if requested.is_some() => {
-            // GCM tags, the KW/KWP integrity check and OAEP all fail closed on the wrong mode.
-            warn!(
-                "unwrap: declared {requested:?} failed for key wrapped by {unwrapping_key_uid} \
-                 ({e}); retrying with the HSM default for objects wrapped before HSM wrapping \
-                 honoured the requested mode"
-            );
-            crypto_oracle
-                .decrypt(unwrapping_key_uid, wrapped_key, None, None)
-                .await
-                .map_err(|_retry_error| e.into())
+    let plaintext: KResult<_> = if is_ecdh_kek(params) {
+        // `e_pk ‖ wk`: the HSM re-derives the wrapping value, which comes back only wrapped
+        // under an ECDH key
+        ecdh_kek_unwrap(kms, crypto_oracle.as_ref(), unwrapping_key_uid, wrapped_key).await
+    } else {
+        match crypto_oracle
+            .decrypt(unwrapping_key_uid, wrapped_key, requested.clone(), None)
+            .await
+        {
+            Ok(plaintext) => Ok(plaintext),
+            Err(e) if requested.is_some() => {
+                // GCM tags, the KW/KWP integrity check and OAEP all fail closed on the wrong mode.
+                warn!(
+                    "unwrap: declared {requested:?} failed for key wrapped by \
+                     {unwrapping_key_uid} ({e}); retrying with the HSM default for objects \
+                     wrapped before HSM wrapping honoured the requested mode"
+                );
+                crypto_oracle
+                    .decrypt(unwrapping_key_uid, wrapped_key, None, None)
+                    .await
+                    .map_err(|_retry_error| e.into())
+            }
+            Err(e) => Err(e.into()),
         }
-        Err(e) => Err(e.into()),
     };
     if let Some(metrics) = &kms.metrics {
         let model =

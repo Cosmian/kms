@@ -14,6 +14,11 @@
     4b. the install lives under Program Files, standard users cannot write the binary and
        cannot read data, logs or kms.toml, the database is created in <dir>\data (not in
        %SystemRoot%\System32\cosmian-kms), and the service restarts on failure,
+    4c. the service writes a rolling log file in <dir>\logs holding the start banner and the
+       OpenSSL provider line (the SCM start-up loads the providers),
+    4d. cosmian_kms --support-bundle, run from a console while the service runs, writes a
+       bundle that contains the rolling log,
+    4e. cosmian_kms upgrade is refused with a pointer to the installer,
     5. FIPS variant: without OPENSSL_* the server must refuse to start (fail closed),
     6. FIPS variant: openssl\cosmian_kms_fips.cmd starts a working server on its own,
     7. a silent reinstall over the running install keeps the edited kms.toml and writes the
@@ -281,6 +286,78 @@ function Assert-LauncherWorks {
     }
 }
 
+# The service writes rolling log files under <dir>\logs (installer sets rolling_log_dir). The start
+# banner and the provider line are logged by the start-up shared with the console path, so
+# this also proves the SCM path loads the OpenSSL providers.
+function Assert-RollingLogFile {
+    param([string]$Dir, [string]$Variant)
+    Write-Step "Rolling log file and OpenSSL provider of the service"
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $Dir "logs") -Filter "kms.*" -File -ErrorAction SilentlyContinue)
+    if ($files.Count -eq 0) { throw "no rolling log file kms.* in $Dir\logs" }
+    $text = ($files | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
+    if ($text -notmatch [regex]::Escape("Starting Cosmian KMS server")) {
+        throw "the rolling log has no start banner"
+    }
+    $provider = if ($Variant -eq "fips") { "Load FIPS provider" } else { "Load legacy provider" }
+    if ($text -notmatch [regex]::Escape($provider)) {
+        throw "the rolling log has no '$provider' line: the service did not load the OpenSSL provider"
+    }
+    Write-Host "OK: rolling log $($files[0].Name) holds the start banner and '$provider'"
+}
+
+# `cosmian_kms --support-bundle` run from a console while the service runs: it writes the
+# bundle into the working directory and must be able to read the live log file.
+function Assert-HostSupportBundle {
+    param([string]$Dir, [string]$Variant)
+    Write-Step "Host support bundle (--support-bundle)"
+    $work = Join-Path $env:TEMP "kms-support-bundle-test"
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path $work | Out-Null
+    try {
+        $stdout = Join-Path $work "stdout.txt"
+        if ($Variant -eq "fips") {
+            $launcher = Join-Path $Dir "openssl\cosmian_kms_fips.cmd"
+            $p = Start-Process -FilePath $env:ComSpec `
+                -ArgumentList "/c `"`"$launcher`" -c `"$Dir\kms.toml`" --support-bundle`"" `
+                -WorkingDirectory $work -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout
+        } else {
+            $p = Start-Process -FilePath (Join-Path $Dir "cosmian_kms.exe") `
+                -ArgumentList "-c", "`"$Dir\kms.toml`"", "--support-bundle" `
+                -WorkingDirectory $work -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout
+        }
+        $out = Get-Content -LiteralPath $stdout -Raw
+        if ($p.ExitCode -ne 0) { throw "--support-bundle exited with code $($p.ExitCode): $out" }
+        if ($out -notmatch "Support bundle written to") { throw "unexpected --support-bundle output: $out" }
+        $bundles = @(Get-ChildItem -LiteralPath $work -Filter "kms-support-bundle-*.tar.gz" -File)
+        if ($bundles.Count -ne 1) { throw "expected exactly one bundle in $work, found $($bundles.Count)" }
+        $magic = [System.IO.File]::ReadAllBytes($bundles[0].FullName)[0..1]
+        if ($magic[0] -ne 0x1f -or $magic[1] -ne 0x8b) { throw "the bundle is not a gzip file" }
+        $listing = (& tar.exe -tzf $bundles[0].FullName) -join "`n"
+        if ($LASTEXITCODE -ne 0) { throw "tar.exe could not list the bundle" }
+        if ($listing -notmatch "/logs/kms\.") { throw "the bundle holds no log file:`n$listing" }
+        Write-Host "OK: support bundle $($bundles[0].Name) written with the rolling log"
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# `cosmian_kms upgrade` only supports Linux packages: Windows must point to the installer.
+function Assert-UpgradeRefused {
+    param([string]$Dir)
+    Write-Step "cosmian_kms upgrade is refused with a pointer to the installer"
+    $stderr = Join-Path $env:TEMP "kms-upgrade-stderr.txt"
+    try {
+        $p = Start-Process -FilePath (Join-Path $Dir "cosmian_kms.exe") -ArgumentList "upgrade" `
+            -Wait -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
+        $err = Get-Content -LiteralPath $stderr -Raw
+        if ($p.ExitCode -ne 1) { throw "upgrade exited with code $($p.ExitCode), expected 1: $err" }
+        if ($err -notmatch "run the new installer") { throw "unexpected upgrade message: $err" }
+        Write-Host "OK: upgrade refused, pointing to the installer"
+    } finally {
+        Remove-Item -LiteralPath $stderr -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Test-ServiceAbsent {
     & sc.exe query $ServiceName | Out-Null
     return ($LASTEXITCODE -eq 1060)
@@ -322,6 +399,9 @@ try {
     Assert-PackageLayout -Dir $installedDir -Variant $Variant
     if ($Variant -eq "fips") { Assert-ServiceEnvironment -Dir $installedDir }
     Assert-ServiceAnswers -Dir $installedDir
+    Assert-RollingLogFile -Dir $installedDir -Variant $Variant
+    Assert-HostSupportBundle -Dir $installedDir -Variant $Variant
+    Assert-UpgradeRefused -Dir $installedDir
     Assert-InstallLocationAndData -Dir $installedDir -LegacyBefore $legacyBefore
     if ($Variant -eq "fips") {
         Assert-FailsClosedWithoutProvider -Dir $installedDir

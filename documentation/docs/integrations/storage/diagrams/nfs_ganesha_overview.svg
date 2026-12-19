@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="412" viewBox="0 0 820 412" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Ganesha fetches the fscrypt key from the KMS and applies it to a CephFS export</title>
+  <desc id="d">NFS-Ganesha opens a mutually authenticated TLS connection to the KMS and sends a KMIP Get for the export key id. The KMS returns the raw 32-byte symmetric key. Ganesha sets the fscrypt policy and key on the export root through libcephfs and the encrypted root is attached. With no key or a wrong key the export is not made available.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="60" y="16" width="180" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="320" y="16" width="180" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="580" y="16" width="180" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="150" y1="68" x2="150" y2="396"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="396"/>
+    <line class="life" x1="670" y1="68" x2="670" y2="396"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M405 108H155" marker-end="url(#ah)"/>
+    <path class="edge" d="M405 152H155" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M155 196H405" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M415 256H665" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M665 300H415" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="60" y="16" width="180" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="60" y="16" width="180" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="90" y="32" width="20" height="20"/>
+    <text class="t" x="118" y="47">Eviden KMS</text>
+    <rect x="320" y="16" width="180" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="320" y="16" width="180" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-server" x="350" y="32" width="20" height="20"/>
+    <text class="t" x="378" y="47">NFS-Ganesha</text>
+    <rect x="580" y="16" width="180" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="580" y="16" width="180" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="610" y="32" width="20" height="20"/>
+    <text class="t" x="638" y="47">CephFS</text>
+    <rect x="340" y="324" width="400" height="48" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="s" x="540" y="343" text-anchor="middle">No key or wrong key:</text>
+    <text class="s" x="540" y="359" text-anchor="middle">the export is not made available</text>
+    <text class="lbl" x="280" y="100" text-anchor="middle">Mutual TLS handshake</text>
+    <circle cx="432" cy="108" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="112" text-anchor="middle">1</text>
+    <text class="lbl" x="280" y="144" text-anchor="middle">Get kmip_key_id</text>
+    <circle cx="432" cy="152" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="156" text-anchor="middle">2</text>
+    <text class="lbl" x="280" y="188" text-anchor="middle">SymmetricKey, raw 32 bytes</text>
+    <circle cx="128" cy="196" r="10" fill="#f14611"/>
+    <text class="num" x="128" y="200" text-anchor="middle">3</text>
+    <text class="lbl" x="540" y="232" text-anchor="middle">Set fscrypt policy and key</text>
+    <text class="lbl" x="540" y="248" text-anchor="middle">on the export root</text>
+    <circle cx="388" cy="256" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="260" text-anchor="middle">4</text>
+    <text class="lbl" x="540" y="292" text-anchor="middle">Encrypted root attached</text>
+    <circle cx="692" cy="300" r="10" fill="#f14611"/>
+    <text class="num" x="692" y="304" text-anchor="middle">5</text>
+  </g>
+</svg>

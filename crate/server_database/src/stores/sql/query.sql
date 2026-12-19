@@ -48,6 +48,9 @@ ALTER TABLE objects ADD COLUMN IF NOT EXISTS wrapping_key_id VARCHAR(128);
 -- name: add-column-version
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
 
+-- name: has-table-objects
+SELECT to_regclass('objects') IS NOT NULL;
+
 -- name: has-objects
 SELECT 1 FROM objects LIMIT 1;
 
@@ -71,6 +74,22 @@ CREATE TABLE IF NOT EXISTS tags (
         tag VARCHAR(255),
         UNIQUE (id, tag)
 );
+
+-- Generic attribute index: one row per leaf of an object's attributes (see
+-- stores/attribute_index.rs). `inst` correlates the leaves of one multi-instance attribute;
+-- the `_version` row records the `objects.version` the rows were derived from.
+-- name: create-table-object_attributes
+CREATE TABLE IF NOT EXISTS object_attributes (
+        id VARCHAR(128) NOT NULL,
+        name VARCHAR(255) NOT NULL,
+        inst INTEGER NOT NULL,
+        value VARCHAR(191) NOT NULL,
+        num BIGINT,
+        CONSTRAINT object_attributes_pkey PRIMARY KEY (id, name, inst, value)
+);
+
+-- name: clean-table-object_attributes
+DELETE FROM object_attributes;
 
 -- name: clean-table-objects
 DELETE FROM objects;
@@ -195,6 +214,42 @@ CREATE INDEX IF NOT EXISTS idx_objects_wrapping_key_id ON objects (wrapping_key_
 
 -- name: create-index-tags-tag-id
 CREATE INDEX IF NOT EXISTS idx_tags_tag_id ON tags (tag, id);
+
+-- name: create-index-object_attributes-lookup
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_value ON object_attributes (name, value, id);
+
+-- name: create-index-object_attributes-range
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_num ON object_attributes (name, num, id);
+
+-- name: insert-object-attribute
+INSERT INTO object_attributes (id, name, inst, value, num) VALUES ($1, $2, $3, $4, $5);
+
+-- name: insert-object-attributes-unnest
+INSERT INTO object_attributes (id, name, inst, value, num)
+SELECT $1::text, n, i, v, x FROM UNNEST($2::text[], $3::int[], $4::text[], $5::bigint[]) AS t(n, i, v, x);
+
+-- name: insert-object-attributes-version-marker
+INSERT INTO object_attributes (id, name, inst, value, num)
+SELECT id, '_version', 0, '', version FROM objects WHERE id = $1;
+
+-- name: delete-object-attributes
+DELETE FROM object_attributes WHERE id = $1;
+
+-- NOT EXISTS, not NOT IN: PostgreSQL stops hashing the NOT IN subquery beyond work_mem, which
+-- makes the purge quadratic on large databases.
+-- name: purge-orphan-object-attributes
+DELETE FROM object_attributes WHERE NOT EXISTS (SELECT 1 FROM objects o WHERE o.id = object_attributes.id);
+
+-- name: select-objects-attribute-index-stale
+SELECT o.id, o.attributes, o.version
+FROM objects o
+LEFT JOIN object_attributes m ON m.id = o.id AND m.name = '_version'
+WHERE (m.id IS NULL OR m.num <> o.version) AND o.id > $1
+ORDER BY o.id
+LIMIT $2;
+
+-- name: select-object-version-for-update
+SELECT version FROM objects WHERE id = $1 FOR UPDATE;
 
 -- name: create-index-objects-rotate-lookup
 CREATE INDEX IF NOT EXISTS idx_objects_rotate_name ON objects ((attributes ->> 'RotateName'), owner) WHERE (attributes ->> 'RotateName') IS NOT NULL;
@@ -424,8 +479,10 @@ CREATE TABLE IF NOT EXISTS gcm_invocations (
 -- name: clean-table-gcm_invocations
 DELETE FROM gcm_invocations;
 
+-- HSM keys (uid hsm::...) have no row in objects: their counters stay.
 -- name: purge-orphan-gcm-invocations
-DELETE FROM gcm_invocations WHERE object_id NOT IN (SELECT id FROM objects);
+DELETE FROM gcm_invocations
+WHERE object_id NOT LIKE 'hsm::%' AND object_id NOT IN (SELECT id FROM objects);
 
 -- name: reserve-gcm-invocations
 INSERT INTO gcm_invocations (object_id, count) VALUES ($1, $2)
@@ -435,6 +492,37 @@ RETURNING count;
 
 -- name: delete-gcm-invocations
 DELETE FROM gcm_invocations WHERE object_id = $1;
+
+-- ── NIST800-108-C derivation reservations (issue #1715) ──────────────────────────
+-- The HSM derives the same key from the same (master key generation, label, length, counter):
+-- one row per tuple ever derived, so that a tuple is derived at most once. Rows are never deleted,
+-- not by Destroy and not by a purge. Insert-only: a concurrent cross-region insert of the same row
+-- is a duplicate of an identical reservation, harmless.
+
+-- name: create-table-derivation_reservations
+CREATE TABLE IF NOT EXISTS derivation_reservations (
+    master_uid   VARCHAR(255) NOT NULL,
+    label_digest CHAR(64)     NOT NULL,
+    length_bits  INTEGER      NOT NULL,
+    counter      BIGINT       NOT NULL,
+    keyset_base  VARCHAR(255) NOT NULL,
+    PRIMARY KEY (master_uid, label_digest, length_bits, counter)
+);
+
+-- name: create-index-derivation_reservations-keyset
+CREATE INDEX IF NOT EXISTS idx_derivation_reservations_keyset
+    ON derivation_reservations (keyset_base, label_digest, length_bits);
+
+-- name: clean-table-derivation_reservations
+DELETE FROM derivation_reservations;
+
+-- name: reserve-derivation
+INSERT INTO derivation_reservations (master_uid, label_digest, length_bits, counter, keyset_base)
+VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING;
+
+-- name: max-derivation-counter
+SELECT MAX(counter) FROM derivation_reservations
+WHERE keyset_base = $1 AND label_digest = $2 AND length_bits = $3;
 
 -- name: create-table-cluster-nodes
 CREATE TABLE IF NOT EXISTS cluster_nodes (
