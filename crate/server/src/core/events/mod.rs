@@ -43,7 +43,7 @@ const QUEUE_CAPACITY: usize = 4096;
 const MIN_SIGNING_SECRET_BYTES: usize = 32;
 
 /// Largest `--events-certificate-expiry-warning-days` threshold.
-const MAX_EXPIRY_WARNING_DAYS: u32 = 3650;
+pub(crate) const MAX_EXPIRY_WARNING_DAYS: u32 = 3650;
 
 /// An event to publish. Fields left `None` are filled from the database by the dispatcher.
 pub(crate) struct EventDraft {
