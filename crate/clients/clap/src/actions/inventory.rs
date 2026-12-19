@@ -32,7 +32,8 @@ impl InventoryCommands {
 ///
 /// Each asset carries its algorithm, size or curve, state, dates, tags, HSM residency and a
 /// quantum-vulnerability flag (`cosmian:quantum-safety`: `vulnerable`, `at-risk`, `safe` or
-/// `unknown`, per NIST IR 8547; `cosmian:quantum-vulnerable` is `true` for the first two).
+/// `unknown`, per NIST IR 8547 for public-key algorithms and NSA CNSA 2.0 for symmetric keys;
+/// `cosmian:quantum-vulnerable` is `true` for the first two).
 /// Key material is never exported. When the server has a Crypto Officer role configured, only
 /// an active Crypto Officer may run this command. The command follows the server pagination
 /// and writes a single document.
@@ -49,7 +50,9 @@ pub struct CbomAction {
 
     /// Only the objects in this KMIP state (`PreActive`, `Active`, `Deactivated`,
     /// `Compromised`, `Destroyed`, `Destroyed_Compromised`). Destroyed objects are omitted
-    /// otherwise.
+    /// otherwise. The filter matches the stored state: an object whose Activation or
+    /// Deactivation Date has passed, but that nobody has used since, still matches its previous
+    /// state while the document reports its effective state.
     #[clap(long)]
     pub state: Option<String>,
 
