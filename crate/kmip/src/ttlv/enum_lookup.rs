@@ -334,6 +334,12 @@ static FORWARD_TABLE: LazyLock<HashMap<&'static str, (u32, &'static str)>> = Laz
         // RevocationReasonCode / RNGAlgorithm (shared "Unspecified" name)
         ("UNSPECIFIED_RNG", "Unspecified"),
         ("RNG_Unspecified", "Unspecified"),
+        // BlockCipherMode: spelling accepted before the KMIP Profiles `X9_102AESKW` (kept
+        // so input stays backward compatible)
+        ("X9_102_AESKW", "X9102AESKW"),
+        ("X9_102_TDKW", "X9102TDKW"),
+        ("X9_102_AKW1", "X9102AKW1"),
+        ("X9_102_AKW2", "X9102AKW2"),
         // PaddingMethod
         ("PKCS1v1_5", "PKCS1v15"),
         // CertificateAttributes fields: PascalCase serde renames produce
@@ -581,6 +587,8 @@ mod tests {
         assert!(FORWARD_TABLE.get("PKCS_1").is_some());
         assert!(FORWARD_TABLE.get("THREE_DES").is_some());
         assert!(FORWARD_TABLE.get("3DES").is_some());
+        // Pre-#1681 spelling, still accepted next to the normalized `X9_102AESKW`
+        assert_eq!(lookup_enum_code("X9_102_AESKW"), Some((0x0E, "X9102AESKW")));
 
         // k14 cross-version compat
         assert!(lookup_enum_code("THREE_DES").is_some());
