@@ -394,8 +394,9 @@ mod tests {
         Err(InterfaceError::Default("not used by Locate".to_owned()))
     }
 
-    /// An HSM-like store holding three keys. Like `HsmStore`, it honours `limit` and
-    /// `hsm_granted_uids`; it records the options Locate passed.
+    /// An HSM-like store holding three keys. Like `HsmStore` for a non-admin, it honours `limit`
+    /// and `hsm_granted_uids` and answers an ownership query with nothing; it records the
+    /// options of the other queries.
     struct FakeHsmStore(Mutex<Vec<FindOptions>>);
 
     #[async_trait(?Send)]
@@ -468,10 +469,13 @@ mod tests {
             _: Option<&Attributes>,
             _: Option<State>,
             _: &UserId,
-            _: bool,
+            user_must_be_owner: bool,
             _: &str,
             options: &FindOptions,
         ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+            if user_must_be_owner {
+                return Ok(Vec::new());
+            }
             self.0
                 .lock()
                 .map_err(|e| InterfaceError::Default(e.to_string()))?
@@ -523,10 +527,8 @@ mod tests {
         }
     }
 
-    /// A user who is not an HSM admin sees only the HSM keys granted to them, and the store
-    /// query is bounded by `offset + maximum` without under-filling the page.
-    #[tokio::test]
-    async fn non_hsm_admin_locate_pages_only_granted_hsm_keys() -> KResult<()> {
+    /// A test KMS with the `hsm::fake` instance (administered by someone else) and its store.
+    async fn kms_with_fake_hsm() -> KResult<(crate::core::KMS, Arc<FakeHsmStore>)> {
         let mut kms = Arc::into_inner(test_kms().await?)
             .ok_or_else(|| KmsError::Default("test KMS is shared".to_owned()))?;
         let mut params = ServerParams::try_from(https_clap_config())?;
@@ -541,6 +543,57 @@ mod tests {
         kms.database
             .register_objects_store("hsm::fake", store.clone())
             .await;
+        Ok((kms, store))
+    }
+
+    /// The inventory of a user who is not an HSM admin lists the HSM keys granted `Get` to them,
+    /// not those granted only `Encrypt`.
+    #[tokio::test]
+    async fn non_hsm_admin_inventory_lists_readable_hsm_grants_only() -> KResult<()> {
+        use crate::core::inventory::{CbomQuery, MAX_CBOM_PAGE, cbom};
+
+        let (kms, _store) = kms_with_fake_hsm().await?;
+        let user = UserId::from("inventory-hsm@example.com");
+        for (uid, operation) in [
+            ("hsm::fake::0::a", KmipOperation::Get),
+            ("hsm::fake::0::b", KmipOperation::Encrypt),
+        ] {
+            kms.database
+                .grant_operations(uid, &user, HashSet::from([operation]))
+                .await?;
+        }
+        let document = cbom(
+            &kms,
+            &user,
+            &CbomQuery {
+                owner: None,
+                tags: vec![],
+                state: None,
+                offset: 0,
+                limit: MAX_CBOM_PAGE,
+            },
+        )
+        .await?;
+        let assets: Vec<_> = document["components"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["bom-ref"].as_str())
+            .filter(|r| r.starts_with("asset-"))
+            .collect();
+        if assets != ["asset-hsm::fake::0::a"] {
+            return Err(KmsError::Default(format!(
+                "expected only the readable HSM key, got {assets:?}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// A user who is not an HSM admin sees only the HSM keys granted to them, and the store
+    /// query is bounded by `offset + maximum` without under-filling the page.
+    #[tokio::test]
+    async fn non_hsm_admin_locate_pages_only_granted_hsm_keys() -> KResult<()> {
+        let (kms, store) = kms_with_fake_hsm().await?;
         let user = UserId::from("locate-hsm@example.com");
         let granted = ["hsm::fake::0::b".to_owned(), "hsm::fake::0::c".to_owned()];
         for uid in &granted {

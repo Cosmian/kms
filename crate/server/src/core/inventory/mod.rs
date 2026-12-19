@@ -109,7 +109,7 @@ async fn readable_granted_rows(
 ) -> KResult<Vec<(String, State, Attributes)>> {
     let wanted_tags: HashSet<String> = query.tags.iter().cloned().collect();
     let mut rows = Vec::new();
-    // HSM keys come from their own store (see `hsm_granted_uids`).
+    // HSM keys come from the HSM stores (see `hsm_granted_uids`).
     for uid in readable
         .iter()
         .filter(|uid| !ObjectHandle::from(uid.as_str()).is_hsm())
@@ -226,7 +226,9 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
             .find_all_with_options(Some(&search), query.state, kms.vendor_id(), &options)
             .await?
     } else {
-        // owned objects (and the visible HSM keys), then the readable grants
+        // owned database objects, the visible HSM keys, then the readable grants
+        let is_hsm =
+            |(uid, _, _): &(String, State, Attributes)| ObjectHandle::from(uid.as_str()).is_hsm();
         let mut rows = kms
             .database
             .find_with_options(
@@ -238,6 +240,23 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
                 &options,
             )
             .await?;
+        rows.retain(|row| !is_hsm(row));
+        // An HSM store answers an ownership query from a non-admin with nothing: ask without
+        // ownership, `hsm_granted_uids` and `hsm_admin_prefixes` restrict its keys.
+        if !kms.params.hsm_instances.is_empty() {
+            let found = kms
+                .database
+                .find_with_options(
+                    Some(&search),
+                    query.state,
+                    user,
+                    false,
+                    kms.vendor_id(),
+                    &options,
+                )
+                .await?;
+            rows.extend(found.into_iter().filter(is_hsm));
+        }
         if let Some(readable) = &readable {
             rows.extend(readable_granted_rows(kms, query, readable).await?);
         }
@@ -490,7 +509,8 @@ impl<'a> Asset<'a> {
             .and_then(|names| names.first())
             .map_or(self.uid, |n| n.name_value.as_str());
         let bom_ref = format!("asset-{}", self.uid);
-        let public_key_ref = format!("{bom_ref}-public-key");
+        // a prefix no asset (`asset-`) or algorithm (`alg-`) reference uses: never collides
+        let public_key_ref = format!("public-key-{}", self.uid);
         let crypto_properties = self.certificate.as_ref().map_or_else(
             || {
                 let mut material = Map::new();
@@ -727,9 +747,9 @@ mod tests {
         let properties = &component["cryptoProperties"]["certificateProperties"];
         assert_eq!(properties["signatureAlgorithmRef"], "alg-ecdsa-with-sha256");
         assert!(algorithms.contains_key("alg-ecdsa-with-sha256"));
-        assert_eq!(properties["subjectPublicKeyRef"], "asset-cert-1-public-key");
+        assert_eq!(properties["subjectPublicKeyRef"], "public-key-cert-1");
         let public_key = &component["components"][0];
-        assert_eq!(public_key["bom-ref"], "asset-cert-1-public-key");
+        assert_eq!(public_key["bom-ref"], "public-key-cert-1");
         let material = &public_key["cryptoProperties"]["relatedCryptoMaterialProperties"];
         assert_eq!(material["type"], "public-key");
         assert_eq!(material["algorithmRef"], "alg-ecdsa-prime256v1");
