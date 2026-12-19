@@ -1,0 +1,5 @@
+---
+# No extra scrape config: the default of PROMSCRAPE_EXTRA. A job without target keeps the list valid.
+  - job_name: none
+    static_configs:
+      - targets: []
