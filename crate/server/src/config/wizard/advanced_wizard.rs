@@ -402,7 +402,8 @@ fn configure_issuer_profiles(
             .default(false)
             .interact()
             .prompt_err()?;
-        let name = format!("issuer_{}", templates.len());
+        // named after the tag: binding a tag again replaces its template instead of orphaning it
+        let name = format!("issuer_{tag}");
         let defaults = CertTemplate::default();
         templates.insert(
             name.clone(),

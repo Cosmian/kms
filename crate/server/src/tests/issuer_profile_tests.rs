@@ -514,6 +514,31 @@ async fn certificate_tag_binds_even_when_only_the_key_is_named() -> KResult<()> 
     Ok(())
 }
 
+/// An issuer whose key and certificate tags select two different profiles is refused (fail
+/// closed) rather than checked against either one.
+#[tokio::test]
+async fn issuer_with_two_profiles_is_refused() -> KResult<()> {
+    let mut config = config_with_profile();
+    config.templates.insert(
+        "web2".to_owned(),
+        CertTemplate {
+            name: "web2".to_owned(),
+            ..web_profile()
+        },
+    );
+    config
+        .issuer_profiles
+        .insert("other-ca".to_owned(), "web2".to_owned());
+    let kms = Box::pin(test_kms_with_config(config)).await?;
+    let ca = make_ca(&kms, Some(PROFILED)).await?;
+    tag_object(&kms, &ca.0, "other-ca").await?;
+    assert_refused(
+        issue_key_pair(&kms, &ca, GOOD, None).await,
+        "two issuance profiles",
+    );
+    Ok(())
+}
+
 /// Binding a profile to an issuer takes effect for the certificates it already signed: renewing
 /// them (`ReCertify` naming that issuer) is refused when they violate it.
 #[tokio::test]
