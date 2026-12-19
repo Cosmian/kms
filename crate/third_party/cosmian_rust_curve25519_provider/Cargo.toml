@@ -1,0 +1,27 @@
+[package]
+name = "cosmian_rust_curve25519_provider"
+version = "1.1.0"
+description = "Pure-Rust Curve25519 provider."
+authors = [
+  "Bruno GRIEDER <bruno.grieder@cosmian.com>",
+  "Théophile BRÉZOT <theophile.brezot@cosmian.com>",
+  "Emmanuel COSTE <emmanuel.coste@cosmian.com>",
+]
+categories = ["cryptography"]
+edition = "2021"
+keywords = ["cosmian", "crypto"]
+license = "BUSL-1.1"
+repository = "https://github.com/Cosmian/crypto_core/"
+
+[lib]
+crate-type = ["lib"]
+name = "cosmian_rust_curve25519_provider"
+path = "src/lib.rs"
+
+[dependencies]
+cosmian_crypto_core = { version = "11.0", default-features = false }
+curve25519-dalek = "5.1"
+zeroize = "1.8"
+
+[dev-dependencies]
+cosmian_crypto_core = { version = "11.0", default-features = false, features = ["sha3"] }

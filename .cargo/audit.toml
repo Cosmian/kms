@@ -1,14 +1,5 @@
 # Configuration for cargo-audit
-# This file defines security advisories to ignore, mirroring the exceptions in deny.toml
+# No advisory is ignored: fix the dependency instead of adding an exception here.
 
 [advisories]
-# List of advisory IDs to ignore (extracted from deny.toml)
-# Every advisory exception here must have a matching statement in sbom/openvex.json.
-ignore = [
-  # rsa 0.9 (Marvin) via jsonwebtoken and optional pgp; public-key operations only in the server (ckms signs Gmail JWTs locally), see deny.toml
-  "RUSTSEC-2023-0071",
-  # crypto-bigint 0.5.5 via elliptic-curve 0.13 (jsonwebtoken, optional pgp); no 0.5.x patch, see deny.toml
-  "RUSTSEC-2026-0387",
-  # curve25519-dalek 4.1.3 AVX-512 backend (nightly-only cfg, never set by our builds); no 4.x patch, see deny.toml
-  "RUSTSEC-2026-0620",
-]
+ignore = []

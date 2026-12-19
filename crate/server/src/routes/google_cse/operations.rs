@@ -1047,8 +1047,8 @@ pub fn create_jwt(
         exp: usize::try_from((now + time::Duration::minutes(60)).unix_timestamp())?,
     };
 
-    // Signed with OpenSSL: the `jsonwebtoken` RS256 signer runs the `rsa` crate (Marvin timing
-    // attack, RUSTSEC-2023-0071) on the server's migration private key.
+    // Signed with OpenSSL: the `jsonwebtoken` RS256 signer uses the pure-Rust `rsa` crate, not
+    // the OpenSSL-backed RSA path used for the server's migration private key.
     let header = serde_json::json!({
         "alg": "RS256",
         "typ": "JWT",

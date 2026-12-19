@@ -179,7 +179,7 @@ fn verify_auth_verifier_jwt(
     // Synchronous body in a `Ready` so the async signature of the production build is kept
     // without an `.await`-less `async fn`.
     fn decode_only(token: &str) -> KResult<AuthVerifierClaims> {
-        // RFC 7515 §4.1.11: `jsonwebtoken` ignores `crit`, so enforce it here, in every build.
+        // RFC 7515 §4.1.11: `jsonwebtoken` accepts `crit: ["b64"]`; refuse any `crit` (all builds).
         JwtTokenHeaders::from_token(token)?.reject_unsupported_extensions()?;
         let token_data = dangerous::insecure_decode::<AuthVerifierClaims>(token).map_err(|e| {
             KmsError::Unauthorized(format!("Auth Verifier: cannot decode token: {e}"))
@@ -209,7 +209,7 @@ async fn verify_signed_auth_verifier_jwt(
     jwks_manager: &JwksManager,
     token: &str,
 ) -> KResult<AuthVerifierClaims> {
-    // RFC 7515 §4.1.11: `jsonwebtoken` ignores `crit`, so enforce it here, in every build.
+    // RFC 7515 §4.1.11: `jsonwebtoken` accepts `crit: ["b64"]`; refuse any `crit` (all builds).
     JwtTokenHeaders::from_token(token)?.reject_unsupported_extensions()?;
 
     let header = decode_header(token).map_err(|e| {
@@ -366,7 +366,7 @@ pub(crate) mod tests {
         encode(
             &Header::new(Algorithm::HS256),
             &claims,
-            &EncodingKey::from_secret(b"test-secret"),
+            &EncodingKey::from_secret(b"test-secret").expect("non-empty test secret"),
         )
         .expect("sign test JWT")
     }
