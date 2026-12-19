@@ -102,8 +102,9 @@ pub struct CertTemplate {
     /// explicitly with `allow_any_identity = true`: the enrollment secret authenticates the
     /// device class, not the name it asks for. When `true`, the `serialNumber`, `UID` and
     /// `emailAddress` subject attributes (which relying parties may use to identify a user) are
-    /// accepted too, and, if no `san_*_regex` is set, any SAN (including iPAddress and URI
-    /// without `san_uri_*`, which have no pattern and are otherwise always refused).
+    /// accepted too, and, if none of `san_dns_regex`, `san_email_regex` and `san_upn_regex` is
+    /// set, any SAN (including iPAddress, and URI without `san_uri_*`, which are otherwise
+    /// always refused; URI SANs still follow `san_uri_*` when set).
     pub allow_any_identity: bool,
     /// Let the issuer sign CA certificates (`basicConstraints` `CA:TRUE`, `keyCertSign`,
     /// `cRLSign`). Refused by default: a profile bound to an issuer is for end-entity

@@ -775,8 +775,9 @@ scep_allow_renewal_without_challenge = false
 # default_validity_days = 90
 # subject_cn_regex = "[a-z0-9-]+\\.iot\\.example\\.com"
 # SANs are default-deny: a CSR carrying a SAN type without a pattern below is refused, and
-# iPAddress SANs (no pattern), and URI SANs without `san_uri_regex` / `san_uri_trust_domains`,
-# need `allow_any_identity = true` with no `san_*_regex`.
+# iPAddress and other SANs (no pattern), and URI SANs without `san_uri_regex` /
+# `san_uri_trust_domains`, need `allow_any_identity = true` and none of `san_dns_regex`,
+# `san_email_regex`, `san_upn_regex`. The URI keys, when set, are enforced on their own.
 # san_uri_regex = "spiffe://example\\.com/.*"
 # san_uri_trust_domains = ["example.com"]
 # Accepted key algorithms (empty: RSA and `allowed_ec_curves`; `ed25519` only when listed).

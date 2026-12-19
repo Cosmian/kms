@@ -168,7 +168,7 @@ san_upn_regex = "[a-z0-9.]+@iot\\.example"
 | `san_dns_regex` | none | Pattern every DNS name in the subject alternative names must match. Without it, a CSR carrying a DNS SAN is refused. |
 | `san_email_regex` | none | Same, for e-mail addresses. |
 | `san_upn_regex` | none | Same, for Microsoft user principal names. |
-| `allow_any_identity` | `false` | Accept any subject name. Without it the template must set `subject_cn_regex`, and the `serialNumber`, `UID` and `emailAddress` subject attributes (which other systems may use to identify a person) are refused. When no `san_*_regex` is set, it also accepts any SAN. |
+| `allow_any_identity` | `false` | Accept any subject name. Without it the template must set `subject_cn_regex`, and the `serialNumber`, `UID` and `emailAddress` subject attributes (which other systems may use to identify a person) are refused. When none of `san_dns_regex`, `san_email_regex` and `san_upn_regex` is set, it also accepts any SAN type (URI SANs still follow `san_uri_regex` / `san_uri_trust_domains` when set). |
 | `allowed_algorithms` | none | Accepted subject key algorithms among `rsa`, `prime256v1`, `secp384r1`, `secp521r1` and `ed25519`. Empty accepts RSA and the `allowed_ec_curves`; Ed25519 is accepted only when listed. |
 | `san_uri_regex` | none | Pattern every URI SAN must match. When it (or `san_uri_trust_domains`) is set, at least one URI SAN is required. |
 | `san_uri_trust_domains` | none | SPIFFE trust domains every URI SAN must belong to (`spiffe://<domain>/...`). |
@@ -176,10 +176,11 @@ san_upn_regex = "[a-z0-9.]+@iot\\.example"
 
 **SANs are refused by default.** A CSR may carry a SAN type only when the template has a pattern
 for it: a template that sets only `subject_cn_regex` accepts CSRs **without** SANs. To let devices
-ask for a DNS name, add `san_dns_regex` (likewise `san_email_regex`, `san_upn_regex`, and
-`san_uri_regex` / `san_uri_trust_domains` for URIs). IP address SANs, and URI SANs when neither
-URI key is set, are accepted only with `allow_any_identity = true` and no `san_*_regex`, which
-accepts any SAN. Unknown keys, inconsistent
+ask for a DNS name, add `san_dns_regex` (likewise `san_email_regex`, `san_upn_regex`). URI SANs
+are checked against `san_uri_regex` / `san_uri_trust_domains` whenever either is set. IP address
+and other SAN types, and URI SANs when neither URI key is set, are accepted only with
+`allow_any_identity = true` and none of `san_dns_regex`, `san_email_regex` and `san_upn_regex`
+(a URI key alone does not refuse IP or other SAN types). Unknown keys, inconsistent
 validity limits and the invalid values above are rejected **at startup**, so a typo cannot silently
 weaken a template.
 
