@@ -64,6 +64,7 @@ use crate::{
             CryptoOpSpec,
             key_ops::multi_part::{FixedFields, Part, StreamOwner, reject_multi_part_for_oracle},
         },
+        wrapping::refuse_distribution_kek,
     },
     error::KmsError,
     kms_bail,
@@ -201,6 +202,14 @@ impl CryptoOpSpec for EncryptOp {
             .as_ref()
             .and_then(|cp| CryptoAlgorithm::from_kmip(cp).transpose())
             .transpose()?;
+        // A distribution KEK only wraps inside an HSM (DeriveKey): a key-wrap Encrypt would let a
+        // caller wrap a key of their choosing under it.
+        if matches!(
+            ca,
+            Some(CryptoAlgorithm::AesKeyWrap | CryptoAlgorithm::AesKeyWrapPad)
+        ) {
+            refuse_distribution_kek(crypto_oracle.as_ref(), uid).await?;
+        }
         let encrypted_content = crypto_oracle
             .encrypt(
                 uid,

@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::LazyLock,
 };
 
@@ -9,6 +9,7 @@ use cosmian_kmip::{
     kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_objects::{Object, ObjectType},
+        kmip_types::RotateName,
     },
 };
 use cosmian_kms_crypto::{
@@ -25,8 +26,13 @@ use time::OffsetDateTime;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    DbError, db_bail, db_error, error::DbResult, migrate_block_cipher_mode_if_needed,
-    stores::redis::findex::Keyword,
+    DbError, db_bail, db_error,
+    error::DbResult,
+    migrate_block_cipher_mode_if_needed,
+    stores::{
+        attribute_index::{IndexEntry, index_entries},
+        redis::findex::Keyword,
+    },
 };
 
 /// Snapshot of the non-destroyed key objects built by a full scan; Redis
@@ -43,6 +49,12 @@ impl KeyScan {
     pub(crate) fn key_count(&self) -> u64 {
         self.inventory.iter().map(|(_, n)| n).sum()
     }
+}
+
+/// Findex keyword of one attribute index row. The value is part of the keyword, so only equality
+/// is searchable: ranges, masks and `>=` are evaluated on the stored object after the search.
+pub(crate) fn attribute_keyword(entry: &IndexEntry) -> Keyword {
+    Keyword::from(format!("attr::{}\u{1f}{}", entry.name, entry.value).as_bytes())
 }
 
 /// Extract the keywords from the attributes
@@ -85,11 +97,10 @@ pub(crate) fn keywords_from_attributes(attributes: &Attributes) -> HashSet<Keywo
             }
         }
     }
-    // Index rotate_name so find_by_rotate_name can search by keyword
-    if let Some(rotate_name) = &attributes.rotate_name {
-        keywords.insert(Keyword::from(
-            format!("rotate_name::{rotate_name}").as_bytes(),
-        ));
+    // Index rotate_name so find_by_rotate_name can search by keyword. A type-only Locate filter
+    // has no value to index.
+    if let Some(value) = attributes.rotate_name.as_ref().and_then(RotateName::value) {
+        keywords.insert(Keyword::from(format!("rotate_name::{value}").as_bytes()));
     }
     keywords
 }
@@ -135,6 +146,18 @@ impl RedisDbObject {
         }
     }
 
+    /// The attribute index rows of this object (see [`index_entries`]): from the stored
+    /// attributes, or from the key block's for a legacy record, with the object type of the
+    /// record when the attributes omit it.
+    pub(crate) fn index_entries(&self) -> DbResult<BTreeSet<IndexEntry>> {
+        let mut attributes = self.attributes.as_ref().map_or_else(
+            || self.object.attributes().cloned().unwrap_or_default(),
+            Clone::clone,
+        );
+        attributes.object_type.get_or_insert(self.object_type);
+        index_entries(&attributes)
+    }
+
     pub(crate) fn keywords(&self) -> HashSet<Keyword> {
         let mut keywords = self
             .tags
@@ -148,6 +171,10 @@ impl RedisDbObject {
         // index some of the attributes
         if let Ok(attributes) = self.object.attributes() {
             keywords.extend(keywords_from_attributes(attributes));
+        }
+        // index every attribute (Vendor Attributes included) as `attr::<name>\u{1f}<value>`
+        if let Ok(entries) = self.index_entries() {
+            keywords.extend(entries.iter().map(attribute_keyword));
         }
         // also index the stored Attributes if present (may include ObjectGroup and others)
         if let Some(attributes) = &self.attributes {
@@ -810,9 +837,10 @@ impl ObjectsDB {
         })
     }
 
-    /// Scan all `do::*` keys and return `(uid, owner)` pairs for every `Active`
-    /// object that has `rotate_automatic = true` and whose next rotation instant
-    /// is ≤ `now`.
+    /// Scan all `do::*` keys and return `(uid, owner)` pairs for every `Active` object, or
+    /// `PreActive` object carrying an Activation Date, that has `rotate_automatic = true` and
+    /// whose next rotation instant is ≤ `now` (a Pre-Active key joins the schedule once its
+    /// Activation Date has passed, see `is_due_for_rotation`).
     ///
     /// This is an O(N) scan used by the auto-rotation scheduler (cron job),
     /// whose low invocation frequency makes the cost acceptable.  The method
@@ -848,12 +876,15 @@ impl ObjectsDB {
                     let uid = key.strip_prefix("do::").unwrap_or(key.as_str());
                     match self.decrypt_object(uid, &ciphertext) {
                         Ok(obj) => {
-                            if obj.state != State::Active {
-                                continue;
-                            }
-                            let Some(ref attrs) = obj.attributes else {
+                            let Some(attrs) = &obj.attributes else {
                                 continue;
                             };
+                            let rotatable = obj.state == State::Active
+                                || (obj.state == State::PreActive
+                                    && attrs.activation_date.is_some());
+                            if !rotatable {
+                                continue;
+                            }
                             if attrs.rotate_automatic != Some(true) {
                                 continue;
                             }

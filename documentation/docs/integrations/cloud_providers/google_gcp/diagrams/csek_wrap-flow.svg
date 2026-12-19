@@ -92,23 +92,31 @@
     <circle cx="396" cy="92" r="10" fill="#f14611"/>
     <text class="num" x="396" y="96" text-anchor="middle">1</text>
     <text class="lbl" x="579" y="128" text-anchor="middle">CSEK_Sym_Key</text>
+    <circle cx="762" cy="136" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="140" text-anchor="middle">2</text>
     <text class="lbl" x="253" y="172" text-anchor="middle">curl google-cloud-csek-ingress.pem</text>
     <circle cx="440" cy="180" r="10" fill="#f14611"/>
-    <text class="num" x="440" y="184" text-anchor="middle">2</text>
+    <text class="num" x="440" y="184" text-anchor="middle">3</text>
     <text class="lbl" x="253" y="216" text-anchor="middle">CSEK certificate</text>
+    <circle cx="66" cy="224" r="10" fill="#f14611"/>
+    <text class="num" x="66" y="228" text-anchor="middle">4</text>
     <text class="lbl" x="579" y="260" text-anchor="middle">certificates import</text>
     <text class="lbl" x="579" y="276" text-anchor="middle">(google_csek)</text>
     <circle cx="396" cy="284" r="10" fill="#f14611"/>
-    <text class="num" x="396" y="288" text-anchor="middle">3</text>
+    <text class="num" x="396" y="288" text-anchor="middle">5</text>
     <text class="lbl" x="579" y="320" text-anchor="middle">certificate id</text>
+    <circle cx="762" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="332" text-anchor="middle">6</text>
     <text class="lbl" x="579" y="364" text-anchor="middle">rsa keys export</text>
     <text class="lbl" x="579" y="380" text-anchor="middle">rsa-oaep-sha1</text>
     <circle cx="396" cy="388" r="10" fill="#f14611"/>
-    <text class="num" x="396" y="392" text-anchor="middle">4</text>
+    <text class="num" x="396" y="392" text-anchor="middle">7</text>
     <text class="lbl" x="579" y="424" text-anchor="middle">wrapped_key.bin</text>
     <text class="lbl" x="579" y="440" text-anchor="middle">(256 bytes)</text>
+    <circle cx="762" cy="448" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="452" text-anchor="middle">8</text>
     <text class="lbl" x="464" y="510">base64 wrapped_key.bin</text>
     <circle cx="396" cy="492" r="10" fill="#f14611"/>
-    <text class="num" x="396" y="496" text-anchor="middle">5</text>
+    <text class="num" x="396" y="496" text-anchor="middle">9</text>
   </g>
 </svg>

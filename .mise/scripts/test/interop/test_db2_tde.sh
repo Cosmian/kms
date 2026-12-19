@@ -176,32 +176,19 @@ export DB2_CONTAINER_NAME DB2_INSTANCE_PWD DB2_DBNAME
 # The upstream icr.io registry intermittently times out from GitHub runners (context deadline
 # exceeded), hence the Docker Hub mirror; retry the pull with backoff so a transient registry
 # hiccup does not fail the job.
-_pulled=false
-for _attempt in 1 2 3 4 5; do
-  if docker compose -f "${REPO_ROOT}/docker-compose.yml" pull db2-tde; then
-    _pulled=true
-    break
-  fi
-  echo "WARNING: pull of the db2-tde image failed (attempt ${_attempt}/5); retrying in $((_attempt * 15)) s…" >&2
-  sleep $((_attempt * 15))
-done
-if [ "${_pulled}" = false ]; then
+if ! RETRY_ATTEMPTS=5 RETRY_DELAY=15 retry docker compose -f "${REPO_ROOT}/docker-compose.yml" pull db2-tde; then
   echo "ERROR: could not pull the db2-tde image after 5 attempts." >&2
   exit 1
 fi
 docker compose -f "${REPO_ROOT}/docker-compose.yml" up -d db2-tde
 
 echo "Waiting for Db2 to initialize (up to 300 s — Db2 startup is slow)…"
-DB2_READY=false
-for _i in $(seq 1 300); do
-  DB2_LOG=$(docker logs "${DB2_CONTAINER_NAME}" 2>&1 || true)
-  if echo "${DB2_LOG}" | grep -q "Setup has completed"; then
-    DB2_READY=true
-    break
-  fi
-  sleep 1
-done
-if [ "${DB2_READY}" = false ]; then
+db2_setup_completed() {
+  local log
+  log=$(docker logs "${DB2_CONTAINER_NAME}" 2>&1 || true)
+  grep -q "Setup has completed" <<<"${log}"
+}
+if ! wait_for_command 300 db2_setup_completed; then
   echo "ERROR: Db2 container did not become ready within 300 s." >&2
   docker logs "${DB2_CONTAINER_NAME}" >&2 || true
   exit 1

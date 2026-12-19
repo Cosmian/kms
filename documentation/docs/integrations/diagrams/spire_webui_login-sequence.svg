@@ -115,51 +115,51 @@
   <g id="labels">
     <rect x="132.5" y="83" width="217" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="241" y="96" text-anchor="middle">GET / (no auth_session cookie)</text>
-    <circle cx="80" cy="104" r="10" fill="#f14611"/>
-    <text class="num" x="80" y="108" text-anchor="middle">1</text>
+    <circle cx="80.5" cy="104" r="10" fill="#f14611"/>
+    <text class="num" x="80.5" y="108" text-anchor="middle">1</text>
     <rect x="15.65" y="127" width="306.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="169" y="140" text-anchor="middle">Authenticate the end user (e.g. OIDC login)</text>
-    <circle cx="330" cy="148" r="10" fill="#f14611"/>
-    <text class="num" x="330" y="152" text-anchor="middle">2</text>
+    <circle cx="329.5" cy="148" r="10" fill="#f14611"/>
+    <text class="num" x="329.5" y="152" text-anchor="middle">2</text>
     <text class="lbl" x="205.0" y="184" text-anchor="middle">User authenticated</text>
-    <circle cx="80" cy="192" r="10" fill="#f14611"/>
-    <text class="num" x="80" y="196" text-anchor="middle">3</text>
+    <circle cx="80.5" cy="192" r="10" fill="#f14611"/>
+    <text class="num" x="80.5" y="196" text-anchor="middle">3</text>
     <text class="lbl" x="512.5" y="228" text-anchor="middle">POST /ui/login_svid {&quot;jwt_svid&quot;: &quot;...&quot;}</text>
-    <circle cx="286" cy="236" r="10" fill="#f14611"/>
-    <text class="num" x="286" y="240" text-anchor="middle">4</text>
+    <circle cx="285.5" cy="236" r="10" fill="#f14611"/>
+    <text class="num" x="285.5" y="240" text-anchor="middle">4</text>
     <text class="lbl" x="615.0" y="272" text-anchor="middle">Fetch JWKS (cached;</text>
     <text class="lbl" x="615.0" y="288" text-anchor="middle">refreshed once on failure)</text>
-    <circle cx="740" cy="296" r="10" fill="#f14611"/>
-    <text class="num" x="740" y="300" text-anchor="middle">5</text>
+    <circle cx="739.5" cy="296" r="10" fill="#f14611"/>
+    <text class="num" x="739.5" y="300" text-anchor="middle">5</text>
     <text class="lbl" x="615.0" y="332" text-anchor="middle">Public keys</text>
-    <circle cx="490" cy="340" r="10" fill="#f14611"/>
-    <text class="num" x="490" y="344" text-anchor="middle">6</text>
+    <circle cx="490.5" cy="340" r="10" fill="#f14611"/>
+    <text class="num" x="490.5" y="344" text-anchor="middle">6</text>
     <rect x="454.6" y="375" width="223.9" height="36" rx="4" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="673.5" y="388" text-anchor="end">Validate signature, issuer,</text>
     <text class="lbl" x="673.5" y="404" text-anchor="end">expiry, audience, spiffe:// sub</text>
-    <circle cx="740" cy="384" r="10" fill="#f14611"/>
-    <text class="num" x="740" y="388" text-anchor="middle">7</text>
+    <circle cx="695.5" cy="384" r="10" fill="#f14611"/>
+    <text class="num" x="695.5" y="388" text-anchor="middle">7</text>
     <text class="lbl" x="512.5" y="438" text-anchor="middle">200 {&quot;next_step&quot;:&quot;Authenticated&quot;}</text>
     <text class="lbl" x="512.5" y="454" text-anchor="middle">+ Set-Cookie auth_session</text>
-    <circle cx="740" cy="462" r="10" fill="#f14611"/>
-    <text class="num" x="740" y="466" text-anchor="middle">8</text>
+    <circle cx="739.5" cy="462" r="10" fill="#f14611"/>
+    <text class="num" x="739.5" y="466" text-anchor="middle">8</text>
     <text class="lbl" x="512.5" y="498" text-anchor="middle">GET /ui/ (auth_session cookie)</text>
-    <circle cx="286" cy="506" r="10" fill="#f14611"/>
-    <text class="num" x="286" y="510" text-anchor="middle">9</text>
+    <circle cx="285.5" cy="506" r="10" fill="#f14611"/>
+    <text class="num" x="285.5" y="510" text-anchor="middle">9</text>
     <text class="lbl" x="512.5" y="542" text-anchor="middle">Web UI assets</text>
-    <circle cx="740" cy="550" r="10" fill="#f14611"/>
-    <text class="num" x="740" y="554" text-anchor="middle">10</text>
+    <circle cx="739.5" cy="550" r="10" fill="#f14611"/>
+    <text class="num" x="739.5" y="554" text-anchor="middle">10</text>
     <text class="lbl" x="205.0" y="586" text-anchor="middle">Web UI</text>
-    <circle cx="330" cy="594" r="10" fill="#f14611"/>
-    <text class="num" x="330" y="598" text-anchor="middle">11</text>
+    <circle cx="329.5" cy="594" r="10" fill="#f14611"/>
+    <text class="num" x="329.5" y="598" text-anchor="middle">11</text>
     <text class="lbl" x="205.0" y="630" text-anchor="middle">GET /ui/whoami</text>
-    <circle cx="80" cy="638" r="10" fill="#f14611"/>
-    <text class="num" x="80" y="642" text-anchor="middle">12</text>
+    <circle cx="80.5" cy="638" r="10" fill="#f14611"/>
+    <text class="num" x="80.5" y="642" text-anchor="middle">12</text>
     <text class="lbl" x="512.5" y="674" text-anchor="middle">Forward with cookie</text>
-    <circle cx="286" cy="682" r="10" fill="#f14611"/>
-    <text class="num" x="286" y="686" text-anchor="middle">13</text>
+    <circle cx="285.5" cy="682" r="10" fill="#f14611"/>
+    <text class="num" x="285.5" y="686" text-anchor="middle">13</text>
     <text class="lbl" x="410.0" y="718" text-anchor="middle">200 {&quot;user_id&quot;: &quot;spiffe://...&quot;}</text>
-    <circle cx="740" cy="726" r="10" fill="#f14611"/>
-    <text class="num" x="740" y="730" text-anchor="middle">14</text>
+    <circle cx="739.5" cy="726" r="10" fill="#f14611"/>
+    <text class="num" x="739.5" y="730" text-anchor="middle">14</text>
   </g>
 </svg>

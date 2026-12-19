@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, post,
     web::{Data, Json},
@@ -41,7 +39,7 @@ struct JwsProtectedHeader<'a> {
 #[post("/verify")]
 pub(crate) async fn verify(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<VerifyRequest>,
 ) -> CryptoResult<CryptoVerifyResponse> {
     let user = kms.get_user(&req);

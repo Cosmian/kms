@@ -32,6 +32,8 @@ mod set_rotation_policy;
 pub(crate) mod sign;
 pub(crate) mod signature_verify;
 pub mod utils;
+mod validity_date_args;
+mod vendor_attribute_args;
 
 mod wrap_key;
 
@@ -49,6 +51,8 @@ pub use revoke_reason_args::RevokeReasonArgs;
 pub use rotation_policy_args::RotationPolicyArgs;
 pub use set_rotation_policy::SetRotationPolicyAction;
 pub use unwrap_key::UnwrapSecretDataOrKeyAction;
+pub use validity_date_args::ValidityDateArgs;
+pub use vendor_attribute_args::VendorAttributeArgs;
 pub use wrap_key::WrapSecretDataOrKeyAction;
 
 /// The size of a symmetric wrapping key in bytes derived from a password

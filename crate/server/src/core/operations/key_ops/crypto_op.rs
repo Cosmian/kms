@@ -57,6 +57,7 @@ use crate::{
             KeysetVersion, ObjectHandle, as_keyset_ref, parse_keyset_identifier,
             resolve_keyset_to_single_uid, resolve_uids, walk_keyset_chain,
         },
+        wrapping::transported_hsm_key,
     },
     error::KmsError,
     middlewares::UserId,
@@ -342,7 +343,11 @@ fn ineligibility_reason(operation: KmipOperation, owm: &ObjectWithMetadata) -> O
 /// Result of key resolution for a cryptographic operation.
 enum ResolvedKey {
     /// Key lives on an external crypto oracle (HSM / external key store).
-    Oracle { uid: String, prefix: String },
+    Oracle {
+        uid: String,
+        prefix: String,
+        owm: Arc<ObjectWithMetadata>,
+    },
     /// Key is in the local database: selected, Active, lifecycle-validated.
     /// NOT yet unwrapped — `perform_crypto_operation` handles unwrapping.
     Local(Arc<ObjectWithMetadata>),
@@ -546,8 +551,8 @@ impl KMS {
             .resolve_key_for_operation::<Op>(unique_identifier, user)
             .await?
         {
-            ResolvedKey::Oracle { uid, prefix } => {
-                self.execute_oracle_recorded::<Op>(&request, &uid, &prefix, None)
+            ResolvedKey::Oracle { uid, prefix, owm } => {
+                self.execute_oracle_recorded::<Op>(&request, &uid, &owm, &prefix, false, user)
                     .await
             }
             ResolvedKey::Local(owm) => {
@@ -589,12 +594,15 @@ impl KMS {
         let unwrapped = if owm.object().is_wrapped() {
             let object = Box::pin(self.get_unwrapped(owm.id(), owm.object(), user))
                 .await
-                .with_context(|| {
-                    format!(
-                        "{}: the key: {}, cannot be unwrapped.",
+                .map_err(|e| match e {
+                    // A deliberate refusal (hsm-bound key, distribution KEK) keeps its KMIP
+                    // reason instead of becoming a generic server error.
+                    KmsError::NotSupported(_) => e,
+                    e => KmsError::ServerError(format!(
+                        "{}: the key: {}, cannot be unwrapped.: {e}",
                         Op::OP_NAME,
                         owm.id()
-                    )
+                    )),
                 })?;
             Some(ObjectWithMetadata::new(
                 owm.id().to_owned(),
@@ -628,17 +636,30 @@ impl KMS {
     }
 
     /// Run the operation on the HSM / crypto oracle owning `prefix` and count it in the
-    /// HSM metrics.
+    /// HSM metrics. With `hsm_transport_key`, Encrypt and Decrypt with a sensitive HSM AES
+    /// key run locally on the copy of the key that the HSM wrapped for the KMS.
     async fn execute_oracle_recorded<Op: CryptoOpSpec>(
         &self,
         request: &Op::Request,
         uid: &str,
+        owm: &ObjectWithMetadata,
         prefix: &str,
-        keyset_member: Option<&ObjectWithMetadata>,
+        keyset_member: bool,
+        user: &UserId,
     ) -> KResult<Op::Response> {
-        let result = match keyset_member {
-            None => Op::execute_oracle(self, request, uid, prefix).await,
-            Some(owm) => Op::execute_oracle_for_keyset(self, request, owm, prefix).await,
+        // The AES-GCM invocation cap of a transported key is counted in the default database
+        // under the HSM uid (`Database::reserve_gcm_invocations`); the HSM keeps no usage limits.
+        if matches!(Op::KMIP_OP, KmipOperation::Encrypt | KmipOperation::Decrypt)
+            && let Some(local) = transported_hsm_key(self, uid, owm, prefix).await?
+        {
+            return self
+                .execute_local_with_limits::<Op>(&local, request, user)
+                .await;
+        }
+        let result = if keyset_member {
+            Op::execute_oracle_for_keyset(self, request, owm, prefix).await
+        } else {
+            Op::execute_oracle(self, request, uid, prefix).await
         };
         if let Some(metrics) = &self.metrics {
             let model =
@@ -707,7 +728,7 @@ impl KMS {
                         owm.id(),
                         &owm,
                     )?;
-                    self.execute_oracle_recorded::<Op>(request, uid, prefix, Some(&owm))
+                    self.execute_oracle_recorded::<Op>(request, uid, &owm, prefix, true, user)
                         .await
                 }
                 .await
@@ -854,7 +875,7 @@ impl KMS {
             limits.consume(data_len);
             let mut attributes = current.attributes().clone();
             attributes.usage_limits = Some(limits.clone());
-            // GetAttributes lets the key-block copy win over the column: keep both in step.
+            // Get and Export return the key-block copy inside the object: keep both in step.
             // A wrapped object has no readable key-block attributes and stays untouched.
             let mut object = current.object().clone();
             if let Ok(object_attributes) = object.attributes_mut() {
@@ -1013,8 +1034,8 @@ impl KMS {
         let name = owm
             .attributes()
             .rotate_name
-            .as_deref()
-            .unwrap_or(&fallback_name);
+            .as_ref()
+            .and_then(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::value).unwrap_or(fallback_name.as_str());
         let members = self
             .database
             .find_by_rotate_name_uncached(name, None, user)
@@ -1101,6 +1122,7 @@ impl KMS {
                 return Ok(ResolvedKey::Oracle {
                     uid: uid.clone(),
                     prefix: prefix.to_owned(),
+                    owm,
                 });
             }
             return Ok(ResolvedKey::Local(owm));
@@ -1126,7 +1148,7 @@ impl KMS {
                 owm.id(),
                 &owm,
             )?;
-            return Ok(ResolvedKey::Oracle { uid, prefix });
+            return Ok(ResolvedKey::Oracle { uid, prefix, owm });
         }
 
         // Phase 2 — Standard database path: fetch candidates, filter, enforce uniqueness.

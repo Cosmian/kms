@@ -44,7 +44,7 @@ Using a **Standard Key Provider** backed by an external, dedicated KMS is the re
 > **References**
 >
 > - [vSphere Security — Virtual Machine Encryption (Broadcom TechDocs, vSphere 7.0)](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/7-0/vsphere-security-7-0/virtual-machine-encryption.html)
-> - [Configuring and Managing a Standard Key Provider (vSphere 7.0)](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/7-0/vsphere-security-7-0/virtual-machine-encryption/configuring-and-managing-a-standard-key-provider.html)
+> - [Configuring and Managing a Standard Key Provider (vSphere 7.0)](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/7-0/vsphere-security/configuring-and-managing-a-standard-key-provider.html)
 > - [vSphere Security Configuration Guide](https://core.vmware.com/security)
 > - [KMIP 2.1 Specification (OASIS)](https://docs.oasis-open.org/kmip/kmip-spec/v2.1/os/kmip-spec-v2.1-os.html)
 

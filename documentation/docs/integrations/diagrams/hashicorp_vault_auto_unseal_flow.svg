@@ -13,6 +13,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -101,18 +102,30 @@
     <rect x="249.65" y="145" width="95.7" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="297.5" y="140" text-anchor="middle">PUT /v1/transit/encrypt/vault-autounseal</text>
     <text class="lbl" x="297.5" y="156" text-anchor="middle">X-Vault-Token</text>
+    <circle cx="103" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="103" y="168" text-anchor="middle">1</text>
     <rect x="488.85" y="189" width="192.3" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="585.0" y="200" text-anchor="middle">GET /auth/token/lookup-self</text>
+    <circle cx="448" cy="208" r="10" fill="#f14611"/>
+    <text class="num" x="448" y="212" text-anchor="middle">2</text>
     <rect x="519.9" y="233" width="130.2" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="585.0" y="244" text-anchor="middle">entity (key owner)</text>
+    <circle cx="722" cy="252" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="256" text-anchor="middle">3</text>
     <rect x="159.95" y="277" width="275.1" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="297.5" y="288" text-anchor="middle">vault:v1:base64(nonce, ciphertext, tag)</text>
+    <circle cx="492" cy="296" r="10" fill="#f14611"/>
+    <text class="num" x="492" y="300" text-anchor="middle">4</text>
     <text class="nt" x="125" y="350" text-anchor="middle">stores the wrapped root key</text>
     <text class="nt" x="125" y="402" text-anchor="middle">restart</text>
     <rect x="156.5" y="425" width="282" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="297.5" y="436" text-anchor="middle">PUT /v1/transit/decrypt/vault-autounseal</text>
+    <circle cx="103" cy="444" r="10" fill="#f14611"/>
+    <text class="num" x="103" y="448" text-anchor="middle">5</text>
     <rect x="235.85" y="469" width="123.3" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="297.5" y="480" text-anchor="middle">root key (base64)</text>
+    <circle cx="492" cy="488" r="10" fill="#f14611"/>
+    <text class="num" x="492" y="492" text-anchor="middle">6</text>
     <text class="nt" x="125" y="542" text-anchor="middle">unsealed</text>
   </g>
 </svg>

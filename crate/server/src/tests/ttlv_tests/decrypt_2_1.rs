@@ -76,11 +76,9 @@ pub(super) fn decrypt(
                     }),
                     data: Some(data.to_vec()),
                     i_v_counter_nonce: Some(nonce.to_vec().into()),
-                    correlation_value: None,
-                    init_indicator: None,
-                    final_indicator: None,
                     authenticated_encryption_additional_data: aad.map(Vec::from).map(Into::into),
                     authenticated_encryption_tag: Some(tag.to_vec().into()),
+                    ..Default::default()
                 })),
                 message_extension: None,
             },

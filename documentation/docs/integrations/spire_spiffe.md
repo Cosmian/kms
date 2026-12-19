@@ -197,7 +197,7 @@ max_ttl_days = 90
 
 | Key | Required | Meaning |
 |---|---|---|
-| `name` | yes | Mount name, a single path segment. Unique, and different from `vault_transit_mount`, `kv_mount`, `auth`, `crypto`, `secrets` and `sys`. |
+| `name` | yes | Mount name, a single path segment. Unique, and different from `vault_transit_mount`, `kv_mount`, `auth`, `crypto`, `secrets`, `ssh` and `sys`. |
 | `ca_key_label` | yes | KMIP tag of the CA private key, owned by `default_username`. Unique across mounts: one CA per mount. |
 | `allowed_trust_domains` | no | SPIFFE trust domains of the CSR URI SANs (`spiffe://<domain>/...`). Lower-case letters, digits, `.`, `-`, `_`. |
 | `uri_san_patterns` | no | Regular expressions, anchored on the whole URI, that every CSR URI SAN must match (one of them). |

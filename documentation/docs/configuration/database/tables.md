@@ -9,7 +9,7 @@ The Redis-with-Findex backend does not use relational tables; see [Redis with Fi
 
 ## Overview
 
-The KMS object-store schema has nine tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
+The KMS object-store schema has ten tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
 
 | Table | Purpose |
 | ----- | ------- |
@@ -17,10 +17,12 @@ The KMS object-store schema has nine tables shared by all SQL backends, plus `ob
 | `objects` | KMIP objects (keys, certificates, secrets, and so on) |
 | `read_access` | Per-user read permissions granted on objects |
 | `tags` | Tags attached to objects, used by `Locate` |
+| `object_attributes` | One row per leaf of each object's attributes, so `Locate` filters on any attribute, vendor attributes and date ranges included, without scanning `objects` |
 | `crypto_officer_activations` | Records of the Crypto Officer activation ceremony |
 | `crls` | Most recently signed CRL per issuer CA (RFC 5280 §5), for CDP serving after restart |
 | `ui_session_revocations` | Web UI sessions revoked by logout, shared by every KMS instance on the database |
 | `gcm_invocations` | Number of AES-GCM invocations with a random IV made with each key (NIST SP 800-38D §8.3) |
+| `derivation_reservations` | Every NIST800-108-C key derivation ever made from an HSM master key, so that none is made twice |
 | `cluster_nodes` | Recent node heartbeats, KMS version, and elected leader |
 | `object_state_events`, `object_state_event_tombstones` | Insert-only object lifecycle log from which `objects.state` is derived (PostgreSQL only) |
 | `kms_migration_lock` | Startup migration coordination row (MySQL, MariaDB, and Percona XtraDB Cluster only) |
@@ -77,7 +79,9 @@ After upgrading again, the Total the earlier release decremented caps the remain
 
 **Row binding.** When the server `key_encryption_key` (KEK) is configured, the wrapped plaintext of every
 object it protects carries the vendor attribute `x-cosmian-stored-uid` (vendor `cosmian`), the UID of the
-row, in the key value attributes, and the wrapping uses the TTLV encoding. The server refuses to
+row, in the key value attributes, and the wrapping uses the TTLV encoding. This is a KMIP vendor
+attribute because the binding must sit inside the wrapped key block and KMIP has no attribute for it;
+see [Vendor Attributes](../../kmip_support/vendor_attributes.md). The server refuses to
 unwrap an object whose binding is missing or names another row, so a ciphertext copied from one row to
 another (same or different owner) is no longer served. Objects wrapped by an explicit user wrapping key
 are not concerned. The binding covers the UID only: a database writer who can change `owner` can also add
@@ -90,11 +94,14 @@ An RSA KEK wraps with `CKM_RSA_AES_KEY_WRAP` (RSA-OAEP of an ephemeral AES-256 k
 padding), so neither the UID length nor the key type is limited. An HSM RSA KEK builds it from the HSM's RSA-OAEP,
 and uses plain RSA-OAEP while the object fits one block (190 bytes with a 2048-bit key and SHA-256).
 
-At every start with a KEK, the server wraps again, bound to their row, the objects wrapped by the KEK
-that carry no binding (query `select-ids-wrapped-by`). It trusts the rows it finds at that moment: it
-cannot tell a ciphertext moved before the first start of this version from a genuine row. An object
-bound to another row is left unchanged and fails on read. Without a KEK, objects are stored in clear and
-are not bound.
+On the first start with a KEK (or after `key_encryption_key` changes), the server wraps again, bound to
+their row, the objects wrapped by the KEK that carry no binding (query `select-ids-wrapped-by`), then
+records `kek_row_bound` = KEK UID so later restarts skip the scan. On PostgreSQL and MySQL/MariaDB HA
+clusters, concurrent replicas wait for that marker before serving traffic (multi-replica HA is not
+supported on SQLite or Redis-with-Findex; see [High availability](../../installation/high_availability_mode.md#rules-common-to-profiles-2-to-5)).
+The scan trusts the rows it finds at that moment: it cannot tell a ciphertext moved before the first
+start of this version from a genuine row. An object bound to another row is left unchanged and fails on
+read. Without a KEK, objects are stored in clear and are not bound.
 
 **Downgrade (row binding).** BREAKING for mixed-version operation, DEGRADED for a downgrade (verdict of
 `/kms-db-compat`; the change needs the approval given in
@@ -105,14 +112,23 @@ are not bound.
   unwrapped key value keeps the attribute `x-cosmian-stored-uid`. The previous release does not reattach
   the stored attributes to a key value that has attributes, so a bound object that is itself used by the
   previous release to wrap or unwrap other keys is refused with a missing usage mask.
-- Rows the previous release writes carry no binding. This version refuses them until it is restarted, which binds
-  them again: do not run both versions at once on one database with a KEK (rolling upgrades are not supported).
-- To downgrade, stop every instance of this version, start the previous release, and bind again by
-  starting this version when upgrading back.
+- Rows the previous release writes carry no binding. Once `kek_row_bound` is set, this version skips the
+  startup scan and refuses those rows with `key material is not bound to this row` until `kek_row_bound` is
+  deleted (`DELETE FROM parameters WHERE name = 'kek_row_bound';` on SQLite, PostgreSQL and MySQL,
+  `DEL kms::parameter::kek_row_bound` on Redis-with-Findex) and this version is restarted: do not run both
+  versions at once on one database with a KEK (rolling upgrades are not supported).
+- To downgrade, stop every instance of this version and start the previous release. Before upgrading back,
+  stop the previous release and delete `kek_row_bound` (see above) if the previous release wrote any
+  KEK-wrapped objects, so starting this version binds them.
 - A software RSA KEK wraps with `CKM_RSA_AES_KEY_WRAP`, which the previous release reads. An HSM RSA KEK keeps RSA-OAEP
   for an object that fits one block; a larger object (long UID, RSA private key) is wrapped with
   `CKM_RSA_AES_KEY_WRAP`, which the previous release cannot read from an HSM KEK: the previous release could not store
   these objects, so a downgrade needs the pre-upgrade backup when such rows exist.
+  `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"` is opt-in because of this: objects wrapped by an HSM
+  RSA KEK while it is set use `CKM_RSA_AES_KEY_WRAP` whatever their size (the HSM then receives only the ephemeral
+  AES key), so the previous release cannot read them. At the first start with it, a startup pass re-wraps every plain RSA-OAEP row of that key encryption key the same way (marker `kek_rsa_aes_rewrapped`), so after that start no row of the key encryption key is readable by the previous release. Objects wrapped with `ecdh-aes-key-wrap` (stored as `e_pk ‖ wk`, algorithm `ECDH`) cannot be read by the previous release either.
+  If the previous release ran again on this database and wrote plain RSA-OAEP rows, delete `kek_rsa_aes_rewrapped`
+  (same statements as `kek_row_bound`) before starting this version again, so the startup pass re-wraps them.
 
 ## read_access
 
@@ -147,6 +163,30 @@ A secondary index `idx_tags_tag_id` on (`tag`, `id`) supports Locate-by-tags loo
 
 **Downgrade.** SAFE. The PostgreSQL primary key covers the columns of the previous unique constraint, and an older KMS always writes both columns.
 
+## object_attributes
+
+Index of the attributes of every object, used by `Locate` to apply *all* the attributes of a request (names, usage masks, dates, [custom attributes](../../kmip_support/attributes.md)) in SQL instead of in the client. It is derived data: the source of truth stays `objects.attributes`.
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `id` | `VARCHAR(128)` | The object UID. References `objects.id`. |
+| `name` | `VARCHAR(255)` | Dotted path of the attribute leaf (`Name.NameValue`, `ActivationDate`), or `Attribute:<vendor>:<name>` for a custom attribute. |
+| `inst` | `INTEGER` | Instance number of a multi-instance attribute, so the leaves of one requested structure match the same stored instance. |
+| `value` | `VARCHAR(191)` | The leaf as text (longer values are hashed). |
+| `num` | `BIGINT` | The leaf as an integer when it is one (dates in seconds, masks), for range, bit-mask and `>=` tests. |
+
+The primary key is (`id`, `name`, `inst`, `value`). The secondary indexes `idx_object_attributes_name_value` on (`name`, `value`, `id`) and `idx_object_attributes_name_num` on (`name`, `num`, `id`) serve equality and range probes. A `_version` row per object records the `objects.version` the rows were derived from.
+
+The table is created, and rebuilt for the objects whose `_version` row is missing or stale, at startup; the first start after an upgrade reindexes every object once.
+
+**Downgrade.** DEGRADED. A previous KMS ignores the table; objects it writes or updates have no current `_version` row and are reindexed at the next start of this release. While a previous release still shares the database (rolling upgrade, cluster), a Locate served by this release does not find those objects by their attributes, and may still match their previous attributes, until this release restarts; internal lookups that filter by attribute, such as CRL generation (certificates and their links), miss them too, so do not generate CRLs while releases are mixed. Residual: an object deleted then re-created under the same UID by a previous release can keep stale rows; recover with `DELETE FROM object_attributes;` and a restart.
+
+**Replication.** Derived data written in the same transaction as the object, read by every instance that locates objects.
+*Cluster (several KMS instances on one database):* shared, nothing is kept in process memory.
+*PostgreSQL multi-region (Spock):* replicated with the other `public` tables, as insert and delete of rows keyed by object UID. An object created in one region is found by its custom attributes in the others once its rows have replicated (asynchronous lag). Two regions that update the same object while partitioned each replace the index rows of that object: the object row is last-update-wins, but the index rows of both updates can remain until the object is next updated, so a Locate on a value of the losing update can return the object in the meantime. The primary key gives `REPLICA IDENTITY DEFAULT`. On a deployment wired before this release, run `SELECT spock.repset_add_table('default', 'object_attributes');` on every node (see [Which tables are replicated](multi_region.md#which-tables-are-replicated)).
+*MySQL / Galera:* replicated synchronously like every InnoDB table with a primary key.
+*Redis with Findex:* there is no table; the same leaves are Findex keywords (`attr::` prefix) in the shared Redis database, indexed in the same write as the object. The backfill of the keywords of objects written by an older KMS runs at every start, so a restart repairs the objects an older release wrote in the meantime.
+
 ## parameters
 
 A generic key/value store used internally by the KMS for database metadata.
@@ -162,15 +202,26 @@ Known parameters:
 | ------ | ------- |
 | `db_state` | Database migration state (`"ready"` or `"upgrading"`). |
 | `db_version` | KMS version the database was last migrated to. |
+| `upgrading_to` | Target KMS version recorded before the upgrade runs application DDL or data migrations and removed on completion. KMS binaries that read it can refuse startup after a newer upgrade stopped before advancing `db_version`. |
 | `attributes_jsonb_converted` | PostgreSQL-only marker recording that `objects.attributes` was converted to `jsonb`. |
 | `min_compatible_version` | Oldest KMS release able to serve this database; startup is refused only when it is newer than the binary (`db_version` is the fallback when it is absent). Never lowered. |
 | `wrapping_key_id_backfilled` | One-time marker recording that the `objects.wrapping_key_id` backfill completed. |
-| `kek_row_bound` | UID of the `key_encryption_key` under which every stored object is bound to its database row. Written only by a startup pass that hit no error (rows bound to another row are logged, not retried), so the scan is skipped while the UID is unchanged and rerun after a KEK change. Delete it to force a new scan (for example after an older server ran on the database). |
+| `kek_row_bound` | UID of the `key_encryption_key` under which every stored object is bound to its database row. Written only by a startup pass that hit no error (rows bound to another row are logged, not retried), so the scan is skipped while the UID is unchanged and rerun after a KEK change. On Redis-Findex it is stored AES-256-GCM encrypted under `kms::parameter::kek_row_bound`. Delete it (`DELETE FROM parameters WHERE name = 'kek_row_bound';` on SQL, `DEL kms::parameter::kek_row_bound` on Redis-Findex) to force a new scan after an older server ran on the database. |
+| `kek_rsa_aes_rewrapped` | UID of the HSM RSA `key_encryption_key` whose plain RSA-OAEP rows were all re-wrapped with `rsa-aes-key-wrap`. Written only by a startup pass that hit no error; set to the empty string when the key encryption key no longer uses `rsa-aes-key-wrap`, so a later switch reruns the pass. The `rewrap-rsa-aes-key-wrap` lock serializes the pass between replicas. |
+| `kek_migrated_from` | UID of the previous `key_encryption_key` whose stored objects were all re-wrapped under the current one (`previous_key_encryption_key`, or the UID read from `kek_row_bound`). Written only by a startup pass that hit no error, so the scan is skipped while it names the previous KEK. The `migrate-key-encryption-key` lock serializes the pass between replicas. |
 | `certificate_serial_tag_backfilled` | One-time marker recording that the `_serial=<HEX>` tag backfill for existing certificates completed. |
 | `stored_state_synced` | One-time marker recording that the `StoredStateSync` startup step (lifecycle `State` written into the stored attributes and key-block attributes) completed. |
 | `kv_metadata_uid_key` | Hex-encoded 32-byte key initialized by the leader region at startup; followers only read it after replication. It derives internal identifiers for the [KV secret store](../secret_backends.md#internal-record-identifiers) and SSH CA/role records. On Redis-Findex it is stored AES-256-GCM encrypted under `kms::parameter::kv_metadata_uid_key`. |
 
-**Downgrade (`min_compatible_version`).** SAFE for a rollback inside the compatibility window: the older binary starts, leaves `db_version` and the schema untouched, and ignores the parameter. A KMS that predates the parameter ignores it and keeps refusing on `db_version`. **Replication.** The parameter lives in `parameters`, in the shared database, and is stamped under the migration lock; `name` is the primary key, so concurrent starts of different versions in a cluster resolve by last write, and the stamping never lowers an existing value. Operators of an upgraded Spock deployment need to run nothing: the table already exists and is replicated.
+**Downgrade (`min_compatible_version`, `upgrading_to`).** After a completed upgrade, a rollback inside the compatibility window leaves `db_version` and the schema untouched. While `db_state = "upgrading"`, an older binary that reads `upgrading_to` refuses startup if the recorded target is newer than the binary, even before `db_version` advances. The original 5.30.0 release does not read this marker. After an interrupted upgrade, resume with the same or a newer release, or restore the cold pre-upgrade backup before starting an older binary (see [Interrupted upgrades](../../installation/upgrading/database_migrations.md#interrupted-upgrades)).
+
+**Replication.** Both parameters are shared `parameters` rows keyed by `name` (Redis uses shared metadata keys). The startup lock serializes writes against one database; `min_compatible_version` is never lowered, and `upgrading_to` is removed on completion. No Spock setup change is needed for the existing table, but replication lag can hide a marker written in another region. Follow the [deployment requirements](../../installation/upgrading/database_migrations.md#multiple-instances-and-high-availability) rather than relying on cross-region lock or marker visibility.
+
+**Replication (`kek_row_bound`).** On PostgreSQL and MySQL/MariaDB clusters sharing one database, the `bind-stored-objects` lock serializes the startup scan so one replica binds the rows while the others wait for `kek_row_bound`. On a multi-region PostgreSQL/Spock deployment, the lock is local to each region's database while `objects` and `parameters` replicate asynchronously: stop all `<= 5.29.x` writers in every region and let Spock replication catch up before starting this version (or changing `key_encryption_key`), otherwise a region that finishes first replicates `kek_row_bound` before remote unbound rows arrive and causes other regions to skip them. If a row was missed that way, delete `kek_row_bound` on each region after replication catches up and restart.
+
+**Downgrade (`kek_rsa_aes_rewrapped`, `kek_migrated_from`).** Both markers are ignored by the previous release (it reads no `parameters` row it does not know), and no table, column or query changes. `kek_rsa_aes_rewrapped`: see the HSM RSA paragraph of the row-binding downgrade above (rows re-wrapped with `rsa-aes-key-wrap` are not readable by the previous release; delete the marker after the previous release wrote plain RSA-OAEP rows). `kek_migrated_from`: the objects it covers were re-wrapped under the current KEK and bound to their row, so the previous release can read them only while it runs with that KEK; objects it writes under the previous KEK are not migrated until the marker is deleted (same statements as `kek_row_bound`) and this version restarts.
+
+**Replication (`kek_rsa_aes_rewrapped`, `kek_migrated_from`).** Both are shared `parameters` rows (primary key `name`; on Redis-with-Findex, shared metadata keys), written once at startup, idempotent, with *last-update-wins* semantics (a marker holds a KEK UID that every node computes identically). On PostgreSQL and MySQL/MariaDB clusters, the `rewrap-rsa-aes-key-wrap` and `migrate-key-encryption-key` locks serialize each pass while other replicas wait for the marker. On a multi-region PostgreSQL/Spock deployment, the locks are local to each region's database and the markers replicate asynchronously: as for `kek_row_bound`, let replication catch up before starting this version in every region, otherwise a region that finishes first can replicate a marker before the remote rows arrive, and the other regions skip them. No new table, so no `spock.repset_add_table` is needed; on Galera the rows replicate synchronously. Lag window: the replication delay of Spock; no security decision depends on these markers.
 
 **Downgrade (`stored_state_synced`).** DEGRADED, cosmetic. An older KMS reads the lifecycle state from the `objects.state` column (the stored attribute `State` only matters while the column is `PreActive`) and ignores the marker, so the rewritten JSON is harmless. The database keeps `db_version` at this version, so the step does not run again on a later upgrade, and state JSON that the older KMS let lag stays as it is. The swapped-role gate run (`mise run test:db:upgrade --backend sqlite --old-kms <this build> --new-kms <5.29.0 build>`) fails at the first `GetAttributes` of `mig_kek` with `one or more objects already exist`; it fails identically when the old server is the unmodified `develop` build, so the failure is not caused by this step (its cause was not investigated), and the run cannot confirm the state-JSON rewrite on its own. The claim above comes from reading the 5.29.0 read path, not from a passing downgrade run.
 
@@ -354,9 +405,13 @@ attributes. Once the cap is reached, `Encrypt`, `MAC` and wrapping with that key
 
 The count is per UID, not per key material: exporting a key and importing it again under another
 UID restarts the count. Keeping a key fresh is the operator's responsibility (SP 800-38D §8.1).
-Keys held in an HSM are not counted here: the HSM module enforces the cap under its Security
-Policy. The Redis-with-Findex backend (non-FIPS builds only) keeps the count in
-`gcm_invocations::<uid>` keys instead of a table.
+Keys that stay in an HSM are not counted here: the HSM module enforces the cap under its Security
+Policy. An HSM key that the KMS encrypts with itself ([`hsm_transport_key`](../../hsm_support/hsm_transport_key.md))
+is counted here under its HSM UID (`hsm::...`), which has no row in `objects`: the startup purge
+of orphan counters leaves such rows alone. A 5.30.0 server purges them at its startup (harmless:
+counting restarts from 0, as for the other downgrade effects), and the rows live in the shared
+database, so they follow the same replication rules as the other counters. The Redis-with-Findex
+backend (non-FIPS builds only) keeps the count in `gcm_invocations::<uid>` keys instead of a table.
 
 **Multi-region.** Every region increments the count of a key, so the table is replicated with Spock delta-apply on
 `count` (each region's increment is added, not overwritten): see
@@ -368,6 +423,49 @@ AES-GCM keys that were used heavily while downgraded. An older KMS also deletes 
 deleting their counters; the upgraded server removes counters whose object no longer exists at
 every startup. To remove the counters manually, run `DROP TABLE gcm_invocations;` (SQL) or
 `redis-cli --scan --pattern 'gcm_invocations::*' | xargs -r redis-cli DEL` (Redis).
+
+## `derivation_reservations`
+
+A [NIST800-108-C derivation](../../hsm_support/hsm_key_derivation_distribution.md) produces the same key
+from the same master key generation, label, length and counter, whatever the owner or the distribution
+KEK. `DeriveKey` and the Re-Key of a derived key insert one row per tuple **before** the HSM derives, in a
+single atomic insert: if the row already exists the request is refused, so a tuple is derived at most
+once. A derivation that fails after the insert keeps its row: its counter is burned.
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `master_uid` | `VARCHAR(255)` | UID of the master key generation (`hsm::<prefix>::<slot>::<id>`). |
+| `label_digest` | `CHAR(64)` | Hex SHA-256 of the derivation label, so the primary key stays within the MySQL index size limit. |
+| `length_bits` | `INTEGER` | Length of the derived key (128 or 256). |
+| `counter` | `BIGINT` | The 32-bit derivation counter. |
+| `keyset_base` | `VARCHAR(255)` | Keyset of the master key (UID without generation), used by Re-Key to find the highest counter. |
+
+The primary key is (`master_uid`, `label_digest`, `length_bits`, `counter`). An index on
+(`keyset_base`, `label_digest`, `length_bits`) serves the highest-counter lookup of Re-Key; the table is
+empty on upgrade, so creating it costs nothing at first start.
+
+Rows are never deleted: not by `Destroy`, not by `Destroy` with `remove`, not by any startup purge. A
+removed derived key cannot be re-derived. The master key lives in an HSM, so `master_uid` references no
+row of `objects`. The Redis-with-Findex backend keeps one key
+`derivation_reservations::<length>::<counter>::<label digest>::<master uid>` per tuple and one key
+`derivation_max_counter::<length>::<label digest>::<keyset base>` holding the highest counter, both
+written by one Lua script.
+
+**Replication.** Every instance of a cluster reads and writes the shared table, so the check holds across
+the cluster. The rows are insert-only, keyed by the tuple:
+
+- Galera: replicated synchronously; when two nodes insert the same row at once, certification lets one
+  win and the other is refused.
+- PostgreSQL with Spock (multi-region): part of the replication set created by
+  `spock.repset_add_all_tables('default', ARRAY['public'])`. On a deployment set up before this table
+  existed, add it on every node after upgrading:
+  `SELECT spock.repset_add_table('default', 'derivation_reservations');`. Replication is asynchronous:
+  during the replication lag two regions can both reserve the same tuple and derive the same key twice
+  (a duplicate of the same key, never a disclosure); the two identical rows then converge.
+- Redis-with-Findex: not a multi-region backend; in a cluster the instances share the same Redis.
+
+**Downgrade.** SAFE. An older KMS ignores this table (and the Redis keys). The NIST800-108-C derivation
+does not exist in older releases, so they cannot derive a tuple behind the table's back.
 
 ## `cluster_nodes`
 
@@ -388,13 +486,13 @@ In a multi-region active-active deployment each region keeps its own rows: remov
 
 ## Links between tables
 
-- `objects.id` is referenced by `read_access.id` and `tags.id`: one object can have many access rows and many tags.
+- `objects.id` is referenced by `read_access.id`, `tags.id` and `object_attributes.id`: one object can have many access rows, tags and attribute rows.
 - `objects.wrapping_key_id` points to `objects.id`: a wrapping key is itself an object, and many objects can be wrapped by the same key.
 - `crls.issuer_id` logically references `objects.id` (the CA certificate): one CA has at most one current CRL row.
 - `gcm_invocations.object_id` logically references `objects.id` (an AES key): one key has at most one counter row.
 - `objects.owner` and `read_access.userid` hold user identifiers.
   Users are authenticated identities and are **not** stored in a dedicated table.
-- `parameters` and `crypto_officer_activations` are standalone and do not reference `objects`.
+- `parameters`, `crypto_officer_activations` and `derivation_reservations` are standalone and do not reference `objects`.
 - `cluster_nodes` is a standalone, ephemeral registry; it does not reference `objects`.
 
 These relationships are managed by the application layer (`crate/server_database/`) rather than database foreign-key constraints.

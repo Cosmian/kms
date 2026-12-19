@@ -59,7 +59,7 @@ flowchart LR
         Auth["Auth Middleware<br/>(JWT / mTLS / API token)"]:::trusted
         Dispatcher["KMIP Dispatcher"]:::trusted
         Core["KMS Core<br/>(Operations)"]:::trusted
-        Crypto["Crypto Oracles<br/>(OpenSSL 3.1.2 FIPS)"]:::trusted
+        Crypto["Crypto Oracles<br/>(OpenSSL 3.5.9 FIPS)"]:::trusted
     end
 
     DB[("Database<br/>(SQLite / PostgreSQL)")]:::datastore

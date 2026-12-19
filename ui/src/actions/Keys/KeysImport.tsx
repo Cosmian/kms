@@ -24,6 +24,7 @@ interface ImportKeyFormData {
     tags: string[];
     keyUsage?: KeyUsage[];
     wrappingKeyId?: string;
+    unwrappingKeyId?: string;
 }
 
 type KeyType = "rsa" | "ec" | "symmetric" | "fpe" | "covercrypt" | "pqc" | "pgp" | "secret-data" | "opaque-object";
@@ -40,6 +41,7 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
     const [form] = Form.useForm<ImportKeyFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
+    const unwrap = Form.useWatch("unwrap", form);
 
     const onFinish = async (values: ImportKeyFormData) => {
         await execute(async () => {
@@ -54,6 +56,7 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
                 tags: values.tags,
                 key_usage: values.keyUsage,
                 wrapping_key_id: values.wrappingKeyId,
+                unwrapping_key_id: values.unwrap ? values.unwrappingKeyId : undefined,
             });
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
@@ -181,32 +184,21 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
                         >
                             <FormUpload
                                 beforeUpload={(file) => {
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const content = e.target?.result;
-                                        if (typeof content === "string") {
-                                            try {
-                                                if (/^[A-Za-z0-9+/=]+$/.test(content.trim())) {
-                                                    const decoded = atob(content.trim());
-                                                    const bytes = new Uint8Array([...decoded].map((char) => char.charCodeAt(0)));
-                                                    form.setFieldsValue({ keyFile: bytes });
-                                                } else {
-                                                    throw new Error(t("keysImport.invalidBase64"));
-                                                }
-                                            } catch {
-                                                const binaryReader = new FileReader();
-                                                binaryReader.onload = (event) => {
-                                                    const rawContent = event.target?.result;
-                                                    if (rawContent instanceof ArrayBuffer) {
-                                                        const bytes = new Uint8Array(rawContent);
-                                                        form.setFieldsValue({ keyFile: bytes });
-                                                    }
-                                                };
-                                                binaryReader.readAsArrayBuffer(file);
+                                    void file.text().then((content) => {
+                                        try {
+                                            if (/^[A-Za-z0-9+/=]+$/.test(content.trim())) {
+                                                const decoded = atob(content.trim());
+                                                const bytes = new Uint8Array([...decoded].map((char) => char.charCodeAt(0)));
+                                                form.setFieldsValue({ keyFile: bytes });
+                                            } else {
+                                                throw new Error(t("keysImport.invalidBase64"));
                                             }
+                                        } catch {
+                                            void file.arrayBuffer().then((rawContent) => {
+                                                form.setFieldsValue({ keyFile: new Uint8Array(rawContent) });
+                                            });
                                         }
-                                    };
-                                    reader.readAsText(file);
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}
@@ -272,6 +264,16 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
                         <Form.Item name="unwrap" valuePropName="checked" help={t("keysImport.unwrapHelp")}>
                             <Checkbox>{t("keysImport.unwrapBeforeImport")}</Checkbox>
                         </Form.Item>
+
+                        {unwrap && (
+                            <Form.Item
+                                name="unwrappingKeyId"
+                                label={t("keysImport.unwrappingKeyId")}
+                                help={t("keysImport.unwrappingKeyIdHelp")}
+                            >
+                                <Input placeholder={t("keysImport.enterUnwrappingKeyId")} data-testid="unwrapping-key-id" />
+                            </Form.Item>
+                        )}
 
                         <Form.Item name="replaceExisting" valuePropName="checked" help={t("keysImport.replaceExistingHelp")}>
                             <Checkbox>{t("keysImport.replaceExisting")}</Checkbox>

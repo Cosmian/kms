@@ -16,6 +16,9 @@ readonly REDIS_IMAGE="redis:7.2@sha256:5b816bb37d9707a70f10ef5002ecf8ee431750d39
 # Test-only database password for ephemeral containers on the isolated network.
 readonly DB_PASSWORD="kms-upgrade-gate"
 readonly BASELINE_VERSION="5.9.0"
+MIN_COMPATIBLE_VERSION="$(sed -nE 's/^pub\(crate\) const MIN_COMPATIBLE_VERSION: &str = "([0-9]+\.[0-9]+\.[0-9]+)";$/\1/p' "${REPO_ROOT}/crate/server_database/src/stores/migrate.rs")"
+readonly MIN_COMPATIBLE_VERSION
+[ -n "${MIN_COMPATIBLE_VERSION}" ] || print_error "Cannot parse MIN_COMPATIBLE_VERSION from crate/server_database/src/stores/migrate.rs."
 
 VARIANT="fips"
 BACKEND_ARG="all"
@@ -139,6 +142,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Run `docker run --detach --name <name> <args...>`. Docker picks the random published host port
+# without knowing ports held by other processes (parallel gates, host KMS servers): on
+# "address already in use" remove the created container and retry, which picks a new port.
+docker_run_detached() {
+  local name="$1" err=""
+  shift
+  for _ in 1 2 3; do
+    if err="$(docker run --detach --name "${name}" "$@" 2>&1 >/dev/null)"; then return 0; fi
+    docker rm --force "${name}" >/dev/null 2>&1 || true
+    [[ "${err}" == *"address already in use"* ]] || break
+  done
+  echo "${err}" >&2
+  return 1
+}
+
 # Pull a Docker image (if not already present locally) using retry from common.sh.
 pull_image_with_retry() {
   local image="$1"
@@ -186,21 +204,21 @@ start_db_container() {
     sqlite) return 0 ;;
     postgresql)
       port=5432
-      docker run --detach --name "${DB_CONTAINER}" --network "${NETWORK}" --publish "127.0.0.1::${port}" \
+      docker_run_detached "${DB_CONTAINER}" --network "${NETWORK}" --publish "127.0.0.1::${port}" \
         --env POSTGRES_USER=kms --env POSTGRES_PASSWORD="${DB_PASSWORD}" \
-        --env POSTGRES_DB=kms "${POSTGRES_IMAGE}" >/dev/null
+        --env POSTGRES_DB=kms "${POSTGRES_IMAGE}" || return 1
       ;;
     mysql)
       port=3306
-      docker run --detach --name "${DB_CONTAINER}" --network "${NETWORK}" --publish "127.0.0.1::${port}" \
+      docker_run_detached "${DB_CONTAINER}" --network "${NETWORK}" --publish "127.0.0.1::${port}" \
         --env MYSQL_USER=kms --env MYSQL_PASSWORD="${DB_PASSWORD}" \
         --env MYSQL_ROOT_PASSWORD="${DB_PASSWORD}" --env MYSQL_DATABASE=kms \
-        "${MYSQL_IMAGE}" >/dev/null
+        "${MYSQL_IMAGE}" || return 1
       ;;
     redis)
       port=6379
-      docker run --detach --name "${DB_CONTAINER}" --network "${NETWORK}" --publish "127.0.0.1::${port}" \
-        "${REDIS_IMAGE}" --save "" --appendonly no >/dev/null
+      docker_run_detached "${DB_CONTAINER}" --network "${NETWORK}" --publish "127.0.0.1::${port}" \
+        "${REDIS_IMAGE}" --save "" --appendonly no || return 1
       ;;
   esac
   wait_for_command 120 db_client "${backend}" ready >/dev/null 2>&1 || {
@@ -241,6 +259,11 @@ probe_host_kmip() {
   probe_kmip_port "${KMS_HOST_PORT}"
 }
 
+# Ready, or exited: a server that already died cannot become ready, so stop waiting.
+host_kms_ready_or_exited() {
+  probe_host_kmip || ! kill -0 "${HOST_KMS_PID}" 2>/dev/null
+}
+
 # Start a KMS container with mTLS and the target backend configuration.
 # The optional 5th argument is the old release version (empty for candidate images).
 start_kms_container() {
@@ -270,10 +293,10 @@ start_kms_container() {
       ;;
   esac
   docker rm --force "${KMS_CONTAINER}" >/dev/null 2>&1 || true
-  docker run --detach --name "${KMS_CONTAINER}" --network "${NETWORK}" \
+  docker_run_detached "${KMS_CONTAINER}" --network "${NETWORK}" \
     --publish 127.0.0.1::9998 "${vol_args[@]}" "${image}" "${db_args[@]}" \
     "${tls_args[@]}" \
-    --clients-ca-cert-file "${cert_dir}/ca/ca.crt" ${KEK_ACTIVE:+"${KEK_ID}"} >/dev/null
+    --clients-ca-cert-file "${cert_dir}/ca/ca.crt" ${KEK_ACTIVE:+"${KEK_ID}"} || return 1
   if ! wait_for_command 60 probe_container_kmip; then
     docker logs "${KMS_CONTAINER}" >"${log_file}" 2>&1 || true
     tail -n 30 "${log_file}" >&2 || true
@@ -283,10 +306,11 @@ start_kms_container() {
 }
 
 # Start the host (cargo-built) candidate server with mTLS on a free port.
+# The port is released before the server binds it, so a client socket (DB pool, probe) can take it first:
+# retry on a fresh port when the server exits with "Address already in use".
 start_host_kms() {
   local bin="$1" backend="$2" target="$3" log="$4"
   local cert_dir="${REPO_ROOT}/test_data/certificates/client_server"
-  KMS_HOST_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
   local args=()
   case "${backend}" in
     sqlite) args=(--database-type sqlite --sqlite-path "${target}") ;;
@@ -295,17 +319,22 @@ start_host_kms() {
     redis) args=(--database-type redis-findex --database-url "redis://127.0.0.1:${DB_HOST_PORT}" --redis-master-password "${DB_PASSWORD}") ;;
   esac
   mkdir -p "${log%.log}-workspace" "${log%.log}-tmp"
-  args+=(--hostname 127.0.0.1 --port "${KMS_HOST_PORT}" --root-data-path "${log%.log}-workspace" --tmp-path "${log%.log}-tmp"
+  args+=(--hostname 127.0.0.1 --root-data-path "${log%.log}-workspace" --tmp-path "${log%.log}-tmp"
     --tls-cert-file "${cert_dir}/server/kmserver.acme.com.crt" --tls-key-file "${cert_dir}/server/kmserver.acme.com.key"
     --clients-ca-cert-file "${cert_dir}/ca/ca.crt" ${KEK_ACTIVE:+"${KEK_ID}"})
-  env -u COSMIAN_KMS_CONF "${bin}" "${args[@]}" >"${log}" 2>&1 &
-  HOST_KMS_PID=$!
-  if ! wait_for_command 120 probe_host_kmip; then
-    tail -n 30 "${log}" >&2 || true
-    kill "${HOST_KMS_PID}" 2>/dev/null || true
-    HOST_KMS_PID=""
-    return 1
-  fi
+  for _ in 1 2 3; do
+    KMS_HOST_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+    env -u COSMIAN_KMS_CONF "${bin}" "${args[@]}" --port "${KMS_HOST_PORT}" >"${log}" 2>&1 &
+    HOST_KMS_PID=$!
+    wait_for_command 120 host_kms_ready_or_exited || true
+    ! probe_host_kmip || return 0
+    ! kill -0 "${HOST_KMS_PID}" 2>/dev/null || break
+    grep -q 'Address already in use' "${log}" || break
+  done
+  tail -n 30 "${log}" >&2 || true
+  kill "${HOST_KMS_PID}" 2>/dev/null || true
+  HOST_KMS_PID=""
+  return 1
 }
 
 # Stop the host candidate server.
@@ -397,9 +426,9 @@ prepare_restore_db() {
     mkdir -p "${cell_dir}/redis-restore"
     cp "${cell_dir}/backup.rdb" "${cell_dir}/redis-restore/dump.rdb"
     chmod 644 "${cell_dir}/redis-restore/dump.rdb"
-    docker run --detach --name "${DB_CONTAINER}" --network "${NETWORK}" \
+    docker_run_detached "${DB_CONTAINER}" --network "${NETWORK}" \
       --publish "127.0.0.1::6379" -v "${cell_dir}/redis-restore:/data" "${REDIS_IMAGE}" \
-      --dbfilename dump.rdb --dir /data >/dev/null
+      --dbfilename dump.rdb --dir /data || return 1
     DB_HOST_PORT="$(docker port "${DB_CONTAINER}" 6379/tcp | head -n1)"
     DB_HOST_PORT="${DB_HOST_PORT##*:}"
     wait_for_command 60 db_client redis ready >/dev/null 2>&1
@@ -540,7 +569,7 @@ run_upgrade_cell() {
     { [ -z "${KEK_ACTIVE}" ] || run_populate verify "${cell_dir}/populate-kek" "${legacy_state[@]}"; } &&
     run_populate verify "${cell_dir}/populate-new" &&
     stop_candidate "${backend}" "${cell_dir}/new-restart.log" &&
-    { version_lt "${old_version}" 5.30.0 || {
+    { version_lt "${old_version}" "${MIN_COMPATIBLE_VERSION}" || {
       { PHASE=compatible-rollback; } &&
         start_old "${old_image}" "${backend}" "${cand_target}" "${cell_dir}/old-compat.log" "${old_version}" &&
         run_py_verifier verify "${backend}" "${old_version}" "${seed}" \

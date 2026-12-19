@@ -1,7 +1,8 @@
 ---
 title: "ADR-2026-11-28: Signed and timestamped audit checkpoints"
-status: "Accepted"
+status: "Amended"
 date: "2026-11-28"
+amended: "2026-12-01"
 authors: "KMS maintainers"
 tags: ["architecture", "decision", "audit", "security", "crypto"]
 supersedes: ""
@@ -12,7 +13,7 @@ superseded_by: ""
 
 ## Status
 
-Accepted
+Accepted — amended 2026-12-01 (see Amendment below)
 
 ## Context
 
@@ -40,3 +41,11 @@ Issues #1373 and #1459. The audit hash chain is unkeyed SHA-256: whoever can wri
 ## References
 
 - RFC 3161 (Time-Stamp Protocol); issues #1373 and #1459.
+
+## Amendment — 2026-12-01: closing #1373
+
+Three statements of the Consequences above no longer hold:
+
+- The audit signing key may also be an ML-DSA (FIPS 204) key: it signs the raw message (no digest) and is covered by a server test. RSA and Ed25519 keys go through the same Sign path (and the verifier accepts them) but are not covered by server tests.
+- `ckms audit verify --checkpoint-key` is repeatable: a checkpoint is valid if any key verifies it, so a log spanning a re-key is verified in one run.
+- `--checkpoint-key` also verifies the PostgreSQL backend, per instance and generation (ids restart at 0 in each generation, so each one is its own chain); an instance with no checkpoint at all fails with `NO CHECKPOINT`.

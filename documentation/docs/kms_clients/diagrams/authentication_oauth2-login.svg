@@ -101,22 +101,22 @@
   </g>
   <g id="labels">
     <text class="lbl" x="210" y="88" text-anchor="middle">ckms login</text>
-    <circle cx="122" cy="96" r="10" fill="#f14611"/>
-    <text class="num" x="122" y="100" text-anchor="middle">1</text>
+    <circle cx="78" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="210" y="132" text-anchor="middle">URL to open</text>
     <text class="lbl" x="210" y="148" text-anchor="middle">in the browser</text>
-    <circle cx="298" cy="156" r="10" fill="#f14611"/>
-    <text class="num" x="298" y="160" text-anchor="middle">2</text>
+    <circle cx="337" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="337" y="160" text-anchor="middle">2</text>
     <text class="lbl" x="445" y="192" text-anchor="middle">authenticate with</text>
     <text class="lbl" x="445" y="208" text-anchor="middle">the identity provider</text>
-    <circle cx="122" cy="216" r="10" fill="#f14611"/>
-    <text class="num" x="122" y="220" text-anchor="middle">3</text>
+    <circle cx="78" cy="216" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="220" text-anchor="middle">3</text>
     <text class="lbl" x="440" y="252" text-anchor="middle">redirect to</text>
     <text class="lbl" x="440" y="268" text-anchor="middle">localhost:17899/authorization</text>
-    <circle cx="548" cy="276" r="10" fill="#f14611"/>
-    <text class="num" x="548" y="280" text-anchor="middle">4</text>
+    <circle cx="592" cy="276" r="10" fill="#f14611"/>
+    <text class="num" x="592" y="280" text-anchor="middle">4</text>
     <text class="lbl" x="655" y="312" text-anchor="middle">save access_token</text>
-    <circle cx="342" cy="320" r="10" fill="#f14611"/>
-    <text class="num" x="342" y="324" text-anchor="middle">5</text>
+    <circle cx="303" cy="320" r="10" fill="#f14611"/>
+    <text class="num" x="303" y="324" text-anchor="middle">5</text>
   </g>
 </svg>

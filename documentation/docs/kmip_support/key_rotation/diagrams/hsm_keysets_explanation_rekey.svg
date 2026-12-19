@@ -10,6 +10,7 @@
       .edge{fill:none;stroke:#57606a;stroke-width:1.6}
       .ret{stroke-dasharray:5 4}
       .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -94,13 +95,31 @@
   </g>
   <g id="labels">
     <text class="lbl" x="245.0" y="88" text-anchor="middle">Re-Key(hsm::m::0::k)</text>
+    <circle cx="88" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="88" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="424" y="144">Create check, Rekey permission</text>
+    <circle cx="358" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="144" text-anchor="middle">2</text>
     <text class="lbl" x="540.0" y="190" text-anchor="middle">scan slot, find keyset head (gen N)</text>
+    <circle cx="358" cy="198" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="202" text-anchor="middle">3</text>
     <text class="lbl" x="540.0" y="234" text-anchor="middle">C_GenerateKey k@N+1</text>
+    <circle cx="358" cy="242" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="246" text-anchor="middle">4</text>
     <text class="lbl" x="540.0" y="278" text-anchor="middle">set dates on k@N+1 (if armed)</text>
+    <circle cx="358" cy="286" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="290" text-anchor="middle">5</text>
     <text class="lbl" x="540.0" y="322" text-anchor="middle">label gen N retired</text>
+    <circle cx="358" cy="330" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="334" text-anchor="middle">6</text>
     <text class="lbl" x="540.0" y="366" text-anchor="middle">label k@N+1 as @latest</text>
+    <circle cx="358" cy="374" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="378" text-anchor="middle">7</text>
     <text class="lbl" x="424" y="422">re-wrap keys wrapped by gen N</text>
+    <circle cx="358" cy="418" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="422" text-anchor="middle">8</text>
     <text class="lbl" x="245.0" y="468" text-anchor="middle">hsm::m::0::k@N+1</text>
+    <circle cx="402" cy="476" r="10" fill="#f14611"/>
+    <text class="num" x="402" y="480" text-anchor="middle">9</text>
   </g>
 </svg>

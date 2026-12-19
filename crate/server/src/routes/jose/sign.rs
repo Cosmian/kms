@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, post,
     web::{Data, Json},
@@ -29,7 +27,7 @@ use crate::core::{
 #[post("/sign")]
 pub(crate) async fn sign(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<SignRequest>,
 ) -> CryptoResult<CryptoSignResponse> {
     let user = kms.get_user(&req);

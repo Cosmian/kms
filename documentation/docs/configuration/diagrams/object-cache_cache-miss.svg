@@ -10,6 +10,7 @@
       .edge{fill:none;stroke:#57606a;stroke-width:1.6}
       .ret{stroke-dasharray:5 4}
       .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -97,11 +98,25 @@
   </g>
   <g id="labels">
     <text class="lbl" x="211.0" y="88" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">retrieve_object(&quot;key-1&quot;)</text>
+    <circle cx="89.5" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="410.0" y="132" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">get(&quot;key-1&quot;)</text>
+    <circle cx="288.5" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="144" text-anchor="middle">2</text>
     <text class="lbl" x="410.0" y="176" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">None</text>
+    <circle cx="531.5" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="188" text-anchor="middle">3</text>
     <text class="lbl" x="509.5" y="220" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">retrieve(&quot;key-1&quot;)</text>
+    <circle cx="288.5" cy="228" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="232" text-anchor="middle">4</text>
     <text class="lbl" x="509.5" y="264" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">ObjectWithMetadata (wrapped)</text>
+    <circle cx="730.5" cy="272" r="10" fill="#f14611"/>
+    <text class="num" x="730.5" y="276" text-anchor="middle">5</text>
     <text class="lbl" x="410.0" y="308" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">insert(&quot;key-1&quot;, owm)</text>
+    <circle cx="288.5" cy="316" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="320" text-anchor="middle">6</text>
     <text class="lbl" x="211.0" y="352" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">owm</text>
+    <circle cx="332.5" cy="360" r="10" fill="#f14611"/>
+    <text class="num" x="332.5" y="364" text-anchor="middle">7</text>
   </g>
 </svg>

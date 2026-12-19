@@ -64,12 +64,6 @@ macro_rules! op {
         let resp = Box::pin($func($kms, req, $user)).await?;
         Operation::$Resp(resp)
     }};
-    // Variant for infallible KMS methods (no `?`)
-    (infallible $ttlv:expr, $kms:expr, $user:expr, $Req:ty, $method:ident, $Resp:ident) => {{
-        let req = from_ttlv::<$Req>(&$ttlv)?;
-        let resp = $kms.$method(req, $user).await;
-        Operation::$Resp(resp)
-    }};
 }
 
 /// Enforce role-based access control before dispatching a KMIP operation.
@@ -285,9 +279,9 @@ async fn dispatch_inner(
         }
         Op::DeriveKey => op!(pin ttlv, kms, user, DeriveKey, derive_key, DeriveKeyResponse),
         Op::Destroy => op!(ttlv, kms, user, Destroy, destroy, DestroyResponse),
-        Op::DiscoverVersions => {
-            op!(infallible ttlv, kms, user, DiscoverVersions, discover_versions, DiscoverVersionsResponse)
-        }
+        Op::DiscoverVersions => Operation::DiscoverVersionsResponse(
+            crate::core::operations::discover_versions(from_ttlv::<DiscoverVersions>(&ttlv)?),
+        ),
         Op::Encrypt => op!(ttlv, kms, user, Encrypt, encrypt, EncryptResponse),
         Op::Export => op!(boxed ttlv, kms, user, Export, export, ExportResponse),
         Op::Get => op!(boxed ttlv, kms, user, Get, get, GetResponse),

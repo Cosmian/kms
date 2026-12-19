@@ -25,6 +25,7 @@ Mermaid is not used in this book (see `mermaid.instructions.md` for Markdown out
 - Node title 14 px weight 600, ink `#1a1a1a`; node secondary line 12.5 px weight 400, muted `#57606a`; edge/message label 13 px weight 500; zone label 12 px weight 700 uppercase, `letter-spacing: .06em`; notes 12.5 px. Nothing below 12 px.
 - Text never auto-wraps: break lines by hand with `<tspan x="…" dy="16">` (line pitch 16 px at 12.5–14 px). Width budget: 7.6 px per character at 14 px/600, 6.9 px at 13 px, 6.6 px at 12.5 px; a box is at least `chars × budget + 28` px wide (+ 26 px when it carries an icon). Max 5 lines per box; detail that does not fit stays in the page prose.
 - `text-anchor="middle"` for centered labels; `dominant-baseline` is not used (inconsistent in rsvg): place baselines with explicit `y`.
+- Cryptographic notation: write an output as the operation that produces it (`c = E_kek_pk(T)`, `K = KDF(ECDH(eph, transport_pk))`, `E^-1`, `KW`, `KWP` and their unwraps), with the key as a subscript and an inverse as an exponent; key names follow `hsm_support/tagging.md` (`kek` private, `kek_pk` public). Draw them with an offset `<tspan dy="4">` (subscript) or `<tspan dy="-5">` (exponent) followed by a tspan with the opposite `dy` to return to the baseline; never `baseline-shift`, which Chromium and rsvg render differently; same font size as the line (nothing below 12 px), never inside `<title>` or `<desc>` (plain text there). A subscript drops about 4 px below the baseline and an exponent rises about 5 px, so budget it: at least 10 px between the baseline of a line carrying a subscript and the bottom edge of its box, pill or note (6 px otherwise); make the box, pill (about 30 px) or note taller rather than moving text into the title; `check_svg_diagrams.py` fails a subscript line with less than 10 px below its baseline; line pitch 20 px, not 16, after a line that carries a subscript or exponent; a subscript must never touch the next line or a border. The same rule applies to generated diagrams: their generator scripts must apply it.
 
 ## Palette (roles; tint = fill, stroke = 1.5 px border and accent)
 
@@ -69,14 +70,14 @@ When the Mermaid source used `classDef`/`style` colors, map each class to the ro
 - Decision (Mermaid `{…}`): diamond, white fill, `#1565c0` stroke, at most 3 short lines inside; outgoing labels as pills: yes = success colors, no = error colors.
 - Terminal outcomes: rounded rect `rx=18` with success or error role colors.
 - Edges: orthogonal polylines with 8 px rounded corners (`Q` segments), class `edge`, arrowhead marker `#ah` (filled triangle 9×8, `markerUnits="userSpaceOnUse"`, `orient="auto"`, fill `#57606a`); the primary data path uses class `hot` and marker `#ah-hot` (fill `#f14611`). Dashed (`ret`) for returns, async or optional. Edge labels sit on a `pill` (rect `rx=9`, 4 px vertical / 8 px horizontal padding) centered on the segment; edges never cross labels or nodes.
-- Step badges: circle r=10, fill `#f14611`, white 12 px/700 digit; used when the Mermaid source had `autonumber`, numbered labels (`1.`, `①`) or a clear ordered flow described as steps in the prose.
+- Step badges: circle r=10, fill `#f14611`, white 12 px/700 digit (`.num{font-size:12px;font-weight:700;fill:#fff}`). Mandatory on sequence diagrams (see Sequence diagrams); optional on other diagrams, used for numbered labels (`1.`, `①`) or a clear ordered flow described as steps in the prose.
 - Legend: only when colors encode something not obvious from labels; bottom-right, 12.5 px.
 
 ## Sequence diagrams
 
 - Participant header cards at the top: 52 px high, width = max(130, text budget), 4 px top band in the role color, icon + name, optional second line muted. Repeat the header row at the bottom only when the diagram is taller than 900 px.
 - Lifelines: class `life`, from card bottom to the last message + 24 px. Activation bars 10 px wide, role tint fill, role stroke, when the source had `activate`/`+`/`-` or a request/response pair spans the participant's work.
-- Messages: 44 px vertical pitch; label centered above the arrow (13 px), up to 2 lines; sync = solid `edge` + `#ah`; reply (`-->>`) = `edge ret` + open arrowhead `#ah-open`; self-message = 36 px wide loop on the right of the lifeline. Step badge at the arrow start when the source had `autonumber`.
+- Messages: 44 px vertical pitch; label centered above the arrow (13 px), up to 2 lines; sync = solid `edge` + `#ah`; reply (`-->>`) = `edge ret` + open arrowhead `#ah-open`; self-message = 36 px wide loop on the right of the lifeline. Every message carries a step badge (mandatory): circle r=10 fill `#f14611` on the arrow's y, centre 22 px outside the source lifeline on the side away from the target (self-message: 22 px left of the lifeline), white `.num` digit at y+4, numbered 1..n top to bottom, continuous across frames and notes; no `1.` prefix in labels. Never hand-place badges: run `python3 .mise/scripts/docs/number_sequence_steps.py <file.svg>` after drawing or editing messages (it also moves a label that collides with its badge); `check_svg_diagrams.py` rejects a sequence diagram whose badge count differs from its message count.
 - `Note over/left of/right of`: class `note` rect `rx=6` spanning the named lifelines, 12.5 px text, up to 3 lines.
 - `alt`/`opt`/`loop`/`par`/`critical`/`break`/`rect`: frame rect stroke `#8c959f` 1.2 px, white fill at 0 opacity; top-left tab (pentagon) with the keyword uppercase bold 12 px, guard text `[like this]` 12.5 px muted right of it; `else` separators dashed with their guard text.
 
@@ -99,7 +100,7 @@ python3 .mise/scripts/docs/check_svg_diagrams.py documentation/docs/<page>.md
 rsvg-convert -w 1640 documentation/docs/<dir>/diagrams/<file>.svg -o /tmp/<file>.png
 ```
 
-Open the PNG (read it as an image) and fix: text overflowing or touching its box, labels overlapping edges or other labels, edges crossing nodes, arrows not ending on a box border, inconsistent spacing (grid of 8 px), more than one orphan line in a box. Re-render until clean.
+Open the PNG (read it as an image) and fix: text overflowing or touching its box, labels overlapping edges or other labels, edges crossing nodes, arrows not ending on a box border, inconsistent spacing (grid of 8 px), more than one orphan line in a box. Re-render until clean. Render at `-w 3200` and inspect every line that carries a subscript or exponent: nothing may touch a border, a pill edge or the next line.
 
 ## Reference diagrams
 

@@ -59,6 +59,12 @@ fn chain(n: i64) -> Vec<AuditEvent> {
 /// A chain of `n` events followed by a checkpoint of the last one signed by `signer`.
 fn chain_with_checkpoint(n: i64, signer: &PKey<Private>) -> Vec<AuditEvent> {
     let mut events = chain(n);
+    append_checkpoint(&mut events, signer);
+    events
+}
+
+/// Appends a checkpoint of the current last event, signed by `signer`.
+fn append_checkpoint(events: &mut Vec<AuditEvent>, signer: &PKey<Private>) {
     let head = events.last().expect("non-empty").clone();
     let signature = Signer::new(MessageDigest::sha256(), signer)
         .and_then(|mut s| s.sign_oneshot_to_vec(&checkpoint_message(head.id, &head.row_hash)))
@@ -77,7 +83,6 @@ fn chain_with_checkpoint(n: i64, signer: &PKey<Private>) -> Vec<AuditEvent> {
         Some(serde_json::to_string(&details).expect("serialize")),
         head.row_hash,
     ));
-    events
 }
 
 fn ec_key() -> PKey<Private> {
@@ -169,4 +174,40 @@ fn test_audit_verify_checkpoint_key() {
     let output = verify(&genuine, &[os("--tsa-ca"), key_path.as_os_str()]);
     assert!(!output.status.success());
     assert!(stderr(&output).contains("--checkpoint-key"), "{output:?}");
+}
+
+/// A log that lived through a signing-key rotation verifies with every key repeated on
+/// `--checkpoint-key`, and not with the old key alone.
+#[test]
+fn test_audit_verify_checkpoint_key_rotation() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (old, new) = (ec_key(), ec_key());
+    let (old_path, new_path) = (dir.path().join("old.pem"), dir.path().join("new.pem"));
+    std::fs::write(&old_path, old.public_key_to_pem().expect("pem")).expect("write key");
+    std::fs::write(&new_path, new.public_key_to_pem().expect("pem")).expect("write key");
+
+    let mut events = chain_with_checkpoint(3, &old);
+    append_checkpoint(&mut events, &new);
+    let log = dir.path().join("rotated.jsonl");
+    write_events(&log, &events);
+
+    let both = [
+        os("--checkpoint-key"),
+        old_path.as_os_str(),
+        os("--checkpoint-key"),
+        new_path.as_os_str(),
+    ];
+    let output = verify(&log, &both);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("2 checkpoints verified"),
+        "{output:?}"
+    );
+
+    let output = verify(&log, &[os("--checkpoint-key"), old_path.as_os_str()]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("does not match any --checkpoint-key"),
+        "{output:?}"
+    );
 }

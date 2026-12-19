@@ -12,6 +12,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -84,20 +85,36 @@
     <text class="nt" x="410" y="106" text-anchor="middle">KMIP 1.4 §3.23 — Initial Date is not modifiable by the client</text>
     <rect x="210.35" y="129" width="399.3" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="410.0" y="140" text-anchor="middle">ModifyAttribute(uid, &quot;Initial Date&quot;, any-value)</text>
+    <circle cx="118" cy="148" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="152" text-anchor="middle">1</text>
     <rect x="279.35" y="173" width="261.3" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="410.0" y="184" text-anchor="middle">OperationFailed · Attribute_Read_Only</text>
+    <circle cx="702" cy="192" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="196" text-anchor="middle">2</text>
     <text class="nt" x="410" y="246" text-anchor="middle">KMIP 1.4 §3.47 — Comment is modifiable by the client</text>
     <rect x="193.1" y="269" width="433.8" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="410.0" y="280" text-anchor="middle">AddAttribute(uid, &quot;Comment&quot;, &quot;my-comment&quot;)</text>
+    <circle cx="118" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="292" text-anchor="middle">3</text>
     <rect x="382.85" y="313" width="54.3" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="410.0" y="324" text-anchor="middle">Success</text>
+    <circle cx="702" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="336" text-anchor="middle">4</text>
     <rect x="193.1" y="357" width="433.8" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="410.0" y="368" text-anchor="middle">ModifyAttribute(uid, &quot;Comment&quot;, &quot;updated&quot;)</text>
+    <circle cx="118" cy="376" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="380" text-anchor="middle">5</text>
     <rect x="382.85" y="401" width="54.3" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="410.0" y="412" text-anchor="middle">Success</text>
+    <circle cx="702" cy="420" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="424" text-anchor="middle">6</text>
     <rect x="265.55" y="445" width="288.9" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="410.0" y="456" text-anchor="middle">DeleteAttribute(uid, &quot;Comment&quot;)</text>
+    <circle cx="118" cy="464" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="468" text-anchor="middle">7</text>
     <rect x="306.95" y="489" width="206.1" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="410.0" y="500" text-anchor="middle">Success + {deleted Attribute}</text>
+    <circle cx="702" cy="508" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="512" text-anchor="middle">8</text>
   </g>
 </svg>

@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="714" viewBox="0 0 820 714" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Deriving a key in HSM A and importing it wrapped into HSM B</title>
+  <desc id="d">The operator creates a derive-only master key in HSM A through the KMS and derives a key from it with NIST SP 800-108 and a counter. HSM A returns the derived key wrapped under KEK_S. The operator exports that blob and sends it in an Import request to the KMS, which has HSM B unwrap it under its KEK_S copy as a sensitive, non-extractable key.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="220" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="420" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="640" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="100" y1="68" x2="100" y2="706"/>
+    <line class="life" x1="300" y1="68" x2="300" y2="706"/>
+    <line class="life" x1="500" y1="68" x2="500" y2="706"/>
+    <line class="life" x1="720" y1="68" x2="720" y2="706"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M105 226H295" marker-end="url(#ah)"/>
+    <path class="edge" d="M305 282H495" marker-end="url(#ah)"/>
+    <path class="edge" d="M105 338H295" marker-end="url(#ah)"/>
+    <path class="edge" d="M305 394H495" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M495 450H305" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M105 506H295" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M295 562H105" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M105 618H295" marker-end="url(#ah)"/>
+    <path class="edge" d="M305 674H715" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="160" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="160" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="34" y="28" width="20" height="20"/>
+    <text class="t" x="62" y="42">Operator</text>
+    <text class="s" x="62" y="58">ckms or Web UI</text>
+    <rect x="220" y="16" width="160" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="220" y="16" width="160" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="234" y="32" width="20" height="20"/>
+    <text class="t" x="262" y="47">KMS</text>
+    <rect x="420" y="16" width="160" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="420" y="16" width="160" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="434" y="28" width="20" height="20"/>
+    <text class="t" x="462" y="42">HSM A</text>
+    <text class="s" x="462" y="58">source</text>
+    <rect x="640" y="16" width="160" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="640" y="16" width="160" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="654" y="28" width="20" height="20"/>
+    <text class="t" x="682" y="42">HSM B</text>
+    <text class="s" x="682" y="58">target</text>
+    <rect x="30" y="92" width="760" height="52" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="s" x="410" y="114" text-anchor="middle">KEK_S is provisioned on HSM A and HSM B by the key ceremony.</text>
+    <text class="s" x="410" y="130" text-anchor="middle">The KMS never creates, imports or exports it.</text>
+    <text class="lbl" x="200" y="204" text-anchor="middle">Create master key</text>
+    <text class="lbl" x="200" y="220" text-anchor="middle">(usage Derive Key only)</text>
+    <circle cx="83" cy="226" r="10" fill="#f14611"/>
+    <text class="num" x="83" y="230" text-anchor="middle">1</text>
+    <text class="lbl" x="400" y="276" text-anchor="middle">C_GenerateKey</text>
+    <circle cx="283" cy="282" r="10" fill="#f14611"/>
+    <text class="num" x="283" y="286" text-anchor="middle">2</text>
+    <text class="lbl" x="200" y="310" text-anchor="middle">DeriveKey, counter 42,</text>
+    <text class="lbl" x="200" y="326" text-anchor="middle">wrapping key KEK_S</text>
+    <circle cx="83" cy="338" r="10" fill="#f14611"/>
+    <text class="num" x="83" y="342" text-anchor="middle">3</text>
+    <text class="lbl" x="400" y="372" text-anchor="middle">C_DeriveKey, then C_WrapKey</text>
+    <text class="lbl" x="400" y="388" text-anchor="middle">under KEK_S</text>
+    <circle cx="283" cy="394" r="10" fill="#f14611"/>
+    <text class="num" x="283" y="398" text-anchor="middle">4</text>
+    <text class="lbl" x="400" y="444" text-anchor="middle">DK wrapped by KEK_S</text>
+    <circle cx="517" cy="450" r="10" fill="#f14611"/>
+    <text class="num" x="517" y="454" text-anchor="middle">5</text>
+    <text class="lbl" x="200" y="500" text-anchor="middle">Export DK as stored</text>
+    <circle cx="83" cy="506" r="10" fill="#f14611"/>
+    <text class="num" x="83" y="510" text-anchor="middle">6</text>
+    <text class="lbl" x="200" y="556" text-anchor="middle">JSON TTLV, still wrapped</text>
+    <circle cx="317" cy="562" r="10" fill="#f14611"/>
+    <text class="num" x="317" y="566" text-anchor="middle">7</text>
+    <text class="lbl" x="200" y="596" text-anchor="middle">Import request (via KMS)</text>
+    <text class="lbl" x="200" y="612" text-anchor="middle">unwrap with KEK_S of HSM B</text>
+    <circle cx="83" cy="618" r="10" fill="#f14611"/>
+    <text class="num" x="83" y="622" text-anchor="middle">8</text>
+    <text class="lbl" x="610" y="652" text-anchor="middle">C_UnwrapKey (sensitive,</text>
+    <text class="lbl" x="610" y="668" text-anchor="middle">non-extractable)</text>
+    <circle cx="283" cy="674" r="10" fill="#f14611"/>
+    <text class="num" x="283" y="678" text-anchor="middle">9</text>
+  </g>
+</svg>

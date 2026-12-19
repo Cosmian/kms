@@ -80,13 +80,13 @@
     <circle cx="178" cy="162" r="10" fill="#f14611"/>
     <text class="num" x="178" y="166" text-anchor="middle">1</text>
     <text class="lbl" x="410" y="190" text-anchor="middle">Unique Identifier</text>
-    <circle cx="642" cy="198" r="10" fill="#f14611"/>
-    <text class="num" x="642" y="202" text-anchor="middle">2</text>
+    <circle cx="637" cy="198" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="202" text-anchor="middle">2</text>
     <text class="lbl" x="407" y="234" text-anchor="middle">SetAttribute: Link PrivateKeyLink</text>
     <circle cx="178" cy="242" r="10" fill="#f14611"/>
     <text class="num" x="178" y="246" text-anchor="middle">3</text>
     <text class="lbl" x="410" y="270" text-anchor="middle">Unique Identifier</text>
-    <circle cx="642" cy="278" r="10" fill="#f14611"/>
-    <text class="num" x="642" y="282" text-anchor="middle">4</text>
+    <circle cx="637" cy="278" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="282" text-anchor="middle">4</text>
   </g>
 </svg>

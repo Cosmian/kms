@@ -109,18 +109,22 @@
   </g>
   <g id="labels">
     <text class="lbl" x="195" y="104" text-anchor="middle">C_Sign</text>
-    <circle cx="112" cy="112" r="10" fill="#f14611"/>
-    <text class="num" x="112" y="116" text-anchor="middle">1</text>
+    <circle cx="68" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="68" y="116" text-anchor="middle">1</text>
     <text class="lbl" x="415" y="148" text-anchor="middle">KMIP Sign</text>
     <text class="lbl" x="415" y="164" text-anchor="middle">(private key)</text>
-    <circle cx="322" cy="172" r="10" fill="#f14611"/>
-    <text class="num" x="322" y="176" text-anchor="middle">2</text>
+    <circle cx="278" cy="172" r="10" fill="#f14611"/>
+    <text class="num" x="278" y="176" text-anchor="middle">2</text>
     <text class="lbl" x="415" y="208" text-anchor="middle">signature</text>
+    <circle cx="547" cy="216" r="10" fill="#f14611"/>
+    <text class="num" x="547" y="220" text-anchor="middle">3</text>
     <text class="lbl" x="195" y="252" text-anchor="middle">signature</text>
+    <circle cx="317" cy="260" r="10" fill="#f14611"/>
+    <text class="num" x="317" y="264" text-anchor="middle">4</text>
     <text class="lbl" x="410" y="296" text-anchor="middle">public-key authentication</text>
     <text class="lbl" x="410" y="312" text-anchor="middle">with the signature</text>
-    <circle cx="112" cy="320" r="10" fill="#f14611"/>
-    <text class="num" x="112" y="324" text-anchor="middle">3</text>
+    <circle cx="68" cy="320" r="10" fill="#f14611"/>
+    <text class="num" x="68" y="324" text-anchor="middle">5</text>
     <text class="s" x="630" y="366" text-anchor="middle">sshd checks it against the public key</text>
     <text class="s" x="630" y="382" text-anchor="middle">in ~/.ssh/authorized_keys</text>
     <text class="s" x="415" y="434" text-anchor="middle">Sign: accepted only on an</text>

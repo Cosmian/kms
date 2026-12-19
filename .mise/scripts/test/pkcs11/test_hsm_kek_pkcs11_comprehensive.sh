@@ -94,13 +94,6 @@ create_ec_keypair() {
   python3 -c 'import json, sys; d=json.loads(sys.argv[1]); print(d["private_key_unique_identifier"]); print(d["public_key_unique_identifier"])' "${key_json}"
 }
 
-create_rsa_keypair() {
-  local bits="$1"
-  local key_json
-  key_json="$(${CKMS_BIN} rsa keys create --size_in_bits "${bits}" --tag pkcs11-tool-comprehensive)" || return 1
-  python3 -c 'import json, sys; d=json.loads(sys.argv[1]); print(d["private_key_unique_identifier"]); print(d["public_key_unique_identifier"])' "${key_json}"
-}
-
 create_aes_key() {
   local key_id="$1"
   "${CKMS_BIN}" sym keys create --algorithm aes --number-of-bits 256 "${key_id}" >/dev/null || return 1
@@ -116,7 +109,7 @@ print_status "Creating test keys (EC, RSA, AES)..."
 mapfile -t p256_ids < <(create_ec_keypair nist-p256)
 mapfile -t secp256k1_ids < <(create_ec_keypair secp256k1)
 mapfile -t ed25519_ids < <(create_ec_keypair ed25519)
-mapfile -t rsa_ids < <(create_rsa_keypair 2048)
+mapfile -t rsa_ids < <(create_rsa_keypair 2048 pkcs11-tool-comprehensive)
 aes_cbc_key=$(create_aes_key pkcs11-comprehensive-aes-cbc)
 aes_gcm_key=$(create_aes_key pkcs11-comprehensive-aes-gcm)
 aes_cbc_pad_key=$(create_aes_key pkcs11-comprehensive-aes-cbc-pad)

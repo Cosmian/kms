@@ -61,7 +61,11 @@ graph LR
     D --> E[Destroy]
 ```
 
+Also exports a key wrapped by a second key, then imports it with "Unwrap before import": the Unwrapping key ID field appears only when the box is checked, and the import succeeds.
+
 Also covers Activate of a Pre-Active key, from the Activate page and from the Locate results table.
+
+Also creates a key with a future Activation Date picked in the create form (it is stored Pre-Active, so Activate then succeeds).
 
 ### symmetric-encrypt-decrypt
 
@@ -294,13 +298,14 @@ graph LR
     G --> H[Verify table rendering]
 ```
 
-Covers six groups of locate filters:
+Covers seven groups of locate filters:
 
 - **Basic**: filter by ObjectType (SymmetricKey), by State (Active), by tag
 - **Algorithm**: locate by AES, RSA, or EC (EC keys are stored as EC by `build_algorithm`)
 - **Cryptographic length**: locate by exact bit-length (256, 2048)
 - **Key format type**: locate by Raw, PKCS8, etc.
 - **Linked object IDs**: locate by private→public key link
+- **Attributes and date ranges**: locate by an `InitialDate` range, by a custom attribute nobody carries, and the errors shown for an unknown custom attribute type and a malformed range
 - **Combined**: ObjectType + algorithm + length simultaneously
 - **Table rendering**: columns (UID, Type, Key Format Type, State, Algorithm, Length) render correctly; UID links navigate to detail pages
 
@@ -573,13 +578,19 @@ graph LR
     F --> H[X25519 ECDH with custom output key ID]
 ```
 
-Tests create the base key directly via the KMIP API (with `CryptographicUsageMask:
-DeriveKey = 0x200`) because the standard key-creation UI form does not expose
-that mask. All three symmetric derivation paths (basic PBKDF2, PBKDF2 with
+Most tests create the base key directly via the KMIP API (with `CryptographicUsageMask:
+DeriveKey = 0x200`). All three symmetric derivation paths (basic PBKDF2, PBKDF2 with
 custom output ID, and HKDF) are exercised, plus the asymmetric X25519 ECDH
 key-agreement path (non-FIPS only): two X25519 key pairs are created via the
 EC key create page, then the local private key ID and the peer's public key
 ID are used to derive a shared secret (persisted as a Secret Data object).
+
+The NIST SP 800-108 (counter) tests check that the form shows the counter, label
+and wrapping key fields and no salt, that a database master key is refused by the
+server with "only supported for HSM base keys" (no HSM in the UI CI), and that a
+label over 64 bytes is refused by the form. One more test creates a key from the
+UI with only the Derive Key usage and derives from it, which proves the usage
+selected in the create form reaches the server.
 
 ## Other Flows
 
@@ -713,6 +724,10 @@ Covers:
 
 - Navigation to get/set/modify/delete attribute pages
 - `child_id` link: set+delete; set+modify
+- Typed custom (vendor) attribute: set as text, then locate with `VENDOR:NAME=text:VALUE`
+- Custom attribute value not fitting its type (`abc`, `2147483648` as integer) is rejected; `2147483647` is stored as Integer and not found as long-integer
+- Several custom attributes at creation: a sym key form with two attributes is found by both and by neither when one value differs; both keys of an RSA key pair carry the attribute; a malformed one is rejected
+- Several custom attributes in one Attribute Set submission (the selected attribute plus extra `VENDOR:NAME=[TYPE:]VALUE` entries)
 - Name attribute (KMIP standard, issue #746): set; set → get (not hex); set → modify → delete
 - `key_usage`: set → delete
 - Multiple link attributes on one key
@@ -774,6 +789,17 @@ graph LR
     M[Auto-refresh period] --> N["Polls at chosen period<br/>until set to Manual"]
     I[Hostile server text] --> J[Rendered as inert text]
     K["Proxy 503, own body"] --> L["Red marker<br/>Layout still renders"]
+```
+
+### support-bundle
+
+Tests the Support Bundle page (`/ui/support-bundle`, Crypto Officers only). `/ui/config` and
+`/support/bundle` are mocked, so no Crypto Officer is needed on the test server.
+
+```mermaid
+graph LR
+    A[Click download] --> B["Browser download<br/>kms-support-bundle-DATE.tar.gz"]
+    C[Server answers 401] --> D["Error alert shows<br/>the server refusal"]
 ```
 
 ### sitemap

@@ -339,7 +339,10 @@ The `x-cosmian-crypto-officer-ceremony` tag on shares identifies which shares be
 a ceremony split. **It does NOT grant any privilege.** The server checks this tag only
 during ceremony activation validation, never for privilege checks. This prevents an
 attacker calling `Create(key)` + `SetAttribute(x-cosmian-crypto-officer-ceremony=true)`
-from escalating to CO role.
+from escalating to CO role. The split-key bookkeeping (`x-cosmian-split-key-source`,
+`x-cosmian-share-wrapping-key`) is a KMIP vendor attribute because `JoinSplitKey` trusts it, so it
+lives in server-owned vendor attributes clients cannot set; see
+[Vendor Attributes](../../kmip_support/vendor_attributes.md).
 
 ---
 

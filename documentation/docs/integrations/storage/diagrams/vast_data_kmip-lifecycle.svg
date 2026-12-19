@@ -13,6 +13,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -123,39 +124,75 @@
   <g id="labels">
     <text class="nt" x="410" y="106" text-anchor="middle">Session Start</text>
     <text class="lbl" x="410.0" y="140" text-anchor="middle">DiscoverVersions (KMIP 1.4)</text>
+    <circle cx="118" cy="148" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="152" text-anchor="middle">1</text>
     <text class="nt" x="410" y="202" text-anchor="middle">Key Creation (per encrypted path, 2–3 keys)</text>
     <text class="lbl" x="410.0" y="256" text-anchor="middle">Create (AES-256 SymmetricKey)</text>
     <text class="lbl" x="410.0" y="300" text-anchor="middle">AddAttribute (Name)</text>
+    <circle cx="118" cy="308" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="312" text-anchor="middle">3</text>
     <text class="lbl" x="410.0" y="344" text-anchor="middle">AddAttribute (ObjectGroup)</text>
+    <circle cx="118" cy="352" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="356" text-anchor="middle">4</text>
     <text class="lbl" x="410.0" y="388" text-anchor="middle">AddAttribute (OperationPolicyName)</text>
+    <circle cx="118" cy="396" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="400" text-anchor="middle">5</text>
     <text class="lbl" x="410.0" y="432" text-anchor="middle">Activate</text>
+    <circle cx="118" cy="440" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="444" text-anchor="middle">6</text>
     <text class="zl" x="34" y="244">LOOP</text>
     <text class="s" x="81.6" y="244">[For each key in group]</text>
+    <circle cx="118" cy="264" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="268" text-anchor="middle">2</text>
     <text class="nt" x="410" y="506" text-anchor="middle">Initial Key Fetch</text>
     <text class="lbl" x="410.0" y="560" text-anchor="middle">Locate (by name)</text>
     <text class="lbl" x="410.0" y="604" text-anchor="middle">Get (plaintext key material)</text>
+    <circle cx="118" cy="612" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="616" text-anchor="middle">8</text>
     <text class="zl" x="34" y="548">LOOP</text>
     <text class="s" x="81.6" y="548">[For each key]</text>
+    <circle cx="118" cy="568" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="572" text-anchor="middle">7</text>
     <text class="nt" x="410" y="678" text-anchor="middle">Continuous Monitoring (~61s interval)</text>
     <text class="lbl" x="410.0" y="752" text-anchor="middle">Locate (by name)</text>
     <text class="lbl" x="410.0" y="796" text-anchor="middle">GetAttributes (State, ActivationDate)</text>
+    <circle cx="118" cy="804" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="808" text-anchor="middle">10</text>
     <text class="zl" x="42" y="740">LOOP</text>
     <text class="s" x="89.6" y="740">[For each key]</text>
     <text class="zl" x="34" y="720">LOOP</text>
     <text class="s" x="81.6" y="720">[Forever]</text>
+    <circle cx="118" cy="760" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="764" text-anchor="middle">9</text>
     <text class="nt" x="410" y="882" text-anchor="middle">Key Rotation (triggered externally)</text>
     <text class="lbl" x="410.0" y="936" text-anchor="middle">Locate (find current key by name)</text>
     <text class="lbl" x="410.0" y="980" text-anchor="middle">ReKey (new UID returned, old key stays Active)</text>
+    <circle cx="118" cy="988" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="992" text-anchor="middle">12</text>
     <text class="lbl" x="410.0" y="1024" text-anchor="middle">Locate (verify new key by name)</text>
+    <circle cx="118" cy="1032" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="1036" text-anchor="middle">13</text>
     <text class="lbl" x="410.0" y="1068" text-anchor="middle">Get (fetch new key material)</text>
+    <circle cx="118" cy="1076" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="1080" text-anchor="middle">14</text>
     <text class="zl" x="34" y="924">LOOP</text>
     <text class="s" x="81.6" y="924">[For each key to rotate]</text>
+    <circle cx="118" cy="944" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="948" text-anchor="middle">11</text>
     <text class="nt" x="410" y="1142" text-anchor="middle">Key Decommissioning (later, on encrypted path deletion)</text>
     <text class="lbl" x="410.0" y="1196" text-anchor="middle">Locate (find key by name)</text>
     <text class="lbl" x="410.0" y="1240" text-anchor="middle">Revoke (Active → Deactivated)</text>
+    <circle cx="118" cy="1248" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="1252" text-anchor="middle">16</text>
     <text class="lbl" x="410.0" y="1284" text-anchor="middle">Locate (confirm state)</text>
+    <circle cx="118" cy="1292" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="1296" text-anchor="middle">17</text>
     <text class="lbl" x="410.0" y="1328" text-anchor="middle">Destroy (permanently delete)</text>
+    <circle cx="118" cy="1336" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="1340" text-anchor="middle">18</text>
     <text class="zl" x="34" y="1184">LOOP</text>
     <text class="s" x="81.6" y="1184">[For each key to retire]</text>
+    <circle cx="118" cy="1204" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="1208" text-anchor="middle">15</text>
   </g>
 </svg>

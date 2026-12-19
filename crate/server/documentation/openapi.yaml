@@ -2611,6 +2611,29 @@ paths:
                   leader:
                     type: [string, 'null']
 
+  /support/bundle:
+    get:
+      tags: [Server]
+      summary: Support bundle
+      description: |
+        Returns a gzip-compressed tar archive to send to Eviden support: manifest, redacted server
+        configuration, health, cluster and HSM status, and the newest rolling log files. Secrets are
+        removed; user identities, e-mail and IP addresses are pseudonymized. Requires an active Crypto Officer.
+      operationId: getSupportBundle
+      security:
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: Support bundle archive (.tar.gz)
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: The caller is not an active Crypto Officer
+
   # ── Certificates ─────────────────────────────────────────────────────────────
 
   /certificates/{issuer_id}/crl:
@@ -5984,10 +6007,16 @@ paths:
                     - "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
         '400':
           description: |
-            Missing or empty `uri_sans`, `vault_pki_ca_key_label` not configured, or the
-            request violates the mount policy (URI SAN, `ttl`, key algorithm).
+            Missing or empty `uri_sans`; `csr` is not a single PEM `CERTIFICATE REQUEST`
+            block or requests `basicConstraints`; or the request violates the mount policy
+            (URI SAN, `ttl`, key algorithm, RSA key under 2048 bits, CSR extension other than
+            `subjectAltName`, `keyUsage` and `extendedKeyUsage`).
+        '403':
+          description: The caller does not hold the `certify` access right on the CA private key of the mount.
+        '404':
+          description: The path is under no configured PKI mount.
         '500':
-          description: Internal error (CSR parsing, CA key not found, Certify failure).
+          description: Internal error (CA key not configured or not found, Certify failure).
   # ── Vault Auth (transparent proxy) ─────────────────────────────────────────
 
   /v1/auth/{path}:

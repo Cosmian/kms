@@ -2,6 +2,86 @@
 
 All notable changes to this project will be documented in this file.
 
+## [5.31.0] - 2026-12-16
+
+Summary release entry. Every item names the archived branch files under [`CHANGELOG/5.31.0/`](CHANGELOG/5.31.0/) that hold the full detail (behaviour, options, client actions, tests). Operator procedure per area: [Upgrading to 5.31](documentation/docs/installation/upgrading/upgrade_to_5_31.md).
+
+The complete text of this entry before it was summarised is kept in [release_notes](CHANGELOG/5.31.0/release_notes.md); use it when a linked file does not cover an item.
+
+### 🔒 Security
+
+Advisories fixed in 5.31.0; see [SECURITY.md](SECURITY.md) for scope, affected versions and references.
+
+- Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations ([COSMIAN-2026-086](SECURITY.md#cosmian-2026-086--object-tags-could-be-edited-by-users-holding-only-a-get-grant-and-reserved-system-tags-set-through-several-operations); [#1544](https://github.com/Cosmian/kms/issues/1544), [feat_strict_system_tags_issue](CHANGELOG/5.31.0/feat_strict_system_tags_issue.md))
+- Windows installer upgrade backup of the configuration and data was readable by local users ([COSMIAN-2026-087](SECURITY.md#cosmian-2026-087--windows-installer-upgrade-backup-of-the-configuration-and-data-was-readable-by-local-users); [fix_prerelease-5-31-0-audit](CHANGELOG/5.31.0/fix_prerelease-5-31-0-audit.md)). **Upgrade action:** delete any remaining `<install dir>.upgrade-backup` directory after an interactive Windows upgrade from 5.30.0 and rotate the secrets of the previous `kms.toml`.
+
+### 🚀 Features
+
+#### HSM & key encryption
+
+- **Server KEK and HSM transport key**: `rsa-aes-key-wrap` and `ecdh-aes-key-wrap` for `key_encryption_key_wrapping_algorithm`, `hsm_transport_key` (checked at startup), automatic re-wrap when `key_encryption_key` changes (`previous_key_encryption_key`), `--usage` for `ckms ec keys create`, HSM `hsm-label` attribute, sensitive HSM keys exported wrapped by the HSM. **Upgrade action:** load the transport-key copy on every HSM slot before restarting; stop every replica before the first start with a new KEK ([feat_kek-rsa-aes-key-wrap](CHANGELOG/5.31.0/feat_kek-rsa-aes-key-wrap.md), [feat_hsm-key-exchange-key-list](CHANGELOG/5.31.0/feat_hsm-key-exchange-key-list.md)).
+
+#### Post-quantum & TLS
+
+- **PQC**: `tls_groups` (server and `ckms`), `PQC` KMIP policy preset, SLH-DSA allowed under `DEFAULT` ([#1670](https://github.com/Cosmian/kms/issues/1670), [#1672](https://github.com/Cosmian/kms/issues/1672), [feat_pqc_tls_groups_and_policy_preset](CHANGELOG/5.31.0/feat_pqc_tls_groups_and_policy_preset.md)).
+
+#### Object lifecycle
+
+- **Activation/Deactivation dates**: `ckms ... --activation-date/--deactivation-date`, UI pickers, HSM `CKA_START_DATE`/`CKA_END_DATE`, Locate applies lifecycle transitions, rotation schedule dated per KMIP 2.1. **Upgrade action:** a key armed with a rotation offset > 0 now gets a Pre-Active replacement for that long ([feat_ckms-deactivation-date](CHANGELOG/5.31.0/feat_ckms-deactivation-date.md)).
+- **Expiry alert**: enabled by default, one `WARN` line per expiring object (`expiry_alert_check_interval_secs`, `expiry_alert_horizon_days`; `0` disables) ([feat_expiry-alert-cron](CHANGELOG/5.31.0/feat_expiry-alert-cron.md)).
+- **NIST P-384** is the default curve of `ckms ec keys create` and `ckms ssh ca create` ([feat_default-curve-p384](CHANGELOG/5.31.0/feat_default-curve-p384.md)).
+
+#### Operations & support
+
+- **Support bundle**: `GET /support/bundle`, `ckms server support-bundle`, Web UI page, `cosmian_kms --support-bundle`; rolling daily log files on by default (`rolling_log_dir = ""` restores console-only) ([feat_support-bundle](CHANGELOG/5.31.0/feat_support-bundle.md)).
+- **Self-upgrade**: `cosmian_kms upgrade` for deb/rpm installations, signed packages, backup and rollback ([feat_kms-self-upgrade](CHANGELOG/5.31.0/feat_kms-self-upgrade.md)).
+- **Audit**: configure-wizard audit step, ML-DSA checkpoint keys, `ckms audit verify` on PostgreSQL ([feat_signed-timestamped-audit-checkpoints-1373](CHANGELOG/5.31.0/feat_signed-timestamped-audit-checkpoints-1373.md)).
+- **Azure EKM and Helm**: protected `_azure_ekm` tag, UUID replacement keys on rotation, refusal to destroy unrevoked keys; Helm `kms.regionRole` for multi-region ([#1540](https://github.com/Cosmian/kms/issues/1540), [#1662](https://github.com/Cosmian/kms/issues/1662), [feat_ekm_rotation_sync](CHANGELOG/5.31.0/feat_ekm_rotation_sync.md), [feat_helm-multi-region](CHANGELOG/5.31.0/feat_helm-multi-region.md)).
+
+#### Integrations
+
+- **New pages**: nginx, stunnel, HAProxy, strongSwan, PAM smart-card, Kerberos PKINIT, release/commit signing, NFS-Ganesha, ScyllaDB, MongoDB CSFLE, pg_tde, SOPS ([#847](https://github.com/Cosmian/kms/issues/847)–[#856](https://github.com/Cosmian/kms/issues/856), [#1241](https://github.com/Cosmian/kms/issues/1241), [#1386](https://github.com/Cosmian/kms/issues/1386); [feat_nginx-pkcs11-851](CHANGELOG/5.31.0/feat_nginx-pkcs11-851.md), [feat_stunnel-pkcs11-850](CHANGELOG/5.31.0/feat_stunnel-pkcs11-850.md), [feat_haproxy-pkcs11-852](CHANGELOG/5.31.0/feat_haproxy-pkcs11-852.md), [feat_strongswan-ipsec-ikev2-849](CHANGELOG/5.31.0/feat_strongswan-ipsec-ikev2-849.md), [feat_pam-pkcs11-848](CHANGELOG/5.31.0/feat_pam-pkcs11-848.md), [feat_kerberos-pkinit-mit-kdc-847](CHANGELOG/5.31.0/feat_kerberos-pkinit-mit-kdc-847.md), [feat_release-commit-signing-kms-keys-1386](CHANGELOG/5.31.0/feat_release-commit-signing-kms-keys-1386.md), [feat_nfs-ganesha-kmip-fscrypt-1241](CHANGELOG/5.31.0/feat_nfs-ganesha-kmip-fscrypt-1241.md), [feat_scylladb-encryption-at-rest-823](CHANGELOG/5.31.0/feat_scylladb-encryption-at-rest-823.md), [feat_mongodb-csfle-kmip-856](CHANGELOG/5.31.0/feat_mongodb-csfle-kmip-856.md), [feat_postgresql-pg-tde-854](CHANGELOG/5.31.0/feat_postgresql-pg-tde-854.md), [feat_sops-integration-vault-transit-openpgp-1385](CHANGELOG/5.31.0/feat_sops-integration-vault-transit-openpgp-1385.md)).
+
+### 🐛 Bug Fixes
+
+#### KMIP
+
+- **Certify**: self-signed CA certificates (extension config with `CA:TRUE`) no longer carry `id-ce-noRevAvail`, which RFC 9608 §3 forbids. `Validate` now rejects a certificate that carries it together with a CA, CRL distribution point or OCSP extension; re-issue any root created by an earlier release that has it (`openssl x509 -text | grep -i "No Revocation"`).
+
+- **Protocol versions**: KMIP 1.0–1.3 and 2.0 clients no longer receive fields, operations, Result Reasons or attributes their version does not define (restores Get for PyKMIP-based clients such as VAST Data), 2.0 responses strip `Rotate*` attributes, Mandatory Asynchronous Indicator refused with Feature Not Supported ([#1730](https://github.com/Cosmian/kms/issues/1730), [#1683](https://github.com/Cosmian/kms/issues/1683), [fix_kmip-version-gated-fields-1730](CHANGELOG/5.31.0/fix_kmip-version-gated-fields-1730.md), [fix_kmip_compliance_bug_1683](CHANGELOG/5.31.0/fix_kmip_compliance_bug_1683.md)).
+- **Attributes and formats**: `Rotate Name` encoded as the §4.53 Structure and honoured by Locate, X.509 and DSA public keys in Get/Export, `DeleteAttribute` of the last Name ([#1645](https://github.com/Cosmian/kms/issues/1645), [#1684](https://github.com/Cosmian/kms/issues/1684), [#1558](https://github.com/Cosmian/kms/issues/1558)). **Upgrade action:** upgrade `ckms` and the `cosmian.kms` Ansible collection with the server ([fix_fix_rotate_kmip_type](CHANGELOG/5.31.0/fix_fix_rotate_kmip_type.md), [fix_kmip_compliance_bug_1684](CHANGELOG/5.31.0/fix_kmip_compliance_bug_1684.md), [fix_delete-attribute-name-empty-list-1558](CHANGELOG/5.31.0/fix_delete-attribute-name-empty-list-1558.md), [feat_strict_system_tags_issue](CHANGELOG/5.31.0/feat_strict_system_tags_issue.md)).
+
+#### Server, database and clients
+
+- **Database**: `upgrading_to` marker, peer wait for `bind-stored-objects`, PostgreSQL pool timeouts and transient-error retries ([#1549](https://github.com/Cosmian/kms/issues/1549), [#1550](https://github.com/Cosmian/kms/issues/1550), [fix_code_review_for_issue_1549](CHANGELOG/5.31.0/fix_code_review_for_issue_1549.md), [fix_code_review_for_issue_1550](CHANGELOG/5.31.0/fix_code_review_for_issue_1550.md), [test_pgedge-negative-scenarios](CHANGELOG/5.31.0/test_pgedge-negative-scenarios.md)).
+- **Certificates, JOSE, HSM**: long CPS/CRL URIs, malformed DER ECDSA rejected, JOSE with a KEK, HSM missing-object error ([feat_replace-hand-written-implementations-1513](CHANGELOG/5.31.0/feat_replace-hand-written-implementations-1513.md)).
+- **CLI, UI, PKCS#11, Windows**: `ckms ec sign --curve` optional, `ckms attributes get` returns rotate/deactivation attributes, UI input and decrypt-file fixes, PKCS#11 banner on stderr, Windows installers keep long `PATH`, `/support/bundle` 500 fixed ([fix_ci-support-bundle-publish-grype](CHANGELOG/5.31.0/fix_ci-support-bundle-publish-grype.md), [ci_ekm-sql-server](CHANGELOG/5.31.0/ci_ekm-sql-server.md), [feat_refactor_ui_duplicated_code](CHANGELOG/5.31.0/feat_refactor_ui_duplicated_code.md), [refactor_native-design-smells](CHANGELOG/5.31.0/refactor_native-design-smells.md)).
+
+#### Pre-release audit hardening
+
+- **Audit fixes**: Deactivation Date changes refused on Deactivated objects, RFC 9608 `noRevAvail` conflicts rejected by `Validate`, Azure EKM lineage follows only confirmed links, HSM administrators limited to their own instance, AES-GCM invocation cap for `hsm_transport_key`, owner-only support bundles and extended scrubbing, `rolling_log_max_files` (default 30), Windows readiness and CNG hardening, Helm `kms.httpWorkers` and `kms.multiRegion`. **Upgrade action:** set `rolling_log_max_files = 0` to keep every log file; rename `kms.serverWorkers` to `kms.httpWorkers` ([fix_prerelease-5-31-0-audit](CHANGELOG/5.31.0/fix_prerelease-5-31-0-audit.md)).
+- **Threat-model fixes**: one CPU budget per KMIP message and a bounded wait for a CPU permit on RSA key generation and PBKDF2 (`Server_Limit_Exceeded`), 64 MiB cap on multi-item responses, `Log` and `Locate` size limits, a PIN refused by an HSM token is no longer retried on every request, startup warning for `jwt_auth_provider` entries without an audience ([fix_threat-model-high-findings](CHANGELOG/5.31.0/fix_threat-model-high-findings.md)).
+
+### ♻️ Refactor
+
+- Hand-written code replaced by workspace crates (`thiserror`, `strum`, `bitflags`, `x509-cert`, `moka`); CRL cache evicts with TinyLFU; clap reports invalid values ([feat_replace-hand-written-implementations-1513](CHANGELOG/5.31.0/feat_replace-hand-written-implementations-1513.md), [refactor_native-design-smells](CHANGELOG/5.31.0/refactor_native-design-smells.md)).
+
+### 🧪 Testing
+
+- Live interop suites for each new integration, Windows CNG OAEP/Intune, shared KMIP JSON-TTLV helper, `test_set_attribute` re-enabled ([feat_shared-kmip-json-ttlv-helper-1377](CHANGELOG/5.31.0/feat_shared-kmip-json-ttlv-helper-1377.md), [test_intune-cng-ci-oaep](CHANGELOG/5.31.0/test_intune-cng-ci-oaep.md), [fix_exhaustive-test-set-attribute-1463](CHANGELOG/5.31.0/fix_exhaustive-test-set-attribute-1463.md)).
+
+### ⚙️ Build
+
+- `serde_json` 1.0.157 (RUSTSEC-2026-0649/0650), Web UI `ws`, `minimatch`, `cross-spawn` overrides, SBOM PSIRT fields, `cargo publish` fix, GitHub Releases carry only non-FIPS packages, daily RustSec autofix ([fix_ci-docker-oracle-windows-pnpm-ws](CHANGELOG/5.31.0/fix_ci-docker-oracle-windows-pnpm-ws.md), [fix_ui-dependabot-minimatch](CHANGELOG/5.31.0/fix_ui-dependabot-minimatch.md), [feat_sbom-psirt-minimum-fields](CHANGELOG/5.31.0/feat_sbom-psirt-minimum-fields.md), [refactor_ci_tree](CHANGELOG/5.31.0/refactor_ci_tree.md), [feat_rustsec-autofix](CHANGELOG/5.31.0/feat_rustsec-autofix.md)).
+
+### ⚙️ CI
+
+- Windows EKM SQL Server unit, SBOM and release-notes publishing, fork test coverage pinned ([ci_ekm-sql-server](CHANGELOG/5.31.0/ci_ekm-sql-server.md), [feat_ci-test-coverage-forks-878](CHANGELOG/5.31.0/feat_ci-test-coverage-forks-878.md)).
+
+### 📚 Documentation
+
+- Azure EKM tag, Crypt2Pay benchmark, HSM pages reorganised, support bundle and PQC how-tos, tables wrap, link fixes ([docs_document-azure-ekm-tag-1711](CHANGELOG/5.31.0/docs_document-azure-ekm-tag-1711.md), [feat_publish-crypt2pay-hsm-benchmarks-1423](CHANGELOG/5.31.0/feat_publish-crypt2pay-hsm-benchmarks-1423.md), [feat_docs-tables-too-wide-1626](CHANGELOG/5.31.0/feat_docs-tables-too-wide-1626.md), [fix_doc-broken-links](CHANGELOG/5.31.0/fix_doc-broken-links.md)).
+
 ## [5.30.0] - 2026-11-28
 
 Summary release entry. Every item names the archived branch files under [`CHANGELOG/5.30.0/`](CHANGELOG/5.30.0/) that hold the full detail (behaviour, options, client actions, tests). Operator procedure per area: [Upgrading to 5.30](documentation/docs/installation/upgrading/upgrade_to_5_30.md).
@@ -52,6 +132,7 @@ Advisories fixed in 5.30.0; see [SECURITY.md](SECURITY.md) for scope, affected v
 - SSRF via DNS names resolving to internal addresses in CRL Distribution Points ([COSMIAN-2026-082](SECURITY.md#cosmian-2026-082--ssrf-via-dns-names-resolving-to-internal-addresses-in-crl-distribution-points))
 - A CRL fetch error marked an imported certificate Compromised ([COSMIAN-2026-083](SECURITY.md#cosmian-2026-083--a-crl-fetch-error-marked-an-imported-certificate-compromised))
 - Kubernetes Operator Pod injection bypassed the namespace UID allowlist ([COSMIAN-2026-084](SECURITY.md#cosmian-2026-084--kubernetes-operator-pod-injection-bypassed-the-namespace-uid-allowlist); [fix_kubernetes-confused-deputy-hardening-1496](CHANGELOG/5.30.0/fix_kubernetes-confused-deputy-hardening-1496.md))
+- Windows server installer ran a LocalSystem service from a user-writable directory ([COSMIAN-2026-085](SECURITY.md#cosmian-2026-085--windows-server-installer-ran-a-localsystem-service-from-a-user-writable-directory); [test_idemia-aes-gcm-kek-matrix](CHANGELOG/5.30.0/test_idemia-aes-gcm-kek-matrix.md))
 
 ### 🚀 Features
 
@@ -69,6 +150,7 @@ Advisories fixed in 5.30.0; see [SECURITY.md](SECURITY.md) for scope, affected v
 - **Interoperability and benchmarks**: KMIP 2.1 `Ping`, live KMIPKit tests, `bench:compare`, JOSE CEK-switch benchmark, `ckms login oauth --refresh` ([test_kmipkit-interop](CHANGELOG/5.30.0/test_kmipkit-interop.md), [ci_benchmark_regression_report](CHANGELOG/5.30.0/ci_benchmark_regression_report.md), [jose-cek-switch-bench](CHANGELOG/5.30.0/jose-cek-switch-bench.md), [test_cse](CHANGELOG/5.30.0/test_cse.md))
 - **Audit Logging**: fail-closed audit trail (`--audit-fail-closed`, `audit` health dependency), signed checkpoints with optional RFC 3161 timestamps, `ckms audit verify --prev-hash/--checkpoint-key/--tsa-ca` ([#1382](https://github.com/Cosmian/kms/issues/1382), [#1373](https://github.com/Cosmian/kms/issues/1373), [#1459](https://github.com/Cosmian/kms/issues/1459); [feat_audit-fail-closed-checkpoints-1382-1373-1459](CHANGELOG/5.30.0/feat_audit-fail-closed-checkpoints-1382-1373-1459.md))
 - **JOSE and Helm**: `POST /v1/crypto/keys` returns the public JWK members (`x`, `y`, `n`, `e`); Helm chart `strategy` value (use `Recreate` for upgrades) ([#1455](https://github.com/Cosmian/kms/issues/1455), [#1548](https://github.com/Cosmian/kms/issues/1548); [feat_jose-public-jwk-create-response-1455](CHANGELOG/5.30.0/feat_jose-public-jwk-create-response-1455.md), [feat_upgrade-rollback-docs-helm-strategy-1548](CHANGELOG/5.30.0/feat_upgrade-rollback-docs-helm-strategy-1548.md))
+- **Client secrets and Oracle TDE login**: `secret://` URIs in `ckms.toml` for `ckms`, PKCS#11 and CNG (`CKMS_SECRET_BACKEND`), PKCS#11 `C_Login` PIN `<user>:<password>` through the Auth Verifier, shared `cosmian_kms_secret_backends` crate ([feat_tde-auth-verifier-login-and-client-secrets](CHANGELOG/5.30.0/feat_tde-auth-verifier-login-and-client-secrets.md))
 
 ### 🐛 Bug Fixes
 
@@ -80,6 +162,9 @@ Advisories fixed in 5.30.0; see [SECURITY.md](SECURITY.md) for scope, affected v
 - **Hardening**: bounded pre-authentication and client-controlled KMIP parameters, redacted logs and audited handlers, database TLS and ceremony binding, secret files and `ckms` credential handling, security headers, SCEP renewal default, OTLP endpoint checks, Findex salt, monitoring stack and operator ([#1485](https://github.com/Cosmian/kms/issues/1485), [#1488](https://github.com/Cosmian/kms/issues/1488), [#1489](https://github.com/Cosmian/kms/issues/1489), [#1494](https://github.com/Cosmian/kms/issues/1494), [#1495](https://github.com/Cosmian/kms/issues/1495), [#1497](https://github.com/Cosmian/kms/issues/1497), [#1500](https://github.com/Cosmian/kms/issues/1500); [fix_google-cse-privileged-auth-dke-cors-1485](CHANGELOG/5.30.0/fix_google-cse-privileged-auth-dke-cors-1485.md), [security_1445-kmip14-debug-redaction](CHANGELOG/5.30.0/security_1445-kmip14-debug-redaction.md), [security_1488-bound-preauth-resources](CHANGELOG/5.30.0/security_1488-bound-preauth-resources.md), [security_1489-bound-client-kmip-params](CHANGELOG/5.30.0/security_1489-bound-client-kmip-params.md), [security_1494-logs-errors-audit](CHANGELOG/5.30.0/security_1494-logs-errors-audit.md), [security_1495-db-tls-ceremony-binding](CHANGELOG/5.30.0/security_1495-db-tls-ceremony-binding.md), [security_1497-ckms-secret-files](CHANGELOG/5.30.0/security_1497-ckms-secret-files.md), [security_1500-hardening-notes](CHANGELOG/5.30.0/security_1500-hardening-notes.md), [fix_key-wrapping-certificate-usage-mask-1457](CHANGELOG/5.30.0/fix_key-wrapping-certificate-usage-mask-1457.md))
 - **Dependencies**: OpenSSL 3.6.5 and `rusqlite` bumps, RUSTSEC fixes, Web UI supply-chain pinning ([#1349](https://github.com/Cosmian/kms/issues/1349), [#1480](https://github.com/Cosmian/kms/issues/1480); [fix_statically-linked-openssl-critical-cves-1349](CHANGELOG/5.30.0/fix_statically-linked-openssl-critical-cves-1349.md), [fix_rustsec-2026-0459](CHANGELOG/5.30.0/fix_rustsec-2026-0459.md), [fix_rustsec-2026-0594-1480](CHANGELOG/5.30.0/fix_rustsec-2026-0594-1480.md), [feat_npm-supply-chain](CHANGELOG/5.30.0/feat_npm-supply-chain.md))
 - **CLI, Web UI, packaging, observability**: Base64 key export no longer lower-cased, `--sensitive` optional value, Web UI form fixes, service kept enabled across Debian/RPM upgrades and `kms.toml` kept on Windows upgrades, root `kms` span removed ([#1499](https://github.com/Cosmian/kms/issues/1499), [#1458](https://github.com/Cosmian/kms/issues/1458); [fix_base64-key-export-lower-cased-1499](CHANGELOG/5.30.0/fix_base64-key-export-lower-cased-1499.md), [fix_ui_problems](CHANGELOG/5.30.0/fix_ui_problems.md), [fix_upgrade-from-5.29](CHANGELOG/5.30.0/fix_upgrade-from-5.29.md), [fix_telemetry-root-kms-span-1458](CHANGELOG/5.30.0/fix_telemetry-root-kms-span-1458.md))
+- **Upgrade from 5.29.x**: stable `jwt_auth_provider` order (identities no longer flip), configuration refused before the database is opened, software RSA `key_encryption_key` works without `key_encryption_key_wrapping_algorithm`, batched resumable `StoredStateSync` migration, package upgrade warning when the service is down, Helm `Recreate` default and 60-minute `startupProbe`. **Upgrade action:** with `--reuse-values`, add `--set strategy.type=Recreate` ([#1578](https://github.com/Cosmian/kms/pull/1578); [fix_5.30-upgrade-blockers](CHANGELOG/5.30.0/fix_5.30-upgrade-blockers.md))
+- **Azure EKM**: the key id registered in Azure Managed HSM stays usable after `Re-Key` / `Re-Key Key Pair` (newest generation for `/metadata` and `/wrapkey`, any generation for `/unwrapkey`) ([#1593](https://github.com/Cosmian/kms/pull/1593); [fix_azure-ekm-rekey-lineage](CHANGELOG/5.30.0/fix_azure-ekm-rekey-lineage.md))
+- **Windows installer and service**: data and logs under the install dir (existing `System32` SQLite database copied), uninstaller keeps `data`, fresh install binds `127.0.0.1`, graceful shutdown and failure exit codes; Idemia/SoftHSM2 FIPS login fix (`OPENSSL_CONF` hidden from the library); the installer location and ACL hardening is [COSMIAN-2026-085](SECURITY.md#cosmian-2026-085--windows-server-installer-ran-a-localsystem-service-from-a-user-writable-directory). **Upgrade action:** to accept remote clients, set `hostname` in `[http]`, configure authentication and open the firewall port ([#1571](https://github.com/Cosmian/kms/pull/1571); [test_idemia-aes-gcm-kek-matrix](CHANGELOG/5.30.0/test_idemia-aes-gcm-kek-matrix.md))
 
 ### ♻️ Refactor
 
@@ -87,7 +172,7 @@ Advisories fixed in 5.30.0; see [SECURITY.md](SECURITY.md) for scope, affected v
 
 ### 🧪 Testing
 
-- OASIS XML vector harness for KMIP 1.0 to 2.1, HSM GCM matrix, PKCS#11 panic test, Web UI session end-to-end tests, multi-region and database upgrade suites ([test_cse](CHANGELOG/5.30.0/test_cse.md), [test_db-upgrade-all-versions](CHANGELOG/5.30.0/test_db-upgrade-all-versions.md), [test_kmipkit-interop](CHANGELOG/5.30.0/test_kmipkit-interop.md))
+- OASIS XML vector harness for KMIP 1.0 to 2.1, HSM GCM matrix, PKCS#11 panic test, Web UI session end-to-end tests, multi-region and database upgrade suites, Dell Data Domain and Dell SAN KTP vectors, SQL Server EKM provider KMIP calls, Idemia simulator FIPS/non-FIPS matrix with an HSM-held AES-GCM KEK ([test_cse](CHANGELOG/5.30.0/test_cse.md), [test_db-upgrade-all-versions](CHANGELOG/5.30.0/test_db-upgrade-all-versions.md), [test_kmipkit-interop](CHANGELOG/5.30.0/test_kmipkit-interop.md), [feat_dell-storage-kmip-compat](CHANGELOG/5.30.0/feat_dell-storage-kmip-compat.md), [docs_ekm-sql-server-provider](CHANGELOG/5.30.0/docs_ekm-sql-server-provider.md))
 
 ### ⚙️ Build
 
@@ -95,11 +180,11 @@ Advisories fixed in 5.30.0; see [SECURITY.md](SECURITY.md) for scope, affected v
 
 ### ⚙️ CI
 
-- Per-path pull-request gating, cheaper CI, Docker Hub rate-limit handling, isolated signing and release jobs without credentials, npm and image scans ([#1498](https://github.com/Cosmian/kms/issues/1498), [#1435](https://github.com/Cosmian/kms/issues/1435); [ci_pr-path-gating](CHANGELOG/5.30.0/ci_pr-path-gating.md), [ci_reduce_build_duration](CHANGELOG/5.30.0/ci_reduce_build_duration.md), [ci_dockerhub-rate-limit](CHANGELOG/5.30.0/ci_dockerhub-rate-limit.md), [ci_nightly-sbom-dispatch-run-id](CHANGELOG/5.30.0/ci_nightly-sbom-dispatch-run-id.md), [feat_security-ci-release-credentials-exposed-1498](CHANGELOG/5.30.0/feat_security-ci-release-credentials-exposed-1498.md), [feat_security-refresh-google-oauth-credentials-1435](CHANGELOG/5.30.0/feat_security-refresh-google-oauth-credentials-1435.md), [fix_ci_npm_audit_signatures](CHANGELOG/5.30.0/fix_ci_npm_audit_signatures.md))
+- Per-path pull-request gating, cheaper CI, Docker Hub rate-limit handling, isolated signing and release jobs without credentials, npm and image scans, Windows package smoke test for the non-FIPS server installer ([#1498](https://github.com/Cosmian/kms/issues/1498), [#1435](https://github.com/Cosmian/kms/issues/1435); [ci_pr-path-gating](CHANGELOG/5.30.0/ci_pr-path-gating.md), [ci_reduce_build_duration](CHANGELOG/5.30.0/ci_reduce_build_duration.md), [ci_dockerhub-rate-limit](CHANGELOG/5.30.0/ci_dockerhub-rate-limit.md), [ci_nightly-sbom-dispatch-run-id](CHANGELOG/5.30.0/ci_nightly-sbom-dispatch-run-id.md), [feat_security-ci-release-credentials-exposed-1498](CHANGELOG/5.30.0/feat_security-ci-release-credentials-exposed-1498.md), [feat_security-refresh-google-oauth-credentials-1435](CHANGELOG/5.30.0/feat_security-refresh-google-oauth-credentials-1435.md), [fix_ci_npm_audit_signatures](CHANGELOG/5.30.0/fix_ci_npm_audit_signatures.md))
 
 ### 📚 Documentation
 
-- Add the [Upgrading the KMS](documentation/docs/installation/upgrading/index.md) landing page and the [Upgrading to 5.30](documentation/docs/installation/upgrading/upgrade_to_5_30.md) guide; define the per-release upgrade page convention in `docs.instructions.md`; document HSM key rotation, KMIP support, CRL and Google CSE options, cluster coordination and high availability, and the database configuration page, per-topic database configuration pages, Integrations navigation regrouped, audit and Kubernetes pages, rollback caveats in the upgrade guide ([#1136](https://github.com/Cosmian/kms/issues/1136), [#1226](https://github.com/Cosmian/kms/issues/1226), [#1501](https://github.com/Cosmian/kms/issues/1501), [#1411](https://github.com/Cosmian/kms/issues/1411), [#1548](https://github.com/Cosmian/kms/issues/1548); [feat_split-database-configuration-page-1501](CHANGELOG/5.30.0/feat_split-database-configuration-page-1501.md), [review_doc](CHANGELOG/5.30.0/review_doc.md))
+- Add the [Upgrading the KMS](documentation/docs/installation/upgrading/index.md) landing page and the [Upgrading to 5.30](documentation/docs/installation/upgrading/upgrade_to_5_30.md) guide; define the per-release upgrade page convention in `docs.instructions.md`; document HSM key rotation, KMIP support, CRL and Google CSE options, cluster coordination and high availability, and the database configuration page, per-topic database configuration pages, Integrations navigation regrouped, audit and Kubernetes pages, rollback caveats in the upgrade guide; Dell Data Domain and Dell SAN storage integration pages, MS SQL Server EKM aligned with provider 0.2.0, client secret backends and Oracle TDE login, Windows installer ([#1136](https://github.com/Cosmian/kms/issues/1136), [#1226](https://github.com/Cosmian/kms/issues/1226), [#1501](https://github.com/Cosmian/kms/issues/1501), [#1411](https://github.com/Cosmian/kms/issues/1411), [#1548](https://github.com/Cosmian/kms/issues/1548); [feat_split-database-configuration-page-1501](CHANGELOG/5.30.0/feat_split-database-configuration-page-1501.md), [review_doc](CHANGELOG/5.30.0/review_doc.md), [feat_dell-storage-kmip-compat](CHANGELOG/5.30.0/feat_dell-storage-kmip-compat.md), [docs_ekm-sql-server-provider](CHANGELOG/5.30.0/docs_ekm-sql-server-provider.md))
 
 ## [5.29.0] - 2026-10-28
 

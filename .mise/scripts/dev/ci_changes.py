@@ -11,8 +11,9 @@
   --dependabot   Dependabot pull request: keep only the `dependabot` units
 
 The line `suites-matrix=[...]` is appended to $GITHUB_OUTPUT when set (and always printed): the legs of the running
-units, which the `test-suites` job of test_all.yml runs through test-group.yml. Fail-safe (strict units excepted): an empty
-diff, a file matching `full`, or a file matching no unit and not `ignore`d skips nothing.
+units, which the `test-suites` job of test-all.yml runs through test-group.yml. Fail-safe (strict units excepted): an empty
+diff, a file matching `full` (docker-compose.yml excepted when its change stays inside the services of `[compose]`), or a
+file matching no unit and not `ignore`d skips nothing.
 """
 
 from __future__ import annotations
@@ -52,6 +53,9 @@ UNIT_KEYS = {
     'dependabot',
 }
 
+COMPOSE = 'docker-compose.yml'
+SERVICE_KEY = re.compile(r'^  ([A-Za-z0-9][A-Za-z0-9_.-]*):\s*(?:#.*)?$')
+
 
 @dataclass(frozen=True)
 class Legs:
@@ -77,6 +81,7 @@ class Config:
         str, dict[str, str]
     ]  # suite unit -> variant -> HSM models benchmarked after the tests
     legs: dict[str, Legs]  # every unit -> its legs, in unit order
+    compose: dict[str, frozenset[str]]  # compose service -> units its change triggers
 
 
 def fail(message: str) -> None:
@@ -202,6 +207,13 @@ def load_config(path: Path) -> Config:
         if 'files' in spec:
             patterns.append(compile_pattern(f"units.{unit}.files", spec['files']))
         units[unit] = patterns
+    compose: dict[str, frozenset[str]] = {}
+    for service, names in raw.get('compose', {}).items():
+        if not distinct(names, None) or not set(names) <= set(units):
+            fail(
+                f"compose.{service}: expected a non-empty list of distinct units of this file"
+            )
+        compose[service] = frozenset(names)
     return Config(
         full=compile_pattern('full', raw['full']),
         ignore=compile_pattern('ignore', raw['ignore']),
@@ -209,33 +221,99 @@ def load_config(path: Path) -> Config:
         strict=frozenset(strict),
         bench=bench,
         legs=legs,
+        compose=compose,
     )
 
 
-def changed_files(base: str, head: str) -> list[str]:
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ['git', *args], check=True, capture_output=True, text=True, cwd=REPO
-        ).stdout
+def git(*args: str) -> str:
+    return subprocess.run(
+        ['git', *args], check=True, capture_output=True, text=True, cwd=REPO
+    ).stdout
 
+
+def changed_files(base: str, head: str) -> list[str]:
     merge = git('merge-base', base, head).strip()
     # -z: raw NUL-separated paths; without it git quotes non-ASCII names ("calf\303\251.rs"), which match no pattern.
     out = git('diff', '--name-only', '-z', '--no-renames', merge, head)
     return [path for path in out.split('\0') if path]
 
 
-def classify(cfg: Config, files: list[str]) -> tuple[list[str], str]:
+def split_compose(text: str) -> tuple[list[str], dict[str, list[str]]]:
+    """Lines outside the service blocks, and the lines of each service block; blank lines are dropped."""
+    rest: list[str] = []
+    services: dict[str, list[str]] = {}
+    block, in_services = rest, False
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if re.match(r'^services:\s*(#.*)?$', line):
+            in_services, block = True, rest
+            rest.append(line)
+        elif not line[0].isspace() and not line.startswith(
+            '#'
+        ):  # another top-level key
+            in_services, block = False, rest
+            rest.append(line)
+        elif in_services and (key := SERVICE_KEY.match(line)):
+            block = services.setdefault(key[1], [])
+            block.append(line)
+        else:
+            block.append(line)
+    return rest, services
+
+
+def compose_units(cfg: Config, old: str, new: str) -> set[str] | None:
+    """Units triggered by a change of docker-compose.yml from `old` to `new`; None when it cannot be attributed
+    (change outside the service blocks, or in a service absent from `[compose]`): the caller keeps `full`.
+    """
+    old_rest, old_services = split_compose(old)
+    new_rest, new_services = split_compose(new)
+    if old_rest != new_rest:
+        return None
+    changed = {
+        s
+        for s in old_services.keys() | new_services.keys()
+        if old_services.get(s) != new_services.get(s)
+    }
+    if not changed.issubset(cfg.compose):
+        return None
+    return set().union(*(cfg.compose[s] for s in changed))
+
+
+def compose_change(cfg: Config, base: str, head: str) -> set[str] | None:
+    merge = git('merge-base', base, head).strip()
+    try:
+        return compose_units(
+            cfg, git('show', f'{merge}:{COMPOSE}'), git('show', f'{head}:{COMPOSE}')
+        )
+    except subprocess.CalledProcessError:  # file added or deleted by the PR
+        return None
+
+
+def classify(
+    cfg: Config, files: list[str], compose: set[str] | None = None
+) -> tuple[list[str], str]:
     if not files:
         return [], 'empty diff: run everything'
     triggered: set[str] = set()
     orphans = []
     for f in files:
+        if f == COMPOSE and compose is not None:  # attributed to services: not `full`
+            triggered |= compose
+            continue
         hits = {u for u, pats in cfg.units.items() if any(p.search(f) for p in pats)}
         triggered |= hits
         if not hits and not cfg.ignore.search(f):
             orphans.append(f)
     # `full` and orphans run everything except the strict units, which run only on their own files
-    forced = next((f for f in files if cfg.full.search(f)), None)
+    forced = next(
+        (
+            f
+            for f in files
+            if cfg.full.search(f) and not (f == COMPOSE and compose is not None)
+        ),
+        None,
+    )
     if forced:
         return sorted(cfg.strict - triggered), f"{forced} matches full: run everything"
     if orphans:
@@ -338,7 +416,10 @@ def main() -> None:
         files, skipped, reason = [], [], 'not a pull request: run everything'
     else:
         files = changed_files(args.base, args.head)
-        skipped, reason = classify(cfg, files)
+        compose = (
+            compose_change(cfg, args.base, args.head) if COMPOSE in files else None
+        )
+        skipped, reason = classify(cfg, files, compose)
     event = args.event or 'pull_request'
 
     print(f"Changed files ({len(files)}):")

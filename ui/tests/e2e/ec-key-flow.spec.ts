@@ -21,7 +21,7 @@ import {
 /** Create a fresh EC key pair and return { privKeyId, pubKeyId }. */
 async function createEcKeyPair(page: Parameters<typeof gotoAndWait>[0]) {
     await gotoAndWait(page, "/ui/ec/keys/create");
-    await selectOption(page, "ec-curve-select", "NIST P-256");
+    await selectOption(page, "ec-curve-select", "NIST P-256 (legacy)");
     const text = await submitAndWaitForResponse(page);
     expect(text).toMatch(/Key pair has been created/i);
     const privKeyId = extractUuidAfterLabel(text, "Private key Id");
@@ -34,8 +34,8 @@ async function createEcKeyPair(page: Parameters<typeof gotoAndWait>[0]) {
 test.describe("EC key pair", () => {
     test("create EC key pair with default curve", async ({ page }) => {
         await gotoAndWait(page, "/ui/ec/keys/create");
-        // Explicitly pick a stable curve; avoids WASM init timing races.
-        await selectOption(page, "ec-curve-select", "NIST P-256");
+        // NIST P-384 is the preselected curve (P-256 is legacy).
+        await expect(page.locator('[data-testid="ec-curve-select"] .ant-select-selection-item')).toHaveText("NIST P-384");
         const text = await submitAndWaitForResponse(page);
         expect(text).toMatch(/Key pair has been created/i);
         expect(text).toMatch(/Private key Id:/i);

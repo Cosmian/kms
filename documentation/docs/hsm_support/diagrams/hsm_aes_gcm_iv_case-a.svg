@@ -14,6 +14,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -91,26 +92,44 @@
   </g>
   <g id="labels">
     <text class="lbl" x="410.0" y="88" text-anchor="middle">C_MessageEncryptInit (CKM_AES_GCM)</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="410.0" y="160" text-anchor="middle">error</text>
     <text class="lbl" x="184.0" y="216">Remember the refusal for this slot</text>
+    <circle cx="118" cy="212" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="216" text-anchor="middle">3</text>
     <text class="nt" x="410" y="266" text-anchor="middle">Later calls skip the message API and go to Case B or C</text>
     <text class="lbl" x="410.0" y="322" text-anchor="middle">error</text>
     <text class="nt" x="410" y="384" text-anchor="middle">Not remembered, logged at debug level,</text>
     <text class="nt" x="410" y="400" text-anchor="middle">continue with Case B or C</text>
     <text class="lbl" x="410.0" y="456" text-anchor="middle">C_EncryptMessage (zeroed 12-byte pIv,</text>
     <text class="lbl" x="410.0" y="472" text-anchor="middle">ivGenerator = CKG_GENERATE_RANDOM)</text>
+    <circle cx="118" cy="480" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="484" text-anchor="middle">5</text>
     <text class="lbl" x="410.0" y="516" text-anchor="middle">ciphertext, detached tag, generated IV in pIv</text>
+    <circle cx="702" cy="524" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="528" text-anchor="middle">6</text>
     <text class="lbl" x="410.0" y="560" text-anchor="middle">C_MessageEncryptFinal</text>
+    <circle cx="118" cy="568" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="572" text-anchor="middle">7</text>
     <text class="lbl" x="184.0" y="644">Error returned, no fallback</text>
     <text class="lbl" x="184.0" y="710">Return IV, ciphertext and tag</text>
     <text class="nt" x="410" y="782" text-anchor="middle">Logged at debug level, continue with Case B or C</text>
     <text class="zl" x="42" y="612">ALT</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="81.2" y="612">[Finalization fails]</text>
+    <circle cx="118" cy="640" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="644" text-anchor="middle">8</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="42" y="680">[Call OK, lengths match, IV not all zero]</text>
+    <circle cx="118" cy="706" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="710" text-anchor="middle">9</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="42" y="746">[Any other failure, including an all-zero IV]</text>
     <text class="zl" x="34" y="140">ALT</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="73.2" y="140">[Init refused: CKR_FUNCTION_NOT_SUPPORTED (84) or mechanism unsupported (112)]</text>
+    <circle cx="702" cy="168" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="172" text-anchor="middle">2</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="34" y="304">[Init failed with any other return code]</text>
+    <circle cx="702" cy="330" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="334" text-anchor="middle">4</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="34" y="438">[Init accepted]</text>
   </g>
 </svg>

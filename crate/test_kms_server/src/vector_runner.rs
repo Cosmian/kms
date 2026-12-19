@@ -2492,6 +2492,20 @@ ObjectType = "SymmetricKey"
 
     #[cfg(feature = "non-fips")]
     #[tokio::test]
+    async fn test_vec_dell_data_domain() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/dell_data_domain").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_dell_san_ktp() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/dell_san_ktp").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
     async fn test_vec_veeam() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/integrations/veeam").await
@@ -3374,9 +3388,33 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_integration_dell_data_domain() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/dell_data_domain").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_dell_san_ktp() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/dell_san_ktp").await
+    }
+
+    #[tokio::test]
     async fn test_integration_vast_data() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/integrations/vast_data").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_vast_data_5_6() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/vast_data_5_6").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_ibm_ts4300() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/ibm_ts4300").await
     }
 
     #[tokio::test]
@@ -3827,6 +3865,12 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_decrypt_hsm_bound_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/decrypt/decrypt_hsm_bound_key").await
+    }
+
+    #[tokio::test]
     async fn test_neg_decrypt_wrong_key() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/decrypt/decrypt_wrong_key").await
@@ -3993,6 +4037,15 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_derive_key_nist800_108c_database_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/negative/derive_key/derive_key_nist800_108c_database_key",
+        )
+        .await
+    }
+
+    #[tokio::test]
     async fn test_neg_derive_key_negative_iterations() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/derive_key/derive_key_negative_iterations")
@@ -4121,6 +4174,14 @@ ObjectType = "SymmetricKey"
     async fn test_neg_spec_certify_invalid_object_type() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/certify/invalid_object_type").await
+    }
+
+    // The vector creates an ECDH CA key pair without a FIPS-compatible usage mask, like `certify_chain`.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_neg_certify_policy_oid_two_arcs() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/certify/policy_oid_two_arcs").await
     }
 
     #[tokio::test]
@@ -4834,6 +4895,15 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/fips/kmip_operations/locate_by_tag").await
     }
 
+    #[tokio::test]
+    async fn test_vec_locate_custom_attributes_date_range() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/locate_custom_attributes_date_range",
+        )
+        .await
+    }
+
     // ── Access control: owner/user certificate identities ───────────────
 
     #[tokio::test]
@@ -5154,6 +5224,14 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/hsm/resident_keyset_no_kek_encrypt_gen_select").await
     }
 
+    // ── HSM Negative: validity dates ──────────────────────────────────────
+
+    #[tokio::test]
+    async fn test_vec_hsm_resident_validity_dates_rejected() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/hsm/resident_validity_dates_rejected").await
+    }
+
     // ── HSM Negative: Keyset name constraints ─────────────────────────────
 
     #[tokio::test]
@@ -5190,6 +5268,12 @@ ObjectType = "SymmetricKey"
     async fn test_vec_hsm_resident_aes256_create_encrypt() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/hsm/resident_aes256_create_encrypt").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_hsm_resident_aes256_get_hsm_label() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/hsm/resident_aes256_get_hsm_label").await
     }
 
     #[tokio::test]
@@ -5639,6 +5723,17 @@ ObjectType = "SymmetricKey"
             .await
     }
 
+    // ─── Keyset Locate by structured Rotate Name (binary TTLV, #1645) ────
+
+    #[tokio::test]
+    async fn test_vec_keyset_locate_structured_rotate_name() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/keyset_locate_structured_rotate_name",
+        )
+        .await
+    }
+
     // ─── ReCertify gaps ──────────────────────────────────────────────────
 
     // The CreateKeyPair step uses ECDH + mask in CommonAttributes, consistent
@@ -5884,9 +5979,53 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_sec_sensitive_get_kmip_1_x() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/sensitive_get_kmip_1_x").await
+    }
+
+    #[tokio::test]
     async fn test_neg_sec_not_extractable_get_export_wrap() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/security/not_extractable_get_export_wrap").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_delete_last_name() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/delete_last_name").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_get_x509_public_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/get_x509_public_key").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_system_tag_rejected() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/system_tag_rejected").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_deactivation_date_state_guard() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/deactivation_date_state_guard")
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_vec_validate_norevavail_with_crldp() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/validate_norevavail_with_crldp")
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_vec_create_split_key_sensitive() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/create_split_key_sensitive").await
     }
 
     #[tokio::test]

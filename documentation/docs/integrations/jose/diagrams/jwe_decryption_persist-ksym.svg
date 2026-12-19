@@ -14,6 +14,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -109,23 +110,35 @@
     <text class="lbl" x="152.0" y="156">{protected: {alg:&quot;RSA-OAEP-256&quot;, enc:&quot;A256GCM&quot;,</text>
     <rect x="148" y="159" width="348" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="152.0" y="172">kid:&quot;&lt;kpriv_uid&gt;&quot;}, encrypted_key: Kpub(Ksym)}</text>
+    <circle cx="118" cy="180" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="184" text-anchor="middle">1</text>
     <rect x="418" y="223" width="267" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="422.0" y="236">C_Decrypt(handle_kpriv, Kpub(Ksym))</text>
     <rect x="418" y="267" width="38" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="422.0" y="280">Ksym</text>
+    <circle cx="702" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="292" text-anchor="middle">3</text>
     <rect x="450" y="331" width="319" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="454.0" y="344">RSA-OAEP decrypt(Kpriv, Kpub(Ksym)) → Ksym</text>
     <text class="zl" x="34" y="224">ALT</text>
     <rect x="69.2" y="211" width="105" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="s" x="73.2" y="224">[Kpriv in HSM]</text>
+    <circle cx="388" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="248" text-anchor="middle">2</text>
     <rect x="30" y="315" width="139" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="s" x="34" y="328">[Kpriv in database]</text>
+    <circle cx="388" cy="340" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="344" text-anchor="middle">4</text>
     <rect x="450" y="397" width="267" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="454.0" y="410">Import Ksym as Active symmetric key</text>
-    <rect x="148" y="439" width="252" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
-    <text class="lbl" x="152.0" y="452">{&quot;kid&quot;:&quot;&lt;ksym_uid&gt;&quot;, &quot;kty&quot;:&quot;oct&quot;,</text>
-    <rect x="148" y="455" width="371" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
-    <text class="lbl" x="152.0" y="468">&quot;alg&quot;:&quot;A256GCM&quot;, &quot;key_ops&quot;:[&quot;encrypt&quot;,&quot;decrypt&quot;]}</text>
+    <circle cx="388" cy="406" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="410" text-anchor="middle">5</text>
+    <rect x="148" y="433" width="252" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="152.0" y="446">{&quot;kid&quot;:&quot;&lt;ksym_uid&gt;&quot;, &quot;kty&quot;:&quot;oct&quot;,</text>
+    <rect x="148" y="449" width="371" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="152.0" y="462">&quot;alg&quot;:&quot;A256GCM&quot;, &quot;key_ops&quot;:[&quot;encrypt&quot;,&quot;decrypt&quot;]}</text>
+    <circle cx="432" cy="476" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="480" text-anchor="middle">6</text>
     <text class="nt" x="275" y="530" text-anchor="middle">Step 2 — Decrypt with persisted Ksym (subsequent calls)</text>
     <rect x="148" y="551" width="178" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="152.0" y="564">POST /v1/crypto/decrypt</text>
@@ -133,9 +146,15 @@
     <text class="lbl" x="152.0" y="580">{protected: {alg:&quot;dir&quot;, enc:&quot;A256GCM&quot;, kid:&quot;&lt;ksym_uid&gt;&quot;},</text>
     <rect x="148" y="583" width="156" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="152.0" y="596">iv, ciphertext, tag}</text>
+    <circle cx="118" cy="604" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="608" text-anchor="middle">7</text>
     <rect x="450" y="639" width="378" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
-    <text class="lbl" x="454.0" y="652">AES-GCM decrypt(Ksym, iv, ciphertext, tag) → value</text>
-    <rect x="148" y="681" width="371" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
-    <text class="lbl" x="152.0" y="694">{&quot;kid&quot;:&quot;&lt;ksym_uid&gt;&quot;, &quot;data&quot;:&quot;&lt;base64url(value)&gt;&quot;}</text>
+    <text class="lbl" x="454.0" y="646">AES-GCM decrypt(Ksym, iv, ciphertext, tag) → value</text>
+    <circle cx="388" cy="648" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="652" text-anchor="middle">8</text>
+    <rect x="148" y="675" width="371" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="152.0" y="688">{&quot;kid&quot;:&quot;&lt;ksym_uid&gt;&quot;, &quot;data&quot;:&quot;&lt;base64url(value)&gt;&quot;}</text>
+    <circle cx="432" cy="702" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="706" text-anchor="middle">9</text>
   </g>
 </svg>

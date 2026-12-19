@@ -63,15 +63,16 @@ pub(super) fn create_jwt(
     Ok(encode(&header, &claims, &key)?)
 }
 
+static HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> =
+    std::sync::LazyLock::new(reqwest::Client::new);
+
 pub(super) async fn retrieve_token(
     service_account: &GmailApiConf,
     user_email: &str,
 ) -> Result<String, GoogleApiError> {
     let jwt = create_jwt(service_account, user_email)?;
 
-    let client = reqwest::Client::new();
-
-    let response = client
+    let response = HTTP_CLIENT
         .post(&service_account.token_uri)
         .form(&GoogleAuthRequest::new(jwt))
         .send()

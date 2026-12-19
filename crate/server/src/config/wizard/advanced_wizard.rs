@@ -10,13 +10,17 @@
     reason = "wizard items are pub for sibling modules; narrowing deferred"
 )]
 
-use std::{collections::HashMap, io::Write as _, path::PathBuf};
+use std::{
+    collections::HashMap,
+    io::Write as _,
+    path::{Path, PathBuf},
+};
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     extra::tagging::VENDOR_ID_COSMIAN, kmip_objects::ObjectType,
 };
 use dialoguer::{Confirm, Input, MultiSelect, Select, theme::ColorfulTheme};
-use strum::IntoEnumIterator;
+use strum::{IntoEnumIterator, VariantArray as _};
 
 use super::PromptResultExt;
 use crate::{
@@ -39,6 +43,8 @@ pub struct AdvancedConfig {
     pub vendor_identification: String,
     pub key_encryption_key: Option<String>,
     pub key_encryption_key_wrapping_algorithm: Option<String>,
+    pub previous_key_encryption_key: Option<String>,
+    pub hsm_transport_key: Option<String>,
     pub default_unwrap_type: Option<Vec<String>>,
     pub crypto_officer_users: Option<Vec<String>>,
     pub crypto_officer_require_ceremony: bool,
@@ -77,13 +83,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         ))
     })?;
 
-    #[cfg(not(target_os = "windows"))]
-    let default_tmp = "/tmp".to_owned();
-    #[cfg(target_os = "windows")]
-    let default_tmp = std::env::temp_dir()
-        .to_str()
-        .unwrap_or("C:\\Temp")
-        .to_owned();
+    let default_tmp = default_tmp_path(&root_data_pb);
 
     let tmp_path: String = Input::with_theme(&theme)
         .with_prompt("Temporary data directory")
@@ -136,6 +136,8 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
             "aes-key-wrap",
             "aes-key-wrap-padding",
             "rsa-oaep",
+            "rsa-aes-key-wrap",
+            "ecdh-aes-key-wrap",
         ];
         let idx = Select::with_theme(&theme)
             .with_prompt("Algorithm used to wrap keys at rest with the KEK")
@@ -149,6 +151,31 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     } else {
         None
     };
+
+    let previous_key_encryption_key = if key_encryption_key.is_some() {
+        let previous: String = Input::with_theme(&theme)
+            .with_prompt(
+                "UID of the previous KEK this one replaces: objects it still wraps are \
+                 re-wrapped once at startup (leave blank if none)",
+            )
+            .allow_empty(true)
+            .interact_text()
+            .prompt_err()?;
+        Some(previous.trim().to_owned()).filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+
+    let hsm_transport_key: String = Input::with_theme(&theme)
+        .with_prompt(
+            "HSM transport key UID (certificate, key pair or AES key in the KMS): HSM symmetric \
+             keys are wrapped by the HSM under its copy and used in the KMS (leave blank to \
+             disable)",
+        )
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    let hsm_transport_key = Some(hsm_transport_key.trim().to_owned()).filter(|s| !s.is_empty());
 
     let mut unwrap_type_labels: Vec<&str> = vec!["All"];
     unwrap_type_labels.extend(ObjectType::iter().map(|t| -> &'static str { t.into() }));
@@ -305,6 +332,8 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         vendor_identification,
         key_encryption_key,
         key_encryption_key_wrapping_algorithm,
+        previous_key_encryption_key,
+        hsm_transport_key,
         default_unwrap_type,
         crypto_officer_users,
         crypto_officer_require_ceremony,
@@ -876,4 +905,16 @@ fn configure_aws_xks(theme: &ColorfulTheme) -> KResult<AwsXksConfig> {
         sigv4_access_key_id: Some(access_key_id),
         sigv4_secret_access_key: Some(secret_access_key),
     })
+}
+
+/// Default temporary directory offered by the wizard.
+#[cfg(not(windows))]
+fn default_tmp_path(_root: &Path) -> String {
+    "/tmp".to_owned()
+}
+
+/// Default temporary directory offered by the wizard: under the (ACL'd) data root.
+#[cfg(windows)]
+fn default_tmp_path(root: &Path) -> String {
+    root.join("tmp").display().to_string()
 }

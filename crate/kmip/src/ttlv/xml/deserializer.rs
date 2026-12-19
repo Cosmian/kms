@@ -9,7 +9,10 @@ use time::OffsetDateTime;
 
 use crate::{
     KmipError,
-    ttlv::{KmipEnumerationVariant, TTLV, TTLValue, enum_lookup::lookup_enum_code},
+    ttlv::{
+        KmipEnumerationVariant, TTLV, TTLValue, enum_lookup::lookup_enum_code,
+        locate_date_ranges::is_locate_batch_item,
+    },
 };
 
 // Strict behavior is now always enforced for enumerations and usage mask tokens.
@@ -167,9 +170,18 @@ impl TTLVXMLDeserializer {
     // We keep the first occurrence and drop subsequent ones for tags that map to single-instance fields.
     fn dedup_single_instance_attributes(root: &mut TTLV) {
         // Only process structures
+        // A Locate payload keeps both instances of a repeated Date attribute: they are an
+        // inclusive range (KMIP 2.1 §6.1.28).
+        if root.tag == "Locate" {
+            return;
+        }
+        let locate_batch_item = is_locate_batch_item(root);
         if let TTLValue::Structure(children) = &mut root.value {
             // Traverse recursively
             for child in children.iter_mut() {
+                if locate_batch_item && child.tag == "RequestPayload" {
+                    continue;
+                }
                 Self::dedup_single_instance_attributes(child);
             }
             // If this node looks like an Attributes aggregate (heuristic: contains many attribute-like tags)

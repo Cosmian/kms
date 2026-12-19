@@ -163,6 +163,7 @@ where
         .pop()
         .ok_or_else(|| TtlvError::custom("no TTLV produced".to_owned()))?;
     normalize_ttlv(&mut root);
+    super::locate_date_ranges::inline_locate_date_ranges(&mut root);
     Ok(root)
 }
 

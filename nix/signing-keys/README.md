@@ -17,6 +17,11 @@ This creates:
 - `cosmian-kms-private.asc` - Private key for signing (encrypted with passphrase)
 - `key-id.txt` - GPG key ID used by packaging scripts
 
+`cosmian_kms upgrade` embeds the public key and key ID. After generating or rotating a key, copy
+`cosmian-kms-public.asc` and `key-id.txt` to `crate/server/src/upgrade/signing_key.asc` and
+`signing_key_id.txt` (the crate cannot read outside its directory when published to crates.io);
+the `embedded_signing_key_matches_the_packaging_key` test fails if they differ.
+
 ## Signing Packages
 
 Packages are automatically signed during the packaging process if:
@@ -36,8 +41,8 @@ or passphrase fails the job).
 
 Each package will have a corresponding `.asc` signature file:
 
-- `cosmian_kms_server_5.30.0_amd64.deb`
-- `cosmian_kms_server_5.30.0_amd64.deb.asc` ← GPG signature
+- `cosmian_kms_server_5.31.0_amd64.deb`
+- `cosmian_kms_server_5.31.0_amd64.deb.asc` ← GPG signature
 
 ## Verifying Signatures
 
@@ -51,13 +56,13 @@ Verify a package signature:
 
 ```bash
 # Debian package
-gpg --verify result-deb-fips/cosmian_kms_server_5.30.0_amd64.deb.asc
+gpg --verify result-deb-fips/cosmian_kms_server_5.31.0_amd64.deb.asc
 
 # RPM package
-gpg --verify result-rpm-fips/cosmian_kms_server_fips-5.30.0.x86_64.rpm.asc
+gpg --verify result-rpm-fips/cosmian_kms_server_fips-5.31.0.x86_64.rpm.asc
 
 # DMG package
-gpg --verify result-dmg-fips/Cosmian\ KMS\ Server_5.30.0_arm64.dmg.asc
+gpg --verify result-dmg-fips/Cosmian\ KMS\ Server_5.31.0_arm64.dmg.asc
 ```
 
 Expected output:

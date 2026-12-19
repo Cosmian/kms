@@ -186,15 +186,15 @@
     <text class="lbl" x="410.0" y="316" text-anchor="middle">encrypted channel)</text>
     <circle cx="229" cy="324" r="10" fill="#f14611"/>
     <text class="num" x="229" y="328" text-anchor="middle">4</text>
-    <circle cx="547" cy="368" r="10" fill="#f14611"/>
-    <text class="num" x="547" y="372" text-anchor="middle">5</text>
     <text class="lbl" x="613.0" y="372">Generate DEK</text>
     <text class="lbl" x="613.0" y="388">locally</text>
+    <circle cx="547" cy="368" r="10" fill="#f14611"/>
+    <text class="num" x="547" y="372" text-anchor="middle">5</text>
     <text class="lbl" x="613.0" y="404">(AES-256 XTS)</text>
-    <circle cx="547" cy="446" r="10" fill="#f14611"/>
-    <text class="num" x="547" y="450" text-anchor="middle">6</text>
     <text class="lbl" x="613.0" y="450">Wrap DEK</text>
     <text class="lbl" x="613.0" y="466">with KEK →</text>
+    <circle cx="547" cy="446" r="10" fill="#f14611"/>
+    <text class="num" x="547" y="450" text-anchor="middle">6</text>
     <text class="lbl" x="613.0" y="482">wrapped DEK</text>
     <text class="lbl" x="648.5" y="516" text-anchor="middle">Store VM files</text>
     <text class="lbl" x="648.5" y="532" text-anchor="middle">encrypted (VMDK,</text>
@@ -211,8 +211,6 @@
     <text class="nt" x="569" y="718" text-anchor="middle">Plaintext DEK exists only in ESXi RAM.</text>
     <text class="lbl" x="410.0" y="772" text-anchor="middle">Request KEK</text>
     <text class="lbl" x="410.0" y="788" text-anchor="middle">for this VM</text>
-    <circle cx="591" cy="796" r="10" fill="#f14611"/>
-    <text class="num" x="591" y="800" text-anchor="middle">9</text>
     <text class="lbl" x="330.5" y="832" text-anchor="middle">KMIP Get (KEK ID)</text>
     <text class="lbl" x="330.5" y="848" text-anchor="middle">(mTLS)</text>
     <circle cx="229" cy="856" r="10" fill="#f14611"/>
@@ -223,15 +221,17 @@
     <text class="lbl" x="410.0" y="936" text-anchor="middle">KEK (in-memory)</text>
     <circle cx="229" cy="944" r="10" fill="#f14611"/>
     <text class="num" x="229" y="948" text-anchor="middle">12</text>
-    <circle cx="547" cy="988" r="10" fill="#f14611"/>
-    <text class="num" x="547" y="992" text-anchor="middle">13</text>
     <text class="lbl" x="613.0" y="992">Unwrap DEK</text>
     <text class="lbl" x="613.0" y="1008">using KEK</text>
+    <circle cx="547" cy="988" r="10" fill="#f14611"/>
+    <text class="num" x="547" y="992" text-anchor="middle">13</text>
     <text class="lbl" x="648.5" y="1042" text-anchor="middle">Decrypt/Encrypt</text>
     <text class="lbl" x="648.5" y="1058" text-anchor="middle">disk I/O using DEK</text>
     <circle cx="547" cy="1066" r="10" fill="#f14611"/>
     <text class="num" x="547" y="1070" text-anchor="middle">14</text>
     <text class="zl" x="34" y="760">RECT</text>
     <text class="s" x="81.6" y="760">[On VM power-on (key refresh)]</text>
+    <circle cx="591" cy="796" r="10" fill="#f14611"/>
+    <text class="num" x="591" y="800" text-anchor="middle">9</text>
   </g>
 </svg>

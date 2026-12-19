@@ -166,58 +166,62 @@
     <text class="num" x="63" y="212" text-anchor="middle">1</text>
     <text class="lbl" x="329" y="256">Load config.toml &amp;</text>
     <text class="lbl" x="329" y="272">client certificate</text>
+    <circle cx="263" cy="252" r="10" fill="#f14611"/>
+    <text class="num" x="263" y="256" text-anchor="middle">2</text>
     <text class="lbl" x="185.0" y="306" text-anchor="middle">Provider ready</text>
     <circle cx="307" cy="314" r="10" fill="#f14611"/>
-    <text class="num" x="307" y="318" text-anchor="middle">2</text>
+    <text class="num" x="307" y="318" text-anchor="middle">3</text>
     <text class="nt" x="400" y="368" text-anchor="middle">Asymmetric / Symmetric Key Provisioning</text>
     <text class="lbl" x="185.0" y="402" text-anchor="middle">CREATE ASYMMETRIC KEY</text>
     <text class="lbl" x="185.0" y="418" text-anchor="middle">... FROM PROVIDER</text>
     <text class="lbl" x="185.0" y="434" text-anchor="middle">[CosmianEKM]</text>
     <circle cx="63" cy="442" r="10" fill="#f14611"/>
-    <text class="num" x="63" y="446" text-anchor="middle">3</text>
+    <text class="num" x="63" y="446" text-anchor="middle">4</text>
     <text class="lbl" x="395.0" y="478" text-anchor="middle">POST /kmip (KMIP Create</text>
     <text class="lbl" x="395.0" y="494" text-anchor="middle">KeyPair / Key)</text>
     <circle cx="263" cy="502" r="10" fill="#f14611"/>
-    <text class="num" x="263" y="506" text-anchor="middle">4</text>
+    <text class="num" x="263" y="506" text-anchor="middle">5</text>
     <text class="lbl" x="610.0" y="538" text-anchor="middle">Store key pair &amp;</text>
     <text class="lbl" x="610.0" y="554" text-anchor="middle">attributes in DB</text>
     <circle cx="483" cy="562" r="10" fill="#f14611"/>
-    <text class="num" x="483" y="566" text-anchor="middle">5</text>
+    <text class="num" x="483" y="566" text-anchor="middle">6</text>
     <text class="lbl" x="610.0" y="598" text-anchor="middle">Key UID persisted</text>
     <circle cx="737" cy="606" r="10" fill="#f14611"/>
-    <text class="num" x="737" y="610" text-anchor="middle">6</text>
+    <text class="num" x="737" y="610" text-anchor="middle">7</text>
     <text class="lbl" x="395.0" y="642" text-anchor="middle">KMIP Response with key UID</text>
     <circle cx="527" cy="650" r="10" fill="#f14611"/>
-    <text class="num" x="527" y="654" text-anchor="middle">7</text>
+    <text class="num" x="527" y="654" text-anchor="middle">8</text>
     <text class="lbl" x="185.0" y="686" text-anchor="middle">Key handle returned</text>
     <text class="lbl" x="185.0" y="702" text-anchor="middle">to SQL Server</text>
     <circle cx="307" cy="710" r="10" fill="#f14611"/>
-    <text class="num" x="307" y="714" text-anchor="middle">8</text>
+    <text class="num" x="307" y="714" text-anchor="middle">9</text>
     <text class="nt" x="400" y="764" text-anchor="middle">TDE / Column Encryption Key Operations</text>
     <text class="lbl" x="185.0" y="798" text-anchor="middle">Encrypt / Decrypt DEK</text>
     <text class="lbl" x="185.0" y="814" text-anchor="middle">using EKM Key</text>
     <circle cx="63" cy="822" r="10" fill="#f14611"/>
-    <text class="num" x="63" y="826" text-anchor="middle">9</text>
+    <text class="num" x="63" y="826" text-anchor="middle">10</text>
     <text class="lbl" x="395.0" y="858" text-anchor="middle">POST /kmip (KMIP Encrypt /</text>
     <text class="lbl" x="395.0" y="874" text-anchor="middle">Decrypt Request)</text>
     <circle cx="263" cy="882" r="10" fill="#f14611"/>
-    <text class="num" x="263" y="886" text-anchor="middle">10</text>
+    <text class="num" x="263" y="886" text-anchor="middle">11</text>
     <text class="lbl" x="610.0" y="918" text-anchor="middle">Retrieve wrapping key via</text>
     <text class="lbl" x="610.0" y="934" text-anchor="middle">ObjectCache / DB</text>
     <circle cx="483" cy="942" r="10" fill="#f14611"/>
-    <text class="num" x="483" y="946" text-anchor="middle">11</text>
+    <text class="num" x="483" y="946" text-anchor="middle">12</text>
     <text class="lbl" x="610.0" y="978" text-anchor="middle">Key material retrieved</text>
     <circle cx="737" cy="986" r="10" fill="#f14611"/>
-    <text class="num" x="737" y="990" text-anchor="middle">12</text>
+    <text class="num" x="737" y="990" text-anchor="middle">13</text>
     <text class="lbl" x="549" y="1034">Perform crypto</text>
     <text class="lbl" x="549" y="1050">operation</text>
+    <circle cx="483" cy="1030" r="10" fill="#f14611"/>
+    <text class="num" x="483" y="1034" text-anchor="middle">14</text>
     <text class="lbl" x="395.0" y="1084" text-anchor="middle">KMIP Encrypt/Decrypt Response</text>
     <text class="lbl" x="395.0" y="1100" text-anchor="middle">(ciphertext / unwrapped DEK)</text>
     <circle cx="527" cy="1108" r="10" fill="#f14611"/>
-    <text class="num" x="527" y="1112" text-anchor="middle">13</text>
+    <text class="num" x="527" y="1112" text-anchor="middle">15</text>
     <text class="lbl" x="185.0" y="1144" text-anchor="middle">Result returned to</text>
     <text class="lbl" x="185.0" y="1160" text-anchor="middle">SQL Server Engine</text>
     <circle cx="307" cy="1168" r="10" fill="#f14611"/>
-    <text class="num" x="307" y="1172" text-anchor="middle">14</text>
+    <text class="num" x="307" y="1172" text-anchor="middle">16</text>
   </g>
 </svg>

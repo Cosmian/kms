@@ -95,23 +95,33 @@
     <text class="num" x="452" y="112" text-anchor="middle">1</text>
     <text class="lbl" x="265" y="144" text-anchor="middle">wrapping key</text>
     <text class="lbl" x="265" y="160" text-anchor="middle">(PKCS#8 PEM)</text>
+    <circle cx="78" cy="168" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="172" text-anchor="middle">2</text>
     <text class="lbl" x="585" y="204" text-anchor="middle">sym keys create (256 bits)</text>
     <circle cx="408" cy="212" r="10" fill="#f14611"/>
-    <text class="num" x="408" y="216" text-anchor="middle">2</text>
+    <text class="num" x="408" y="216" text-anchor="middle">3</text>
     <text class="lbl" x="585" y="248" text-anchor="middle">CMEK_Sym_Key</text>
+    <circle cx="762" cy="256" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="260" text-anchor="middle">4</text>
     <text class="lbl" x="585" y="292" text-anchor="middle">rsa keys import (wrapping key)</text>
     <circle cx="408" cy="300" r="10" fill="#f14611"/>
-    <text class="num" x="408" y="304" text-anchor="middle">3</text>
+    <text class="num" x="408" y="304" text-anchor="middle">5</text>
     <text class="lbl" x="585" y="336" text-anchor="middle">CMEK_Wrapping_Key</text>
+    <circle cx="762" cy="344" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="348" text-anchor="middle">6</text>
     <text class="lbl" x="585" y="380" text-anchor="middle">sym keys export</text>
     <text class="lbl" x="585" y="396" text-anchor="middle">rsa-aes-key-wrap</text>
     <circle cx="408" cy="404" r="10" fill="#f14611"/>
-    <text class="num" x="408" y="408" text-anchor="middle">4</text>
+    <text class="num" x="408" y="408" text-anchor="middle">7</text>
     <text class="lbl" x="585" y="440" text-anchor="middle">wrapped_key.bin</text>
     <text class="lbl" x="585" y="456" text-anchor="middle">(552 bytes)</text>
+    <circle cx="762" cy="464" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="468" text-anchor="middle">8</text>
     <text class="lbl" x="265" y="500" text-anchor="middle">import wrapped key</text>
     <circle cx="452" cy="508" r="10" fill="#f14611"/>
-    <text class="num" x="452" y="512" text-anchor="middle">5</text>
+    <text class="num" x="452" y="512" text-anchor="middle">9</text>
     <text class="lbl" x="265" y="544" text-anchor="middle">key available</text>
+    <circle cx="78" cy="552" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="556" text-anchor="middle">10</text>
   </g>
 </svg>

@@ -9,10 +9,7 @@
 //! system correctly attributes requests to the caller instead of falling back
 //! to `default_username`.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use actix_web::{
     Error, HttpMessage,
@@ -21,7 +18,6 @@ use actix_web::{
     middleware::{Next, from_fn},
 };
 use cosmian_logger::{debug, trace, warn};
-use dashmap::DashMap;
 use serde::Deserialize;
 use url::Url;
 
@@ -40,78 +36,43 @@ pub(crate) struct SpireAuthenticatedUser {
     pub(crate) policies: Vec<String>,
 }
 
-/// Single entry in the token validation cache.
-#[derive(Clone)]
-struct CacheEntry {
-    user: SpireAuthenticatedUser,
-    expires_at: Instant,
-}
-
 /// Shared cache of validated SPIRE app tokens.
 ///
 /// Key: SHA-256 of the raw token bytes (32 bytes → stored as `[u8; 32]`).
-/// Value: cached lookup result + expiry time.
+/// Value: the cached lookup result. Entries expire `ttl` after insertion and the entry count
+/// is bounded by `max_capacity` (`TinyLFU` eviction), so resident memory stays bounded without a
+/// background sweeper task.
 pub(crate) struct SpireTokenCache {
-    inner: DashMap<[u8; 32], CacheEntry>,
-    ttl: Duration,
-    max_entries: usize,
+    inner: moka::sync::Cache<[u8; 32], SpireAuthenticatedUser>,
 }
 
-/// Number of cached entries that triggers an opportunistic sweep of expired
-/// entries on `insert`. This bounds resident memory to roughly the number of
-/// *unexpired* tokens rather than every token ever validated, without needing a
-/// background sweeper task.
-const DEFAULT_MAX_ENTRIES: usize = 100_000;
+/// Longest cache TTL (100 years); moka rejects anything above 1000 years.
+const MAX_TTL_SECS: u64 = 100 * 365 * 24 * 3600;
+
+/// Maximum number of cached tokens.
+const DEFAULT_MAX_ENTRIES: u64 = 100_000;
 
 impl SpireTokenCache {
     pub(crate) fn new(ttl_secs: u64) -> Arc<Self> {
         Self::with_max_entries(ttl_secs, DEFAULT_MAX_ENTRIES)
     }
 
-    fn with_max_entries(ttl_secs: u64, max_entries: usize) -> Arc<Self> {
+    fn with_max_entries(ttl_secs: u64, max_entries: u64) -> Arc<Self> {
         Arc::new(Self {
-            inner: DashMap::new(),
-            ttl: Duration::from_secs(ttl_secs),
-            max_entries,
+            inner: moka::sync::Cache::builder()
+                // moka panics above 1000 years; the TTL is an unbounded operator setting.
+                .time_to_live(Duration::from_secs(ttl_secs.min(MAX_TTL_SECS)))
+                .max_capacity(max_entries)
+                .build(),
         })
     }
 
-    /// Remove every expired entry from the cache.
-    ///
-    /// Called opportunistically from `insert` once the cache grows past
-    /// `max_entries`, so a token that validates once and is never presented
-    /// again (client crash, superseded login, revoked token) cannot linger past
-    /// its TTL. Failed validations are never cached, so only genuine expiries
-    /// are swept here.
-    fn evict_expired(&self) {
-        let now = Instant::now();
-        self.inner.retain(|_, entry| entry.expires_at > now);
-    }
-
     pub(super) fn lookup(&self, hash: &[u8; 32]) -> Option<SpireAuthenticatedUser> {
-        if let Some(entry) = self.inner.get(hash)
-            && entry.expires_at > Instant::now()
-        {
-            return Some(entry.user.clone());
-        }
-        // Expired — remove
-        self.inner.remove(hash);
-        None
+        self.inner.get(hash)
     }
 
     pub(super) fn insert(&self, hash: [u8; 32], user: SpireAuthenticatedUser) {
-        // Opportunistically bound memory: purge accumulated expired entries
-        // before the map can grow without limit.
-        if self.inner.len() >= self.max_entries {
-            self.evict_expired();
-        }
-        self.inner.insert(
-            hash,
-            CacheEntry {
-                user,
-                expires_at: Instant::now() + self.ttl,
-            },
-        );
+        self.inner.insert(hash, user);
     }
 }
 
@@ -554,6 +515,24 @@ mod tests {
         assert!(cache.lookup(&hash).is_none(), "should be expired after TTL");
     }
 
+    /// An expired token can be inserted again and is served from the cache with the new value.
+    #[test]
+    fn cache_entry_can_be_reinserted_after_expiry() {
+        let cache = SpireTokenCache::new(1);
+        let hash = compute_hash("reinsert-me");
+        let user = |policies: Vec<String>| SpireAuthenticatedUser {
+            entity: "again".into(),
+            policies,
+        };
+        cache.insert(hash, user(vec![]));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(cache.lookup(&hash).is_none(), "expired after TTL");
+        cache.insert(hash, user(vec!["p".into()]));
+        let found = cache.lookup(&hash).expect("served after re-insert");
+        assert_eq!(found.entity, "again");
+        assert_eq!(found.policies, vec!["p"]);
+    }
+
     /// Insert, then lookup with a different hash returns None.
     #[test]
     fn cache_lookup_wrong_hash_returns_none() {
@@ -562,36 +541,37 @@ mod tests {
         assert!(cache.lookup(&wrong_hash).is_none());
     }
 
-    /// Once the cache grows past `max_entries`, the next insert sweeps expired
-    /// entries so tokens that were never looked up again cannot linger forever.
+    /// `0` disables caching and a huge TTL must not panic at startup.
     #[test]
-    fn cache_evicts_expired_entries_when_over_capacity() {
-        // ttl = 0 → every inserted entry is immediately expired; cap = 3.
-        let cache = SpireTokenCache::with_max_entries(0, 3);
-        for i in 0..3 {
+    fn cache_ttl_edge_values() {
+        let user = || SpireAuthenticatedUser {
+            entity: "e".into(),
+            policies: vec![],
+        };
+        let hash = compute_hash("edge");
+        let disabled = SpireTokenCache::new(0);
+        disabled.insert(hash, user());
+        assert!(disabled.lookup(&hash).is_none());
+        let long = SpireTokenCache::new(u64::MAX);
+        long.insert(hash, user());
+        assert!(long.lookup(&hash).is_some());
+    }
+
+    /// The entry count never exceeds the configured capacity.
+    #[test]
+    fn cache_is_bounded_by_max_entries() {
+        let cache = SpireTokenCache::with_max_entries(60, 3);
+        for i in 0..10 {
             cache.insert(
-                compute_hash(&format!("stale-{i}")),
+                compute_hash(&format!("token-{i}")),
                 SpireAuthenticatedUser {
                     entity: format!("e{i}"),
                     policies: vec![],
                 },
             );
         }
-        assert_eq!(cache.inner.len(), 3, "cap reached with stale entries");
-
-        // The 4th insert trips the sweep, purging the 3 expired entries first.
-        cache.insert(
-            compute_hash("stale-3"),
-            SpireAuthenticatedUser {
-                entity: "e3".into(),
-                policies: vec![],
-            },
-        );
-        assert_eq!(
-            cache.inner.len(),
-            1,
-            "expired entries swept, only the newest insert remains"
-        );
+        cache.inner.run_pending_tasks();
+        assert!(cache.inner.entry_count() <= 3);
     }
 
     // ── auth-verifier lookup-self ────────────────────────────────────────
