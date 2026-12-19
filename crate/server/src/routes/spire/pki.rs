@@ -1331,6 +1331,53 @@ mod mount_policy_tests {
         assert_eq!(s, 400, "{b}");
     }
 
+    /// A CSR whose SAN extension carries `uri` plus the non-URI names added by `extra`.
+    fn csr_with_sans(uri: &str, extra: impl FnOnce(&mut SubjectAlternativeName)) -> String {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_text("CN", "intermediate").unwrap();
+        let mut builder = X509ReqBuilder::new().unwrap();
+        builder.set_subject_name(&name.build()).unwrap();
+        builder.set_pubkey(&key).unwrap();
+        let mut extensions = Stack::new().unwrap();
+        let ctx = builder.x509v3_context(None);
+        let mut san = SubjectAlternativeName::new();
+        san.uri(uri);
+        extra(&mut san);
+        extensions.push(san.build(&ctx).unwrap()).unwrap();
+        builder.add_extensions(&extensions).unwrap();
+        builder
+            .sign(&key, openssl::hash::MessageDigest::sha256())
+            .unwrap();
+        String::from_utf8(builder.build().to_pem().unwrap()).unwrap()
+    }
+
+    /// A configured mount vets only URI SANs, so it refuses any other name form in the CSR.
+    #[tokio::test]
+    async fn configured_mounts_refuse_non_uri_sans() {
+        let kms = Box::pin(kms_with_two_mounts()).await.unwrap();
+        let eu_uri = format!("spiffe://{EU}/ns/a");
+        let dns = csr_with_sans(&eu_uri, |san| {
+            san.dns("bank.example.com");
+        });
+        let ip = csr_with_sans(&eu_uri, |san| {
+            san.ip("10.0.0.1");
+        });
+        let email = csr_with_sans(&eu_uri, |san| {
+            san.email("ca@example.com");
+        });
+        for csr in [dns, ip, email] {
+            let (s, b) = call(&kms, "eu", None, &json!({"csr": csr, "uri_sans": [eu_uri]})).await;
+            assert_eq!(s, 400, "{b}");
+            assert!(b.to_string().contains("is not a URI"), "{b}");
+        }
+        // URI-only SANs still pass
+        let ok = csr_with_sans(&eu_uri, |_| {});
+        let (s, b) = call(&kms, "eu", None, &json!({"csr": ok, "uri_sans": [eu_uri]})).await;
+        assert_eq!(s, 200, "{b}");
+    }
+
     fn csr_without_san() -> String {
         let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
         let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();

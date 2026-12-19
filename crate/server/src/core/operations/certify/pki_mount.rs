@@ -5,6 +5,7 @@
 //! algorithm. The checks read the **CSR itself**: `Certify` copies its subject and SANs into
 //! the certificate, so the request body fields cannot be trusted for policy decisions.
 
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::fips::FIPS_MIN_RSA_MODULUS_LENGTH;
 use openssl::{pkey::Id, x509::X509Req};
 use regex::Regex;
 use x509_parser::prelude::{FromDer, GeneralName, ParsedExtension, X509CertificationRequest};
@@ -23,9 +24,6 @@ const ALGORITHMS: &[&str] = &["rsa", "prime256v1", "secp384r1", "secp521r1", "ed
 
 /// Other fixed scopes under `/v1/` (Vault auth proxy, `/v1/crypto`, KV UI mounts, secrets).
 const RESERVED_V1_SCOPES: &[&str] = &["auth", "crypto", "secrets", "ssh", "sys"];
-
-/// Smallest RSA modulus a configured mount signs (BSI TR-02102-1 / ANSSI baseline).
-const MIN_RSA_BITS: u32 = 2048;
 
 /// Validated policy of one PKI mount. Reusable by any issuance path that needs a CA key
 /// plus constraints; the route-specific parts live in `routes::spire::pki`.
@@ -264,18 +262,38 @@ impl PkiMountPolicy {
 
     /// Refuse a CSR (DER) requesting extensions a configured mount does not vet: `Certify`
     /// copies every one into the certificate (e.g. a `crlDistributionPoints` of the requester).
+    /// Subject alternative names other than URIs (DNS, IP, e-mail, ...) are refused too: the
+    /// policy only vets URI SANs, and the issued intermediate is a CA.
     ///
     /// # Errors
-    /// A message for the client naming the offending extension.
+    /// A message for the client naming the offending extension or name.
     pub fn check_csr_extensions(&self, csr_der: &[u8]) -> Result<(), String> {
         if self.legacy {
             return Ok(());
         }
-        check_requested_extensions(csr_der).map_err(|e| e.to_string())
+        check_requested_extensions(csr_der).map_err(|e| e.to_string())?;
+        let (_, csr) =
+            X509CertificationRequest::from_der(csr_der).map_err(|e| format!("invalid CSR: {e}"))?;
+        let non_uri = csr
+            .requested_extensions()
+            .into_iter()
+            .flatten()
+            .filter_map(|ext| match ext {
+                ParsedExtension::SubjectAlternativeName(san) => Some(&san.general_names),
+                _ => None,
+            })
+            .flatten()
+            .find(|name| !matches!(name, GeneralName::URI(_)));
+        non_uri.map_or(Ok(()), |name| {
+            Err(format!(
+                "CSR subject alternative name `{name}` is not a URI, refused by mount `{}`",
+                self.name
+            ))
+        })
     }
 
     /// Check the public key of the CSR (DER): its algorithm against `allowed_algorithms`, and,
-    /// on a configured mount, an RSA modulus of at least [`MIN_RSA_BITS`].
+    /// on a configured mount, an RSA modulus of at least [`FIPS_MIN_RSA_MODULUS_LENGTH`].
     ///
     /// # Errors
     /// A message for the client when the CSR is unreadable or its key not allowed.
@@ -286,9 +304,10 @@ impl PkiMountPolicy {
         let key = X509Req::from_der(csr_der)
             .and_then(|csr| csr.public_key())
             .map_err(|e| format!("invalid CSR: {e}"))?;
-        if key.id() == Id::RSA && key.bits() < MIN_RSA_BITS {
+        if key.id() == Id::RSA && key.bits() < FIPS_MIN_RSA_MODULUS_LENGTH {
             return Err(format!(
-                "CSR RSA key is smaller than {MIN_RSA_BITS} bits, refused by mount `{}`",
+                "CSR RSA key is smaller than {FIPS_MIN_RSA_MODULUS_LENGTH} bits, refused by mount \
+                 `{}`",
                 self.name
             ));
         }

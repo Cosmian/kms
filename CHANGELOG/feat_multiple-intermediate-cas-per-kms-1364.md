@@ -4,7 +4,11 @@
 
 ## Bug Fixes
 
-- `sign-intermediate`: the vetted CSR is now the signed CSR (a PEM with another block label or several blocks could make the policy checks read a different request than `Certify` signed); configured mounts also refuse non-vetted CSR extensions (e.g. requester-chosen `crlDistributionPoints`) and RSA keys under 2048 bits (#1364).
+- `sign-intermediate` on a configured mount refuses non-vetted CSR extensions (e.g. requester-chosen `crlDistributionPoints`), subject alternative names other than URIs (DNS, IP, e-mail) and RSA keys under 2048 bits (#1364).
+
+## Security
+
+- `sign-intermediate` now signs exactly the CSR it checked, so a requester-chosen `basicConstraints` can no longer reach the issued intermediate (COSMIAN-2026-088, #1364).
 
 ## Documentation
 

@@ -219,10 +219,11 @@ Behavior:
 - Without any `[[vault_pki.mounts]]`, the single mount `vault_pki_mount` / `vault_pki_ca_key_label`
   is served exactly as before, with no policy.
 - The policy is checked on the CSR that is signed: `csr` must be one PEM `CERTIFICATE REQUEST`
-  block (on every mount). On a configured mount the CSR may only request `subjectAltName`,
-  `keyUsage` (without `keyCertSign`/`cRLSign`) and `extendedKeyUsage`, each at most once, and an RSA
-  key must have at least 2048 bits. Violations are a `400` and are logged. The CSR proof of
-  possession is not verified.
+  block (on every mount). On a configured mount the CSR may only request `subjectAltName` (URI
+  names only: a DNS, IP, e-mail or other name is refused), `keyUsage` (without
+  `keyCertSign`/`cRLSign`) and `extendedKeyUsage`, each at most once, and an RSA key must have at
+  least 2048 bits. The subject DN of the CSR is not checked. Violations are a `400` and are logged.
+  The CSR proof of possession is not verified.
 
 ### Two planes: data plane vs management plane
 
