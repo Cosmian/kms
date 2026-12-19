@@ -19,6 +19,7 @@ set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_build.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/openssl.sh"
 
 kms_init_env "${usage_variant:-non-fips}" "${usage_link:-static}"
 setup_test_logging
@@ -92,10 +93,15 @@ REPORT_DIR="$(get_cargo_target_dir)/kmipkit-report"
 rm -rf "${REPORT_DIR}"
 mkdir -p "${REPORT_DIR}"
 
+# KMIPKit skips the TLS rows its OpenSSL lacks (X25519MLKEM768 needs >= 3.5): link this workspace's
+# OpenSSL so the result does not depend on the runner's system OpenSSL.
+openssl_non_fips_prefix
+
 print_status "Running kmipkit-verify..."
 if ! (cd "${KMIPKIT_DIR}" &&
   RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "${REPO_ROOT}/rust-toolchain.toml")" \
   CARGO_TARGET_DIR="$(get_cargo_target_dir)/kmipkit" \
+  OPENSSL_DIR="${OPENSSL_NON_FIPS_PREFIX}" OPENSSL_STATIC=1 \
     cargo run --locked --release -p kmipkit-verify -- \
     --host 127.0.0.1 --server-name localhost --tls-port "${KMIP_PORT}" --https-port "${HTTP_PORT}" \
     --ca "${CERTS_DIR}/ca.crt" --cert "${CERTS_DIR}/client.crt" --key "${CERTS_DIR}/client.key" \
