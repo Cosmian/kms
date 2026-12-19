@@ -235,7 +235,7 @@ pub(crate) async fn callback(
         }
     };
 
-    // RFC 7515 §4.1.11: `jsonwebtoken` ignores `crit`, so enforce it here.
+    // RFC 7515 §4.1.11: `jsonwebtoken` accepts `crit: ["b64"]`, so refuse every `crit` here.
     if let Err(e) =
         JwtTokenHeaders::from_token(id_token_str).and_then(|h| h.reject_unsupported_extensions())
     {

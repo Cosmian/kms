@@ -900,3 +900,30 @@ pub(super) fn decrypt_message(
         "failed to decrypt OpenPGP message: no matching secret key or corrupted message"
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::seipd_v2_decrypt;
+
+    /// RFC 9580 Appendix A.11: SEIPD v2 body (AES-128, GCM) and its session key decrypt to a
+    /// Literal Data packet holding "Hello, world!" (followed by a Padding packet); a flipped
+    /// final-tag bit is refused.
+    #[test]
+    fn test_seipd_v2_gcm_rfc9580_vector() {
+        let session_key = hex::decode("1936fc8568980274bb900d8319360c77").unwrap();
+        let body = hex::decode(concat!(
+            "02070306fcb94490bcb98bbdc9d106c6090266940f72e89edc21b5596b1576b1",
+            "01ed0f9ffc6fc6d65bbfd24dcd0790966e6d1e85a30053784cb1d8b6a0699ef1",
+            "2155a7b2ad6258531b57651fd7777912fa95e35d9b40216f69a4c248db28ff43",
+            "31f1632907399e6ff9",
+        ))
+        .unwrap();
+        let literal = hex::decode("cb1362000000000048656c6c6f2c20776f726c6421").unwrap();
+        let packets = seipd_v2_decrypt(&session_key, &body).unwrap();
+        assert_eq!(packets.get(..literal.len()), Some(literal.as_slice()));
+
+        let mut tampered = body;
+        *tampered.last_mut().unwrap() ^= 1;
+        seipd_v2_decrypt(&session_key, &tampered).unwrap_err();
+    }
+}

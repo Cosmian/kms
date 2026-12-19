@@ -240,6 +240,17 @@ mod tests {
         sealbox_decrypt(&sk, &bad).expect_err("tampered");
     }
 
+    /// The box key derivation refuses a low-order peer point (u = 0), whose X25519 shared secret
+    /// is all zeros and therefore known to anyone.
+    #[test]
+    fn box_key_refuses_low_order_peer() {
+        let sk = PKey::private_key_from_raw_bytes(&dec(X_PRIV), Id::X25519).expect("sk");
+        let low_order =
+            PKey::public_key_from_raw_bytes(&[0_u8; X25519_PUBLIC_KEY_LENGTH], Id::X25519)
+                .expect("u = 0 is a valid encoding");
+        box_key(&sk, &low_order).expect_err("low-order peer");
+    }
+
     #[test]
     fn libsodium_ed25519_known_answer() {
         let sk = PKey::private_key_from_raw_bytes(&dec(ED_SEED), Id::ED25519).expect("sk");

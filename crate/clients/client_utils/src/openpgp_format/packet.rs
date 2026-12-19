@@ -397,6 +397,15 @@ mod tests {
     }
 
     #[test]
+    fn indeterminate_length_is_refused_outside_data_packets() {
+        // Old-format user ID (tag 13) with length type 3 must not swallow the rest of the input.
+        parse_packets(&[0x80 | (13 << 2) | 3, b'a']).expect_err("must fail");
+        // Old-format literal data (tag 11) with length type 3 takes the rest.
+        let packets = parse_packets(&[0x80 | (11 << 2) | 3, 1, 2, 3]).expect("data packet");
+        assert_eq!(packets[0].body.as_slice(), [1, 2, 3].as_slice());
+    }
+
+    #[test]
     fn lengths_beyond_input_are_rejected() {
         parse_packets(&[0xCD, 10, 1, 2]).expect_err("must fail");
         parse_packets(&[0xCD, 255, 0xFF, 0xFF, 0xFF, 0xFF]).expect_err("must fail");

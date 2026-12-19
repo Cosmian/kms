@@ -48,6 +48,8 @@ unsafe extern "C" {
 /// - KMIP RNG operations (`RNGRetrieve`, `RNGSeed`)
 /// - PQC key generation seed injection for ML-KEM and ML-DSA
 /// - ECIES `SalsaSealBox` ephemeral keys
+/// - `OpenPGP` Ed25519/Curve25519 keys, session keys, ECDH ephemeral keys, SEIPD prefixes
+///   and salts, v6 signature salts
 /// - Session/OIDC tokens and AES-GCM/JOSE content keys and IVs
 ///
 /// SLH-DSA, hybrid KEM, RSA/EC/EdDSA key generation, the SCEP CMS envelope content key and IV

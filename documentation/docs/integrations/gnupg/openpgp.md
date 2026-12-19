@@ -197,7 +197,8 @@ ckms pgp sign-verify -k gpg-imported data.txt gpg.asc
 
 !!! note Generating GnuPG keys for the KMS
     `gpg --quick-generate-key` does **not** create an encryption subkey by default, and batch-generated
-    keys default to SEIPDv2/AEAD preferences. Use the explicit `--generate-key`
+    keys advertise GnuPG's AEAD feature, so GnuPG encrypts to them with the legacy AEAD packet (packet
+    tag 20), which the KMS rejects. Use the explicit `--generate-key`
     parameter file above, which adds an `ecdh`/`cv25519` encryption subkey and pins non-AEAD
     preferences. GnuPG keys imported into the KMS must be unprotected (`%no-protection` / empty
     passphrase), because the KMS cannot use passphrase-protected secret keys.
@@ -292,7 +293,7 @@ The server pins the following constraints for OpenPGP keys. Each is asserted by 
 
 | Term | Definition |
 |------|------------|
-| AEAD | Authenticated Encryption with Associated Data. In OpenPGP, the mode used by SEIPD v2 (packet tag 20), which the KMS reads and writes (OCB, GCM on decrypt). |
+| AEAD | Authenticated Encryption with Associated Data. In OpenPGP, the mode used by SEIPD v2 (packet type 18, version 2), which the KMS reads (OCB or GCM) and writes (OCB, for v6 keys). The legacy AEAD Encrypted Data packet (packet tag 20) is rejected. |
 | AES | Advanced Encryption Standard. The KMS encrypts OpenPGP messages with AES-256 (256-bit key). |
 | API | Application Programming Interface. |
 | ASCII armor | Text encoding of binary OpenPGP packets between `-----BEGIN PGP …-----` and `-----END PGP …-----` lines (RFC 9580 §6). |

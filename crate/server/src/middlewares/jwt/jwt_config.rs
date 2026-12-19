@@ -201,7 +201,7 @@ impl JwtTokenHeaders {
     /// authenticator:
     /// - `crit` must be absent: RFC 7515 §4.1.11 requires rejecting tokens that
     ///   carry critical extensions the recipient does not understand, and none is
-    ///   implemented (`jsonwebtoken` parses `crit` but never enforces it);
+    ///   implemented (`jsonwebtoken` accepts `crit: ["b64"]`);
     /// - `cty` must not announce a nested JWT (RFC 7519 §5.2), which is not supported.
     pub(crate) fn reject_unsupported_extensions(&self) -> KResult<()> {
         if let Some(crit) = &self.crit {
@@ -336,7 +336,7 @@ impl JwtConfig {
         let header = decode_header(token)
             .map_err(|e| KmsError::Unauthorized(format!("Failed to decode token header: {e}")))?;
 
-        // RFC 7515 §4.1.11: `jsonwebtoken` ignores `crit`, so enforce it here.
+        // RFC 7515 §4.1.11: `jsonwebtoken` accepts `crit: ["b64"]`, so refuse every `crit` here.
         JwtTokenHeaders::from_token(token)?.reject_unsupported_extensions()?;
 
         // Reject symmetric / unknown algorithms before touching the JWKS key material.

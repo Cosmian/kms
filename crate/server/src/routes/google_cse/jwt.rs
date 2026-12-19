@@ -1012,7 +1012,7 @@ mod tests {
     }
 
     /// A token carrying `crit` (RFC 7515 §4.1.11) is rejected: no critical extension is
-    /// implemented. `jsonwebtoken::Header` parses `crit` but never enforces it, and the
+    /// implemented. `jsonwebtoken` accepts `crit: ["b64"]`, and the
     /// test builds the header segment by hand so it can be forged; the rejection
     /// happens before the signature is checked.
     #[test]
