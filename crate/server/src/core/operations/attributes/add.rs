@@ -14,7 +14,8 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::{debug, trace};
 
 use super::policy::{
-    apply_hsm_validity_date, apply_kmip_tag_edit, check_deactivation_date_state, check_grant,
+    apply_hsm_validity_date, apply_kmip_tag_edit, chacha20_iv_length_pin,
+    check_chacha20_iv_length_unchanged, check_deactivation_date_state, check_grant,
     check_read_only, check_rotation_attribute, check_sql_rotate_name, check_vendor_attribute,
     parse_kmip_user_tags, read_only_error, single_valued, validity_date_attribute,
 };
@@ -99,6 +100,7 @@ pub(crate) async fn add_attribute(
     check_deactivation_date_state("AddAttribute", &request.new_attribute, owm.state())?;
     let validity_attribute = validity_date_attribute(&request.new_attribute);
     let (id, mut object, mut attributes) = owm.into_parts();
+    let iv_length_pin = chacha20_iv_length_pin(&object, &attributes);
     // Check if the attribute is allowed to be set
     with_common_simple_attributes! {
         match_add_attribute! { request.new_attribute, attributes, }
@@ -195,6 +197,7 @@ pub(crate) async fn add_attribute(
         }
     }
 
+    check_chacha20_iv_length_unchanged(iv_length_pin, &object, &attributes)?;
     // update the last change date
     attributes.last_change_date = Some(time_normalize()?);
 

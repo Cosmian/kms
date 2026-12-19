@@ -13,6 +13,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             tagging::{VENDOR_ATTR_TAG, VENDOR_ID_COSMIAN},
         },
         kmip_attributes::{Attribute, Attributes},
+        kmip_objects::Object,
         kmip_types::{RotateName, RotateNameType, Tag, VendorAttributeValue},
     },
 };
@@ -40,6 +41,65 @@ pub(crate) fn read_only_error(operation: KmipOperation) -> KmsError {
         reason,
         format!("DENIED: this attribute is server-managed and cannot be {verb} by the user"),
     )
+}
+
+/// Algorithm of a key's material: its key block's, else its attributes'. The key block is
+/// authoritative: a Register that names the algorithm only in the key block gets AES in its
+/// attributes, while Encrypt and Decrypt use the key block's.
+#[cfg(feature = "non-fips")]
+pub(crate) fn key_material_algorithm(
+    object: &Object,
+    attributes: &Attributes,
+) -> Option<cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm>
+{
+    object
+        .key_block()
+        .ok()
+        .and_then(|key_block| key_block.cryptographic_algorithm().copied())
+        .or(attributes.cryptographic_algorithm)
+}
+
+/// Nonce mode of a key: whether it is a `ChaCha20` key, and its stored `IV Length` in bits.
+#[cfg(feature = "non-fips")]
+pub(crate) fn chacha20_iv_length_pin(
+    object: &Object,
+    attributes: &Attributes,
+) -> (bool, Option<i32>) {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
+
+    (
+        key_material_algorithm(object, attributes) == Some(CryptographicAlgorithm::ChaCha20),
+        attributes
+            .cryptographic_parameters
+            .as_ref()
+            .and_then(|cp| cp.iv_length),
+    )
+}
+
+/// Pure `ChaCha20` keys do not exist in a FIPS build.
+#[cfg(not(feature = "non-fips"))]
+pub(crate) const fn chacha20_iv_length_pin(
+    _object: &Object,
+    _attributes: &Attributes,
+) -> (bool, Option<i32>) {
+    (false, None)
+}
+
+/// The nonce mode of a `ChaCha20` key is fixed at creation: an 8-byte nonce `N8` and the
+/// 12-byte `0⁴ ‖ N8` share one keystream, and only an unchanging `IV Length` keeps them apart.
+/// `before` is [`chacha20_iv_length_pin`] of the attributes before the edit.
+pub(crate) fn check_chacha20_iv_length_unchanged(
+    before: (bool, Option<i32>),
+    object: &Object,
+    after: &Attributes,
+) -> KResult<()> {
+    if before.0 && before != chacha20_iv_length_pin(object, after) {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute_Value,
+            "the IV Length of a ChaCha20 key is fixed at creation".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Reject rotation attributes in an HSM `Create` / `CreateKeyPair` request.

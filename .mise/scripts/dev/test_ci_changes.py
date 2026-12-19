@@ -485,6 +485,15 @@ class TestScripts(unittest.TestCase):
             {'interop:nfs-ganesha'},
         )
 
+    def test_kmipkit_gate_files_run_only_its_suite(self) -> None:
+        for path in (
+            '.mise/tasks/test/interop/kmipkit',
+            '.mise/scripts/test/kmipkit/compare.sh',
+            '.mise/scripts/test/kmipkit/expected.tsv',
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(run(path), {'interop:kmipkit'})
+
     def test_hsm_task_script(self) -> None:
         self.assertIn('hsm', run('.mise/tasks/test/hsm/softhsm'))
 
