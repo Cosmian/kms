@@ -120,7 +120,7 @@ macro_rules! app {
     ($kms:expr) => {
         test::init_service(
             App::new()
-                .app_data(Data::new($kms.clone()))
+                .app_data(Data::from($kms.clone()))
                 .service(tsp_post),
         )
         .await
@@ -556,7 +556,7 @@ async fn csr_and_jose_sign_are_refused_on_the_tsa_key() -> KResult<()> {
     // JOSE `sign` runs as the default user (no authentication in this test server)
     let app = test::init_service(
         App::new()
-            .app_data(Data::new(kms.clone()))
+            .app_data(Data::from(kms.clone()))
             .service(web::scope("/v1/crypto").service(sign_handler)),
     )
     .await;

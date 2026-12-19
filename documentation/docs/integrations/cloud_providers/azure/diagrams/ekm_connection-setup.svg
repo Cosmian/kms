@@ -97,35 +97,43 @@
     <text class="num" x="58" y="96" text-anchor="middle">1</text>
     <text class="lbl" x="245" y="128" text-anchor="middle">root CAs (mhsm-root-ca.pem),</text>
     <text class="lbl" x="245" y="144" text-anchor="middle">subjectCommonName</text>
+    <circle cx="432" cy="152" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="156" text-anchor="middle">2</text>
     <rect x="272.9" y="175" width="274.2" height="18" fill="#fff"/>
     <text class="lbl" x="410" y="188" text-anchor="middle">clients_ca_cert_file, azure_ekm_config</text>
     <rect x="366.1" y="191" width="87.9" height="18" fill="#fff"/>
     <text class="lbl" x="410" y="204" text-anchor="middle">in kms.toml</text>
     <circle cx="58" cy="212" r="10" fill="#f14611"/>
-    <text class="num" x="58" y="216" text-anchor="middle">2</text>
+    <text class="num" x="58" y="216" text-anchor="middle">3</text>
     <rect x="269.4" y="235" width="281.1" height="18" fill="#fff"/>
     <text class="lbl" x="410" y="248" text-anchor="middle">access-rights grant &lt;subjectCommonName&gt;</text>
     <rect x="276.4" y="251" width="267.3" height="18" fill="#fff"/>
     <text class="lbl" x="410" y="264" text-anchor="middle">get, get_attributes, encrypt, decrypt</text>
     <circle cx="58" cy="272" r="10" fill="#f14611"/>
-    <text class="num" x="58" y="276" text-anchor="middle">3</text>
+    <text class="num" x="58" y="276" text-anchor="middle">4</text>
     <text class="lbl" x="245" y="308" text-anchor="middle">ekm-connection create</text>
     <text class="lbl" x="245" y="324" text-anchor="middle">--host, --path-prefix, --server-ca-certificate</text>
     <circle cx="58" cy="332" r="10" fill="#f14611"/>
-    <text class="num" x="58" y="336" text-anchor="middle">4</text>
+    <text class="num" x="58" y="336" text-anchor="middle">5</text>
     <text class="lbl" x="245" y="368" text-anchor="middle">ekm-connection check</text>
     <circle cx="58" cy="376" r="10" fill="#f14611"/>
-    <text class="num" x="58" y="380" text-anchor="middle">5</text>
+    <text class="num" x="58" y="380" text-anchor="middle">6</text>
     <text class="lbl" x="575" y="412" text-anchor="middle">POST /azureekm/&lt;prefix&gt;/info (mTLS)</text>
+    <circle cx="388" cy="420" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="424" text-anchor="middle">7</text>
     <text class="lbl" x="575" y="456" text-anchor="middle">/info payload</text>
+    <circle cx="762" cy="464" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="468" text-anchor="middle">8</text>
     <text class="lbl" x="245" y="500" text-anchor="middle">connection check succeeds</text>
+    <circle cx="432" cy="508" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="512" text-anchor="middle">9</text>
     <text class="lbl" x="245" y="544" text-anchor="middle">key create --external-key-id</text>
     <text class="lbl" x="245" y="560" text-anchor="middle">&lt;kms-key-uid&gt;</text>
     <circle cx="58" cy="568" r="10" fill="#f14611"/>
-    <text class="num" x="58" y="572" text-anchor="middle">6</text>
+    <text class="num" x="58" y="572" text-anchor="middle">10</text>
     <text class="lbl" x="245" y="604" text-anchor="middle">role assignment: Managed HSM Crypto</text>
     <text class="lbl" x="245" y="620" text-anchor="middle">Service Encryption User</text>
     <circle cx="58" cy="628" r="10" fill="#f14611"/>
-    <text class="num" x="58" y="632" text-anchor="middle">7</text>
+    <text class="num" x="58" y="632" text-anchor="middle">11</text>
   </g>
 </svg>

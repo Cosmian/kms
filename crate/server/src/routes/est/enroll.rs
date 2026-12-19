@@ -1,7 +1,7 @@
 //! `POST /.well-known/est/simpleenroll` and `POST /.well-known/est/simplereenroll`
 //! (RFC 7030 §4.2).
 
-use std::{sync::Arc, time::Instant};
+use std::time::Instant;
 
 use actix_web::{
     HttpRequest, HttpResponse,
@@ -181,7 +181,7 @@ async fn issue_and_respond(kms: &KMS, csr: &X509Req) -> KResult<HttpResponse> {
 #[post("/.well-known/est/simpleenroll")]
 pub(crate) async fn post_simpleenroll(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     payload: Payload,
 ) -> KResult<HttpResponse> {
     if !kms.params.est.enabled {
@@ -342,7 +342,7 @@ pub(crate) async fn simple_reenroll(
 #[post("/.well-known/est/simplereenroll")]
 pub(crate) async fn post_simplereenroll(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     payload: Payload,
 ) -> KResult<HttpResponse> {
     if !kms.params.est.enabled {

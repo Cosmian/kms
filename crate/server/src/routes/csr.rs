@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, post,
     web::{Data, Json},
@@ -69,7 +67,7 @@ pub(crate) struct CsrResponse {
 #[post("/certificates/csr")]
 pub(crate) async fn post_csr(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<CsrRequest>,
 ) -> KResult<Json<CsrResponse>> {
     let user = kms.get_user(&req);
@@ -177,7 +175,7 @@ mod tests {
         let kms = Box::pin(test_kms_with_config(conf)).await?;
         let app = test::init_service(
             App::new()
-                .app_data(Data::new(kms.clone()))
+                .app_data(Data::from(kms.clone()))
                 .service(post_csr),
         )
         .await;

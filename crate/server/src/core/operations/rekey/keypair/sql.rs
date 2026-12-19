@@ -148,7 +148,11 @@ impl RekeyOperation for SqlKeypairRekeyer {
         _user: &UserId,
         candidates: &[RotationCandidate; 2],
     ) -> KResult<[ReplacementObject; 2]> {
-        Self::build_replacement(kms, candidates).await
+        let [sk_candidate, _] = candidates;
+        let new_sk_uid = kms
+            .rotation_successor_uid(&sk_candidate.uid, sk_candidate.owm.attributes())
+            .await?;
+        Self::build_replacement(kms, candidates, new_sk_uid).await
     }
 
     fn prepare_attributes(
@@ -225,6 +229,7 @@ impl SqlKeypairRekeyer {
     async fn build_replacement(
         kms: &KMS,
         candidates: &[RotationCandidate; 2],
+        new_sk_uid: String,
     ) -> KResult<[ReplacementObject; 2]> {
         let [sk_candidate, pk_candidate] = candidates;
 
@@ -232,10 +237,6 @@ impl SqlKeypairRekeyer {
             .owm
             .attributes()
             .clean_for_generation(kms.vendor_id());
-        let new_sk_uid = UniqueIdentifier::rotation_successor(
-            sk_candidate.owm.attributes().rotate_name.as_deref(),
-            sk_candidate.owm.attributes().rotate_generation,
-        );
         // The public key UID always mirrors the private key UID with the "_pk" suffix.
         let new_pk_uid = format!("{new_sk_uid}_pk");
 
@@ -264,9 +265,7 @@ impl SqlKeypairRekeyer {
             common_attributes: Some(common_attrs),
             private_key_attributes,
             public_key_attributes,
-            common_protection_storage_masks: None,
-            private_protection_storage_masks: None,
-            public_protection_storage_masks: None,
+            ..Default::default()
         };
 
         let key_pair = spawn_generate_key_pair(

@@ -87,7 +87,7 @@
     <rect x="110" y="360" width="620" height="48" rx="6" class="note" stroke-width="1.2"/>
   </g>
   <g id="labels">
-    <text class="lbl" x="410" y="140" text-anchor="middle">Start fresh KMS (server_workers = N, SQLite on /dev/shm)</text>
+    <text class="lbl" x="410" y="140" text-anchor="middle">Start fresh KMS (http_workers = N, SQLite on /dev/shm)</text>
     <circle cx="178" cy="148" r="10" fill="#f14611"/>
     <text class="num" x="178" y="152" text-anchor="middle">1</text>
     <text class="lbl" x="410" y="184" text-anchor="middle">Create the keys (not timed)</text>
@@ -97,8 +97,8 @@
     <circle cx="178" cy="276" r="10" fill="#f14611"/>
     <text class="num" x="178" y="280" text-anchor="middle">3</text>
     <text class="lbl" x="410" y="312" text-anchor="middle">16 responses</text>
-    <circle cx="642" cy="320" r="10" fill="#f14611"/>
-    <text class="num" x="642" y="324" text-anchor="middle">4</text>
+    <circle cx="637" cy="320" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="324" text-anchor="middle">4</text>
     <text class="s" x="420" y="381" text-anchor="middle">Criterion reports wall-clock throughput in elements/s</text>
     <text class="s" x="420" y="397" text-anchor="middle">(= concurrent requests per second)</text>
   </g>

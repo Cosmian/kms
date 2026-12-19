@@ -20,16 +20,16 @@ When requesting the export of an Object without specifying the Key Format Type, 
 | Symmetric Key       | Raw                         | Raw                                                       |
 | Split Key           | Raw                         |                                                           |
 | RSA Private Key     | PKCS#1                      | PKCS#1, PKCS#8, Transparent RSA Private Key               |
-| RSA Public Key      | PKCS#1                      | PKCS#1, PKCS#8 (SPKI), Transparent RSA Public Key         |
+| RSA Public Key      | PKCS#1                      | PKCS#1, PKCS#8/X.509 (SPKI), Transparent RSA Public Key   |
 | EC Private Key      | Transparent EC Private Key  | Transparent EC Private Key, PKCS#8, EC Private Key (SEC1) |
-| EC Public Key       | Transparent EC Public Key   | Transparent EC Public Key, PKCS#8 (SPKI)                  |
-| DSA Private Key     | Transparent DSA Private Key |                                                           |
-| DSA Public Key      | Transparent DSA Public Key  |                                                           |
+| EC Public Key       | Transparent EC Public Key   | Transparent EC Public Key, PKCS#8/X.509 (SPKI)            |
+| DSA Private Key     | Transparent DSA Private Key | Transparent DSA Private Key                               |
+| DSA Public Key      | Transparent DSA Public Key  | Transparent DSA Public Key, PKCS#8/X.509 (SPKI)           |
 
 ![Export of an object: default Key Format Type and stored format](diagrams/formats_export-flow.svg)
 
 - All ASN.1 based formats are available as `PEM` or `DER` encoded
-- `SPKI` is denoted `PKCS8` for public keys in KMIP
+- `SPKI` is denoted `PKCS8` (or `X509`) for public keys in KMIP
 - `SEC1` (called `ECPrivateKey` in KMIP) is only available for NIST curves (i.e. not for curve 25519 and curve 448)
   private keys.
 - The `D` field of the `Transparent EC Private Key` is:

@@ -1,11 +1,11 @@
 import { Button, Card, Form, Input, Select, Space, Tag } from "antd";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sendKmipRequest } from "../../utils/utils";
+import { hexToBytes, sendKmipRequest } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import KeyIdInput from "../../components/common/KeyIdInput";
-import { HEX_BYTES_PATTERN, hexToBytes, type MacType, useMacOptions } from "./macParams";
+import { HEX_BYTES_PATTERN, type MacType, useMacOptions } from "./macParams";
 
 interface MacVerifyFormData {
     keyId?: string;

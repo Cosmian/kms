@@ -13,6 +13,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -109,27 +110,41 @@
   <g id="labels">
     <text class="lbl" x="205.0" y="96" text-anchor="middle">fetch JWT-SVID</text>
     <text class="lbl" x="205.0" y="112" text-anchor="middle">(Workload API, unix socket)</text>
+    <circle cx="80.5" cy="120" r="10" fill="#f14611"/>
+    <text class="num" x="80.5" y="124" text-anchor="middle">1</text>
     <text class="lbl" x="410.0" y="156" text-anchor="middle">request JWT-SVID</text>
     <text class="lbl" x="410.0" y="172" text-anchor="middle">for workload</text>
-    <rect x="465.1" y="203" width="299.8" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="615" y="216" text-anchor="middle">POST /v1/transit/sign/{jwt-key}/{hash_alg}</text>
-    <rect x="530.65" y="219" width="168.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="615" y="232" text-anchor="middle">X-Vault-Token: hvs.xxxx</text>
-    <rect x="447.85" y="235" width="334.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="615" y="248" text-anchor="middle">{&quot;input&quot;: &quot;&lt;base64 claims&gt;&quot;, &quot;prehashed&quot;: true}</text>
+    <circle cx="285.5" cy="180" r="10" fill="#f14611"/>
+    <text class="num" x="285.5" y="184" text-anchor="middle">2</text>
+    <rect x="465.1" y="197" width="299.8" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="615" y="210" text-anchor="middle">POST /v1/transit/sign/{jwt-key}/{hash_alg}</text>
+    <rect x="530.65" y="213" width="168.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="615" y="226" text-anchor="middle">X-Vault-Token: hvs.xxxx</text>
+    <rect x="447.85" y="229" width="334.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="615" y="242" text-anchor="middle">{&quot;input&quot;: &quot;&lt;base64 claims&gt;&quot;, &quot;prehashed&quot;: true}</text>
+    <circle cx="490.5" cy="256" r="10" fill="#f14611"/>
+    <text class="num" x="490.5" y="260" text-anchor="middle">3</text>
     <text class="nt" x="616" y="310" text-anchor="middle">KMIP Sign — private key</text>
     <text class="nt" x="616" y="326" text-anchor="middle">never leaves KMS</text>
-    <rect x="465.1" y="347" width="299.8" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="615" y="360" text-anchor="middle">{&quot;data&quot;:{&quot;signature&quot;:&quot;vault:v1:&lt;base64&gt;&quot;}}</text>
+    <rect x="465.1" y="341" width="299.8" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="615" y="354" text-anchor="middle">{&quot;data&quot;:{&quot;signature&quot;:&quot;vault:v1:&lt;base64&gt;&quot;}}</text>
+    <circle cx="739.5" cy="368" r="10" fill="#f14611"/>
+    <text class="num" x="739.5" y="372" text-anchor="middle">4</text>
     <text class="nt" x="391" y="422" text-anchor="middle">assembles JWT:</text>
     <text class="nt" x="391" y="438" text-anchor="middle">header.claims.&lt;KMS signature&gt;</text>
-    <rect x="377.4" y="459" width="65.2" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="410" y="472" text-anchor="middle">JWT-SVID</text>
-    <rect x="284.25" y="475" width="251.5" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="410" y="488" text-anchor="middle">(spiffe://trust-domain/workload-id)</text>
+    <rect x="377.4" y="453" width="65.2" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="466" text-anchor="middle">JWT-SVID</text>
+    <rect x="284.25" y="469" width="251.5" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="482" text-anchor="middle">(spiffe://trust-domain/workload-id)</text>
+    <circle cx="534.5" cy="496" r="10" fill="#f14611"/>
+    <text class="num" x="534.5" y="500" text-anchor="middle">5</text>
     <text class="lbl" x="205.0" y="532" text-anchor="middle">JWT-SVID + JWKS bundle</text>
     <text class="lbl" x="205.0" y="548" text-anchor="middle">(for validation)</text>
+    <circle cx="329.5" cy="556" r="10" fill="#f14611"/>
+    <text class="num" x="329.5" y="560" text-anchor="middle">6</text>
     <text class="lbl" x="146.5" y="604">validate SPIFFE ID,</text>
     <text class="lbl" x="146.5" y="620">trust domain, expiry</text>
+    <circle cx="80.5" cy="600" r="10" fill="#f14611"/>
+    <text class="num" x="80.5" y="604" text-anchor="middle">7</text>
   </g>
 </svg>

@@ -8,6 +8,7 @@ use openssl::{
     pkey::{Id, PKey, Private, Public},
     sign::Verifier,
 };
+use ssh_encoding::Encode as _;
 use ssh_key::{Algorithm, Certificate, EcdsaCurve, PublicKey};
 
 use crate::{
@@ -427,35 +428,20 @@ fn strip_algorithm(key_data: &[u8]) -> KResult<&[u8]> {
 }
 
 fn put_string(output: &mut Vec<u8>, value: &[u8]) -> KResult<()> {
-    let length = u32::try_from(value.len())
-        .map_err(|e| KmsError::InvalidRequest(format!("SSH field exceeds maximum length: {e}")))?;
-    output.extend_from_slice(&length.to_be_bytes());
-    output.extend_from_slice(value);
-    Ok(())
+    value.encode(output).map_err(|e| ssh_wire_error(&e))
 }
 
 fn put_mpint(output: &mut Vec<u8>, value: &[u8]) -> KResult<()> {
-    let first_nonzero = value
-        .iter()
-        .position(|byte| *byte != 0)
-        .unwrap_or(value.len());
-    let magnitude = value.get(first_nonzero..).ok_or_else(|| {
-        KmsError::InvalidRequest("invalid SSH multiple-precision integer".to_owned())
-    })?;
-    let needs_sign_byte = magnitude.first().is_some_and(|byte| byte & 0x80 != 0);
-    let length = magnitude
-        .len()
-        .checked_add(usize::from(needs_sign_byte))
-        .ok_or_else(|| KmsError::InvalidRequest("SSH integer length overflow".to_owned()))?;
-    let length = u32::try_from(length).map_err(|e| {
-        KmsError::InvalidRequest(format!("SSH integer exceeds maximum length: {e}"))
-    })?;
-    output.extend_from_slice(&length.to_be_bytes());
-    if needs_sign_byte {
-        output.push(0);
-    }
-    output.extend_from_slice(magnitude);
-    Ok(())
+    ssh_key::Mpint::from_positive_bytes(value)
+        .map_err(|e| {
+            KmsError::InvalidRequest(format!("invalid SSH multiple-precision integer: {e}"))
+        })?
+        .encode(output)
+        .map_err(|e| ssh_wire_error(&e))
+}
+
+fn ssh_wire_error(e: &ssh_encoding::Error) -> KmsError {
+    KmsError::InvalidRequest(format!("SSH wire encoding failed: {e}"))
 }
 
 pub(crate) fn validate_subject_algorithm(public_key: &PublicKey) -> KResult<()> {
@@ -518,7 +504,7 @@ mod tests {
 
     use super::{
         CertificateTbs, SshSignatureAlgorithm, build_certificate_tbs, finish_certificate,
-        open_ssh_public_key, verify_signature,
+        open_ssh_public_key, put_mpint, put_string, verify_signature,
     };
 
     #[test]
@@ -644,6 +630,28 @@ mod tests {
         assert!(certificate.starts_with("ssh-ed25519-cert-v01@openssh.com "));
         let parsed = Certificate::from_openssh(&certificate)?;
         assert_eq!(parsed.to_openssh()?, certificate);
+        Ok(())
+    }
+
+    #[test]
+    fn wire_encoding_of_strings_and_mpints() -> Result<(), Box<dyn std::error::Error>> {
+        let string = |value: &[u8]| -> Result<String, Box<dyn std::error::Error>> {
+            let mut out = Vec::new();
+            put_string(&mut out, value)?;
+            Ok(hex::encode(out))
+        };
+        let mpint = |value: &[u8]| -> Result<String, Box<dyn std::error::Error>> {
+            let mut out = Vec::new();
+            put_mpint(&mut out, value)?;
+            Ok(hex::encode(out))
+        };
+        assert_eq!(string(b"")?, "00000000");
+        assert_eq!(string(b"ssh-rsa")?, "000000077373682d727361");
+        assert_eq!(mpint(&[])?, "00000000");
+        assert_eq!(mpint(&[0, 0])?, "00000000");
+        assert_eq!(mpint(&[0x7f])?, "000000017f");
+        assert_eq!(mpint(&[0x80])?, "000000020080");
+        assert_eq!(mpint(&[0, 0, 0x01, 0x02])?, "000000020102");
         Ok(())
     }
 }

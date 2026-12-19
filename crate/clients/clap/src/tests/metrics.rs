@@ -68,10 +68,7 @@ async fn test_count_active_keys() -> KmsCliResult<()> {
         // Try to get this specific key by UID
         let get_req = Get {
             unique_identifier: Some(uid.clone()),
-            key_format_type: None,
-            key_wrap_type: None,
-            key_compression_type: None,
-            key_wrapping_specification: None,
+            ..Default::default()
         };
 
         if client.get(get_req).await.is_ok() {
@@ -129,10 +126,7 @@ async fn test_revoked_keys_not_active() -> KmsCliResult<()> {
     for uid in &created_uids {
         let get_req = Get {
             unique_identifier: Some(uid.clone()),
-            key_format_type: None,
-            key_wrap_type: None,
-            key_compression_type: None,
-            key_wrapping_specification: None,
+            ..Default::default()
         };
 
         if let Ok(get_response) = client.get(get_req).await {

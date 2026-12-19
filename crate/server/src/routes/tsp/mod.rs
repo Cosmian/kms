@@ -19,7 +19,7 @@
 mod signer;
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -70,7 +70,7 @@ fn next_serial() -> KResult<[u8; 16]> {
 #[post("/tsp")]
 pub(crate) async fn tsp_post(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     payload: Payload,
 ) -> KResult<HttpResponse> {
     let tsp = &kms.params.tsp;

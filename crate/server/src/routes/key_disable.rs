@@ -4,8 +4,6 @@
 //! identifier, or every object carrying a set of tags. See
 //! [`crate::core::operations::disable_key`] for the semantics and the authorization rules.
 
-use std::sync::Arc;
-
 use actix_web::{
     HttpMessage, HttpRequest, post,
     web::{Data, Json},
@@ -43,7 +41,7 @@ fn audit(req: &HttpRequest, operation: &str, body: &KeyDisableRequest) {
 pub(crate) async fn disable_keys(
     req: HttpRequest,
     body: Json<KeyDisableRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<KeyDisableResponse>> {
     let user = kms.get_user(&req);
     info!(user = %user, "POST /keys/disable");
@@ -57,7 +55,7 @@ pub(crate) async fn disable_keys(
 pub(crate) async fn enable_keys(
     req: HttpRequest,
     body: Json<KeyDisableRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<KeyDisableResponse>> {
     let user = kms.get_user(&req);
     info!(user = %user, "POST /keys/enable");

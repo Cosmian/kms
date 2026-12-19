@@ -11,6 +11,7 @@
       .edge{fill:none;stroke:#57606a;stroke-width:1.6}
       .ret{stroke-dasharray:5 4}
       .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -90,10 +91,22 @@
   </g>
   <g id="labels">
     <text class="lbl" x="275" y="104" text-anchor="middle">TimeStampReq (SHA-256 imprint, nonce)</text>
+    <circle cx="118" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="116" text-anchor="middle">1</text>
     <text class="lbl" x="545" y="192" text-anchor="middle">Check the sign right, load key + certificate</text>
+    <circle cx="388" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="204" text-anchor="middle">2</text>
     <text class="lbl" x="545" y="236" text-anchor="middle">TSA private key and certificate</text>
+    <circle cx="702" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="248" text-anchor="middle">3</text>
     <text class="lbl" x="454" y="304">Check EKU, sign TSTInfo</text>
+    <circle cx="388" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="292" text-anchor="middle">4</text>
     <text class="lbl" x="275" y="356" text-anchor="middle">TimeStampResp (token)</text>
+    <circle cx="432" cy="364" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="368" text-anchor="middle">5</text>
     <text class="lbl" x="184" y="424">Verify token with openssl ts -verify</text>
+    <circle cx="118" cy="408" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="412" text-anchor="middle">6</text>
   </g>
 </svg>

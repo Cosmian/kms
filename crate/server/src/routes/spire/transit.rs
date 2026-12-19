@@ -25,7 +25,7 @@
 //!   - `ed25519`     — Ed25519 (non-FIPS only)
 //!   - `ml-dsa-65`   — ML-DSA 65 (non-FIPS only)
 
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use actix_web::{
     HttpRequest, HttpResponse, delete, get, post, put,
@@ -417,7 +417,7 @@ async fn create_pqc_transit_key(
 #[post("/keys/{name}")]
 pub(crate) async fn create_transit_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     name: Path<String>,
     body: Json<CreateTransitKeyRequest>,
 ) -> SpireResult<Json<TransitKeyInfoWrapper>> {
@@ -433,7 +433,7 @@ pub(crate) async fn create_transit_key(
 #[put("/keys/{name}")]
 pub(crate) async fn create_transit_key_put(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     name: Path<String>,
     body: Json<CreateTransitKeyRequest>,
 ) -> SpireResult<Json<TransitKeyInfoWrapper>> {
@@ -456,7 +456,7 @@ fn key_created_response(name: String, key_type: String) -> Json<TransitKeyInfoWr
 
 async fn create_transit_key_impl(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     name: Path<String>,
     body: Json<CreateTransitKeyRequest>,
 ) -> SpireResult<Json<TransitKeyInfoWrapper>> {
@@ -587,7 +587,7 @@ async fn create_transit_key_impl(
 #[get("/keys/{name}")]
 pub(crate) async fn get_transit_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     name: Path<String>,
 ) -> SpireResult<Json<TransitKeyInfoWrapper>> {
     let user = kms.get_user(&req);
@@ -677,7 +677,7 @@ pub(crate) async fn get_transit_key(
 #[post("/keys/{name}/config")]
 pub(crate) async fn configure_transit_key(
     _req: HttpRequest,
-    _kms: Data<Arc<KMS>>,
+    _kms: Data<KMS>,
     name: Path<String>,
     _body: Json<serde_json::Value>,
 ) -> SpireResult<HttpResponse> {
@@ -698,7 +698,7 @@ pub(crate) async fn configure_transit_key(
 #[get("/keys")]
 pub(crate) async fn list_transit_keys(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> SpireResult<Json<TransitKeyListWrapper>> {
     let user = kms.get_user(&req);
 
@@ -738,7 +738,7 @@ pub(crate) async fn list_transit_keys(
 #[delete("/keys/{name}")]
 pub(crate) async fn delete_transit_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     name: Path<String>,
 ) -> SpireResult<HttpResponse> {
     let user = kms.get_user(&req);
@@ -797,7 +797,7 @@ pub(crate) async fn delete_transit_key(
 #[post("/sign/{name}/{hash_alg}")]
 pub(crate) async fn sign_with_transit_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     path: Path<(String, String)>,
     body: Json<SignTransitRequest>,
 ) -> SpireResult<Json<SignTransitResponse>> {
@@ -811,7 +811,7 @@ pub(crate) async fn sign_with_transit_key(
 #[put("/sign/{name}/{hash_alg}")]
 pub(crate) async fn sign_with_transit_key_put(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     path: Path<(String, String)>,
     body: Json<SignTransitRequest>,
 ) -> SpireResult<Json<SignTransitResponse>> {
@@ -820,7 +820,7 @@ pub(crate) async fn sign_with_transit_key_put(
 
 async fn sign_with_transit_key_impl(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     path: Path<(String, String)>,
     body: Json<SignTransitRequest>,
 ) -> SpireResult<Json<SignTransitResponse>> {

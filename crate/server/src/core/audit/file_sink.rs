@@ -4,7 +4,7 @@
 
 use std::{
     ffi::{OsStr, OsString},
-    io::Write,
+    io::{Seek as _, Write},
     path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering},
 };
@@ -128,6 +128,9 @@ impl FileSink {
         }
         if let Some(file) = self.file.as_mut() {
             file.set_len(self.committed_len)?;
+            // A handle that is not opened with `O_APPEND` (Windows) keeps its position past the
+            // truncated tail: the next row must land at the end of the committed data.
+            file.seek(std::io::SeekFrom::Start(self.committed_len))?;
             file.sync_data()?;
         }
         self.needs_repair = false;
@@ -382,6 +385,7 @@ mod tests {
     use time::OffsetDateTime;
 
     use super::*;
+    use crate::core::audit::recovery::open_append;
 
     #[test]
     fn lock_is_exclusive_released_on_drop_and_preserves_contents() {
@@ -458,11 +462,7 @@ mod tests {
     }
 
     fn open_for_append(path: &Path) -> std::fs::File {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .expect("open for append")
+        open_append(path).expect("open for append")
     }
 
     fn make_sink(file: std::fs::File, committed_len: u64) -> FileSink {
@@ -501,7 +501,6 @@ mod tests {
     /// chain — the next successful write (reusing the same slot, as
     /// `write_draft_to_chain` does) must leave exactly one valid row, not a
     /// concatenation with whatever the failed attempt left behind.
-    #[cfg(not(target_os = "windows"))] // Fails on Windows, probably for reasons related to file handles (passes reliably on Linux/macOS).
     #[tokio::test]
     async fn write_failure_sets_needs_repair_and_is_healed_by_next_success() {
         let path = temp_path("heal");
@@ -530,7 +529,6 @@ mod tests {
         assert!(verify_event(&rows[0]));
     }
 
-    #[cfg(not(target_os = "windows"))] // Fails on Windows, probably for reasons related to file handles (passes reliably on Linux/macOS).
     #[tokio::test]
     async fn final_sync_repairs_pending_tail_without_writing_a_new_row() {
         let path = temp_path("final_sync");

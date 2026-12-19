@@ -1,7 +1,7 @@
 import { Alert, Button, Card, Form, Input, InputNumber, Select, Space } from "antd";
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { useAuth } from "../../contexts/useAuth";
+import { useActionState } from "../../hooks/useActionState";
 import { postNoTTLVRequest } from "../../utils/utils";
 
 interface AggregateNumberFormData {
@@ -12,45 +12,33 @@ interface AggregateNumberFormData {
 
 const TokenizeAggregateNumberForm: React.FC = () => {
     const [form] = Form.useForm<AggregateNumberFormData>();
-    const [res, setRes] = useState<string | undefined>(undefined);
-    const [isLoading, setIsLoading] = useState(false);
-    const { serverUrl } = useAuth();
+    const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
-    const responseRef = useRef<HTMLDivElement>(null);
     const DATA_TYPES = [
         { label: t("tokenizeAggregateNumber.dataTypeFloat"), value: "float" },
         { label: t("tokenizeAggregateNumber.dataTypeInteger"), value: "integer" },
     ];
 
-    useEffect(() => {
-        if (res && responseRef.current) {
-            responseRef.current.scrollIntoView({ behavior: "smooth" });
-        }
-    }, [res]);
-
-    const onFinish = async (values: AggregateNumberFormData) => {
-        setIsLoading(true);
-        setRes(undefined);
-        try {
-            const data: number = values.data_type === "float" ? parseFloat(values.data) : parseInt(values.data, 10);
-            const response = await postNoTTLVRequest(
-                "/tokenize/aggregate-number",
-                { data, data_type: values.data_type, power_of_ten: values.power_of_ten },
-                serverUrl,
-            );
-            const typed = response as { result?: string; code?: number; message?: string };
-            if (typed.result !== undefined) {
-                setRes(t("tokenizeAggregateNumber.resultPrefix", { value: typed.result }));
-            } else {
-                setRes(`${t("common:errorPrefix")}${typed.message ?? t("tokenizeAggregateNumber.unknownError")}`);
+    const onFinish = (values: AggregateNumberFormData) =>
+        execute(async () => {
+            try {
+                const data: number = values.data_type === "float" ? parseFloat(values.data) : parseInt(values.data, 10);
+                const response = await postNoTTLVRequest(
+                    "/tokenize/aggregate-number",
+                    { data, data_type: values.data_type, power_of_ten: values.power_of_ten },
+                    serverUrl,
+                );
+                const typed = response as { result?: string; code?: number; message?: string };
+                if (typed.result !== undefined) {
+                    return t("tokenizeAggregateNumber.resultPrefix", { value: typed.result });
+                } else {
+                    return `${t("common:errorPrefix")}${typed.message ?? t("tokenizeAggregateNumber.unknownError")}`;
+                }
+            } catch (e) {
+                console.error("Aggregate number error:", e);
+                return `${t("common:errorPrefix")}${e}`;
             }
-        } catch (e) {
-            setRes(`${t("common:errorPrefix")}${e}`);
-            console.error("Aggregate number error:", e);
-        } finally {
-            setIsLoading(false);
-        }
-    };
+        });
 
     return (
         <div className="rounded-lg p-6 m-4">

@@ -34,6 +34,11 @@ use crate::{
 ///   `CKA_START_DATE` / `CKA_END_DATE` on both the old and new keys.
 pub(crate) async fn rekey(kms: &KMS, request: ReKey, owner: &UserId) -> KResult<ReKeyResponse> {
     trace!("ReKey request");
+    if let Some(attrs) = &request.attributes {
+        crate::core::operations::attributes::policy::check_attributes_rotate_name_type(
+            "ReKey", attrs,
+        )?;
+    }
     let requested = from_request(request.unique_identifier.as_ref(), "ReKey")?;
     let uid = requested.as_str().to_owned();
 

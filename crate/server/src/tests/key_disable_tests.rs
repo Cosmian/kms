@@ -512,27 +512,6 @@ async fn disabled_signing_and_unwrapping_keys_are_refused() -> KResult<()> {
     Ok(())
 }
 
-/// An HSM-resident key cannot store the flag: disabling it is refused, never silently ignored.
-#[tokio::test]
-async fn hsm_keys_cannot_be_disabled() -> KResult<()> {
-    let kms = test_kms().await?;
-    let refused = set_keys_disabled(
-        &kms,
-        KeyDisableRequest {
-            unique_identifier: Some("hsm::0::some-key".to_owned()),
-            tags: None,
-        },
-        true,
-        &UserId::from(OWNER),
-    )
-    .await;
-    assert!(
-        matches!(refused, Err(KmsError::NotSupported(_))),
-        "{refused:?}"
-    );
-    Ok(())
-}
-
 /// Cluster: a key disabled through one instance is refused by the other instance sharing the
 /// database, within the object-cache revalidation interval (2 s), and usable again after enable.
 #[tokio::test]

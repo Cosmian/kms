@@ -389,13 +389,8 @@ where
         app,
         Encrypt {
             unique_identifier: Some(UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned())),
-            cryptographic_parameters: None,
             data: Some(der.to_vec().into()),
-            i_v_counter_nonce: None,
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
-            authenticated_encryption_additional_data: None,
+            ..Default::default()
         },
     )
     .await

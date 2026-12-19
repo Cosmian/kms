@@ -20,32 +20,6 @@ KMS_URL="https://${KMS_HOST}:${KMS_PORT}"
 KMS_PID=""
 LOG_PATH="${LOG_PATH:-/tmp/kms-xks.log}"
 
-wait_for_kms_listen() {
-  local url="${KMS_URL}/kmip/2_1"
-  echo "Waiting for KMS to accept HTTPS connections at ${url} ..."
-
-  for _ in {1..240}; do
-    if [ -n "${KMS_PID}" ] && ! kill -0 "${KMS_PID}" 2>/dev/null; then
-      echo "KMS process exited early. Log tail:" >&2
-      tail -n 200 "${LOG_PATH}" >&2 || true
-      return 1
-    fi
-
-    # Any HTTP response code means the server is up enough to accept requests.
-    if curl -k -sS --max-time 2 -o /dev/null -w "%{http_code}" \
-      -X POST "${url}" -H "Content-Type: application/json" -d '{}' 2>/dev/null |
-      grep -Eq '^[0-9]{3}$'; then
-      return 0
-    fi
-
-    sleep 0.5
-  done
-
-  echo "Timed out waiting for KMS to accept HTTPS connections." >&2
-  tail -n 200 "${LOG_PATH}" >&2 || true
-  return 1
-}
-
 cleanup() {
   local status=$?
 
@@ -99,7 +73,7 @@ RUST_LOG="info,cosmian_kms=debug" \
   >"${LOG_PATH}" 2>&1 &
 KMS_PID=$!
 
-wait_for_kms_listen
+kms_wait_ready "${KMS_URL}/kmip/2_1" "${KMS_PID}" "${LOG_PATH}" 120 -k
 
 echo "Provisioning XKS test keys and access grants..."
 cd "${REPO_ROOT}/test_data/aws_xks/scripts"

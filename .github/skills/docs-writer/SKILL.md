@@ -13,15 +13,16 @@ All documentation lives under `documentation/docs/`. Navigation is controlled by
 
 Key directories:
 
+- `documentation/docs/use_cases/` — end-to-end scenarios
+- `documentation/docs/hsm_support/` — HSM backend guides
+- `documentation/docs/kmip_support/` — KMIP algorithm/operation coverage
+- `documentation/docs/integrations/` — AWS XKS, Azure EKM, Google CSE, MS DKE, HSM
 - `documentation/docs/quick_start.md` — getting started
 - `documentation/docs/installation/` — install guides
 - `documentation/docs/configuration/` — server config reference
-- `documentation/docs/integrations/` — AWS XKS, Azure EKM, Google CSE, MS DKE, HSM
-- `documentation/docs/kmip_support/` — KMIP algorithm/operation coverage
-- `documentation/docs/hsm_support/` — HSM backend guides
+- `documentation/docs/troubleshooting/` — support bundle and diagnostics (menu: Troubleshooting & support)
 - `documentation/docs/certifications_and_compliance/` — FIPS, compliance
-- `documentation/docs/use_cases/` — end-to-end scenarios
-- `documentation/docs/kms_clients/` — CLI reference; only `kms_clients/cli/main_commands.md` and `kms_clients/usage.md` are generated (see the Generated files table in `docs.instructions.md`)
+- `documentation/docs/kms_clients/` — CLI reference; menu "CLI & Web UI"; only `kms_clients/cli/main_commands.md` and `kms_clients/usage.md` are generated (see the Generated files table in `docs.instructions.md`)
 
 ## Guiding Principles
 
@@ -72,7 +73,7 @@ Write full documentation in well-formatted Markdown:
 
 ### 4. Update Navigation
 
-After writing the page, add nav entries to both `documentation/docs/SUMMARY.md` and `documentation/nav.yml` under the correct section. Match the existing indentation and structure.
+After writing the page, add nav entries to both `documentation/docs/SUMMARY.md` and `documentation/nav.yml` under the correct section. Match the existing indentation and structure. Follow the menu order and `nav.yml` layout in `.github/instructions/docs.instructions.md` (top-level order: Why use the Eviden KMS (its children, in order: Use cases, HSM Support, KMIP Support, PKI Support, Integrations), Quick start, Installation, Configuration, Troubleshooting & support, CLI & Web UI, Certifications and compliance, Benchmarks).
 
 If the page is in `documentation/docs/integrations/`, also:
 

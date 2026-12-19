@@ -3,6 +3,7 @@ import {
     ApartmentOutlined,
     AuditOutlined,
     CloudOutlined,
+    CustomerServiceOutlined,
     DatabaseOutlined,
     ExperimentOutlined,
     EyeInvisibleOutlined,
@@ -354,6 +355,13 @@ const baseMenu: MenuItem[] = [
         collapsedlabel: "Health",
     },
     {
+        key: "support-bundle",
+        feature: "crypto_officer",
+        label: "Support Bundle",
+        icon: <CustomerServiceOutlined />,
+        collapsedlabel: "Support",
+    },
+    {
         key: "kv-secrets",
         feature: "kv",
         label: "Secrets (KV)",
@@ -361,16 +369,13 @@ const baseMenu: MenuItem[] = [
         collapsedlabel: "KV",
     },
     {
-        key: "ssh-certificate",
-        label: "SSH Certificate",
+        key: "ssh",
+        label: "SSH",
         icon: <SafetyCertificateOutlined />,
-        collapsedlabel: "SSH",
-    },
-    {
-        key: "ssh-ca",
-        label: "SSH CA & Roles",
-        icon: <SafetyCertificateOutlined />,
-        collapsedlabel: "CA",
+        children: [
+            { key: "ssh/certificate", label: "Certificate" },
+            { key: "ssh/ca", label: "CA & Roles" },
+        ],
     },
     {
         key: "generate-password",

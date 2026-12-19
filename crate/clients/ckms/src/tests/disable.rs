@@ -75,6 +75,59 @@ async fn test_disable_enable_by_tag_is_bulk() -> CosmianResult<()> {
 }
 
 #[tokio::test]
+async fn test_disable_rejects_unknown_key_and_both_targets() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    for action in ["disable", "enable"] {
+        let stderr =
+            run_ckms_expect_error(&conf, &["sym", "keys", action, "-k", "no-such-key-1363"])?;
+        assert!(stderr.contains("no object found"), "{action}: {stderr}");
+        let stderr =
+            run_ckms_expect_error(&conf, &["sym", "keys", action, "-k", "some-key", "-t", "x"])?;
+        assert!(stderr.contains("cannot be used with"), "{action}: {stderr}");
+    }
+    // The short flags select the same key as the long ones.
+    let key_id = create_symmetric_key(&conf, &[])?;
+    run_ckms(&conf, &["sym", "keys", "disable", "-k", &key_id])?;
+    assert!(try_encrypt(&conf, &key_id).is_err());
+    run_ckms(&conf, &["sym", "keys", "enable", "-k", &key_id])?;
+    try_encrypt(&conf, &key_id).expect("enabled again");
+    Ok(())
+}
+
+/// With a Crypto Officer list configured, an Operator may neither disable nor enable.
+#[cfg(feature = "non-fips")]
+#[serial_test::serial]
+#[tokio::test]
+async fn test_disable_requires_the_crypto_officer_role() -> CosmianResult<()> {
+    use test_kms_server::start_default_test_kms_server_with_crypto_officer_users;
+
+    use crate::tests::utils::load_client_config;
+
+    log_init(None);
+    let ctx = start_default_test_kms_server_with_crypto_officer_users(vec![
+        "owner.client@acme.com".to_owned(),
+        "user.client@acme.com".to_owned(),
+    ])
+    .await;
+    let co_conf = load_client_config("cert_owner.toml", ctx);
+    let operator_conf = load_client_config("cert_server.toml", ctx); // kmserver.acme.com
+    let key_id = create_symmetric_key(&co_conf, &[])?;
+    for action in ["disable", "enable"] {
+        let stderr =
+            run_ckms_expect_error(&operator_conf, &["sym", "keys", action, "-k", &key_id])?;
+        assert!(
+            stderr.contains("only a Crypto Officer"),
+            "{action}: {stderr}"
+        );
+    }
+    run_ckms(&co_conf, &["sym", "keys", "disable", "-k", &key_id])?;
+    run_ckms(&co_conf, &["sym", "keys", "enable", "-k", &key_id])?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_disable_requires_a_target() -> CosmianResult<()> {
     log_init(None);
     let ctx = start_default_test_kms_server().await;

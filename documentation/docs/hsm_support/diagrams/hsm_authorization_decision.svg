@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="600" viewBox="0 0 820 600" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">How the KMS authorizes an operation on an HSM key</title>
+  <desc id="d">The KMS allows an HSM admin, then a GetAttributes request from a user holding any grant, then an operation the user was explicitly granted, where Get and Export count for each other. Anything else is refused.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M300 72V98" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 150H560" marker-end="url(#ah)"/>
+    <path class="edge" d="M300 202V238" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 290H560" marker-end="url(#ah)"/>
+    <path class="edge" d="M300 342V378" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 430H560" marker-end="url(#ah)"/>
+    <path class="edge" d="M300 482V520" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="170" y="20" width="260" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <path d="M300 98L450 150L300 202L150 150z" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <path d="M300 238L450 290L300 342L150 290z" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <path d="M300 378L450 430L300 482L150 430z" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="487" y="122" width="36" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
+    <rect x="560" y="126" width="200" height="48" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="307.5" y="210" width="29" height="20" rx="10" fill="#ffebe9" stroke="#cf222e" stroke-width="1.2"/>
+    <rect x="487" y="262" width="36" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
+    <rect x="560" y="266" width="200" height="48" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="307.5" y="350" width="29" height="20" rx="10" fill="#ffebe9" stroke="#cf222e" stroke-width="1.2"/>
+    <rect x="487" y="402" width="36" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
+    <rect x="560" y="406" width="200" height="48" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="307.5" y="491" width="29" height="20" rx="10" fill="#ffebe9" stroke="#cf222e" stroke-width="1.2"/>
+    <rect x="140" y="520" width="320" height="56" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="540" y="20" width="240" height="64" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="184" y="47">Operation on hsm::&lt;slot&gt;::&lt;key&gt;</text>
+    <text class="lbl" x="300" y="146" text-anchor="middle">Is the user an HSM admin?</text>
+    <text class="lbl" x="300" y="162" text-anchor="middle">(listed in hsm_admin, or *)</text>
+    <text class="lbl" x="300" y="286" text-anchor="middle">GetAttributes, and any</text>
+    <text class="lbl" x="300" y="302" text-anchor="middle">grant held on the key?</text>
+    <text class="lbl" x="300" y="418" text-anchor="middle">Operation granted?</text>
+    <text class="lbl" x="300" y="434" text-anchor="middle">(Get and Export count</text>
+    <text class="lbl" x="300" y="450" text-anchor="middle">for each other)</text>
+    <text class="lbl" x="505" y="136" text-anchor="middle">yes</text>
+    <text class="t" x="660.0" y="155.0" text-anchor="middle">Allowed</text>
+    <text class="lbl" x="322" y="224" text-anchor="middle">no</text>
+    <text class="lbl" x="505" y="276" text-anchor="middle">yes</text>
+    <text class="t" x="660.0" y="295.0" text-anchor="middle">Allowed</text>
+    <text class="lbl" x="322" y="364" text-anchor="middle">no</text>
+    <text class="lbl" x="505" y="416" text-anchor="middle">yes</text>
+    <text class="t" x="660.0" y="435.0" text-anchor="middle">Allowed</text>
+    <text class="lbl" x="322" y="505" text-anchor="middle">no</text>
+    <text class="t" x="300.0" y="548.0" text-anchor="middle">Refused</text>
+    <text class="s" x="300.0" y="564.0" text-anchor="middle">Unauthorized (not found by keyset address)</text>
+    <text class="s" x="660" y="42" text-anchor="middle">Crypto officers and the Get</text>
+    <text class="s" x="660" y="58" text-anchor="middle">wildcard never apply to</text>
+    <text class="s" x="660" y="74" text-anchor="middle">HSM keys</text>
+  </g>
+</svg>

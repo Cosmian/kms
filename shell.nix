@@ -47,10 +47,24 @@ let
   withLuks = (builtins.getEnv "WITH_LUKS") == "1";
   # GnuPG smartcard PKCS#11 test: gnupg-pkcs11-scd + opensc (pkcs11-tool) on Linux
   withGnupgPkcs11 = (builtins.getEnv "WITH_GNUPG_PKCS11") == "1";
+  # SOPS interoperability tests: SOPS and GnuPG are provided by the pinned nixpkgs.
+  withSops = (builtins.getEnv "WITH_SOPS") == "1";
   # AWS secret backend test: awscli2 is needed to create/delete SSM parameters
   withAws = (builtins.getEnv "WITH_AWS") == "1";
   # IRIS mTLS test / Vault secret backend test: Docker CLI must be available inside the nix-shell to pull and run containers
   withDocker = (builtins.getEnv "WITH_DOCKER") == "1";
+  # Nginx / PKCS#11 TLS tests (nginx, stunnel, HAProxy, ...): OpenSSL 3 pkcs11-provider + nginx + curl.
+  # The provider's test suite needs opensc (pcsc, Linux-only) and is not needed to use the module.
+  withNginx = (builtins.getEnv "WITH_NGINX") == "1";
+  # stunnel PKCS#11 TLS test: same provider as nginx, plus stunnel
+  withStunnel = (builtins.getEnv "WITH_STUNNEL") == "1";
+  # HAProxy PKCS#11 TLS test: same provider as nginx, plus haproxy
+  withHaproxy = (builtins.getEnv "WITH_HAPROXY") == "1";
+  withPkcs11Tls = withNginx || withStunnel || withHaproxy;
+  pkcs11Provider = pkgs.pkcs11-provider.overrideAttrs (_: {
+    doCheck = false;
+    nativeCheckInputs = [ ];
+  });
 
   rustToolchain =
     if withWasm then
@@ -59,6 +73,9 @@ let
       }
     else
       pkgs.rust-bin.stable.latest.default;
+  # The pinned Nixpkgs predates the Rust version required by the authentication
+  # submodule. SOPS tests keep the host toolchain selected by rust-toolchain.toml.
+  rustToolchainInputs = if withSops then [ ] else [ rustToolchain ];
   # FIPS provider build (CMVP-validated version) - used for FIPS builds
   opensslFipsStatic = pkgs.callPackage ./nix/openssl.nix { static = true; };
   # Main OpenSSL with legacy provider - used for non-FIPS builds
@@ -92,7 +109,9 @@ pkgs.mkShell {
     pkgs.openssl.dev
     pkgs.pkg-config
     pkgs.gcc
-    rustToolchain
+  ]
+  ++ rustToolchainInputs
+  ++ [
     opensslFipsBootstrap
     # zlib is needed on macOS in Nix pure mode (-nodefaultlibs strips system /usr/lib).
     # Including it here puts its path into NIX_LDFLAGS so the Nix cc-wrapper can find -lz.
@@ -171,20 +190,43 @@ pkgs.mkShell {
   ++ pkgs.lib.optionals (withLuks && pkgs.stdenv.isLinux) [ pkgs.opensc ]
   # GnuPG smartcard test: gnupg-pkcs11-scd bridges GnuPG to the provider; opensc provides
   # pkcs11-tool for the raw CKA_ID cross-check.
-  ++ pkgs.lib.optionals (withGnupgPkcs11 && pkgs.stdenv.isLinux) [
+  ++ pkgs.lib.optionals ((withGnupgPkcs11 || withSops) && pkgs.stdenv.isLinux) [
     pkgs.gnupg-pkcs11-scd
     pkgs.opensc
+  ]
+  # SOPS interoperability tests use the same pinned GnuPG toolchain.
+  ++ pkgs.lib.optionals withSops [
+    pkgs.sops
+    pkgs.gnupg
   ]
   # AWS secret backend test: include awscli2 for SSM parameter management
   ++ pkgs.lib.optionals withAws [ pkgs.awscli2 ]
   # IRIS mTLS test + Vault secret backend test: include docker CLI
-  ++ pkgs.lib.optionals withDocker [ pkgs.docker ];
+  ++ pkgs.lib.optionals withDocker [ pkgs.docker ]
+  # Nginx PKCS#11 TLS test: nginx terminates TLS with a key held by the KMS through pkcs11-provider
+  ++ pkgs.lib.optionals withNginx [ pkgs.nginx ]
+  # stunnel PKCS#11 TLS test: stunnel terminates TLS with a key held by the KMS through pkcs11-provider
+  ++ pkgs.lib.optionals withStunnel [ pkgs.stunnel ]
+  # HAProxy PKCS#11 TLS test: HAProxy terminates TLS with a key held by the KMS through pkcs11-provider
+  # (built with nixpkgs' OpenSSL like nginx and stunnel: the default quictls build has the soname libssl.so.81.3, so the
+  # libssl.so.3 that libcosmian_pkcs11.so needs would be loaded from OpenSSL 3.6.5 on top of the provider's libcrypto 3.3.2
+  # and dlopen would fail with "version `OPENSSL_3.4.0' not found")
+  ++ pkgs.lib.optionals withHaproxy [ (pkgs.haproxy.override { sslLibrary = "openssl"; }) ]
+  ++ pkgs.lib.optionals withPkcs11Tls [
+    pkgs.curl
+    pkcs11Provider
+  ];
 
   shellHook = ''
     set -eo pipefail
 
     # Unset any OpenSSL variables that might be set by Nix before we configure them
     unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR OPENSSL_CONF OPENSSL_MODULES || true
+
+    # Nginx/stunnel/HAProxy PKCS#11 TLS tests: location of the OpenSSL 3 pkcs11-provider module (read by .mise/lib/pkcs11_tls.sh)
+    if [ "''${WITH_NGINX:-}" = "1" ] || [ "''${WITH_STUNNEL:-}" = "1" ] || [ "''${WITH_HAPROXY:-}" = "1" ]; then
+      export PKCS11_TLS_PROVIDER_MODULE="${pkcs11Provider}/lib/ossl-modules/pkcs11${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}"
+    fi
 
     # Add softhsm2 binaries to PATH when WITH_HSM=1
     if [ "''${WITH_HSM:-}" = "1" ]; then
@@ -254,14 +296,14 @@ pkgs.mkShell {
         # here caused "libstdc++.so.6: cannot open shared object file" whenever
         # the server dlopen'd the HSM's PKCS#11 library (surfaced by
         # `mise run test:pkcs11:tool`).
-        export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.gcc.cc.lib}/lib:$OPENSSL_PKG_PATH/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.gcc.cc.lib}/lib:${pkgs.zlib}/lib:$OPENSSL_PKG_PATH/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
         # On Linux, clear Nix linker flags to avoid OpenSSL confusion with multiple lib paths.
         # On macOS, NIX_LDFLAGS must be kept so the linker can find zlib and other system libs.
         if [ "$(uname)" = "Linux" ]; then
           unset NIX_LD_LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_LDFLAGS || true
         fi
       else
-        export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.gcc.cc.lib}/lib:$OPENSSL_PKG_PATH/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.gcc.cc.lib}/lib:${pkgs.zlib}/lib:$OPENSSL_PKG_PATH/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
       fi
 
       # Preload bootstrap so even statically linked libcrypto gets providers + properties
@@ -296,14 +338,14 @@ pkgs.mkShell {
       if [ "''${WITH_HSM:-}" = "1" ]; then
         # See the FIPS branch above: softhsm2's PKCS#11 module needs libstdc++.so.6
         # at dlopen time, so the gcc lib path must stay on LD_LIBRARY_PATH here too.
-        export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.gcc.cc.lib}/lib:$OPENSSL_PKG_PATH/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.gcc.cc.lib}/lib:${pkgs.zlib}/lib:$OPENSSL_PKG_PATH/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
         # On Linux, clear Nix linker flags to avoid OpenSSL confusion with multiple lib paths.
         # On macOS, NIX_LDFLAGS must be kept so the linker can find zlib and other system libs.
         if [ "$(uname)" = "Linux" ]; then
           unset NIX_LD_LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_LDFLAGS || true
         fi
       else
-        export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.gcc.cc.lib}/lib:$OPENSSL_PKG_PATH/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.gcc.cc.lib}/lib:${pkgs.zlib}/lib:$OPENSSL_PKG_PATH/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
       fi
     fi
 

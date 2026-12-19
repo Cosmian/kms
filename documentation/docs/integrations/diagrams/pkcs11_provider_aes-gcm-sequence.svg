@@ -96,18 +96,22 @@
   <g id="labels">
     <text class="lbl" x="270" y="104" text-anchor="middle">C_EncryptInit(CKM_AES_GCM)</text>
     <text class="lbl" x="270" y="120" text-anchor="middle">with CK_GCM_PARAMS</text>
-    <circle cx="152" cy="128" r="10" fill="#f14611"/>
-    <text class="num" x="152" y="132" text-anchor="middle">1</text>
+    <circle cx="108" cy="128" r="10" fill="#f14611"/>
+    <text class="num" x="108" y="132" text-anchor="middle">1</text>
     <text class="lbl" x="270" y="164" text-anchor="middle">C_Encrypt(plaintext)</text>
-    <circle cx="152" cy="172" r="10" fill="#f14611"/>
-    <text class="num" x="152" y="176" text-anchor="middle">2</text>
+    <circle cx="108" cy="172" r="10" fill="#f14611"/>
+    <text class="num" x="108" y="176" text-anchor="middle">2</text>
     <text class="lbl" x="550" y="208" text-anchor="middle">AES-GCM encrypt</text>
     <text class="lbl" x="550" y="224" text-anchor="middle">(IV, AAD, 128-bit tag)</text>
-    <circle cx="432" cy="232" r="10" fill="#f14611"/>
-    <text class="num" x="432" y="236" text-anchor="middle">3</text>
+    <circle cx="388" cy="232" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="236" text-anchor="middle">3</text>
     <text class="lbl" x="550" y="268" text-anchor="middle">ciphertext and tag</text>
+    <circle cx="707" cy="276" r="10" fill="#f14611"/>
+    <text class="num" x="707" y="280" text-anchor="middle">4</text>
     <text class="lbl" x="270" y="312" text-anchor="middle">ciphertext || tag</text>
     <text class="lbl" x="270" y="328" text-anchor="middle">(16-byte tag appended)</text>
+    <circle cx="427" cy="336" r="10" fill="#f14611"/>
+    <text class="num" x="427" y="340" text-anchor="middle">5</text>
     <text class="s" x="410" y="382" text-anchor="middle">FIPS build: the KMS generates the IV. Use C_MessageEncryptInit and</text>
     <text class="s" x="410" y="398" text-anchor="middle">C_EncryptMessage with ivGenerator = CKG_GENERATE_RANDOM</text>
   </g>

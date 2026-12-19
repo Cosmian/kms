@@ -157,49 +157,49 @@
   <g id="labels">
     <text class="nt" x="510" y="122" text-anchor="middle">Startup &amp; In-Memory Key Derivation</text>
     <text class="lbl" x="509.5" y="156" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">TCP / TLS Connect &amp; AUTH</text>
-    <circle cx="288" cy="164" r="10" fill="#f14611"/>
-    <text class="num" x="288" y="168" text-anchor="middle">1</text>
+    <circle cx="288.5" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="168" text-anchor="middle">1</text>
     <text class="lbl" x="509.5" y="200" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Connection established</text>
-    <circle cx="730" cy="208" r="10" fill="#f14611"/>
-    <text class="num" x="730" y="212" text-anchor="middle">2</text>
+    <circle cx="730.5" cy="208" r="10" fill="#f14611"/>
+    <text class="num" x="730.5" y="212" text-anchor="middle">2</text>
     <text class="lbl" x="509.5" y="244" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Read (or create) the KDF salt (kms_kdf_salt)</text>
-    <circle cx="288" cy="252" r="10" fill="#f14611"/>
-    <text class="num" x="288" y="256" text-anchor="middle">3</text>
+    <circle cx="288.5" cy="252" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="256" text-anchor="middle">3</text>
     <text class="lbl" x="354.5" y="300" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Derive Master Key via Argon2 (salt: kms_kdf_salt)</text>
-    <circle cx="288" cy="296" r="10" fill="#f14611"/>
-    <text class="num" x="288" y="300" text-anchor="middle">4</text>
+    <circle cx="288.5" cy="296" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="300" text-anchor="middle">4</text>
     <text class="lbl" x="354.5" y="354" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Derive Database Key via Master Key (AES-256-GCM)</text>
-    <circle cx="288" cy="350" r="10" fill="#f14611"/>
-    <text class="num" x="288" y="354" text-anchor="middle">5</text>
+    <circle cx="288.5" cy="350" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="354" text-anchor="middle">5</text>
     <text class="lbl" x="509.5" y="396" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Check metadata keys (db_state, db_version)</text>
-    <circle cx="288" cy="404" r="10" fill="#f14611"/>
-    <text class="num" x="288" y="408" text-anchor="middle">6</text>
+    <circle cx="288.5" cy="404" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="408" text-anchor="middle">6</text>
     <text class="lbl" x="509.5" y="440" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">State: ready</text>
-    <circle cx="730" cy="448" r="10" fill="#f14611"/>
-    <text class="num" x="730" y="452" text-anchor="middle">7</text>
+    <circle cx="730.5" cy="448" r="10" fill="#f14611"/>
+    <text class="num" x="730.5" y="452" text-anchor="middle">7</text>
     <text class="nt" x="410" y="502" text-anchor="middle">Storing an Object (e.g. Create Key)</text>
     <text class="lbl" x="211.0" y="536" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Create AES key request</text>
-    <circle cx="90" cy="544" r="10" fill="#f14611"/>
-    <text class="num" x="90" y="548" text-anchor="middle">8</text>
+    <circle cx="89.5" cy="544" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="548" text-anchor="middle">8</text>
     <text class="lbl" x="354.5" y="592" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Encrypt object data with DB Key (AES-256-GCM)</text>
-    <circle cx="288" cy="588" r="10" fill="#f14611"/>
-    <text class="num" x="288" y="592" text-anchor="middle">9</text>
+    <circle cx="288.5" cy="588" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="592" text-anchor="middle">9</text>
     <text class="lbl" x="410.0" y="634" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Generate encrypted search</text>
     <text class="lbl" x="410.0" y="650" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">tokens (tags &amp; attributes)</text>
-    <circle cx="288" cy="658" r="10" fill="#f14611"/>
-    <text class="num" x="288" y="662" text-anchor="middle">10</text>
+    <circle cx="288.5" cy="658" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="662" text-anchor="middle">10</text>
     <text class="lbl" x="410.0" y="694" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Encrypted index entries</text>
-    <circle cx="532" cy="702" r="10" fill="#f14611"/>
-    <text class="num" x="532" y="706" text-anchor="middle">11</text>
+    <circle cx="531.5" cy="702" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="706" text-anchor="middle">11</text>
     <text class="lbl" x="509.5" y="738" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">SET encrypted object by UID &amp; update Findex keys</text>
-    <circle cx="288" cy="746" r="10" fill="#f14611"/>
-    <text class="num" x="288" y="750" text-anchor="middle">12</text>
+    <circle cx="288.5" cy="746" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="750" text-anchor="middle">12</text>
     <text class="lbl" x="509.5" y="782" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">OK (Redis never sees plaintext key material</text>
     <text class="lbl" x="509.5" y="798" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">or search terms)</text>
-    <circle cx="730" cy="806" r="10" fill="#f14611"/>
-    <text class="num" x="730" y="810" text-anchor="middle">13</text>
+    <circle cx="730.5" cy="806" r="10" fill="#f14611"/>
+    <text class="num" x="730.5" y="810" text-anchor="middle">13</text>
     <text class="lbl" x="211.0" y="842" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Key created (returns UID)</text>
-    <circle cx="332" cy="850" r="10" fill="#f14611"/>
-    <text class="num" x="332" y="854" text-anchor="middle">14</text>
+    <circle cx="332.5" cy="850" r="10" fill="#f14611"/>
+    <text class="num" x="332.5" y="854" text-anchor="middle">14</text>
   </g>
 </svg>

@@ -18,6 +18,8 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../common.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_build.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
+# shellcheck source=.mise/lib/ckms.sh
+source "${MISE_CONFIG_ROOT:-$(get_repo_root "${SCRIPT_DIR}")}/.mise/lib/ckms.sh"
 
 init_build_env "$@"
 setup_test_logging
@@ -70,34 +72,11 @@ EOF
 kms_start_from_bin "${kms_bin}"
 
 # Write ckms client config
-ckms_conf=$(kms_write_ckms_conf)
+kms_write_ckms_conf >/dev/null
 
 # ── Exercise KMIP operations to produce diverse audit events ──────────────────
 
 echo "==> Exercising KMIP operations via ckms..."
-
-# Helper: run ckms with the test config and JSON output
-ckms_json() {
-  COSMIAN_KMS_CLI_FORMAT=json "${ckms_bin}" --conf-path "${ckms_conf}" "$@"
-}
-
-# Helper: run ckms with the test config (errors not swallowed)
-ckms_run() {
-  "${ckms_bin}" --conf-path "${ckms_conf}" "$@"
-}
-
-# Helper: assert that a ckms command fails as expected
-ckms_run_fail() {
-  if "${ckms_bin}" --conf-path "${ckms_conf}" "$@" 2>/dev/null; then
-    echo "ERROR: expected ckms command to fail: $*" >&2
-    exit 1
-  fi
-}
-
-# Helper: extract UID from JSON create output
-extract_uid() {
-  grep -o '"unique_identifier": *"[^"]*"' | head -1 | sed 's/"unique_identifier": *"//;s/"$//'
-}
 
 # Temp files for encrypt/decrypt
 TMPDIR_CEF="$(mktemp -d -t cef-data-XXXXXX)"

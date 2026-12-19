@@ -68,19 +68,19 @@
   <g id="labels">
     <text class="lbl" x="365" y="104" text-anchor="middle">Signed, non-encrypted email</text>
     <text class="lbl" x="365" y="120" text-anchor="middle">(shares your certificate)</text>
-    <circle cx="192" cy="128" r="10" fill="#f14611"/>
-    <text class="num" x="192" y="132" text-anchor="middle">1</text>
+    <circle cx="148" cy="128" r="10" fill="#f14611"/>
+    <text class="num" x="148" y="132" text-anchor="middle">1</text>
     <text class="lbl" x="608" y="172" text-anchor="start">Imports your certificate</text>
-    <circle cx="538" cy="164" r="10" fill="#f14611"/>
-    <text class="num" x="538" y="168" text-anchor="middle">2</text>
     <text class="lbl" x="365" y="220" text-anchor="middle">Signed email</text>
     <text class="lbl" x="365" y="236" text-anchor="middle">(encrypted or not)</text>
-    <circle cx="538" cy="244" r="10" fill="#f14611"/>
-    <text class="num" x="538" y="248" text-anchor="middle">3</text>
+    <circle cx="582" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="582" y="248" text-anchor="middle">3</text>
     <text class="lbl" x="218" y="288" text-anchor="start">Imports their certificate</text>
-    <circle cx="148" cy="280" r="10" fill="#f14611"/>
-    <text class="num" x="148" y="284" text-anchor="middle">4</text>
     <text class="s" x="365" y="346" text-anchor="middle">No further action: signed, encrypted emails</text>
     <text class="s" x="365" y="362" text-anchor="middle">can be exchanged with this recipient</text>
+    <circle cx="538" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="538" y="168" text-anchor="middle">2</text>
+    <circle cx="148" cy="280" r="10" fill="#f14611"/>
+    <text class="num" x="148" y="284" text-anchor="middle">4</text>
   </g>
 </svg>

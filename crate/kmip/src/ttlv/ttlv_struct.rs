@@ -265,6 +265,8 @@ impl PartialEq for KmipEnumerationVariant {
 }
 impl Eq for KmipEnumerationVariant {}
 
+#[derive(strum::FromRepr)]
+#[repr(u8)]
 pub enum TtlvType {
     Structure = 0x01,
     Integer = 0x02,
@@ -302,20 +304,7 @@ impl TryFrom<u8> for TtlvType {
     type Error = TtlvError;
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x01 => Ok(Self::Structure),
-            0x02 => Ok(Self::Integer),
-            0x03 => Ok(Self::LongInteger),
-            0x04 => Ok(Self::BigInteger),
-            0x05 => Ok(Self::Enumeration),
-            0x06 => Ok(Self::Boolean),
-            0x07 => Ok(Self::TextString),
-            0x08 => Ok(Self::ByteString),
-            0x09 => Ok(Self::DateTime),
-            0x0A => Ok(Self::Interval),
-            0x0B => Ok(Self::DateTimeExtended),
-            _ => Err(TtlvError::from(format!("Invalid type byte: {value}"))),
-        }
+        Self::from_repr(value).ok_or_else(|| TtlvError::from(format!("Invalid type byte: {value}")))
     }
 }
 

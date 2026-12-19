@@ -140,6 +140,40 @@ helm install my-kms cosmian/cosmian-kms \
 The Secret must contain a `database-url` key. For `redis-findex` backends, a
 `redis-master-password` key is also expected.
 
+### Multi-region (active-active)
+
+Run one release per region, each in its own Kubernetes cluster and against that region's
+PostgreSQL node, with logical multi-master replication (Spock) between the nodes: see
+[Multi-region active-active deployment](../../configuration/database/multi_region.md). Set
+`kms.regionRole` to `leader` in one region and `follower` in every other one; the chart renders it
+as `KMS_REGION_ROLE`. A follower answers CRL generation and Crypto Officer ceremony activation and
+revocation with HTTP 422: send them to the leader region. Every other operation runs locally in
+each region, with the exceptions listed in
+[Scheduled jobs and cluster coordination](../../configuration/database/multi_region.md#scheduled-jobs-and-cluster-coordination).
+
+Set `kms.multiRegion: true` in every region (the example values do): the chart then refuses an empty
+`kms.regionRole`, because a region installed without a role runs as a leader and two leaders both
+generate CRLs and activate ceremonies. Neither the chart nor the server can see the other regions, so
+nothing else detects a second leader. The chart also refuses a `kms.regionRole` other than `leader` or
+`follower`, and `follower` on the `sqlite` and `redis-findex` backends.
+
+The chart ships example values in
+[`examples/multi-region/`](https://github.com/Cosmian/kms/tree/develop/charts/cosmian-kms/examples/multi-region)
+(`helm pull cosmian/cosmian-kms --untar` also fetches them): `values-leader.yaml` and
+`values-follower.yaml` set the role, the PostgreSQL URL from a Secret named `kms-db` (key
+`database-url`), two replicas, a `PodDisruptionBudget` with `minAvailable: 1` and a soft
+`topologySpreadConstraints` over `topology.kubernetes.io/zone`. The budget keeps one pod up during a
+node drain; it does not cover an upgrade, because the default `Recreate` update strategy stops every
+pod at once (see `strategy` in [Configuration](#configuration)).
+
+```bash
+helm install my-kms cosmian/cosmian-kms -f values-leader.yaml     # leader region
+helm install my-kms cosmian/cosmian-kms -f values-follower.yaml   # every other region
+```
+
+Authentication, TLS and an identical ceremony secret in every region are configured as for a
+single-region release.
+
 ## Accessing the web UI
 
 The KMS container serves the bundled web UI on the same port as the KMIP/REST API
@@ -189,12 +223,14 @@ for the full list of configurable parameters. Key settings:
 | `kms.database.type` | `sqlite`, `postgresql`, `mysql`, or `redis-findex` (non-FIPS only) |
 | `kms.database.url` / `kms.database.existingSecret` | Connection string or existing Secret for non-sqlite backends |
 | `kms.uiEnabled` | Serve the bundled web UI (default `true`) |
+| `kms.multiRegion` | `true` on every release of a multi-region deployment: the chart then requires `kms.regionRole`; default `false` |
+| `kms.regionRole` | Role of the region in a multi-region deployment: `leader` or `follower`, rendered as `KMS_REGION_ROLE`; empty (default) for a single region. See [Multi-region](#multi-region-active-active) |
 | `kms.tls.enabled` / `kms.tls.existingSecret` | Terminate TLS on the KMS listener using a `kubernetes.io/tls` Secret |
 | `kms.corsAllowedOrigins` | Comma-separated CORS allowed origins (required for UI with non-localhost access) |
 | `persistence.*` | PVC settings for the `sqlite` backend |
 | `ingress.*` | Optional `Ingress` in front of the `Service` |
 | `autoscaling.*` | Optional `HorizontalPodAutoscaler` |
-| `strategy` | Deployment update strategy; empty uses the Kubernetes default `RollingUpdate`. Set `type: Recreate` for upgrades that cannot run two versions at once |
+| `strategy` | Deployment update strategy; default `type: Recreate` (no two KMS versions at once). Set `type: RollingUpdate` only when the release notes allow mixed versions |
 | `podDisruptionBudget.*` | Optional `PodDisruptionBudget` |
 | `networkPolicy.*` | Optional `NetworkPolicy` restricting ingress to the KMS port |
 | `resources` | CPU/memory requests and limits |
@@ -216,7 +252,7 @@ helm upgrade my-kms cosmian/cosmian-kms \
   --set kms.database.url="postgresql://kms:kms@postgres:5432/kms"
 ```
 
-Upgrading from 5.29.x or earlier to 5.30 does not support mixed versions. Add `--set strategy.type=Recreate` to the `helm upgrade` (or scale the Deployment to 0 first), whatever the replica count: the default `RollingUpdate` also starts the new pod before stopping the old one with a single replica, so both versions run at once. With `Recreate` the chart clears the `rollingUpdate` block Kubernetes defaulted on the existing Deployment, which the API would otherwise reject. See [Upgrading to 5.30](../../installation/upgrading/upgrade_to_5_30.md#before-you-upgrade).
+The chart stops the running pods before starting the new ones (`strategy.type=Recreate`, the default): upgrading from 5.29.x or earlier to 5.30 does not support mixed versions, whatever the replica count. With `--reuse-values` Helm keeps the previous chart's defaults, so add `--set strategy.type=Recreate` (or scale the Deployment to 0 first). With `Recreate` the chart clears the `rollingUpdate` block Kubernetes defaulted on the existing Deployment, which the API would otherwise reject. See [Upgrading to 5.30](../../installation/upgrading/upgrade_to_5_30.md#before-you-upgrade).
 
 ## Uninstalling
 
