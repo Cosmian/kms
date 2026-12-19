@@ -19,8 +19,8 @@ use cosmian_kms_server_database::reexport::{
         },
         kmip_1_4::{kmip_attributes::Attribute as Kmip14Attribute, kmip_types::ResultReason},
         ttlv::{
-            KmipEnumerationVariant, KmipFlavor, TTLV, TTLValue, UNKNOWN_ENUMERATION, UNKNOWN_TAG,
-            to_ttlv,
+            KmipEnumerationVariant, KmipFlavor, TTLV, TTLValue, UNKNOWN_ENUMERATION,
+            UNKNOWN_LOCATE_ATTRIBUTE, UNKNOWN_TAG, to_ttlv,
         },
     },
     cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::AES_128_GCM_MAC_LENGTH,
@@ -298,6 +298,8 @@ fn decoding_error_reason(error_message: &str) -> ErrorReason {
         ErrorReason::Unknown_Tag
     } else if error_message.contains(UNKNOWN_ENUMERATION) {
         ErrorReason::Unknown_Enumeration
+    } else if error_message.contains(UNKNOWN_LOCATE_ATTRIBUTE) {
+        ErrorReason::Invalid_Attribute
     } else {
         ErrorReason::Invalid_Message
     }
@@ -807,6 +809,42 @@ mod tests {
                 if batch_item.result_reason
                     == Some(cosmian_kmip::kmip_0::kmip_types::ErrorReason::Feature_Not_Supported)
         ));
+    }
+
+    /// A Locate in a `/kmip` Request Message that filters on a name that is not an attribute is
+    /// refused with Invalid Attribute instead of the name being dropped (#1680).
+    #[test]
+    fn locate_on_an_unknown_attribute_fails_the_message_with_invalid_attribute() {
+        let message: super::TTLV = serde_json::from_value(serde_json::json!({
+            "tag": "RequestMessage",
+            "value": [
+                {"tag": "RequestHeader", "value": [
+                    {"tag": "ProtocolVersion", "value": [
+                        {"tag": "ProtocolVersionMajor", "type": "Integer", "value": 2},
+                        {"tag": "ProtocolVersionMinor", "type": "Integer", "value": 1}
+                    ]},
+                    {"tag": "BatchCount", "type": "Integer", "value": 1}
+                ]},
+                {"tag": "BatchItem", "value": [
+                    {"tag": "Operation", "type": "Enumeration", "value": "Locate"},
+                    {"tag": "RequestPayload", "value": [
+                        {"tag": "Attributes", "value": [
+                            {"tag": "NotAKmipAttribute", "type": "TextString", "value": "x"}
+                        ]}
+                    ]}
+                ]}
+            ]
+        }))
+        .expect("test");
+        let error = super::decode_request_message(&message)
+            .err()
+            .map(|e| e.to_string())
+            .expect("an unknown attribute must be refused");
+        assert_eq!(
+            super::decoding_error_reason(&error),
+            cosmian_kmip::kmip_0::kmip_types::ErrorReason::Invalid_Attribute,
+            "{error}"
+        );
     }
 
     #[test]

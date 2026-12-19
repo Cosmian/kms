@@ -86,6 +86,18 @@ Locate allows finding objects:
     - by subject common name
     - by certificate spki
 - `Object Group Member` filtering is rejected with `Feature_Not_Supported`.
+- by any other attribute: every attribute of the request must match (KMIP 2.1 §6.1.28); none is ignored.
+- A `Unique Identifier` filter given as an Integer or an Enumeration (ID Placeholder, …) designates an earlier
+  item of the same batch (KMIP 2.1 §4.58). Outside a batch it is rejected with `Feature_Not_Supported`.
+- An attribute sent with no value in it (an empty structure such as `Cryptographic Parameters`) is rejected with
+  `Invalid_Field`.
+- An attribute name (tag) that is not a KMIP attribute known to the server, for example an unknown name in JSON or
+  an unknown `0x54xxxx` extension tag in binary TTLV, is rejected with `Invalid_Attribute`. Vendor attributes are
+  sent as `Attribute` (Vendor Identification, Attribute Name, Attribute Value) and are accepted.
+- HSM keys are matched on their Unique Identifier, State, Object Type, Cryptographic Algorithm, Cryptographic Length,
+  Cryptographic Usage Mask, Cryptographic Domain Parameters, Sensitive, Activation Date, Deactivation Date,
+  Rotate Name, Rotate Date, Rotate Interval, Rotate Generation, the `hsm-label` vendor attribute and tags only.
+  A filter on any other attribute, or a date range, returns no HSM key.
 - by storage status: online by default, or destroyed when `Destroyed Storage` is requested. Eviden KMS has no archival tier, so `Archival Storage` matches no objects.
 
 When `Maximum Items`, `Offset Items`, or the server result cap limits a response, Eviden KMS omits `Located Items` rather than report a partial count.

@@ -170,10 +170,12 @@ Index of the attributes of every object, used by `Locate` to apply *all* the att
 | Column | Type | Description |
 | ------ | ---- | ----------- |
 | `id` | `VARCHAR(128)` | The object UID. References `objects.id`. |
-| `name` | `VARCHAR(255)` | Dotted path of the attribute leaf (`Name.NameValue`, `ActivationDate`), or `Attribute:<vendor>:<name>` for a custom attribute. |
+| `name` | `VARCHAR(255)` | Dotted path of the attribute leaf (`Name.NameValue`, `ActivationDate`), or `Attribute:<vendor byte length>:<vendor>:<name>` for a custom attribute. |
 | `inst` | `INTEGER` | Instance number of a multi-instance attribute, so the leaves of one requested structure match the same stored instance. |
-| `value` | `VARCHAR(191)` | The leaf as text (longer values are hashed). |
+| `value` | `VARCHAR(191)` | The leaf as text. A longer value, or one starting with `#` or ending with a space, is stored as `#` and its SHA-256 in hex. |
 | `num` | `BIGINT` | The leaf as an integer when it is one (dates in seconds, masks), for range, bit-mask and `>=` tests. |
+
+A `name` longer than 255 bytes, starting with `#` or ending with a space is hashed the same way. Hashing a trailing space keeps comparisons exact on MySQL and MariaDB, whose `utf8mb4_bin` collation ignores trailing spaces (`'a' = 'a '`).
 
 The primary key is (`id`, `name`, `inst`, `value`). The secondary indexes `idx_object_attributes_name_value` on (`name`, `value`, `id`) and `idx_object_attributes_name_num` on (`name`, `num`, `id`) serve equality and range probes. A `_version` row per object records the `objects.version` the rows were derived from.
 
