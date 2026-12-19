@@ -78,6 +78,7 @@ KMIP_INTEROP = {
     'interop:openbao-kmip',
     'interop:percona-pg-tde',
     'interop:pykmip',
+    'interop:python-client',
     'interop:scylladb',
 }
 
@@ -288,7 +289,10 @@ class RustCoreCrates(unittest.TestCase):
                 self.assertIn('interop:mongodb', run(path))
 
     def test_ckms_client(self) -> None:
-        self.assertEqual(run('crate/clients/ckms/src/main.rs'), SERVER_WIDE)
+        self.assertEqual(
+            run('crate/clients/ckms/src/main.rs'),
+            SERVER_WIDE | {'interop:python-client'},
+        )
 
     def test_core_change_skips_feature_suites(self) -> None:
         ran = run('crate/server/src/core/operations/encrypt.rs')

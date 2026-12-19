@@ -474,9 +474,9 @@ files = '^\.mise/tasks/test/interop/pykmip$ | ^\.mise/scripts/test/interop/test_
 variants = ["non-fips"]
 
 [units."interop:python-client"]
-sets = ["interop_shared"]
+sets = ["kmip_wire", "interop_shared"]
 files = '''
-  ^crate/clients/(python/|client/)
+  ^crate/clients/(python|client|client_utils|ckms)/
 | ^\.mise/tasks/test/interop/python-client$
 | ^\.mise/scripts/test/interop/(test_python_client\.sh|requirements-python-client\.(in|txt))$
 '''

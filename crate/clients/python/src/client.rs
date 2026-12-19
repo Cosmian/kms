@@ -35,7 +35,7 @@ use cosmian_kms_client::{
 use pyo3::{
     exceptions::{PyException, PyValueError},
     prelude::*,
-    types::PyAny,
+    types::{PyAny, PyBytes},
 };
 
 use crate::object::{KmsEncryptResponse, KmsObject};
@@ -53,15 +53,7 @@ fn parse_enum<T: FromStr>(name: &str, what: &str) -> PyResult<T> {
 /// KMS objects are referenced either by unique identifier (`str`) or by tags (`List[str]`);
 /// the server reads a JSON array in the identifier position as tags.
 fn identifier(object: &Bound<'_, PyAny>) -> PyResult<String> {
-    if let Ok(uid) = object.extract::<String>() {
-        return Ok(uid);
-    }
-    let tags = object.extract::<Vec<String>>().map_err(|_e| {
-        PyValueError::new_err(
-            "KMS objects can only be referenced with an UID (str) or tags (List[str])",
-        )
-    })?;
-    serde_json::to_string(&tags).map_err(to_py)
+    KeyRef::from_py(object)?.request_identifier()
 }
 
 /// Run a Rust future as a Python awaitable on the Tokio runtime.
@@ -477,7 +469,8 @@ impl KmsClient {
             tags.unwrap_or_default(),
             sensitive,
         )
-        .map_err(to_py)?;
+        // the request builder only fails on the algorithm name
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
         let client = Arc::clone(&self.0);
         run(py, async move {
             let response = client.create_key_pair(request).await?;
@@ -746,12 +739,11 @@ impl KmsClient {
         );
         let client = Arc::clone(&self.0);
         run(py, async move {
-            Ok(client
-                .decrypt(request)
-                .await?
-                .data
-                .map(|data| AsRef::<[u8]>::as_ref(&data).to_vec())
-                .unwrap_or_default())
+            // copied straight into Python: the Rust plaintext stays in its zeroized buffer
+            let plaintext = client.decrypt(request).await?.data.unwrap_or_default();
+            Ok(Python::attach(|py| {
+                PyBytes::new(py, AsRef::<[u8]>::as_ref(&plaintext)).unbind()
+            }))
         })
     }
 

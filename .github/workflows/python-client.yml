@@ -3,7 +3,7 @@ name: Python client
 
 # Builds the `cosmian-kms` wheels (crate/clients/python) and publishes them to PyPI.
 # Runs only for release tags (and on demand, without publication): the pytest suite of the client runs on
-# every pull request as the `interop:python-client` unit of test_all.yml.
+# every pull request as the `interop:python-client` unit of test-all.yml.
 
 on:
   push:

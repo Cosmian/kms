@@ -33,9 +33,9 @@ impl KmsObject {
             .0
             .object
             .key_block()
-            .and_then(KeyBlock::key_bytes)
+            .and_then(KeyBlock::key_bytes_ref)
             .map_err(|e| PyException::new_err(e.to_string()))?;
-        Ok(PyBytes::new(py, &key_bytes))
+        Ok(PyBytes::new(py, key_bytes))
     }
 }
 

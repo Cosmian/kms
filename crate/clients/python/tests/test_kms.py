@@ -162,7 +162,7 @@ def test_invalid_arguments(client):
         run(client.get_object(42))
     with pytest.raises(ValueError):
         run(client.create_symmetric_key(256, 'NotAnAlgorithm'))
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         run(client.create_key_pair('rsa1'))
     with pytest.raises(ValueError):
         SignatureOptions('NotAHash')

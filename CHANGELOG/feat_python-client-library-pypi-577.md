@@ -18,4 +18,4 @@
 
 ## Testing
 
-- New `mise run test:interop:python-client` task: builds the wheel, installs it in a throwaway virtualenv and runs the pytest suite (52 tests) against a live non-FIPS KMS.
+- New `mise run test:interop:python-client` task: builds the wheel, installs it in a throwaway virtualenv and runs the pytest suite (53 tests) against a live non-FIPS KMS.
