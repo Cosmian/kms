@@ -2603,10 +2603,13 @@ paths:
                     type: array
                     items:
                       type: object
+        '400':
+          description: Malformed query string (non-integer or negative `limit` or `offset`)
         '401':
-          description: Unauthorized — missing credentials, caller is not an active Crypto Officer while the role is configured, or a non-Crypto-Officer filters on another owner
+          description: Unauthorized — missing credentials, caller is not an active Crypto Officer while the role is configured, or a non-Crypto-Officer
+            filters on another owner
         '422':
-          description: Invalid `limit`, `offset` or `state`
+          description: Out-of-range `limit` or `offset`, or unknown `state`
 
   /server-info:
     get:

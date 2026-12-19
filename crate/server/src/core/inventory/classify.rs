@@ -206,9 +206,12 @@ pub(crate) fn classify_key(
         A::XMSS | A::SPHINCS_256 => {
             AlgorithmClass::post_quantum(&format!("{algorithm:?}"), "signature", 1)
         }
-        A::McEliece | A::McEliece6960119 | A::McEliece8192128 => {
-            AlgorithmClass::post_quantum(&format!("{algorithm:?}"), "kem", 1)
+        // Both fixed Classic McEliece parameter sets are NIST category 5.
+        A::McEliece6960119 | A::McEliece8192128 => {
+            AlgorithmClass::post_quantum(&format!("{algorithm:?}"), "kem", 5)
         }
+        // Generic McEliece: the parameter set, hence the category, is unknown.
+        A::McEliece => AlgorithmClass::new("McEliece", "kem", None, QuantumSafety::Safe, None),
         A::CoverCrypt | A::CoverCryptBulk | A::ConfigurableKEM => AlgorithmClass::new(
             format!("{algorithm:?}"),
             "kem",
@@ -489,6 +492,15 @@ mod tests {
         assert_eq!(
             (slh.name.as_str(), slh.nist_level),
             ("SLH-DSA-SHA2-128s", Some(1))
+        );
+        assert_eq!(
+            classify_key(Some(A::McEliece8192128), None, None).nist_level,
+            Some(5)
+        );
+        let mceliece = classify_key(Some(A::McEliece), None, None);
+        assert_eq!(
+            (mceliece.safety, mceliece.nist_level),
+            (QuantumSafety::Safe, None)
         );
         assert_eq!(
             classify_key(Some(A::MLDSA_65), None, None).bom_ref(),

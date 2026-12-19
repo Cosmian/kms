@@ -117,3 +117,6 @@ runs offline:
 ckms inventory cbom --output-file cbom.json
 python3 .mise/scripts/sbom/validate_cbom.py cbom.json
 ```
+
+The validator rejects a document without any key or certificate (an empty inventory or a filter
+that matches nothing).

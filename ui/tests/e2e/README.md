@@ -800,7 +800,7 @@ quantum-vulnerable mix, a refusal).
 
 ```mermaid
 graph LR
-    A[Real server] --> B["Page lists the assets<br/>Counts add up"]
+    A[Real server] --> B["Counters shown<br/>No error alert"]
     C["Mocked two pages"] --> D["Pages merged<br/>Verdict counts per asset"]
     E["Mocked 401"] --> F["Error alert shown<br/>Layout still renders"]
 ```
