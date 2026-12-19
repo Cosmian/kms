@@ -8,7 +8,10 @@
 
 pub(crate) mod classify;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    sync::Arc,
+};
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
@@ -35,7 +38,9 @@ use self::classify::{
 };
 use crate::{
     core::{
-        KMS, operations::hsm_visibility, retrieve_object_utils::lifecycle_transition,
+        KMS,
+        operations::{hsm_admin_prefixes, hsm_visibility},
+        retrieve_object_utils::lifecycle_transition,
         uid_utils::ObjectHandle,
     },
     error::KmsError,
@@ -75,24 +80,59 @@ fn hsm_key_visible(handle: ObjectHandle<'_>, options: &FindOptions) -> bool {
             .is_none_or(|granted| granted.contains(handle.as_str()))
 }
 
-/// `false` when `user` sees the object only through a grant holding neither `Get` nor
-/// `GetAttributes`: an asset exposes what `GetAttributes` returns, so it needs the same grant.
-/// An object absent from `grants` is owned by `user`; an HSM key of an instance `user`
-/// administers needs no grant.
-fn metadata_granted(
-    handle: ObjectHandle<'_>,
-    user: &UserId,
-    options: &FindOptions,
-    grants: &HashMap<String, (String, State, HashSet<KmipOperation>)>,
-) -> bool {
-    handle
-        .hsm_prefix()
-        .is_some_and(|prefix| options.hsm_admin_prefixes.contains(prefix))
-        || grants.get(handle.as_str()).is_none_or(|(owner, _, ops)| {
-            owner == user.as_str()
-                || ops.contains(&KmipOperation::Get)
-                || ops.contains(&KmipOperation::GetAttributes)
+/// The objects of other owners whose metadata `user` may read: an asset exposes what
+/// `GetAttributes` returns, so it needs the grant `GetAttributes` needs (`Get` or
+/// `GetAttributes`, possibly granted to everyone).
+async fn readable_grants(kms: &KMS, user: &UserId) -> KResult<BTreeSet<String>> {
+    Ok(kms
+        .database
+        .list_user_operations_granted(user)
+        .await?
+        .into_iter()
+        .filter(|(_, (owner, _, ops))| {
+            owner != user.as_str()
+                && (ops.contains(&KmipOperation::Get)
+                    || ops.contains(&KmipOperation::GetAttributes))
         })
+        .map(|(uid, _)| uid)
+        .collect())
+}
+
+/// The database objects among `readable` that match the tags and state of `query`.
+///
+/// shortcut: one lookup per readable grant, since the stores cannot restrict a search to a list
+/// of uids (the grant list itself is already loaded whole); upgrade with such a store query.
+async fn readable_granted_rows(
+    kms: &KMS,
+    query: &CbomQuery,
+    readable: &BTreeSet<String>,
+) -> KResult<Vec<(String, State, Attributes)>> {
+    let wanted_tags: HashSet<String> = query.tags.iter().cloned().collect();
+    let mut rows = Vec::new();
+    // HSM keys come from their own store (see `hsm_granted_uids`).
+    for uid in readable
+        .iter()
+        .filter(|uid| !ObjectHandle::from(uid.as_str()).is_hsm())
+    {
+        let Some((state, attributes)) = kms.database.retrieve_state(uid).await? else {
+            continue;
+        };
+        let state_matches = query.state.map_or(
+            !matches!(state, State::Destroyed | State::Destroyed_Compromised),
+            |wanted| state == wanted,
+        );
+        if state_matches
+            && (wanted_tags.is_empty()
+                || kms
+                    .database
+                    .retrieve_tags(uid)
+                    .await?
+                    .is_superset(&wanted_tags))
+        {
+            rows.push((uid.clone(), state, attributes));
+        }
+    }
+    Ok(rows)
 }
 
 /// Build one page of the CBOM of the objects `user` may see.
@@ -139,7 +179,29 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
     if !query.tags.is_empty() {
         search.set_tags(kms.vendor_id(), &query.tags)?;
     }
-    let (hsm_admin_prefixes, hsm_granted_uids) = hsm_visibility(kms, user).await?;
+    // An ordinary caller listing every visible object also sees the objects of other owners it
+    // may read: select them positively, never by elimination from a page of any-grant rows.
+    let readable = if is_crypto_officer || query.owner.is_some() {
+        None
+    } else {
+        Some(readable_grants(kms, user).await?)
+    };
+    let (hsm_admin_prefixes, hsm_granted_uids) = if let Some(readable) = &readable {
+        let prefixes = hsm_admin_prefixes(kms, user);
+        // Every instance administered (vacuously so without HSM): no restriction.
+        let granted = (prefixes.len() != kms.params.hsm_instances.len()).then(|| {
+            Arc::new(
+                readable
+                    .iter()
+                    .filter(|uid| ObjectHandle::from(uid.as_str()).is_hsm())
+                    .cloned()
+                    .collect(),
+            )
+        });
+        (Arc::new(prefixes), granted)
+    } else {
+        hsm_visibility(kms, user).await?
+    };
     let options = FindOptions {
         // one more row than the page tells whether another page follows
         limit: Some(page_end + 1),
@@ -147,12 +209,6 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
         hsm_granted_uids,
         hsm_admin_prefixes,
         ..FindOptions::default()
-    };
-    // Only an ordinary caller listing every visible object can see objects of other owners.
-    let grants = if is_crypto_officer || query.owner.is_some() {
-        None
-    } else {
-        Some(kms.database.list_user_operations_granted(user).await?)
     };
     let mut rows = if let Some(owner) = &query.owner {
         kms.database
@@ -170,25 +226,28 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
             .find_all_with_options(Some(&search), query.state, kms.vendor_id(), &options)
             .await?
     } else {
-        kms.database
+        // owned objects (and the visible HSM keys), then the readable grants
+        let mut rows = kms
+            .database
             .find_with_options(
                 Some(&search),
                 query.state,
                 user,
-                false,
+                true,
                 kms.vendor_id(),
                 &options,
             )
-            .await?
+            .await?;
+        if let Some(readable) = &readable {
+            rows.extend(readable_granted_rows(kms, query, readable).await?);
+        }
+        rows
     };
     rows.retain(|(uid, state, _)| {
         let handle = ObjectHandle::from(uid.as_str());
         query.state.is_none_or(|wanted| *state == wanted)
             // HSM keys record no owner
             && (!handle.is_hsm() || (query.owner.is_none() && hsm_key_visible(handle, &options)))
-            && grants
-                .as_ref()
-                .is_none_or(|grants| metadata_granted(handle, user, &options, grants))
     });
     // Newest first, like Locate (KMIP 2.1 §6.1.28); the uid breaks ties so pages never overlap.
     rows.sort_by(|a, b| {
@@ -919,10 +978,12 @@ mod tests {
         let owner = UserId::from("cbom-grantor@example.com");
         let user = UserId::from("cbom-grantee@example.com");
         let mut listed = Vec::new();
+        // the Encrypt-only grants are the newest: they must not crowd out the readable ones
         for operation in [
-            KmipOperation::Encrypt,
             KmipOperation::Get,
             KmipOperation::GetAttributes,
+            KmipOperation::Encrypt,
+            KmipOperation::Encrypt,
         ] {
             let uid = create_aes(&kms, &owner, 256, &[]).await?;
             kms.database
@@ -932,10 +993,28 @@ mod tests {
                 listed.push(format!("asset-{uid}"));
             }
         }
+        listed.sort();
         let mut refs = asset_refs(&cbom(&kms, &user, &query()).await?);
         refs.sort();
-        listed.sort();
         assert_eq!(refs, listed);
+
+        // pages of one: both readable assets, one per page, then no cursor
+        let page = |offset| CbomQuery {
+            offset,
+            limit: 1,
+            ..query()
+        };
+        let first = cbom(&kms, &user, &page(0)).await?;
+        assert_eq!(
+            metadata_property(&first, "cosmian:cbom-next-offset").as_deref(),
+            Some("1")
+        );
+        let second = cbom(&kms, &user, &page(1)).await?;
+        assert!(metadata_property(&second, "cosmian:cbom-next-offset").is_none());
+        let mut paged = asset_refs(&first);
+        paged.extend(asset_refs(&second));
+        paged.sort();
+        assert_eq!(paged, listed);
         Ok(())
     }
 

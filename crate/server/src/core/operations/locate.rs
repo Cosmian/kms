@@ -49,13 +49,7 @@ pub(crate) async fn hsm_visibility(
     kms: &KMS,
     user: &UserId,
 ) -> KResult<(Arc<BTreeSet<String>>, Option<Arc<BTreeSet<String>>>)> {
-    let hsm_admin_prefixes = kms
-        .params
-        .hsm_instances
-        .iter()
-        .filter(|inst| is_hsm_admin_of(&kms.params.hsm_instances, &inst.prefix, user))
-        .map(|inst| inst.prefix.clone())
-        .collect::<BTreeSet<_>>();
+    let hsm_admin_prefixes = hsm_admin_prefixes(kms, user);
     // Every instance administered (vacuously so without HSM): no restriction.
     if hsm_admin_prefixes.len() == kms.params.hsm_instances.len() {
         return Ok((Arc::new(hsm_admin_prefixes), None));
@@ -69,6 +63,16 @@ pub(crate) async fn hsm_visibility(
         .map(|(uid, _)| uid)
         .collect::<BTreeSet<_>>();
     Ok((Arc::new(hsm_admin_prefixes), Some(Arc::new(granted))))
+}
+
+/// Routing prefixes of the HSM instances `user` administers.
+pub(crate) fn hsm_admin_prefixes(kms: &KMS, user: &UserId) -> BTreeSet<String> {
+    kms.params
+        .hsm_instances
+        .iter()
+        .filter(|inst| is_hsm_admin_of(&kms.params.hsm_instances, &inst.prefix, user))
+        .map(|inst| inst.prefix.clone())
+        .collect()
 }
 
 /// Largest number of tags in one Locate filter: each tag adds an `INNER JOIN` to the query.
