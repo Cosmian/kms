@@ -345,6 +345,8 @@ impl Database {
             if let Some((current_state, current_attrs)) = db.retrieve_state(uid).await?
                 && cached_owm.state() == current_state
                 && cached_owm.attributes().sensitive == current_attrs.sensitive
+                // The kill-switch flag must reach every node within the revalidation interval.
+                && cached_owm.attributes().is_disabled() == current_attrs.is_disabled()
             {
                 self.object_cache.touch_validated(uid).await;
                 return Ok(Some(cached_owm));
