@@ -173,19 +173,14 @@ impl KMS {
 
         for (c, r) in candidates.iter().zip(replacements.iter()) {
             let (mut old_object, mut old_attributes) = retire_old_key(&c.owm, &r.new_uid)?;
-            let kept_tags = if r.object.object_type() == ObjectType::Certificate {
-                None
-            } else {
-                Some(
-                    self.release_inherited_tags(c.owm.id(), &mut old_object, &mut old_attributes)
-                        .await?,
-                )
-            };
+            let kept_tags = self
+                .release_inherited_tags(c.owm.id(), &mut old_object, &mut old_attributes)
+                .await?;
             operations.push(versioned_update_op_with_tags(
                 &c.owm,
                 old_object,
                 old_attributes,
-                kept_tags,
+                Some(kept_tags),
             ));
             // see `retire_old_key`: only an Active object is moved to Deactivated
             if c.owm.effective_state() == State::Active {

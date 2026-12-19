@@ -248,6 +248,50 @@ async fn version_without_indexed_tags_falls_back_to_the_attribute_copy() {
     assert_eq!(body["data"]["data"], secret);
 }
 
+/// The tag index, not a stale tag copy in the attributes, proves that a version object belongs
+/// to its path.
+///
+/// Guards: Cosmian/kms#1632
+#[tokio::test]
+async fn version_with_stale_attribute_tags_is_read_from_the_index() {
+    let kms = test_kms_instance().await;
+    let app = kv_app(kms.clone()).await;
+    let secret = json!({"k": "v"});
+    let (status, body) = send(
+        &app,
+        put_request("stale/path", &secret, &json!({})),
+        "alice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (_, metadata) = path_metadata(&kms, "stale/path").await;
+    let version_uid = metadata.versions[&1].object_uid.clone();
+    let stored = kms
+        .database
+        .retrieve_object(&version_uid)
+        .await
+        .expect("version lookup")
+        .expect("version exists");
+    let indexed = kms
+        .database
+        .retrieve_tags(&version_uid)
+        .await
+        .expect("tags");
+    let mut stale = stored.attributes().clone();
+    stale
+        .set_tags(kms.vendor_id(), Vec::<String>::new())
+        .expect("clear the tag copy");
+    kms.database
+        .update_object(&version_uid, stored.object(), &stale, Some(&indexed))
+        .await
+        .expect("write a stale copy");
+
+    let (status, body) = send(&app, get_request("stale/path"), "alice").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["data"], secret);
+}
+
 #[tokio::test]
 async fn versions_are_kept_and_version_zero_is_the_latest() {
     let app = kv_app(test_kms_instance().await).await;
