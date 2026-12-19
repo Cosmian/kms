@@ -4349,7 +4349,7 @@ Export the keys and certificates the caller may see as a `CycloneDX` 1.6 CBOM
 
 `--tag [-t] <TAGS>` Only the objects carrying this tag; repeat the option to require several tags
 
-`--state <STATE>` Only the objects in this KMIP state (`PreActive`, `Active`, `Deactivated`, `Compromised`, `Destroyed`, `Destroyed_Compromised`). Destroyed objects are omitted otherwise
+`--state <STATE>` Only the objects in this KMIP state (`PreActive`, `Active`, `Deactivated`, `Compromised`, `Destroyed`, `Destroyed_Compromised`). Destroyed objects are omitted otherwise. The filter matches the stored state: an object whose Activation or Deactivation Date has passed, but that nobody has used since, still matches its previous state while the document reports its effective state
 
 `--output-file [-o] <OUTPUT_FILE>` Write the CBOM to this file instead of the standard output
 
@@ -4489,7 +4489,7 @@ Server-related commands
 
 **`query`** [[27.3]](#273-ckms-server-query)  Query server capabilities and metadata (KMIP Query)
 
-**`support-bundle`** [[26.4]](#264-ckms-server-support-bundle)  Download a redacted diagnostic archive for Eviden support
+**`support-bundle`** [[27.4]](#274-ckms-server-support-bundle)  Download a redacted diagnostic archive for Eviden support
 
 ---
 
@@ -4523,7 +4523,7 @@ Query server capabilities and metadata (KMIP Query)
 
 ---
 
-## 26.4 ckms server support-bundle
+## 27.4 ckms server support-bundle
 
 Download a redacted diagnostic archive for Eviden support
 
