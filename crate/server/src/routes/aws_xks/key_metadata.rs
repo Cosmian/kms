@@ -1,7 +1,7 @@
 //! `GetKeyMetaData`
 //! ----------------
 //! This API is called by KMS to get metadata about an external key or create a new external key.
-use std::{fmt, sync::Arc};
+use std::fmt;
 
 use actix_web::{
     HttpRequest, HttpResponse, post,
@@ -182,7 +182,7 @@ pub(crate) async fn get_key_metadata(
     req_http: HttpRequest,
     key_id: Path<String>,
     request: Json<GetKeyMetadataRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let request = request.into_inner();
     let key_id = key_id.into_inner();
@@ -193,7 +193,6 @@ pub(crate) async fn get_key_metadata(
         request.requestMetadata.awsPrincipalArn
     );
     debug!("get metadata request: {}", request.requestMetadata);
-    let kms = kms.into_inner();
     let response = match request.requestMetadata.kmsOperation.as_str() {
         "GetKeyMetadata" | "DescribeKey" => get_key_metadata_inner(req_http, request, key_id, &kms)
             .await
@@ -214,7 +213,7 @@ pub(crate) async fn get_key_metadata_inner(
     _req_http: HttpRequest,
     _request: GetKeyMetadataRequest,
     key_id: String,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> Result<GetKeyMetadataResponse, XksErrorReply> {
     // Run the lookup as the reserved `AWS_XKS_SERVICE_USER`, which holds a `GetAttributes`
     // grant on every XKS key, so any SigV4-authenticated caller can read the metadata. The
@@ -299,7 +298,7 @@ pub(crate) async fn create_key(
     _req_http: HttpRequest,
     _request: GetKeyMetadataRequest,
     key_id: String,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> Result<GetKeyMetadataResponse, XksErrorReply> {
     // The key is owned by `default_username`, exactly as before, so that operators keep full
     // administrative control over XKS keys (list, revoke, destroy, export) and so that

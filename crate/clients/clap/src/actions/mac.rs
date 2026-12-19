@@ -1,5 +1,3 @@
-use std::fmt::Display;
-
 use clap::{Parser, Subcommand, ValueEnum};
 use cosmian_kms_client::{
     KmsClient,
@@ -14,11 +12,12 @@ use cosmian_kms_client::{
 };
 
 use crate::{
-    actions::console,
+    actions::{console, shared::utils::parse_hex_string},
     error::{KmsCliError, result::KmsCliResult},
 };
 
-#[derive(ValueEnum, Debug, Clone, PartialEq, Eq)]
+#[derive(ValueEnum, Debug, Clone, PartialEq, Eq, strum::Display)]
+#[strum(serialize_all = "kebab-case")]
 pub enum CHashingAlgorithm {
     SHA1,
     SHA224,
@@ -29,22 +28,6 @@ pub enum CHashingAlgorithm {
     SHA3_256,
     SHA3_384,
     SHA3_512,
-}
-
-impl Display for CHashingAlgorithm {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::SHA1 => write!(f, "sha1"),
-            Self::SHA224 => write!(f, "sha224"),
-            Self::SHA256 => write!(f, "sha256"),
-            Self::SHA384 => write!(f, "sha384"),
-            Self::SHA512 => write!(f, "sha512"),
-            Self::SHA3_224 => write!(f, "sha3-224"),
-            Self::SHA3_256 => write!(f, "sha3-256"),
-            Self::SHA3_384 => write!(f, "sha3-384"),
-            Self::SHA3_512 => write!(f, "sha3-512"),
-        }
-    }
 }
 
 impl From<CHashingAlgorithm> for HashingAlgorithm {
@@ -153,7 +136,7 @@ pub struct MacAction {
     #[clap(
         long,
         short = 'd',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e))
+        value_parser = parse_hex_string
     )]
     pub data: Option<String>,
 
@@ -161,7 +144,7 @@ pub struct MacAction {
     /// The correlation value is represented as a hexadecimal string.
     #[clap(long,
         short = 'c',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e))
+        value_parser = parse_hex_string
 )]
     pub correlation_value: Option<String>,
 
@@ -246,7 +229,7 @@ pub struct MacVerifyAction {
     #[clap(
         long,
         short = 'd',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e))
+        value_parser = parse_hex_string
     )]
     pub data: String,
 
@@ -254,7 +237,7 @@ pub struct MacVerifyAction {
     #[clap(
         long = "mac",
         short = 'm',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e))
+        value_parser = parse_hex_string
     )]
     pub mac_hex: String,
 }
@@ -295,5 +278,27 @@ impl MacCommands {
             MacSubcommand::Verify(action) => action.run(kms_rest_client).await?,
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::CHashingAlgorithm;
+
+    #[test]
+    fn hashing_algorithm_display() {
+        for (algorithm, name) in [
+            (CHashingAlgorithm::SHA1, "sha1"),
+            (CHashingAlgorithm::SHA224, "sha224"),
+            (CHashingAlgorithm::SHA256, "sha256"),
+            (CHashingAlgorithm::SHA384, "sha384"),
+            (CHashingAlgorithm::SHA512, "sha512"),
+            (CHashingAlgorithm::SHA3_224, "sha3-224"),
+            (CHashingAlgorithm::SHA3_256, "sha3-256"),
+            (CHashingAlgorithm::SHA3_384, "sha3-384"),
+            (CHashingAlgorithm::SHA3_512, "sha3-512"),
+        ] {
+            assert_eq!(algorithm.to_string(), name);
+        }
     }
 }

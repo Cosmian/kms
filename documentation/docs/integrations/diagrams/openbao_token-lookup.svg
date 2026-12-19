@@ -10,6 +10,7 @@
       .edge{fill:none;stroke:#57606a;stroke-width:1.6}
       .ret{stroke-dasharray:5 4}
       .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -90,17 +91,29 @@
   <g id="labels">
     <rect x="151.25" y="77" width="247.5" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="275.0" y="88" text-anchor="middle">bao login (any OpenBao auth method)</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
     <rect x="254.75" y="121" width="40.5" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="275.0" y="132" text-anchor="middle">token</text>
+    <circle cx="432" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="144" text-anchor="middle">2</text>
     <rect x="348.35" y="165" width="123.3" height="15" fill="#fff" fill-opacity=".92"/>
     <rect x="362.15" y="181" width="95.7" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="410.0" y="176" text-anchor="middle">bao kv get kv/app</text>
     <text class="lbl" x="410.0" y="192" text-anchor="middle">X-Vault-Token</text>
+    <circle cx="118" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="204" text-anchor="middle">3</text>
     <rect x="438.5" y="225" width="213" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="545.0" y="236" text-anchor="middle">GET /v1/auth/token/lookup-self</text>
+    <circle cx="702" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="248" text-anchor="middle">4</text>
     <rect x="486.8" y="269" width="116.4" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="545.0" y="280" text-anchor="middle">entity, policies</text>
+    <circle cx="388" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="292" text-anchor="middle">5</text>
     <rect x="286.25" y="313" width="247.5" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="410.0" y="324" text-anchor="middle">secret (KMIP access rights checked)</text>
+    <circle cx="702" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="336" text-anchor="middle">6</text>
   </g>
 </svg>

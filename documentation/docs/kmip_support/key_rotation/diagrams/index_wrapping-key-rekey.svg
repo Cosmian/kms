@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="558" viewBox="0 0 820 558" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
-  <title id="t">Re-Key of a wrapping key: re-wrap every dependant in one atomic batch</title>
-  <desc id="d">The client sends Re-Key for the wrapping key. The KMS generates the new wrapping key in memory, then for each wrapped dependant retrieves it from the database, unwraps it with the old key, re-wraps it with the new key and updates its WrappingKeyLink. One atomic batch is written to the database and the KMS returns the new wrapping key UID.</desc>
+  <title id="t">Re-Key of a wrapping key: re-wrap the caller's dependants in one atomic batch</title>
+  <desc id="d">The client sends Re-Key for the wrapping key. The KMS generates the new wrapping key in memory, then, when the new key is Active, for each dependant the caller owns retrieves it from the database, unwraps it with the old key, re-wraps it with the new key and updates its WrappingKeyLink. One atomic batch is written to the database and the KMS returns the new wrapping key UID. A dependant that cannot be re-wrapped is skipped and stays wrapped by the old key.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -12,6 +12,7 @@
       .edge{fill:none;stroke:#57606a;stroke-width:1.6}
       .ret{stroke-dasharray:5 4}
       .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -96,17 +97,33 @@
   </g>
   <g id="labels">
     <text class="lbl" x="215.0" y="88" text-anchor="middle">Re-Key(wrapping_key_uid)</text>
+    <circle cx="58" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="394" y="144">generate new wrapping key (in memory)</text>
+    <circle cx="328" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="328" y="144" text-anchor="middle">2</text>
     <text class="lbl" x="540.0" y="212" text-anchor="middle">retrieve wrapped key</text>
     <text class="lbl" x="394" y="268">unwrap with old wrapping key</text>
+    <circle cx="328" cy="264" r="10" fill="#f14611"/>
+    <text class="num" x="328" y="268" text-anchor="middle">4</text>
     <text class="lbl" x="394" y="312">re-wrap with new wrapping key</text>
+    <circle cx="328" cy="308" r="10" fill="#f14611"/>
+    <text class="num" x="328" y="312" text-anchor="middle">5</text>
     <text class="lbl" x="394" y="356">set WrappingKeyLink → new wrapping key UID</text>
+    <circle cx="328" cy="352" r="10" fill="#f14611"/>
+    <text class="num" x="328" y="356" text-anchor="middle">6</text>
     <text class="zl" x="29" y="200">LOOP</text>
     <rect x="72.6" y="187" width="192.8" height="18" fill="#fff"/>
-    <text class="s" x="76.6" y="200">[For each wrapped dependant]</text>
+    <text class="s" x="76.6" y="200">[each dependant the caller owns]</text>
+    <circle cx="328" cy="220" r="10" fill="#f14611"/>
+    <text class="num" x="328" y="224" text-anchor="middle">3</text>
     <text class="lbl" x="540.0" y="414" text-anchor="middle">one atomic batch: create new wrapping key,</text>
     <text class="lbl" x="540.0" y="430" text-anchor="middle">retire old wrapping key if unchanged,</text>
     <text class="lbl" x="540.0" y="446" text-anchor="middle">update dependants</text>
+    <circle cx="328" cy="454" r="10" fill="#f14611"/>
+    <text class="num" x="328" y="458" text-anchor="middle">7</text>
     <text class="lbl" x="215.0" y="490" text-anchor="middle">Re-KeyResponse(new_wrapping_key_uid)</text>
+    <circle cx="372" cy="498" r="10" fill="#f14611"/>
+    <text class="num" x="372" y="502" text-anchor="middle">8</text>
   </g>
 </svg>

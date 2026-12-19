@@ -1,8 +1,8 @@
 import { Alert } from "antd";
 import { Button, Card, Form, Input, Select, Space } from "antd";
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { useAuth } from "../../contexts/useAuth";
+import { useActionState } from "../../hooks/useActionState";
 import { postNoTTLVRequest } from "../../utils/utils";
 
 interface HashFormData {
@@ -13,48 +13,36 @@ interface HashFormData {
 
 const TokenizeHashForm: React.FC = () => {
     const [form] = Form.useForm<HashFormData>();
-    const [res, setRes] = useState<string | undefined>(undefined);
-    const [isLoading, setIsLoading] = useState(false);
-    const { serverUrl } = useAuth();
+    const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
-    const responseRef = useRef<HTMLDivElement>(null);
     const HASH_METHODS = [
         { label: t("tokenizeHash.hashMethodSha2"), value: "SHA2" },
         { label: t("tokenizeHash.hashMethodSha3"), value: "SHA3" },
         { label: t("tokenizeHash.hashMethodArgon2"), value: "Argon2" },
     ];
 
-    useEffect(() => {
-        if (res && responseRef.current) {
-            responseRef.current.scrollIntoView({ behavior: "smooth" });
-        }
-    }, [res]);
-
-    const onFinish = async (values: HashFormData) => {
-        setIsLoading(true);
-        setRes(undefined);
-        try {
-            const body: Record<string, string> = {
-                data: values.data,
-                method: values.method,
-            };
-            if (values.salt) {
-                body.salt = values.salt;
+    const onFinish = (values: HashFormData) =>
+        execute(async () => {
+            try {
+                const body: Record<string, string> = {
+                    data: values.data,
+                    method: values.method,
+                };
+                if (values.salt) {
+                    body.salt = values.salt;
+                }
+                const response = await postNoTTLVRequest("/tokenize/hash", body, serverUrl);
+                const typed = response as { result?: string; code?: number; message?: string };
+                if (typed.result !== undefined) {
+                    return t("tokenizeHash.resultPrefix", { value: typed.result });
+                } else {
+                    return `${t("common:errorPrefix")}${typed.message ?? t("tokenizeHash.unknownError")}`;
+                }
+            } catch (e) {
+                console.error("Hash tokenize error:", e);
+                return `${t("common:errorPrefix")}${e}`;
             }
-            const response = await postNoTTLVRequest("/tokenize/hash", body, serverUrl);
-            const typed = response as { result?: string; code?: number; message?: string };
-            if (typed.result !== undefined) {
-                setRes(t("tokenizeHash.resultPrefix", { value: typed.result }));
-            } else {
-                setRes(`${t("common:errorPrefix")}${typed.message ?? t("tokenizeHash.unknownError")}`);
-            }
-        } catch (e) {
-            setRes(`${t("common:errorPrefix")}${e}`);
-            console.error("Hash tokenize error:", e);
-        } finally {
-            setIsLoading(false);
-        }
-    };
+        });
 
     return (
         <div className="rounded-lg p-6 m-4">

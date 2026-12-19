@@ -199,7 +199,7 @@ async fn ocsp_status(
 ) -> KResult<OpenSslOcspStatus> {
     let app = test::init_service(
         App::new()
-            .app_data(Data::new(kms.clone()))
+            .app_data(Data::from(kms.clone()))
             .service(ocsp::post_ocsp),
     )
     .await;
@@ -427,13 +427,9 @@ pub(super) async fn test_hsm_sub_ca() -> KResult<()> {
     let renewed_id = kms
         .recertify(
             ReCertify {
-                certificate_request_unique_identifier: None,
                 unique_identifier: Some(UniqueIdentifier::TextString(leaf_id)),
-                certificate_request_type: None,
-                certificate_request_value: None,
-                offset: None,
                 attributes: Some(renew_attributes),
-                protection_storage_masks: None,
+                ..Default::default()
             },
             &owner,
         )

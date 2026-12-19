@@ -18,7 +18,7 @@ use crate::{
     session::{Session, session_impl::checked_output_length},
 };
 
-fn ulong_attribute(type_: CK_ULONG, value: &CK_ULONG) -> HResult<CK_ATTRIBUTE> {
+pub(super) fn ulong_attribute(type_: CK_ULONG, value: &CK_ULONG) -> HResult<CK_ATTRIBUTE> {
     Ok(CK_ATTRIBUTE {
         type_,
         pValue: ptr::from_ref(value).cast::<std::ffi::c_void>().cast_mut(),
@@ -26,7 +26,7 @@ fn ulong_attribute(type_: CK_ULONG, value: &CK_ULONG) -> HResult<CK_ATTRIBUTE> {
     })
 }
 
-fn bool_attribute(type_: CK_ULONG, value: &CK_BBOOL) -> HResult<CK_ATTRIBUTE> {
+pub(super) fn bool_attribute(type_: CK_ULONG, value: &CK_BBOOL) -> HResult<CK_ATTRIBUTE> {
     Ok(CK_ATTRIBUTE {
         type_,
         pValue: ptr::from_ref(value).cast::<std::ffi::c_void>().cast_mut(),

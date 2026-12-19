@@ -56,8 +56,10 @@ fn init(
         }
     };
 
+    // stderr, never stdout: hosts such as gnupg-pkcs11-scd and ssh-pkcs11-helper speak a protocol on
+    // stdout and treat any extra line as an invalid response.
     drop(writeln!(
-        std::io::stdout(),
+        std::io::stderr(),
         "cosmian-pkcs11 module logging at {level} level to file {}/{log_name}.log",
         log_folder.display()
     ));

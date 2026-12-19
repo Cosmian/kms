@@ -126,9 +126,15 @@
     <circle cx="488" cy="228" r="10" fill="#f14611"/>
     <text class="num" x="488" y="232" text-anchor="middle">3</text>
     <text class="lbl" x="610" y="264" text-anchor="middle">Decrypted key</text>
+    <circle cx="727" cy="272" r="10" fill="#f14611"/>
+    <text class="num" x="727" y="276" text-anchor="middle">4</text>
     <text class="lbl" x="410" y="300" text-anchor="middle">Successfully decrypted</text>
     <text class="lbl" x="410" y="316" text-anchor="middle">key with security token</text>
+    <circle cx="532" cy="324" r="10" fill="#f14611"/>
+    <text class="num" x="532" y="328" text-anchor="middle">5</text>
     <text class="lbl" x="210" y="352" text-anchor="middle">Partition opened as</text>
     <text class="lbl" x="210" y="368" text-anchor="middle">/dev/mapper/myluks</text>
+    <circle cx="332" cy="376" r="10" fill="#f14611"/>
+    <text class="num" x="332" y="380" text-anchor="middle">6</text>
   </g>
 </svg>

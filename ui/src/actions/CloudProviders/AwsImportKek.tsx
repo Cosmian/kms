@@ -133,15 +133,10 @@ const ImportAwsKekForm: React.FC = () => {
                                         >
                                             <Upload
                                                 beforeUpload={(file) => {
-                                                    const reader = new FileReader();
-                                                    reader.onload = (e) => {
-                                                        const content = e.target?.result;
-                                                        if (content instanceof ArrayBuffer) {
-                                                            const bytes = new Uint8Array(content);
-                                                            form.setFieldsValue({ kekFile: bytes });
-                                                        }
-                                                    };
-                                                    reader.readAsArrayBuffer(file);
+                                                    void file.arrayBuffer().then((content) => {
+                                                        const bytes = new Uint8Array(content);
+                                                        form.setFieldsValue({ kekFile: bytes });
+                                                    });
                                                     return false;
                                                 }}
                                                 maxCount={1}

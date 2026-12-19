@@ -524,15 +524,18 @@ const LOCATED_ITEMS_BACKFILL: &str = "the vector omits Located Items after a Loc
                                       all 5 matches); the library XML parser backfills it with \
                                       the number of returned UIDs (ttlv/xml/parser.rs), so the \
                                       expectation becomes 1 and the server's omission mismatches";
-const LOCATE_DATE_RANGE: &str = "KMIP 2.0 Locate with a date range (two Original Creation Date \
-                                 instances, §6.1.27 \"a time or a time range\"): the 2.x \
-                                 Attributes model holds one instance";
 const OFFSET_13_ORDER: &str = "OASIS 1.3 draft inconsistent: its first Locate expects the five \
                                keys newest first ($UNIQUE_IDENTIFIER_4..0), the following Maximum \
                                Items/Offset Items Locates expect them oldest first (_0, _1, _2, \
                                then _3 _4); KMIP 1.3/1.4 set no order, the server returns newest \
                                first (KMIP 2.1 §6.1.28) as the consistent 1.4 twins expect (_4, \
                                _3, ...), which pass";
+const VENDOR_NOW_DATETIME: &str = "Vendor Attribute of type DateTime set to $NOW in a request: the \
+                                   request now carries the real date and the server returns the \
+                                   stored value unchanged, while the response expectation \
+                                   `$NOW` is the epoch and, unlike the header and object date \
+                                   attributes, is not matched as 'any date' inside vendor \
+                                   attribute values";
 const VENDOR_SINGLE_INSTANCE: &str = "Add Attribute of a second instance of Vendor Attribute \
                                       tc/Set: the server keeps one instance per Vendor \
                                       Identification and Attribute Name (add.rs, \
@@ -842,8 +845,28 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     ),
     (
         "TC-OFFSET-1-20",
-        "duplicate field `OriginalCreationDate`",
-        LOCATE_DATE_RANGE,
+        "located_items expected=Some(1) actual=None",
+        LOCATED_ITEMS_BACKFILL,
+    ),
+    (
+        "TL-M-3-13",
+        "Attributes.vendor_attributes mismatch",
+        VENDOR_NOW_DATETIME,
+    ),
+    (
+        "TL-M-3-14",
+        "Attributes.vendor_attributes mismatch",
+        VENDOR_NOW_DATETIME,
+    ),
+    (
+        "TL-M-3-20",
+        "Attributes.vendor_attributes mismatch",
+        VENDOR_NOW_DATETIME,
+    ),
+    (
+        "TL-M-3-21",
+        "Attributes.vendor_attributes mismatch",
+        VENDOR_NOW_DATETIME,
     ),
     (
         "TC-OFFSET-2-13",

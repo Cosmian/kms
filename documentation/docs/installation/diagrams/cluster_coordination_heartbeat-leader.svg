@@ -14,6 +14,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -85,20 +86,34 @@
     <text class="lbl" x="415.0" y="108" text-anchor="middle">list live nodes (heartbeat in the last 15 s)</text>
     <text class="lbl" x="415.0" y="152" text-anchor="middle">write own heartbeat,</text>
     <text class="lbl" x="415.0" y="168" text-anchor="middle">delete rows older than 15 s</text>
+    <circle cx="168" cy="176" r="10" fill="#f14611"/>
+    <text class="num" x="168" y="180" text-anchor="middle">2</text>
     <text class="lbl" x="415.0" y="232" text-anchor="middle">try lock &quot;cluster-heartbeat-leader&quot;</text>
     <text class="lbl" x="415.0" y="276" text-anchor="middle">granted</text>
+    <circle cx="662" cy="284" r="10" fill="#f14611"/>
+    <text class="num" x="662" y="288" text-anchor="middle">4</text>
     <text class="lbl" x="415.0" y="320" text-anchor="middle">list live nodes again</text>
+    <circle cx="168" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="168" y="332" text-anchor="middle">5</text>
     <text class="lbl" x="415.0" y="364" text-anchor="middle">mark itself as leader</text>
     <text class="lbl" x="415.0" y="380" text-anchor="middle">(only if there is still no leader)</text>
+    <circle cx="168" cy="388" r="10" fill="#f14611"/>
+    <text class="num" x="168" y="392" text-anchor="middle">6</text>
     <text class="lbl" x="415.0" y="424" text-anchor="middle">release lock</text>
+    <circle cx="168" cy="432" r="10" fill="#f14611"/>
+    <text class="num" x="168" y="436" text-anchor="middle">7</text>
     <text class="nt" x="190" y="518" text-anchor="middle">nothing to do</text>
     <text class="zl" x="32" y="220">ALT</text>
     <rect x="67.2" y="207" width="113.6" height="18" fill="#fff"/>
     <text class="s" x="71.2" y="220">[no live leader]</text>
+    <circle cx="168" cy="240" r="10" fill="#f14611"/>
+    <text class="num" x="168" y="244" text-anchor="middle">3</text>
     <rect x="28" y="459" width="153.2" height="18" fill="#fff"/>
     <text class="s" x="32" y="472">[a live leader exists]</text>
     <text class="zl" x="24" y="96">LOOP</text>
     <rect x="67.6" y="83" width="120.2" height="18" fill="#fff"/>
     <text class="s" x="71.6" y="96">[every 5 seconds]</text>
+    <circle cx="168" cy="116" r="10" fill="#f14611"/>
+    <text class="num" x="168" y="120" text-anchor="middle">1</text>
   </g>
 </svg>

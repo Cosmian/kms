@@ -79,18 +79,24 @@
   </g>
   <g id="labels">
     <text class="lbl" x="405" y="104" text-anchor="middle">C_GetInterfaceList(NULL, &amp;count)</text>
-    <circle cx="212" cy="112" r="10" fill="#f14611"/>
-    <text class="num" x="212" y="116" text-anchor="middle">1</text>
+    <circle cx="168" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="168" y="116" text-anchor="middle">1</text>
     <text class="lbl" x="405" y="148" text-anchor="middle">count = 1</text>
+    <circle cx="637" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="160" text-anchor="middle">2</text>
     <text class="lbl" x="405" y="192" text-anchor="middle">C_GetInterface(NULL, NULL, &amp;pInterface, 0)</text>
-    <circle cx="212" cy="200" r="10" fill="#f14611"/>
-    <text class="num" x="212" y="204" text-anchor="middle">2</text>
+    <circle cx="168" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="168" y="204" text-anchor="middle">3</text>
     <text class="lbl" x="405" y="236" text-anchor="middle">"PKCS 11" interface: v2.x function pointers</text>
     <text class="lbl" x="405" y="252" text-anchor="middle">and the v3.0-only entry points</text>
+    <circle cx="637" cy="260" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="264" text-anchor="middle">4</text>
     <text class="lbl" x="405" y="296" text-anchor="middle">C_LoginUser (not natively implemented)</text>
-    <circle cx="212" cy="304" r="10" fill="#f14611"/>
-    <text class="num" x="212" y="308" text-anchor="middle">3</text>
+    <circle cx="168" cy="304" r="10" fill="#f14611"/>
+    <text class="num" x="168" y="308" text-anchor="middle">5</text>
     <text class="lbl" x="405" y="340" text-anchor="middle">CKR_FUNCTION_NOT_SUPPORTED</text>
+    <circle cx="637" cy="348" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="352" text-anchor="middle">6</text>
     <text class="s" x="405" y="394" text-anchor="middle">Other name, major version other than 3 or non-zero flags:</text>
     <text class="s" x="405" y="410" text-anchor="middle">CKR_ARGUMENTS_BAD</text>
   </g>

@@ -38,5 +38,6 @@ fn test_hsm_azure_cloud_hsm_all() -> HResult<()> {
     shared::ecdsa_sign_all_curves_and_hashes(&slot)?;
     shared::get_key_metadata(&slot)?;
     shared::list_objects(&slot)?;
+    shared::key_distribution_matches_capability(&hsm, &config)?;
     shared::destroy_all(&slot)
 }

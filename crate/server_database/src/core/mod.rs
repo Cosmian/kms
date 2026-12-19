@@ -1,7 +1,7 @@
 //! This module contains the core database functionalities, including object management,
 //! permission checks, and caching mechanisms for unwrapped keys.
 mod database_objects;
-pub(crate) use database_objects::extract_serial_hex_from_object;
+pub(crate) use cosmian_kms_interfaces::extract_serial_hex_from_object;
 mod database_permissions;
 mod db_metrics;
 use std::{collections::HashMap, future::Future, num::NonZeroUsize, sync::Arc, time::Duration};
@@ -285,6 +285,7 @@ impl Database {
                     RedisWithFindex::instantiate(url.as_str(), new_master_key, clear_db_on_start)
                         .await?,
                 );
+                Box::pin(db.backfill_attribute_index()).await?;
                 let health = Arc::new(RedisFindexHealthProbe::new(db.clone()));
                 Ok(Self::new(
                     db.clone(),

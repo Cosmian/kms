@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="220" viewBox="0 0 820 220" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Kerberos PKINIT login with a certificate and private key held in Eviden KMS</title>
+  <desc id="d">kinit loads the PKINIT plugin and libcosmian_pkcs11. The library lists the user certificate held by Eviden KMS and has the KMS sign the authentication request with the private key behind the certificate, so the key never leaves the KMS. kinit sends the signed request to the MIT KDC, which verifies the certificate against its trust anchors, maps its subject to the principal and returns a ticket-granting ticket.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+  </defs>
+    <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M296 90L224 90" marker-end="url(#ah-open)"/>
+    <path class="edge hot" d="M524 90L596 90" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="24" y="34" width="200" height="112" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="124" y="70" text-anchor="middle">MIT KDC</text>
+    <text class="s" x="124" y="92" text-anchor="middle">verifies the certificate,</text>
+    <text class="s" x="124" y="110" text-anchor="middle">maps it to the principal,</text>
+    <text class="s" x="124" y="128" text-anchor="middle">issues the TGT</text>
+    <rect x="296" y="34" width="228" height="112" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="410" y="70" text-anchor="middle">kinit + PKINIT plugin</text>
+    <text class="s" x="410" y="92" text-anchor="middle">builds the AS-REQ,</text>
+    <text class="s" x="410" y="110" text-anchor="middle">has it signed by the KMS,</text>
+    <text class="s" x="410" y="128" text-anchor="middle">verifies the KDC reply</text>
+    <rect x="596" y="34" width="200" height="112" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="696" y="70" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="696" y="92" text-anchor="middle">holds certificates</text>
+    <text class="s" x="696" y="110" text-anchor="middle">and private keys</text>
+    <text class="s" x="696" y="128" text-anchor="middle">signs on request</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="150" y="152" width="120" height="44" rx="9"/>
+    <text class="lbl" x="210" y="170" text-anchor="middle" fill="#1a1a1a">AS-REQ</text>
+    <text class="s" x="210" y="188" text-anchor="middle">PA-PK-AS-REQ</text>
+    <rect class="pill" x="515" y="152" width="160" height="44" rx="9"/>
+    <text class="lbl" x="595" y="170" text-anchor="middle" fill="#1a1a1a">libcosmian_pkcs11</text>
+    <text class="s" x="595" y="188" text-anchor="middle">KMIP Sign</text>
+  </g>
+</svg>

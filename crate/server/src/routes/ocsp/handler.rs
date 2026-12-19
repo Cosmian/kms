@@ -24,7 +24,7 @@ use std::{
     collections::{HashMap, HashSet},
     future::Future,
     pin::Pin,
-    sync::{Arc, LazyLock},
+    sync::LazyLock,
     time::Instant,
 };
 
@@ -188,7 +188,7 @@ static HTTP_MONTH_NAMES: [&str; 12] = [
 #[get("/ocsp/{encoded_request}")]
 pub(crate) async fn get_ocsp(
     _req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     path: Path<String>,
 ) -> KResult<HttpResponse> {
     let encoded = path.into_inner();
@@ -216,7 +216,7 @@ pub(crate) async fn get_ocsp(
 #[post("/ocsp/")]
 pub(crate) async fn post_ocsp(
     _req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Bytes,
 ) -> KResult<HttpResponse> {
     info!("POST /ocsp/ ({} bytes)", body.len());

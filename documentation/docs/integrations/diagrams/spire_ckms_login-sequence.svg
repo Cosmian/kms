@@ -211,10 +211,8 @@
     <text class="lbl" x="410.0" y="678" text-anchor="middle">(Authorization: Bearer &lt;JWT-SVID&gt;)</text>
     <circle cx="60" cy="686" r="10" fill="#f14611"/>
     <text class="num" x="60" y="690" text-anchor="middle">7</text>
-    <rect x="473.55" y="743" width="292.9" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="620" y="756" text-anchor="middle">Fetch JWKS public keys (cached in memory)</text>
-    <circle cx="760" cy="764" r="10" fill="#f14611"/>
-    <text class="num" x="760" y="768" text-anchor="middle">8</text>
+    <rect x="473.55" y="737" width="292.9" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="620" y="750" text-anchor="middle">Fetch JWKS public keys (cached in memory)</text>
     <rect x="597.3" y="787" width="189.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="692" y="800" text-anchor="middle">RSA / EC verification keys</text>
     <circle cx="552" cy="808" r="10" fill="#f14611"/>
@@ -222,10 +220,12 @@
     <rect x="433.7" y="843" width="265.3" height="36" rx="4" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="694.0" y="856" text-anchor="end">Validate signature, issuer, expiry,</text>
     <text class="lbl" x="694.0" y="872" text-anchor="end">non-empty audience, subject SPIFFE ID</text>
-    <circle cx="760" cy="852" r="10" fill="#f14611"/>
-    <text class="num" x="760" y="856" text-anchor="middle">10</text>
+    <circle cx="716" cy="852" r="10" fill="#f14611"/>
+    <text class="num" x="716" y="856" text-anchor="middle">10</text>
     <text class="zl" x="22" y="730">CRITICAL</text>
     <text class="s" x="103.2" y="730">[JWT-SVID Verification (jwt_auth_middleware, handle_jwt, resolve_authenticated_user)]</text>
+    <circle cx="760" cy="764" r="10" fill="#f14611"/>
+    <text class="num" x="760" y="768" text-anchor="middle">8</text>
     <text class="lbl" x="410.0" y="918" text-anchor="middle">200 OK (Key Created / Operation Response)</text>
     <circle cx="760" cy="926" r="10" fill="#f14611"/>
     <text class="num" x="760" y="930" text-anchor="middle">11</text>

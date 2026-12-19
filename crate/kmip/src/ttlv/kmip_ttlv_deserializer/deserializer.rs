@@ -20,6 +20,7 @@ use crate::{
             offset_date_time_deserializer::OffsetDateTimeDeserializer, peek_structure_child,
             untagged_enum_walker::UntaggedEnumWalker,
         },
+        normalize_locate_date_ranges,
         tags::BYTE_LIKE_TAGS,
     },
 };
@@ -36,7 +37,8 @@ where
     T: Deserialize<'a>,
 {
     trace!("from_ttlv: {s:?}");
-    let mut deserializer = TtlvDeserializer::from_ttlv(s);
+    let s = normalize_locate_date_ranges(s)?;
+    let mut deserializer = TtlvDeserializer::from_ttlv(&s);
     T::deserialize(&mut deserializer)
 }
 
@@ -173,7 +175,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
                 // if the TTLV value is a BigInt, the deserializer is attempting to deserialize the value
                 // by converting the BigInt to u32
                 trace!("deserialize_any value of BigInt: {:?}", bi);
-                let seq_access = KmipBigIntDeserializer::instantiate(bi)?;
+                let seq_access = KmipBigIntDeserializer::instantiate(bi);
                 visitor.visit_seq(seq_access)
             }
             TTLValue::Structure(child_array) => {
@@ -399,7 +401,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         match &self.fetch_element()?.value {
             TTLValue::BigInteger(bi) => {
                 // Deserialize digits of a BigInteger as a sequence of u32 values
-                bi.to_u32_digits()?
+                bi.to_u32_digits()
                     .1
                     .get(self.child_index)
                     .ok_or_else(|| TtlvError::from("BigInt conversion error"))
@@ -752,7 +754,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         let element = self.fetch_element()?;
         if let TTLValue::BigInteger(bi) = &element.value {
             trace!("   ... assuming deserialization of BigInteger: {bi:?}");
-            let seq_access = KmipBigIntDeserializer::instantiate(bi)?;
+            let seq_access = KmipBigIntDeserializer::instantiate(bi);
             return visitor.visit_seq(seq_access);
         }
         if let TTLValue::ByteString(bs) = &element.value {
@@ -836,7 +838,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         match &self.fetch_element()?.value {
             // BigInt: represent as a sequence of (sign, magnitude) u32 chunks
             TTLValue::BigInteger(bi) => {
-                let seq_access = KmipBigIntDeserializer::instantiate(bi)?;
+                let seq_access = KmipBigIntDeserializer::instantiate(bi);
                 visitor.visit_seq(seq_access)
             }
             // DateTime: `OffsetDateTime::deserialize` calls `deserialize_tuple(9, …)`

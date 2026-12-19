@@ -100,8 +100,6 @@
     <text class="num" x="128" y="132" text-anchor="middle">1</text>
     <text class="lbl" x="461" y="172" text-anchor="start">Prefix hsm::utimaco</text>
     <text class="lbl" x="461" y="188" text-anchor="start">selects the instance</text>
-    <circle cx="388" cy="168" r="10" fill="#f14611"/>
-    <text class="num" x="388" y="172" text-anchor="middle">2</text>
     <text class="lbl" x="540.0" y="224" text-anchor="middle">PKCS#11 call:</text>
     <text class="lbl" x="540.0" y="240" text-anchor="middle">slot 0, key another-key</text>
     <circle cx="393" cy="248" r="10" fill="#f14611"/>
@@ -110,6 +108,8 @@
     <circle cx="687" cy="292" r="10" fill="#f14611"/>
     <text class="num" x="687" y="296" text-anchor="middle">4</text>
     <text class="lbl" x="277.5" y="328" text-anchor="middle">KMIP response</text>
+    <circle cx="393" cy="168" r="10" fill="#f14611"/>
+    <text class="num" x="393" y="172" text-anchor="middle">2</text>
     <circle cx="427" cy="336" r="10" fill="#f14611"/>
     <text class="num" x="427" y="340" text-anchor="middle">5</text>
   </g>

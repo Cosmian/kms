@@ -623,3 +623,179 @@ fn test_explicit_get_attributes_kmip14_returns_sensitivity_attributes() {
         );
     }
 }
+
+#[test]
+fn test_kmip20_responses_strip_rotate_attributes_on_wire() {
+    fn assert_no_rotate_ttlv_nodes(node: &TTLV) {
+        assert!(
+            !matches!(
+                &*node.tag,
+                "RotateAutomatic"
+                    | "RotateDate"
+                    | "RotateGeneration"
+                    | "RotateInterval"
+                    | "RotateLatest"
+                    | "RotateName"
+                    | "RotateOffset"
+            ),
+            "KMIP 2.0 response contained KMIP 2.1-only TTLV node {}",
+            node.tag
+        );
+        if &*node.tag == "AttributeReference"
+            && let TTLValue::Enumeration(ev) = &node.value
+        {
+            assert!(
+                !(0x42_016A..=0x42_0172).contains(&ev.value),
+                "KMIP 2.0 GetAttributeList leaked AttributeReference 0x{:06X} ({})",
+                ev.value,
+                ev.name
+            );
+        }
+        if let TTLValue::Structure(children) = &node.value {
+            for child in children {
+                assert_no_rotate_ttlv_nodes(child);
+            }
+        }
+    }
+
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_2_1::{
+            kmip_attributes::Attributes as V21Attributes,
+            kmip_objects::ObjectType,
+            kmip_operations::{
+                Create, Export, Get as V21Get, GetAttributeList, GetAttributes as V21GetAttributes,
+                Operation as V21Op, SetAttribute,
+            },
+            kmip_types::{CryptographicAlgorithm, RotateName, UniqueIdentifier},
+        },
+        time_normalize,
+    };
+
+    log_init(option_env!("RUST_LOG"));
+    let client = get_client();
+    let uid = format!("wire-20-filter-{}", uuid::Uuid::new_v4().simple());
+
+    let create_req = RequestMessage {
+        request_header: RequestMessageHeader {
+            protocol_version: ProtocolVersion {
+                protocol_version_major: 2,
+                protocol_version_minor: 1,
+            },
+            batch_count: 2,
+            ..Default::default()
+        },
+        batch_item: vec![
+            RequestMessageBatchItemVersioned::V21(Box::new(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_messages::RequestMessageBatchItem::new(
+                    V21Op::Create(Box::new(Create {
+                        object_type: ObjectType::SymmetricKey,
+                        attributes: V21Attributes {
+                            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                            cryptographic_length: Some(256),
+                            cryptographic_usage_mask: Some(
+                                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::CryptographicUsageMask::Encrypt
+                                    | cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::CryptographicUsageMask::Decrypt,
+                            ),
+                            activation_date: Some(time_normalize().expect("time")),
+                            unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                            rotate_name: Some(RotateName::text(&uid)),
+                            ..Default::default()
+                        },
+                        protection_storage_masks: None,
+                    })),
+                ),
+            )),
+            RequestMessageBatchItemVersioned::V21(Box::new(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_messages::RequestMessageBatchItem::new(
+                    V21Op::SetAttribute(SetAttribute {
+                        unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                        new_attribute: cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_attributes::Attribute::RotateInterval(3600),
+                    }),
+                ),
+            )),
+        ],
+    };
+    let create_resp: ResponseMessage = client
+        .send_request(KmipFlavor::Kmip2, &create_req)
+        .expect("Create keyset failed");
+    for item in &create_resp.batch_item {
+        let ResponseMessageBatchItemVersioned::V21(item) = item else {
+            panic!("expected V21 batch item");
+        };
+        assert_eq!(item.result_status, ResultStatusEnumeration::Success);
+    }
+
+    let id = UniqueIdentifier::TextString(uid);
+    let read_req = RequestMessage {
+        request_header: RequestMessageHeader {
+            protocol_version: ProtocolVersion {
+                protocol_version_major: 2,
+                protocol_version_minor: 0,
+            },
+            batch_count: 4,
+            ..Default::default()
+        },
+        batch_item: vec![
+            RequestMessageBatchItemVersioned::V21(Box::new(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_messages::RequestMessageBatchItem::new(
+                    V21Op::Get(V21Get {
+                        unique_identifier: Some(id.clone()),
+                        ..Default::default()
+                    }),
+                ),
+            )),
+            RequestMessageBatchItemVersioned::V21(Box::new(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_messages::RequestMessageBatchItem::new(
+                    V21Op::GetAttributes(V21GetAttributes {
+                        unique_identifier: Some(id.clone()),
+                        attribute_reference: None,
+                    }),
+                ),
+            )),
+            RequestMessageBatchItemVersioned::V21(Box::new(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_messages::RequestMessageBatchItem::new(
+                    V21Op::GetAttributeList(GetAttributeList {
+                        unique_identifier: Some(id.clone()),
+                    }),
+                ),
+            )),
+            RequestMessageBatchItemVersioned::V21(Box::new(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_messages::RequestMessageBatchItem::new(
+                    V21Op::Export(Export {
+                        unique_identifier: Some(id),
+                        ..Default::default()
+                    }),
+                ),
+            )),
+        ],
+    };
+    let req_bytes = to_ttlv(&read_req)
+        .expect("serialize")
+        .to_bytes(KmipFlavor::Kmip2)
+        .expect("encode");
+    let resp_bytes = client.send_raw_request(&req_bytes).expect("send 2.0");
+    let resp_ttlv = TTLV::from_bytes(&resp_bytes, KmipFlavor::Kmip2).expect("parse 2.0 response");
+    let resp: ResponseMessage = from_ttlv(&resp_ttlv).expect("decode 2.0 ResponseMessage");
+    assert_eq!(
+        resp.response_header.protocol_version.protocol_version_minor,
+        0
+    );
+    assert_eq!(resp.batch_item.len(), 4);
+    for (idx, expected_op) in [
+        cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::OperationEnumeration::Get,
+        cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::OperationEnumeration::GetAttributes,
+        cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::OperationEnumeration::GetAttributeList,
+        cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::OperationEnumeration::Export,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ResponseMessageBatchItemVersioned::V21(item) = &resp.batch_item[idx] else {
+            panic!("expected V21 batch item {idx}");
+        };
+        assert_eq!(item.operation, Some(expected_op));
+        assert_eq!(item.result_status, ResultStatusEnumeration::Success);
+    }
+
+    assert_no_rotate_ttlv_nodes(&resp_ttlv);
+}
