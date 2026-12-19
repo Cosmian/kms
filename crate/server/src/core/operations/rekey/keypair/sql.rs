@@ -265,9 +265,7 @@ impl SqlKeypairRekeyer {
             common_attributes: Some(common_attrs),
             private_key_attributes,
             public_key_attributes,
-            common_protection_storage_masks: None,
-            private_protection_storage_masks: None,
-            public_protection_storage_masks: None,
+            ..Default::default()
         };
 
         let key_pair = spawn_generate_key_pair(

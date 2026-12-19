@@ -10,7 +10,8 @@ pub(crate) use ecdh_kek::{ecdh_kek_rsa_oaep_unwrap, is_ecdh_kek};
 pub(crate) use hsm_transport_key::ensure_hsm_transport_key_on;
 pub(crate) use hsm_transport_key::{ensure_hsm_transport_key, transported_hsm_key};
 pub(crate) use unwrap::{
-    authorize_stored_unwrap, authorize_unwrap_with, unwrap_object, unwrap_stored_object,
+    authorize_oracle_unwrap, authorize_stored_unwrap, authorize_unwrap_with,
+    refuse_distribution_kek, unwrap_object, unwrap_stored_object,
 };
 #[cfg(test)]
 pub(crate) use wrap::{

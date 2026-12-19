@@ -12,7 +12,8 @@ use cosmian_kmip::{
         extra::tagging::{SYSTEM_TAG_CERTIFICATE, SYSTEM_TAG_CERTIFICATE_SERIAL_PREFIX},
         kmip_attributes::Attributes,
         kmip_objects::{Object, ObjectType},
-        kmip_types::RotateName,
+        kmip_operations::LocateDateRange,
+        kmip_types::UniqueIdentifier,
     },
 };
 use cosmian_kms_crypto::{
@@ -20,8 +21,8 @@ use cosmian_kms_crypto::{
     reexport::cosmian_crypto_core::{FixedSizeCBytes, Secret, SymmetricKey, kdf256},
 };
 use cosmian_kms_interfaces::{
-    AtomicOperation, GCM_MAX_INVOCATIONS, InterfaceError, InterfaceResult, KeyInventoryBucket,
-    ObjectHandle, ObjectWithMetadata, ObjectsStore, PermissionsStore, UserId,
+    AtomicOperation, FindOptions, GCM_MAX_INVOCATIONS, InterfaceError, InterfaceResult,
+    KeyInventoryBucket, ObjectHandle, ObjectWithMetadata, ObjectsStore, PermissionsStore, UserId,
 };
 use cosmian_logger::{debug, error, trace, warn};
 use cosmian_sse_memories::{ADDRESS_LENGTH, Address, RedisMemory};
@@ -33,7 +34,7 @@ use super::{
     FINDEX_KEY_LENGTH,
     objects_db::{
         ACTIVE_KEY_COUNT_KEY, DB_KEY_LENGTH, KeyScan, LIVE_COUNT_KEY, ObjectsDB, RedisDbObject,
-        SCAN_BATCH_HINT, keywords_from_attributes,
+        SCAN_BATCH_HINT, attribute_keyword, keywords_from_attributes,
     },
     permissions::PermissionDB,
 };
@@ -42,6 +43,7 @@ use crate::{
     error::{DbError, DbResult},
     stores::{
         REDIS_WITH_FINDEX_MASTER_KEY_LENGTH,
+        attribute_index::{Predicate, criteria, matches},
         migrate::{Migrate, MigrationStep, certificate_serial_tag},
         redis::{
             findex::{CUSTOM_WORD_LENGTH, FindexRedis, IndexedValue, Keyword},
@@ -50,6 +52,10 @@ use crate::{
         },
     },
 };
+
+/// Objects whose `attr::` keywords one backfill chunk inserts together: bounds the memory of the
+/// keyword map while sharing one Findex insert between the objects carrying the same keyword.
+const ATTRIBUTE_INDEX_BACKFILL_CHUNK: usize = 1000;
 
 const REDIS_WITH_FINDEX_MASTER_KEY_DERIVATION_SALT: &[u8; 16] = b"rediswithfindex_";
 const REDIS_WITH_FINDEX_MASTER_DB_KEY_DERIVATION_SALT: &[u8; 2] = b"db";
@@ -85,6 +91,35 @@ struct CrlRecord {
 
 static RESERVE_GCM_INVOCATIONS_SCRIPT: LazyLock<Script> =
     LazyLock::new(|| Script::new(RESERVE_GCM_INVOCATIONS_LUA));
+
+/// Reserve a NIST800-108-C derivation tuple (`KEYS[1]`, set once, never deleted) and raise the
+/// highest counter of its keyset, label and length (`KEYS[2]`) to `ARGV[1]`, atomically.
+/// Returns 1 when reserved, 0 when the tuple was already reserved.
+const RESERVE_DERIVATION_LUA: &str = "
+if not redis.call('SET', KEYS[1], '1', 'NX') then return 0 end
+local max = tonumber(redis.call('GET', KEYS[2]) or '-1')
+if tonumber(ARGV[1]) > max then redis.call('SET', KEYS[2], ARGV[1]) end
+return 1
+";
+
+static RESERVE_DERIVATION_SCRIPT: LazyLock<Script> =
+    LazyLock::new(|| Script::new(RESERVE_DERIVATION_LUA));
+
+/// `derivation_reservations::<length>::<counter>::<label digest>::<master uid>`: the fixed-shape
+/// parts first, so the free-form UID (which holds `::`) cannot make two keys collide.
+fn derivation_reservation_key(
+    master_uid: &str,
+    label_digest: &str,
+    length_bits: u32,
+    counter: u32,
+) -> String {
+    format!("derivation_reservations::{length_bits}::{counter}::{label_digest}::{master_uid}")
+}
+
+/// `derivation_max_counter::<length>::<label digest>::<keyset base>`.
+fn derivation_max_counter_key(keyset_base: &str, label_digest: &str, length_bits: u32) -> String {
+    format!("derivation_max_counter::{length_bits}::{label_digest}::{keyset_base}")
+}
 
 const GCM_INVOCATIONS_KEY_PREFIX: &str = "gcm_invocations::";
 
@@ -382,18 +417,238 @@ fn has_all_keywords<'a>(
     keywords.into_iter().all(|keyword| stored.contains(keyword))
 }
 
-/// `true` if the stored object satisfies a type-only `Rotate Name` filter (KMIP 2.1 §6.1.28):
-/// it has a rotate name of that type, whatever its value. A type-only filter has no index
-/// keyword, so it is checked on the stored object.
-fn has_rotate_name_of_type(object: &RedisDbObject, filter: &RotateName) -> bool {
-    object
-        .attributes
-        .as_ref()
-        .and_then(|attributes| attributes.rotate_name.as_ref())
-        .is_some_and(|stored| stored.rotate_name_type == filter.rotate_name_type)
+/// `true` if `uid` is the requested unique identifier, or the filter has none.
+fn has_requested_uid(uid: &str, attributes: Option<&Attributes>) -> bool {
+    !matches!(
+        attributes.and_then(|a| a.unique_identifier.as_ref()),
+        Some(UniqueIdentifier::TextString(wanted)) if wanted != uid
+    )
 }
 
 impl RedisWithFindex {
+    /// Locate on the Findex index. The equality criteria are searched as `attr::` keywords; every
+    /// criterion (ranges, usage masks, `>=` limits, instance correlation) is then evaluated
+    /// exactly on the attributes of the candidates, which also discards stale index hits.
+    async fn find_matching(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        user: &UserId,
+        user_must_be_owner: bool,
+        vendor_id: &str,
+        date_ranges: &[LocateDateRange],
+    ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        let no_attributes = Attributes::default();
+        let criteria = criteria(
+            researched_attributes.unwrap_or(&no_attributes),
+            vendor_id,
+            date_ranges,
+        )?;
+        let mut keywords = researched_attributes.map_or_else(HashSet::new, |attributes| {
+            let tags = attributes.get_tags(vendor_id);
+            trace!("find: tags: {tags:?}");
+            let mut keywords = tags
+                .iter()
+                .map(|tag| Keyword::from(tag.as_bytes()))
+                .collect::<HashSet<Keyword>>();
+            // index some of the attributes
+            keywords.extend(keywords_from_attributes(attributes));
+            keywords
+        });
+        // keywords searched in the index, in addition to the ones every candidate must hold
+        let mut search_keywords = keywords.clone();
+        for leaf in criteria.iter().flat_map(|c| &c.leaves) {
+            if let Predicate::Eq(value) = &leaf.pred {
+                search_keywords.insert(Keyword::from(
+                    format!("attr::{}\u{1f}{value}", leaf.name).as_bytes(),
+                ));
+            }
+        }
+        if user_must_be_owner {
+            trace!("find: user must be owner");
+            keywords.insert(Keyword::from(user.as_bytes()));
+            search_keywords.insert(Keyword::from(user.as_bytes()));
+        }
+        // if the user is not the owner, we need to check the permissions
+        let permissions: HashMap<String, _> = if user_must_be_owner {
+            HashMap::new()
+        } else {
+            self.permission_db
+                .list_user_permissions(&FindexUserId(user.as_str().to_owned()))
+                .await?
+                .into_iter()
+                .map(|(k, v)| (k.0, v))
+                .collect()
+        };
+
+        let uids = if search_keywords.is_empty() {
+            // Nothing is searchable (an empty filter, or only ranges): the candidates are the
+            // objects the user owns or was granted.
+            let owned = self
+                .findex
+                .search(&Keyword::from(user.as_bytes()))
+                .await
+                .map_err(|e| db_error!(format!("Error while searching for owner: {e:?}")))?;
+            let mut uids = owned
+                .iter()
+                .map(|uid| {
+                    String::from_utf8(uid.to_vec())
+                        .map_err(|e| db_error!(format!("Invalid uid. Error: {e:?}")))
+                })
+                .collect::<DbResult<HashSet<String>>>()?;
+            uids.extend(permissions.keys().cloned());
+            uids
+        } else {
+            // search the keywords in the index
+            let mut uids_per_keyword = HashMap::with_capacity(search_keywords.len());
+            for keyword in &search_keywords {
+                let search_result = self
+                    .findex
+                    .search(keyword)
+                    .await
+                    .map_err(|e| db_error!(format!("Error while searching for tags: {e:?}")))?;
+                uids_per_keyword.insert(keyword, search_result);
+            }
+            let indexed_values_set: Vec<HashSet<&IndexedValue>> = uids_per_keyword
+                .values()
+                .map(|set| set.iter().collect::<HashSet<_>>())
+                .collect();
+            // we want the intersection of all the results
+            intersect_all_refs(&indexed_values_set)
+                .into_iter()
+                .collect::<HashSet<&IndexedValue>>()
+                .into_iter()
+                .map(|uid| {
+                    String::from_utf8(uid.to_vec())
+                        .map_err(|e| db_error!(format!("Invalid uid. Error: {e:?}")))
+                })
+                .collect::<DbResult<HashSet<String>>>()?
+        };
+        trace!("find: uids before permissions: {:?}", uids);
+
+        // fetch the corresponding objects
+        let redis_db_objects = self.objects_db.objects_get(&uids).await?;
+        let mut rows = Vec::new();
+        for (uid, redis_db_object) in redis_db_objects {
+            if !(has_all_keywords(&redis_db_object, &keywords)
+                && has_requested_uid(&uid, researched_attributes)
+                && state.is_none_or(|state| redis_db_object.state == state)
+                && (redis_db_object.owner == *user || permissions.contains_key(&uid)))
+            {
+                continue;
+            }
+            if !criteria.is_empty() && !matches(&redis_db_object.index_entries()?, &criteria) {
+                continue;
+            }
+            rows.push(Self::found_row(uid, &redis_db_object));
+        }
+        Ok(rows)
+    }
+
+    /// Locate for `CryptoOfficer`: no user filter, so a full scan of the object store.
+    async fn find_all_matching(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        vendor_id: &str,
+        date_ranges: &[LocateDateRange],
+    ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        let no_attributes = Attributes::default();
+        let criteria = criteria(
+            researched_attributes.unwrap_or(&no_attributes),
+            vendor_id,
+            date_ranges,
+        )?;
+        let tags = researched_attributes.map_or_else(HashSet::new, |a| a.get_tags(vendor_id));
+        // Redis does not support a bypass-all-user-filtering scan via Findex.
+        // Fall back to a full SCAN of the object store and filter by attributes/state.
+        let mut rows = Vec::new();
+        for (uid, obj) in self.objects_db.scan_all_objects().await? {
+            if state.is_some_and(|s| obj.state != s)
+                || !has_requested_uid(&uid, researched_attributes)
+            {
+                continue;
+            }
+            if !tags.is_empty() {
+                // The stored tag set is the reference (see `retrieve_tags`); the JSON copy in
+                // the attributes can be stale. Only objects written before the tag set was
+                // stored fall back to the copy.
+                let obj_tags = obj.tags.as_ref().map_or_else(
+                    || {
+                        std::borrow::Cow::Owned(
+                            obj.object
+                                .attributes()
+                                .map(|a| a.get_tags(vendor_id))
+                                .unwrap_or_default(),
+                        )
+                    },
+                    std::borrow::Cow::Borrowed,
+                );
+                if !tags.iter().all(|t| obj_tags.contains(t)) {
+                    continue;
+                }
+            }
+            if !criteria.is_empty() && !matches(&obj.index_entries()?, &criteria) {
+                continue;
+            }
+            rows.push(Self::found_row(uid, &obj));
+        }
+        Ok(rows)
+    }
+
+    fn found_row(uid: String, object: &RedisDbObject) -> (String, State, Attributes) {
+        let attributes = object
+            .object
+            .attributes()
+            .cloned()
+            .unwrap_or_else(|_| Attributes {
+                object_type: Some(object.object.object_type()),
+                ..Default::default()
+            });
+        (uid, object.state, attributes)
+    }
+
+    /// Index every attribute of the stored objects under its `attr::` keywords.
+    ///
+    /// Run at every start, not once: an older KMS (rolling upgrade, or a downgrade followed by an
+    /// upgrade) writes objects without the keywords, which no equality filter could ever find
+    /// again. Re-inserting an indexed keyword is idempotent.
+    pub(crate) async fn backfill_attribute_index(&self) -> DbResult<()> {
+        let objects = self.objects_db.scan_all_objects().await?;
+        for chunk in objects.chunks(ATTRIBUTE_INDEX_BACKFILL_CHUNK) {
+            let mut by_keyword: HashMap<Keyword, Vec<IndexedValue>> = HashMap::new();
+            for (uid, object) in chunk {
+                let uid = IndexedValue::from(uid.as_bytes());
+                for entry in object.index_entries()? {
+                    by_keyword
+                        .entry(attribute_keyword(&entry))
+                        .or_default()
+                        .push(uid.clone());
+                }
+            }
+            for (keyword, uids) in by_keyword {
+                self.findex.insert(keyword, uids).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove the `attr::` keywords of `uid`, as an older KMS that does not write them leaves
+    /// an object (see the reconcile test).
+    #[cfg(test)]
+    pub(crate) async fn drop_attribute_keywords(&self, uid: &str) -> DbResult<()> {
+        let Some(object) = self.objects_db.object_get(uid).await? else {
+            return Ok(());
+        };
+        let indexed = IndexedValue::from(uid.as_bytes());
+        for entry in object.index_entries()? {
+            self.findex
+                .delete(attribute_keyword(&entry), [indexed.clone()])
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Run a full key scan and replace the cached snapshot with it.
     async fn refresh_key_scan(&self) -> DbResult<KeyScan> {
         let scan = self.objects_db.scan_keys().await?;
@@ -1339,105 +1594,38 @@ impl ObjectsStore for RedisWithFindex {
         user_must_be_owner: bool,
         vendor_id: &str,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
-        // A type-only rotate-name filter adds no keyword: it narrows the keyword matches below.
-        // Redis-findex cannot enumerate "every object with a rotate name" without scanning the
-        // store, which a non-administrator Locate must not trigger, so such a filter returns
-        // nothing unless combined with another indexed attribute.
-        // The type is checked on the stored object for every rotate-name filter (the keyword
-        // carries the value only), so a `URI` filter never matches a stored text name.
-        let rotate_name_filter =
-            researched_attributes.and_then(|attributes| attributes.rotate_name.as_ref());
-        let mut keywords = {
-            researched_attributes.map_or_else(HashSet::new, |attributes| {
-                let tags = attributes.get_tags(vendor_id);
-                trace!("find: tags: {tags:?}");
-                let mut keywords = tags
-                    .iter()
-                    .map(|tag| Keyword::from(tag.as_bytes()))
-                    .collect::<HashSet<Keyword>>();
-                // index some of the attributes
-                keywords.extend(keywords_from_attributes(attributes));
-                keywords
-            })
-        };
-        if user_must_be_owner {
-            trace!("find: user must be owner");
-            keywords.insert(Keyword::from(user.as_bytes()));
-        }
-        // if there are now keywords, we return an empty list
-        if keywords.is_empty() {
-            return Ok(vec![]);
-        }
-        // search the keywords in the index
-        let mut uids_per_keyword = HashMap::with_capacity(keywords.len());
-        for keyword in &keywords {
-            let search_result = self
-                .findex
-                .search(keyword)
-                .await
-                .map_err(|e| db_error!(format!("Error while searching for tags: {e:?}")))?;
-            uids_per_keyword.insert(keyword, search_result);
-        }
+        self.find_matching(
+            researched_attributes,
+            state,
+            user,
+            user_must_be_owner,
+            vendor_id,
+            &[],
+        )
+        .await
+    }
 
-        let indexed_values_set: Vec<HashSet<&IndexedValue>> = uids_per_keyword
-            .values()
-            .map(|set| set.iter().collect::<HashSet<_>>())
-            .collect();
-        // we want the intersection of all the results
-        let uids = intersect_all_refs(&indexed_values_set)
-            .into_iter()
-            .collect::<HashSet<&IndexedValue>>();
-
-        let uids = uids
-            .into_iter()
-            .map(|uid| {
-                String::from_utf8(uid.to_vec())
-                    .map_err(|e| db_error!(format!("Invalid uid. Error: {e:?}")))
-            })
-            .collect::<DbResult<HashSet<String>>>()?;
-        trace!("find: uids before permissions: {:?}", uids);
-        // if the user is not the owner, we need to check the permissions
-        let permissions = if user_must_be_owner {
-            HashMap::new()
-        } else {
-            self.permission_db
-                .list_user_permissions(&FindexUserId(user.as_str().to_owned()))
-                .await?
-                .into_iter()
-                .map(|(k, v)| (k.0, v))
-                .collect()
-        };
-
-        // fetch the corresponding objects
-        let redis_db_objects = self.objects_db.objects_get(&uids).await?;
-        Ok(redis_db_objects
-            .into_iter()
-            .filter(|(uid, redis_db_object)| {
-                has_all_keywords(redis_db_object, &keywords)
-                    && rotate_name_filter
-                        .is_none_or(|filter| has_rotate_name_of_type(redis_db_object, filter))
-                    && state.is_none_or(|state| redis_db_object.state == state)
-                    && (if redis_db_object.owner == *user {
-                        true
-                    } else {
-                        permissions.contains_key(uid)
-                    })
-            })
-            .map(|(uid, redis_db_object)| {
-                (
-                    uid,
-                    redis_db_object.state,
-                    redis_db_object
-                        .object
-                        .attributes()
-                        .cloned()
-                        .unwrap_or_else(|_| Attributes {
-                            object_type: Some(redis_db_object.object.object_type()),
-                            ..Default::default()
-                        }),
-                )
-            })
-            .collect())
+    async fn find_with_options(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        user: &UserId,
+        user_must_be_owner: bool,
+        vendor_id: &str,
+        options: &FindOptions,
+    ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        let mut rows = self
+            .find_matching(
+                researched_attributes,
+                state,
+                user,
+                user_must_be_owner,
+                vendor_id,
+                &options.date_ranges,
+            )
+            .await?;
+        options.apply(state, &mut rows);
+        Ok(rows)
     }
 
     async fn find_all(
@@ -1446,97 +1634,27 @@ impl ObjectsStore for RedisWithFindex {
         state: Option<State>,
         vendor_id: &str,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
-        // Redis does not support a bypass-all-user-filtering scan via Findex.
-        // Fall back to a full SCAN of the object store and filter by attributes/state.
-        let all_objects = self.objects_db.scan_all_objects().await?;
-        let results = all_objects
-            .into_iter()
-            .filter(|(_uid, obj)| {
-                if state.is_some_and(|s| obj.state != s) {
-                    return false;
-                }
-                if let Some(attrs) = researched_attributes {
-                    // Filter by object_type if specified.
-                    if let Some(required_type) = attrs.object_type
-                        && obj.object_type != required_type
-                    {
-                        return false;
-                    }
+        self.find_all_matching(researched_attributes, state, vendor_id, &[])
+            .await
+    }
 
-                    // Filter by tags if specified.
-                    let tags = attrs.get_tags(vendor_id);
-                    if !tags.is_empty() {
-                        // The stored tag set is the reference (see `retrieve_tags`); the JSON
-                        // copy in the attributes can be stale. Only objects written before the
-                        // tag set was stored fall back to the copy.
-                        let obj_tags = obj.tags.as_ref().map_or_else(
-                            || {
-                                std::borrow::Cow::Owned(
-                                    obj.object
-                                        .attributes()
-                                        .map(|a| a.get_tags(vendor_id))
-                                        .unwrap_or_default(),
-                                )
-                            },
-                            std::borrow::Cow::Borrowed,
-                        );
-                        if !tags.iter().all(|t| obj_tags.contains(t)) {
-                            return false;
-                        }
-                    }
-
-                    // Filter by link attributes if specified — each required link must
-                    // appear in the object's own link list (matched by type and identifier).
-                    // Use the dedicated `attributes` field (covers Certificate objects
-                    // which have no key block and would return an error from
-                    // `obj.object.attributes()`).
-                    if let Some(required_links) = &attrs.link
-                        && !required_links.is_empty()
-                    {
-                        let obj_links = obj
-                            .attributes
-                            .as_ref()
-                            .and_then(|a| a.link.as_deref())
-                            .unwrap_or(&[]);
-                        for req in required_links {
-                            let found = obj_links.iter().any(|l| {
-                                l.link_type == req.link_type
-                                    && l.linked_object_identifier == req.linked_object_identifier
-                            });
-                            if !found {
-                                return false;
-                            }
-                        }
-                    }
-
-                    // Filter by rotate_name if specified.
-                    if let Some(required_rotate_name) = &attrs.rotate_name {
-                        let matches = if required_rotate_name.value().is_some() {
-                            obj.attributes.as_ref().and_then(|a| a.rotate_name.as_ref())
-                                == Some(required_rotate_name)
-                        } else {
-                            has_rotate_name_of_type(obj, required_rotate_name)
-                        };
-                        if !matches {
-                            return false;
-                        }
-                    }
-                }
-                true
-            })
-            .map(|(uid, obj)| {
-                let attrs = obj
-                    .object
-                    .attributes()
-                    .cloned()
-                    .unwrap_or_else(|_| Attributes {
-                        object_type: Some(obj.object.object_type()),
-                        ..Default::default()
-                    });
-                (uid, obj.state, attrs)
-            })
-            .collect();
-        Ok(results)
+    async fn find_all_with_options(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        vendor_id: &str,
+        options: &FindOptions,
+    ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        let mut rows = self
+            .find_all_matching(
+                researched_attributes,
+                state,
+                vendor_id,
+                &options.date_ranges,
+            )
+            .await?;
+        options.apply(state, &mut rows);
+        Ok(rows)
     }
 
     async fn find_by_rotate_name(
@@ -1747,6 +1865,54 @@ impl ObjectsStore for RedisWithFindex {
             .await
             .map_err(|e| {
                 InterfaceError::Default(format!("Failed to delete AES-GCM invocations: {e}"))
+            })
+    }
+
+    async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> InterfaceResult<bool> {
+        RESERVE_DERIVATION_SCRIPT
+            .key(derivation_reservation_key(
+                master_uid,
+                label_digest,
+                length_bits,
+                counter,
+            ))
+            .key(derivation_max_counter_key(
+                keyset_base,
+                label_digest,
+                length_bits,
+            ))
+            .arg(counter)
+            .invoke_async::<u8>(&mut self.mgr.clone())
+            .await
+            .map(|reserved| reserved == 1)
+            .map_err(|e| {
+                InterfaceError::Default(format!("Failed to reserve a key derivation: {e}"))
+            })
+    }
+
+    async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> InterfaceResult<Option<u32>> {
+        redis::cmd("GET")
+            .arg(derivation_max_counter_key(
+                keyset_base,
+                label_digest,
+                length_bits,
+            ))
+            .query_async::<Option<u32>>(&mut self.mgr.clone())
+            .await
+            .map_err(|e| {
+                InterfaceError::Default(format!("Failed to read the key derivation counter: {e}"))
             })
     }
 

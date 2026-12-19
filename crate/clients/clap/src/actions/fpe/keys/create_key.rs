@@ -8,7 +8,10 @@ use cosmian_kms_client::{
 };
 
 use crate::{
-    actions::{console, shared::ValidityDateArgs},
+    actions::{
+        console,
+        shared::{ValidityDateArgs, VendorAttributeArgs},
+    },
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
@@ -31,6 +34,10 @@ pub struct CreateKeyAction {
     /// Optional activation and deactivation dates of the new key.
     #[clap(flatten)]
     pub validity_dates: ValidityDateArgs,
+
+    /// Optional custom (vendor) attributes of the new object.
+    #[clap(flatten)]
+    pub vendor_attributes: VendorAttributeArgs,
 }
 
 impl CreateKeyAction {
@@ -56,6 +63,8 @@ impl CreateKeyAction {
         )?;
         self.validity_dates
             .apply(&mut create_key_request.attributes)?;
+        self.vendor_attributes
+            .apply(&mut create_key_request.attributes);
         let unique_identifier = kms_rest_client
             .create(create_key_request)
             .await

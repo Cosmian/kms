@@ -9,7 +9,10 @@ use cosmian_kmip::kmip_2_1::{
 use cosmian_kms_client::KmsClient;
 
 use crate::{
-    actions::{console, shared::ValidityDateArgs},
+    actions::{
+        console,
+        shared::{ValidityDateArgs, VendorAttributeArgs},
+    },
     cli_bail,
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
@@ -43,6 +46,10 @@ pub struct CreateOpaqueObjectAction {
     /// Optional activation and deactivation dates of the new object.
     #[clap(flatten)]
     pub validity_dates: ValidityDateArgs,
+
+    /// Optional custom (vendor) attributes of the new object.
+    #[clap(flatten)]
+    pub vendor_attributes: VendorAttributeArgs,
 }
 
 #[derive(Clone, Debug, Default, ValueEnum)]
@@ -89,6 +96,7 @@ impl CreateOpaqueObjectAction {
         )?;
         // `import_object_request` stamps activation = now: override it afterwards
         self.validity_dates.apply(&mut req.attributes)?;
+        self.vendor_attributes.apply(&mut req.attributes);
         let uid = kms_rest_client
             .import(req)
             .await

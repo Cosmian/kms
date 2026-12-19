@@ -422,7 +422,7 @@ impl ExportAuditAction {
 ///
 /// With `--prev-hash`, the first event of the file must chain to that hash (any `id`),
 /// so a rotated segment can be verified without its predecessor.
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Default)]
 #[clap(verbatim_doc_comment)]
 pub struct VerifyAuditAction {
     #[clap(flatten)]
@@ -1348,10 +1348,7 @@ mod tests {
                 path: Some(path),
                 ..Default::default()
             },
-            verbose: false,
-            prev_hash: None,
-            checkpoint_key: vec![],
-            tsa_ca: None,
+            ..Default::default()
         }
     }
 
@@ -2421,10 +2418,8 @@ mod tests {
                 audit_instance_id: Some(instance_id),
                 ..Default::default()
             },
-            verbose: false,
-            prev_hash: None,
             checkpoint_key: vec![key_path.clone()],
-            tsa_ca: None,
+            ..Default::default()
         };
         let mut out = Vec::new();
         action.run_with_writer(&mut out).unwrap();
@@ -2473,10 +2468,7 @@ mod tests {
                 audit_instance_id: Some(instance_id.clone()),
                 ..Default::default()
             },
-            verbose: false,
-            prev_hash: None,
-            checkpoint_key: vec![],
-            tsa_ca: None,
+            ..Default::default()
         };
         let mut out = Vec::new();
         let err = action.run_with_writer(&mut out).unwrap_err();
@@ -2507,10 +2499,7 @@ mod tests {
                 audit_instance_id: Some(instance_id.clone()),
                 ..Default::default()
             },
-            verbose: false,
-            prev_hash: None,
-            checkpoint_key: vec![],
-            tsa_ca: None,
+            ..Default::default()
         };
         let mut out = Vec::new();
         let err = action.run_with_writer(&mut out).unwrap_err();
@@ -2540,10 +2529,7 @@ mod tests {
                 audit_instance_id: Some(instance_id.clone()),
                 ..Default::default()
             },
-            verbose: false,
-            prev_hash: None,
-            checkpoint_key: vec![],
-            tsa_ca: None,
+            ..Default::default()
         };
         let mut out = Vec::new();
         let err = action.run_with_writer(&mut out).unwrap_err();
@@ -2576,10 +2562,7 @@ mod tests {
                 audit_instance_id: None,
                 ..Default::default()
             },
-            verbose: false,
-            prev_hash: None,
-            checkpoint_key: vec![],
-            tsa_ca: None,
+            ..Default::default()
         };
         let mut out = Vec::new();
         let err = action.run_with_writer(&mut out).unwrap_err();
@@ -2620,10 +2603,7 @@ mod tests {
                 audit_instance_id: Some(unknown_instance_id.clone()),
                 ..Default::default()
             },
-            verbose: false,
-            prev_hash: None,
-            checkpoint_key: vec![],
-            tsa_ca: None,
+            ..Default::default()
         };
         let mut out = Vec::new();
         let err = action.run_with_writer(&mut out).unwrap_err();
@@ -2645,10 +2625,7 @@ mod tests {
                 audit_instance_id: Some(instance_id.clone()),
                 ..Default::default()
             },
-            verbose: false,
-            prev_hash: None,
-            checkpoint_key: vec![],
-            tsa_ca: None,
+            ..Default::default()
         };
         let mut out = Vec::new();
         action.run_with_writer(&mut out).unwrap();

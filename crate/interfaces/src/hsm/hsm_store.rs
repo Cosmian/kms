@@ -15,7 +15,10 @@ use cosmian_kmip::{
     kmip_2_1::{
         extra::{
             VENDOR_ATTR_HSM_LABEL,
-            tagging::{SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_PUBLIC_KEY, SYSTEM_TAG_SYMMETRIC_KEY},
+            tagging::{
+                SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_PUBLIC_KEY, SYSTEM_TAG_SYMMETRIC_KEY,
+                VENDOR_ATTR_TAG,
+            },
         },
         kmip_attributes::Attributes,
         kmip_data_structures::{KeyBlock, KeyMaterial as KmipKeyMaterial, KeyValue},
@@ -35,7 +38,8 @@ use crate::{
     FindOptions, HSM, HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm, HsmObject,
     HsmObjectFilter, InterfaceError, InterfaceResult, KeyInventoryBucket, KeyMaterial, KeyType,
     KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, ObjectWithMetadata, ObjectsStore,
-    RotationSchedule, RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, UserId,
+    RotationSchedule, RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, Sp800108Derivation,
+    UserId,
     crypto_oracle::{EncryptedContent, KeyMetadata, KeyUsageFlags},
 };
 
@@ -234,6 +238,12 @@ impl HsmStore {
         if limit == 0 {
             return Ok(uids);
         }
+        // The HSM keeps no Date attributes besides its validity dates: answering without the
+        // range would return keys outside it.
+        if !options.date_ranges.is_empty() {
+            debug!("Unsupported attribute for HSMs: date ranges");
+            return Ok(uids);
+        }
         let mut search_attributes = researched_attributes.cloned().unwrap_or_else(|| {
             debug!("No researched_attributes provided. Defaulting to empty filter attributes");
             Attributes::default()
@@ -359,6 +369,30 @@ impl HsmStore {
         }
         Ok(uids)
     }
+
+    /// The key id of `uid`, which must be on this store's prefix and on `slot_id`.
+    fn same_slot_key(&self, uid: &str, slot_id: usize, other_uid: &str) -> InterfaceResult<String> {
+        let (uid_slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        if uid_slot_id != slot_id {
+            return Err(InterfaceError::InvalidRequest(format!(
+                "{uid} and {other_uid} must be on the same HSM slot"
+            )));
+        }
+        Ok(key_id)
+    }
+
+    /// `hsm-bound` key distribution needs key templates: refuse on an HSM without them.
+    fn ensure_distribution_support(&self) -> InterfaceResult<()> {
+        if self.hsm.supports_key_templates() {
+            Ok(())
+        } else {
+            Err(InterfaceError::NotSupported(format!(
+                "HSM {} does not support CKA_DERIVE_TEMPLATE/CKA_UNWRAP_TEMPLATE, required for \
+                 hsm-bound key distribution",
+                self.prefix
+            )))
+        }
+    }
 }
 
 #[async_trait(?Send)]
@@ -406,18 +440,55 @@ impl ObjectsStore for HsmStore {
                 "Symmetric key must have a cryptographic length specified".to_owned(),
             )
         })?;
-        self.hsm
-            .create_key(
-                slot_id,
-                key_id.as_bytes(),
-                HsmKeyAlgorithm::AES,
-                usize::try_from(*key_length).map_err(|e| {
-                    InterfaceError::InvalidRequest(format!("Invalid key length: {e}"))
-                })?,
-                attributes.sensitive.unwrap_or(false),
-                tags,
-            )
-            .await?;
+        let key_length_in_bits = usize::try_from(*key_length)
+            .map_err(|e| InterfaceError::InvalidRequest(format!("Invalid key length: {e}")))?;
+        // A mask with `DeriveKey` makes a master key for in-HSM derivation; any other mask keeps
+        // the default template (every usage allowed).
+        if let Some(mask) = attributes
+            .cryptographic_usage_mask
+            .filter(|mask| mask.contains(CryptographicUsageMask::DeriveKey))
+        {
+            if mask != CryptographicUsageMask::DeriveKey {
+                return Err(InterfaceError::InvalidRequest(
+                    "An HSM master key must have DeriveKey as its only Cryptographic Usage Mask \
+                     bit"
+                    .to_owned(),
+                ));
+            }
+            if attributes.sensitive == Some(false) {
+                return Err(InterfaceError::InvalidRequest(
+                    "An HSM master key must be sensitive".to_owned(),
+                ));
+            }
+            if !self.hsm.supports_key_templates() {
+                return Err(InterfaceError::NotSupported(format!(
+                    "HSM {} does not support CKA_DERIVE_TEMPLATE/CKA_UNWRAP_TEMPLATE, required for \
+                     hsm-bound key distribution",
+                    self.prefix
+                )));
+            }
+            self.hsm
+                .create_key_with_usage(
+                    slot_id,
+                    key_id.as_bytes(),
+                    HsmKeyAlgorithm::AES,
+                    key_length_in_bits,
+                    KeyUsageFlags::DERIVE,
+                    tags,
+                )
+                .await?;
+        } else {
+            self.hsm
+                .create_key(
+                    slot_id,
+                    key_id.as_bytes(),
+                    HsmKeyAlgorithm::AES,
+                    key_length_in_bits,
+                    attributes.sensitive.unwrap_or(false),
+                    tags,
+                )
+                .await?;
+        }
         self.write_requested_validity(slot_id, &[&key_id], attributes)
             .await?;
         debug!("Created HSM AES Key of length {key_length} with id {uid}",);
@@ -1290,6 +1361,94 @@ impl CryptoOracle for HsmStore {
             .await
     }
 
+    fn supports_key_templates(&self) -> bool {
+        self.hsm.supports_key_templates()
+    }
+
+    async fn is_distribution_kek(&self, uid: &str) -> InterfaceResult<bool> {
+        let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        if self
+            .hsm
+            .has_unwrap_template(slot_id, key_id.as_bytes())
+            .await?
+        {
+            return Ok(true);
+        }
+        // A token that cannot store templates (Kryoptic) never reports one: fall back to the
+        // KEK profile, so a conforming key there is still never opened by the KMS. An HSM
+        // failure stays an error (the caller refuses).
+        match self
+            .hsm
+            .check_distribution_kek(slot_id, key_id.as_bytes(), uid)
+            .await
+        {
+            Ok(()) => Ok(true),
+            // an HSM without key distribution cannot hold a distribution KEK
+            Err(InterfaceError::InvalidRequest(_) | InterfaceError::NotSupported(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn derive_and_wrap(
+        &self,
+        base_uid: &str,
+        wrapping_uid: &str,
+        derivation: Sp800108Derivation<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        if !matches!(derivation.length_in_bits, 128 | 256) {
+            return Err(InterfaceError::InvalidRequest(format!(
+                "NIST800-108-C derives 128 or 256 bit keys, not {}",
+                derivation.length_in_bits
+            )));
+        }
+        let (slot_id, base_key_id) = parse_uid_with_prefix(base_uid, &self.prefix)?;
+        let wrapping_key_id = self.same_slot_key(wrapping_uid, slot_id, base_uid)?;
+        self.ensure_distribution_support()?;
+        if !self.hsm.supports_sp800_108_counter_kdf(slot_id).await? {
+            return Err(InterfaceError::NotSupported(format!(
+                "HSM {} does not support CKM_SP800_108_COUNTER_KDF (NIST SP 800-108 counter mode)",
+                self.prefix
+            )));
+        }
+        self.hsm
+            .check_distribution_kek(slot_id, wrapping_key_id.as_bytes(), wrapping_uid)
+            .await?;
+        self.hsm
+            .derive_and_wrap(
+                slot_id,
+                base_key_id.as_bytes(),
+                wrapping_key_id.as_bytes(),
+                derivation,
+            )
+            .await
+    }
+
+    async fn unwrap_key(
+        &self,
+        uid: &str,
+        unwrapping_uid: &str,
+        wrapped: &[u8],
+        usage: KeyUsageFlags,
+        tags: &HashSet<String>,
+    ) -> InterfaceResult<()> {
+        let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        let unwrapping_key_id = self.same_slot_key(unwrapping_uid, slot_id, uid)?;
+        self.ensure_distribution_support()?;
+        self.hsm
+            .check_distribution_kek(slot_id, unwrapping_key_id.as_bytes(), unwrapping_uid)
+            .await?;
+        self.hsm
+            .unwrap_key(
+                slot_id,
+                unwrapping_key_id.as_bytes(),
+                key_id.as_bytes(),
+                wrapped,
+                usage,
+                tags,
+            )
+            .await
+    }
+
     async fn rewrap_under_ecdh(
         &self,
         ec_uid: &str,
@@ -1584,6 +1743,7 @@ fn usage_mask_from_flags(key_type: &KeyType, flags: KeyUsageFlags) -> Cryptograp
         (KeyUsageFlags::DECRYPT, CryptographicUsageMask::Decrypt),
         (KeyUsageFlags::WRAP, CryptographicUsageMask::WrapKey),
         (KeyUsageFlags::UNWRAP, CryptographicUsageMask::UnwrapKey),
+        (KeyUsageFlags::DERIVE, CryptographicUsageMask::DeriveKey),
         (
             KeyUsageFlags::SIGN,
             if is_aes {
@@ -1922,7 +2082,7 @@ fn build_find_attributes(meta: &Option<KeyMetadata>, filter: HsmObjectFilter) ->
 }
 
 fn check_basic_compatibility(
-    _vendor_id: &str,
+    vendor_id: &str,
     researched_attributes: &Attributes,
     state: Option<State>,
 ) -> InterfaceResult<()> {
@@ -1938,6 +2098,18 @@ fn check_basic_compatibility(
     if researched_attributes.link.is_some() {
         return Err(InterfaceError::Default(
             "Unsupported attribute for HSMs: link".to_owned(),
+        ));
+    }
+
+    // Tags are served from the HSM key metadata; any other Vendor Attribute is not stored there.
+    if researched_attributes
+        .vendor_attributes
+        .iter()
+        .flatten()
+        .any(|va| !(va.vendor_identification == vendor_id && va.attribute_name == VENDOR_ATTR_TAG))
+    {
+        return Err(InterfaceError::Default(
+            "Unsupported attribute for HSMs: vendor_attributes".to_owned(),
         ));
     }
 
@@ -2973,6 +3145,47 @@ mod tests {
             matches!(result, Err(InterfaceError::Default(ref msg)) if msg.contains("name")),
             "Expected name attribute to be rejected for HSM, got: {result:?}"
         );
+    }
+
+    #[test]
+    fn test_vendor_attribute_filter_rejected_for_hsm() {
+        let mut attrs = Attributes::default();
+        attrs.add_vendor_attribute(cosmian_kmip::kmip_2_1::kmip_types::VendorAttribute {
+            vendor_identification: "acme".to_owned(),
+            attribute_name: "department".to_owned(),
+            attribute_value: VendorAttributeValue::TextString("finance".to_owned()),
+        });
+        let result = check_basic_compatibility("cosmian", &attrs, None);
+        assert!(
+            matches!(result, Err(InterfaceError::Default(ref msg)) if msg.contains("vendor_attributes")),
+            "Expected vendor attributes to be rejected for HSM, got: {result:?}"
+        );
+    }
+
+    /// A date range cannot be honoured: the HSM is not even queried (the mock has no
+    /// expectation, so any call would fail the test) and nothing matches.
+    #[tokio::test]
+    async fn test_date_range_filter_returns_nothing_for_hsm() {
+        use cosmian_kmip::kmip_2_1::kmip_operations::LocateDateRange;
+        let store = HsmStore::new(
+            Arc::new(MockHsm::new()),
+            &["admin".to_owned()],
+            "cosmian",
+            "hsm",
+        );
+        let options = FindOptions {
+            date_ranges: vec![LocateDateRange {
+                attribute_name: "ActivationDate".to_owned(),
+                start: time::OffsetDateTime::UNIX_EPOCH,
+                end: time::OffsetDateTime::UNIX_EPOCH,
+            }],
+            ..FindOptions::default()
+        };
+        let found = store
+            .find_matching(None, None, "cosmian", &options)
+            .await
+            .expect("find_matching");
+        assert_eq!(found.len(), 0);
     }
 
     /// Locate with no Name filter should be compatible (basic `SymmetricKey` search).

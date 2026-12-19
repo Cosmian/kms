@@ -53,10 +53,7 @@ fn override_allowlists_can_tighten_policy() {
             hashing_algorithm: Some(HashingAlgorithm::SHA256),
             ..Default::default()
         },
-        data: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     });
     assert_policy_denied(enforce(&params, "Hash", &op_hash));
 

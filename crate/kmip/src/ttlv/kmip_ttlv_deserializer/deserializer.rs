@@ -20,6 +20,7 @@ use crate::{
             offset_date_time_deserializer::OffsetDateTimeDeserializer, peek_structure_child,
             untagged_enum_walker::UntaggedEnumWalker,
         },
+        normalize_locate_date_ranges,
         tags::BYTE_LIKE_TAGS,
     },
 };
@@ -36,7 +37,8 @@ where
     T: Deserialize<'a>,
 {
     trace!("from_ttlv: {s:?}");
-    let mut deserializer = TtlvDeserializer::from_ttlv(s);
+    let s = normalize_locate_date_ranges(s)?;
+    let mut deserializer = TtlvDeserializer::from_ttlv(&s);
     T::deserialize(&mut deserializer)
 }
 

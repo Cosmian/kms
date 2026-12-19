@@ -252,7 +252,7 @@ Schema invariants are checked against the running databases, not the location of
 | Task | HSM Model | Platform | DB param |
 |------|-----------|----------|----------|
 | `softhsm2` | SoftHSM2 (software); the server `test_hsm_all` includes keyset rotation (re-key, retirement, all-generation processing; SoftHSM2 stores no key dates, so scheduling is asserted refused), the `rsa-aes-key-wrap` KEK test, which skips itself on SoftHSM2 (no RSA-OAEP `C_Encrypt`/`C_Decrypt`), and the `ecdh-aes-key-wrap` KEK test, which skips itself too (`C_DeriveKey` fails with `CKR_MECHANISM_PARAM_INVALID`); the RSA certificate transport key test is not run: SoftHSM2 has no RSA-OAEP `C_WrapKey` | All | configurable |
-| `kryoptic` | Kryoptic 1.5.2 (PKCS#11 v3.0 software token built out of tree): loader tests, the server `test_hsm_all` (which includes the `rsa-aes-key-wrap` KEK test: migration from `rsa-oaep`, and the `ecdh-aes-key-wrap` HSM EC KEK test) and the `test_kms_server` HSM vector tests, and (non-FIPS) the two-process RSA certificate transport key test (`provision`, server `test_hsm_transport_key_certificate`, `destroy`) | All | configurable |
+| `kryoptic` | Kryoptic 1.5.2 (PKCS#11 v3.0 software token built out of tree): loader tests, the server `test_hsm_all` (which includes the `rsa-aes-key-wrap` KEK test: migration from `rsa-oaep`, and the `ecdh-aes-key-wrap` HSM EC KEK test) and the `test_kms_server` HSM vector tests, the two-slot `hsm-bound` key distribution test (`test_hsm_key_distribution`: master key, in-HSM SP 800-108 derivation, wrapped import on a second slot, renewal; the task initialises the tokens of slots 1 and 2 and exports `HSM_SLOT_ID_2`), the same flow driven through the `ckms` binary (`tests::hsm::key_distribution`, after `kryoptic_provision_distribution_keks` provisions the distribution KEK on both slots in its own process), and (non-FIPS) the two-process RSA certificate transport key test (`provision`, server `test_hsm_transport_key_certificate`, `destroy`) | All | configurable |
 | `utimaco` | Utimaco simulator: loader tests, KMS startup with an HSM KEK and the server keyset rotation test, whose scheduler pass relies on the simulator storing `CKA_START_DATE` / `CKA_END_DATE`, then `test_hsm_rsa_aes_key_wrap_kek` (migration from `rsa-oaep` to `rsa-aes-key-wrap`, AES key creation, ReKey) and `test_hsm_ecdh_kek` (the `ecdh-aes-key-wrap` HSM EC KEK) | Linux only | passthrough |
 | `proteccio` | Proteccio | Linux only | passthrough |
 | `crypt2pay` | Crypt2Pay: loader tests, the `C_WrapKey` check of every wrap mechanism the slot offers (`wrap_key_through_hsm_trait`), the server `test_hsm_rsa_aes_key_wrap_kek` (`rsa-aes-key-wrap` HSM RSA KEK: migration of a plain RSA-OAEP row, AES key creation, ReKey, unwrapped cache) and `test_hsm_ecdh_kek` (the `ecdh-aes-key-wrap` HSM EC KEK created through KMIP, startup round-trip probe), BPCE scenario 3, non-FIPS only (PKCS#12 needs PKCS12KDF), in two processes (`crypt2pay_provision_transport_key` loads the public key of an RSA certificate and creates a sensitive, extractable AES key in the HSM, then the server `test_hsm_transport_key_certificate` imports the certificate as a PKCS#12 `hsm_transport_key` and checks that Encrypt/Decrypt on that AES key run in the KMS; both HSM objects are destroyed afterwards), and KMS startup with an HSM KEK | Linux only | passthrough |
@@ -1430,7 +1430,7 @@ sequenceDiagram
 
 ## 8. Audit, SIEM, Monitoring & Observability
 
-**Tasks:** `test:obs:audit`, `test:obs:audit-fixture`, `test:obs:audit-opensearch`, `test:obs:audit-splunk`, `test:obs:audit-postgres`, `test:obs:cef-format`, `test:obs:cef-syslog`, `test:obs:cef-tcp-syslog`, `test:obs:fluent-bit`, `test:obs:filebeat`, `test:obs:monitoring`, `test:obs:otel`
+**Tasks:** `test:obs:alert-rules`, `test:obs:audit`, `test:obs:audit-fixture`, `test:obs:audit-opensearch`, `test:obs:audit-splunk`, `test:obs:audit-postgres`, `test:obs:cef-format`, `test:obs:cef-syslog`, `test:obs:cef-tcp-syslog`, `test:obs:fluent-bit`, `test:obs:filebeat`, `test:obs:monitoring`, `test:obs:otel`
 
 **Orchestrator:** `test:obs` runs every task above except `audit-fixture`, a helper that generates the JSONL fixture. In CI the four `audit*` suites share one job.
 
@@ -1674,9 +1674,58 @@ sequenceDiagram
 
 ---
 
+### `test:obs:alert-rules`
+
+**Description:** Checks and unit-tests the alert rules of the multi-region monitoring profiles ([`monitoring/alert-rules.yml`](../../../monitoring/alert-rules.yml)) with `promtool`, run from the Prometheus image of the root `docker-compose.yml` (service `prometheus` of the `images` profile, read by `compose_image`). It does not start the stack: [`monitoring/alert-rules.test.yml`](../../../monitoring/alert-rules.test.yml) feeds synthetic series to every rule and asserts, at fixed evaluation times, which alerts fire with which labels and annotations. A rule that never fires, fires too early or too late, or reports on the wrong series fails the leaf.
+
+**Prerequisites:** Docker with a running daemon; the leaf is skipped (exit 77) otherwise outside CI. `--variant` and `--link` are accepted for the group runner and unused.
+
+#### Architecture Overview
+
+```mermaid
+graph TB
+    subgraph Repo["Repository"]
+        Rules["monitoring/alert-rules.yml"]
+        Tests["monitoring/alert-rules.test.yml<br/>synthetic series and expected alerts"]
+        Catalog["docker-compose.yml<br/>service prometheus, profile images"]
+    end
+
+    Leaf["test:obs:alert-rules"]
+
+    subgraph Container["Prometheus image, read-only mount of monitoring/"]
+        Promtool["promtool check rules<br/>promtool test rules"]
+    end
+
+    Leaf --> |compose_image prometheus| Catalog
+    Leaf --> |docker run| Promtool
+    Promtool --> |reads| Rules
+    Promtool --> |reads| Tests
+```
+
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Leaf as alert-rules leaf
+    participant Compose as root docker-compose.yml
+    participant Docker as Docker
+    participant Tool as promtool
+
+    Leaf->>Compose: compose_image prometheus
+    Compose-->>Leaf: image reference pinned by digest
+    Leaf->>Docker: docker run promtool check rules alert-rules.yml
+    Docker->>Tool: parse the rules
+    Tool-->>Leaf: rules found, syntax valid
+    Leaf->>Docker: docker run promtool test rules alert-rules.test.yml
+    Docker->>Tool: evaluate the rules on the synthetic series
+    Tool-->>Leaf: alerts match the expected ones at each evaluation time
+```
+
+---
+
 ### `test:obs:otel`
 
-**Description:** OTLP/OpenTelemetry export integration test. Validates KMS metrics export to an OTel collector.
+**Description:** OTLP/OpenTelemetry export integration test. Validates KMS metrics export to an OTel collector: the series asserted include the active key and object counts, the HTTP, database and cache counters, and the leader gauges `kms.cluster.is_leader` and `kms.region.is_leader` (both 1 on the single node of the test).
 
 #### Architecture Overview
 
@@ -2461,7 +2510,7 @@ sequenceDiagram
 
 **Description:** Deploys the Helm chart as a leader region and a follower region with the shipped example values ([`values-leader.yaml` and `values-follower.yaml`](../../../charts/cosmian-kms/examples/multi-region/)), each on its own kind cluster, against the two pgEdge (Spock) nodes of the root `docker-compose.yml` (`pgedge` profile), and checks the multi-region behaviour: a key created in one region is readable in the other, and `GET /certificates/<id>/crl` is refused with HTTP 422 on the follower.
 
-**Flags:** `--variant` selects the released image, `ghcr.io/cosmian/kms-fips` (default) or `ghcr.io/cosmian/kms`, at the chart `appVersion`; the test does not build the KMS. `--link` is unused. CI runs `--variant non-fips` (job `helm-multi-region` of `packaging-kubernetes.yml`; the `ubuntu-24.04` runner image provides `helm`, `kind`, `kubectl`, `jq` and Docker Compose).
+**Flags:** `--variant` selects `ghcr.io/cosmian/kms-fips` (default) or `ghcr.io/cosmian/kms` at the chart `appVersion`; the test does not build the KMS. `--local-image <repository>:<tag>` (`KMS_LOCAL_IMAGE`) deploys an image from the local Docker daemon instead: it is loaded into both kind clusters and used with `image.pullPolicy=Never`. `--link` is unused. CI runs `--variant non-fips` in two places: on pull requests, job `helm-multi-region` of `packaging-kubernetes.yml` (released image; skipped on pull requests into `release/*`, whose `appVersion` is not published yet); on packaging runs, job `test-k8s-multi-region` of `packaging-docker.yml` with `--local-image` set to the amd64 image built by `nix-docker-image`. The `ubuntu-24.04` runner image provides `helm`, `kind`, `kubectl`, `jq` and Docker Compose.
 
 **Prerequisites:** `docker` with a running daemon, `kind`, `kubectl`, `helm`, `jq`, `curl`; the leaf is skipped (exit 77) when one is missing outside CI. It starts and removes the `pgedge1` and `pgedge2` containers of the `test:db:pgedge` task: do not run both at the same time.
 
@@ -2505,6 +2554,7 @@ sequenceDiagram
 
     Task->>Pg: compose up pgedge-1 and pgedge-2 (empty)
     Task->>Kind: kind create cluster, twice
+    Task->>Kind: kind load docker-image (with --local-image)
     Task->>Kind: connect pgedge1 and pgedge2 to the network kind
     Task->>Helm: install values-leader in a, values-follower in b, --wait
     Helm->>KMS: deploy the pods, each creates its schema
@@ -3001,7 +3051,7 @@ sequenceDiagram
 
 ### `test:db:upgrade`
 
-**Description:** Live cross-version database upgrade, restart idempotence, and pre-upgrade backup restore verification, across SQLite, PostgreSQL, MySQL and (in `non-fips` mode) Redis-findex. One gate process per backend runs in parallel.
+**Description:** Live cross-version database upgrade, restart idempotence, and pre-upgrade backup restore verification, across SQLite, PostgreSQL, MySQL and (in `non-fips` mode) Redis-findex. One gate process per backend runs in parallel. Each database and KMS container publishes a random host port; a container whose port is already held by another process (`address already in use`) is removed and started again, up to 3 times.
 
 - Default: every release >= 5.9.0 (Docker images `ghcr.io/cosmian/kms-fips:<ver>` in `fips` mode, `ghcr.io/cosmian/kms:<ver>` in `non-fips` mode) is upgraded to this branch's cargo-built server (`--old-version all`). `--old-version nightly` tests `5.9.0`, the latest release (`N-1`) and 2 deterministic round-robin middle releases.
 - `--new-image` (or `DOCKER_IMAGE_NAME`) replaces the branch build by a candidate Docker image.

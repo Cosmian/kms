@@ -3871,6 +3871,12 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_decrypt_hsm_bound_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/decrypt/decrypt_hsm_bound_key").await
+    }
+
+    #[tokio::test]
     async fn test_neg_decrypt_wrong_key() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/decrypt/decrypt_wrong_key").await
@@ -4034,6 +4040,15 @@ ObjectType = "SymmetricKey"
     async fn test_neg_derive_key_pbkdf2_no_salt() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/derive_key/derive_key_pbkdf2_no_salt").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_derive_key_nist800_108c_database_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/negative/derive_key/derive_key_nist800_108c_database_key",
+        )
+        .await
     }
 
     #[tokio::test]
@@ -4884,6 +4899,15 @@ ObjectType = "SymmetricKey"
     async fn test_vec_locate_by_tag() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/locate_by_tag").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_locate_custom_attributes_date_range() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/locate_custom_attributes_date_range",
+        )
+        .await
     }
 
     // ── Access control: owner/user certificate identities ───────────────

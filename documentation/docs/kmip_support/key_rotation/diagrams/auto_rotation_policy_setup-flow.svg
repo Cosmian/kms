@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="484" viewBox="0 0 820 484" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">End-to-end setup: create a keyset key, attach a policy, enable the scheduler</title>
-  <desc id="d">The operator creates a key whose UID is the keyset name with ckms, then sets its rotation interval, offset and rotation name; SetAttribute initialises the generation and latest flag. With the scheduler enabled in kms.toml, the first rotation happens about 60 + 3600 seconds after the Initial Date and then every 3600 seconds.</desc>
+  <desc id="d">The operator creates a key whose UID is the keyset name with ckms, then sets its rotation interval, offset and rotation name; SetAttribute initialises the generation and latest flag. With the scheduler enabled in kms.toml, the first rotation happens about 3600 seconds after the Initial Date and then every 3600 seconds.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -91,8 +91,8 @@
     <text class="s" x="585.0" y="360" text-anchor="middle">(scheduler disabled by default)</text>
   </g>
   <g id="labels">
-    <text class="lbl" x="275" y="96" text-anchor="middle">sym keys create --key-id my-keyset</text>
-    <text class="lbl" x="275" y="112" text-anchor="middle">--algorithm aes --length 256</text>
+    <text class="lbl" x="275" y="96" text-anchor="middle">sym keys create my-keyset</text>
+    <text class="lbl" x="275" y="112" text-anchor="middle">--algorithm aes --number-of-bits 256</text>
     <circle cx="88" cy="120" r="10" fill="#f14611"/>
     <text class="num" x="88" y="124" text-anchor="middle">1</text>
     <text class="lbl" x="275" y="156" text-anchor="middle">Key (UID = keyset name)</text>
@@ -103,12 +103,12 @@
     <text class="lbl" x="275" y="224" text-anchor="middle">--rotation-name my-keyset</text>
     <circle cx="88" cy="232" r="10" fill="#f14611"/>
     <text class="num" x="88" y="236" text-anchor="middle">3</text>
-    <text class="lbl" x="486" y="293" text-anchor="start">x-rotate-generation = 0,</text>
+    <text class="lbl" x="486" y="293" text-anchor="start">Rotate Generation = 0,</text>
     <circle cx="418" cy="276" r="10" fill="#f14611"/>
     <text class="num" x="418" y="280" text-anchor="middle">4</text>
-    <text class="lbl" x="486" y="309" text-anchor="start">x-rotate-latest = true</text>
+    <text class="lbl" x="486" y="309" text-anchor="start">Rotate Latest = true</text>
     <text class="lbl" x="585" y="392" text-anchor="middle">Re-Key my-keyset: first about</text>
-    <text class="lbl" x="585" y="408" text-anchor="middle">60 + 3600 s after Initial Date,</text>
+    <text class="lbl" x="585" y="408" text-anchor="middle">3600 s after Initial Date,</text>
     <text class="lbl" x="585" y="424" text-anchor="middle">then every 3600 s</text>
     <circle cx="752" cy="432" r="10" fill="#f14611"/>
     <text class="num" x="752" y="436" text-anchor="middle">5</text>

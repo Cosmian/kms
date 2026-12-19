@@ -2,6 +2,7 @@ mod bulk_data;
 mod certificates;
 
 pub mod fips;
+pub mod sp800_108;
 pub mod tagging;
 mod wrap_on_create;
 

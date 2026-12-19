@@ -96,6 +96,12 @@ pub(crate) async fn derive_key(
         DerivationMethod::Asymmetric_Key => kms_bail!(KmsError::NotSupported(
             "DeriveKey: asymmetric derivation is not supported in FIPS mode".to_owned(),
         )),
+        DerivationMethod::NIST800_108C => {
+            Box::pin(super::derive_key_hsm::derive_key_nist800_108c(
+                kms, request, user,
+            ))
+            .await
+        }
         _ => kms_bail!(KmsError::Kmip21Error(
             ErrorReason::Feature_Not_Supported,
             format!(
@@ -683,7 +689,7 @@ fn decrement_usage_limits_in_attributes(attributes: &mut Attributes, data_len: u
     }
 }
 
-fn requested_derived_object_id(attributes: &Attributes) -> String {
+pub(super) fn requested_derived_object_id(attributes: &Attributes) -> String {
     attributes
         .unique_identifier
         .as_ref()

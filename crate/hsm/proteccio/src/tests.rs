@@ -51,6 +51,7 @@ fn test_hsm_proteccio_all() -> HResult<()> {
     shared::aes_gcm_encrypt_if_hsm_generates_iv(&slot)?;
     shared::aes_cbc_encrypt(&slot)?;
     shared::aes_cbc_multi_round(&slot)?;
+    shared::hsm_key_distribution(&hsm, &cfg)?;
     shared::rsa_pkcs_v15_sign(&slot)?;
     shared::rsa_sha256_sign(&slot)?;
     shared::rsa_sign_all_algorithms(&slot)?;
