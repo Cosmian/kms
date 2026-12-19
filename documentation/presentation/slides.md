@@ -225,7 +225,7 @@ Server + CLI (`ckms`) + Web UI for complete operator and developer experience wi
 
 | Category | Algorithms |
 |---|---|
-| Symmetric enc. | AES-GCM, AES-XTS, AES-GCM-SIV |
+| Symmetric enc. | AES-GCM |
 | Key wrap | AES-KW (RFC 3394), AES-KWP (RFC 5649) |
 | Asymmetric enc. | RSA-OAEP (2048 / 3072 / 4096) |
 | Signatures | ECDSA (P-256/384/521), EdDSA (Ed25519/448), RSASSA-PSS |
@@ -246,6 +246,7 @@ Server + CLI (`ckms`) + Web UI for complete operator and developer experience wi
 | Covercrypt | Cosmian | Attribute-based enc. |
 | FPE FF1 | NIST SP 800-38G | Format-preserving enc. |
 | ChaCha20-Poly1305 | RFC 8439 | Authenticated enc. |
+| AES-XTS / AES-GCM-SIV | SP 800-38E / RFC 8452 | Disk / misuse-resistant enc. |
 
 **Hybrid KEM**: ML-KEM + X25519 / P-256 for migration safety.
 
@@ -272,7 +273,7 @@ Server + CLI (`ckms`) + Web UI for complete operator and developer experience wi
 | Activate / Revoke | ✅ | ✅ | ✅ | | Re-key | — | ✅ | ✅ |
 | Query / Discover | ✅ | ✅ | ✅ | | Export | — | — | ✅ |
 
-Both **binary TTLV** and **JSON TTLV** encodings supported. Interactive **Swagger UI** at `/swagger-ui`.
+Both **binary TTLV** and **JSON TTLV** encodings supported. Interactive **Swagger UI** at `/swagger`.
 
 ---
 
@@ -485,8 +486,8 @@ Cosmian ships a native **PKCS#11 module** (`cosmian_pkcs11`) enabling any PKCS#1
 | **Utimaco SecurityServer** | ✅ |
 | **Nitrokey HSM 2 / SmartCard-HSM** | ✅ |
 | **SoftHSM2** (dev/test) | ✅ |
-| AWS CloudHSM | 🚧 |
-| Azure Dedicated HSM | 🚧 |
+| **Thales Luna** · **IDEMIA SPHERE** | ✅ |
+| **AWS CloudHSM** · **Azure Cloud HSM** · **GCP Cloud HSM** | ✅ |
 
 ### Value Proposition
 
@@ -565,18 +566,12 @@ Cosmian ships a native **PKCS#11 module** (`cosmian_pkcs11`) enabling any PKCS#1
 
 ```bash
 # Encrypt a credit card number — output stays 16 digits
-ckms fpe encrypt \
-  --key-id <fpe-key-id> \
-  --alphabet numeric \
-  --data "4532015112830366"
-# → "7319284650173891"  (still 16 digits!)
+printf 4532015112830366 | ckms fpe encrypt \
+  --key-id <fpe-key-id> --alphabet numeric
 
 # Decrypt back
-ckms fpe decrypt \
-  --key-id <fpe-key-id> \
-  --alphabet numeric \
-  --data "7319284650173891"
-# → "4532015112830366"
+printf <16-digit-ciphertext> | ckms fpe decrypt \
+  --key-id <fpe-key-id> --alphabet numeric
 ```
 
 > Ideal for encrypting data in **existing databases** without changing column types or application queries.
@@ -643,7 +638,9 @@ Health endpoint: `GET /health` on port **9998**
 
 ```bash
 # 1. Start KMS server
-docker run -p 9998:9998 ghcr.io/cosmian/kms:latest
+docker run -d -p 127.0.0.1:9998:9998 \
+  -e KMS_INSECURE_ALLOW_UNAUTHENTICATED=true \
+  ghcr.io/cosmian/kms:latest   # dev only
 
 # 2. Create an AES-256 key
 ckms sym keys create --number-of-bits 256 \
@@ -672,7 +669,7 @@ Web UI: `http://localhost:9998/ui`
 ### 📚 Resources
 
 - **Docs**: `docs.cosmian.com/key_management_system/`
-- **API**: `localhost:9998/swagger-ui`
+- **API**: `localhost:9998/swagger`
 - **GitHub**: `github.com/Cosmian/kms`
 - **CLI reference**: `ckms --help`
 

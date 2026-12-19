@@ -72,21 +72,8 @@ if [[ "$BUILD_DIAGRAMS" == true ]]; then
   step "Rendering Mermaid diagrams → SVG"
   cd "${DIAGRAMS_DIR}"
 
-  DIAGRAMS=(
-    key_lifecycle
-    cloud_integrations
-    pki_chain
-    hsm_arch
-    auth_flow
-  )
-
-  for name in "${DIAGRAMS[@]}"; do
-    src="${name}.mmd"
-    out="${name}.svg"
-    if [[ ! -f "$src" ]]; then
-      red "Source not found: ${DIAGRAMS_DIR}/${src}"
-      exit 1
-    fi
+  for src in *.mmd; do
+    out="${src%.mmd}.svg"
     mmdc -i "$src" -o "$out" -b transparent
     green "  ✓ ${out}"
   done

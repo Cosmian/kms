@@ -15,11 +15,11 @@ du portefeuille de cybersécurité d'Eviden, l'entité issue de la division séc
 besoins simultanément : gérer des clés, servir d'oracle de chiffrement à grande échelle, et faire
 office d'autorité de certification (PKI) — y compris post-quantique.
 
-Il est écrit entièrement en Rust, un language à mémoire sûre qui élimine par construction toute une
+Il est écrit entièrement en Rust, un langage à mémoire sûre qui élimine par construction toute une
 classe d'attaques (buffer overflow, use-after-free). C'est un argument de sécurité intrinsèque,
 pas un argument marketing.
 
-Le code source est disponible sure GitHub sous licence BSL 1.1 : n'importe quelle équipe sécurité
+Le code source est disponible sur GitHub sous licence BSL 1.1 : n'importe quelle équipe sécurité
 peut l'auditer. Et il est **100 % développé en Union européenne**, ce qui compte pour les marchés
 publics et les exigences NIS2.
 
@@ -31,7 +31,7 @@ Commençons par ce que fait réellement ce produit, parce que "KMS" recouvre des
 différentes selon les éditeurs.
 
 **Premier rôle : gestionnaire de cycle de vie des clés.** Toute clé — symétrique AES, paire
-asymétrique RSA/EC, certificate X.509 — est créée, activée, révoquée et détruite dans le KMS.
+asymétrique RSA/EC, certificat X.509 — est créée, activée, révoquée et détruite dans le KMS.
 Le cycle de vie KMIP (Pre-Active → Active → Deactivated → Destroyed) garantit qu'une clé ne peut
 pas être utilisée hors de sa fenêtre d'authorisation.
 
@@ -39,26 +39,26 @@ pas être utilisée hors de sa fenêtre d'authorisation.
 cloud natives (AWS XKS, Azure EKM/DKE, Google CSE/CMEK), et chiffrement transparent de bases
 de données (Oracle, PostgreSQL/EDB/IRIS, MongoDB, MySQL via TDE ou CSFLE). Quel que soit votre
 écosystème — Synology, FortiGate, VMware, AWS, Azure, GCP — il y a un connecteur natif.
-Une seule instance KMS couvre tous les fournisseurs, tous les protocols, toutes les bases.
+Une seule instance KMS couvre tous les fournisseurs, tous les protocoles, toutes les bases.
 
 **Troisième rôle : point HSM.** Toutes les clés applicatives sont enveloppées par des clés
 maîtres qui ne quittent jamais le matériel — Proteccio, Crypt2Pay, Utimaco, Nitrokey. Au
 runtime, le KMS désenveloppe à la demande via PKCS#11 ; le HSM n'est jamais exposé
 directement aux applications.
 
-La documentation officielle est disponible sure docs.cosmian.com. Le protocole de transport est
-KMIP en binaire sure le port 5696, ou JSON sure le port 9998 via REST — ce qui simplifie
+La documentation officielle est disponible sur docs.cosmian.com. Le protocole de transport est
+KMIP en binaire sur le port 5696, ou JSON sur le port 9998 via REST — ce qui simplifie
 l'intégration dans des architectures existent.
 
 ---
 
 ## Diapositive 3 — Pourquoi Eviden KMS ?
 
-Il existe d'autres KMS sure le marché. Voilà pourquoi celui-ci se distingue.
+Il existe d'autres KMS sur le marché. Voilà pourquoi celui-ci se distingue.
 
 **La performance d'abord.** Rust donne un avantage réel : pas de garbage collector, zéro copie
 inutile en sérialisation, modèle async non-bloquant. Le KMS peut paralléliser les opérations
-sure tous les cœurs disponibles et traiter des milliers de requêtes concurrentes sans dégrader
+sur tous les cœurs disponibles et traiter des milliers de requêtes concurrentes sans dégrader
 la latence. C'est critique pour les cas où le KMS est dans le chemin critique de chaque requête
 applicative.
 
@@ -82,11 +82,11 @@ concurrente, et le HSM n'est jamais exposé directement.
 Ce diagramme montre le chemin complete d'une requête KMIP depuis le réseau jusqu'aux primitives
 cryptographiques.
 
-**L'entrée** : HTTP/TLS sure Actix-web, le framework Rust le plus performant du marché. La
+**L'entrée** : HTTP/TLS sur Actix-web, le framework Rust le plus performant du marché. La
 désérialisation TTLV (le format binaire KMIP) est faite à zéro copie. Un dispatcher associe
-le tag KMIP à la function Rust correspondante.
+le tag KMIP à la fonction Rust correspondante.
 
-**Le cœur** : la struct `KMS` concentre trois resources — la base de données, les oracles
+**Le cœur** : la struct `KMS` concentre trois ressources — la base de données, les oracles
 cryptographiques, et les connexions HSM. C'est délibérément stateless : aucun état par session,
 aucun verrou global. Chaque nœud peut traiter n'importe quelle requête.
 
@@ -108,17 +108,17 @@ Proteccio, Nitrokey…) au démarrage et l'utilise pour envelopper/désenveloppe
 Deux univers coexistent dans l'Eviden KMS.
 
 **Le monde FIPS** est ce que vous déployez par défaut en production. AES-GCM est le cheval de
-bataille : 128, 192 ou 256 bits, nonce aléatoire de 12 octets, tag d'authentication de 16
-octets. Parfait pour la grande majorité des besoins. AES-XTS est réservé au chiffrement de
+bataille : 128, 192 ou 256 bits, nonce aléatoire de 12 octets, tag d'authentification de 16
+octets. Parfait pour la grande majorité des besoins. AES-XTS (mode non-FIPS uniquement) est réservé au chiffrement de
 disque (secteurs de taille fixe). L'enveloppement de clés suit la RFC 3394 (AES-KW) et la
 RFC 5649 (AES-KWP avec padding), recommandées par le NIST SP 800-38F.
 
 **Le monde post-quantique** est accessible en mode non-FIPS. Trois familles issues des standards
 NIST 2024 :
 
-- **ML-KEM** (FIPS 203) : encapsulation de clés. Remplace ECDH dans les protocols
+- **ML-KEM** (FIPS 203) : encapsulation de clés. Remplace ECDH dans les protocoles
   d'établissement de session.
-- **ML-DSA** (FIPS 204) : signatures. Remplace ECDSA et RSA pour les certificates et les
+- **ML-DSA** (FIPS 204) : signatures. Remplace ECDSA et RSA pour les certificats et les
   JWTs à long terme.
 - **SLH-DSA** (FIPS 205) : signatures sans état, à base de hash. Très conservateur, utile
   pour signer des artefacts à durée de vie très longue (10-30 ans).
@@ -145,10 +145,10 @@ plus les 18 opérations optionnelles recommandées — tout est implémenté.
 
 **Deux encodages sont disponibles :**
 
-- TTLV binaire sure le port 5696 (TLS, authentication par certificate client) — pour les
+- TTLV binaire sur le port 5696 (TLS, authentification par certificat client) — pour les
   performances maximales et les clients industries.
-- JSON sure le port 9998 via REST — pour les développeurs, les tests, et les intégrations
-  légères. Le Swagger UI à `/swagger-ui` permet d'explorer l'API interactivement.
+- JSON sur le port 9998 via REST — pour les développeurs, les tests, et les intégrations
+  légères. Le Swagger UI à `/swagger` permet d'explorer l'API interactivement.
 
 Toutes les communications internes utilisent KMIP 2.1 : le serveur traduit à la volée vers la
 version demandée par le client. Cela garantit la pérennité : on peut migrer vers KMIP 2.1
@@ -230,7 +230,7 @@ adapté aux données ultra-sensibles — propriété intellectuelle, données de
 juridiques sous NDA.
 
 Un point important : DKE est disponible uniquement dans les licences Microsoft 365 E5 ou les
-modules de conformité avancés. C'est une fonctionnalité enterprise, pas grand public.
+modules de conformité avancés. C'est une fonctionnalité entreprise, pas grand public.
 
 ---
 
@@ -260,8 +260,8 @@ le KMS désenveloppe le DEK à la demande. L'intégration fonctionne en mode **n
 librairie PyKMIP d'EDB utilise `ssl.wrap_socket` non certifié FIPS).
 
 **InterSystems IRIS** supporte le chiffrement de base de données via KMIP 2.0 en mTLS. IRIS
-se connected à l'Eviden KMS sure le port 5696 pour créer, récupérer et gérer des clés symétriques
-utilisées pour chiffrer les fichiers de base de données sure disque. La configuration côté IRIS
+se connecte à l'Eviden KMS sur le port 5696 pour créer, récupérer et gérer des clés symétriques
+utilisées pour chiffrer les fichiers de base de données sur disque. La configuration côté IRIS
 se fait via `^SECURITY` (gestionnaire de sécurité IRIS) ou `^EncryptionKey`. Comme pour EDB,
 cette intégration fonctionne en mode **non-FIPS**.
 
@@ -277,7 +277,7 @@ Les usages de chiffrement ne se limitent pas aux bases de données. Le module PK
 l'Eviden KMS ouvre l'accès à un écosystème beaucoup plus large.
 
 **VeraCrypt et LUKS** utilisent le module PKCS#11 pour stocker leurs clés de chiffrement de
-volume dans le KMS plutôt que sure le disque lui-même. La clé n'est jamais présente localement —
+volume dans le KMS plutôt que sur le disque lui-même. La clé n'est jamais présente localement —
 le volume ne peut être monté que si le KMS est accessible. C'est un contrôle d'accès
 décentralisé appliqué au chiffrement de disque.
 
@@ -289,8 +289,8 @@ hyperviseur, les VMs sont illisibles sans accès au KMS.
 C'est critique : une sauvegarde non chiffrée est souvent le vecteur de fuite le plus négligé.
 Avec cette intégration, une sauvegarde volée n'est d'aucune utilité sans le KMS.
 
-**FortiGate** se connected au KMS via KMIP 1.0–1.4 pour gérer ses clés de chiffrement réseau.
-C'est un example d'intégration avec une appliance réseau physique — le KMS n'est pas réservé
+**FortiGate** se connecte au KMS via KMIP 1.0–1.4 pour gérer ses clés de chiffrement réseau.
+C'est un exemple d'intégration avec une appliance réseau physique — le KMS n'est pas réservé
 aux architectures cloud.
 
 ---
@@ -326,23 +326,23 @@ L'Eviden KMS est une PKI complète. Ce n'est pas une fonctionnalité secondaire 
 cas d'usage de premier plan documenté en détail dans la documentation officielle.
 
 **Ce que ça veut dire concrètement :** vous pouvez utiliser l'Eviden KMS pour remplacer
-une PKI basée sure OpenSSL + scripts, ou comme PKI interne d'enterprise, avec une interface
-Web, une API KMIP, et une gestion des certificates intégrée à la gestion des clés.
+une PKI basée sur OpenSSL + scripts, ou comme PKI interne d'entreprise, avec une interface
+Web, une API KMIP, et une gestion des certificats intégrée à la gestion des clés.
 
-**Les certificates post-quantiques** sont le point différenciant majeur. L'Eviden KMS est l'un
-des rares KMS à implémenter nativement les RFCs IETF pour les certificates PQC :
+**Les certificats post-quantiques** sont le point différenciant majeur. L'Eviden KMS est l'un
+des rares KMS à implémenter nativement les RFCs IETF pour les certificats PQC :
 
 - RFC 9881 pour ML-DSA dans X.509 (FIPS 204)
 - RFC 9909 pour SLH-DSA dans X.509 (FIPS 205)
 - RFC 9935 pour ML-KEM dans X.509 (FIPS 203)
 
 **La PKI inter-algorithms** permet de construire des chaînes de certification hybrids :
-une CA racine RSA 4096 peut émettre des certificates ML-DSA-44 pour les feuilles post-quantiques.
-Ou inversement, une CA ML-DSA peut émettre des certificates RSA pour la rétro-compatibilité.
+une CA racine RSA 4096 peut émettre des certificats ML-DSA-44 pour les feuilles post-quantiques.
+Ou inversement, une CA ML-DSA peut émettre des certificats RSA pour la rétro-compatibilité.
 C'est exactement le scénario de migration recommandé par le NIST.
 
 **Attention au cas ML-KEM** : ML-KEM est un mécanisme d'encapsulation de clés (KEM), pas
-une signature. Un certificate ML-KEM ne peut pas être auto-signé — il doit toujours être
+une signature. Un certificat ML-KEM ne peut pas être auto-signé — il doit toujours être
 émis par une CA de signature (RSA, EC, ML-DSA). Le KMS enforce cette contrainte automatiquement.
 
 ---
@@ -360,11 +360,11 @@ nécessite aucun changement de schéma.
 
 **Le hachage** (SHA-2, SHA-3, Argon2) est pour les identifiants à sens unique : vous stockez
 le hash d'un numéro de sécurité sociale pour faire des jointures sans jamais stocker le vrai
-numéro. Argon2 est spécifiquement conçu pour résister aux attaques par dictionnaire sure
+numéro. Argon2 est spécifiquement conçu pour résister aux attaques par dictionnaire sur
 des valeurs à faible entropie.
 
 **Le bruit différentiel** (Laplace, Gaussien) est la technique recommandée pour publier des
-statistiques sure des données sensibles. On ajoute un bruit calibré qui préserve la distribution
+statistiques sur des données sensibles. On ajoute un bruit calibré qui préserve la distribution
 statistique mais rend impossible la reconstruction de valeurs individuelles. C'est le fondement
 de la *differential privacy*, utilisée par Apple, Google et le recensement américain.
 
@@ -385,7 +385,7 @@ est dans la base de données partagée. Un nœud KMS peut être redémarré, rem
 synchronisation de session, pas de "sticky session" côté load balancer.
 
 **L'architecture de référence** utilise HAProxy en TCP passthrough (le TLS est déchiffré par
-les nœuds KMS, pas par le load balancer — ce qui préserve l'authentication mTLS bout en bout)
+les nœuds KMS, pas par le load balancer — ce qui préserve l'authentification mTLS bout en bout)
 et Keepalived pour la VIP VRRP entre deux load balancers.
 
 **Les temps de basculement** sont importants à connaître pour les SLAs :
@@ -398,7 +398,7 @@ et Keepalived pour la VIP VRRP entre deux load balancers.
 **La base de données est le seul état partagé.** C'est donc le seul point critique de la
 haute disponibilité. Les recommendations opérationnelles sont claires : PostgreSQL en mode
 primary/replica avec streaming replication, ou une solution cloud managée (RDS, Cloud SQL,
-Azure Database for PostgreSQL). Les sauvegardes régulières et les tests de restoration
+Azure Database for PostgreSQL). Les sauvegardes régulières et les tests de restauration
 sont obligatoires.
 
 ---
@@ -409,22 +409,22 @@ Conclure par l'action : comment passer de cette présentation à un premier test
 cinq minutes ?
 
 **Docker est le chemin le plus rapide.** Une seule commande lance un KMS opérationnel en mode
-SQLite, avec l'interface Web accessible immédiatement sure `http://localhost:9998/ui`. C'est
+SQLite, avec l'interface Web accessible immédiatement sur `http://localhost:9998/ui`. C'est
 suffisant pour explorer les fonctionnalités, tester les intégrations, écrire les premiers
 appels KMIP.
 
-**Pour la production**, les paquets Debian/RPM sont disponibles sure `package.cosmian.com/kms/`
-pour les déploiements on-premise. Les images Marketplace sont disponibles sure AWS, Azure et GCP
+**Pour la production**, les paquets Debian/RPM sont disponibles sur `package.cosmian.com/kms/`
+pour les déploiements on-premise. Les images Marketplace sont disponibles sur AWS, Azure et GCP
 pour les déploiements cloud — pre-configurées avec les bonnes politiques de sécurité réseau.
 
 **Le CLI `ckms`** est le couteau suisse de l'Eviden KMS. Il couvre toutes les opérations :
 gestion des clés, chiffrement, déchiffrement, PKI, anonymisation, gestion des accès. Il est
 installable via `cargo install ckms` ou téléchargeable directement depuis le site.
 
-**L'API Swagger** à `/swagger-ui` est le meilleur point d'entrée pour les développeurs : elle
+**L'API Swagger** à `/swagger` est le meilleur point d'entrée pour les développeurs : elle
 permet d'explorer et tester toutes les opérations KMIP directement dans le navigateur,
 sans écrire une ligne de code.
 
 Pour aller plus loin : `docs.cosmian.com/key_management_system/` contient la documentation
-complète, les guides d'intégration par produit, et les tutorials. Le code source sure
-`github.com/Cosmian/kms` permet d'ouvrir des issues, de suivre les roadmaps et de contribute.
+complète, les guides d'intégration par produit, et les tutoriels. Le code source sur
+`github.com/Cosmian/kms` permet d'ouvrir des issues, de suivre les roadmaps et de contribuer.

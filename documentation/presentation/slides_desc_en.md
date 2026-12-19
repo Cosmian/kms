@@ -108,7 +108,7 @@ Two worlds coexist in Eviden KMS.
 
 **The FIPS world** is what you deploy by default in production. AES-GCM is the workhorse:
 128, 192 or 256 bits, a 12-byte random nonce, a 16-byte authentication tag. Perfect for the
-vast majority of use cases. AES-XTS is reserved for disk encryption (fixed-size sectors). Key
+vast majority of use cases. AES-XTS (non-FIPS mode only) is reserved for disk encryption. Key
 wrapping follows RFC 3394 (AES-KW) and RFC 5649 (AES-KWP with padding), both recommended by
 NIST SP 800-38F.
 
@@ -146,7 +146,7 @@ recommended optional operations — everything is implemented.
 - Binary TTLV on port 5696 (TLS, client certificate authentication) — for maximum performance
   and industrial clients.
 - JSON on port 9998 via REST — for developers, testing, and lightweight integrations. The
-  Swagger UI at `/swagger-ui` allows interactive API exploration.
+  Swagger UI at `/swagger` allows interactive API exploration.
 
 All internal communications use KMIP 2.1: the server translates on the fly to the version
 requested by the client. This guarantees longevity: you can migrate to KMIP 2.1 incrementally,
@@ -410,7 +410,7 @@ deployments — pre-configured with the correct network security policies.
 management, encryption, decryption, PKI, anonymisation, access management. It can be installed
 via `cargo install ckms` or downloaded directly from the website.
 
-**The Swagger API** at `/swagger-ui` is the best entry point for developers: it lets you
+**The Swagger API** at `/swagger` is the best entry point for developers: it lets you
 explore and test all KMIP operations directly in the browser, without writing a single line of
 code.
 
