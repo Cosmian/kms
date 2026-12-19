@@ -204,8 +204,9 @@ keys expiring within 7 days, firing alerts, replication lag), then one section p
 | Multi-region | see [below](#multi-region-monitoring); the Spock and Galera rows are collapsed |
 | Details | operations per user and operation |
 
-The *Region* and *Node* variables filter every panel (a node is selectable only when its metrics carry `host.name`, for example
-`OTEL_RESOURCE_ATTRIBUTES=host.name=kms-1`). Notes on what is shown:
+The *Region* and *Node* variables filter every panel fed by KMS metrics (a node is selectable only when its metrics carry
+`host.name`, for example `OTEL_RESOURCE_ATTRIBUTES=host.name=kms-1`); the firing alerts and the Spock and Galera panels are
+not filtered, their metrics carry neither label. Notes on what is shown:
 
 - Latencies are averages, not percentiles: the server duration histograms use the OpenTelemetry default bucket boundaries
   (0, 5, 10, ... 10000) for values in seconds, so every call falls in the first bucket.

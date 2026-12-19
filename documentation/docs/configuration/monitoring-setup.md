@@ -342,8 +342,9 @@ After few seconds metrics will be available
 The dashboard *Cosmian KMS* starts with an overview (regions up, nodes up, error rate, average latency, active keys, keys
 expiring within 7 days, firing alerts, replication lag), then one section per question: KMIP operations, users and
 permissions, keys and objects, errors, performance, multi-region and details. The *Region* and *Node* variables filter
-every panel. See the [stack README](https://github.com/Cosmian/kms/blob/develop/monitoring/README.md#dashboard) for the
-panels and the points to know (latencies are averages, users are shown as a hash, client errors are counted).
+every panel fed by KMS metrics. See the
+[stack README](https://github.com/Cosmian/kms/blob/develop/monitoring/README.md#dashboard) for the panels and the points
+to know (latencies are averages, users are shown as a hash, client errors are counted).
 
 ---
 
