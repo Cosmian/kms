@@ -1000,7 +1000,7 @@ mod tests {
                     .database
                     .retrieve_object(&uid)
                     .await?
-                    .ok_or_else(|| KmsError::ItemNotFound(uid))?;
+                    .ok_or(KmsError::ItemNotFound(uid))?;
                 Ok::<_, KmsError>(owm.object().key_block()?.key_bytes()?)
             }
         };
