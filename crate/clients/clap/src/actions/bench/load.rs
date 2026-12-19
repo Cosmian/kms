@@ -50,7 +50,7 @@ use crate::error::{
 // =============================================================================
 
 /// Throughput and latency percentiles for one operation at one concurrency level.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub(crate) struct LoadResult {
     /// Operation name (mirrors criterion group IDs where applicable).
     pub operation: String,
@@ -1085,13 +1085,7 @@ fn run_load_level(
     if concurrency == 0 {
         return LoadResult {
             operation: op.name().to_owned(),
-            concurrency: 0,
-            throughput_rps: 0.0,
-            p50_ms: 0.0,
-            p95_ms: 0.0,
-            p99_ms: 0.0,
-            samples: 0,
-            errors: 0,
+            ..Default::default()
         };
     }
 

@@ -166,64 +166,68 @@
     <text class="num" x="68" y="180" text-anchor="middle">1</text>
     <text class="lbl" x="359" y="224">Read ckms.toml</text>
     <text class="lbl" x="359" y="240">(KMS URL, credentials)</text>
+    <circle cx="293" cy="220" r="10" fill="#f14611"/>
+    <text class="num" x="293" y="224" text-anchor="middle">2</text>
     <text class="lbl" x="202.5" y="274" text-anchor="middle">CKR_OK</text>
     <circle cx="337" cy="282" r="10" fill="#f14611"/>
-    <text class="num" x="337" y="286" text-anchor="middle">2</text>
+    <text class="num" x="337" y="286" text-anchor="middle">3</text>
     <text class="lbl" x="202.5" y="318" text-anchor="middle">C_Login (User PIN)</text>
     <circle cx="68" cy="326" r="10" fill="#f14611"/>
-    <text class="num" x="68" y="330" text-anchor="middle">3</text>
+    <text class="num" x="68" y="330" text-anchor="middle">4</text>
     <text class="lbl" x="202.5" y="362" text-anchor="middle">CKR_OK</text>
     <circle cx="337" cy="370" r="10" fill="#f14611"/>
-    <text class="num" x="337" y="374" text-anchor="middle">4</text>
+    <text class="num" x="337" y="374" text-anchor="middle">5</text>
     <text class="nt" x="402" y="424" text-anchor="middle">TDE Master Key Creation &amp; Management</text>
     <text class="lbl" x="202.5" y="458" text-anchor="middle">C_GenerateKey</text>
     <text class="lbl" x="202.5" y="474" text-anchor="middle">(AES-256 Master Key,</text>
     <text class="lbl" x="202.5" y="490" text-anchor="middle">CKA_LABEL=&quot;ORACLE_TDE_...&quot;)</text>
     <circle cx="68" cy="498" r="10" fill="#f14611"/>
-    <text class="num" x="68" y="502" text-anchor="middle">5</text>
+    <text class="num" x="68" y="502" text-anchor="middle">6</text>
     <text class="lbl" x="430.0" y="534" text-anchor="middle">POST /kmip (KMIP Create</text>
     <text class="lbl" x="430.0" y="550" text-anchor="middle">Request: AES-256 SymmetricKey)</text>
     <circle cx="293" cy="558" r="10" fill="#f14611"/>
-    <text class="num" x="293" y="562" text-anchor="middle">6</text>
+    <text class="num" x="293" y="562" text-anchor="middle">7</text>
     <text class="lbl" x="630.0" y="594" text-anchor="middle">Store encrypted key</text>
     <text class="lbl" x="630.0" y="610" text-anchor="middle">&amp; attributes</text>
     <circle cx="523" cy="618" r="10" fill="#f14611"/>
-    <text class="num" x="523" y="622" text-anchor="middle">7</text>
+    <text class="num" x="523" y="622" text-anchor="middle">8</text>
     <text class="lbl" x="630.0" y="654" text-anchor="middle">Key UID persisted</text>
     <circle cx="737" cy="662" r="10" fill="#f14611"/>
-    <text class="num" x="737" y="666" text-anchor="middle">8</text>
+    <text class="num" x="737" y="666" text-anchor="middle">9</text>
     <text class="lbl" x="430.0" y="698" text-anchor="middle">KMIP Create Response</text>
     <text class="lbl" x="430.0" y="714" text-anchor="middle">(Unique Identifier)</text>
     <circle cx="567" cy="722" r="10" fill="#f14611"/>
-    <text class="num" x="567" y="726" text-anchor="middle">9</text>
+    <text class="num" x="567" y="726" text-anchor="middle">10</text>
     <text class="lbl" x="202.5" y="758" text-anchor="middle">PKCS#11 Object Handle</text>
     <text class="lbl" x="202.5" y="774" text-anchor="middle">(CKR_OK)</text>
     <circle cx="337" cy="782" r="10" fill="#f14611"/>
-    <text class="num" x="337" y="786" text-anchor="middle">10</text>
+    <text class="num" x="337" y="786" text-anchor="middle">11</text>
     <text class="nt" x="402" y="836" text-anchor="middle">Column / Tablespace Encryption Key Wrapping</text>
     <text class="lbl" x="202.5" y="870" text-anchor="middle">C_EncryptInit &amp; C_Encrypt</text>
     <text class="lbl" x="202.5" y="886" text-anchor="middle">(Wrap DEK with Master Key)</text>
     <circle cx="68" cy="894" r="10" fill="#f14611"/>
-    <text class="num" x="68" y="898" text-anchor="middle">11</text>
+    <text class="num" x="68" y="898" text-anchor="middle">12</text>
     <text class="lbl" x="430.0" y="930" text-anchor="middle">POST /kmip (KMIP Encrypt</text>
     <text class="lbl" x="430.0" y="946" text-anchor="middle">Request with key UID and DEK)</text>
     <circle cx="293" cy="954" r="10" fill="#f14611"/>
-    <text class="num" x="293" y="958" text-anchor="middle">12</text>
+    <text class="num" x="293" y="958" text-anchor="middle">13</text>
     <text class="lbl" x="630.0" y="990" text-anchor="middle">Fetch Master Key</text>
     <text class="lbl" x="630.0" y="1006" text-anchor="middle">(via ObjectCache / DB)</text>
     <circle cx="523" cy="1014" r="10" fill="#f14611"/>
-    <text class="num" x="523" y="1018" text-anchor="middle">13</text>
+    <text class="num" x="523" y="1018" text-anchor="middle">14</text>
     <text class="lbl" x="630.0" y="1050" text-anchor="middle">Encrypted Master Key</text>
     <circle cx="737" cy="1058" r="10" fill="#f14611"/>
-    <text class="num" x="737" y="1062" text-anchor="middle">14</text>
+    <text class="num" x="737" y="1062" text-anchor="middle">15</text>
     <text class="lbl" x="589" y="1106">Encrypt DEK</text>
+    <circle cx="523" cy="1102" r="10" fill="#f14611"/>
+    <text class="num" x="523" y="1106" text-anchor="middle">16</text>
     <text class="lbl" x="430.0" y="1138" text-anchor="middle">KMIP Encrypt Response</text>
     <text class="lbl" x="430.0" y="1154" text-anchor="middle">(Ciphertext data)</text>
     <circle cx="567" cy="1162" r="10" fill="#f14611"/>
-    <text class="num" x="567" y="1166" text-anchor="middle">15</text>
+    <text class="num" x="567" y="1166" text-anchor="middle">17</text>
     <text class="lbl" x="202.5" y="1198" text-anchor="middle">Encrypted DEK stored in</text>
     <text class="lbl" x="202.5" y="1214" text-anchor="middle">Oracle dictionary</text>
     <circle cx="337" cy="1222" r="10" fill="#f14611"/>
-    <text class="num" x="337" y="1226" text-anchor="middle">16</text>
+    <text class="num" x="337" y="1226" text-anchor="middle">18</text>
   </g>
 </svg>

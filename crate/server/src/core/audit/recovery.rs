@@ -595,7 +595,8 @@ fn seal_and_roll(
 }
 
 /// Opens the audit file for appending, creating parent directories if needed.
-fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
+#[cfg(not(windows))]
+pub(super) fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -603,6 +604,24 @@ fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
         .create(true)
         .append(true)
         .open(path)
+}
+
+/// Opens the audit file for appending, creating parent directories if needed.
+///
+/// `append(true)` on Windows grants `FILE_APPEND_DATA` without `FILE_WRITE_DATA`, so the torn-tail
+/// repair (`set_len`) would fail with "Access is denied": open for writing and position at the end.
+#[cfg(windows)]
+pub(super) fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    file.seek(std::io::SeekFrom::End(0))?;
+    Ok(file)
 }
 
 /// Refuses to continue past a broken chain when fail-closed audit is enabled.

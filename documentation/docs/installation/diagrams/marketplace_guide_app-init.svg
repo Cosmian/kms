@@ -103,8 +103,8 @@
     <text class="t" x="686" y="49">Eviden KMS</text>
   </g>
   <g id="labels">
-    <text class="lbl" x="200" y="104" text-anchor="middle">app init -c kms.toml</text>
-    <text class="lbl" x="200" y="120" text-anchor="middle">(encrypted tunnel, port 5555)</text>
+    <text class="lbl" x="200" y="98" text-anchor="middle">app init -c kms.toml</text>
+    <text class="lbl" x="200" y="114" text-anchor="middle">(encrypted tunnel, port 5555)</text>
     <circle cx="78" cy="128" r="10" fill="#f14611"/>
     <text class="num" x="78" y="132" text-anchor="middle">1</text>
     <text class="lbl" x="400" y="168" text-anchor="middle">Write app.conf</text>

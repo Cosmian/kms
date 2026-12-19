@@ -112,8 +112,8 @@
     <circle cx="388" cy="230" r="10" fill="#f14611"/>
     <text class="num" x="388" y="234" text-anchor="middle">2</text>
     <text class="lbl" x="552.5" y="266" text-anchor="middle">UID</text>
-    <circle cx="722" cy="274" r="10" fill="#f14611"/>
-    <text class="num" x="722" y="278" text-anchor="middle">3</text>
+    <circle cx="717" cy="274" r="10" fill="#f14611"/>
+    <text class="num" x="717" y="278" text-anchor="middle">3</text>
     <text class="lbl" x="265" y="310" text-anchor="middle">Create</text>
     <text class="lbl" x="265" y="326" text-anchor="middle">kms_key_pair</text>
     <circle cx="98" cy="334" r="10" fill="#f14611"/>
@@ -123,8 +123,8 @@
     <text class="num" x="388" y="382" text-anchor="middle">5</text>
     <text class="lbl" x="552.5" y="414" text-anchor="middle">private_key_uid,</text>
     <text class="lbl" x="552.5" y="430" text-anchor="middle">public_key_uid</text>
-    <circle cx="722" cy="438" r="10" fill="#f14611"/>
-    <text class="num" x="722" y="442" text-anchor="middle">6</text>
+    <circle cx="717" cy="438" r="10" fill="#f14611"/>
+    <text class="num" x="717" y="442" text-anchor="middle">6</text>
     <text class="lbl" x="265" y="474" text-anchor="middle">Create</text>
     <text class="lbl" x="265" y="490" text-anchor="middle">kms_access_right</text>
     <circle cx="98" cy="498" r="10" fill="#f14611"/>
@@ -134,8 +134,8 @@
     <circle cx="388" cy="558" r="10" fill="#f14611"/>
     <text class="num" x="388" y="562" text-anchor="middle">8</text>
     <text class="lbl" x="552.5" y="594" text-anchor="middle">Granted</text>
-    <circle cx="722" cy="602" r="10" fill="#f14611"/>
-    <text class="num" x="722" y="606" text-anchor="middle">9</text>
+    <circle cx="717" cy="602" r="10" fill="#f14611"/>
+    <text class="num" x="717" y="606" text-anchor="middle">9</text>
     <text class="lbl" x="265" y="638" text-anchor="middle">Outputs: dek_uid,</text>
     <text class="lbl" x="265" y="654" text-anchor="middle">private_key_uid, public_key_uid</text>
     <circle cx="432" cy="662" r="10" fill="#f14611"/>

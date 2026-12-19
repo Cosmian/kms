@@ -111,39 +111,55 @@
     <circle cx="316.7" cy="92" r="10" fill="#f14611"/>
     <text class="num" x="316.7" y="96" text-anchor="middle">1</text>
     <text class="lbl" x="187.3" y="128" text-anchor="middle">keys/&lt;KEY_ID&gt;.json</text>
+    <circle cx="58" cy="136" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="140" text-anchor="middle">2</text>
     <text class="lbl" x="406" y="172" text-anchor="middle">disconnect-custom-key-store</text>
     <circle cx="272.7" cy="180" r="10" fill="#f14611"/>
-    <text class="num" x="272.7" y="184" text-anchor="middle">2</text>
+    <text class="num" x="272.7" y="184" text-anchor="middle">3</text>
     <text class="lbl" x="406" y="216" text-anchor="middle">DISCONNECTED</text>
+    <circle cx="539.3" cy="224" r="10" fill="#f14611"/>
+    <text class="num" x="539.3" y="228" text-anchor="middle">4</text>
     <rect x="432" y="247" width="170.7" height="18" fill="#fff"/>
     <text class="lbl" x="517.3" y="260" text-anchor="middle">aws_xks_config, restart</text>
     <circle cx="272.7" cy="268" r="10" fill="#f14611"/>
-    <text class="num" x="272.7" y="272" text-anchor="middle">3</text>
+    <text class="num" x="272.7" y="272" text-anchor="middle">5</text>
     <text class="lbl" x="406" y="304" text-anchor="middle">update-custom-key-store</text>
     <text class="lbl" x="406" y="320" text-anchor="middle">(proxy URI = Server B)</text>
     <circle cx="272.7" cy="328" r="10" fill="#f14611"/>
-    <text class="num" x="272.7" y="332" text-anchor="middle">4</text>
+    <text class="num" x="272.7" y="332" text-anchor="middle">6</text>
     <text class="lbl" x="406" y="364" text-anchor="middle">updated</text>
+    <circle cx="539.3" cy="372" r="10" fill="#f14611"/>
+    <text class="num" x="539.3" y="376" text-anchor="middle">7</text>
     <rect x="428.5" y="395" width="177.6" height="18" fill="#fff"/>
     <text class="lbl" x="517.3" y="408" text-anchor="middle">import keys, same key id</text>
     <circle cx="272.7" cy="416" r="10" fill="#f14611"/>
-    <text class="num" x="272.7" y="420" text-anchor="middle">5</text>
+    <text class="num" x="272.7" y="420" text-anchor="middle">8</text>
     <rect x="380.2" y="439" width="274.2" height="18" fill="#fff"/>
     <text class="lbl" x="517.3" y="452" text-anchor="middle">grant get_attributes, encrypt, decrypt</text>
     <circle cx="272.7" cy="460" r="10" fill="#f14611"/>
-    <text class="num" x="272.7" y="464" text-anchor="middle">6</text>
+    <text class="num" x="272.7" y="464" text-anchor="middle">9</text>
     <text class="lbl" x="406" y="496" text-anchor="middle">connect-custom-key-store</text>
     <circle cx="272.7" cy="504" r="10" fill="#f14611"/>
-    <text class="num" x="272.7" y="508" text-anchor="middle">7</text>
+    <text class="num" x="272.7" y="508" text-anchor="middle">10</text>
     <text class="lbl" x="406" y="540" text-anchor="middle">CONNECTED</text>
+    <circle cx="539.3" cy="548" r="10" fill="#f14611"/>
+    <text class="num" x="539.3" y="552" text-anchor="middle">11</text>
     <text class="lbl" x="406" y="584" text-anchor="middle">encrypt, then decrypt</text>
     <text class="lbl" x="406" y="600" text-anchor="middle">a test payload</text>
     <circle cx="272.7" cy="608" r="10" fill="#f14611"/>
-    <text class="num" x="272.7" y="612" text-anchor="middle">8</text>
+    <text class="num" x="272.7" y="612" text-anchor="middle">12</text>
     <text class="lbl" x="628.7" y="644" text-anchor="middle">XKS encrypt / decrypt</text>
+    <circle cx="495.3" cy="652" r="10" fill="#f14611"/>
+    <text class="num" x="495.3" y="656" text-anchor="middle">13</text>
     <text class="lbl" x="628.7" y="688" text-anchor="middle">result</text>
+    <circle cx="762" cy="696" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="700" text-anchor="middle">14</text>
     <text class="lbl" x="406" y="732" text-anchor="middle">Hello World</text>
+    <circle cx="539.3" cy="740" r="10" fill="#f14611"/>
+    <text class="num" x="539.3" y="744" text-anchor="middle">15</text>
     <text class="lbl" x="187.3" y="776" text-anchor="middle">revoke access rights,</text>
     <text class="lbl" x="187.3" y="792" text-anchor="middle">shut down</text>
+    <circle cx="316.7" cy="800" r="10" fill="#f14611"/>
+    <text class="num" x="316.7" y="804" text-anchor="middle">16</text>
   </g>
 </svg>

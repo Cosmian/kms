@@ -1,4 +1,4 @@
-use std::{default::Default, sync::Arc};
+use std::default::Default;
 
 use actix_web::{
     HttpRequest, HttpResponse, get, post,
@@ -85,7 +85,7 @@ pub struct KeyData {
 }
 
 #[get("/version")]
-pub(crate) async fn version(req_http: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<Json<String>> {
+pub(crate) async fn version(req_http: HttpRequest, kms: Data<KMS>) -> KResult<Json<String>> {
     info!("GET /version {}", kms.get_user(&req_http));
     Ok(Json(crate_version!().to_owned()))
 }
@@ -94,7 +94,7 @@ pub(crate) async fn version(req_http: HttpRequest, kms: Data<Arc<KMS>>) -> KResu
 pub(crate) async fn get_key(
     req_http: HttpRequest,
     path: Path<String>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let mut key_name = path.into_inner();
     if key_name.is_empty() {
@@ -113,11 +113,7 @@ pub(crate) async fn get_key(
     }
 }
 
-async fn internal_get_key(
-    key_tag: &str,
-    req_http: HttpRequest,
-    kms: &Arc<KMS>,
-) -> KResult<KeyData> {
+async fn internal_get_key(key_tag: &str, req_http: HttpRequest, kms: &KMS) -> KResult<KeyData> {
     let user = kms.get_user(&req_http);
     let dke_service_url = kms
         .params
@@ -187,7 +183,7 @@ pub(crate) async fn decrypt(
     req_http: HttpRequest,
     wrap_request: Json<EncryptedData>,
     path: Path<(String, String)>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let encrypted_data = wrap_request.into_inner();
     info!(
@@ -208,7 +204,7 @@ async fn internal_decrypt(
     key_tag: &str,
     encrypted_data: EncryptedData,
     req_http: HttpRequest,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<DecryptedData> {
     let user = kms.get_user(&req_http);
     let decrypt_request = Decrypt {

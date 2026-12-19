@@ -5,7 +5,7 @@ standard KMIP operations:
 
 | KMIP operation   | Applies to                              | CLI command                      |
 | ---------------- | --------------------------------------- | -------------------------------- |
-| `Re-Key`         | Symmetric keys, secret data             | `ckms sym keys re-key`           |
+| `Re-Key`         | Symmetric keys                          | `ckms sym keys re-key`           |
 | `Re-Key Key Pair`| Asymmetric key pairs (RSA, EC, PQC, …)  | `ckms {rsa,ec,pqc} keys re-key`  |
 | `ReCertify`      | X.509 certificates                      | `ckms certificates certify --certificate-id-to-re-certify` |
 
@@ -15,11 +15,11 @@ On every rotation the server:
 2. Sets a `ReplacementObjectLink` on the old object pointing to the new UID.
 3. Sets a `ReplacedObjectLink` on the new object pointing back to the old UID.
 4. Transitions the old key to **Deactivated** if it was **Active** (Deactivation Date = now; KMIP §4.57, transition 6 — see [below](#old-key-deactivated-after-rotation)). A Deactivated or Compromised old key keeps its state and its Deactivation Date.
-5. Increments `x-rotate-generation` and records `x-rotate-date` on the new object.
+5. Sets `Rotate Generation` to the old value + 1, `Rotate Date` to now and `Rotate Latest` to `true` on the new object, and `Rotate Latest` to `false` on the old object.
 
 > **Auto-rotation** (scheduler-driven, policy-based) is covered separately in
 > [Auto-Rotation Policy](auto_rotation_policy.md).
-> **HSM key rotation** is covered in [HSM Key Rotation](hsm.md).
+> **HSM key rotation** is covered in [Rotating HSM keys](hsm.md).
 > **Concurrent rotations** of the same object, and the `Conflict` error the
 > losing request receives, are explained in
 > [Concurrent Re-Key and Conflicts](concurrent_rekey.md).
@@ -51,8 +51,9 @@ state is checked after the permission check.
 > enter `Pre-Active`. Without an `Offset`, all four dates are copied from the old
 > key. The Usage Limits Count is reset. The Revocation Reason, Destroy Date and
 > Compromise Dates are not copied. The request `Attributes` are applied to the
-> new key, except the attributes the server manages (identity, links, names,
-> lifecycle dates, state, rotation metadata).
+> new key. Requested names are added to the names taken over from the existing
+> key. Identity, links, lifecycle dates, state, rotation attributes, the Usage
+> Limits Count and vendor attributes (tags included) in the request are ignored.
 
 ---
 
@@ -86,7 +87,7 @@ SHALL occur in one of three ways:
 3. A client **Modify Attribute** sets the Deactivation Date to now or the past.
 
 `Re-Key` / `Re-Key Key Pair` are *not* listed as a direct cause of transition 6.
-The spec mandates deactivation indirectly through path 1: the KMIP §4.33
+The spec mandates deactivation indirectly through path 1: the KMIP §4.18
 **Deactivation Date** attribute rules list `Re-key` and `Re-key Key Pair` under
 *"When implicitly set"*, meaning the server **MUST** set the Deactivation Date on
 the old key as part of the rotation operation. Because that date is set to
@@ -102,8 +103,8 @@ during `Re-Key`, which then fires transition 6 automatically.
 - The old key can no longer be used for **Encrypt** or **Sign** operations
   (those require `Active` state).
 - The old key remains available for **Decrypt** and **Verify** (processing
-  operations accept `Active`, `Deactivated`, and `Compromised` states per
-  KMIP §3.31), so in-flight ciphertexts continue to decrypt.
+  operations accept `Active`, `Deactivated`, and `Compromised` states), so
+  in-flight ciphertexts continue to decrypt.
 - `Revoke` on a Deactivated key succeeds only with a compromise reason (the key
   becomes Compromised); any other reason returns `Wrong_Key_Lifecycle_State`.
 - You can call `Destroy` on a Deactivated key directly — no prior `Revoke`
@@ -120,8 +121,9 @@ successive `Re-Key` operations.
 ### Creating a SQL key in a keyset
 
 For SQL-backed keys the key's UID **must equal the keyset name** from the
-start.  Supply both `UniqueIdentifier` and `x-rotate-name` in the same `Create`
-request:
+start.  Either send `Rotate Name` in the `Create` request with a Unique
+Identifier equal to it, or create the key with the keyset name as its ID and
+then set the rotation name:
 
 ```bash
 # Create a key whose UID is the keyset name
@@ -133,7 +135,7 @@ Attempting `set-rotation-policy --rotation-name X` on a SQL key whose UID is not
 is rejected:
 
 ```text
-Invalid Request: SetAttribute: rotate_name ('X') must equal the key's UID — create the key with the keyset name as its ID
+Invalid Request: SetAttribute: rotate_name ('X') must equal the object's UID ('<uid>') — create the object with the keyset name as its ID
 ```
 
 ### SQL keyset UID scheme
@@ -204,18 +206,19 @@ to target an older generation — and expect that call to fail.
 
 ### Keyset internals (SQL)
 
-Keyset state is stored as KMIP vendor attributes in the database:
+Keyset state is stored as KMIP 2.1 rotation attributes (§4.49–§4.53) in the
+object's attributes in the database:
 
 | Attribute             | Type       | Meaning                                              |
 | --------------------- | ---------- | ---------------------------------------------------- |
-| `x-rotate-name`       | `string`   | Keyset name; equals the key UID for gen-0.           |
-| `x-rotate-generation` | `i32`      | `0` for gen-0, incremented on each `Re-Key`.         |
-| `x-rotate-latest`     | `bool`     | `true` on the current key; `false` on older keys.    |
+| `Rotate Name`         | `string`   | Keyset name; equals the key UID for gen-0.           |
+| `Rotate Generation`   | `i32`      | `0` for gen-0, incremented on each `Re-Key`.         |
+| `Rotate Latest`       | `bool`     | `true` on the current key; `false` on older keys.    |
 
 KMIP link attributes mirror the chain for protocol compliance:
 `ReplacementObjectLink` (old → new) and `ReplacedObjectLink` (new → old).
 Keyset chain traversal for `Decrypt` / `Verify` uses
-`x-rotate-generation` (sorted descending), not the link back-pointers.
+`Rotate Generation` (sorted descending), not the link back-pointers.
 
 ---
 
@@ -223,15 +226,15 @@ Keyset chain traversal for `Decrypt` / `Verify` uses
 
 ### 1. Plain symmetric key
 
-A plain symmetric key carries only its own policy.
+A key that is neither wrapped nor used to wrap other keys.
 
 **What happens:**
 
-1. Fresh key material is generated (same algorithm and length).
+1. Fresh key material is generated with the attributes of the old key (same algorithm and length).
 2. The new key gets a new UID (`my-keyset@N` for keyset keys, fresh UUID otherwise).
 3. `ReplacedObjectLink` on the new key → old key.
 4. `ReplacementObjectLink` on the old key → new key.
-5. Old key → **Deactivated**.
+5. Old key → **Deactivated** if it was Active.
 
 **KMIP link chain after two rotations:**
 
@@ -259,23 +262,25 @@ dependants atomically.
 **What happens:**
 
 1. A new wrapping key is generated in memory; it is not yet visible to any client.
-2. **Every** key owned by the same user whose `WrappingKeyLink` points to the
-   old wrapping key is fetched — regardless of its state (Active, Deactivated,
-   Pre-Active, Compromised, …) — unwrapped in memory (plaintext never stored),
-   and re-wrapped with the new wrapping key.
-3. Each wrapped key's `WrappingKeyLink` is updated to the new wrapping key UID.
+2. Every key wrapped by the old wrapping key and owned by the caller is
+   fetched, whatever its state (Active, Deactivated, Pre-Active, Compromised,
+   …), unwrapped in memory (plaintext never stored) and re-wrapped with the new
+   wrapping key.
+3. Each re-wrapped key's `WrappingKeyLink` is updated to the new wrapping key UID.
 4. Standard rotation metadata is applied; old wrapping key → Deactivated.
 5. The new wrapping key, the retired old key and every re-wrapped dependant are
    committed in **one atomic batch**. If the old wrapping key changed since it
    was read, nothing is committed (see
    [Concurrent Re-Key and Conflicts](concurrent_rekey.md)).
 
-> **No state filter on dependants.**  The server queries all keys with a
-> `wrapping_key_id` matching the rotated key, with no restriction on their
-> lifecycle state.  Only the **owner check** applies: dependants owned by a
-> different user are skipped (with a warning logged).
+Dependants are re-wrapped only when the new wrapping key is Active at the
+rotation. With an `Offset` that leaves it Pre-Active, they stay wrapped by the
+old key. A dependant owned by another user, or one that fails to unwrap or
+re-wrap, is skipped with a warning and stays wrapped by the old key.
 
-![Re-Key of a wrapping key: re-wrap every dependant in one atomic batch](diagrams/index_wrapping-key-rekey.svg)
+> **No state filter on dependants.** Only ownership is checked.
+
+![Re-Key of a wrapping key: re-wrap the caller's dependants in one atomic batch](diagrams/index_wrapping-key-rekey.svg)
 
 ---
 
@@ -285,14 +290,12 @@ A *wrapped key* stores its key material encrypted under a wrapping key.
 
 **What happens:**
 
-1. The wrapped key is exported and unwrapped in memory using the current
-   wrapping key (plaintext never stored).
-2. Fresh plaintext key material is generated from the unwrapped attributes.
-3. The new material is re-wrapped with the same wrapping key.
-4. The new ciphertext is stored under a new UID with an active `WrappingKeyLink`.
-5. Standard rotation metadata is applied; old wrapped key → Deactivated.
+1. The server reads how the old key is wrapped (wrapping key and parameters). The old key is never unwrapped.
+2. Fresh key material is generated in memory with the attributes of the old key.
+3. The new key is wrapped with the same wrapping key and parameters; its `WrappingKeyLink` points to that wrapping key.
+4. The new wrapped key (new UID) and the retired old key (Deactivated if it was Active) are committed in one atomic batch.
 
-![Re-Key of a wrapped key: unwrap in memory, generate, re-wrap, store](diagrams/index_wrapped-key-rekey.svg)
+![Re-Key of a wrapped key: generate, wrap with the same key, store](diagrams/index_wrapped-key-rekey.svg)
 
 ---
 
@@ -336,7 +339,7 @@ wrapped key is unwrapped in memory, the Covercrypt partition attributes are
 re-keyed, and the new wrapped private key is stored under a fresh UID.
 
 > Setting a rotation policy on a wrapped private key always works: the
-> `x-rotate-*` attributes are stored in the metadata column (not inside the
+> `Rotate *` attributes are stored in the metadata column (not inside the
 > ciphertext block) and do not require the key to be unwrapped first.
 
 ---
@@ -354,7 +357,7 @@ new key material is generated.
 4. `ReplacedObjectLink` on the new cert → old cert.
 5. `ReplacementObjectLink` on the old cert → new cert.
 6. All keys linked to the old certificate have their `CertificateLink` updated.
-7. `x-rotate-generation` and `x-rotate-date` are updated.
+7. `Rotate Generation` and `Rotate Date` are updated.
 
 ![ReCertify: new certificate for the same key pair, old one retired atomically](diagrams/index_recertify.svg)
 
@@ -370,8 +373,8 @@ new key material is generated.
 | `Link[PrivateKeyLink]`        | Copied from old     | Unchanged               |
 | `Name`                        | Inherited from old  | Removed (per KMIP spec) |
 | `State`                       | Active if its Activation Date ≤ now, else Pre-Active | Deactivated (Deactivation Date = now) if it was Active, unchanged otherwise |
-| `x-rotate-generation`         | old + 1             | Unchanged               |
-| `x-rotate-date`               | Now                 | Unchanged               |
+| `Rotate Generation`           | old + 1             | Unchanged               |
+| `Rotate Date`                 | Now                 | Unchanged               |
 
 **CLI:**
 
@@ -401,9 +404,9 @@ ckms certificates certify \
 ### 7. KEK-protected key (server-wide key-encryption key)
 
 When the KMS server is started with `--key-encryption-key <KEK_UID>`, every
-object stored in the database is transparently wrapped by the KEK.  Rotation
-works identically to the wrapped-key flow above — the server unwraps in memory,
-generates fresh material, re-wraps, and stores the result.
+object stored in the database is transparently wrapped by the KEK.  The
+replacement key is generated in memory and wrapped by the KEK before it is
+stored, like any new object; the old key is never unwrapped.
 
 ```bash
 # Example server startup with SoftHSM2 KEK
@@ -416,7 +419,7 @@ cosmian_kms \
 ```
 
 No special handling is required for rotation policy — `SetAttribute` on a
-KEK-wrapped key writes the `x-rotate-*` attributes to the metadata column, not
+KEK-wrapped key writes the `Rotate *` attributes to the metadata column, not
 into the ciphertext, so no unwrap is needed.
 
 ---
@@ -434,19 +437,21 @@ following attributes are set on the old and new key:
 
 | Attribute                     | Old key                                                      | New key                                                        |
 | ----------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------- |
-| `Unique Identifier`           | unchanged                                                    | fresh UUID (or `name@N` for keyset keys)                       |
-| `State`                       | **Deactivated** (§4.57) if it was Active, unchanged otherwise | Active (Pre-Active with an `Offset` in the future)              |
+| `Unique Identifier`           | unchanged                                                    | fresh UUID, or `name@N` for keyset keys (always a fresh UUID for keys bound to Azure EKM) |
+| `State`                       | **Deactivated** (§4.57) if it was Active, unchanged otherwise | Active if its Activation Date is set and not in the future, otherwise Pre-Active |
 | `Link[ReplacementObjectLink]` | → new key UID                                                | —                                                              |
 | `Link[ReplacedObjectLink]`    | —                                                            | → old key UID                                                  |
 | `Link[WrappingKeyLink]`       | unchanged                                                    | copied from old key                                            |
-| `x-rotate-generation`         | unchanged                                                    | old value + 1                                                  |
-| `x-rotate-date`               | unchanged                                                    | timestamp of rotation                                          |
-| `x-rotate-interval`           | **set to `0`** (disabled)                                    | **`0`** — must be re-armed explicitly on the new key           |
-| `x-rotate-name`               | unchanged                                                    | inherited from old key                                         |
-| `x-rotate-offset`             | unchanged                                                    | `None` (not inherited for manual rekey)                        |
-| `Name`                        | removed                                                      | inherited from old key                                         |
+| `Initial Date`                | unchanged                                                    | now                                                            |
+| `Rotate Generation`           | unchanged (`0` if it was unset)                              | old value + 1                                                  |
+| `Rotate Latest`               | `false`                                                      | `true`                                                         |
+| `Rotate Date`                 | unchanged                                                    | timestamp of rotation                                          |
+| `Rotate Interval`             | **set to `0`** (disabled)                                    | **`0`** — must be re-armed explicitly on the new key           |
+| `Rotate Name`                 | unchanged                                                    | inherited from old key                                         |
+| `Rotate Offset`               | unchanged                                                    | `None` (not inherited for manual rekey)                        |
+| `Name`                        | removed                                                      | inherited from old key, plus the names in the request `Attributes` |
 
-> **Manual vs auto-rotation difference:** `x-rotate-interval` is intentionally
+> **Manual vs auto-rotation difference:** `Rotate Interval` is intentionally
 > set to `0` (not inherited) on the new key after a manual rotation.  This
 > forces the operator to re-evaluate the rotation policy for the new key rather
 > than blindly continuing the old schedule.
@@ -455,8 +460,7 @@ following attributes are set on the old and new key:
 > # After a manual re-key, re-arm the rotation policy on the new key:
 > ckms sym keys set-rotation-policy \
 >     --key-id  <NEW_KEY_UID> \
->     --interval 3600 \
->     --rotation-name "my-keyset"
+>     --interval 3600
 > ```
 
 ---
@@ -469,7 +473,7 @@ continue to work.  Once all consumers have migrated, destroy the old key:
 
 ```bash
 # Find the old key UID from the new key's ReplacedObjectLink attribute
-ckms objects get-attributes --key-id <NEW_KEY_UID>
+ckms attributes get --id <NEW_KEY_UID> --attribute Link
 
 # Destroy the old key directly (Deactivated keys do not need a prior Revoke)
 ckms sym keys destroy --key-id <OLD_KEY_UID>

@@ -12,6 +12,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -104,19 +105,39 @@
   </g>
   <g id="labels">
     <text class="lbl" x="310.5" y="88" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">peek(&quot;key-1&quot;, wrapped)</text>
+    <circle cx="89.5" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="310.5" y="132" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">None (cold)</text>
+    <circle cx="531.5" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="144" text-anchor="middle">2</text>
     <text class="lbl" x="410.0" y="176" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">peek(&quot;key-1&quot;, wrapped)</text>
+    <circle cx="288.5" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="188" text-anchor="middle">3</text>
     <text class="lbl" x="410.0" y="220" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">None (W1 has not</text>
     <text class="lbl" x="410.0" y="236" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">inserted yet)</text>
+    <circle cx="531.5" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="248" text-anchor="middle">4</text>
     <text class="lbl" x="410.0" y="280" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrap_object(...)</text>
+    <circle cx="89.5" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="292" text-anchor="middle">5</text>
     <text class="lbl" x="410.0" y="324" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrapped</text>
+    <circle cx="730.5" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="730.5" y="336" text-anchor="middle">6</text>
     <text class="lbl" x="310.5" y="368" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">insert(&quot;key-1&quot;,</text>
     <text class="lbl" x="310.5" y="384" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">wrapped, unwrapped)</text>
+    <circle cx="89.5" cy="392" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="396" text-anchor="middle">7</text>
     <text class="nt" x="439" y="446" text-anchor="middle">Received None, must also unwrap</text>
     <text class="lbl" x="509.5" y="480" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrap_object(...)</text>
+    <circle cx="288.5" cy="488" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="492" text-anchor="middle">8</text>
     <text class="lbl" x="509.5" y="524" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrapped</text>
+    <circle cx="730.5" cy="532" r="10" fill="#f14611"/>
+    <text class="num" x="730.5" y="536" text-anchor="middle">9</text>
     <text class="lbl" x="410.0" y="568" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">insert(&quot;key-1&quot;,</text>
     <text class="lbl" x="410.0" y="584" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">wrapped, unwrapped)</text>
+    <circle cx="288.5" cy="592" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="596" text-anchor="middle">10</text>
     <text class="nt" x="348" y="646" text-anchor="middle">Double unwrap on cold start is acceptable</text>
   </g>
 </svg>

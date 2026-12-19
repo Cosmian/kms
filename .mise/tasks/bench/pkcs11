@@ -1,4 +1,4 @@
-#!/usr/bin/env -S usage bash
+#!/usr/bin/env bash
 #MISE description="Run a real dlopen()-based PKCS#11 load benchmark against cosmian_pkcs11"
 #USAGE flag "-v --variant <v>"      env="BENCH_VARIANT"       default="non-fips"       help="FIPS variant"                              { choices "fips" "non-fips" }
 #USAGE flag "-l --link <l>"         env="BENCH_LINK"          default="static"          help="Linkage type"                              { choices "static" "dynamic" }
@@ -59,7 +59,6 @@ fi
 BENCH_HSM_SLOT="${usage_hsm_slot:-}"
 BENCH_CRITERION="${usage_criterion:-}"
 BENCH_SPEED="${usage_speed:-quick}"
-
 
 # A remote server needs an explicit --hsm-slot; for a local server the HSM is
 # prepared by bench_prepare_hsm below and HSM_SLOT_ID is resolved (and
@@ -122,7 +121,10 @@ BUILD_FEATURES=()
 [ "${BENCH_VARIANT}" = "non-fips" ] && BUILD_FEATURES+=(non-fips)
 BUILD_FEATURE_ARGS=()
 if [ "${#BUILD_FEATURES[@]}" -gt 0 ]; then
-  BUILD_FEATURE_LIST=$(IFS=,; echo "${BUILD_FEATURES[*]}")
+  BUILD_FEATURE_LIST=$(
+    IFS=,
+    echo "${BUILD_FEATURES[*]}"
+  )
   BUILD_FEATURE_ARGS=(--features "${BUILD_FEATURE_LIST}")
 fi
 echo "Building cosmian_kms server, cosmian_pkcs11 provider, and the PKCS#11 benchmark (${BUILD_MODE})..."

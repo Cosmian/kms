@@ -44,23 +44,33 @@ helm template cosmian-kms "${CHART_DIR}" \
   --set "ingress.hosts[0].paths[0].pathType=Prefix" |
   grep -c "^---" >/dev/null
 
-# 4b. Update strategy: absent by default, rendered when set
+# 4b. Update strategy: Recreate by default, RollingUpdate on request
 echo "Running helm template (update strategy)..."
 strategy_default=$(helm template cosmian-kms "${CHART_DIR}" -s templates/deployment.yaml)
-strategy_recreate=$(helm template cosmian-kms "${CHART_DIR}" -s templates/deployment.yaml \
-  --set strategy.type=Recreate)
-if grep -q '^  strategy:' <<<"${strategy_default}"; then
-  echo "ERROR: default render must not set a Deployment strategy" >&2
-  exit 1
-fi
-grep -q '^    type: Recreate' <<<"${strategy_recreate}" || {
-  echo "ERROR: --set strategy.type=Recreate did not render the strategy" >&2
+strategy_rolling=$(helm template cosmian-kms "${CHART_DIR}" -s templates/deployment.yaml \
+  --set strategy.type=RollingUpdate)
+grep -q '^    type: Recreate' <<<"${strategy_default}" || {
+  echo "ERROR: default render must use the Recreate strategy" >&2
   exit 1
 }
-grep -q '^    rollingUpdate: null' <<<"${strategy_recreate}" || {
+grep -q '^    rollingUpdate: null' <<<"${strategy_default}" || {
   echo "ERROR: strategy.type=Recreate must clear the defaulted rollingUpdate block" >&2
   exit 1
 }
+grep -q '^    type: RollingUpdate' <<<"${strategy_rolling}" || {
+  echo "ERROR: --set strategy.type=RollingUpdate did not render the strategy" >&2
+  exit 1
+}
+strategy_surge=$(helm template cosmian-kms "${CHART_DIR}" -s templates/deployment.yaml \
+  --set strategy.rollingUpdate.maxUnavailable=0)
+if grep -q 'maxUnavailable' <<<"${strategy_surge}"; then
+  echo "ERROR: a rollingUpdate override must be ignored with the default Recreate strategy" >&2
+  exit 1
+fi
+if grep -q 'rollingUpdate: null' <<<"${strategy_rolling}"; then
+  echo "ERROR: strategy.type=RollingUpdate must not clear the rollingUpdate block" >&2
+  exit 1
+fi
 
 # 5. Template with HPA and PDB disabled (minimal footprint)
 echo "Running helm template (minimal: no HPA, no PDB)..."
@@ -88,6 +98,41 @@ fi
 grep -A6 '^ *command:' <<<"$command_out" | tr -d ' ' | tr '\n' ' ' |
   grep -q -- '^command: -env --u -OPENSSL_CONF -cosmian_kms args:' ||
   print_error "'command' is not rendered as [env, -u, OPENSSL_CONF, cosmian_kms] followed by args"
+
+# 8. `kms.regionRole` renders KMS_REGION_ROLE only when set, rejects anything but
+# leader/follower, rejects `multiRegion` without a role, and rejects a follower on a backend that cannot replicate across regions.
+echo "Running helm template (multi-region role)..."
+EXAMPLES_DIR="${CHART_DIR}/examples/multi-region"
+if grep -q 'KMS_REGION_ROLE' <<<"$default_out"; then
+  print_error "Deployment renders KMS_REGION_ROLE with default values"
+fi
+for role in leader follower; do
+  role_out=$(helm template cosmian-kms "${CHART_DIR}" -f "${EXAMPLES_DIR}/values-${role}.yaml")
+  grep -A1 'name: KMS_REGION_ROLE' <<<"$role_out" | grep -q "value: \"${role}\"" ||
+    print_error "values-${role}.yaml does not render KMS_REGION_ROLE=${role}"
+  grep -q '^kind: PodDisruptionBudget' <<<"$role_out" ||
+    print_error "values-${role}.yaml does not render a PodDisruptionBudget"
+  grep -q 'topologySpreadConstraints:' <<<"$role_out" ||
+    print_error "values-${role}.yaml does not render topologySpreadConstraints"
+  helm lint "${CHART_DIR}" --strict -f "${EXAMPLES_DIR}/values-${role}.yaml" >/dev/null
+done
+if helm template cosmian-kms "${CHART_DIR}" --set kms.regionRole=primary >/dev/null 2>&1; then
+  print_error "kms.regionRole=primary must be rejected"
+fi
+if helm template cosmian-kms "${CHART_DIR}" --set kms.multiRegion=true >/dev/null 2>&1; then
+  print_error "kms.multiRegion=true without kms.regionRole must be rejected"
+fi
+for backend in sqlite redis-findex; do
+  if helm template cosmian-kms "${CHART_DIR}" \
+    --set kms.regionRole=follower --set "kms.database.type=${backend}" >/dev/null 2>&1; then
+    print_error "kms.regionRole=follower must be rejected on ${backend}"
+  fi
+done
+
+# 9. `kms.httpWorkers` renders the variable the server reads (KMS_HTTP_WORKERS).
+workers_out=$(helm template cosmian-kms "${CHART_DIR}" --set kms.httpWorkers=4)
+grep -A1 'name: KMS_HTTP_WORKERS' <<<"$workers_out" | grep -q 'value: "4"' ||
+  print_error "kms.httpWorkers does not render KMS_HTTP_WORKERS=4"
 
 print_success "Helm chart static validation completed"
 

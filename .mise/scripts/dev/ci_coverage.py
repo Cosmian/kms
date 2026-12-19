@@ -73,7 +73,7 @@ def ci_files() -> list[Path]:
 
 
 def yaml_suite_ids(lines: list[str]) -> set[str]:
-    """Ids of every `suite:`/`suites:` value of a test_all.yml matrix (inline or folded block), as `test:<id>`."""
+    """Ids of every `suite:`/`suites:` value of a test-all.yml matrix (inline or folded block), as `test:<id>`."""
     ids: set[str] = set()
     i = 0
     while i < len(lines):

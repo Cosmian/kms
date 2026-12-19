@@ -15,6 +15,7 @@ mod bench_cek_switch;
 mod certificates;
 #[cfg(feature = "non-fips")]
 mod cover_crypt;
+mod create_validity_dates;
 mod custom_headers_tests;
 mod derive_key;
 mod disable;
@@ -46,6 +47,8 @@ mod secret_data;
 mod security;
 mod shared;
 mod ssh;
+#[cfg(feature = "non-fips")]
+mod support_bundle;
 mod symmetric;
 pub(crate) mod utils;
 mod vendor_id;

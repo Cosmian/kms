@@ -9,7 +9,7 @@ jobs:
   windows-package:
     permissions:
       contents: read
-    uses: ./.github/workflows/build_windows.yml
+    uses: ./.github/workflows/packaging-windows.yml
     with:
       archive-name: windows
     secrets:
@@ -20,7 +20,7 @@ jobs:
   windows-package-fips:
     permissions:
       contents: read
-    uses: ./.github/workflows/build_windows.yml
+    uses: ./.github/workflows/packaging-windows.yml
     with:
       archive-name: windows-fips
       variant: fips
@@ -29,7 +29,7 @@ jobs:
       AZURE_CLIENT_ID_POC: ${{ secrets.AZURE_CLIENT_ID_POC }}
       AZURE_CLIENT_SECRET_POC: ${{ secrets.AZURE_CLIENT_SECRET_POC }}
 
-  # Not inside build_windows.yml: a job of a called workflow does not receive the `package-publish` environment secret
+  # Not inside packaging-windows.yml: a job of a called workflow does not receive the `package-publish` environment secret
   # (the caller's explicit `secrets:` map is all it sees), so the upload runs here, in a top-level job.
   publish-windows-release:
     name: ${{ matrix.archive-name }} - publish assets
@@ -63,7 +63,7 @@ jobs:
         run: find "${RUNNER_TEMP}/package-artifacts" -maxdepth 3 -type f -print
 
       - name: Push installers to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -73,12 +73,12 @@ jobs:
             ${{ matrix.variant == 'non-fips' && format('{0}/package-artifacts/**/cosmian-kms-cli*.exe', runner.temp) || '' }}
 
       - name: Publish GitHub Release assets
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        if: startsWith(github.ref, 'refs/tags/') && matrix.variant == 'non-fips'
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           files: |
             ${{ runner.temp }}/package-artifacts/cosmian-kms-server*.exe
-            ${{ matrix.variant == 'non-fips' && format('{0}/package-artifacts/cosmian-kms-cli*.exe', runner.temp) || '' }}
+            ${{ runner.temp }}/package-artifacts/cosmian-kms-cli*.exe
             ./nix/signing-keys/cosmian-kms-public.asc
 
   docker:
@@ -91,6 +91,8 @@ jobs:
     uses: ./.github/workflows/packaging-docker.yml
     secrets: inherit
 
+  # The ubuntu-24.04 legs only: they also build the SBOMs, so `publish-sbom` waits for these four legs and not
+  # for the slower arm64 and macOS legs of `packages-other` (SBOMs reach package.cosmian.com as soon as possible).
   packages:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || github.event_name ==
       'schedule'
@@ -104,30 +106,25 @@ jobs:
       matrix:
         features: [fips, non-fips]
         link: [static, dynamic]
-        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        runner: [ubuntu-24.04]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-nix-mise
+      - uses: ./.github/actions/setup/setup-nix-mise
         with:
           cleanup-runner: ${{ runner.os == 'Linux' }}
           extra-nix-config: http-connections = 8
 
       - name: Package
         run: |
-          if [ "$(uname)" = "Darwin" ]; then
-            mise run package:dmg --variant ${{ matrix.features }} --link ${{ matrix.link }}
-          else
-            mise run package:deb --variant ${{ matrix.features }} --link ${{ matrix.link }}
-            mise run package:rpm --variant ${{ matrix.features }} --link ${{ matrix.link }}
-            mise run package:pkcs11-zip --variant ${{ matrix.features }} --link ${{ matrix.link }}
-          fi
+          mise run package:deb --variant ${{ matrix.features }} --link ${{ matrix.link }}
+          mise run package:rpm --variant ${{ matrix.features }} --link ${{ matrix.link }}
+          mise run package:pkcs11-zip --variant ${{ matrix.features }} --link ${{ matrix.link }}
 
       - name: Generate SBOM (server + ckms)
-        if: matrix.runner == 'ubuntu-24.04'
         run: |
           mise run sbom:generate --variant ${{ matrix.features }} --link ${{ matrix.link }} --target openssl_fips
           mise run sbom:generate --variant ${{ matrix.features }} --link ${{ matrix.link }} --target openssl_main
@@ -135,11 +132,9 @@ jobs:
           mise run sbom:generate --variant ${{ matrix.features }} --link ${{ matrix.link }} --target ckms
 
       - name: Validate SBOM and CBOM (cyclonedx-cli)
-        if: matrix.runner == 'ubuntu-24.04'
         run: mise run sbom:validate --variant ${{ matrix.features }} --link ${{ matrix.link }}
 
       - name: Upload SBOM artifact
-        if: matrix.runner == 'ubuntu-24.04'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sbom_${{ matrix.features }}_${{ matrix.link }}
@@ -155,13 +150,57 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # arm64 Linux and macOS legs of the packages (same names and artifacts as before the split; no SBOM).
+  packages-other:
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || github.event_name ==
+      'schedule'
+    name: ${{ matrix.runner }}-${{ matrix.features }}-${{ matrix.link }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        features: [fips, non-fips]
+        link: [static, dynamic]
+        runner: [ubuntu-24.04-arm, macos-15]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/setup/setup-nix-mise
+        with:
+          cleanup-runner: ${{ runner.os == 'Linux' }}
+          extra-nix-config: http-connections = 8
+
+      - name: Package
+        run: |
+          if [ "$(uname)" = "Darwin" ]; then
+            mise run package:dmg --variant ${{ matrix.features }} --link ${{ matrix.link }}
+          else
+            mise run package:deb --variant ${{ matrix.features }} --link ${{ matrix.link }}
+            mise run package:rpm --variant ${{ matrix.features }} --link ${{ matrix.link }}
+            mise run package:pkcs11-zip --variant ${{ matrix.features }} --link ${{ matrix.link }}
+          fi
+
+      - name: Upload package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.features }}_${{ matrix.link }}_${{ matrix.runner }}-release
+          path: result-*-${{ matrix.features }}-${{ matrix.link }}/*
+          retention-days: 1
+          if-no-files-found: error
+
   # Signs the packages in a job that builds nothing: `packages` runs Nix and cargo (third-party code)
   # and holds no signing secret.
   sign-packages:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || github.event_name ==
       'schedule'
     name: Sign ${{ matrix.runner }}-${{ matrix.features }}-${{ matrix.link }}
-    needs: packages
+    needs: [packages, packages-other]
     runs-on: ubuntu-24.04
     environment: package-publish
     permissions:
@@ -184,16 +223,12 @@ jobs:
           name: ${{ matrix.features }}_${{ matrix.link }}_${{ matrix.runner }}-release
           path: ${{ runner.temp }}/a
 
-      - name: Import GPG key
-        uses: ./.github/actions/import-gpg-key
+      - name: Sign packages
+        uses: ./.github/actions/release/sign-artifacts
         with:
+          directory: ${{ runner.temp }}/a
           gpg-private-key: ${{ secrets.GPG_SIGNING_KEY }}
           passphrase: ${{ secrets.GPG_SIGNING_KEY_PASSPHRASE }}
-
-      - name: Sign packages
-        run: bash .mise/scripts/package/sign_artifacts.sh "${RUNNER_TEMP}/a"
-        env:
-          GPG_SIGNING_KEY_PASSPHRASE: ${{ secrets.GPG_SIGNING_KEY_PASSPHRASE }}
 
       - name: Upload signed packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -210,7 +245,7 @@ jobs:
     secrets: inherit
 
   # Alpine apk pipeline. No `needs:`: it runs in parallel with the glibc
-  # packages (musl vendor hashes are independent of nix-update-hashes.yml).
+  # packages (musl vendor hashes are independent of generated-nix-hashes.yml).
   # Called here so that every packaging.yml run also runs packaging-apk.yml.
   apk:
     permissions:
@@ -299,7 +334,7 @@ jobs:
           } >>"$GITHUB_OUTPUT"
 
       - name: Push to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -307,8 +342,8 @@ jobs:
           files: ${{ steps.upload-set.outputs.files }}
 
       - name: Publish GitHub Release assets
-        if: startsWith(github.ref, 'refs/tags/') && matrix.link == 'static' && matrix.package-type != 'pkcs11-zip'
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        if: startsWith(github.ref, 'refs/tags/') && matrix.link == 'static' && matrix.package-type != 'pkcs11-zip' && matrix.features == 'non-fips'
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           files: |
             ${{ runner.temp }}/package-artifacts/result-${{ matrix.package-type }}-${{ matrix.features }}-${{ matrix.link }}/cosmian-kms-server*
@@ -316,12 +351,26 @@ jobs:
             ./nix/signing-keys/cosmian-kms-public.asc
 
       - name: Publish GitHub Release assets (pkcs11-zip)
-        if: startsWith(github.ref, 'refs/tags/') && matrix.link == 'static' && matrix.package-type == 'pkcs11-zip'
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        if: startsWith(github.ref, 'refs/tags/') && matrix.link == 'static' && matrix.package-type == 'pkcs11-zip' && matrix.features == 'non-fips'
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           files: |
             ${{ runner.temp }}/package-artifacts/result-pkcs11-zip-${{ matrix.features }}-${{ matrix.link }}/cosmian-pkcs11-*
             ./nix/signing-keys/cosmian-kms-public.asc
+
+  # Release baseline: benchmark the just-published server .deb and publish its report under
+  # kms/<tag>/benchmarks/ckms_bench/, which the nightly develop benchmark then compares against.
+  benchmark:
+    permissions:
+      contents: read
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: publish-release
+    uses: ./.github/workflows/perf-benchmark.yml
+    with:
+      server_version: ${{ github.ref_name }}
+      benchmark: software
+      variant: non-fips
+    secrets: inherit
 
   publish-sbom:
     if: |
@@ -360,7 +409,7 @@ jobs:
           path: ${{ runner.temp }}/package-artifacts/sbom
 
       - name: Push SBOM (server) to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -368,7 +417,7 @@ jobs:
           files: ${{ runner.temp }}/package-artifacts/sbom/server/${{ matrix.features }}/${{ matrix.link }}/*
 
       - name: Push SBOM (ckms) to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -377,7 +426,7 @@ jobs:
 
       - name: Push OpenVEX to package.cosmian.com
         if: matrix.features == 'fips' && matrix.link == 'static'
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -436,7 +485,7 @@ jobs:
           path: ${{ runner.temp }}/package-artifacts
 
       - name: Push to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -445,9 +494,32 @@ jobs:
 
       - name: Publish GitHub Release asset
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           files: ${{ runner.temp }}/package-artifacts/cosmian-kms-monitoring.zip
+
+  # The CHANGELOG.md entry of the tag becomes the description of the GitHub Release. No `needs:`: the release
+  # is created here, seconds after the tag push and before any job attaches assets to it (the asset upload
+  # steps keep an existing description).
+  release-notes:
+    name: Publish release notes
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create or edit the GitHub Release
+    steps:
+      - name: Checkout repository (for CHANGELOG.md and the release script)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Create or update the GitHub Release with the CHANGELOG entry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KMS_GITHUB_REPO: ${{ github.repository }}
+        run: bash .mise/scripts/release/publish_github_release.sh "${GITHUB_REF_NAME}"
 
   tests:
     permissions:

@@ -97,16 +97,22 @@
     <circle cx="78" cy="112" r="10" fill="#f14611"/>
     <text class="num" x="78" y="116" text-anchor="middle">1</text>
     <text class="lbl" x="255" y="148" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Symmetric key ID</text>
+    <circle cx="432" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="160" text-anchor="middle">2</text>
     <text class="lbl" x="255" y="192" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">ckms sym keys export -f base64</text>
     <circle cx="78" cy="200" r="10" fill="#f14611"/>
-    <text class="num" x="78" y="204" text-anchor="middle">2</text>
+    <text class="num" x="78" y="204" text-anchor="middle">3</text>
     <text class="lbl" x="255" y="236" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Key in base64 (the token)</text>
+    <circle cx="432" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="248" text-anchor="middle">4</text>
     <text class="lbl" x="255" y="280" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Start with --api-token-id &lt;ID&gt;</text>
     <circle cx="78" cy="288" r="10" fill="#f14611"/>
-    <text class="num" x="78" y="292" text-anchor="middle">3</text>
-    <text class="lbl" x="565" y="324" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Authorization: Bearer &lt;BASE64_TOKEN&gt;</text>
+    <text class="num" x="78" y="292" text-anchor="middle">5</text>
+    <text class="lbl" x="565" y="318" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Authorization: Bearer &lt;BASE64_TOKEN&gt;</text>
     <circle cx="742" cy="332" r="10" fill="#f14611"/>
-    <text class="num" x="742" y="336" text-anchor="middle">4</text>
-    <text class="lbl" x="565" y="368" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Request authenticated (user = default username)</text>
+    <text class="num" x="742" y="336" text-anchor="middle">6</text>
+    <text class="lbl" x="565" y="362" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Request authenticated (user = default username)</text>
+    <circle cx="388" cy="376" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="380" text-anchor="middle">7</text>
   </g>
 </svg>

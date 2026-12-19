@@ -104,20 +104,24 @@
     <text class="s" x="255" y="190" text-anchor="middle">Events submitted meanwhile are queued</text>
     <text class="s" x="255" y="206" text-anchor="middle">until recovery completes</text>
     <text class="lbl" x="565" y="260" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Truncate the incomplete trailing row</text>
-    <circle cx="388" cy="268" r="10" fill="#f14611"/>
-    <text class="num" x="388" y="272" text-anchor="middle">3</text>
     <text class="lbl" x="565" y="304" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Append audit:torn-write-recovered</text>
     <text class="lbl" x="565" y="320" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">chain continues in place</text>
+    <circle cx="388" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="332" text-anchor="middle">4</text>
     <text class="lbl" x="565" y="380" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Rename the file aside as *.corrupt.jsonl</text>
-    <circle cx="388" cy="388" r="10" fill="#f14611"/>
-    <text class="num" x="388" y="392" text-anchor="middle">3</text>
     <text class="lbl" x="565" y="424" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Start a new chain: audit:reanchor as row 0</text>
     <text class="lbl" x="565" y="440" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">(sealed_file, sha256, size, reason)</text>
+    <circle cx="388" cy="448" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="452" text-anchor="middle">6</text>
     <text class="zl" x="16" y="247">ALT</text>
     <text class="s" x="53.2" y="247" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[torn write: incomplete trailing row]</text>
+    <circle cx="388" cy="268" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="272" text-anchor="middle">3</text>
     <text class="s" x="16" y="359" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[tampered chain: seal-and-roll]</text>
+    <circle cx="388" cy="388" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="392" text-anchor="middle">5</text>
     <text class="lbl" x="565" y="492" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Write the queued events</text>
     <circle cx="388" cy="500" r="10" fill="#f14611"/>
-    <text class="num" x="388" y="504" text-anchor="middle">4</text>
+    <text class="num" x="388" y="504" text-anchor="middle">7</text>
   </g>
 </svg>

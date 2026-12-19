@@ -1,7 +1,7 @@
 import { Alert, Button, Card, Form, Input, InputNumber, Select, Space } from "antd";
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { useAuth } from "../../contexts/useAuth";
+import { useActionState } from "../../hooks/useActionState";
 import { postNoTTLVRequest } from "../../utils/utils";
 
 interface NoiseFormData {
@@ -23,11 +23,8 @@ function toTypedData(raw: string, dataType: string): number | string {
 
 const TokenizeNoiseForm: React.FC = () => {
     const [form] = Form.useForm<NoiseFormData>();
-    const [res, setRes] = useState<string | undefined>(undefined);
-    const [isLoading, setIsLoading] = useState(false);
-    const { serverUrl } = useAuth();
+    const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
-    const responseRef = useRef<HTMLDivElement>(null);
     const method = Form.useWatch("method", form);
     const DATA_TYPES = [
         { label: t("tokenizeNoise.dataTypeFloat"), value: "float" },
@@ -42,43 +39,34 @@ const TokenizeNoiseForm: React.FC = () => {
 
     const showMeanStdDev = method === "Gaussian" || method === "Laplace";
 
-    useEffect(() => {
-        if (res && responseRef.current) {
-            responseRef.current.scrollIntoView({ behavior: "smooth" });
-        }
-    }, [res]);
-
-    const onFinish = async (values: NoiseFormData) => {
-        setIsLoading(true);
-        setRes(undefined);
-        try {
-            const data = toTypedData(values.data, values.data_type);
-            const body: Record<string, unknown> = {
-                data,
-                data_type: values.data_type,
-                method: values.method,
-            };
-            if (showMeanStdDev) {
-                body.mean = values.mean;
-                body.std_dev = values.std_dev;
-            } else {
-                body.min_bound = values.min_bound;
-                body.max_bound = values.max_bound;
+    const onFinish = (values: NoiseFormData) =>
+        execute(async () => {
+            try {
+                const data = toTypedData(values.data, values.data_type);
+                const body: Record<string, unknown> = {
+                    data,
+                    data_type: values.data_type,
+                    method: values.method,
+                };
+                if (showMeanStdDev) {
+                    body.mean = values.mean;
+                    body.std_dev = values.std_dev;
+                } else {
+                    body.min_bound = values.min_bound;
+                    body.max_bound = values.max_bound;
+                }
+                const response = await postNoTTLVRequest("/tokenize/noise", body, serverUrl);
+                const typed = response as { result?: unknown; code?: number; message?: string };
+                if (typed.result !== undefined) {
+                    return t("tokenizeNoise.resultPrefix", { value: JSON.stringify(typed.result) });
+                } else {
+                    return `${t("common:errorPrefix")}${typed.message ?? t("tokenizeNoise.unknownError")}`;
+                }
+            } catch (e) {
+                console.error("Noise tokenize error:", e);
+                return `${t("common:errorPrefix")}${e}`;
             }
-            const response = await postNoTTLVRequest("/tokenize/noise", body, serverUrl);
-            const typed = response as { result?: unknown; code?: number; message?: string };
-            if (typed.result !== undefined) {
-                setRes(t("tokenizeNoise.resultPrefix", { value: JSON.stringify(typed.result) }));
-            } else {
-                setRes(`${t("common:errorPrefix")}${typed.message ?? t("tokenizeNoise.unknownError")}`);
-            }
-        } catch (e) {
-            setRes(`${t("common:errorPrefix")}${e}`);
-            console.error("Noise tokenize error:", e);
-        } finally {
-            setIsLoading(false);
-        }
-    };
+        });
 
     return (
         <div className="rounded-lg p-6 m-4">

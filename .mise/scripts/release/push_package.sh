@@ -4,7 +4,7 @@
 # The server pins the key to `rrsync -wo -munge -no-del -no-lock /mnt/package/kms` (forced command; -no-lock because
 # the matrix jobs of one run upload in parallel and rrsync's default per-directory lock rejects the second one): no shell,
 # no download, no delete, no path outside the upload root. Every remote path below is therefore
-# relative to /mnt/package/kms. Used by .github/actions/push-package-cosmian.
+# relative to /mnt/package/kms. Used by .github/actions/release/push-package-cosmian.
 #
 # Environment (all values come from the calling action, never interpolated into this script):
 #   SUBDIR           required  sub-directory under the version directory
@@ -112,9 +112,17 @@ EOF
 
 # --mkpath creates the version/subdir tree; no --delete, no --protect-args (rrsync rejects it).
 # -O: never set directory mtimes, which would fail (EPERM, exit 23) in existing directories this account does not own.
-rsync -rtO --mkpath --chmod=D755,F644 --timeout=300 \
-  -e "ssh -F ${ssh_dir}/config" \
-  -- "${sources[@]}" "${PACKAGE_USER}@${PACKAGE_HOST}:${relative_dir}/"
+# Concurrent uploads under --mkpath intermittently exit 11 ("mkdir ... File exists", rsync 3.2.8 behind rrsync; cause not
+# identified, ~10% of 6-way parallel runs). The upload is idempotent, so retry that code only; other failures are final.
+for attempt in 1 2 3; do
+  rc=0
+  rsync -rtO --mkpath --chmod=D755,F644 --timeout=300 \
+    -e "ssh -F ${ssh_dir}/config" \
+    -- "${sources[@]}" "${PACKAGE_USER}@${PACKAGE_HOST}:${relative_dir}/" || rc=$?
+  [ "${rc}" -eq 11 ] && [ "${attempt}" -lt 3 ] || break
+  sleep 1
+done
+[ "${rc}" -eq 0 ] || exit "${rc}"
 
 echo "Uploaded to ${REMOTE_ROOT}/${relative_dir}"
 if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "remote-dir=${REMOTE_ROOT}/${relative_dir}" >>"${GITHUB_OUTPUT}"; fi

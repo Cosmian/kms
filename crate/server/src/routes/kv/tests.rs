@@ -6,7 +6,7 @@
 //! `AuthenticatedUser` extension the production middlewares populate, so every request runs as
 //! the identity the test names.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use actix_web::{
     App, HttpMessage,
@@ -67,7 +67,7 @@ async fn kv_app(
 > {
     init_service(
         App::new()
-            .app_data(Data::new(kms))
+            .app_data(Data::from(kms))
             .wrap(from_fn(inject_test_user))
             .service(web::scope("/kv").configure(configure_routes))
             .service(web::scope("/v1/sys/internal/ui/mounts").configure(configure_mount_routes)),
@@ -1280,7 +1280,7 @@ async fn mount_named_like_another_scope_does_not_shadow_it() {
     let kms = test_kms_instance().await;
     let app = init_service(
         App::new()
-            .app_data(Data::new(kms))
+            .app_data(Data::from(kms))
             .wrap(from_fn(inject_test_user))
             .service(
                 web::scope("/health")

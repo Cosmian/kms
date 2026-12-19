@@ -46,11 +46,10 @@ const SshCa: React.FC = () => {
 
     useEffect(() => {
         try {
-            const w = wasm as unknown as { get_ec_algorithms?: () => { value: string; label: string }[] };
-            const options = (w.get_ec_algorithms?.() ?? []).filter((o) => SSH_CA_CURVES.includes(o.value));
+            const options = (wasm.get_ec_algorithms() as { value: string; label: string }[]).filter((o) => SSH_CA_CURVES.includes(o.value));
             setCurveOptions(options);
             if (options.length > 0 && !caForm.getFieldValue("curve")) {
-                const preferred = options.find((o) => o.value === "nist-p256") ?? options[0];
+                const preferred = options.find((o) => o.value === "nist-p384") ?? options[0];
                 caForm.setFieldsValue({ curve: preferred.value });
             }
         } catch (e) {
@@ -66,6 +65,7 @@ const SshCa: React.FC = () => {
                     undefined,
                     ["ssh-ca"],
                     values.curve ?? "",
+                    "sign-and-key-agreement",
                     values.sensitive ?? false,
                     undefined,
                 );

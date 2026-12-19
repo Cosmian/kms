@@ -87,9 +87,7 @@ async fn test_ekm_provider_rsa_wrap_and_aes_cbc_data_path() -> KResult<()> {
                 ),
                 ..Default::default()
             }),
-            common_protection_storage_masks: None,
-            private_protection_storage_masks: None,
-            public_protection_storage_masks: None,
+            ..Default::default()
         },
     )
     .await?;

@@ -95,28 +95,40 @@
     <circle cx="432" cy="92" r="10" fill="#f14611"/>
     <text class="num" x="432" y="96" text-anchor="middle">1</text>
     <text class="lbl" x="245" y="128" text-anchor="middle">key ARN (PendingImport)</text>
+    <circle cx="58" cy="136" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="140" text-anchor="middle">2</text>
     <text class="lbl" x="575" y="172" text-anchor="middle">ckms sym keys create</text>
     <circle cx="388" cy="180" r="10" fill="#f14611"/>
-    <text class="num" x="388" y="184" text-anchor="middle">2</text>
+    <text class="num" x="388" y="184" text-anchor="middle">3</text>
     <text class="lbl" x="575" y="216" text-anchor="middle">key id</text>
+    <circle cx="762" cy="224" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="228" text-anchor="middle">4</text>
     <text class="lbl" x="245" y="260" text-anchor="middle">get-parameters-for-import</text>
     <circle cx="432" cy="268" r="10" fill="#f14611"/>
-    <text class="num" x="432" y="272" text-anchor="middle">3</text>
+    <text class="num" x="432" y="272" text-anchor="middle">5</text>
     <text class="lbl" x="245" y="304" text-anchor="middle">wrapping public key,</text>
     <text class="lbl" x="245" y="320" text-anchor="middle">import token</text>
+    <circle cx="58" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="332" text-anchor="middle">6</text>
     <text class="lbl" x="575" y="364" text-anchor="middle">ckms aws byok import</text>
     <text class="lbl" x="575" y="380" text-anchor="middle">(KEK, key ARN, algorithm)</text>
     <circle cx="388" cy="388" r="10" fill="#f14611"/>
-    <text class="num" x="388" y="392" text-anchor="middle">4</text>
+    <text class="num" x="388" y="392" text-anchor="middle">7</text>
     <text class="lbl" x="575" y="424" text-anchor="middle">KEK id with tags</text>
+    <circle cx="762" cy="432" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="436" text-anchor="middle">8</text>
     <text class="lbl" x="575" y="468" text-anchor="middle">ckms aws byok export</text>
     <text class="lbl" x="575" y="484" text-anchor="middle">(key, KEK, token)</text>
     <circle cx="388" cy="492" r="10" fill="#f14611"/>
-    <text class="num" x="388" y="496" text-anchor="middle">5</text>
+    <text class="num" x="388" y="496" text-anchor="middle">9</text>
     <text class="lbl" x="575" y="528" text-anchor="middle">EncryptedKeyMaterial.bin</text>
+    <circle cx="762" cy="536" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="540" text-anchor="middle">10</text>
     <text class="lbl" x="245" y="572" text-anchor="middle">import-key-material</text>
     <circle cx="432" cy="580" r="10" fill="#f14611"/>
-    <text class="num" x="432" y="584" text-anchor="middle">6</text>
+    <text class="num" x="432" y="584" text-anchor="middle">11</text>
     <text class="lbl" x="245" y="616" text-anchor="middle">KeyMaterialId</text>
+    <circle cx="58" cy="624" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="628" text-anchor="middle">12</text>
   </g>
 </svg>

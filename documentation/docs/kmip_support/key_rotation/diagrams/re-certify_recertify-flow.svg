@@ -96,26 +96,26 @@
     <text class="num" x="78" y="124" text-anchor="middle">1</text>
     <text class="lbl" x="560" y="148" text-anchor="middle">Load the old certificate,</text>
     <text class="lbl" x="560" y="164" text-anchor="middle">issuer key and certificate</text>
-    <circle cx="388" cy="172" r="10" fill="#f14611"/>
-    <text class="num" x="388" y="176" text-anchor="middle">2</text>
+    <circle cx="393" cy="172" r="10" fill="#f14611"/>
+    <text class="num" x="393" y="176" text-anchor="middle">2</text>
     <text class="lbl" x="560" y="208" text-anchor="middle">Objects</text>
-    <circle cx="732" cy="216" r="10" fill="#f14611"/>
-    <text class="num" x="732" y="220" text-anchor="middle">3</text>
+    <circle cx="727" cy="216" r="10" fill="#f14611"/>
+    <text class="num" x="727" y="220" text-anchor="middle">3</text>
     <text class="lbl" x="456" y="277" text-anchor="start">Old certificate must be Active</text>
+    <circle cx="393" cy="260" r="10" fill="#f14611"/>
+    <text class="num" x="393" y="264" text-anchor="middle">4</text>
     <text class="lbl" x="456" y="293" text-anchor="start">or Deactivated; issue the new one</text>
     <text class="lbl" x="456" y="309" text-anchor="start">with Offset and NumberOfDays</text>
-    <circle cx="388" cy="260" r="10" fill="#f14611"/>
-    <text class="num" x="388" y="264" text-anchor="middle">4</text>
     <text class="lbl" x="560" y="348" text-anchor="middle">New certificate (ReplacedObjectLink);</text>
     <text class="lbl" x="560" y="364" text-anchor="middle">old: ReplacementObjectLink, Deactivated</text>
-    <circle cx="388" cy="372" r="10" fill="#f14611"/>
-    <text class="num" x="388" y="376" text-anchor="middle">5</text>
+    <circle cx="393" cy="372" r="10" fill="#f14611"/>
+    <text class="num" x="393" y="376" text-anchor="middle">5</text>
     <text class="lbl" x="560" y="408" text-anchor="middle">Stored</text>
-    <circle cx="732" cy="416" r="10" fill="#f14611"/>
-    <text class="num" x="732" y="420" text-anchor="middle">6</text>
+    <circle cx="727" cy="416" r="10" fill="#f14611"/>
+    <text class="num" x="727" y="420" text-anchor="middle">6</text>
     <text class="lbl" x="255" y="444" text-anchor="middle">Unique Identifier of the</text>
     <text class="lbl" x="255" y="460" text-anchor="middle">new certificate</text>
-    <circle cx="432" cy="468" r="10" fill="#f14611"/>
-    <text class="num" x="432" y="472" text-anchor="middle">7</text>
+    <circle cx="427" cy="468" r="10" fill="#f14611"/>
+    <text class="num" x="427" y="472" text-anchor="middle">7</text>
   </g>
 </svg>

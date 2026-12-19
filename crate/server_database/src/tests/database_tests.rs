@@ -771,13 +771,15 @@ pub(super) async fn block_cipher_mode_migration_after_json_deserialization<DB: O
 }
 
 /// Verify that `find_due_for_rotation` returns exactly the objects that are
-/// `Active`, have `rotate_automatic = true`, and whose rotation deadline has
-/// already passed.
+/// `Active` (or `PreActive` with an Activation Date that has passed), have
+/// `rotate_automatic = true`, and whose rotation deadline has already passed.
 ///
-/// Three objects are created:
+/// Objects created:
 /// - `obj_due`    — past deadline  → **must** appear in the result
 /// - `obj_not_due` — future deadline → must NOT appear
 /// - `obj_no_auto` — `rotate_automatic` absent → must NOT appear
+/// - `obj_pre_active_due` — Pre-Active, Activation Date passed, past deadline → **must** appear
+/// - `obj_pre_active_future` — Pre-Active, Activation Date ahead → must NOT appear
 pub(super) async fn find_due_for_rotation_test<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
     let owner = "rotation_test_owner";
     let now = time::OffsetDateTime::now_utc();
@@ -855,6 +857,32 @@ pub(super) async fn find_due_for_rotation_test<DB: ObjectsStore>(db: &DB) -> DbR
     )
     .await?;
 
+    // ── Pre-Active keys: scheduled once their Activation Date has passed ──
+    let mut pre_active = Vec::new();
+    for activation in [
+        now - time::Duration::hours(1),
+        now + time::Duration::hours(1),
+    ] {
+        let uid = Uuid::new_v4().to_string();
+        db.create(
+            Some(uid.clone()),
+            &UserId::from(owner),
+            &make_key(&mut rng)?,
+            &Attributes {
+                state: Some(State::PreActive),
+                activation_date: Some(activation),
+                ..attrs_due.clone()
+            },
+            &HashSet::new(),
+        )
+        .await?;
+        db.update_state(&uid, State::PreActive).await?;
+        pre_active.push(uid);
+    }
+    let [uid_pre_active_due, uid_pre_active_future] = pre_active.as_slice() else {
+        return Err(DbError::ServerError("two Pre-Active keys".to_owned()));
+    };
+
     // ── Assert ────────────────────────────────────────────────────────────
     let due = db.find_due_for_rotation(now).await?;
     let due_uids: HashSet<&str> = due.iter().map(|(uid, _)| uid.as_str()).collect();
@@ -874,6 +902,18 @@ pub(super) async fn find_due_for_rotation_test<DB: ObjectsStore>(db: &DB) -> DbR
             "find_due_for_rotation: uid_no_auto '{uid_no_auto}' must NOT be in result"
         )));
     }
+    if !due_uids.contains(uid_pre_active_due.as_str()) {
+        return Err(DbError::ServerError(format!(
+            "find_due_for_rotation: Pre-Active key past its Activation Date '{uid_pre_active_due}' \
+             expected in result, got: {due_uids:?}"
+        )));
+    }
+    if due_uids.contains(uid_pre_active_future.as_str()) {
+        return Err(DbError::ServerError(format!(
+            "find_due_for_rotation: Pre-Active key before its Activation Date \
+             '{uid_pre_active_future}' must NOT be in result"
+        )));
+    }
     // Verify the owner is correct
     for (uid, owner_returned) in &due {
         if uid == &uid_due && owner_returned != owner {
@@ -887,6 +927,8 @@ pub(super) async fn find_due_for_rotation_test<DB: ObjectsStore>(db: &DB) -> DbR
     db.delete(&uid_due).await?;
     db.delete(&uid_not_due).await?;
     db.delete(&uid_no_auto).await?;
+    db.delete(uid_pre_active_due).await?;
+    db.delete(uid_pre_active_future).await?;
 
     Ok(())
 }
@@ -1637,7 +1679,8 @@ pub(super) async fn gcm_invocations_test<DB: ObjectsStore>(db: &DB) -> DbResult<
 }
 
 /// Counters left behind by a KMS that was downgraded and deleted keys are purged at the next
-/// startup, so a reused UID does not inherit a stale count; counters of live objects survive.
+/// startup, so a reused UID does not inherit a stale count; counters of live objects and of HSM
+/// keys (which have no object row) survive.
 pub(super) async fn gcm_invocations_orphan_purge_test<DB, F, Fut>(
     db: &DB,
     reopen: F,
@@ -1668,6 +1711,8 @@ where
     let orphan_uid = Uuid::new_v4().to_string();
     assert_eq!(db.reserve_gcm_invocations(&orphan_uid, 5).await?, Some(5));
     assert_eq!(db.reserve_gcm_invocations(&live_uid, 5).await?, Some(5));
+    let hsm_uid = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    assert_eq!(db.reserve_gcm_invocations(&hsm_uid, 7).await?, Some(7));
 
     let reopened = reopen().await?;
     assert_eq!(
@@ -1678,7 +1723,120 @@ where
         reopened.reserve_gcm_invocations(&live_uid, 0).await?,
         Some(5)
     );
+    assert_eq!(
+        reopened.reserve_gcm_invocations(&hsm_uid, 0).await?,
+        Some(7)
+    );
     reopened.delete(&live_uid).await?;
+    reopened.delete_gcm_invocations(&hsm_uid).await?;
+    Ok(())
+}
+
+/// A NIST800-108-C derivation tuple is reserved once, atomically, and forever: a second or
+/// concurrent reservation of the same tuple fails, any other tuple succeeds, the highest counter
+/// is tracked per keyset, label and length, and the reservations survive the deletion of objects
+/// and the startup purges.
+pub(super) async fn derivation_reservations_test<DB, F, Fut>(db: &DB, reopen: F) -> DbResult<()>
+where
+    DB: ObjectsStore,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = DbResult<DB>>,
+{
+    log_init(None);
+    let keyset = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    let master = format!("{keyset}@2");
+    let label = "a".repeat(64);
+    let other_label = "b".repeat(64);
+
+    assert_eq!(db.max_derivation_counter(&keyset, &label, 256).await?, None);
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 5)
+            .await?
+    );
+    assert!(
+        !db.reserve_derivation(&master, &keyset, &label, 256, 5)
+            .await?,
+        "a reserved tuple must not be reserved again"
+    );
+    let (a, b) = tokio::join!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 6),
+        db.reserve_derivation(&master, &keyset, &label, 256, 6),
+    );
+    assert!(a? ^ b?, "exactly one concurrent reservation must win");
+    // any other counter, length, label or master key generation is another tuple
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 3)
+            .await?
+    );
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 128, 5)
+            .await?
+    );
+    assert!(
+        db.reserve_derivation(&master, &keyset, &other_label, 256, 9)
+            .await?
+    );
+    assert!(
+        db.reserve_derivation(&format!("{keyset}@1"), &keyset, &label, 256, 7)
+            .await?
+    );
+
+    // the highest counter per keyset, label and length, over every generation
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &label, 256).await?,
+        Some(7)
+    );
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &label, 128).await?,
+        Some(5)
+    );
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &other_label, 256)
+            .await?,
+        Some(9)
+    );
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &other_label, 128)
+            .await?,
+        None
+    );
+
+    // deleting the object that holds a derived key, then the startup purges, keep the tuple
+    let key = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &[7_u8; 32],
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )?;
+    let derived_uid = Uuid::new_v4().to_string();
+    db.create(
+        Some(derived_uid.clone()),
+        &UserId::from("derivation_owner"),
+        &key,
+        key.attributes()?,
+        &HashSet::new(),
+    )
+    .await?;
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 8)
+            .await?
+    );
+    db.delete(&derived_uid).await?;
+    let reopened = reopen().await?;
+    assert!(
+        !reopened
+            .reserve_derivation(&master, &keyset, &label, 256, 8)
+            .await?,
+        "a reservation must outlive the derived key and the startup purges"
+    );
+    assert_eq!(
+        reopened
+            .max_derivation_counter(&keyset, &label, 256)
+            .await?,
+        Some(8)
+    );
     Ok(())
 }
 

@@ -108,7 +108,7 @@
     <text class="num" x="380" y="364" text-anchor="middle">5</text>
     <text class="lbl" x="662" y="408" text-anchor="end">Azure RMS wraps the wrapped</text>
     <text class="lbl" x="662" y="424" text-anchor="end">AES key with its own key</text>
-    <circle cx="736" cy="404" r="10" fill="#f14611"/>
-    <text class="num" x="736" y="408" text-anchor="middle">6</text>
+    <circle cx="692" cy="404" r="10" fill="#f14611"/>
+    <text class="num" x="692" y="408" text-anchor="middle">6</text>
   </g>
 </svg>

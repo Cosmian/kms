@@ -29,21 +29,15 @@ pub(crate) async fn run_sign(
         Sign {
             unique_identifier: Some(UniqueIdentifier::TextString(id)),
             cryptographic_parameters,
-            data: None,
             digested_data: Some(data),
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         }
     } else {
         Sign {
             unique_identifier: Some(UniqueIdentifier::TextString(id)),
             cryptographic_parameters,
             data: Some(data.into()),
-            digested_data: None,
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         }
     };
 

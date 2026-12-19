@@ -30,6 +30,7 @@ benchmarks published on package.cosmian.com for both versions and compares them 
 (encryption, signature, ...: throughput and p95) and every Criterion median. By default only the regressions are
 listed, plus points whose throughput collapsed below 10 req/s (with the counts of what was compared); `--all` lists every compared point with its OK/REGRESSION/noise status.
 It writes a markdown report to `target/bench_compare/<base>_vs_<new>.md`. `threshold` is a percentage (default 5).
+The 5% threshold is a project decision: never raise or split it, exclude benchmarks, or widen the noise rule to turn a run green; report and investigate the flagged benchmark instead.
 A Criterion slowdown beyond the threshold counts as a regression only when the confidence intervals do not overlap,
 otherwise it is marked `noise`. Benchmarks present in only one version are listed; new-only ones never fail, and a dropped
 Criterion id is a warning. `--dir <report dir>` (default `ckms_bench`), `--fail` (non-zero exit on regression, collapsed

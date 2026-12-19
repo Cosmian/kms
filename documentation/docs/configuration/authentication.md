@@ -202,7 +202,7 @@ The JWT authentication provider configuration uses the format: `"JWT_ISSUER_URI,
 
 - **JWT_ISSUER_URI**: The issuer URI of the JWT token (required)
 - **JWKS_URI**: The JWKS (JSON Web Key Set) URI (optional, defaults to `<JWT_ISSUER_URI>/.well-known/jwks.json`)
-- **JWT_AUDIENCE_n**: Zero or more allowed audiences (optional). If multiple are provided, validation succeeds if the token `aud` contains any of them (any-of). If omitted, audience validation is skipped.
+- **JWT_AUDIENCE_n**: Zero or more allowed audiences (optional). If multiple are provided, validation succeeds if the token `aud` contains any of them (any-of). If omitted, audience validation is skipped and the server logs a warning at startup: a token the IdP issued to another application for the same user would be accepted. Always set the audience.
 
 Examples:
 
@@ -223,7 +223,7 @@ The server extracts the username from the token's `email` claim.
 
 JWT tokens (and UI OIDC logins) must carry `email_verified: true` (a JSON boolean or the string `"true"`); a token without it is rejected. Identity providers that omit the claim, such as Microsoft Entra ID access tokens, are not accepted.
 
-Users of the second and later `jwt_auth_provider` entries are identified as `email#<jwt_issuer_uri>` (for example `alice@example.com#https://login.example.com/`), so access rights and role lists for these users must use that form. Users of the first provider keep the bare `email`. The same rule applies to the UI OIDC login: its identity is `email#<ui_oidc_issuer_url>` unless that URL is exactly the issuer of the first `jwt_auth_provider` (plain string comparison; a trailing slash makes them differ). Whitelisted Google CSE (KACLS) migration issuers are namespaced like secondary providers. The UI OIDC `id_token` must carry the `exp`, `iss`, `aud` and `sub` claims.
+Users of the second and later `jwt_auth_provider` entries are identified as `email#<jwt_issuer_uri>` (for example `alice@example.com#https://login.example.com/`), so access rights and role lists for these users must use that form. Users of the first provider keep the bare `email`. Providers are taken in configuration order (command-line flags, or the TOML list). The same rule applies to the UI OIDC login: its identity is `email#<ui_oidc_issuer_url>` unless that URL is exactly the issuer of the first `jwt_auth_provider` (plain string comparison; a trailing slash makes them differ). Whitelisted Google CSE (KACLS) migration issuers are namespaced like secondary providers. The UI OIDC `id_token` must carry the `exp`, `iss`, `aud` and `sub` claims.
 
 #### Supported Signing Algorithms
 

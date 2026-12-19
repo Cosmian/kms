@@ -202,7 +202,7 @@ describe.sequential("KMS key flows (create → use → revoke → destroy)", () 
 
         const tags = ["vitest", "ec", `run-${uniqueTagSuffix()}`];
 
-        const createReq = wasm.create_ec_key_pair_ttlv_request(undefined, tags, curve, false, undefined);
+        const createReq = wasm.create_ec_key_pair_ttlv_request(undefined, tags, curve, "sign-and-key-agreement", false, undefined);
         const createStr = await sendKmipRequest(createReq, null, KMS_URL);
         const createResp = (await wasm.parse_create_keypair_ttlv_response(createStr)) as {
             PrivateKeyUniqueIdentifier: string;
