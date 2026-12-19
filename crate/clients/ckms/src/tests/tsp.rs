@@ -27,13 +27,10 @@ const TSA_UID: &str = "ckms-test-tsa";
 /// created through the CLI. Returns the server, the owner's client configuration and the TSA
 /// certificate (PEM) path inside `dir`.
 async fn start_tsa_server(dir: &TempDir) -> CosmianResult<(TestsContext, String, String)> {
-    // The shared server initializes the database; the TSA server reuses it without clearing it.
-    let _shared = start_default_test_kms_server().await;
     let owner = format!("tsp-cli-{}", uuid::Uuid::new_v4());
     let ctx = start_test_server_with_patch(
         &test_config_path("auth/plain.toml"),
         |config| {
-            config.db.clear_database = false;
             config.default_username.clone_from(&owner);
             config.google_cse_config.enable = false;
             config.tsp.enabled = true;

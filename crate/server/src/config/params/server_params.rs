@@ -1021,7 +1021,7 @@ impl ServerParams {
                 .tsp
                 .signing_key_uid
                 .as_deref()
-                .is_none_or(str::is_empty)
+                .is_none_or(|uid| uid.trim().is_empty())
                 || !policy_is_dotted_oid
             {
                 return Err(KmsError::ServerError(
