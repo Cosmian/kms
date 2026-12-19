@@ -15,6 +15,7 @@ mod bench_cek_switch;
 mod certificates;
 #[cfg(feature = "non-fips")]
 mod cover_crypt;
+mod create_validity_dates;
 mod custom_headers_tests;
 mod derive_key;
 mod discover_versions;

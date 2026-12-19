@@ -149,7 +149,13 @@ and can immediately be used as a KEK:
 key_encryption_key = "hsm::1::master_kek"
 ```
 
+## Activation and Deactivation Dates
+
+An HSM key can carry a KMIP Activation Date and Deactivation Date only on HSMs that store `CKA_START_DATE` and `CKA_END_DATE`: Proteccio, Utimaco, SmartCard HSM, Thales Luna and Kryoptic. SoftHSM2, the generic `other` model, Crypt2Pay, Idemia SPHERE, AWS CloudHSM, Azure Cloud HSM and GCP Cloud HSM refuse a dated request with `Feature_Not_Supported`. Dates have UTC day granularity: a future Activation Date rounds up to the next day, a Deactivation Date is truncated to its day. The KMS computes the key state (Pre-Active, Active, Deactivated) from them on each use. The per-model table and the exact rules are in [HSM keysets reference](../kmip_support/key_rotation/hsm_keysets_reference.md#activation-and-deactivation-dates); auto-rotation does not depend on this support.
+
 ## Destroy
+
+Destroy of an HSM key that still wraps objects stored in the KMS database is refused (permission denied), for every owner of those objects: the stored blobs could never be opened again.
 
 Unlike KMS keys, HSM keys must not be revoked before being destroyed. The `Destroy` operation will remove the
 key from the HSM.
@@ -186,6 +192,8 @@ Only HSM admin users, or a user granted the `Get` operation by an HSM admin, can
 
 Private or symmetric keys marked as `sensitive` cannot be retrieved from the HSM.
 The public key of a key pair can always be retrieved.
+
+An `hsm-bound` key (see [Deriving and distributing keys between HSMs](hsm_key_derivation_distribution.md)) is exported only as stored, wrapped under its distribution key; an unwrapped export or another wrapping key is refused.
 
 A `sensitive` symmetric key can still leave the HSM wrapped, by `C_WrapKey`, with the mechanism requested in the
 Key Wrapping Specification. Only secret keys are offered: PKCS#11 OAEP and AES-KW/KWP wrap secret keys, and
@@ -240,6 +248,14 @@ the following command can be used:
 The key hsm::4::my_aes_key of type SymmetricKey was exported to "/tmp/symkey.raw"
    Unique identifier: hsm::4::my_aes_key
 ```
+
+## Derive Key
+
+`DeriveKey` with the `NIST800-108-C` derivation method runs **inside the HSM** (`CKM_SP800_108_COUNTER_KDF`, CMAC-AES-256) from an AES-256 master key whose only usage is Derive Key. The derived key is wrapped under a distribution key provisioned by your ceremony and stored by the KMS as an `hsm-bound` blob; the KMS never sees its bytes. A database base key is refused, as is a model that does not declare `CKA_DERIVE_TEMPLATE`/`CKA_UNWRAP_TEMPLATE` support or that lacks the mechanism. HKDF and the other methods keep running in the KMS. See [Deriving and distributing keys between HSMs](hsm_key_derivation_distribution.md).
+
+## Import into an HSM
+
+`Import` with an `hsm::` unique identifier and Key Wrap Type `Not Wrapped` unwraps an `hsm-bound` blob with `C_UnwrapKey` under the distribution key of the target HSM (the `Encryption Key Information` of the request, on the same slot). The result is a sensitive, non-extractable token key; the plaintext never reaches the KMS. `Extractable=true` and `Replace Existing` are refused. Any other Import into an HSM is still refused. See [Deriving and distributing keys between HSMs](hsm_key_derivation_distribution.md#distribute-the-key).
 
 ## Encrypt
 
@@ -395,7 +411,7 @@ The signature is available at "/tmp/secret.sig"
     800-108 KDF are NIST-approved and not affected by this flag. Validated live against a
     `SoftHSM2` 2.6.1 token. HSM-delegated X25519 key generation
     (`CKM_EC_MONTGOMERY_KEY_PAIR_GEN`) is also implemented, but X25519 ECDH key agreement
-    (`DeriveKey`), HKDF/SP 800-108 key derivation, and message-based AEAD are **not yet**
+    (`DeriveKey`), HKDF key derivation, and message-based AEAD are **not yet**
     implemented — no PKCS#11 backend available in this environment (`SoftHSM2`, the Utimaco
     CryptoServer simulator) exposes the required mechanisms for end-to-end validation. This
     remains open, tracked on

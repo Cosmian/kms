@@ -55,6 +55,7 @@ use crate::{
             CryptoOpSpec, KeysetMode,
             key_ops::multi_part::{FixedFields, Part, StreamOwner, reject_multi_part_for_oracle},
         },
+        wrapping::refuse_distribution_kek,
     },
     error::KmsError,
     middlewares::UserId,
@@ -287,6 +288,13 @@ async fn decrypt_with_oracle(
             "Decrypt: unknown decryption oracle prefix: {prefix}"
         ))
     })?;
+    // Only a key-wrap mode can open a wrapped key: other modes cost no extra HSM call.
+    if matches!(
+        algorithm,
+        Some(CryptoAlgorithm::AesKeyWrap | CryptoAlgorithm::AesKeyWrapPad)
+    ) {
+        refuse_distribution_kek(oracle.as_ref(), uid).await?;
+    }
     let cleartext = oracle
         .decrypt(
             uid,

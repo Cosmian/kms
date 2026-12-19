@@ -474,8 +474,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                         <Route element={<FeatureRoute feature="crypto_officer" />}>
                             <Route path="support-bundle" element={<SupportBundle />} />
                         </Route>
-                        <Route path="ssh-certificate" element={<SshCertificate />} />
-                        <Route path="ssh-ca" element={<SshCa />} />
+                        <Route path="ssh/certificate" element={<SshCertificate />} />
+                        <Route path="ssh/ca" element={<SshCa />} />
                         <Route path="generate-password" element={<GeneratePassword />} />
                         <Route path="certificates">
                             <Route path="certs/import" element={<CertificateImportForm />} />

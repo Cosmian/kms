@@ -2356,41 +2356,63 @@ pub fn get_key_metadata(slot: &Arc<SlotManager>) -> HResult<()> {
         ));
     }
 
-    // CKA_START_DATE / CKA_END_DATE round-trip (HSM key rotation scheduling)
+    // CKA_START_DATE / CKA_END_DATE round-trip (KMIP Activation / Deactivation Date)
     let start = time::Date::from_calendar_date(2030, time::Month::January, 2)
         .map_err(|e| HError::Default(e.to_string()))?;
     let end = time::Date::from_calendar_date(2031, time::Month::January, 2)
         .map_err(|e| HError::Default(e.to_string()))?;
     if slot.capabilities().supports_key_dates {
-        session.set_key_dates(key_handle, Some(start), Some(end))?;
+        session.set_validity_dates(key_handle, Some(start), None)?;
         let metadata = session
             .get_key_metadata(key_handle)?
             .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
         assert_eq!(metadata.start_date, Some(start));
-        assert_eq!(metadata.end_date, Some(end));
+        assert_eq!(metadata.validity(), (Some(start), None));
 
-        // Disarming the schedule must succeed. A token either unsets both dates, or (Proteccio,
-        // which refuses to unset a date) is left with a zero-length validity: "not a schedule"
-        // either way. (Elapsed dates are exercised by the server-level keyset rotation test: a
-        // token may refuse to store a date in the past.)
-        session.set_key_dates(key_handle, None, None)?;
+        // Writing one date leaves the other untouched.
+        session.set_validity_dates(key_handle, None, Some(end))?;
         let metadata = session
             .get_key_metadata(key_handle)?
             .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
-        let disarmed = match (metadata.start_date, metadata.end_date) {
-            (None, None) => true,
-            (Some(start), Some(end)) => start == end,
-            _ => false,
-        };
+        assert_eq!(metadata.validity(), (Some(start), Some(end)));
+
+        // A pre-upgrade keyset key (rotation in the dates, no schedule in the label): writing a
+        // real Deactivation Date keeps the interval of the dates held before the write.
+        let legacy_id = format!("{}::0::{}", test_object_id(), test_object_id());
+        let legacy =
+            session.generate_aes_key(legacy_id.as_bytes(), AesKeySize::Aes256, true, None)?;
+        let first_end = start + time::Duration::days(30);
+        session.set_validity_dates(legacy, Some(start), Some(first_end))?;
+        // Strip the schedule the write above already stored, as an older KMS left the key.
+        let metadata = session
+            .get_key_metadata(legacy)?
+            .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
+        session.write_label(legacy, &metadata.id, &metadata.tags, None)?;
+        let metadata = session
+            .get_key_metadata(legacy)?
+            .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
         assert!(
-            disarmed,
-            "dates after clearing: {:?} / {:?}",
-            metadata.start_date, metadata.end_date
+            metadata
+                .effective_rotation_schedule()
+                .is_some_and(|schedule| schedule.legacy_end_date)
         );
+        session.set_validity_dates(legacy, None, Some(end))?;
+        let metadata = session
+            .get_key_metadata(legacy)?
+            .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
+        assert_eq!(
+            metadata.rotation_schedule,
+            Some(cosmian_kms_interfaces::RotationSchedule {
+                interval_days: 30,
+                anchor: Some(start),
+                legacy_end_date: false,
+            })
+        );
+        assert_eq!(metadata.validity(), (Some(start), Some(end)));
     } else {
         assert!(
             session
-                .set_key_dates(key_handle, Some(start), Some(end))
+                .set_validity_dates(key_handle, Some(start), Some(end))
                 .is_err()
         );
         let metadata = session
@@ -2398,6 +2420,19 @@ pub fn get_key_metadata(slot: &Arc<SlotManager>) -> HResult<()> {
             .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
         assert_eq!((metadata.start_date, metadata.end_date), (None, None));
     }
+
+    // The rotation schedule lives in the label, which every HSM supports.
+    let schedule = cosmian_kms_interfaces::RotationSchedule {
+        interval_days: 30,
+        anchor: Some(start),
+        legacy_end_date: false,
+    };
+    session.set_rotation_schedule(key_handle, &schedule)?;
+    let metadata = session
+        .get_key_metadata(key_handle)?
+        .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
+    assert_eq!(metadata.rotation_schedule, Some(schedule));
+    assert_eq!(metadata.id.as_str(), key_id.as_str());
 
     // generate an RSA keypair
     let sk_id = test_object_id();
@@ -3866,4 +3901,741 @@ where
         }
     }
     Ok(())
+}
+
+// ── HSM-side key distribution: SP 800-108 derivation, wrapped distribution, KEK profile ──────
+
+/// Master key of the key distribution tests.
+const DISTRIBUTION_MK: [u8; 32] = [
+    0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+    0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+];
+
+/// Distribution KEK value of the tests: provisioned by [`provision_aes_key`], standing in for the
+/// out-of-band ceremony (the KMS has no API for it).
+const DISTRIBUTION_KEK: [u8; 32] = [0x42; 32];
+
+/// `openssl kdf -keylen 32 -kdfopt mode:counter -kdfopt mac:CMAC -kdfopt cipher:AES-256-CBC
+/// -kdfopt hexkey:<DISTRIBUTION_MK> -kdfopt hexsalt:7061796d656e7473 -kdfopt hexinfo:0000002a
+/// KBKDF`: salt is the label `payments`, info the 32-bit big-endian counter 42, which is the
+/// profile `[i]_32 || Label || 0x00 || Context || [L]_32` with L = 256.
+const KAT_PAYMENTS_42_256: [u8; 32] = [
+    0xB8, 0xDA, 0xC2, 0xFA, 0x4E, 0x02, 0xDA, 0xBC, 0x14, 0x21, 0x90, 0xDE, 0x69, 0x9F, 0x29, 0x13,
+    0xBA, 0xC3, 0x9A, 0x15, 0x25, 0xE3, 0x32, 0x58, 0xD2, 0x87, 0x19, 0xF3, 0xCF, 0x8A, 0x7B, 0x13,
+];
+
+/// Same command with `-keylen 16` (L = 128).
+const KAT_PAYMENTS_42_128: [u8; 16] = [
+    0x9B, 0x8D, 0xA5, 0x0E, 0x67, 0xB5, 0x86, 0xEF, 0x7C, 0xA7, 0xB9, 0x03, 0x9C, 0xA3, 0xD9, 0xB8,
+];
+
+/// Same command with an empty label and counter 1 (`hexinfo:00000001`, no salt).
+const KAT_EMPTY_1_256: [u8; 32] = [
+    0xE5, 0x74, 0x73, 0x89, 0x7E, 0x66, 0x3D, 0x0F, 0xA2, 0x73, 0x86, 0x8E, 0x0E, 0xA9, 0xBB, 0x9E,
+    0x25, 0x94, 0x8D, 0xCB, 0x6B, 0x80, 0x28, 0xC3, 0x1F, 0xC0, 0x8C, 0x85, 0x78, 0x8A, 0x50, 0xFC,
+];
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .fold(String::new(), |hex, b| format!("{hex}{b:02x}"))
+}
+
+/// A distribution KEK test case: the attribute it breaks, the attribute overrides, its value.
+type KekCase<'a> = (&'a str, Vec<(CK_ULONG, bool)>, &'a [u8]);
+
+/// An attribute the token fills in `buffer`.
+fn out_attribute(type_: CK_ULONG, buffer: &mut [u8]) -> HResult<CK_ATTRIBUTE> {
+    Ok(CK_ATTRIBUTE {
+        type_,
+        pValue: buffer.as_mut_ptr().cast::<std::ffi::c_void>(),
+        ulValueLen: CK_ULONG::try_from(buffer.len())?,
+    })
+}
+
+/// `C_CreateObject` of a token AES key `id` of known `value`, with the boolean attributes `flags`
+/// and, when given, one array attribute `(type, [(type, bool)])` such as `CKA_UNWRAP_TEMPLATE`.
+fn provision_aes_key(
+    session: &Session,
+    id: &str,
+    value: &[u8],
+    flags: &[(CK_ULONG, bool)],
+    array: Option<(CK_ULONG, &[(CK_ULONG, bool)])>,
+) -> HResult<CK_OBJECT_HANDLE> {
+    let as_bbool = |b: bool| if b { CK_TRUE } else { CK_FALSE };
+    let flag_values: Vec<CK_BBOOL> = flags.iter().map(|(_, b)| as_bbool(*b)).collect();
+    let array_values: Vec<CK_BBOOL> = array
+        .iter()
+        .flat_map(|(_, items)| items.iter().map(|(_, b)| as_bbool(*b)))
+        .collect();
+    let mut array_items = Vec::new();
+    for (item, bool_value) in array.iter().flat_map(|(_, i)| i.iter()).zip(&array_values) {
+        array_items.push(bool_attribute(item.0, bool_value)?);
+    }
+    let mut template = vec![
+        ulong_attribute(CKA_CLASS, &CKO_SECRET_KEY)?,
+        ulong_attribute(CKA_KEY_TYPE, &CKK_AES)?,
+        bool_attribute(CKA_TOKEN, &CK_TRUE)?,
+        bool_attribute(CKA_PRIVATE, &CK_TRUE)?,
+        bytes_attribute(CKA_VALUE, value)?,
+        bytes_attribute(CKA_LABEL, id.as_bytes())?,
+        bytes_attribute(CKA_ID, id.as_bytes())?,
+    ];
+    for ((type_, _), flag) in flags.iter().zip(&flag_values) {
+        template.push(bool_attribute(*type_, flag)?);
+    }
+    if let Some((type_, _)) = array {
+        template.push(CK_ATTRIBUTE {
+            type_,
+            pValue: array_items.as_mut_ptr().cast::<std::ffi::c_void>(),
+            ulValueLen: CK_ULONG::try_from(std::mem::size_of_val(array_items.as_slice()))?,
+        });
+    }
+    create_transport_key_copy(session, &mut template)
+}
+
+/// Attributes of a distribution KEK that meets every requirement of
+/// [`Session::distribution_kek_violation`] on this token.
+fn kek_flags(slot: &SlotManager) -> Vec<(CK_ULONG, bool)> {
+    let mut flags = vec![
+        (CKA_WRAP, true),
+        (CKA_UNWRAP, true),
+        (CKA_ENCRYPT, false),
+        (CKA_DECRYPT, false),
+        (CKA_SENSITIVE, true),
+        (CKA_EXTRACTABLE, false),
+    ];
+    // only the Security Officer can set CKA_TRUSTED, and not every token can hold it
+    if slot.capabilities().key_distribution.supports_trusted_keys {
+        flags.push((pkcs11_sys::CKA_TRUSTED, true));
+    }
+    flags
+}
+
+/// Read one boolean attribute of `handle`.
+fn read_bool(session: &Session, handle: CK_OBJECT_HANDLE, type_: CK_ULONG) -> HResult<bool> {
+    let mut value: CK_BBOOL = CK_FALSE;
+    let mut template = [CK_ATTRIBUTE {
+        type_,
+        pValue: (&raw mut value).cast::<std::ffi::c_void>(),
+        ulValueLen: CK_ULONG::try_from(size_of::<CK_BBOOL>())?,
+    }];
+    let rv = session.raw_get_attributes(handle, &mut template)?;
+    ensure(rv == CKR_OK, || {
+        format!("reading attribute {type_:#x} failed with {rv:#x}")
+    })?;
+    Ok(value == CK_TRUE)
+}
+
+/// Run `f`, then destroy the objects it created on the slot, whatever its outcome.
+fn with_cleanup<T>(slot: &Arc<SlotManager>, f: impl FnOnce() -> HResult<T>) -> HResult<T> {
+    let before = object_handles(slot)?;
+    let result = f();
+    destroy_created_since(slot, &before)?;
+    result
+}
+
+fn current_thread_runtime() -> HResult<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        // the HSM session-permit wait uses `tokio::time::timeout`
+        .enable_time()
+        .build()
+        .map_err(|e| HError::Default(e.to_string()))
+}
+
+/// Whether the slot offers `CKM_SP800_108_COUNTER_KDF`; logs the skip when it does not.
+fn offers_sp800_108(slot: &SlotManager, step: &str) -> HResult<bool> {
+    let offered = slot
+        .get_supported_mechanisms()?
+        .contains(&pkcs11_sys::CKM_SP800_108_COUNTER_KDF);
+    if !offered {
+        info!("Skipping {step}: the token has no CKM_SP800_108_COUNTER_KDF");
+    }
+    Ok(offered)
+}
+
+/// Known answers of `CKM_SP800_108_COUNTER_KDF` (PRF `CKM_AES_CMAC`) against OpenSSL KBKDF:
+/// the derived key is read (readable master and derived keys, which production never creates).
+pub fn sp800_108_known_answers(slot: &Arc<SlotManager>) -> HResult<()> {
+    log_init(None);
+    if !offers_sp800_108(slot, "SP 800-108 known answers")? {
+        return Ok(());
+    }
+    let session = slot.open_session(true)?;
+    let mut template = vec![
+        ulong_attribute(CKA_CLASS, &CKO_SECRET_KEY)?,
+        ulong_attribute(CKA_KEY_TYPE, &CKK_AES)?,
+        bool_attribute(CKA_TOKEN, &CK_FALSE)?,
+        bool_attribute(CKA_SENSITIVE, &CK_FALSE)?,
+        bool_attribute(CKA_EXTRACTABLE, &CK_TRUE)?,
+        bool_attribute(pkcs11_sys::CKA_DERIVE, &CK_TRUE)?,
+        bytes_attribute(CKA_VALUE, &DISTRIBUTION_MK)?,
+    ];
+    let master = create_transport_key_copy(&session, &mut template)?;
+    let result = (|| -> HResult<()> {
+        let vectors: [(&[u8], u32, usize, &[u8]); 3] = [
+            (b"payments", 42, 256, &KAT_PAYMENTS_42_256),
+            (b"payments", 42, 128, &KAT_PAYMENTS_42_128),
+            (b"", 1, 256, &KAT_EMPTY_1_256),
+        ];
+        for (label, counter, bits, expected) in vectors {
+            let derived =
+                session.derive_sp800_108_counter_key(master, label, counter, bits, false)?;
+            let mut value = vec![0_u8; bits / 8];
+            let mut attributes = [out_attribute(CKA_VALUE, &mut value)?];
+            let rv = session.raw_get_attributes(derived, &mut attributes);
+            let destroyed = session.destroy_object(derived);
+            ensure(rv? == CKR_OK, || {
+                format!("reading the derived key ({label:?}, {counter}, {bits}) failed")
+            })?;
+            destroyed?;
+            // `value` was filled in place through the attribute's pointer
+            ensure(value.as_slice() == expected, || {
+                format!(
+                    "SP 800-108 ({label:?}, {counter}, {bits}) gives {} instead of {}",
+                    to_hex(&value),
+                    to_hex(expected)
+                )
+            })?;
+        }
+        Ok(())
+    })();
+    let destroyed = session.destroy_object(master);
+    result?;
+    destroyed
+}
+
+/// `derive_and_wrap` then `unwrap_key` through the `HSM` trait: the wrapped blob opens (in
+/// software, with the known KEK) to the known-answer key, and the token key it unwraps to
+/// encrypts like that key, without any plaintext leaving the token.
+pub fn derive_wrap_unwrap_round_trip<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+where
+    P: crate::hsm_capabilities::HsmProvider,
+{
+    log_init(None);
+    let slot = get_slot(hsm, cfg)?;
+    if !offers_sp800_108(&slot, "SP 800-108 derive and wrap")? {
+        return Ok(());
+    }
+    let slot_id = cfg.slot_id_for_tests;
+    let runtime = current_thread_runtime()?;
+    with_cleanup(&slot, || {
+        let session = slot.open_session(true)?;
+        let (mk_id, kek_id, dk_id) = (test_object_id(), test_object_id(), test_object_id());
+        provision_aes_key(
+            &session,
+            &mk_id,
+            &DISTRIBUTION_MK,
+            &[
+                (pkcs11_sys::CKA_DERIVE, true),
+                (CKA_SENSITIVE, true),
+                (CKA_EXTRACTABLE, false),
+            ],
+            None,
+        )?;
+        provision_distribution_kek(&slot, &session, &kek_id, &DISTRIBUTION_KEK, &[])?;
+        let derivation = cosmian_kms_interfaces::Sp800108Derivation {
+            label: b"payments",
+            counter: 42,
+            length_in_bits: 256,
+        };
+        let wrapped = runtime
+            .block_on(hsm.derive_and_wrap(slot_id, mk_id.as_bytes(), kek_id.as_bytes(), derivation))
+            .map_err(|e| HError::Default(e.to_string()))?;
+        let opened = rfc5649_unwrap(&wrapped, &DISTRIBUTION_KEK)
+            .map_err(|e| HError::Default(e.to_string()))?;
+        ensure(opened.as_slice() == KAT_PAYMENTS_42_256, || {
+            "the wrapped derived key does not open to the known answer".to_owned()
+        })?;
+
+        let tags = HashSet::from(["distributed".to_owned()]);
+        runtime
+            .block_on(hsm.unwrap_key(
+                slot_id,
+                kek_id.as_bytes(),
+                dk_id.as_bytes(),
+                &wrapped,
+                KeyUsageFlags::ENCRYPT | KeyUsageFlags::DECRYPT,
+                &tags,
+            ))
+            .map_err(|e| HError::Default(e.to_string()))?;
+        // an existing id is refused
+        ensure(
+            runtime
+                .block_on(hsm.unwrap_key(
+                    slot_id,
+                    kek_id.as_bytes(),
+                    dk_id.as_bytes(),
+                    &wrapped,
+                    KeyUsageFlags::ENCRYPT,
+                    &tags,
+                ))
+                .is_err(),
+            || "unwrapping over an existing key id must fail".to_owned(),
+        )?;
+
+        let fresh = slot.open_session(true)?;
+        let dk = fresh.get_object_handle(dk_id.as_bytes())?;
+        ensure(fresh.is_extractable(dk)? == Some(false), || {
+            "an unwrapped key must be non-extractable".to_owned()
+        })?;
+        ensure(read_bool(&fresh, dk, CKA_SENSITIVE)?, || {
+            "an unwrapped key must be sensitive".to_owned()
+        })?;
+        let metadata = fresh
+            .get_key_metadata(dk)?
+            .ok_or_else(|| HError::Default("no metadata for the unwrapped key".to_owned()))?;
+        ensure(metadata.tags.contains("distributed"), || {
+            "the tags of the unwrapped key are lost".to_owned()
+        })?;
+        let data = b"distributed under a KEK";
+        let encrypted = fresh.encrypt(dk, HsmEncryptionAlgorithm::AesGcm, data, None)?;
+        assert_key_decrypts_hsm_ciphertext(&KAT_PAYMENTS_42_256, encrypted, data)?;
+
+        // the same derivation is deterministic: another wrap opens to the same key
+        let again = runtime
+            .block_on(hsm.derive_and_wrap(slot_id, mk_id.as_bytes(), kek_id.as_bytes(), derivation))
+            .map_err(|e| HError::Default(e.to_string()))?;
+        let again = rfc5649_unwrap(&again, &DISTRIBUTION_KEK)
+            .map_err(|e| HError::Default(e.to_string()))?;
+        ensure(again == opened, || {
+            "SP 800-108 derivation is not deterministic".to_owned()
+        })
+    })
+}
+
+/// [`provision_aes_key`] of a distribution KEK, with `overrides` replacing the attribute values
+/// of [`kek_flags`] and a `CKA_UNWRAP_TEMPLATE` of `{CKA_SENSITIVE=TRUE, CKA_EXTRACTABLE=FALSE}`
+/// (an `overrides` entry of `CKA_UNWRAP_TEMPLATE` with `false` drops the template).
+pub(crate) fn provision_distribution_kek(
+    slot: &SlotManager,
+    session: &Session,
+    id: &str,
+    value: &[u8],
+    overrides: &[(CK_ULONG, bool)],
+) -> HResult<CK_OBJECT_HANDLE> {
+    let mut flags = kek_flags(slot);
+    flags.retain(|(type_, _)| !overrides.iter().any(|(o, _)| o == type_));
+    flags.extend(
+        overrides
+            .iter()
+            .filter(|(type_, _)| *type_ != pkcs11_sys::CKA_UNWRAP_TEMPLATE)
+            .copied(),
+    );
+    // a token that cannot store the template (Kryoptic) gets none
+    let with_template = slot.capabilities().key_distribution.stores_key_templates
+        && overrides
+            .iter()
+            .all(|(type_, on)| *type_ != pkcs11_sys::CKA_UNWRAP_TEMPLATE || *on);
+    let template = [(CKA_SENSITIVE, true), (CKA_EXTRACTABLE, false)];
+    provision_aes_key(
+        session,
+        id,
+        value,
+        &flags,
+        with_template.then_some((pkcs11_sys::CKA_UNWRAP_TEMPLATE, template.as_slice())),
+    )
+}
+
+/// `HSM::check_distribution_kek`: a conforming KEK passes, and each requirement it misses is
+/// refused with an error naming the attribute; a missing key is `ItemNotFound`.
+pub fn distribution_kek_requirements<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+where
+    P: crate::hsm_capabilities::HsmProvider,
+{
+    log_init(None);
+    let slot = get_slot(hsm, cfg)?;
+    let slot_id = cfg.slot_id_for_tests;
+    let runtime = current_thread_runtime()?;
+    with_cleanup(&slot, || {
+        let session = slot.open_session(true)?;
+        let check =
+            |id: &str| runtime.block_on(hsm.check_distribution_kek(slot_id, id.as_bytes(), id));
+        let good = test_object_id();
+        provision_distribution_kek(&slot, &session, &good, &DISTRIBUTION_KEK, &[])?;
+        check(&good).map_err(|e| HError::Default(format!("a conforming KEK was refused: {e}")))?;
+        let stores_templates = slot.capabilities().key_distribution.stores_key_templates;
+        if stores_templates {
+            ensure(
+                runtime
+                    .block_on(hsm.has_unwrap_template(slot_id, good.as_bytes()))
+                    .map_err(|e| HError::Default(e.to_string()))?,
+                || {
+                    "has_unwrap_template must be true for a KEK with a CKA_UNWRAP_TEMPLATE"
+                        .to_owned()
+                },
+            )?;
+        } else {
+            info!("Skipping the CKA_UNWRAP_TEMPLATE requirement: the token cannot store templates");
+        }
+
+        let mut cases: Vec<KekCase<'_>> = vec![
+            ("CKA_DECRYPT", vec![(CKA_DECRYPT, true)], &DISTRIBUTION_KEK),
+            ("CKA_ENCRYPT", vec![(CKA_ENCRYPT, true)], &DISTRIBUTION_KEK),
+            ("CKA_WRAP", vec![(CKA_WRAP, false)], &DISTRIBUTION_KEK),
+            ("CKA_UNWRAP", vec![(CKA_UNWRAP, false)], &DISTRIBUTION_KEK),
+            (
+                "CKA_EXTRACTABLE",
+                vec![(CKA_EXTRACTABLE, true)],
+                &DISTRIBUTION_KEK,
+            ),
+            ("CKA_VALUE_LEN", vec![], &[0x42; 16]),
+        ];
+        if stores_templates {
+            cases.push((
+                "CKA_UNWRAP_TEMPLATE",
+                vec![(pkcs11_sys::CKA_UNWRAP_TEMPLATE, false)],
+                &DISTRIBUTION_KEK,
+            ));
+        }
+        if slot.capabilities().key_distribution.supports_trusted_keys {
+            cases.push((
+                "CKA_TRUSTED",
+                vec![(pkcs11_sys::CKA_TRUSTED, false)],
+                &DISTRIBUTION_KEK,
+            ));
+        } else {
+            info!("Skipping the CKA_TRUSTED requirement: the token cannot hold trusted keys");
+        }
+        for (attribute, overrides, value) in cases {
+            let id = test_object_id();
+            provision_distribution_kek(&slot, &session, &id, value, &overrides)?;
+            let error = check(&id).err().ok_or_else(|| {
+                HError::Default(format!("a KEK with a wrong {attribute} was accepted"))
+            })?;
+            let message = error.to_string();
+            ensure(
+                matches!(error, InterfaceError::InvalidRequest(_))
+                    && message.contains("does not meet the requirements")
+                    && message.contains(attribute),
+                || format!("the error for {attribute} does not name it: {message}"),
+            )?;
+        }
+
+        let missing = test_object_id();
+        ensure(
+            matches!(check(&missing), Err(InterfaceError::ItemNotFound(_))),
+            || "a missing KEK must be ItemNotFound".to_owned(),
+        )?;
+
+        // an ordinary AES key has no unwrap template
+        let ordinary = test_object_id();
+        session.generate_aes_key(ordinary.as_bytes(), AesKeySize::Aes256, true, None)?;
+        ensure(
+            !runtime
+                .block_on(hsm.has_unwrap_template(slot_id, ordinary.as_bytes()))
+                .map_err(|e| HError::Default(e.to_string()))?,
+            || "an ordinary AES key must have no unwrap template".to_owned(),
+        )?;
+        ensure(
+            matches!(
+                runtime.block_on(hsm.has_unwrap_template(slot_id, missing.as_bytes())),
+                Err(InterfaceError::ItemNotFound(_))
+            ),
+            || "has_unwrap_template of a missing key must be ItemNotFound".to_owned(),
+        )
+    })
+}
+
+/// `HSM::create_key_with_usage(DERIVE)`: the derive-only master key has the documented
+/// attributes and reports `DERIVE` alone; `DERIVE` with another usage is refused.
+pub fn derive_only_key_creation<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+where
+    P: crate::hsm_capabilities::HsmProvider,
+{
+    log_init(None);
+    let slot = get_slot(hsm, cfg)?;
+    let slot_id = cfg.slot_id_for_tests;
+    let runtime = current_thread_runtime()?;
+    with_cleanup(&slot, || {
+        let id = test_object_id();
+        let tags = HashSet::new();
+        runtime
+            .block_on(hsm.create_key_with_usage(
+                slot_id,
+                id.as_bytes(),
+                cosmian_kms_interfaces::HsmKeyAlgorithm::AES,
+                256,
+                KeyUsageFlags::DERIVE,
+                &tags,
+            ))
+            .map_err(|e| HError::Default(e.to_string()))?;
+        let session = slot.open_session(true)?;
+        let key = session.get_object_handle(id.as_bytes())?;
+        for (type_, expected, name) in [
+            (pkcs11_sys::CKA_DERIVE, true, "CKA_DERIVE"),
+            (CKA_ENCRYPT, false, "CKA_ENCRYPT"),
+            (CKA_DECRYPT, false, "CKA_DECRYPT"),
+            (CKA_WRAP, false, "CKA_WRAP"),
+            (CKA_UNWRAP, false, "CKA_UNWRAP"),
+            (CKA_SIGN, false, "CKA_SIGN"),
+            (CKA_VERIFY, false, "CKA_VERIFY"),
+            (CKA_SENSITIVE, true, "CKA_SENSITIVE"),
+            (CKA_EXTRACTABLE, false, "CKA_EXTRACTABLE"),
+        ] {
+            ensure(read_bool(&session, key, type_)? == expected, || {
+                format!("{name} of a derive-only key must be {expected}")
+            })?;
+        }
+        let metadata = session
+            .get_key_metadata(key)?
+            .ok_or_else(|| HError::Default("no metadata for the derive-only key".to_owned()))?;
+        ensure(metadata.usage == Some(KeyUsageFlags::DERIVE), || {
+            format!("usage of a derive-only key is {:?}", metadata.usage)
+        })?;
+        ensure(metadata.sensitive, || {
+            "a derive-only key must be reported sensitive".to_owned()
+        })?;
+
+        let mixed = test_object_id();
+        ensure(
+            runtime
+                .block_on(hsm.create_key_with_usage(
+                    slot_id,
+                    mixed.as_bytes(),
+                    cosmian_kms_interfaces::HsmKeyAlgorithm::AES,
+                    256,
+                    KeyUsageFlags::DERIVE | KeyUsageFlags::ENCRYPT,
+                    &tags,
+                ))
+                .is_err(),
+            || "DERIVE together with another usage must be refused".to_owned(),
+        )?;
+
+        // another usage set is mapped flag by flag
+        let encrypt_only = test_object_id();
+        runtime
+            .block_on(hsm.create_key_with_usage(
+                slot_id,
+                encrypt_only.as_bytes(),
+                cosmian_kms_interfaces::HsmKeyAlgorithm::AES,
+                128,
+                KeyUsageFlags::ENCRYPT | KeyUsageFlags::DECRYPT,
+                &tags,
+            ))
+            .map_err(|e| HError::Default(e.to_string()))?;
+        let key = session.get_object_handle(encrypt_only.as_bytes())?;
+        let metadata = session
+            .get_key_metadata(key)?
+            .ok_or_else(|| HError::Default("no metadata".to_owned()))?;
+        ensure(
+            metadata.usage == Some(KeyUsageFlags::ENCRYPT | KeyUsageFlags::DECRYPT),
+            || format!("usage is {:?}", metadata.usage),
+        )
+    })
+}
+
+/// A failed `derive_and_wrap` leaves no session object behind: the derived key is destroyed on
+/// the error path, and a missing wrapping key is `ItemNotFound` through the trait.
+pub fn derive_and_wrap_failure_leaves_no_object<P>(
+    hsm: &BaseHsm<P>,
+    cfg: &HsmTestConfig,
+) -> HResult<()>
+where
+    P: crate::hsm_capabilities::HsmProvider,
+{
+    log_init(None);
+    let slot = get_slot(hsm, cfg)?;
+    if !offers_sp800_108(&slot, "SP 800-108 failure cleanup")? {
+        return Ok(());
+    }
+    let slot_id = cfg.slot_id_for_tests;
+    let runtime = current_thread_runtime()?;
+    with_cleanup(&slot, || {
+        let session = slot.open_session(true)?;
+        let mk_id = test_object_id();
+        let master = provision_aes_key(
+            &session,
+            &mk_id,
+            &DISTRIBUTION_MK,
+            &[(pkcs11_sys::CKA_DERIVE, true), (CKA_WRAP, false)],
+            None,
+        )?;
+        let mechanism =
+            aes_key_wrap_mechanism(&slot, slot_id, &CryptoAlgorithm::AesKeyWrapPad, false)?
+                .mechanism;
+        let before: HashSet<_> = session
+            .list_objects(HsmObjectFilter::Any)?
+            .into_iter()
+            .collect();
+        // the master key cannot wrap: the derivation succeeds, the wrap fails
+        let result = session.derive_and_wrap_sp800_108(master, master, mechanism, b"x", 7, 256);
+        ensure(result.is_err(), || {
+            "wrapping under a key without CKA_WRAP must fail".to_owned()
+        })?;
+        let after: HashSet<_> = session
+            .list_objects(HsmObjectFilter::Any)?
+            .into_iter()
+            .collect();
+        ensure(before == after, || {
+            format!(
+                "derive_and_wrap left {} object(s) behind",
+                after.len().saturating_sub(before.len())
+            )
+        })?;
+
+        let missing = test_object_id();
+        let derivation = cosmian_kms_interfaces::Sp800108Derivation {
+            label: b"",
+            counter: 1,
+            length_in_bits: 256,
+        };
+        ensure(
+            matches!(
+                runtime.block_on(hsm.derive_and_wrap(
+                    slot_id,
+                    mk_id.as_bytes(),
+                    missing.as_bytes(),
+                    derivation
+                )),
+                Err(InterfaceError::ItemNotFound(_))
+            ),
+            || "a missing wrapping key must be ItemNotFound".to_owned(),
+        )
+    })
+}
+
+/// Template-enforcement honesty (distribution criterion 10): a KEK whose `CKA_UNWRAP_TEMPLATE`
+/// is `{CKA_SENSITIVE=TRUE}` unwraps a key into a session object with `CKA_SENSITIVE=FALSE`, and
+/// `CKA_VALUE` is read back. That must fail if and only if the model declares
+/// `enforces_key_templates`; on a token that stores the template without enforcing it (Kryoptic)
+/// the read succeeds, which documents that such a token only gives the KMS-side guarantee.
+pub fn unwrap_template_enforcement_matches_capability(slot: &Arc<SlotManager>) -> HResult<()> {
+    log_init(None);
+    let capabilities = &slot.capabilities().key_distribution;
+    if !capabilities.supports_key_templates || !capabilities.stores_key_templates {
+        info!("Skipping the unwrap template enforcement test: the token stores no key templates");
+        return Ok(());
+    }
+    // only names the slot in the mechanism lookup's error message
+    let slot_id = 0;
+    with_cleanup(slot, || {
+        let session = slot.open_session(true)?;
+        let kek_id = test_object_id();
+        let kek = provision_aes_key(
+            &session,
+            &kek_id,
+            &DISTRIBUTION_KEK,
+            &[
+                (CKA_WRAP, true),
+                (CKA_UNWRAP, true),
+                (CKA_SENSITIVE, true),
+                (CKA_EXTRACTABLE, false),
+            ],
+            // Kryoptic cannot store the template: the read then succeeds trivially
+            capabilities.stores_key_templates.then_some((
+                pkcs11_sys::CKA_UNWRAP_TEMPLATE,
+                [(CKA_SENSITIVE, true)].as_slice(),
+            )),
+        )?;
+        let secret = [0x5a_u8; 32];
+        let wrapped = with_session_aes_key(&session, &secret, |key| {
+            let mechanism =
+                aes_key_wrap_mechanism(slot, slot_id, &CryptoAlgorithm::AesKeyWrapPad, false)?
+                    .mechanism;
+            session.wrap_key(kek, key, mechanism, KeyWrapAlgorithm::AesKeyWrapPad)
+        })?;
+        let mechanism =
+            aes_key_wrap_mechanism(slot, slot_id, &CryptoAlgorithm::AesKeyWrapPad, true)?.mechanism;
+
+        let mut unwrap_mechanism = CK_MECHANISM {
+            mechanism,
+            pParameter: ptr::null_mut(),
+            ulParameterLen: 0,
+        };
+        let mut template = [
+            ulong_attribute(CKA_CLASS, &CKO_SECRET_KEY)?,
+            ulong_attribute(CKA_KEY_TYPE, &CKK_AES)?,
+            bool_attribute(CKA_TOKEN, &CK_FALSE)?,
+            // conflicts with the CKA_UNWRAP_TEMPLATE of the KEK
+            bool_attribute(CKA_SENSITIVE, &CK_FALSE)?,
+            bool_attribute(CKA_EXTRACTABLE, &CK_TRUE)?,
+        ];
+        let mut wrapped_copy = wrapped;
+        let mut handle: CK_OBJECT_HANDLE = 0;
+        let rv = (|| -> HResult<CK_RV> {
+            let hsm_lib = session.hsm();
+            let Some(unwrap) = hsm_lib.C_UnwrapKey else {
+                return Err(HError::Default("C_UnwrapKey not available".to_owned()));
+            };
+            #[expect(unsafe_code, reason = "PKCS#11 call through the loaded HSM library")]
+            // SAFETY: every pointer refers to a live local, with the lengths passed next to it.
+            Ok(unsafe {
+                unwrap(
+                    session.session_handle(),
+                    &raw mut unwrap_mechanism,
+                    kek,
+                    wrapped_copy.as_mut_ptr(),
+                    CK_ULONG::try_from(wrapped_copy.len())?,
+                    template.as_mut_ptr(),
+                    CK_ULONG::try_from(template.len())?,
+                    &raw mut handle,
+                )
+            })
+        })()?;
+        let mut value = vec![0_u8; secret.len()];
+        let readable = rv == CKR_OK && {
+            let mut attributes = [out_attribute(CKA_VALUE, &mut value)?];
+            let read = session.raw_get_attributes(handle, &mut attributes)?;
+            let destroyed = session.destroy_object(handle);
+            destroyed?;
+            read == CKR_OK && value == secret
+        };
+        ensure(readable != capabilities.enforces_key_templates, || {
+            format!(
+                "enforces_key_templates is {} but a non-sensitive unwrap under a KEK with \
+                 CKA_UNWRAP_TEMPLATE={{CKA_SENSITIVE=TRUE}} {} readable",
+                capabilities.enforces_key_templates,
+                if readable { "was" } else { "was not" }
+            )
+        })
+    })
+}
+
+/// The key distribution suite of one slot, for the models that offer SP 800-108.
+pub fn hsm_key_distribution<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+where
+    P: crate::hsm_capabilities::HsmProvider,
+{
+    let slot = get_slot(hsm, cfg)?;
+    sp800_108_known_answers(&slot)?;
+    derive_wrap_unwrap_round_trip(hsm, cfg)?;
+    distribution_kek_requirements(hsm, cfg)?;
+    derive_only_key_creation(hsm, cfg)?;
+    derive_and_wrap_failure_leaves_no_object(hsm, cfg)?;
+    unwrap_template_enforcement_matches_capability(&slot)
+}
+
+/// Capability honesty for a model whose key distribution has not been validated: the KMS refuses
+/// it (fail closed), and this step runs the key distribution suite below the KMS gate to measure
+/// it. A model that declares support must pass the suite. A model that does not declare it
+/// passes when the token lacks the mechanism or fails the suite, and FAILS when the suite passes:
+/// its status is then provably wrong.
+pub fn key_distribution_matches_capability<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+where
+    P: crate::hsm_capabilities::HsmProvider,
+{
+    let slot = get_slot(hsm, cfg)?;
+    if slot.capabilities().key_distribution.supports_key_templates {
+        return hsm_key_distribution(hsm, cfg);
+    }
+    if !offers_sp800_108(&slot, "the key distribution probe")? {
+        return Ok(());
+    }
+    match hsm_key_distribution(hsm, cfg) {
+        Ok(()) => Err(HError::Default(
+            "the token passes the key distribution suite although its HsmCapabilities keep key \
+             distribution disabled: record the measured flags (stores_key_templates, \
+             enforces_key_templates, supports_trusted_keys) and enable supports_key_templates"
+                .to_owned(),
+        )),
+        Err(e) => {
+            warn!(
+                "key distribution probe: the token fails the suite with its current flags, so key \
+                 distribution stays disabled ({e}). A CKR_ATTRIBUTE_TYPE_INVALID on a template \
+                 suggests retrying with stores_key_templates=false"
+            );
+            Ok(())
+        }
+    }
 }

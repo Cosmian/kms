@@ -328,10 +328,56 @@ def self_test() -> None:
     op = C('crate/server/src/core/operations/foo.rs', 'A')
     assert ids(run(op, CL)) == {'4.10'}
     assert ids(run(op, CL, C('test_data'))) == set()
+    kmip = C(
+        'crate/kmip/src/kmip_1_4/kmip_data_structures.rs',
+        'M',
+        '    Ok(Attribute::RandomNumberGenerator(_))',
+    )
+    assert ids(run(kmip, CL)) == {'4.10'}
+    assert ids(run(kmip, CL, C('test_data'))) == set()
+    assert (
+        ids(
+            run(
+                C(
+                    'crate/kmip/src/kmip_1_4/kmip_data_structures.rs',
+                    'M',
+                    '    // comment only',
+                ),
+                CL,
+            )
+        )
+        == set()
+    )
     assert (
         '4.8'
         in run(C('crate/crypto/src/x.rs', 'M', '#[cfg(feature = "non-fips")]'), CL)[0]
     )
+    hsm_caps = C(
+        'crate/hsm/proteccio/src/lib.rs', 'M', '    supports_key_templates: true,'
+    )
+    algo_support = C('documentation/docs/hsm_support/algorithm_support.md')
+    assert ids(run(hsm_caps, CL)) == {'4.22'}
+    assert ids(run(hsm_caps, CL, algo_support)) == set()
+    assert (
+        ids(run(C('crate/hsm/proteccio/src/lib.rs', 'M', '    let x = 1;'), CL))
+        == set()
+    )
+    kdf = C(
+        'crate/hsm/base_hsm/src/session/sp800_108.rs',
+        'M',
+        '    CKM_SP800_108_COUNTER_KDF,',
+    )
+    algorithms_page = C(
+        'documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms.md'
+    )
+    assert ids(run(kdf, CL)) == {'4.22'}
+    assert ids(run(kdf, CL, algorithms_page)) == set()
+    ckm_call = C(
+        'crate/server/src/core/operations/encrypt.rs',
+        'M',
+        '    ckm_rsa_pkcs_oaep_encrypt(key)',
+    )
+    assert '4.22' not in ids(run(ckm_call, CL))
     known = {r.id for r in rules}
     assert parse_exemptions('4.2 no API change\n\nchangelog\nbogus x\n', known) == {
         '4.2': 'no API change'

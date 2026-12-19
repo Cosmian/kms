@@ -53,9 +53,12 @@ The following files in `.github/instructions/` are automatically applied by agen
 | `docker.instructions.md` | `nix/docker.nix`, `nix/k8s-images.nix`, `docker-compose.yml`, `.mise/scripts/docker-compose.yml`, `.mise/scripts/test/pkg/test_docker_image.sh`, `.mise/lib/k8s.sh`, `.mise/tasks/build/docker`, `.mise/tasks/test/pkg/docker`, `.mise/tasks/test/k8s/**`, `charts/cosmian-kms/**/*`, `.github/workflows/packaging-docker.yml` | Docker image build/test (Nix), docker-compose, Helm chart, Kubernetes helpers |
 | `mermaid.instructions.md` | `**/*.md` | Mermaid diagram conventions: `<br/>` line breaks, no list markers in node/edge labels, label width limits (no right-edge clipping), supported Markdown subset, no keyword ids, mmdc render check |
 | `test-task-readme.instructions.md` | `.mise/tasks/test/**`, `.mise/scripts/test/**` | `.mise/tasks/test/README.md` is the only test-task doc: update the affected task entries and their Mermaid diagrams on every task or script change; sync rule 4.21 |
+| `algorithm-docs.instructions.md` | `documentation/docs/hsm_support/algorithm_support.md`, `documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms.md`, `crate/hsm/**/*.rs`, `crate/crypto/src/**/*.rs` | Sync rule 4.22 — the HSM algorithm support matrix and the cryptographic algorithms page change with the code that defines them, and every algorithm or mechanism names its standard (and, for PKCS#11, the version) |
 | `database-compatibility.instructions.md` | `crate/server_database/**`, `crate/kmip/src/kmip_0/kmip_types.rs`, `crate/kmip/src/kmip_2_1/kmip_attributes.rs`, `crate/kmip/src/kmip_2_1/kmip_objects.rs`, `crate/kmip/src/kmip_2_1/kmip_types.rs` | Sync rule 4.18 — upgrade, downgrade (N-1), round-trip and mixed-version rules for SQL / Redis-with-Findex / persisted KMIP serde changes |
 | `database-replication.instructions.md` | `crate/server_database/**`, `crate/interfaces/src/stores/**`, `**/*.sql` | Cluster (several KMS instances on one database) and multi-region (PostgreSQL Spock, MySQL Galera) decisions to take whenever a database change adds, alters or relies on stored data |
 | `diagrams.instructions.md` | `documentation/docs/**/diagrams/*.svg`, `documentation/diagram-kit/**`, `.mise/scripts/bench/architecture/*.svg` | Hand-authored SVG diagrams for the mdBook docs: design tokens, layout rules, accessibility, self-contained SVG, render check |
+| `ship-branch.instructions.md` | `.github/skills/ship-branch/**`, `.github/skills/ci-fix/**`, `.github/skills/issue-workflow/**` | Normative git rules for branch, commit, push, pull request and CI follow-up: no commits on protected branches, hooks are never bypassed, no force-push, CI is followed on the pull request head until green |
+| `rebase-develop.instructions.md` | `.github/skills/rebase-develop/**` | Normative rules to bring a branch up to date with `origin/develop`: backup branch first, no rewrite of pushed history without the user, submodule-pointer and generated-file conflicts, build and tests after the rebase, no force-push |
 
 Eviden KMS is a high-performance, source available **FIPS 140-3** compliant Key
 Management System written in **Rust**. It implements **KMIP 2.1 and 1.4** over HTTP/TLS
@@ -217,6 +220,7 @@ Use `--features non-fips` to enable all non-approved algorithms.
 - **Tests**: unit tests go in a `#[cfg(test)]` submodule in the same file.
 - **Public API**: all public items that are not trivial require `///` doc comments that explain _why_, _constraints_, _non obvious behaviors_, etc. Comments should not be a paraphrase of the code.
 - **Pre-commit hooks**: must pass before every commit — never use `--no-verify`.
+- **Shipping**: never commit on `develop`/`main`; branch, commit (hooks fixed at the cause, `SKIP` forbidden), push, open the pull request (CI runs only on `pull_request`) and follow CI until green with `/ship-branch` — rules in `.github/instructions/ship-branch.instructions.md`.
 - **Commit scope**: minimal, focused changes — don't refactor surrounding code alongside a bug fix.
 - **Live DB tests**: `docker compose up -d <service>` before running tests that need a backend (postgres :5432, mysql :3306, redis :6379, etc.).
 - **Broad feature rollout**: for any feature that spans server + CLI/UI, deliver it in one branch/PR but as independent, separately buildable commits (server, then CLI, then Web UI) — see "Feature rollout order & commit layering" below.
@@ -224,9 +228,11 @@ Use `--features non-fips` to enable all non-approved algorithms.
 - **Randomness**: every random byte comes from KmsRng; the root clippy.toml bans all other entropy sources and the ban is never suppressed — see .github/instructions/rust.instructions.md § Randomness.
 - **Reuse before writing**: before generating code, verify that the implementation does not already exist — first in this workspace (crates, helpers, MISE libs, UI components), then in dependencies already in `Cargo.lock` / `ui/pnpm-lock.yaml`, then in maintained open-source libraries (crates.io, npm, PyPI, Go). Reuse it; write new code only when none fits, and state in the PR/commit why. Adding a new dependency requires the vetting in `.github/instructions/dependencies.instructions.md` (sync rule 4.19). Never reimplement cryptographic primitives, parsers, or protocols that a vetted library provides.
 - **Regression test**: every bug fix ships a test that fails before the fix (or the commit message says why that is impossible) — see `rust.instructions.md` § Testing.
+- **KMIP test vectors**: every KMIP behavior change (`crate/kmip/src/`, `crate/server/src/core/operations/`, `crate/server/src/routes/kmip/`) and every integration bug fix ships a non-regression test vector in `test_data/vectors/` (`/kms-test-vector`); sync rule 4.10 enforces it — see `test-vectors.instructions.md`.
 - **CLI tests**: no clap action (subcommand, flag, accepted value or default) is added or changed without Rust integration tests that run the `ckms` binary in `crate/clients/ckms/src/tests/`, committed with the action — see `.github/instructions/rust-cli.instructions.md` § Mandatory and `/ckms-subcommand-test`.
 - **SQL**: follow the [SQL placement rules and exceptions](.github/instructions/rust-database.instructions.md#sql-statements-live-in-sql-files).
 - **Secrets**: compare in constant time, keep in `Zeroizing`, never log — see `rust-security.instructions.md`.
+- **Benchmark threshold**: the `bench:compare` regression threshold is 5% (`.github/workflows/perf-benchmark.yml`) and is a project decision: never raise, split or relax it, exclude benchmarks, or widen the noise rule to turn a benchmark run green. Report the flagged benchmark and its delta instead — see `.mise/tasks/bench/README.md`.
 - **Commit subjects**: conventional-commit type + a descriptive subject (`fix(server): reject MAC with wrong length`); never `fix: PR review`, `fix: commit`, `fix: last fixes`.
 
 For idiomatic Rust (ownership, API design, naming, iterators) → run `/rust-best-practices`; KMS-specific rules stay in `.github/instructions/rust.instructions.md`.
@@ -329,6 +335,7 @@ Run **`/kms-sync-rules`** (or `mise run dev:sync-rules`): it maps the diff throu
 | New or bumped third-party dependency (crate, npm/Python/Go package, base image, action, installer) | 4.19 (+ 4.11 when a lock file changed) |
 | Test/script needs a KMS, Auth Verifier or ckms config | 4.20 |
 | Test task or `.mise/scripts/test/` script added, renamed, removed or changed | 4.21 |
+| Algorithm, KDF or PKCS#11 mechanism added or changed, HSM capability or shared HSM test step changed | 4.22 |
 
 > Normative checklists live in the `.github/instructions/*.instructions.md` file each rule names (4.8 lives in `.github/skills/kms-sync-rules/SKILL.md`); the path → rule map is `.github/sync-map.toml`.
 
@@ -394,6 +401,8 @@ Prompts matching `.github/copilot-instructions.md` § Automatic skill routing ru
 | `/pre-release` | **Before every release** — orchestrates all AI audits, produces go/no-go report |
 | `/kms-release-notes <version>` | At release time — write the root `## [X.Y.Z]` entry of `CHANGELOG.md` from `git log` since the last tag, then consolidate the branch files |
 | `/ci-fix` | Fix CI failures for a supplied run, HEAD, or the last nightly on develop (`/ci-fix nightly`, fix branch + PR); one batched commit per pass; stops after 3 repeated failures |
+| `/ship-branch` | Local changes → branch → commit (pre-commit hooks never bypassed, fixed at the cause) → push → pull request → follow and fix CI with `/ci-fix` until green |
+| `/rebase-develop` | Bring the branch up to date with `origin/develop` (non-interactive `git rebase -i`): backup branch, conflicts resolved by rule, build and tests after, never force-pushes |
 | `/kms-sync-rules` | After every code change — auto-detects changed files and emits the applicable checklist |
 | `/meta-security [path]` | **Comprehensive security audit** — orchestrates all 4 security skills |
 | `/security-review [path]` | Before any PR — OWASP, CWE Top 25, 20 vulnerability families, KMIP auth |

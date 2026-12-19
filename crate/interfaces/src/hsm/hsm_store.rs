@@ -13,13 +13,19 @@ use cosmian_kmip::{
     SafeBigInt,
     kmip_0::kmip_types::{CryptographicUsageMask, State},
     kmip_2_1::{
-        extra::tagging::{SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_PUBLIC_KEY, SYSTEM_TAG_SYMMETRIC_KEY},
+        extra::{
+            VENDOR_ATTR_HSM_LABEL,
+            tagging::{
+                SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_PUBLIC_KEY, SYSTEM_TAG_SYMMETRIC_KEY,
+                VENDOR_ATTR_TAG,
+            },
+        },
         kmip_attributes::Attributes,
         kmip_data_structures::{KeyBlock, KeyMaterial as KmipKeyMaterial, KeyValue},
         kmip_objects::{Object, ObjectType, PrivateKey, PublicKey, SymmetricKey},
         kmip_types::{
             CryptographicAlgorithm, CryptographicDomainParameters, KeyFormatType, RecommendedCurve,
-            RotateName, RotateNameType,
+            RotateName, RotateNameType, VendorAttributeValue,
         },
     },
 };
@@ -32,7 +38,8 @@ use crate::{
     FindOptions, HSM, HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm, HsmObject,
     HsmObjectFilter, InterfaceError, InterfaceResult, KeyInventoryBucket, KeyMaterial, KeyType,
     KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, ObjectWithMetadata, ObjectsStore,
-    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, UserId,
+    RotationSchedule, RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, Sp800108Derivation,
+    UserId,
     crypto_oracle::{EncryptedContent, KeyMetadata, KeyUsageFlags},
 };
 
@@ -164,6 +171,53 @@ impl HsmStore {
             .map_or("admin", String::as_str)
     }
 
+    /// Write the Activation/Deactivation Dates a `Create`/`CreateKeyPair` request carries into
+    /// the freshly generated key(s) of `key_ids`, when the HSM can store them.
+    ///
+    /// A key must never exist without the dates it was asked for: when the write fails the
+    /// generated keys are deleted and the write error is returned.
+    async fn write_requested_validity(
+        &self,
+        slot_id: usize,
+        key_ids: &[&str],
+        attributes: &Attributes,
+    ) -> InterfaceResult<()> {
+        if (attributes.activation_date.is_none() && attributes.deactivation_date.is_none())
+            || !self.hsm.supports_key_dates()
+        {
+            return Ok(());
+        }
+        let now = time::OffsetDateTime::now_utc();
+        // An absent `CKA_START_DATE` already reads as Active: skip the extra token write for the
+        // `activation_date = now` the PKCS#11 provider and CNG always send.
+        let start = attributes
+            .activation_date
+            .map(|t| activation_day(t, now))
+            .filter(|day| *day > now.date());
+        let end = attributes.deactivation_date.map(deactivation_day);
+        if start.is_none() && end.is_none() {
+            return Ok(());
+        }
+        for key_id in key_ids {
+            if let Err(e) = self
+                .hsm
+                .set_key_validity_dates(slot_id, key_id.as_bytes(), start, end)
+                .await
+            {
+                for key_id in key_ids {
+                    if let Err(delete_error) = self.hsm.delete(slot_id, key_id.as_bytes()).await {
+                        warn!(
+                            "Failed deleting HSM key {key_id} after its validity dates could not \
+                             be written: {delete_error}"
+                        );
+                    }
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
     /// Return at most `options.limit` HSM keys matching the search. With
     /// `options.hsm_granted_uids`, only those keys are looked up, so the work is bounded by the
     /// caller's grants and the requested page instead of the number of keys on the device.
@@ -182,6 +236,12 @@ impl HsmStore {
             options.limit.unwrap_or(usize::MAX)
         };
         if limit == 0 {
+            return Ok(uids);
+        }
+        // The HSM keeps no Date attributes besides its validity dates: answering without the
+        // range would return keys outside it.
+        if !options.date_ranges.is_empty() {
+            debug!("Unsupported attribute for HSMs: date ranges");
             return Ok(uids);
         }
         let mut search_attributes = researched_attributes.cloned().unwrap_or_else(|| {
@@ -211,10 +271,19 @@ impl HsmStore {
             }
             None => None,
         };
+        let today = time::OffsetDateTime::now_utc().date();
+        // Lifecycle state derived from the validity dates stored in the HSM.
+        let state_of = |meta: Option<&KeyMetadata>| {
+            meta.map_or(State::Active, |meta| {
+                let (start, end) = meta.validity();
+                state_from_validity(start, end, today)
+            })
+        };
         let wanted = |uid: &str, meta: Option<&KeyMetadata>| {
-            key_id_filter
-                .as_ref()
-                .is_none_or(|wanted_id| uid == wanted_id)
+            state.is_none_or(|wanted_state| state_of(meta) == wanted_state)
+                && key_id_filter
+                    .as_ref()
+                    .is_none_or(|wanted_id| uid == wanted_id)
                 && (requested_tags.is_empty()
                     || meta.is_some_and(|m| requested_tags.is_subset(&m.tags)))
                 && key_size_filter
@@ -230,7 +299,11 @@ impl HsmStore {
                 })
         };
 
-        if let Some(granted) = &options.hsm_granted_uids {
+        if let Some(granted) = options
+            .hsm_granted_uids
+            .as_ref()
+            .filter(|_| !options.hsm_admin_prefixes.contains(&self.prefix))
+        {
             for uid in &**granted {
                 // Keys of another HSM instance do not parse with this prefix.
                 let Ok((slot_id, object_id)) = parse_uid_with_prefix(uid, &self.prefix) else {
@@ -249,8 +322,9 @@ impl HsmStore {
                 if !filter_accepts(object_filter, &meta.key_type) || !wanted(uid, Some(&meta)) {
                     continue;
                 }
+                let key_state = state_of(Some(&meta));
                 let attrs = build_find_attributes(&Some(meta), object_filter);
-                uids.push((uid.clone(), State::Active, attrs));
+                uids.push((uid.clone(), key_state, attrs));
                 if uids.len() >= limit {
                     break;
                 }
@@ -287,13 +361,37 @@ impl HsmStore {
                 // (Locate, /access/owned) can display key info without a
                 // separate GetAttributes round-trip.
                 let attrs = build_find_attributes(&object_meta, object_filter);
-                uids.push((uid, State::Active, attrs));
+                uids.push((uid, state_of(object_meta.as_ref()), attrs));
                 if uids.len() >= limit {
                     return Ok(uids);
                 }
             }
         }
         Ok(uids)
+    }
+
+    /// The key id of `uid`, which must be on this store's prefix and on `slot_id`.
+    fn same_slot_key(&self, uid: &str, slot_id: usize, other_uid: &str) -> InterfaceResult<String> {
+        let (uid_slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        if uid_slot_id != slot_id {
+            return Err(InterfaceError::InvalidRequest(format!(
+                "{uid} and {other_uid} must be on the same HSM slot"
+            )));
+        }
+        Ok(key_id)
+    }
+
+    /// `hsm-bound` key distribution needs key templates: refuse on an HSM without them.
+    fn ensure_distribution_support(&self) -> InterfaceResult<()> {
+        if self.hsm.supports_key_templates() {
+            Ok(())
+        } else {
+            Err(InterfaceError::NotSupported(format!(
+                "HSM {} does not support CKA_DERIVE_TEMPLATE/CKA_UNWRAP_TEMPLATE, required for \
+                 hsm-bound key distribution",
+                self.prefix
+            )))
+        }
     }
 }
 
@@ -342,17 +440,56 @@ impl ObjectsStore for HsmStore {
                 "Symmetric key must have a cryptographic length specified".to_owned(),
             )
         })?;
-        self.hsm
-            .create_key(
-                slot_id,
-                key_id.as_bytes(),
-                HsmKeyAlgorithm::AES,
-                usize::try_from(*key_length).map_err(|e| {
-                    InterfaceError::InvalidRequest(format!("Invalid key length: {e}"))
-                })?,
-                attributes.sensitive.unwrap_or(false),
-                tags,
-            )
+        let key_length_in_bits = usize::try_from(*key_length)
+            .map_err(|e| InterfaceError::InvalidRequest(format!("Invalid key length: {e}")))?;
+        // A mask with `DeriveKey` makes a master key for in-HSM derivation; any other mask keeps
+        // the default template (every usage allowed).
+        if let Some(mask) = attributes
+            .cryptographic_usage_mask
+            .filter(|mask| mask.contains(CryptographicUsageMask::DeriveKey))
+        {
+            if mask != CryptographicUsageMask::DeriveKey {
+                return Err(InterfaceError::InvalidRequest(
+                    "An HSM master key must have DeriveKey as its only Cryptographic Usage Mask \
+                     bit"
+                    .to_owned(),
+                ));
+            }
+            if attributes.sensitive == Some(false) {
+                return Err(InterfaceError::InvalidRequest(
+                    "An HSM master key must be sensitive".to_owned(),
+                ));
+            }
+            if !self.hsm.supports_key_templates() {
+                return Err(InterfaceError::NotSupported(format!(
+                    "HSM {} does not support CKA_DERIVE_TEMPLATE/CKA_UNWRAP_TEMPLATE, required for \
+                     hsm-bound key distribution",
+                    self.prefix
+                )));
+            }
+            self.hsm
+                .create_key_with_usage(
+                    slot_id,
+                    key_id.as_bytes(),
+                    HsmKeyAlgorithm::AES,
+                    key_length_in_bits,
+                    KeyUsageFlags::DERIVE,
+                    tags,
+                )
+                .await?;
+        } else {
+            self.hsm
+                .create_key(
+                    slot_id,
+                    key_id.as_bytes(),
+                    HsmKeyAlgorithm::AES,
+                    key_length_in_bits,
+                    attributes.sensitive.unwrap_or(false),
+                    tags,
+                )
+                .await?;
+        }
+        self.write_requested_validity(slot_id, &[&key_id], attributes)
             .await?;
         debug!("Created HSM AES Key of length {key_length} with id {uid}",);
         Ok(uid.to_owned())
@@ -378,19 +515,18 @@ impl ObjectsStore for HsmStore {
                         }
                     }
                     let attrs = owm.attributes_mut();
-                    attrs.rotate_name = meta.rotate_name.map(RotateName::text);
+                    attrs.rotate_name = meta.rotate_name.as_deref().map(RotateName::text);
                     attrs.rotate_generation = meta.rotate_generation;
-                    // Reconstruct rotate_interval from CKA_START_DATE / CKA_END_DATE.
-                    // HsmStore::update_object is a no-op for KMIP attributes so there is
-                    // no persistent KMIP storage for rotate_interval on HSM keys; we
-                    // recover it so that downstream operations (e.g. auto-rotation
-                    // re-key, renewal warnings) can propagate the schedule.
-                    if let Some((rotate_date, rotate_interval)) =
-                        rotation_from_dates(meta.start_date, meta.end_date)
-                    {
-                        attrs.rotate_date = Some(rotate_date);
-                        attrs.rotate_interval = Some(rotate_interval);
-                    }
+                    // HsmStore::update_object is a no-op for KMIP attributes so there is no
+                    // persistent KMIP storage for the rotation schedule or the validity dates
+                    // of HSM keys; they are recovered from the label and CKA_START/END_DATE
+                    // so that downstream operations (auto-rotation re-key, lifecycle checks)
+                    // see them.
+                    apply_schedule_and_validity(attrs, &meta);
+                    set_hsm_label(attrs, &self.vendor_id, &meta);
+                    let (start, end) = meta.validity();
+                    let state = state_from_validity(start, end, today_utc());
+                    owm = owm.with_state(state);
                 }
                 Ok(Some(owm))
             }
@@ -415,13 +551,15 @@ impl ObjectsStore for HsmStore {
                     return Ok(None);
                 };
                 if meta.sensitive {
-                    let attrs = build_sensitive_stub_attributes(&meta);
+                    let mut attrs = build_sensitive_stub_attributes(&meta);
+                    set_hsm_label(&mut attrs, &self.vendor_id, &meta);
                     let object = build_sensitive_stub_object(&meta);
+                    let (start, end) = meta.validity();
                     Ok(Some(ObjectWithMetadata::new(
                         uid.to_owned(),
                         object,
                         self.owner_name().to_owned(),
-                        State::Active,
+                        state_from_validity(start, end, today_utc()),
                         attrs,
                     )))
                 } else {
@@ -460,8 +598,30 @@ impl ObjectsStore for HsmStore {
         Ok(())
     }
 
-    async fn update_state(&self, _uid: &str, _state: State) -> InterfaceResult<()> {
-        // not supported for HSMs
+    async fn update_state(&self, uid: &str, state: State) -> InterfaceResult<()> {
+        // The state of an HSM key is computed from its validity dates. The only transition the
+        // KMS can drive is Activate on a Pre-Active key: it moves the Activation Date to today.
+        if state == State::Active {
+            let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+            if let Some(meta) = self
+                .hsm
+                .get_key_metadata(slot_id, key_id.as_bytes())
+                .await?
+            {
+                let (start, end) = meta.validity();
+                let today = today_utc();
+                match state_from_validity(start, end, today) {
+                    State::Active => return Ok(()),
+                    State::PreActive if self.hsm.supports_key_dates() => {
+                        return self
+                            .hsm
+                            .set_key_validity_dates(slot_id, key_id.as_bytes(), Some(today), None)
+                            .await;
+                    }
+                    _ => {}
+                }
+            }
+        }
         Err(InterfaceError::InvalidRequest(
             "Update state is not supported for HSMs".to_owned(),
         ))
@@ -523,23 +683,34 @@ impl ObjectsStore for HsmStore {
                     &tags,
                 )
                 .await?;
+            self.write_requested_validity(slot_id, &[&sk_id, &pk_id], &attributes)
+                .await?;
             return Ok(vec![
                 format!("{}::{slot_id}::{sk_id}", self.prefix),
                 format!("{}::{slot_id}::{pk_id}", self.prefix),
             ]);
         }
 
-        // Handle attribute-only updates (e.g., Fresh flag persisted after export/get).
-        // The HSM does not store KMIP metadata attributes, so delegate to update_object()
-        // which already accepts gracefully without error.
-        if operations
-            .iter()
-            .all(|op| matches!(op, AtomicOperation::UpdateObject(_)))
-        {
+        // Handle attribute-only updates (e.g., Fresh flag persisted after export/get) and the
+        // `Activate` pair (object + state). The HSM does not store KMIP metadata attributes, so
+        // update_object() accepts gracefully without error; update_state() writes the
+        // Activation Date of a Pre-Active key.
+        if operations.iter().all(|op| {
+            matches!(
+                op,
+                AtomicOperation::UpdateObject(_) | AtomicOperation::UpdateState(_)
+            )
+        }) {
             for op in operations {
-                if let AtomicOperation::UpdateObject((uid, object, attrs, tags)) = op {
-                    self.update_object(uid, object, attrs, tags.as_ref())
-                        .await?;
+                match op {
+                    AtomicOperation::UpdateObject((uid, object, attrs, tags)) => {
+                        self.update_object(uid, object, attrs, tags.as_ref())
+                            .await?;
+                    }
+                    AtomicOperation::UpdateState((uid, state)) => {
+                        self.update_state(uid, *state).await?;
+                    }
+                    _ => {}
                 }
             }
             return Ok(vec![]);
@@ -674,22 +845,33 @@ impl ObjectsStore for HsmStore {
         Ok(keys
             .into_iter()
             .filter(|(_, meta)| {
-                // Both keyset membership and valid dates are required: foreign PKCS#11
+                // A head whose Start Date (the Activation Date) is still ahead is Pre-Active.
+                if meta.start_date.is_some_and(|start| start > today) {
+                    return false;
+                }
+                // Keyset membership and a label schedule are both required: foreign PKCS#11
                 // validity dates alone never opt a key into KMS automatic rotation.
                 let Some(name) = meta.rotate_name.as_ref() else {
                     return false;
                 };
-                let (Some(_), Some(end_date)) = (
-                    rotation_from_dates(meta.start_date, meta.end_date),
-                    meta.end_date,
-                ) else {
+                let Some(RotationSchedule {
+                    interval_days,
+                    anchor: Some(anchor),
+                    ..
+                }) = meta
+                    .effective_rotation_schedule()
+                    .filter(|schedule| schedule.interval_days > 0)
+                else {
                     return false;
                 };
-                // Retired generations keep their past CKA_END_DATE: only the keyset head may be rotated, so a repeated or partially failed tick never rotates twice.
+                // Retired generations keep their anchor: only the keyset head may be rotated, so a repeated or partially failed tick never rotates twice.
                 let is_head = max_generation
                     .get(name)
                     .is_some_and(|max| meta.rotate_generation.unwrap_or(0) >= *max);
-                today >= end_date && is_head
+                let due = anchor
+                    .checked_add(time::Duration::days(i64::from(interval_days)))
+                    .is_some_and(|due| today >= due);
+                due && is_head
             })
             .map(|(uid, _)| (uid, self.owner_name().to_owned()))
             .collect())
@@ -756,16 +938,51 @@ impl ObjectsStore for HsmStore {
             .await
     }
 
-    async fn set_key_rotation_dates(
+    async fn set_key_rotation_schedule(
         &self,
         uid: &str,
-        start_date: Option<time::Date>,
-        end_date: Option<time::Date>,
+        interval_days: u32,
     ) -> InterfaceResult<()> {
         let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        let legacy_end_date = self
+            .hsm
+            .get_key_metadata(slot_id, key_id.as_bytes())
+            .await?
+            .and_then(|meta| meta.effective_rotation_schedule())
+            .is_some_and(|schedule| schedule.legacy_end_date);
         self.hsm
-            .set_key_dates(slot_id, key_id.as_bytes(), start_date, end_date)
+            .set_key_rotation_schedule(
+                slot_id,
+                key_id.as_bytes(),
+                RotationSchedule {
+                    interval_days,
+                    anchor: (interval_days > 0).then(today_utc),
+                    legacy_end_date,
+                },
+            )
             .await
+    }
+
+    async fn set_key_validity_dates(
+        &self,
+        uid: &str,
+        activation: Option<time::OffsetDateTime>,
+        deactivation: Option<time::OffsetDateTime>,
+    ) -> InterfaceResult<()> {
+        let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        let now = time::OffsetDateTime::now_utc();
+        self.hsm
+            .set_key_validity_dates(
+                slot_id,
+                key_id.as_bytes(),
+                activation.map(|t| activation_day(t, now)),
+                deactivation.map(deactivation_day),
+            )
+            .await
+    }
+
+    fn supports_key_validity_dates(&self) -> bool {
+        self.hsm.supports_key_dates()
     }
 
     /// Count all non-destroyed objects on this HSM.
@@ -897,7 +1114,8 @@ impl ObjectsStore for HsmStore {
         Ok(inventory)
     }
 
-    /// PKCS#11 objects carry no KMIP `DeactivationDate`.
+    /// Not reported for HSM keys: the `kms.keys.expiring_soon.count` metric covers database keys
+    /// only, even though a PKCS#11 key may carry a `CKA_END_DATE`.
     async fn key_deactivation_dates(&self) -> InterfaceResult<Vec<time::OffsetDateTime>> {
         Ok(vec![])
     }
@@ -1143,6 +1361,94 @@ impl CryptoOracle for HsmStore {
             .await
     }
 
+    fn supports_key_templates(&self) -> bool {
+        self.hsm.supports_key_templates()
+    }
+
+    async fn is_distribution_kek(&self, uid: &str) -> InterfaceResult<bool> {
+        let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        if self
+            .hsm
+            .has_unwrap_template(slot_id, key_id.as_bytes())
+            .await?
+        {
+            return Ok(true);
+        }
+        // A token that cannot store templates (Kryoptic) never reports one: fall back to the
+        // KEK profile, so a conforming key there is still never opened by the KMS. An HSM
+        // failure stays an error (the caller refuses).
+        match self
+            .hsm
+            .check_distribution_kek(slot_id, key_id.as_bytes(), uid)
+            .await
+        {
+            Ok(()) => Ok(true),
+            // an HSM without key distribution cannot hold a distribution KEK
+            Err(InterfaceError::InvalidRequest(_) | InterfaceError::NotSupported(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn derive_and_wrap(
+        &self,
+        base_uid: &str,
+        wrapping_uid: &str,
+        derivation: Sp800108Derivation<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        if !matches!(derivation.length_in_bits, 128 | 256) {
+            return Err(InterfaceError::InvalidRequest(format!(
+                "NIST800-108-C derives 128 or 256 bit keys, not {}",
+                derivation.length_in_bits
+            )));
+        }
+        let (slot_id, base_key_id) = parse_uid_with_prefix(base_uid, &self.prefix)?;
+        let wrapping_key_id = self.same_slot_key(wrapping_uid, slot_id, base_uid)?;
+        self.ensure_distribution_support()?;
+        if !self.hsm.supports_sp800_108_counter_kdf(slot_id).await? {
+            return Err(InterfaceError::NotSupported(format!(
+                "HSM {} does not support CKM_SP800_108_COUNTER_KDF (NIST SP 800-108 counter mode)",
+                self.prefix
+            )));
+        }
+        self.hsm
+            .check_distribution_kek(slot_id, wrapping_key_id.as_bytes(), wrapping_uid)
+            .await?;
+        self.hsm
+            .derive_and_wrap(
+                slot_id,
+                base_key_id.as_bytes(),
+                wrapping_key_id.as_bytes(),
+                derivation,
+            )
+            .await
+    }
+
+    async fn unwrap_key(
+        &self,
+        uid: &str,
+        unwrapping_uid: &str,
+        wrapped: &[u8],
+        usage: KeyUsageFlags,
+        tags: &HashSet<String>,
+    ) -> InterfaceResult<()> {
+        let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        let unwrapping_key_id = self.same_slot_key(unwrapping_uid, slot_id, uid)?;
+        self.ensure_distribution_support()?;
+        self.hsm
+            .check_distribution_kek(slot_id, unwrapping_key_id.as_bytes(), unwrapping_uid)
+            .await?;
+        self.hsm
+            .unwrap_key(
+                slot_id,
+                unwrapping_key_id.as_bytes(),
+                key_id.as_bytes(),
+                wrapped,
+                usage,
+                tags,
+            )
+            .await
+    }
+
     async fn rewrap_under_ecdh(
         &self,
         ec_uid: &str,
@@ -1349,18 +1655,80 @@ impl CryptoOracle for HsmStore {
     }
 }
 
-/// Rebuild the rotation schedule of an HSM key from its `CKA_START_DATE` / `CKA_END_DATE`.
+/// Largest `activation_date` lead over the server clock still treated as "now" on HSM key
+/// creation. The PKCS#11 provider and CNG send `activation_date = now` on every key creation;
+/// the window absorbs client clock skew (CNG does not back-date its timestamp).
+pub const HSM_ACTIVATION_CLOCK_SKEW: time::Duration = time::Duration::minutes(5);
+
+fn today_utc() -> time::Date {
+    time::OffsetDateTime::now_utc().date()
+}
+
+/// `CK_DATE` for a KMIP Activation Date: never activate early.
 ///
-/// `HsmStore::update_object` is a no-op for KMIP attributes, so the dates are the only
-/// persistent trace of the schedule. Returns `(rotate_date, rotate_interval_secs)`
-/// when both dates are set and the span is at least one day.
-fn rotation_from_dates(
+/// A date up to [`HSM_ACTIVATION_CLOCK_SKEW`] in the future is "now". Beyond that, a date that
+/// is not at midnight rounds up to the next UTC day.
+fn activation_day(t: time::OffsetDateTime, now: time::OffsetDateTime) -> time::Date {
+    let t = t.to_offset(time::UtcOffset::UTC);
+    let now = now.to_offset(time::UtcOffset::UTC);
+    if t <= now + HSM_ACTIVATION_CLOCK_SKEW {
+        return t.min(now).date();
+    }
+    if t.time() == time::Time::MIDNIGHT {
+        t.date()
+    } else {
+        t.date().next_day().unwrap_or_else(|| t.date())
+    }
+}
+
+/// `CK_DATE` for a KMIP Deactivation Date: never deactivate late, so the UTC day is truncated.
+const fn deactivation_day(t: time::OffsetDateTime) -> time::Date {
+    t.to_offset(time::UtcOffset::UTC).date()
+}
+
+/// Lifecycle state of an HSM key from its validity dates.
+fn state_from_validity(
     start: Option<time::Date>,
     end: Option<time::Date>,
-) -> Option<(time::OffsetDateTime, i64)> {
-    let (start, end) = (start?, end?);
-    let days = (end - start).whole_days();
-    (days > 0).then(|| (start.midnight().assume_utc(), days * crate::SECS_PER_DAY))
+    today: time::Date,
+) -> State {
+    if end.is_some_and(|end| end <= today) {
+        State::Deactivated
+    } else if start.is_some_and(|start| start > today) {
+        State::PreActive
+    } else {
+        State::Active
+    }
+}
+
+/// Expose the raw `CKA_LABEL` as the read-only vendor attribute `hsm-label`; no-op for an
+/// unlabelled key.
+fn set_hsm_label(attrs: &mut Attributes, vendor_id: &str, meta: &KeyMetadata) {
+    if !meta.label.is_empty() {
+        attrs.set_vendor_attribute(
+            vendor_id,
+            VENDOR_ATTR_HSM_LABEL,
+            VendorAttributeValue::TextString(meta.label.clone()),
+        );
+    }
+}
+
+/// Fill the rotation schedule and the validity dates of `attrs` from the key metadata.
+fn apply_schedule_and_validity(attrs: &mut Attributes, meta: &KeyMetadata) {
+    if let Some(RotationSchedule {
+        interval_days,
+        anchor: Some(anchor),
+        ..
+    }) = meta
+        .effective_rotation_schedule()
+        .filter(|schedule| schedule.interval_days > 0)
+    {
+        attrs.rotate_date = Some(anchor.midnight().assume_utc());
+        attrs.rotate_interval = Some(i64::from(interval_days) * crate::SECS_PER_DAY);
+    }
+    let (start, end) = meta.validity();
+    attrs.activation_date = start.map(|d| d.midnight().assume_utc());
+    attrs.deactivation_date = end.map(|d| d.midnight().assume_utc());
 }
 
 /// Map PKCS#11 usage attributes to a KMIP usage mask for an AES or RSA key.
@@ -1375,6 +1743,7 @@ fn usage_mask_from_flags(key_type: &KeyType, flags: KeyUsageFlags) -> Cryptograp
         (KeyUsageFlags::DECRYPT, CryptographicUsageMask::Decrypt),
         (KeyUsageFlags::WRAP, CryptographicUsageMask::WrapKey),
         (KeyUsageFlags::UNWRAP, CryptographicUsageMask::UnwrapKey),
+        (KeyUsageFlags::DERIVE, CryptographicUsageMask::DeriveKey),
         (
             KeyUsageFlags::SIGN,
             if is_aes {
@@ -1449,8 +1818,7 @@ fn build_sensitive_stub_attributes(meta: &KeyMetadata) -> Attributes {
     let usage_mask = meta
         .usage
         .map_or(usage_mask, |u| usage_mask_from_flags(&meta.key_type, u));
-    let rotation = rotation_from_dates(meta.start_date, meta.end_date);
-    Attributes {
+    let mut attributes = Attributes {
         cryptographic_algorithm: Some(algorithm),
         cryptographic_length: Some(i32::try_from(meta.key_length_in_bits).unwrap_or_default()),
         object_type: Some(obj_type),
@@ -1460,10 +1828,10 @@ fn build_sensitive_stub_attributes(meta: &KeyMetadata) -> Attributes {
         sensitive: Some(meta.sensitive),
         rotate_name: meta.rotate_name.as_deref().map(RotateName::text),
         rotate_generation: meta.rotate_generation,
-        rotate_date: rotation.map(|(date, _)| date),
-        rotate_interval: rotation.map(|(_, interval)| interval),
         ..Attributes::default()
-    }
+    };
+    apply_schedule_and_validity(&mut attributes, meta);
+    attributes
 }
 
 /// Build a stub KMIP `Object` for a non-extractable (sensitive) HSM key.
@@ -1643,6 +2011,7 @@ fn build_find_attributes(meta: &Option<KeyMetadata>, filter: HsmObjectFilter) ->
     let mut attrs = Attributes::default();
     if let Some(m) = meta {
         attrs.cryptographic_length = Some(i32::try_from(m.key_length_in_bits).unwrap_or_default());
+        apply_schedule_and_validity(&mut attrs, m);
         match m.key_type {
             KeyType::AesKey => {
                 attrs.cryptographic_algorithm = Some(CryptographicAlgorithm::AES);
@@ -1713,22 +2082,34 @@ fn build_find_attributes(meta: &Option<KeyMetadata>, filter: HsmObjectFilter) ->
 }
 
 fn check_basic_compatibility(
-    _vendor_id: &str,
+    vendor_id: &str,
     researched_attributes: &Attributes,
     state: Option<State>,
 ) -> InterfaceResult<()> {
-    // HSM keys are always active.
+    // The state of an HSM key is computed from its validity dates.
     if let Some(s) = state
-        && s != State::Active
+        && !matches!(s, State::PreActive | State::Active | State::Deactivated)
     {
         return Err(InterfaceError::Default(format!(
-            "Unsupported state for HSMs: expected Active, got {s:?}"
+            "Unsupported state for HSMs: expected PreActive, Active or Deactivated, got {s:?}"
         )));
     }
 
     if researched_attributes.link.is_some() {
         return Err(InterfaceError::Default(
             "Unsupported attribute for HSMs: link".to_owned(),
+        ));
+    }
+
+    // Tags are served from the HSM key metadata; any other Vendor Attribute is not stored there.
+    if researched_attributes
+        .vendor_attributes
+        .iter()
+        .flatten()
+        .any(|va| !(va.vendor_identification == vendor_id && va.attribute_name == VENDOR_ATTR_TAG))
+    {
+        return Err(InterfaceError::Default(
+            "Unsupported attribute for HSMs: vendor_attributes".to_owned(),
         ));
     }
 
@@ -2255,12 +2636,12 @@ mod tests {
     use cosmian_kmip::{
         kmip_0::kmip_types::CryptographicUsageMask,
         kmip_2_1::{
-            extra::tagging::SYSTEM_TAG_SYMMETRIC_KEY,
+            extra::{VENDOR_ATTR_HSM_LABEL, tagging::SYSTEM_TAG_SYMMETRIC_KEY},
             kmip_attributes::Attributes,
             kmip_objects::ObjectType,
             kmip_types::{
                 CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
-                KeyFormatType, Name, NameType, RecommendedCurve,
+                KeyFormatType, Name, NameType, RecommendedCurve, VendorAttributeValue,
             },
         },
     };
@@ -2395,13 +2776,20 @@ mod tests {
                 len: usize,
             ) -> InterfaceResult<Vec<u8>>;
             async fn seed_random(&self, slot_id: usize, seed: &[u8]) -> InterfaceResult<()>;
-            async fn set_key_dates(
+            async fn set_key_validity_dates(
                 &self,
                 slot_id: usize,
                 key_id: &[u8],
-                start_date: Option<time::Date>,
-                end_date: Option<time::Date>,
+                start: Option<time::Date>,
+                end: Option<time::Date>,
             ) -> InterfaceResult<()>;
+            async fn set_key_rotation_schedule(
+                &self,
+                slot_id: usize,
+                key_id: &[u8],
+                schedule: crate::RotationSchedule,
+            ) -> InterfaceResult<()>;
+            fn supports_key_dates(&self) -> bool;
             async fn set_key_label(
                 &self,
                 slot_id: usize,
@@ -2416,10 +2804,12 @@ mod tests {
 
     fn test_metadata(id: &str, tags: HashSet<String>) -> KeyMetadata {
         KeyMetadata {
+            rotation_schedule: None,
             key_type: KeyType::AesKey,
             key_length_in_bits: 256,
             sensitive: false,
             id: id.to_owned(),
+            label: String::new(),
             tags,
             curve: None,
             start_date: None,
@@ -2600,6 +2990,39 @@ mod tests {
         );
     }
 
+    /// The caller administers this store's instance: the granted uids are ignored and the device
+    /// is enumerated, whereas another instance's admin prefix leaves the lookup restricted.
+    #[tokio::test]
+    async fn test_find_with_granted_uids_enumerates_for_an_admin_prefix() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .return_once(|| Ok(vec![2]));
+        mock.expect_find()
+            .return_once(|_, _| Ok(vec![b"a".to_vec(), b"b".to_vec()]));
+        mock.expect_get_key_metadata()
+            .returning(|_, _| Ok(Some(test_metadata("key", HashSet::new()))));
+        let store = HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm");
+        let user = UserId::from("user");
+        let find = |admin_prefix: &str| {
+            let options = FindOptions {
+                hsm_granted_uids: Some(Arc::new(BTreeSet::new())),
+                hsm_admin_prefixes: Arc::new(BTreeSet::from([admin_prefix.to_owned()])),
+                ..FindOptions::default()
+            };
+            let (store, user) = (&store, &user);
+            async move {
+                store
+                    .find_with_options(None, None, user, false, "cosmian", &options)
+                    .await
+                    .map(|rows| rows.len())
+            }
+        };
+        let other = find("hsm::other").await;
+        assert!(matches!(other, Ok(0)), "{other:?}");
+        let own = find("hsm").await;
+        assert!(matches!(own, Ok(2)), "{own:?}");
+    }
+
     /// Without granted uids, enumeration stops reading metadata once the limit is reached.
     #[tokio::test]
     async fn test_find_with_limit_stops_enumeration() {
@@ -2722,6 +3145,47 @@ mod tests {
             matches!(result, Err(InterfaceError::Default(ref msg)) if msg.contains("name")),
             "Expected name attribute to be rejected for HSM, got: {result:?}"
         );
+    }
+
+    #[test]
+    fn test_vendor_attribute_filter_rejected_for_hsm() {
+        let mut attrs = Attributes::default();
+        attrs.add_vendor_attribute(cosmian_kmip::kmip_2_1::kmip_types::VendorAttribute {
+            vendor_identification: "acme".to_owned(),
+            attribute_name: "department".to_owned(),
+            attribute_value: VendorAttributeValue::TextString("finance".to_owned()),
+        });
+        let result = check_basic_compatibility("cosmian", &attrs, None);
+        assert!(
+            matches!(result, Err(InterfaceError::Default(ref msg)) if msg.contains("vendor_attributes")),
+            "Expected vendor attributes to be rejected for HSM, got: {result:?}"
+        );
+    }
+
+    /// A date range cannot be honoured: the HSM is not even queried (the mock has no
+    /// expectation, so any call would fail the test) and nothing matches.
+    #[tokio::test]
+    async fn test_date_range_filter_returns_nothing_for_hsm() {
+        use cosmian_kmip::kmip_2_1::kmip_operations::LocateDateRange;
+        let store = HsmStore::new(
+            Arc::new(MockHsm::new()),
+            &["admin".to_owned()],
+            "cosmian",
+            "hsm",
+        );
+        let options = FindOptions {
+            date_ranges: vec![LocateDateRange {
+                attribute_name: "ActivationDate".to_owned(),
+                start: time::OffsetDateTime::UNIX_EPOCH,
+                end: time::OffsetDateTime::UNIX_EPOCH,
+            }],
+            ..FindOptions::default()
+        };
+        let found = store
+            .find_matching(None, None, "cosmian", &options)
+            .await
+            .expect("find_matching");
+        assert_eq!(found.len(), 0);
     }
 
     /// Locate with no Name filter should be compatible (basic `SymmetricKey` search).
@@ -2895,10 +3359,12 @@ mod tests {
             .return_once(|_, _| Err(InterfaceError::Default("export failed".to_owned())));
         mock.expect_get_key_metadata().return_once(|_, _| {
             Ok(Some(KeyMetadata {
+                rotation_schedule: None,
                 key_type: KeyType::EcPrivateKey,
                 key_length_in_bits: 256,
                 sensitive: false,
                 id: "key".to_owned(),
+                label: String::new(),
                 tags: HashSet::new(),
                 curve: Some(EcCurve::P256),
                 start_date: None,
@@ -2925,10 +3391,12 @@ mod tests {
             .return_once(|_, _| Err(InterfaceError::Default("sensitive".to_owned())));
         mock.expect_get_key_metadata().return_once(|_, _| {
             Ok(Some(KeyMetadata {
+                rotation_schedule: None,
                 key_type: KeyType::EcPrivateKey,
                 key_length_in_bits: 256,
                 sensitive: true,
                 id: "key".to_owned(),
+                label: "CKTAG1:6b6579".to_owned(),
                 tags: HashSet::new(),
                 curve: Some(EcCurve::P256),
                 start_date: None,
@@ -2952,6 +3420,13 @@ mod tests {
 
         assert_eq!(owm.attributes().sensitive, Some(true));
         assert_eq!(owm.attributes().object_type, Some(ObjectType::PrivateKey));
+        assert_eq!(
+            owm.attributes()
+                .get_vendor_attribute_value("cosmian", VENDOR_ATTR_HSM_LABEL),
+            Some(&VendorAttributeValue::TextString(
+                "CKTAG1:6b6579".to_owned()
+            ))
+        );
     }
 
     #[tokio::test]
@@ -2966,7 +3441,9 @@ mod tests {
         });
         mock.expect_get_key_metadata().return_once(|_, _| {
             Ok(Some(KeyMetadata {
+                rotation_schedule: None,
                 usage: Some(KeyUsageFlags::ENCRYPT | KeyUsageFlags::VERIFY),
+                label: "CKTAG1:6b6579".to_owned(),
                 ..test_metadata("key", HashSet::new())
             }))
         });
@@ -2981,6 +3458,13 @@ mod tests {
             panic!("key block must carry attributes");
         };
         assert_eq!(key_attrs.cryptographic_usage_mask, expected);
+        assert_eq!(
+            owm.attributes()
+                .get_vendor_attribute_value("cosmian", VENDOR_ATTR_HSM_LABEL),
+            Some(&VendorAttributeValue::TextString(
+                "CKTAG1:6b6579".to_owned()
+            ))
+        );
     }
 
     #[test]
@@ -3001,6 +3485,7 @@ mod tests {
     #[test]
     fn test_sensitive_stub_usage_mask_from_hsm_flags() {
         let meta = KeyMetadata {
+            rotation_schedule: None,
             sensitive: true,
             usage: Some(KeyUsageFlags::ENCRYPT | KeyUsageFlags::SIGN),
             ..test_metadata("key", HashSet::new())
@@ -3014,6 +3499,7 @@ mod tests {
     #[test]
     fn test_sensitive_stub_usage_mask_falls_back_without_flags() {
         let meta = KeyMetadata {
+            rotation_schedule: None,
             sensitive: true,
             ..test_metadata("key", HashSet::new())
         };
@@ -3052,10 +3538,12 @@ mod tests {
     #[test]
     fn test_sensitive_x25519_stub_preserves_ecdh_metadata() {
         let meta = KeyMetadata {
+            rotation_schedule: None,
             key_type: KeyType::EcPrivateKey,
             key_length_in_bits: 256,
             sensitive: true,
             id: "x25519".to_owned(),
+            label: String::new(),
             tags: HashSet::new(),
             curve: Some(EcCurve::X25519),
             start_date: None,
@@ -3375,10 +3863,12 @@ mod tests {
             (KeyType::RsaPublicKey, ObjectType::PublicKey),
         ] {
             let meta = KeyMetadata {
+                rotation_schedule: None,
                 key_type,
                 key_length_in_bits: 2048,
                 sensitive: true,
                 id: "rsa".to_owned(),
+                label: String::new(),
                 tags: HashSet::new(),
                 curve: None,
                 start_date: None,
@@ -3412,10 +3902,12 @@ mod characterization_tests {
 
     fn metadata(key_type: KeyType, bits: usize, curve: Option<EcCurve>) -> KeyMetadata {
         KeyMetadata {
+            rotation_schedule: None,
             key_type,
             key_length_in_bits: bits,
             sensitive: false,
             id: "id".to_owned(),
+            label: String::new(),
             tags: HashSet::new(),
             curve,
             start_date: None,
@@ -4057,5 +4549,53 @@ mod characterization_tests {
         let mut uids: Vec<_> = found.iter().map(|(uid, ..)| uid.as_str()).collect();
         uids.sort_unstable();
         assert_eq!(uids, ["hsm::0::k1", "hsm::0::k2"]);
+    }
+
+    #[test]
+    fn validity_day_rounding_and_state() {
+        use cosmian_kmip::kmip_0::kmip_types::State;
+        use time::macros::{date, datetime};
+
+        use super::{
+            HSM_ACTIVATION_CLOCK_SKEW, activation_day, deactivation_day, state_from_validity,
+        };
+        let now = datetime!(2030-01-01 12:00 UTC);
+        // Within the skew: "now". Exact midnight in the future: kept. Otherwise rounds up.
+        assert_eq!(
+            activation_day(now + HSM_ACTIVATION_CLOCK_SKEW, now),
+            date!(2030 - 01 - 01)
+        );
+        assert_eq!(
+            activation_day(datetime!(2030-01-03 00:00 UTC), now),
+            date!(2030 - 01 - 03)
+        );
+        assert_eq!(
+            activation_day(datetime!(2030-01-03 00:00:01 UTC), now),
+            date!(2030 - 01 - 04)
+        );
+        assert_eq!(
+            activation_day(datetime!(2020-01-01 10:00 UTC), now),
+            date!(2020 - 01 - 01)
+        );
+        // Deactivation truncates.
+        assert_eq!(
+            deactivation_day(datetime!(2030-01-03 23:59 UTC)),
+            date!(2030 - 01 - 03)
+        );
+        let today = date!(2030 - 01 - 01);
+        assert_eq!(state_from_validity(None, None, today), State::Active);
+        assert_eq!(
+            state_from_validity(Some(date!(2030 - 01 - 02)), None, today),
+            State::PreActive
+        );
+        assert_eq!(
+            state_from_validity(None, Some(today), today),
+            State::Deactivated
+        );
+        // Same-day window with a mid-day activation inverts: Deactivated, documented limit.
+        assert_eq!(
+            state_from_validity(Some(date!(2030 - 01 - 02)), Some(today), today),
+            State::Deactivated
+        );
     }
 }

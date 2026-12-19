@@ -170,9 +170,7 @@ where
         app,
         Destroy {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
-            remove: false,
-            cascade: false,
-            expected_object_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -380,9 +378,7 @@ async fn test_revoke_of_a_pre_active_opaque_object_is_refused() -> KResult<()> {
         &app,
         Destroy {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-            remove: false,
-            cascade: false,
-            expected_object_type: None,
+            ..Default::default()
         },
     )
     .await?;
@@ -505,9 +501,7 @@ async fn test_revoke_on_destroyed_compromised_key_is_a_no_op() -> KResult<()> {
         &app,
         Destroy {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-            remove: false,
-            cascade: false,
-            expected_object_type: None,
+            ..Default::default()
         },
     )
     .await?;

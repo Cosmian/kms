@@ -185,8 +185,8 @@ MySQL database with client certificate authentication.
 [db]
 database_type = "mysql"
 database_url = "mysql://mysql_server:3306/kms"
-# Note: Configure client certificate via command-line option:
-# --mysql-user-cert-file cert.p12
+# Note: the client certificate is set in the URL query, see database/tls_mtls.md:
+# ?ssl-mode=VERIFY_CA&ssl-ca=ca.crt&ssl-client-identity=client.p12&ssl-client-identity-password=...
 ```
 
 **Use case:** MySQL deployments requiring certificate-based database authentication.

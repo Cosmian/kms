@@ -594,12 +594,15 @@ impl KMS {
         let unwrapped = if owm.object().is_wrapped() {
             let object = Box::pin(self.get_unwrapped(owm.id(), owm.object(), user))
                 .await
-                .with_context(|| {
-                    format!(
-                        "{}: the key: {}, cannot be unwrapped.",
+                .map_err(|e| match e {
+                    // A deliberate refusal (hsm-bound key, distribution KEK) keeps its KMIP
+                    // reason instead of becoming a generic server error.
+                    KmsError::NotSupported(_) => e,
+                    e => KmsError::ServerError(format!(
+                        "{}: the key: {}, cannot be unwrapped.: {e}",
                         Op::OP_NAME,
                         owm.id()
-                    )
+                    )),
                 })?;
             Some(ObjectWithMetadata::new(
                 owm.id().to_owned(),
@@ -644,8 +647,8 @@ impl KMS {
         keyset_member: bool,
         user: &UserId,
     ) -> KResult<Op::Response> {
-        // shortcut: the AES-GCM invocation count and usage limits are not tracked for transported HSM
-        // keys (the HSM store keeps none); add a database counter if a deployment needs the cap
+        // The AES-GCM invocation cap of a transported key is counted in the default database
+        // under the HSM uid (`Database::reserve_gcm_invocations`); the HSM keeps no usage limits.
         if matches!(Op::KMIP_OP, KmipOperation::Encrypt | KmipOperation::Decrypt)
             && let Some(local) = transported_hsm_key(self, uid, owm, prefix).await?
         {
@@ -872,7 +875,7 @@ impl KMS {
             limits.consume(data_len);
             let mut attributes = current.attributes().clone();
             attributes.usage_limits = Some(limits.clone());
-            // GetAttributes lets the key-block copy win over the column: keep both in step.
+            // Get and Export return the key-block copy inside the object: keep both in step.
             // A wrapped object has no readable key-block attributes and stays untouched.
             let mut object = current.object().clone();
             if let Ok(object_attributes) = object.attributes_mut() {

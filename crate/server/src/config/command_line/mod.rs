@@ -48,7 +48,7 @@ pub use kmip_policy_config::{
     AesKeySize, KmipAllowlistsConfig, KmipPolicyConfig, KmipPolicyId, RsaKeySize,
 };
 pub use kv_config::KvConfig;
-pub use logging::{LoggingConfig, get_default_rolling_log_dir};
+pub use logging::{LoggingConfig, create_rolling_log_dir, get_default_rolling_log_dir};
 pub use ocsp_config::{NoncePolicyConfig, OcspConfig};
 pub use proxy_config::ProxyConfig;
 pub use roles_config::RolesConfig;

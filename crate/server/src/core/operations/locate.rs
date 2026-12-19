@@ -7,16 +7,20 @@ use cosmian_kms_server_database::reexport::{
         kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             kmip_attributes::Attributes,
-            kmip_operations::{Locate, LocateResponse},
+            kmip_operations::{LOCATE_DATE_ATTRIBUTES, Locate, LocateDateRange, LocateResponse},
             kmip_types::{RotateNameType, StorageStatusMask, UniqueIdentifier},
         },
     },
     cosmian_kms_interfaces::{DestroyedFilter, FindOptions},
 };
-use cosmian_logger::trace;
+use cosmian_logger::{trace, warn};
 
 use crate::{
-    core::{KMS, uid_utils::ObjectHandle},
+    core::{
+        KMS,
+        retrieve_object_utils::{is_hsm_admin_of, lifecycle_transition},
+        uid_utils::ObjectHandle,
+    },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -33,6 +37,24 @@ const MAX_LOCATE_ITEMS: i32 = 1000;
 /// unbounded offset would make every Locate scan and discard that many rows.
 const MAX_LOCATE_OFFSET_ITEMS: usize = 1_000_000;
 
+/// Largest number of tags in one Locate filter: each tag adds an `INNER JOIN` to the query.
+const MAX_LOCATE_TAGS: usize = 32;
+
+/// A date range names one of the Date attributes (KMIP 2.1 §6.1.28); its bounds are inclusive
+/// whatever their order in the request.
+fn normalize_date_range(mut range: LocateDateRange) -> KResult<LocateDateRange> {
+    if !LOCATE_DATE_ATTRIBUTES.contains(&range.attribute_name.as_str()) {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            format!("Locate: {} is not a Date attribute", range.attribute_name),
+        ));
+    }
+    if range.start > range.end {
+        core::mem::swap(&mut range.start, &mut range.end);
+    }
+    Ok(range)
+}
+
 pub(crate) async fn locate(
     kms: &KMS,
     request: Locate,
@@ -48,6 +70,18 @@ pub(crate) async fn locate(
     }
     let storage_status_mask = request.storage_status_mask;
     let attributes = request.attributes;
+    let tag_count = attributes.get_tags(kms.vendor_id()).len();
+    if tag_count > MAX_LOCATE_TAGS {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Server_Limit_Exceeded,
+            format!("Locate filters on {tag_count} tags; the maximum is {MAX_LOCATE_TAGS}"),
+        ));
+    }
+    let date_ranges = request
+        .date_ranges
+        .into_iter()
+        .map(normalize_date_range)
+        .collect::<KResult<Vec<_>>>()?;
     // Determine the effective state filter: prefer explicit parameter, else Attributes.state
     let effective_state = state.or(attributes.state);
 
@@ -90,11 +124,15 @@ pub(crate) async fn locate(
             unique_identifier: None,
         });
     }
-    let is_hsm_admin = kms
+    // An HSM admin lists every key of the instances they administer, not of the others.
+    let hsm_admin_prefixes = kms
         .params
         .hsm_instances
         .iter()
-        .any(|inst| inst.admin.iter().any(|a| a == "*" || a == user));
+        .filter(|inst| is_hsm_admin_of(&kms.params.hsm_instances, &inst.prefix, user))
+        .map(|inst| inst.prefix.clone())
+        .collect::<BTreeSet<_>>();
+    let is_hsm_admin = hsm_admin_prefixes.len() == kms.params.hsm_instances.len();
     let query_limit = offset.checked_add(effective_max).ok_or_else(|| {
         KmsError::InvalidRequest("OffsetItems and MaximumItems are too large".to_owned())
     })?;
@@ -140,6 +178,8 @@ pub(crate) async fn locate(
             DestroyedFilter::Exclude
         },
         hsm_granted_uids,
+        hsm_admin_prefixes: Arc::new(hsm_admin_prefixes),
+        date_ranges,
     };
     // Find all the objects that match the attributes.
     // CryptoOfficer ownership bypass: active COs call find_all (no user filter) and
@@ -148,28 +188,39 @@ pub(crate) async fn locate(
     // NOTE: the bypass only manifests as a difference in the *returned UID list*,
     // not in the exit code. Observing the bypass requires diffing the result set across
     // CO vs non-CO callers against the same seeded objects, not just checking success/error.
-    let mut uids_attrs = if kms.is_crypto_officer(user).await? {
+    // A KMIP 2.1 §4.57 time-based transition (Pre-Active → Active → Deactivated) is applied lazily,
+    // so the stored state of an untouched object can lag. Query every stored state that can
+    // have reached the requested one, then filter on the effective state below.
+    let is_crypto_officer = kms.is_crypto_officer(user).await?;
+    let mut uids_attrs = Vec::new();
+    let mut store_complete = true;
+    for stored_state in stored_states_to_query(effective_state) {
         // CryptoOfficer: bypass user filtering and return all matching objects
-        kms.database
-            .find_all_with_options(
-                Some(&attributes),
-                effective_state,
-                kms.vendor_id(),
-                &find_options,
-            )
-            .await?
-    } else {
-        kms.database
-            .find_with_options(
-                Some(&attributes),
-                effective_state,
-                user,
-                false,
-                kms.vendor_id(),
-                &find_options,
-            )
-            .await?
-    };
+        let found = if is_crypto_officer {
+            kms.database
+                .find_all_with_options(
+                    Some(&attributes),
+                    stored_state,
+                    kms.vendor_id(),
+                    &find_options,
+                )
+                .await?
+        } else {
+            kms.database
+                .find_with_options(
+                    Some(&attributes),
+                    stored_state,
+                    user,
+                    false,
+                    kms.vendor_id(),
+                    &find_options,
+                )
+                .await?
+        };
+        // Every store returned fewer rows than requested, so the result is complete.
+        store_complete &= found.len() < query_limit;
+        uids_attrs.extend(found);
+    }
     // KMIP 2.1 §6.1.28: results are returned in descending order of object creation. Each store
     // already orders its own page; merge them into one global order (stable, UID as tie-break).
     uids_attrs.sort_by(|a, b| {
@@ -181,8 +232,6 @@ pub(crate) async fn locate(
         trace!("Found uid: {}, attributes: {}", uid, attributes);
     }
 
-    // Every store returned fewer rows than requested, so the result is complete.
-    let store_complete = uids_attrs.len() < query_limit;
     let access_policy_err = access_policy_is_invalid(kms.vendor_id(), &attributes);
     let mut uids = Vec::with_capacity(uids_attrs.len().min(effective_max));
     let mut skipped = 0_usize;
@@ -192,6 +241,18 @@ pub(crate) async fn locate(
                 "UID: {:?}, State: {:?}, Attributes: {}",
                 uid, state_found, attributes
             );
+            let is_hsm = ObjectHandle::from(uid.as_str()).is_hsm();
+            // HSM keys derive their state from their dates on every read; nothing to persist.
+            let due = if is_hsm {
+                None
+            } else {
+                lifecycle_transition(
+                    state_found,
+                    attributes.activation_date,
+                    attributes.deactivation_date,
+                )?
+            };
+            let state_found = due.unwrap_or(state_found);
             if effective_state.is_some_and(|state| state_found != state) {
                 continue;
             }
@@ -208,7 +269,7 @@ pub(crate) async fn locate(
 
             // HSM key visibility (see `hsm_granted_uids` above), re-checked here so that a
             // store ignoring the candidate list cannot leak ungranted HSM keys.
-            if ObjectHandle::from(uid.as_str()).is_hsm()
+            if is_hsm
                 && find_options
                     .hsm_granted_uids
                     .as_ref()
@@ -223,6 +284,11 @@ pub(crate) async fn locate(
                 continue;
             }
 
+            if let Some(target) = due
+                && let Err(e) = kms.database.update_state(&uid, target).await
+            {
+                warn!("Locate: failed to persist transition of object {uid} to {target}: {e}");
+            }
             uids.push(UniqueIdentifier::TextString(uid));
             if uids.len() == effective_max {
                 break;
@@ -246,6 +312,20 @@ pub(crate) async fn locate(
     };
 
     Ok(response)
+}
+
+/// Stored states an object can be in while its effective state is `wanted` (see the lazy
+/// transitions in `retrieve_object_utils`): `None` queries every state.
+fn stored_states_to_query(wanted: Option<State>) -> Vec<Option<State>> {
+    match wanted {
+        Some(State::Active) => vec![Some(State::PreActive), Some(State::Active)],
+        Some(State::Deactivated) => vec![
+            Some(State::PreActive),
+            Some(State::Active),
+            Some(State::Deactivated),
+        ],
+        other => vec![other],
+    }
 }
 
 /// `true` when the `Locate` attributes carry no resolvable Covercrypt access policy, so the
@@ -487,6 +567,8 @@ mod tests {
             limit: Some(2),
             destroyed: DestroyedFilter::Exclude,
             hsm_granted_uids: Some(Arc::new(BTreeSet::from(granted))),
+            hsm_admin_prefixes: Arc::default(),
+            date_ranges: Vec::new(),
         };
         if seen != [expected] {
             return Err(KmsError::Default(format!(

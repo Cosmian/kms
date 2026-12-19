@@ -242,12 +242,7 @@ fn test_config_toml_round_trip_preserves_values() {
         http: HttpConfig {
             port: 8443,
             hostname: "127.0.0.1".to_owned(),
-            api_token_id: None,
-            rate_limit_per_second: None,
-            insecure_allow_unauthenticated: false,
-            cors_allowed_origins: None,
-            http_workers: None,
-            jwks_enabled: false,
+            ..Default::default()
         },
         db: MainDBConfig {
             database_type: Some("sqlite".to_owned()),

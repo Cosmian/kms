@@ -598,10 +598,10 @@ impl KmsClient {
                 .map(|name| parse_enum::<CryptographicAlgorithm>(name, "algorithm"))
                 .transpose()?,
             cryptographic_length,
-            key_format_type: None,
             object_type: object_type
                 .map(|name| parse_enum::<ObjectType>(name, "object type"))
                 .transpose()?,
+            ..LocateCriteria::default()
         };
         let request = build_locate_request(
             &self.0.config.vendor_id,

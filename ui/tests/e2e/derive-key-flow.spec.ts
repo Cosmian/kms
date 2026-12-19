@@ -6,13 +6,23 @@
  *   • PBKDF2 key derivation from an existing AES key
  *   • HKDF key derivation from an existing AES key
  *   • X25519 ECDH key agreement between two X25519 key pairs
+ *   • NIST SP 800-108 (counter) form and its refusal of a database master key
+ *   • a key created from the UI with the Derive Key usage can be derived from
  *
- * The base key is created via direct KMIP API call (bypasses the UI) because
- * the standard key-creation form does not expose the `DeriveKey` cryptographic
- * usage mask (0x0000_0200 = 512) required by the server.
+ * The PBKDF2/HKDF tests create their base key via a direct KMIP API call that sets
+ * the `DeriveKey` cryptographic usage mask (0x0000_0200 = 512) required by the
+ * server; the Derive Key usage test creates it from the Create Symmetric Key form.
  */
 import { expect, test } from "@playwright/test";
-import { UI_READY_TIMEOUT, createDerivableSymKey, createEcKeyPair, gotoAndWait, submitAndWaitForResponse } from "./helpers";
+import {
+    UI_READY_TIMEOUT,
+    createDerivableSymKey,
+    createEcKeyPair,
+    extractUuid,
+    gotoAndWait,
+    selectMultipleOptions,
+    submitAndWaitForResponse,
+} from "./helpers";
 
 /** 16-byte salt expressed as a 32-character lowercase hex string. */
 const SALT_HEX = "0102030405060708090a0b0c0d0e0f10";
@@ -115,6 +125,71 @@ test.describe("Derive Key – X25519 ECDH", () => {
         await page.getByTestId("x25519-peer-public-key-id").fill(bob.pubKeyId);
         await page.getByTestId("x25519-derived-key-id").fill(desiredId);
 
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/derived key created with id/i);
+    });
+});
+
+// ── NIST SP 800-108 counter mode (derivation inside an HSM) ───────────────────
+
+test.describe("Derive Key – NIST SP 800-108 (HSM)", () => {
+    test("the form asks for a counter and a wrapping key, and no salt", async ({ page }) => {
+        await gotoAndWait(page, "/ui/derive-key");
+        await page.locator('[data-testid="derivation-method-nist800-108-c"]').click();
+
+        await expect(page.getByTestId("nist-master-key-id")).toBeVisible();
+        await expect(page.getByTestId("nist-counter")).toBeVisible();
+        await expect(page.getByTestId("nist-label")).toBeVisible();
+        await expect(page.getByTestId("nist-wrapping-key-id")).toBeVisible();
+        await expect(page.locator('input[placeholder*="0011223344556677"]')).toHaveCount(0);
+    });
+
+    test("a master key stored in the database is refused by the server", async ({ page }) => {
+        // There is no HSM in the UI CI: this proves the request reaches the server with the method.
+        const baseKeyId = await createDerivableSymKey();
+        await gotoAndWait(page, "/ui/derive-key");
+        await page.locator('[data-testid="derivation-method-nist800-108-c"]').click();
+
+        await page.getByTestId("nist-master-key-id").fill(baseKeyId);
+        await page.getByTestId("nist-counter").fill("42");
+        await page.getByTestId("nist-label").fill("payments");
+        await page.getByTestId("nist-wrapping-key-id").fill("hsm::softhsm2::0::kek-s");
+
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/only supported for HSM base keys/i);
+    });
+
+    test("a label longer than 64 bytes is refused by the form", async ({ page }) => {
+        await gotoAndWait(page, "/ui/derive-key");
+        await page.locator('[data-testid="derivation-method-nist800-108-c"]').click();
+
+        await page.getByTestId("nist-master-key-id").fill("hsm::softhsm2::0::mk");
+        await page.getByTestId("nist-counter").fill("1");
+        await page.getByTestId("nist-label").fill("x".repeat(65));
+        await page.getByTestId("nist-wrapping-key-id").fill("hsm::softhsm2::0::kek-s");
+        await page.click('[data-testid="submit-btn"]');
+
+        await expect(page.locator(".ant-form-item-has-error")).toHaveCount(1);
+        await expect(page.locator('[data-testid="response-output"]')).toHaveCount(0);
+    });
+});
+
+// ── Key usage chosen in the create form ───────────────────────────────────────
+
+test.describe("Derive Key – key created with the Derive Key usage", () => {
+    test("derive from a key created in the UI with only the Derive Key usage", async ({ page }) => {
+        await gotoAndWait(page, "/ui/sym/keys/create");
+        await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
+        await selectMultipleOptions(page, '[data-testid="key-usage-select"]', ["Derive key"]);
+        const created = await submitAndWaitForResponse(page);
+        const baseKeyId = extractUuid(created);
+        expect(baseKeyId).not.toBeNull();
+
+        await gotoAndWait(page, "/ui/derive-key");
+        await page.fill('input[placeholder="Enter source key ID"]', baseKeyId!);
+        await page.fill('input[placeholder*="0011223344556677"]', SALT_HEX);
+
+        // Without the usage on the key the server would refuse the derivation
         const text = await submitAndWaitForResponse(page);
         expect(text).toMatch(/derived key created with id/i);
     });

@@ -165,7 +165,7 @@ Publish jobs run on fresh `ubuntu-24.04` runners in the `package-publish` enviro
 
 |Credential|Held by|Never present in|
 |---|---|---|
-|`PAT_TOKEN`|`generated-commit.yml` (last step only), `maint-rustsec-autofix.yml` `open-pr` (no checkout), `sync-branches`, dispatch/wait steps|jobs that build, generate docs or hashes, or compile (`prepare-build`, `generate-nix-hashes`, `generate-docs`, `retrieve-sbom`, `maint-rustsec-autofix.yml` `fix`)|
+|`PAT_TOKEN`|`generated-commit.yml` (last step only), `maint-rustsec-autofix.yml` `open-pr` (no checkout), `release.yml` `delete-release-branch` (no checkout), `sync-branches`, dispatch/wait steps|jobs that build, generate docs or hashes, or compile (`prepare-build`, `generate-nix-hashes`, `generate-docs`, `retrieve-sbom`, `maint-rustsec-autofix.yml` `fix`)|
 |`CRATES_IO`|`publish-cargo.yml` `publish` job (environment `crates-io`, `--no-verify`)|`verify` (the compiling `--dry-run`)|
 |PyPI trusted-publishing OIDC token (no stored secret)|`python-client.yml` `publish-pypi` job (environment `pypi`, tags only)|`build-wheels` (compiles the extension)|
 |`PACKAGE_COSMIAN_SSH_PRIVATE_KEY`|publish jobs in environment `package-publish`|every build, test and Git job|
@@ -205,7 +205,7 @@ flowchart TB
         WinPkg["windows-package<br/>packaging-windows.yml: build · sign · test"]
         WinPkgFips["windows-package-fips<br/>packaging-windows.yml (variant fips): build · sign · install test"]
         Docker["docker<br/>packaging-docker.yml: images then manifests"]
-        K8s["kubernetes<br/>packaging-kubernetes.yml: e2e · helm chart E2E · plugin packages · chart publish"]
+        K8s["kubernetes<br/>packaging-kubernetes.yml: e2e · helm chart E2E · helm multi-region · plugin packages · chart publish"]
         Apk["apk<br/>packaging-apk.yml: apk then publish-apk"]
         Mon["build-monitoring-archive then publish-monitoring"]
     end

@@ -16,7 +16,18 @@ pub(crate) fn collapse_adjacently_tagged_structure(ttlv: &mut TTLV) {
             .find(|i| i.tag == "_c")
             .map(|c| c.value.clone())
     {
-        ttlv.value = v;
+        // `Vec<u8>` goes through `serialize_seq`: an empty byte string is then an empty Structure,
+        // and dropping `_t` would lose that it was bytes (non-empty ones are collapsed back from
+        // their run of integers by `normalize_ttlv`, an empty run has nothing to collapse).
+        let is_byte_string = items.iter().any(|i| {
+            i.tag == "_t" && matches!(&i.value, TTLValue::Enumeration(e) if e.name == "ByteString")
+        });
+        ttlv.value = match v {
+            TTLValue::Structure(children) if is_byte_string && children.is_empty() => {
+                TTLValue::ByteString(Vec::new())
+            }
+            v => v,
+        };
     }
 }
 

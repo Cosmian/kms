@@ -36,6 +36,8 @@ hsm_password = []
 hsm_instances = []
 auto_rotation_check_interval_secs = 0
 metrics_count_interval_secs = 30
+expiry_alert_check_interval_secs = 86400
+expiry_alert_horizon_days = 30
 keyset_warn_depth = 5
 
 [db]

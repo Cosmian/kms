@@ -66,12 +66,6 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# From rule://test-configs section 3: fails when the key is absent from the fixture.
-set_toml_value() { # <file> <key> <already-quoted-value>
-  grep -qE "^$2 *= " "$1" || print_error "key '$2' missing in $1"
-  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
-}
-
 fail() {
   echo "ERROR: $*" >&2
   echo "--- KMS log (tail) ---" >&2

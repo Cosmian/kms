@@ -52,6 +52,9 @@ agents when editing matching file types (`applyTo` in each file's YAML frontmatt
 | `database-compatibility.instructions.md` | `crate/server_database/**`, `crate/kmip/src/kmip_0/kmip_types.rs`, `crate/kmip/src/kmip_2_1/kmip_attributes.rs`, `crate/kmip/src/kmip_2_1/kmip_objects.rs`, `crate/kmip/src/kmip_2_1/kmip_types.rs` |
 | `database-replication.instructions.md` | `crate/server_database/**`, `crate/interfaces/src/stores/**`, `**/*.sql` |
 | `diagrams.instructions.md` | `documentation/docs/**/diagrams/*.svg`, `documentation/diagram-kit/**`, `.mise/scripts/bench/architecture/*.svg` |
+| `ship-branch.instructions.md` | `.github/skills/ship-branch/**`, `.github/skills/ci-fix/**`, `.github/skills/issue-workflow/**` |
+| `rebase-develop.instructions.md` | `.github/skills/rebase-develop/**` |
+| `algorithm-docs.instructions.md` | `documentation/docs/hsm_support/algorithm_support.md`, `documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms.md`, `crate/hsm/**/*.rs`, `crate/crypto/src/**/*.rs` |
 
 ---
 
@@ -89,10 +92,12 @@ No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds Open
 - Randomness: every random byte comes from `KmsRng`; the root `clippy.toml` bans all other entropy sources and the ban is never suppressed — see `.github/instructions/rust.instructions.md` § Randomness.
 - Reuse before writing: before generating code, check the workspace, then locked dependencies, then maintained open-source libraries; reuse what exists and justify new code in the PR/commit. New dependencies need sync rule 4.19 vetting; never reimplement crypto primitives, parsers or protocols a vetted library provides (see `AGENTS.md` §4).
 - Regression test: every bug fix ships a test that fails before the fix (or the commit message says why not).
+- KMIP test vectors: every KMIP behavior change and every integration bug fix ships a non-regression vector in `test_data/vectors/` (sync rule 4.10, `/kms-test-vector`).
 - Positive, negative and edge tests: every new or changed behavior ships a positive test (valid input accepted), a negative test (invalid or forbidden input rejected with the expected error) and edge tests (empty, boundary, malformed, NUL, wrong case, absent versus empty) — see `.github/instructions/rust.instructions.md` § Positive, negative and edge tests.
 - CLI tests: no clap action (subcommand, flag, accepted value or default) is added or changed without Rust integration tests that run the `ckms` binary in `crate/clients/ckms/src/tests/`, committed with the action — see `.github/instructions/rust-cli.instructions.md` § Mandatory and `/ckms-subcommand-test`.
 - SQL: follow the [SQL placement rules and exceptions](instructions/rust-database.instructions.md#sql-statements-live-in-sql-files).
 - Secrets: compare in constant time, keep in `Zeroizing`, never log — see `.github/instructions/rust-security.instructions.md`.
+- Benchmark threshold: the `bench:compare` regression threshold is 5% and is a project decision — never raise, split or relax it, exclude benchmarks, or widen the noise rule to turn a benchmark run green; report the flagged benchmark and its delta instead (`.mise/tasks/bench/README.md`).
 - Commit subjects: conventional-commit type + descriptive subject; never `fix: PR review`, `fix: commit`.
 
 ## Feature rollout order & commit layering
@@ -103,6 +108,10 @@ commits per layer, in this order: **server** (`crate/server/`, `crate/kmip/`), t
 and must not mix layers. Do not open separate or stacked PRs per layer. Pushed commits are
 never rewritten (see force-push prohibition below): if a layer was bundled by mistake, leave
 it and apply the layering to subsequent commits.
+
+## Shipping (branch → commit → push → CI)
+
+Never commit on `develop`/`main`; never bypass pre-commit or pre-push hooks (`--no-verify`, `SKIP`): fix them at the cause. CI runs only on `pull_request`, so open the PR and follow it until green. Use `/ship-branch`; rules in `.github/instructions/ship-branch.instructions.md`.
 
 ## Force-push prohibition
 
@@ -139,6 +148,8 @@ branch again; never rewrite shared history. Applies to every branch.
 | `/kms-changelog` | Writing the branch CHANGELOG entry; `consolidate <version>` merges `CHANGELOG/*.md` into the root `CHANGELOG.md` entry and archives them into `CHANGELOG/<version>/` |
 | `/threat-model` | STRIDE-A threat model |
 | `/ci-fix` | Fix CI failures for a supplied run/job URL, HEAD, or the last nightly on develop (`/ci-fix nightly`); reruns lost hosted runners |
+| `/ship-branch` | Local changes → branch → commit (hooks on, fixed at the cause) → push → pull request → follow and fix CI until green |
+| `/rebase-develop` | Update the branch from `origin/develop` (backup, rebase, resolve, build, test); never force-pushes |
 | `/docs-diagrams` | Introduction SVG diagram + sequence diagrams for every mdBook page; `check_svg_diagrams.py --coverage` lists the gaps |
 
 ## Automatic skill routing
@@ -150,6 +161,8 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 | `/ci-fix` | `github\.com/Cosmian/kms/actions/runs/\d+` |
 | `/ci-fix` | `\b(fix\|repair)\s+(the\s+)?ci\b` |
 | `/ci-fix` | `\bnightly\b.*\b(ci\|builds?\|runs?\|failures?)\b` |
+| `/ship-branch` | `\b(ship\s+(this\|the\s+branch\|my\s+changes)\|(create\|make\|new)\s+(a\s+)?(git\s+)?branch\b.*\bcommit\b.*\bpush\b)` |
+| `/rebase-develop` | `\b(rebase\s+(on\s+\|onto\s+)?(origin/)?develop\|update\s+(the\s+\|my\s+)?branch\s+from\s+develop\|git\s+rebase\s+-i)` |
 | `/issue-workflow` | `github\.com/Cosmian/kms/issues/\d+` |
 | `/issue-workflow` | `\b(resolve\|fix\|implement)\s+(github\s+)?issue\s+#?\d+` |
 | `/kms-pr-description` | `\bpr description\b` |

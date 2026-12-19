@@ -118,8 +118,9 @@ Legend:
     curve list has no Brainpool/FRP256v1 or secp192k1, although Microsoft's HSM-level
     *Supported cryptographic algorithms* page names them (non-FIPS); those rows stay — because the
     two vendor documents disagree and this repository has not exercised them. The firmware also
-    does not store `CKA_START_DATE`/`CKA_END_DATE`, which is why HSM key auto-rotation is
-    unavailable (see the quirks table).
+    does not store `CKA_START_DATE`/`CKA_END_DATE`, which is why HSM keys cannot carry an
+    Activation or Deactivation Date there (see the quirks table); auto-rotation is unaffected, its
+    schedule lives in `CKA_LABEL`.
 
 ## Key wrapping and key agreement
 
@@ -162,6 +163,34 @@ mechanism the slot offers and opens the result.
     and importing it back unwraps it through the HSM, a path not verified on this token.
     The `CKM_AES_KEY_WRAP_PAD` column of the quirks table reflects `aes.key_wrap_pad_is_rfc5649`.
 
+## Key derivation and distribution
+
+These rows cover [deriving and distributing keys between HSMs](hsm_key_derivation_distribution.md): the KMIP `Derive Key` operation with the `NIST800-108-C` method runs **inside** the HSM, and the derived key leaves it only wrapped under a distribution key. The standards that define each row:
+
+- **Derivation**: counter-mode KDF of [NIST SP 800-108r1](https://csrc.nist.gov/pubs/sp/800/108/r1/final) (`NIST SP 800-108r1-upd1`, "KDF in Counter Mode"), with AES-CMAC as the pseudorandom function ([NIST SP 800-38B](https://csrc.nist.gov/pubs/sp/800/38/b/upd1/final)). PKCS#11 mechanism `CKM_SP800_108_COUNTER_KDF`, defined in [PKCS#11 v3.0](https://docs.oasis-open.org/pkcs11/pkcs11-curr/v3.0/os/pkcs11-curr-v3.0-os.html) ("SP 800-108 Key Derivation" in the Current Mechanisms specification, next to the feedback and double-pipeline variants); the v2.40 Current Mechanisms specification does not mention SP 800-108. The PRF mechanism `CKM_AES_CMAC` is in v2.40.
+- **Wrapping of the derived key**: AES-KWP, [RFC 5649](https://www.rfc-editor.org/rfc/rfc5649) (NIST SP 800-38F), under a distribution key provisioned on every HSM by a key ceremony.
+- **Key templates**: `CKA_DERIVE_TEMPLATE`, `CKA_UNWRAP_TEMPLATE`, `CKA_TRUSTED` and `CKA_WRAP_WITH_TRUSTED` are PKCS#11 attributes (v2.40 and v3.0) that bind what a key may derive or unwrap.
+
+| Mechanism / capability | Standard | SoftHSM2 | Kryoptic | Proteccio | Crypt2Pay | Utimaco | AWS CloudHSM | GCP Cloud HSM | Azure Cloud HSM | SmartCard HSM | Thales Luna |
+| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `CKM_SP800_108_COUNTER_KDF` through `C_DeriveKey`, PRF `CKM_AES_CMAC` (`supports_key_templates`) | NIST SP 800-108r1; PKCS#11 v3.0 | ❌ | ✅ | ✅ | ⚠️ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `CKA_DERIVE_TEMPLATE` / `CKA_UNWRAP_TEMPLATE` stored by the token (`stores_key_templates`) | PKCS#11 v2.40 / v3.0 | — | ❌ | ❌ | — | — | — | — | — | — | — |
+| Template enforced by the firmware (`enforces_key_templates`) | PKCS#11 v2.40 / v3.0 | — | ❌ | ❌ | — | — | — | — | — | — | — |
+| `CKA_TRUSTED` distribution key and `CKA_WRAP_WITH_TRUSTED` (`supports_trusted_keys`) | PKCS#11 v2.40 / v3.0 | — | ❌ | ❌ | — | — | — | — | — | — | — |
+
+- Only the counter mode with an AES-CMAC PRF is used. `CKM_SP800_108_FEEDBACK_KDF` and `CKM_SP800_108_DOUBLE_PIPELINE_KDF` are not called.
+- ❌ in the first row is the KMS flag, not a statement about the token: a model that keeps the default `KeyDistributionCapabilities` is refused with `HSM <prefix> does not support CKA_DERIVE_TEMPLATE/CKA_UNWRAP_TEMPLATE`. SoftHSM2, Utimaco, AWS CloudHSM, GCP Cloud HSM, Azure Cloud HSM, SmartCard HSM and Thales Luna have not been probed for the mechanism.
+- The KMS calls the mechanism through a plain `C_DeriveKey`, so it does not need the PKCS#11 v3.0 function list: a v2.40 library that implements `CKM_SP800_108_COUNTER_KDF` works, and the KMS checks the slot's mechanism list first (see [PKCS#11 v2.40 and v3.0 compatibility](hsm_pkcs11_compatibility.md)). A library without the mechanism is refused with `HSM <prefix> does not support CKM_SP800_108_COUNTER_KDF`.
+- `[L]_32` is sent as literal bytes instead of the v3.0 `CK_SP800_108_DKM_LENGTH` parameter, because kryoptic-lib 1.5.2 does not handle that parameter.
+- Kryoptic stores neither template (`CKR_ATTRIBUTE_TYPE_INVALID`) and never lets `CKA_TRUSTED` be set, so it gives the KMS-side guarantee only. `hsm_key_distribution` runs in `test_hsm_kryoptic_all` (CI). With no stored templates and no trusted keys, `distribution_kek_requirements` skips its `CKA_UNWRAP_TEMPLATE` and `CKA_TRUSTED` checks and `unwrap_template_enforcement_matches_capability` returns early: those properties are not exercised on Kryoptic.
+
+!!! note Proteccio: measured on the real HSM
+    `hsm_key_distribution` passes in `test_hsm_proteccio_all` against a real Proteccio HSM with `supports_key_templates: true`, `stores_key_templates: false`, `enforces_key_templates: false` and `supports_trusted_keys: false`. Its known answers (against OpenSSL KBKDF), derive-and-wrap round trip, derive-only key creation and failure-leaves-no-object steps run in full. As on Kryoptic, the `CKA_UNWRAP_TEMPLATE` and `CKA_TRUSTED` checks of `distribution_kek_requirements` and the template-enforcement step are skipped by the declared flags.
+    `C_GenerateKey` with a `CKA_DERIVE_TEMPLATE` returns `CKR_ATTRIBUTE_TYPE_INVALID`, also when the template holds `CKA_SENSITIVE` alone. A user session cannot create a key with `CKA_TRUSTED=TRUE` (`CKR_USER_NOT_LOGGED_IN`), which points to Security Officer gating: `supports_trusted_keys: false` follows from the shared steps provisioning the distribution key from a user session, so a distribution key set trusted by the Security Officer, and the enforcement of `CKA_WRAP_WITH_TRUSTED`, are not measured.
+
+!!! warning Crypt2Pay: the mechanism is listed, derivation is not proven
+    The Crypt2Pay library lists `CKM_SP800_108_COUNTER_KDF` (`0x000003ac`) and `CKM_AES_CMAC` in `C_GetMechanismList`, but the shared steps could not be run: a known-value key created with `C_CreateObject` is not usable on the unit tested (`CKR_KEY_HANDLE_INVALID` on derive, objects not found by `CKA_ID`). The model therefore keeps the default and the KMS refuses derivation on it. The six vendor-defined mechanisms the library also lists (`0x80000064`, `0x80000065`, `0x80000066`, `0x80000068`, `0x80000134`, `0x80000135`) are not documented in the material this repository holds.
+
 ## Vendor-specific quirks
 
 These are objective, code-level behavioral differences captured in each model's
@@ -174,7 +203,7 @@ branches on them so KMS operations behave correctly regardless of HSM model.
 | Caller-supplied AES-GCM IV | ✅ | ✅ (default) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Caller-supplied AES-GCM IV in FIPS builds (IG C.H) | ✅ (not FIPS-validated) | ✅ (not FIPS-validated) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | RSA-OAEP empty-label source pointer | non-null required | NULL (default) | NULL | NULL | NULL | NULL required | NULL | NULL | NULL | NULL |
-| `CKA_START_DATE`/`CKA_END_DATE` (HSM key auto-rotation) | ❌ | ✅ (default) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| `CKA_START_DATE`/`CKA_END_DATE` (KMIP Activation / Deactivation Date) | ❌ | ✅ (default) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Explicit `CKA_SENSITIVE` on key generation | ✅ | ✅ (default) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
 | Enforces ECDSA digest ≥ curve strength | ❌ | ❌ (default) | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ (default) | ❌ | ❌ |
 | `FindObjects` page size | 32 | 10 (default) | 64 | 64 | 64 | 64 | 64 | 64 | 16 | 256 |
@@ -234,6 +263,8 @@ no GCM IV.
 - 📄 rows are sourced from vendor PKCS#11 documentation (Proteccio *Developer's Guide*; Crypt2Pay
   *PKCS#11 API User Guide*; Azure Cloud HSM *PKCS#11 Integration Guide*) for mechanisms not yet
   exercised by this repository's tests.
+- The key derivation rows come from each model's `KeyDistributionCapabilities` (`crate/hsm/<model>/src/lib.rs`) and from `hsm_key_distribution` (`crate/hsm/base_hsm/src/tests_shared.rs`), which `test_hsm_kryoptic_all` and `test_hsm_proteccio_all` call. Every other model's `test_hsm_<model>_all` calls `key_distribution_matches_capability` instead: it runs the same suite below the KMS gate, logs the result and passes while the model stays disabled, and fails when the token passes the suite, because the ❌ is then wrong and the model must be reviewed and enabled. The values of a model are set only after the steps pass against it. Pull requests run Kryoptic; Proteccio runs on upstream builds. The page and the code must change together: sync rule 4.22.
+- New mechanisms are added with the standard that defines them and, for PKCS#11, the version that introduced it (as in the key derivation section); a mechanism that only a v3.0 library can offer is marked as such.
 - ChaCha20/ChaCha20-Poly1305, documented by Crypt2Pay as a vendor extension, is not implemented
   anywhere in `crate/hsm/base_hsm` and is therefore out of scope for this table (a KMS-side gap,
   not an HSM limitation).
