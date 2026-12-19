@@ -829,6 +829,17 @@ Crate path: `crate/server`
 | `info` | `bound {bound} stored objects to their row ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
 | `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
+| `warn` | `[events] cannot build an event: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot build the runtime, events are NOT delivered: {e}` | `src/core/events/mod.rs` | `e` | - |
+| `warn` | `[events] cannot derive the signing keys, events are NOT delivered: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot load the subscriptions: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot store a dead letter: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] event {} not delivered to {} after {attempts} attempt(s): {last_error}` | `src/core/events/dispatcher.rs` | `attempts`, `last_error` | - |
+| `warn` | `[events] ignoring subscription {}: bad definition: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] queue full or closed: {} event(s) dropped so far` | `src/core/events/mod.rs` | - | - |
+| `info` | `DELETE /events/subscriptions` | `src/routes/events.rs` | - | - |
+| `info` | `POST /events/subscriptions` | `src/routes/events.rs` | - | - |
+| `debug` | `[events] {} delivered to {}` | `src/core/events/dispatcher.rs` | - | - |
 | `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
 | `error` | `cannot re-wrap stored object {uid} from the previous key encryption key {kek}: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `kek`, `e` | `uid`: row that kept its old wrapping; `kek`: previous key encryption key; `e`: cause. Startup fails after the scan and the next start retries; keep the previous KEK available |
 | `error` | `cannot re-wrap stored object {uid} with rsa-aes-key-wrap: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `e` | - |
@@ -939,6 +950,10 @@ Crate path: `crate/server_database`
 | `warn` | `state sync: skipping object with an invalid state column` | `src/stores/migrate.rs` | `uid` (object uid), `error` (state parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `warn` | `state sync: skipping object with unparsable attributes` | `src/stores/sql/sqlite.rs` | `uid` (object uid) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `info` | `Database written by a newer compatible KMS: leaving its schema untouched` | `src/stores/migrate.rs` | - | - |
+| `warn` | `Failed to purge an old event dead letter: {e}` | `src/stores/redis/redis_with_findex.rs` | `e` | - |
+| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/redis/redis_with_findex.rs` | `e` | - |
+| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/sql/mysql.rs` | `e` | - |
+| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/sql/pgsql.rs` | `e` | - |
 | `warn` | `attribute index: object '{uid_for_log}' not indexed: {e}` | `src/stores/sql/sqlite.rs` | `uid_for_log`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
 | `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/mysql.rs` | `uid`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
 | `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/pgsql.rs` | `uid`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |

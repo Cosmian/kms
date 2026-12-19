@@ -7,6 +7,7 @@ import AccessListForm from "./actions/Access/AccessList";
 import AccessObtainedList from "./actions/Access/AccessObtained";
 import AccessRevokeForm from "./actions/Access/AccessRevoke";
 import CryptoOfficerRole from "./actions/Access/CryptoOfficerRole";
+import EventSubscriptions from "./actions/Events/EventSubscriptions";
 import AttributeDeleteForm from "./actions/Attributes/AttributeDelete";
 import AttributeGetForm from "./actions/Attributes/AttributeGet";
 import AttributeModifyForm from "./actions/Attributes/AttributeModify";
@@ -464,6 +465,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                                 <Route path="crypto-officer" element={<CryptoOfficerRole />} />
                             </Route>
                         </Route>
+                        <Route path="events" element={<EventSubscriptions />} />
                         <Route element={<FeatureRoute feature="hsm" />}>
                             <Route path="hsm-status" element={<HsmStatus />} />
                         </Route>

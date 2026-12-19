@@ -1,0 +1,348 @@
+//! Key lifecycle event notifications.
+//!
+//! Operations call [`KMS::publish_event`], which only queues the event (never blocks, never
+//! fails the operation). A dispatcher task matches the event against the webhooks of the
+//! configuration file and the subscriptions stored in the database, and delivers a signed
+//! `CloudEvents` document to each of them with retries; an event that cannot be delivered is
+//! stored as a dead letter. Other modules (certificate expiry, ...) reuse the bus by publishing
+//! an [`EventDraft`].
+
+mod delivery;
+mod dispatcher;
+
+use std::{
+    fmt,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+use cosmian_kms_access::events::{CreateEventSubscription, EventType};
+use cosmian_kms_server_database::reexport::cosmian_kms_interfaces::ObjectWithMetadata;
+use cosmian_logger::warn;
+#[cfg(test)]
+pub(crate) use delivery::sign;
+pub(crate) use delivery::{derive_subscription_secret, validate_webhook_url};
+use serde_json::{Map, Value};
+use tokio::sync::mpsc;
+use zeroize::Zeroizing;
+
+use crate::{
+    config::{EventsConfig, EventsParams},
+    core::KMS,
+    error::KmsError,
+    middlewares::UserId,
+    result::KResult,
+};
+
+/// Events queued between the operations and the dispatcher; the excess is dropped.
+const QUEUE_CAPACITY: usize = 4096;
+
+/// Minimal length of `--events-signing-secret`, in bytes.
+const MIN_SIGNING_SECRET_BYTES: usize = 32;
+
+/// An event to publish. Fields left `None` are filled from the database by the dispatcher.
+pub(crate) struct EventDraft {
+    pub(crate) event_type: EventType,
+    pub(crate) uid: String,
+    /// The user whose request caused the event.
+    pub(crate) actor: Option<String>,
+    /// KMIP object type name; set when the object is about to disappear (destroy).
+    pub(crate) object_type: Option<String>,
+    pub(crate) algorithm: Option<String>,
+    /// Tags of the object, system tags included.
+    pub(crate) tags: Option<Vec<String>>,
+    /// Extra `data` members (`state`, `replaces`, ...). Never key material.
+    pub(crate) details: Map<String, Value>,
+}
+
+pub(crate) enum Msg {
+    Event(Box<EventDraft>),
+    /// The subscriptions changed: reload them before the next event.
+    Refresh,
+}
+
+/// Queue of the events to publish.
+pub(crate) struct EventBus {
+    tx: mpsc::Sender<Msg>,
+    dropped: AtomicU64,
+}
+
+impl EventBus {
+    fn publish(&self, draft: EventDraft) {
+        if self.tx.try_send(Msg::Event(Box::new(draft))).is_err() {
+            let dropped = self.dropped.fetch_add(1, Ordering::Relaxed);
+            if dropped.is_multiple_of(1000) {
+                warn!(
+                    "[events] queue full or closed: {} event(s) dropped so far",
+                    dropped + 1
+                );
+            }
+        }
+    }
+
+    /// Reload the subscriptions on the next event.
+    pub(crate) fn refresh(&self) {
+        // A full queue already makes the dispatcher reload soon enough (cache TTL).
+        drop(self.tx.try_send(Msg::Refresh));
+    }
+}
+
+impl KMS {
+    /// Queue a lifecycle event of object `uid`; a no-op when events are disabled.
+    /// `details` are extra `data` members and must never hold key material.
+    ///
+    /// The object type, algorithm and tags are read here, before the operation returns, so that a
+    /// later `Destroy --remove` cannot erase them. A failed read leaves them to the dispatcher.
+    pub(crate) async fn publish_event(
+        &self,
+        event_type: EventType,
+        uid: &impl fmt::Display,
+        actor: &UserId,
+        details: &[(&str, String)],
+    ) {
+        let Some(bus) = self.events.get() else {
+            return;
+        };
+        let uid = uid.to_string();
+        let (object_type, algorithm) = match self.database.retrieve_state(&uid).await {
+            Ok(Some((_state, attributes))) => (
+                attributes.object_type.map(|t| format!("{t:?}")),
+                attributes.cryptographic_algorithm.map(|a| format!("{a:?}")),
+            ),
+            _ => (None, None),
+        };
+        let tags = self
+            .database
+            .retrieve_tags(&uid)
+            .await
+            .ok()
+            .map(|tags| tags.into_iter().collect());
+        bus.publish(EventDraft {
+            event_type,
+            uid,
+            actor: Some(actor.to_string()),
+            object_type,
+            algorithm,
+            tags,
+            details: details
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), Value::from(v.as_str())))
+                .collect(),
+        });
+    }
+}
+
+impl KMS {
+    /// Capture what the dispatcher could not read after the operation (the object type and
+    /// the tags of an object that Destroy removes). `None` when events are disabled.
+    pub(crate) async fn prepare_event(
+        &self,
+        event_type: EventType,
+        owm: &ObjectWithMetadata,
+        actor: &UserId,
+    ) -> Option<EventDraft> {
+        self.events.get()?;
+        let tags = self.database.retrieve_tags(owm.id()).await.ok()?;
+        Some(EventDraft {
+            event_type,
+            uid: owm.id().to_owned(),
+            actor: Some(actor.to_string()),
+            object_type: Some(format!("{:?}", owm.object().object_type())),
+            algorithm: owm
+                .attributes()
+                .cryptographic_algorithm
+                .map(|a| format!("{a:?}")),
+            tags: Some(tags.into_iter().collect()),
+            details: Map::new(),
+        })
+    }
+
+    /// Queue an event captured by [`KMS::prepare_event`].
+    pub(crate) fn publish_prepared(&self, draft: Option<EventDraft>) {
+        if let (Some(bus), Some(draft)) = (self.events.get(), draft) {
+            bus.publish(draft);
+        }
+    }
+}
+
+/// Start the dispatcher when events are enabled. Called once, after the KMS is shared.
+pub(crate) fn start(kms: &Arc<KMS>) {
+    let Some(params) = kms.params.events.clone() else {
+        return;
+    };
+    let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
+    if kms
+        .events
+        .set(Arc::new(EventBus {
+            tx,
+            dropped: AtomicU64::new(0),
+        }))
+        .is_ok()
+    {
+        // Database futures are not `Send`: run on a dedicated thread, like the cron jobs.
+        let kms = Arc::downgrade(kms);
+        std::thread::spawn(move || {
+            let rt = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(e) => {
+                    warn!("[events] cannot build the runtime, events are NOT delivered: {e}");
+                    return;
+                }
+            };
+            tokio::task::LocalSet::new().block_on(&rt, dispatcher::run(kms, params, rx));
+        });
+    }
+}
+
+/// Validate the `[events]` configuration. `Ok(None)` when events are disabled.
+///
+/// # Errors
+/// `InvalidRequest` when the signing secret is missing, not hex or too short, a numeric
+/// setting is 0, or a configured webhook URL is unsafe.
+pub(crate) fn resolve_params(conf: &EventsConfig) -> KResult<Option<EventsParams>> {
+    if !conf.events_enable {
+        if conf.events_signing_secret.is_some() || !conf.events_webhook_urls.is_empty() {
+            return Err(KmsError::InvalidRequest(
+                "--events-signing-secret and --events-webhook-url require --events-enable"
+                    .to_owned(),
+            ));
+        }
+        return Ok(None);
+    }
+    let secret = conf.events_signing_secret.as_deref().ok_or_else(|| {
+        KmsError::InvalidRequest("--events-enable requires --events-signing-secret".to_owned())
+    })?;
+    let signing_secret = Zeroizing::new(hex::decode(secret).map_err(|_e| {
+        KmsError::InvalidRequest("--events-signing-secret must be hex-encoded".to_owned())
+    })?);
+    if signing_secret.len() < MIN_SIGNING_SECRET_BYTES {
+        return Err(KmsError::InvalidRequest(format!(
+            "--events-signing-secret must be at least {MIN_SIGNING_SECRET_BYTES} bytes \
+             ({} hex characters)",
+            2 * MIN_SIGNING_SECRET_BYTES
+        )));
+    }
+    if conf.events_max_attempts == 0
+        || conf.events_retry_initial_delay_ms == 0
+        || conf.events_request_timeout_seconds == 0
+        || conf.events_dead_letter_retention_days == 0
+    {
+        return Err(KmsError::InvalidRequest(
+            "--events-max-attempts, --events-retry-initial-delay-ms, \
+             --events-request-timeout-seconds and --events-dead-letter-retention-days must be \
+             greater than 0"
+                .to_owned(),
+        ));
+    }
+    for url in &conf.events_webhook_urls {
+        validate_webhook_url(url, conf.events_allow_insecure_targets)?;
+    }
+    Ok(Some(EventsParams {
+        signing_secret,
+        webhook_urls: conf.events_webhook_urls.clone(),
+        allow_insecure_targets: conf.events_allow_insecure_targets,
+        max_attempts: conf.events_max_attempts,
+        retry_initial_delay: std::time::Duration::from_millis(conf.events_retry_initial_delay_ms),
+        request_timeout: std::time::Duration::from_secs(conf.events_request_timeout_seconds),
+        dead_letter_retention: std::time::Duration::from_secs(
+            u64::from(conf.events_dead_letter_retention_days) * 86_400,
+        ),
+    }))
+}
+
+/// Whether an event matches a subscription: every filter list is empty (matches all) or
+/// contains the event's value; all the subscription tags must be on the object.
+pub(crate) fn matches(
+    filter: &CreateEventSubscription,
+    event_type: EventType,
+    object_type: Option<&str>,
+    tags: &[String],
+) -> bool {
+    (filter.event_types.is_empty() || filter.event_types.iter().any(|t| t == event_type.as_str()))
+        && (filter.object_types.is_empty()
+            || object_type.is_some_and(|o| {
+                filter
+                    .object_types
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case(o))
+            }))
+        && filter.tags.iter().all(|t| tags.contains(t))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filter(
+        event_types: &[&str],
+        object_types: &[&str],
+        tags: &[&str],
+    ) -> CreateEventSubscription {
+        let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect();
+        CreateEventSubscription {
+            url: "https://example.com".to_owned(),
+            event_types: own(event_types),
+            object_types: own(object_types),
+            tags: own(tags),
+        }
+    }
+
+    #[test]
+    fn filters_match_on_type_object_type_and_all_tags() {
+        let tags = vec!["prod".to_owned(), "db".to_owned()];
+        let t = EventType::Revoked;
+        assert!(matches(&filter(&[], &[], &[]), t, None, &[]));
+        assert!(matches(
+            &filter(&["revoked"], &["symmetrickey"], &["prod"]),
+            t,
+            Some("SymmetricKey"),
+            &tags
+        ));
+        assert!(!matches(&filter(&["created"], &[], &[]), t, None, &tags));
+        assert!(!matches(
+            &filter(&[], &["Certificate"], &[]),
+            t,
+            Some("SymmetricKey"),
+            &tags
+        ));
+        assert!(!matches(
+            &filter(&[], &["Certificate"], &[]),
+            t,
+            None,
+            &tags
+        ));
+        assert!(!matches(&filter(&[], &[], &["prod", "eu"]), t, None, &tags));
+    }
+
+    #[test]
+    fn config_validation() {
+        let valid = EventsConfig {
+            events_enable: true,
+            events_signing_secret: Some("ab".repeat(32)),
+            ..EventsConfig::default()
+        };
+        assert!(resolve_params(&valid).unwrap().is_some());
+        assert!(resolve_params(&EventsConfig::default()).unwrap().is_none());
+        let bad = |f: &dyn Fn(&mut EventsConfig)| {
+            let mut c = valid.clone();
+            f(&mut c);
+            resolve_params(&c).unwrap_err()
+        };
+        bad(&|c| c.events_signing_secret = None);
+        bad(&|c| c.events_signing_secret = Some("ab".repeat(8)));
+        bad(&|c| c.events_signing_secret = Some("zz".repeat(32)));
+        bad(&|c| c.events_max_attempts = 0);
+        bad(&|c| c.events_webhook_urls = vec!["http://example.com/hook".to_owned()]);
+        bad(&|c| c.events_webhook_urls = vec!["https://169.254.169.254/latest".to_owned()]);
+        bad(&|c| c.events_webhook_urls = vec!["https://user:pw@example.com/hook".to_owned()]);
+        let mut insecure = valid;
+        insecure.events_allow_insecure_targets = true;
+        insecure.events_webhook_urls = vec!["http://127.0.0.1:9/hook".to_owned()];
+        assert!(resolve_params(&insecure).unwrap().is_some());
+    }
+}

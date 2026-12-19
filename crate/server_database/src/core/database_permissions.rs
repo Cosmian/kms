@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cosmian_kmip::{kmip_0::kmip_types::State, kmip_2_1::KmipOperation};
-use cosmian_kms_interfaces::UserId;
+use cosmian_kms_interfaces::{EventDeadLetterRow, EventSubscriptionRow, UserId};
 use cosmian_logger::reexport::tracing;
 
 use super::Database;
@@ -203,6 +203,47 @@ impl Database {
     /// Whether the Web UI session `sid` was revoked by any KMS instance.
     pub async fn is_ui_session_revoked(&self, sid: &str) -> DbResult<bool> {
         Ok(self.permissions.is_ui_session_revoked(sid).await?)
+    }
+}
+
+impl Database {
+    // ── Event notifications ─────────────────────────────────────────────────
+
+    /// Persist a new event subscription.
+    pub async fn insert_event_subscription(&self, row: &EventSubscriptionRow) -> DbResult<()> {
+        Ok(self.permissions.insert_event_subscription(row).await?)
+    }
+
+    /// All the event subscriptions, oldest first.
+    pub async fn list_event_subscriptions(&self) -> DbResult<Vec<EventSubscriptionRow>> {
+        Ok(self.permissions.list_event_subscriptions().await?)
+    }
+
+    /// Delete a subscription and its dead letters; `false` when it does not exist.
+    pub async fn delete_event_subscription(&self, id: &str) -> DbResult<bool> {
+        Ok(self.permissions.delete_event_subscription(id).await?)
+    }
+
+    /// Persist a dead letter and drop those that failed before `purge_before` (Unix seconds).
+    pub async fn insert_event_dead_letter(
+        &self,
+        row: &EventDeadLetterRow,
+        purge_before: i64,
+    ) -> DbResult<()> {
+        Ok(self
+            .permissions
+            .insert_event_dead_letter(row, purge_before)
+            .await?)
+    }
+
+    /// The `limit` most recent dead letters, newest first.
+    pub async fn list_event_dead_letters(&self, limit: i64) -> DbResult<Vec<EventDeadLetterRow>> {
+        Ok(self.permissions.list_event_dead_letters(limit).await?)
+    }
+
+    /// Delete one dead letter; `false` when it does not exist.
+    pub async fn delete_event_dead_letter(&self, id: &str) -> DbResult<bool> {
+        Ok(self.permissions.delete_event_dead_letter(id).await?)
     }
 }
 

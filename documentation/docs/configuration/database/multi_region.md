@@ -73,6 +73,7 @@ database and is not part of this replication.
 | `gcm_invocations` | Yes, with delta-apply | The AES-GCM counts of the regions add up |
 | `ui_session_revocations` | Yes | A Web UI logout is honored by every region |
 | `derivation_reservations` | Yes | A NIST800-108-C derivation made in one region is refused in the others |
+| `event_subscriptions`, `event_dead_letters` | Yes | A subscription applies to every region and a dead letter is listed from every region; random primary keys never conflict. The region that handles an operation delivers its event (see [Several instances and regions](../event-notifications.md#several-instances-and-regions)) |
 | `cluster_nodes` | **No** | Heartbeats and elected leader are per region |
 
 **Existing deployments.** `repset_add_all_tables` ran when the replication was set up, so `object_attributes`, created by the first start of this release, is not replicated until you run, on every node:

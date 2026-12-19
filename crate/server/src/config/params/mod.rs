@@ -8,7 +8,7 @@ pub use kmip_policy_params::KmipPolicyParams;
 pub use open_telemetry_params::OpenTelemetryConfig;
 pub use proxy_params::ProxyParams;
 pub use server_params::{
-    AuditBackendParams, AuditCheckpointParams, EstParams, HsmInstanceParams, OcspParams,
-    ScepParams, ServerParams, UiParams, UnauthenticatedBind, VaultParams,
+    AuditBackendParams, AuditCheckpointParams, EstParams, EventsParams, HsmInstanceParams,
+    OcspParams, ScepParams, ServerParams, UiParams, UnauthenticatedBind, VaultParams,
 };
 pub use tls_params::TlsParams;

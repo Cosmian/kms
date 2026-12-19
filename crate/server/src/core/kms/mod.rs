@@ -153,6 +153,9 @@ pub struct KMS {
     /// Audit file store (if audit logging is enabled)
     pub(crate) audit_store: Option<AuditStore>,
 
+    /// Queue of the key lifecycle events, set once the dispatcher started (only when enabled).
+    pub(crate) events: OnceLock<Arc<crate::core::events::EventBus>>,
+
     /// Optional HSM instance for PKCS#11 operations.
     /// This is used for KMIP PKCS#11 operations like `C_Initialize`, `C_GetInfo`, `C_Finalize`.
     pub(crate) hsm: Option<Arc<dyn HSM + Send + Sync>>,
@@ -437,6 +440,7 @@ impl KMS {
             metrics,
             crl_counter,
             audit_store: Self::create_audit_store(&server_params).await?,
+            events: OnceLock::new(),
             rng,
             enrollment_guard: EnrollmentGuard::default(),
             hsm_not_extractable: moka::sync::Cache::builder()

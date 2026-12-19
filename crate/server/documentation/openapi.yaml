@@ -31,6 +31,8 @@ tags:
     description: KMIP 2.1 and 1.4 protocol over JSON/TTLV — create, get, destroy, encrypt, decrypt, and all other KMIP operations
   - name: Access
     description: Access-control and permission management for KMS objects
+  - name: Events
+    description: Key lifecycle event notifications — webhook subscriptions and undelivered events (Crypto Officers only)
   - name: Server
     description: Server information and HSM status
   - name: Certificates
@@ -753,6 +755,74 @@ components:
           type: boolean
         message:
           type: string
+
+    CreateEventSubscription:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: HTTPS webhook URL
+        event_types:
+          type: array
+          items:
+            type: string
+            enum: [created, activated, rotated, revoked, destroyed, expiring]
+          description: Empty means all event types
+        object_types:
+          type: array
+          items:
+            type: string
+          description: KMIP object types (e.g. SymmetricKey); empty means all
+        tags:
+          type: array
+          items:
+            type: string
+          description: The object must carry all these tags
+
+    EventSubscription:
+      allOf:
+        - $ref: '#/components/schemas/CreateEventSubscription'
+        - type: object
+          required: [id, owner, created_at]
+          properties:
+            id:
+              type: string
+            owner:
+              type: string
+            created_at:
+              type: integer
+              description: Unix seconds
+
+    CreatedEventSubscription:
+      allOf:
+        - $ref: '#/components/schemas/EventSubscription'
+        - type: object
+          required: [signing_secret]
+          properties:
+            signing_secret:
+              type: string
+              description: Hex HMAC-SHA256 key of this subscription's deliveries; shown once
+
+    EventDeadLetter:
+      type: object
+      required: [id, subscription_id, event, attempts, last_error, failed_at]
+      properties:
+        id:
+          type: string
+        subscription_id:
+          type: string
+          description: Subscription id, or `config:<n>` for a webhook of the configuration file
+        event:
+          type: object
+          description: The CloudEvent that was not delivered
+        attempts:
+          type: integer
+        last_error:
+          type: string
+        failed_at:
+          type: integer
+          description: Unix seconds
 
     ObjectOwnedResponse:
       type: object
@@ -2525,6 +2595,131 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
+
+  # ── Events ───────────────────────────────────────────────────────────────────
+
+  /events/subscriptions:
+    get:
+      tags: [Events]
+      summary: List event subscriptions
+      description: Reserved to Crypto Officers. Requires `--events-enable`.
+      operationId: listEventSubscriptions
+      security:
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: The subscriptions, oldest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventSubscription'
+        '401':
+          description: The caller is not a Crypto Officer
+    post:
+      tags: [Events]
+      summary: Create an event subscription
+      description: >
+        Subscribes an HTTPS webhook to key lifecycle events. Deliveries are CloudEvents 1.0 JSON
+        signed with HMAC-SHA256 (`X-KMS-Signature: sha256=<hex of HMAC(signing_secret, "<X-KMS-Timestamp>.<body>")>`).
+        The signing secret is returned only here. Plain HTTP, credentials in the URL and private,
+        loopback or link-local targets are refused. Reserved to Crypto Officers.
+      operationId: createEventSubscription
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEventSubscription'
+      responses:
+        '200':
+          description: The subscription and its signing secret
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedEventSubscription'
+        '401':
+          description: The caller is not a Crypto Officer
+        '422':
+          description: Invalid or unsafe URL, unknown event type, or events disabled
+
+  /events/subscriptions/{id}:
+    delete:
+      tags: [Events]
+      summary: Delete an event subscription and its dead letters
+      operationId: deleteEventSubscription
+      security:
+        - bearerAuth: []
+        - mtls: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          description: The caller is not a Crypto Officer
+        '422':
+          description: Unknown subscription
+
+  /events/dead_letters:
+    get:
+      tags: [Events]
+      summary: List the undelivered events
+      description: Events not delivered after all the retries, newest first (at most 1000).
+      operationId: listEventDeadLetters
+      security:
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: The dead letters
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventDeadLetter'
+        '401':
+          description: The caller is not a Crypto Officer
+
+  /events/dead_letters/{id}:
+    delete:
+      tags: [Events]
+      summary: Delete one undelivered event
+      operationId: deleteEventDeadLetter
+      security:
+        - bearerAuth: []
+        - mtls: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          description: The caller is not a Crypto Officer
+        '422':
+          description: Unknown dead letter
 
   # ── Server ───────────────────────────────────────────────────────────────────
 
