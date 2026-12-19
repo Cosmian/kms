@@ -7,7 +7,7 @@ use ckms::{
             self,
             kmip_0::kmip_types::{
                 BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, MaskGenerator,
-                PaddingMethod, RevocationReason, RevocationReasonCode, SecretDataType,
+                PaddingMethod, RevocationReason, RevocationReasonCode, SecretDataType, State,
             },
             kmip_2_1::{
                 extra::{
@@ -212,13 +212,33 @@ fn is_export_denial(error: &KmsClientError) -> bool {
 }
 
 /// Export `key_ids` in one batch; if the server denies one of them, retry id by id and skip the
-/// denied objects.
+/// denied objects. Revoked (Deactivated or Compromised) objects are skipped too: Get returns them
+/// (KMIP 2.1), but a token must not offer a revoked certificate or key as a usable credential.
 ///
 /// The batch is all-or-nothing: one non-exportable object (e.g. a sensitive key that another
 /// client or test process tagged identically on a shared database) must not hide the others.
 /// Any other error (unreachable server, expired token, missing object, ...) is returned as is, so
 /// callers never mistake a failure for an empty listing.
 pub(crate) async fn batch_export_skipping_denied(
+    kms_rest_client: &KmsClient,
+    key_ids: Vec<String>,
+    params: impl Fn() -> ExportObjectParams<'static>,
+) -> Pkcs11Result<Vec<(UniqueIdentifier, Object, Attributes)>> {
+    let mut responses = batch_export_including_revoked(kms_rest_client, key_ids, params).await?;
+    responses.retain(|(id, _, attributes)| {
+        let revoked = matches!(
+            attributes.state,
+            Some(State::Deactivated | State::Compromised)
+        );
+        if revoked {
+            debug!("skipping revoked object {id}");
+        }
+        !revoked
+    });
+    Ok(responses)
+}
+
+async fn batch_export_including_revoked(
     kms_rest_client: &KmsClient,
     key_ids: Vec<String>,
     params: impl Fn() -> ExportObjectParams<'static>,

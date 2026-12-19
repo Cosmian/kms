@@ -66,7 +66,7 @@ use crate::{
     kms_object::{
         batch_export_skipping_denied, get_kms_disk_encryption_data_objects,
         get_kms_disk_encryption_data_objects_async, kms_import_object_async,
-        kms_import_symmetric_key_async,
+        kms_import_symmetric_key_async, kms_revoke_object_async,
     },
 };
 
@@ -344,6 +344,47 @@ fn test_disk_encryption_listing_skips_non_exportable_keys() -> Result<(), Pkcs11
         ExportObjectParams::default,
     ));
     assert!(missing.is_err(), "a missing object must be an error");
+    Ok(())
+}
+
+/// Get returns Deactivated objects (KMIP 2.1), so the token must drop a revoked key or
+/// certificate itself: PAM and Kerberos PKINIT must not find a revoked credential.
+#[test]
+#[serial]
+fn test_listing_skips_revoked_objects() -> Pkcs11Result<()> {
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let client = rt.block_on(async {
+        let client = start_default_test_kms_server().await.get_owner_client();
+        let revoked_id = client
+            .create(requests::symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                128,
+                CryptographicAlgorithm::AES,
+                [COSMIAN_PKCS11_DISK_ENCRYPTION_TAG, "revoked-vol"],
+                false,
+                None,
+            )?)
+            .await?
+            .unique_identifier
+            .to_string();
+        kms_revoke_object_async(&client, &revoked_id).await?;
+        Ok::<_, Pkcs11Error>(client)
+    })?;
+
+    let labels: Vec<String> = get_kms_disk_encryption_data_objects(
+        &client,
+        VENDOR_ID_COSMIAN,
+        COSMIAN_PKCS11_DISK_ENCRYPTION_TAG,
+    )?
+    .into_iter()
+    .map(|o| o.remote_id)
+    .collect();
+    assert!(
+        !labels.contains(&"revoked-vol".to_owned()),
+        "a revoked key must not be listed, got {labels:?}"
+    );
     Ok(())
 }
 
