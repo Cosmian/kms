@@ -13,10 +13,11 @@ use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, EncryptedContent,
     HashingAlgorithm, HsmObject, HsmObjectFilter, KeyMaterial, KeyMetadata, KeyType,
     KeyType::{AesKey, EcPrivateKey, EcPublicKey, RsaPrivateKey, RsaPublicKey},
-    KeyUsageFlags, MacAlgorithm, RsaPrivateKeyMaterial, RsaPublicKeyMaterial, SigningAlgorithm,
-    SigningKeyMetadata,
+    KeyUsageFlags, MacAlgorithm, RotationSchedule, RsaPrivateKeyMaterial, RsaPublicKeyMaterial,
+    SigningAlgorithm, SigningKeyMetadata,
 };
 use cosmian_logger::{debug, trace};
+use openssl::{bn::BigNum, ecdsa::EcdsaSig, error::ErrorStack};
 use pkcs11_sys::{
     CK_AES_GCM_PARAMS, CK_ATTRIBUTE, CK_BBOOL, CK_DATE, CK_FALSE, CK_HKDF_PARAMS, CK_KEY_TYPE,
     CK_MECHANISM, CK_MECHANISM_TYPE, CK_OBJECT_CLASS, CK_OBJECT_HANDLE, CK_RSA_PKCS_MGF_TYPE,
@@ -49,7 +50,7 @@ use crate::{
     session::{
         RsaOaepDigest, curve_byte_size, curve_from_der_oid, deserialize_tagged_label,
         message_context::{MessageMechanismSupport, OpenMessageContexts},
-        serialize_tagged_label,
+        serialize_tagged_label, utf8_label,
     },
 };
 
@@ -321,6 +322,11 @@ pub struct DerivedKeySpec<'a> {
     pub sensitive: bool,
 }
 
+/// Map an `OpenSSL` ECDSA signature codec failure.
+fn ecdsa_error(e: &ErrorStack) -> HError {
+    HError::Default(format!("ECDSA: {e}"))
+}
+
 impl Session {
     pub(crate) fn new(
         hsm: Arc<crate::hsm_lib::HsmLib>,
@@ -506,7 +512,7 @@ impl Session {
     ///
     /// # Safety
     /// This function calls unsafe FFI functions from the HSM library.
-    fn find_object_handles(
+    pub(crate) fn find_object_handles(
         &self,
         mut template: Vec<CK_ATTRIBUTE>,
     ) -> HResult<Vec<CK_OBJECT_HANDLE>> {
@@ -606,10 +612,14 @@ impl Session {
                     .unwrap_or(object_id_trimmed);
                 object_handles = self.find_by_id_or_label(object_id_trimmed)?;
                 if object_handles.is_empty() {
-                    return Err(HError::Default("Object not found".to_owned()));
+                    return Err(HError::ObjectNotFound(
+                        String::from_utf8_lossy(object_id).into_owned(),
+                    ));
                 }
             } else {
-                return Err(HError::Default("Object not found".to_owned()));
+                return Err(HError::ObjectNotFound(
+                    String::from_utf8_lossy(object_id).into_owned(),
+                ));
             }
         }
 
@@ -1943,61 +1953,13 @@ impl Session {
                 raw.len()
             )));
         }
-        let half = raw.len() / 2;
-        let (r, s) = raw.split_at(half);
-        let r = Self::der_encode_unsigned_integer(r)?;
-        let s = Self::der_encode_unsigned_integer(s)?;
-        let mut content = Vec::with_capacity(r.len() + s.len());
-        content.extend_from_slice(&r);
-        content.extend_from_slice(&s);
-        let mut der = vec![0x30_u8];
-        Self::der_push_length(&mut der, content.len())?;
-        der.extend_from_slice(&content);
-        Ok(der)
-    }
-
-    /// DER-encode a big-endian unsigned integer as an ASN.1 `INTEGER` (strips leading zero
-    /// bytes, then re-adds a single `0x00` prefix byte if the high bit would otherwise make the
-    /// value look negative).
-    fn der_encode_unsigned_integer(value: &[u8]) -> HResult<Vec<u8>> {
-        let leading_zeros = value
-            .iter()
-            .take(value.len().saturating_sub(1))
-            .take_while(|&&b| b == 0)
-            .count();
-        let trimmed = value.get(leading_zeros..).unwrap_or(value);
-        let needs_zero_pad = trimmed.first().is_some_and(|b| *b & 0x80 != 0);
-        let content_len = trimmed.len() + usize::from(needs_zero_pad);
-        let mut out = vec![0x02_u8];
-        Self::der_push_length(&mut out, content_len)?;
-        if needs_zero_pad {
-            out.push(0);
-        }
-        out.extend_from_slice(trimmed);
-        Ok(out)
-    }
-
-    /// Push a DER length (short or long form) onto `out`.
-    fn der_push_length(out: &mut Vec<u8>, len: usize) -> HResult<()> {
-        if len < 0x80 {
-            out.push(u8::try_from(len).map_err(|e| {
-                HError::Default(format!("ECDSA: DER length conversion failed: {e}"))
-            })?);
-        } else {
-            let bytes = len.to_be_bytes();
-            let first_nonzero = bytes
-                .iter()
-                .position(|b| *b != 0)
-                .unwrap_or(bytes.len() - 1);
-            let len_bytes = bytes.get(first_nonzero..).unwrap_or(&bytes);
-            out.push(
-                0x80 | u8::try_from(len_bytes.len()).map_err(|e| {
-                    HError::Default(format!("ECDSA: DER length conversion failed: {e}"))
-                })?,
-            );
-            out.extend_from_slice(len_bytes);
-        }
-        Ok(())
+        let (r, s) = raw.split_at(raw.len() / 2);
+        EcdsaSig::from_private_components(
+            BigNum::from_slice(r).map_err(|e| ecdsa_error(&e))?,
+            BigNum::from_slice(s).map_err(|e| ecdsa_error(&e))?,
+        )
+        .and_then(|sig| sig.to_der())
+        .map_err(|e| ecdsa_error(&e))
     }
 
     /// Sign using a parameter-less mechanism (raw PKCS#1 v1.5 or one of its hash-prefixed
@@ -2476,99 +2438,14 @@ impl Session {
     /// (OASIS Cryptoki v3.0 §2.3.1): each half zero-padded to `byte_size` (the curve's field
     /// size in bytes).
     fn ecdsa_der_to_raw(der: &[u8], byte_size: usize) -> HResult<Vec<u8>> {
-        let (tag, rest) = der.split_first().ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: unexpected end of input".to_owned())
-        })?;
-        if *tag != 0x30 {
-            return Err(HError::Default(format!(
-                "ECDSA: DER signature: expected SEQUENCE tag (0x30), found {tag:#04x}"
-            )));
-        }
-        let (seq_len, rest) = Self::der_parse_length(rest)?;
-        let content = rest.get(..seq_len).ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: truncated SEQUENCE content".to_owned())
-        })?;
-        let (r, content) = Self::der_parse_unsigned_integer(content)?;
-        let (s, _) = Self::der_parse_unsigned_integer(content)?;
-        if r.len() > byte_size || s.len() > byte_size {
-            return Err(HError::Default(format!(
-                "ECDSA: DER signature component larger than curve field size ({byte_size} bytes)"
-            )));
-        }
-        let mut raw = vec![0_u8; 2 * byte_size];
-        let r_start = byte_size.checked_sub(r.len()).ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: `r` longer than field size".to_owned())
-        })?;
-        raw.get_mut(r_start..byte_size)
-            .ok_or_else(|| {
-                HError::Default("ECDSA: DER signature: `r` slice out of bounds".to_owned())
-            })?
-            .copy_from_slice(r);
-        let s_start = (2 * byte_size).checked_sub(s.len()).ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: `s` longer than field size".to_owned())
-        })?;
-        raw.get_mut(s_start..)
-            .ok_or_else(|| {
-                HError::Default("ECDSA: DER signature: `s` slice out of bounds".to_owned())
-            })?
-            .copy_from_slice(s);
-        Ok(raw)
-    }
-
-    /// Parse a single DER-encoded `INTEGER` TLV at the start of `input`, returning its raw
-    /// big-endian content bytes (with a single leading sign-padding `0x00` byte stripped, if
-    /// present) and the remaining unparsed input.
-    fn der_parse_unsigned_integer(input: &[u8]) -> HResult<(&[u8], &[u8])> {
-        let (tag, rest) = input.split_first().ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: unexpected end of input".to_owned())
-        })?;
-        if *tag != 0x02 {
-            return Err(HError::Default(format!(
-                "ECDSA: DER signature: expected INTEGER tag (0x02), found {tag:#04x}"
-            )));
-        }
-        let (len, rest) = Self::der_parse_length(rest)?;
-        let (content, rest) = if rest.len() >= len {
-            rest.split_at(len)
-        } else {
-            return Err(HError::Default(
-                "ECDSA: DER signature: truncated INTEGER content".to_owned(),
-            ));
-        };
-        // Strip a single leading 0x00 sign-padding byte (present when the high bit of the
-        // first significant byte would otherwise be mistaken for a negative sign).
-        let content = if content.len() > 1 && content.first() == Some(&0) {
-            content.get(1..).unwrap_or(content)
-        } else {
-            content
-        };
-        Ok((content, rest))
-    }
-
-    /// Parse a DER length (short or long form) at the start of `input`, returning the decoded
-    /// length and the remaining unparsed input.
-    fn der_parse_length(input: &[u8]) -> HResult<(usize, &[u8])> {
-        let (first, rest) = input.split_first().ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: unexpected end of input".to_owned())
-        })?;
-        if *first & 0x80 == 0 {
-            return Ok((usize::from(*first), rest));
-        }
-        let num_bytes = usize::from(*first & 0x7F);
-        if num_bytes == 0 || num_bytes > size_of::<usize>() || rest.len() < num_bytes {
-            return Err(HError::Default(
-                "ECDSA: DER signature: invalid long-form length".to_owned(),
-            ));
-        }
-        let (len_bytes, rest) = rest.split_at(num_bytes);
-        let mut buf = [0_u8; size_of::<usize>()];
-        let pad = size_of::<usize>().saturating_sub(num_bytes);
-        buf.get_mut(pad..)
-            .ok_or_else(|| {
-                HError::Default("ECDSA: DER signature: invalid length encoding".to_owned())
-            })?
-            .copy_from_slice(len_bytes);
-        Ok((usize::from_be_bytes(buf), rest))
+        let pad = i32::try_from(byte_size)
+            .map_err(|e| HError::Default(format!("ECDSA: invalid field size {byte_size}: {e}")))?;
+        let sig = EcdsaSig::from_der(der).map_err(|e| ecdsa_error(&e))?;
+        Ok([
+            sig.r().to_vec_padded(pad).map_err(|e| ecdsa_error(&e))?,
+            sig.s().to_vec_padded(pad).map_err(|e| ecdsa_error(&e))?,
+        ]
+        .concat())
     }
 
     /// Verify using a mechanism with no parameters (`pParameter = NULL`).
@@ -3011,7 +2888,8 @@ impl Session {
     }
 
     fn decode_key_label(label_bytes: Vec<u8>) -> HResult<(String, HashSet<String>)> {
-        deserialize_tagged_label(label_bytes)
+        let (label, tags, _) = deserialize_tagged_label(label_bytes)?;
+        Ok((label, tags))
     }
 
     fn export_rsa_private_key(&self, key_handle: CK_OBJECT_HANDLE) -> HResult<Option<HsmObject>> {
@@ -3361,10 +3239,38 @@ impl Session {
         )))
     }
 
+    /// The raw `CKA_EC_POINT` bytes of an EC public key, as the token stores them (a DER
+    /// `OCTET STRING` per PKCS#11, a bare point on some tokens).
+    pub(crate) fn ec_point_attribute(&self, handle: CK_OBJECT_HANDLE) -> HResult<Vec<u8>> {
+        let mut template = [CK_ATTRIBUTE {
+            type_: CKA_EC_POINT,
+            pValue: ptr::null_mut(),
+            ulValueLen: 0,
+        }];
+        if self.call_get_attributes(handle, &mut template)?.is_none() {
+            return Err(HError::Default(
+                "the wrapping key has no CKA_EC_POINT".to_owned(),
+            ));
+        }
+        let len = template[0].ulValueLen;
+        let mut point = vec![0_u8; usize::try_from(len)?];
+        let mut template = [CK_ATTRIBUTE {
+            type_: CKA_EC_POINT,
+            pValue: point.as_mut_ptr().cast::<std::ffi::c_void>(),
+            ulValueLen: len,
+        }];
+        if self.call_get_attributes(handle, &mut template)?.is_none() {
+            return Err(HError::Default(
+                "the wrapping key has no CKA_EC_POINT".to_owned(),
+            ));
+        }
+        Ok(point)
+    }
+
     /// PKCS#11's `CKA_EC_POINT` is a DER-encoded `OCTET STRING` wrapping the raw EC point
     /// (typically uncompressed `0x04 || X || Y`). Strip the outer `OCTET STRING` tag/length to
     /// recover the raw point bytes expected by KMIP's `TransparentECPublicKey.q_string`.
-    fn der_octet_string_content(der: &[u8]) -> HResult<Vec<u8>> {
+    pub(crate) fn der_octet_string_content(der: &[u8]) -> HResult<Vec<u8>> {
         let [tag, rest @ ..] = der else {
             return Err(HError::Default("CKA_EC_POINT: empty DER value".to_owned()));
         };
@@ -3474,7 +3380,7 @@ impl Session {
     /// to interpret HSM-specific error codes (e.g. [`call_get_attributes`](Self::call_get_attributes)
     /// treats most non-`CKR_OK` codes as hard failures, while
     /// [`get_key_dates`](Self::get_key_dates) tolerates only `CKR_OBJECT_HANDLE_INVALID`).
-    fn raw_get_attributes(
+    pub(crate) fn raw_get_attributes(
         &self,
         key_handle: CK_OBJECT_HANDLE,
         template: &mut [CK_ATTRIBUTE],
@@ -3602,7 +3508,7 @@ impl Session {
     }
 
     /// Read the PKCS#11 usage attributes (`CKA_ENCRYPT`, `CKA_DECRYPT`, `CKA_SIGN`, `CKA_VERIFY`,
-    /// `CKA_WRAP`, `CKA_UNWRAP`) defined for the key class.
+    /// `CKA_WRAP`, `CKA_UNWRAP`, and `CKA_DERIVE` for AES keys) defined for the key class.
     /// Returns `None` for key types other than AES/RSA, for a vanished key, or when the HSM does
     /// not expose these attributes (`CKR_ATTRIBUTE_TYPE_INVALID`).
     fn get_key_usage(
@@ -3619,6 +3525,7 @@ impl Session {
                 (CKA_VERIFY, KeyUsageFlags::VERIFY),
                 (CKA_WRAP, KeyUsageFlags::WRAP),
                 (CKA_UNWRAP, KeyUsageFlags::UNWRAP),
+                (CKA_DERIVE, KeyUsageFlags::DERIVE),
             ],
             RsaPrivateKey => &[
                 (CKA_DECRYPT, KeyUsageFlags::DECRYPT),
@@ -3682,111 +3589,72 @@ impl Session {
         }
     }
 
-    /// Set `CKA_START_DATE` and/or `CKA_END_DATE` on a key object.
+    /// Write the KMIP validity period into `CKA_START_DATE` (Activation Date) and
+    /// `CKA_END_DATE` (Deactivation Date) in one `C_SetAttributeValue`.
     ///
-    /// Passing `None` clears the attribute. Tokens disagree on how an unset date is written: the
-    /// Utimaco simulator accepts the empty attribute (zero length, PKCS#11 "default empty") and
-    /// refuses an all-zero `CK_DATE` (`CKR_GENERAL_ERROR`). The empty form is tried first, the
-    /// zeroed `CK_DATE` second. Proteccio refuses both with `CKR_ATTRIBUTE_VALUE_INVALID`: when
-    /// both dates are cleared and every form got that code, the key is left with a zero-length
-    /// validity (`start == end == today`), which is never a rotation schedule. Any other failure
-    /// (lost session, missing handle, ...) is returned as is.
-    pub fn set_key_dates(
+    /// Only the `Some` dates are written; an attribute is never cleared (KMIP forbids deleting
+    /// either date, and some tokens refuse the empty form). When the key still carries a
+    /// pre-upgrade rotation due date in `CKA_END_DATE`, writing a Deactivation Date makes that
+    /// attribute a real validity date, so the schedule in the label is rewritten without the
+    /// legacy flag. The date is written first: if the label write fails, the date is stored but
+    /// still ignored, and a retry succeeds.
+    pub fn set_validity_dates(
         &self,
         key_handle: CK_OBJECT_HANDLE,
-        start_date: Option<time::Date>,
-        end_date: Option<time::Date>,
+        start: Option<time::Date>,
+        end: Option<time::Date>,
     ) -> HResult<()> {
         if !self.hsm_capabilities().supports_key_dates {
             return Err(HError::Default(
-                "This HSM does not support CKA_START_DATE/CKA_END_DATE on keys; HSM key \
-                 rotation scheduling is unavailable"
-                    .to_owned(),
+                "This HSM does not support CKA_START_DATE/CKA_END_DATE on keys".to_owned(),
             ));
         }
-        let start_ck = start_date.map(Self::format_ck_date);
-        let end_ck = end_date.map(Self::format_ck_date);
-        let forms: &[bool] = if start_ck.is_some() && end_ck.is_some() {
-            &[false]
-        } else {
-            &[false, true]
-        };
-        let mut attempts = Vec::with_capacity(forms.len());
-        for &zeroed in forms {
-            let rv = self.set_key_dates_once(key_handle, start_ck, end_ck, zeroed)?;
-            if rv == CKR_OK {
-                return Ok(());
-            }
-            attempts.push((zeroed, rv));
-        }
-        if start_date.is_none()
-            && end_date.is_none()
-            && attempts
-                .iter()
-                .all(|&(_, rv)| rv == pkcs11_sys::CKR_ATTRIBUTE_VALUE_INVALID)
-        {
-            let today = Self::format_ck_date(time::OffsetDateTime::now_utc().date());
-            let rv = self.set_key_dates_once(key_handle, Some(today), Some(today), false)?;
-            if rv == CKR_OK {
-                return Ok(());
-            }
-            attempts.push((false, rv));
-        }
-        let attempts = attempts
-            .iter()
-            .map(|&(zeroed, rv)| {
-                format!(
-                    "{}={rv}",
-                    if zeroed {
-                        "zeroed CK_DATE"
-                    } else {
-                        "empty/set"
-                    }
-                )
+        // Read the pre-upgrade schedule before the write: it is inferred from the dates, and the
+        // new Deactivation Date must not stretch the interval.
+        let legacy = if end.is_some() {
+            self.get_key_metadata(key_handle)?.and_then(|meta| {
+                // A pre-upgrade keyset key without a schedule section would otherwise read
+                // start + new end as a legacy rotation: pin it as "no rotation" (or keep the
+                // inferred one when both dates were already there).
+                let schedule = if meta.rotation_schedule.is_none() && meta.rotate_name.is_some() {
+                    Some(
+                        meta.effective_rotation_schedule()
+                            .unwrap_or(RotationSchedule {
+                                interval_days: 0,
+                                anchor: None,
+                                legacy_end_date: true,
+                            }),
+                    )
+                } else {
+                    None
+                }?;
+                Some((meta, schedule))
             })
-            .collect::<Vec<_>>()
-            .join(", ");
-        Err(HError::Default(format!(
-            "Failed to set key dates for key handle: {key_handle} (start {start_date:?}, end \
-             {end_date:?}). Return code: {attempts}"
-        )))
-    }
-
-    /// One `C_SetAttributeValue` of both dates; an unset date is written as an all-zero
-    /// `CK_DATE` when `zeroed_unset`, as an empty attribute otherwise. Returns the PKCS#11 code.
-    fn set_key_dates_once(
-        &self,
-        key_handle: CK_OBJECT_HANDLE,
-        start_ck: Option<CK_DATE>,
-        end_ck: Option<CK_DATE>,
-        zeroed_unset: bool,
-    ) -> HResult<CK_RV> {
-        let zero = CK_DATE {
-            year: [0; 4],
-            month: [0; 2],
-            day: [0; 2],
+        } else {
+            None
         };
-        let start_ck = start_ck.or_else(|| zeroed_unset.then_some(zero));
-        let end_ck = end_ck.or_else(|| zeroed_unset.then_some(zero));
+        let start_ck = start.map(Self::format_ck_date);
+        let end_ck = end.map(Self::format_ck_date);
         let date_len = CK_ULONG::try_from(std::mem::size_of::<CK_DATE>())?;
-        let date_attribute = |type_, date: &Option<CK_DATE>| CK_ATTRIBUTE {
-            type_,
-            pValue: date.as_ref().map_or(ptr::null_mut(), |date| {
-                ptr::from_ref(date).cast_mut().cast()
-            }),
-            ulValueLen: if date.is_some() { date_len } else { 0 },
-        };
-
-        let mut template = vec![
-            date_attribute(CKA_START_DATE, &start_ck),
-            date_attribute(CKA_END_DATE, &end_ck),
-        ];
+        let mut template = Vec::with_capacity(2);
+        for (type_, date) in [(CKA_START_DATE, &start_ck), (CKA_END_DATE, &end_ck)] {
+            if let Some(date) = date {
+                template.push(CK_ATTRIBUTE {
+                    type_,
+                    pValue: ptr::from_ref(date).cast_mut().cast(),
+                    ulValueLen: date_len,
+                });
+            }
+        }
+        if template.is_empty() {
+            return Ok(());
+        }
 
         #[expect(
             unsafe_code,
             reason = "PKCS#11 C function-pointer call through the loaded HSM library"
         )]
-        // SAFETY: `template` points to two live `CK_ATTRIBUTE`s whose `pValue` buffers
+        // SAFETY: `template` points to live `CK_ATTRIBUTE`s whose `pValue` buffers
         // (`start_ck`/`end_ck`) live on this stack frame until the call returns;
         // `self.handle` and `key_handle` are opaque PKCS#11 handles passed through unchanged.
         let rv = match self.hsm.C_SetAttributeValue {
@@ -3804,7 +3672,25 @@ impl Session {
                 ));
             }
         };
-        Ok(rv)
+        if rv != CKR_OK {
+            return Err(HError::Default(format!(
+                "Failed to set key dates for key handle: {key_handle} (start {start:?}, end \
+                 {end:?}). Return code: {rv}"
+            )));
+        }
+
+        if let Some((meta, schedule)) = legacy {
+            self.write_label(
+                key_handle,
+                &meta.id,
+                &meta.tags,
+                Some(&RotationSchedule {
+                    legacy_end_date: false,
+                    ..schedule
+                }),
+            )?;
+        }
+        Ok(())
     }
 
     /// Parse keyset metadata from a `CKA_LABEL` value.
@@ -3846,14 +3732,47 @@ impl Session {
         (Some(rotate_name.to_owned()), Some(generation))
     }
 
-    /// Set `CKA_LABEL` on a key object while preserving embedded tags.
+    /// Set `CKA_LABEL` on a key object while preserving embedded tags and the rotation schedule.
+    ///
+    /// A keyset label (`rotate_name::generation::key_id`) always gets a schedule section, so
+    /// dates on KMS-managed keys read as validity dates, never as a pre-upgrade rotation schedule.
     pub fn set_label(&self, key_handle: CK_OBJECT_HANDLE, label: &str) -> HResult<()> {
-        let tags = self
-            .get_key_metadata(key_handle)?
-            .map_or_else(HashSet::new, |metadata| metadata.tags);
+        let metadata = self.get_key_metadata(key_handle)?;
+        let schedule = metadata
+            .as_ref()
+            .and_then(KeyMetadata::effective_rotation_schedule)
+            .or_else(|| {
+                Self::parse_label_metadata(label)
+                    .0
+                    .map(|_| RotationSchedule::default())
+            });
+        let tags = metadata.map_or_else(HashSet::new, |metadata| metadata.tags);
+        self.write_label(key_handle, label, &tags, schedule.as_ref())
+    }
+
+    /// Persist the KMS auto-rotation schedule in the tagged `CKA_LABEL`, keeping id and tags.
+    pub fn set_rotation_schedule(
+        &self,
+        key_handle: CK_OBJECT_HANDLE,
+        schedule: &RotationSchedule,
+    ) -> HResult<()> {
+        let meta = self.get_key_metadata(key_handle)?.ok_or_else(|| {
+            HError::Default(format!("Key handle {key_handle} not found on the HSM"))
+        })?;
+        self.write_label(key_handle, &meta.id, &meta.tags, Some(schedule))
+    }
+
+    pub(crate) fn write_label(
+        &self,
+        key_handle: CK_OBJECT_HANDLE,
+        label: &str,
+        tags: &HashSet<String>,
+        schedule: Option<&RotationSchedule>,
+    ) -> HResult<()> {
         let tagged_label = serialize_tagged_label(
             label.as_bytes(),
-            Some(&tags),
+            Some(tags),
+            schedule,
             self.hsm_capabilities().max_label_len,
         )?;
         let label_bytes = tagged_label.as_deref().unwrap_or(label.as_bytes());
@@ -3929,8 +3848,8 @@ impl Session {
                     .first()
                     .ok_or_else(|| HError::Default("Failed to get label length".to_owned()))?
                     .ulValueLen;
-                let (label, tags) = if label_len == 0 {
-                    (String::new(), HashSet::new())
+                let (raw_label, label, tags, rotation_schedule) = if label_len == 0 {
+                    (String::new(), String::new(), HashSet::new(), None)
                 } else {
                     let mut label_bytes: Vec<u8> = vec![0_u8; usize::try_from(label_len)?];
                     let mut template = [CK_ATTRIBUTE {
@@ -3944,7 +3863,9 @@ impl Session {
                     {
                         return Ok(None);
                     }
-                    Self::decode_key_label(label_bytes)?
+                    let raw_label = String::from_utf8_lossy(&utf8_label(&label_bytes)).into_owned();
+                    let (label, tags, rotation_schedule) = deserialize_tagged_label(label_bytes)?;
+                    (raw_label, label, tags, rotation_schedule)
                 };
                 let (start_date, end_date) = self.get_key_dates(key_handle)?;
                 let (rotate_name, rotate_generation) = Self::parse_label_metadata(&label);
@@ -3956,10 +3877,12 @@ impl Session {
                     })? * 8,
                     sensitive: sensitive == CK_TRUE,
                     id: label,
+                    label: raw_label,
                     tags,
                     curve: None,
                     start_date,
                     end_date,
+                    rotation_schedule,
                     rotate_name,
                     rotate_generation,
                     usage,
@@ -4015,10 +3938,15 @@ impl Session {
                 }
                 let key_length_in_bits = modulus.len() * 8;
 
-                let (mut label, tags) = if label_len == 0 {
-                    (String::new(), HashSet::new())
+                let raw_label = if label_len == 0 {
+                    String::new()
                 } else {
-                    Self::decode_key_label(label_bytes)?
+                    String::from_utf8_lossy(&utf8_label(&label_bytes)).into_owned()
+                };
+                let (mut label, tags, rotation_schedule) = if label_len == 0 {
+                    (String::new(), HashSet::new(), None)
+                } else {
+                    deserialize_tagged_label(label_bytes)?
                 };
                 if key_type == KeyType::RsaPublicKey && !label.trim().ends_with("_pk") {
                     label = label.trim().to_owned().add("_pk");
@@ -4032,10 +3960,12 @@ impl Session {
                     key_length_in_bits,
                     sensitive,
                     id: label,
+                    label: raw_label,
                     tags,
                     curve: None,
                     start_date,
                     end_date,
+                    rotation_schedule,
                     rotate_name,
                     rotate_generation,
                     usage,
@@ -4092,10 +4022,15 @@ impl Session {
                 let curve = curve_from_der_oid(&ec_params)?;
                 let key_length_in_bits = curve.key_length_in_bits();
 
-                let (mut label, tags) = if label_len == 0 {
-                    (String::new(), HashSet::new())
+                let raw_label = if label_len == 0 {
+                    String::new()
                 } else {
-                    Self::decode_key_label(label_bytes)?
+                    String::from_utf8_lossy(&utf8_label(&label_bytes)).into_owned()
+                };
+                let (mut label, tags, rotation_schedule) = if label_len == 0 {
+                    (String::new(), HashSet::new(), None)
+                } else {
+                    deserialize_tagged_label(label_bytes)?
                 };
                 if key_type == KeyType::EcPublicKey && !label.trim().ends_with("_pk") {
                     label = label.trim().to_owned().add("_pk");
@@ -4108,10 +4043,12 @@ impl Session {
                     key_length_in_bits,
                     sensitive,
                     id: label,
+                    label: raw_label,
                     tags,
                     curve: Some(curve),
                     start_date,
                     end_date,
+                    rotation_schedule,
                     rotate_name,
                     rotate_generation,
                     usage: None,
@@ -5069,5 +5006,101 @@ mod tests {
             ),
             "DER wrapper must be removed"
         );
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::Session;
+
+    /// `(coordinate size, raw r || s, DER ECDSA-Sig-Value)` for P-256, P-384 and P-521. Each case
+    /// has a first half with the high bit set (needs a DER sign byte) and a second half with
+    /// leading zero bytes (stripped by DER).
+    fn vectors() -> [(usize, Vec<u8>, Vec<u8>); 3] {
+        [
+            (
+                32,
+                [&[0x80][..], &[0x11; 31], &[0x00, 0x00, 0x7f], &[0x22; 29]].concat(),
+                [
+                    &[0x30, 0x43, 0x02, 0x21, 0x00, 0x80][..],
+                    &[0x11; 31],
+                    &[0x02, 0x1e, 0x7f],
+                    &[0x22; 29],
+                ]
+                .concat(),
+            ),
+            (
+                48,
+                [&[0xff][..], &[0x55; 47], &[0x00, 0x01], &[0x66; 46]].concat(),
+                [
+                    &[0x30, 0x64, 0x02, 0x31, 0x00, 0xff][..],
+                    &[0x55; 47],
+                    &[0x02, 0x2f, 0x01],
+                    &[0x66; 46],
+                ]
+                .concat(),
+            ),
+            (
+                66,
+                [&[0x01][..], &[0x33; 65], &[0x00, 0x80], &[0x44; 64]].concat(),
+                [
+                    &[0x30, 0x81, 0x88, 0x02, 0x42, 0x01][..],
+                    &[0x33; 65],
+                    &[0x02, 0x42, 0x00, 0x80],
+                    &[0x44; 64],
+                ]
+                .concat(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn valid_vectors_are_byte_exact_in_both_directions() {
+        for (n, raw, der) in vectors() {
+            assert_eq!(Session::ecdsa_raw_to_der(&raw).unwrap(), der, "n={n}");
+            assert_eq!(Session::ecdsa_der_to_raw(&der, n).unwrap(), raw, "n={n}");
+        }
+    }
+
+    #[test]
+    fn raw_to_der_rejects_bad_lengths() {
+        assert_eq!(
+            Session::ecdsa_raw_to_der(&[]).unwrap_err().to_string(),
+            "ECDSA: unexpected raw signature length: 0"
+        );
+        assert_eq!(
+            Session::ecdsa_raw_to_der(&[1, 2, 3])
+                .unwrap_err()
+                .to_string(),
+            "ECDSA: unexpected raw signature length: 3"
+        );
+    }
+
+    #[test]
+    fn der_to_raw_malformed_inputs() {
+        let (n, raw, der) = vectors().into_iter().next().unwrap();
+
+        // OpenSSL reports malformed DER without naming the cause.
+        let truncated = &der[..der.len() - 1];
+        Session::ecdsa_der_to_raw(truncated, n).unwrap_err();
+
+        let mut wrong_tag = der.clone();
+        wrong_tag[0] = 0x31;
+        Session::ecdsa_der_to_raw(&wrong_tag, n).unwrap_err();
+
+        // Bytes after the SEQUENCE are ignored.
+        let mut trailing = der;
+        trailing.push(0x00);
+        assert_eq!(Session::ecdsa_der_to_raw(&trailing, n).unwrap(), raw);
+
+        // `r` with a redundant leading zero is not minimal DER.
+        let non_minimal = [
+            &[0x30, 0x44, 0x02, 0x22, 0x00, 0x00, 0x80][..],
+            &[0x11; 31],
+            &[0x02, 0x1e, 0x7f],
+            &[0x22; 29],
+        ]
+        .concat();
+        Session::ecdsa_der_to_raw(&non_minimal, n).unwrap_err();
     }
 }

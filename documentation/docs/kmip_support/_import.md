@@ -601,9 +601,10 @@ Corresponding [KMS CLI](../kms_clients/index.md) command:
 In the request, please note:
 
 - the empty `UniqueIdentifier` which requests the server to generate a new `UniqueIdentifier` for the imported
-  private key. The server will also generate unique identifiers for the certificate and the intermediate
-  certificate but the latter are not returned in the response. To recover these identifiers, use the `Get Attributes`
-  operation on the private key and then on the certificate.
+  leaf certificate (`<id>`), the private key (`<id>_sk`), the extracted public key (`<id>_pk`), and any CA chain
+  certificates. The response returns `<id>_sk`; to recover the linked identifiers, use `Get Attributes` on `<id>_sk`
+  (`PKCS12CertificateLink` points to `<id>` and `PublicKeyLink` points to `<id>_pk`) and on `<id>` (`PrivateKeyLink`,
+  `PublicKeyLink`, and `CertificateLink`). The extracted `<id>_pk` carries `PrivateKeyLink -> <id>_sk`.
 - the tag `["MyPKCS12"]` in hex.
 - the `KeyFormatType` set to `PKCS12` which indicates to the server that the key is in PKCS#12 format.
 - the `KeyMaterial` which are the hex-encoded DER bytes of the PKCS#12 structure.
@@ -729,7 +730,7 @@ In the request, please note:
         {
           "tag": "UniqueIdentifier",
           "type": "TextString",
-          "value": "bf614d45-5a3e-49b9-95c0-5586d3c0d17b"
+          "value": "bf614d45-5a3e-49b9-95c0-5586d3c0d17b_sk"
         }
       ]
     }

@@ -1490,13 +1490,8 @@ async fn test_active_co_can_perform_crypto_operations() -> KResult<()> {
     let plaintext = b"hello from the CO";
     let encrypt_req = Encrypt {
         unique_identifier: Some(UniqueIdentifier::TextString(key_uid.clone())),
-        cryptographic_parameters: None,
         data: Some(plaintext.to_vec().into()),
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
+        ..Default::default()
     };
     let enc_resp = kms.encrypt(encrypt_req, &UserId::from(alice)).await.expect(
         "Active CO must be able to encrypt — CO role is a superset of Operator \
@@ -1516,14 +1511,10 @@ async fn test_active_co_can_perform_crypto_operations() -> KResult<()> {
     // Pass IV and tag separately, as required by the KMIP decrypt operation.
     let decrypt_req = Decrypt {
         unique_identifier: Some(UniqueIdentifier::TextString(key_uid.clone())),
-        cryptographic_parameters: None,
         data: Some(ciphertext),
         i_v_counter_nonce: iv,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
         authenticated_encryption_tag: tag,
+        ..Default::default()
     };
     let dec_resp = kms
         .decrypt(decrypt_req, &UserId::from(alice))
@@ -1613,10 +1604,8 @@ async fn test_co_cannot_get_sensitive_key_without_wrapping() -> KResult<()> {
     // Alice (active CO and owner) tries to Get her own key without a wrapping specification.
     let get_req = Get {
         unique_identifier: Some(UniqueIdentifier::TextString(key_uid.clone())),
-        key_format_type: None,
-        key_wrap_type: None,
-        key_compression_type: None,
         key_wrapping_specification: None, // ← no wrapping → must be denied
+        ..Default::default()
     };
 
     let result = Box::pin(crate::core::operations::get(
@@ -2354,9 +2343,9 @@ async fn test_undo_refuses_ceremony_split_key() -> KResult<()> {
 #[tokio::test]
 async fn test_split_and_join_store_keys_wrapped_by_server_kek() -> KResult<()> {
     let alice = "alice@example.com";
-    let (kms, kek_id) = test_kms_with_kek(alice, || {
+    let (kms, kek_id) = Box::pin(test_kms_with_kek(alice, || {
         base_ceremony_conf(vec![alice.to_owned()], false, None)
-    })
+    }))
     .await?;
     let owner = UserId::from(alice);
 

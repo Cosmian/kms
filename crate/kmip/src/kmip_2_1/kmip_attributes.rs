@@ -18,8 +18,8 @@ use crate::{
             CertificateAttributes, CryptographicAlgorithm, CryptographicDomainParameters,
             CryptographicParameters, DigitalSignatureAlgorithm, KeyFormatType, Link, LinkType,
             LinkedObjectIdentifier, Name, NistKeyType, ObjectGroupMember, OpaqueDataType,
-            ProtectionLevel, ProtectionStorageMasks, RandomNumberGenerator, Tag, UniqueIdentifier,
-            VENDOR_ATTR_AAD, VendorAttribute,
+            ProtectionLevel, ProtectionStorageMasks, RandomNumberGenerator, RotateName, Tag,
+            UniqueIdentifier, VENDOR_ATTR_AAD, VendorAttribute,
         },
     },
     time_utils::{creation_time, time_normalize},
@@ -403,11 +403,10 @@ pub struct Attributes {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotate_latest: Option<bool>,
 
-    /// The Rotate Name attribute specifies the name of the rotation. This attribute
-    /// SHALL be used to specify the algorithm and/or template to be used for the
-    /// rotation.
+    /// The Rotate Name attribute identifies a set of managed objects that have been
+    /// rotated ([KMIP 2.1], Section 4.53, "Rotate Name").
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rotate_name: Option<String>,
+    pub rotate_name: Option<RotateName>,
 
     /// The Rotate Offset attribute specifies the time offset between the Creation
     /// Date and the Rotation Date of a Managed Cryptographic Object, measured in
@@ -750,8 +749,7 @@ impl Attributes {
         })?;
 
         // In non-FIPS mode, Unrestricted can be allowed.
-        #[cfg(feature = "non-fips")]
-        let flag = flag | CryptographicUsageMask::Unrestricted;
+        let flag = allow_unrestricted(flag);
 
         Ok((usage_mask & flag).bits() != 0)
     }
@@ -1526,10 +1524,9 @@ pub enum Attribute {
     /// rotated Managed Objects (KMIP 2.1 §4.52). Set by the server; not modifiable by client.
     RotateLatest(bool),
 
-    /// The Rotate Name attribute specifies the name of the rotation. This attribute
-    /// SHALL be used to specify the algorithm and/or template to be used for the
-    /// rotation.
-    RotateName(String),
+    /// The Rotate Name attribute identifies a set of managed objects that have been
+    /// rotated ([KMIP 2.1], Section 4.53, "Rotate Name").
+    RotateName(RotateName),
 
     /// The Rotate Offset attribute specifies the time offset between the Creation
     /// Date and the Rotation Date of a Managed Cryptographic Object, measured in
@@ -1578,6 +1575,27 @@ pub enum Attribute {
 }
 
 impl Attribute {
+    /// The `Attributes` field name and value when this is one of the Date attributes a Locate
+    /// range can restrict (see `LOCATE_DATE_ATTRIBUTES`).
+    #[must_use]
+    pub const fn as_date(&self) -> Option<(&'static str, OffsetDateTime)> {
+        Some(match self {
+            Self::ActivationDate(d) => ("ActivationDate", *d),
+            Self::ArchiveDate(d) => ("ArchiveDate", *d),
+            Self::CompromiseDate(d) => ("CompromiseDate", *d),
+            Self::CompromiseOccurrenceDate(d) => ("CompromiseOccurrenceDate", *d),
+            Self::DeactivationDate(d) => ("DeactivationDate", *d),
+            Self::DestroyDate(d) => ("DestroyDate", *d),
+            Self::InitialDate(d) => ("InitialDate", *d),
+            Self::LastChangeDate(d) => ("LastChangeDate", *d),
+            Self::OriginalCreationDate(d) => ("OriginalCreationDate", *d),
+            Self::ProcessStartDate(d) => ("ProcessStartDate", *d),
+            Self::ProtectStopDate(d) => ("ProtectStopDate", *d),
+            Self::RotateDate(d) => ("RotateDate", *d),
+            _ => return None,
+        })
+    }
+
     /// Existing KMIP 2.1 tag, or `None` for vendor attributes and legacy `AttributeIndex`.
     #[must_use]
     pub const fn tag(&self) -> Option<Tag> {
@@ -2187,12 +2205,31 @@ impl Attributes {
         new_attrs.initial_date = Some(creation_time()?);
         new_attrs.last_change_date = Some(now);
         if let Some(secs) = offset {
-            let activation_date = now + Duration::seconds(secs);
+            // A stored Rotate Offset or a client Offset can leave the supported date range
+            let out_of_range = || {
+                KmipError::InvalidKmip21Value(
+                    ErrorReason::Invalid_Field,
+                    format!("Offset {secs}s moves a date out of the supported range"),
+                )
+            };
+            let shift_date = |date: OffsetDateTime, shift: Duration| {
+                date.checked_add(shift).ok_or_else(out_of_range)
+            };
+            let activation_date = shift_date(now, Duration::seconds(secs))?;
             if let Some(old_activation) = self.activation_date {
                 let shift = activation_date - old_activation;
-                new_attrs.process_start_date = self.process_start_date.map(|d| d + shift);
-                new_attrs.protect_stop_date = self.protect_stop_date.map(|d| d + shift);
-                new_attrs.deactivation_date = self.deactivation_date.map(|d| d + shift);
+                new_attrs.process_start_date = self
+                    .process_start_date
+                    .map(|d| shift_date(d, shift))
+                    .transpose()?;
+                new_attrs.protect_stop_date = self
+                    .protect_stop_date
+                    .map(|d| shift_date(d, shift))
+                    .transpose()?;
+                new_attrs.deactivation_date = self
+                    .deactivation_date
+                    .map(|d| shift_date(d, shift))
+                    .transpose()?;
             }
             new_attrs.activation_date = Some(activation_date);
         }
@@ -2200,6 +2237,18 @@ impl Attributes {
 
         Ok(new_attrs)
     }
+}
+
+/// In non-FIPS mode a usage flag is also satisfied by the `Unrestricted` bit.
+#[cfg(feature = "non-fips")]
+fn allow_unrestricted(flag: CryptographicUsageMask) -> CryptographicUsageMask {
+    flag | CryptographicUsageMask::Unrestricted
+}
+
+/// FIPS mode has no `Unrestricted` usage.
+#[cfg(not(feature = "non-fips"))]
+const fn allow_unrestricted(flag: CryptographicUsageMask) -> CryptographicUsageMask {
+    flag
 }
 
 /// Deserializes the multi-instance `Digest` attribute.
@@ -2231,6 +2280,25 @@ where
 mod tests {
     use super::Attribute;
     use crate::kmip_2_1::kmip_types::{ProtectionStorageMasks, Tag};
+
+    /// An Offset that leaves the supported date range is an error, not a panic.
+    #[test]
+    fn for_replacement_rejects_an_out_of_range_offset() {
+        let attributes = super::Attributes::default();
+        for secs in [i64::MAX, i64::MIN] {
+            assert!(
+                matches!(
+                    attributes.for_replacement("old", Some(secs)),
+                    Err(crate::error::KmipError::InvalidKmip21Value(..))
+                ),
+                "{secs}"
+            );
+        }
+        assert!(matches!(
+            attributes.for_replacement("old", Some(3600)),
+            Ok(replacement) if replacement.activation_date.is_some()
+        ));
+    }
 
     #[test]
     fn attribute_variants_use_spec_tag_names() {

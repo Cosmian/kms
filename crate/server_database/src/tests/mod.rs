@@ -7,6 +7,7 @@ use self::{
     database_tests::{crud, get_or_insert_parameter, tx_and_list, upsert},
     find_attributes_test::find_attributes,
     json_access_test::json_access,
+    locate_index_test::{attribute_index_reconcile_test, locate_index},
     owner_test::owner,
     permissions_test::permissions,
     tagging_tests::tags,
@@ -25,10 +26,11 @@ use crate::{
     tests::{
         database_tests::{
             atomic, block_cipher_mode_migration_after_json_deserialization, compare_and_swap_test,
-            count_non_destroyed_keys_test, create_duplicate_uid_test, event_notifications_test,
-            find_due_for_rotation_test, find_with_options_test, gcm_invocations_orphan_purge_test,
-            gcm_invocations_test, key_inventory_test, lifecycle_state_contract_test,
-            ui_session_revocation_test, update_if_version_test, wrapping_key_link_test,
+            count_non_destroyed_keys_test, create_duplicate_uid_test, derivation_reservations_test,
+            event_notifications_test, find_due_for_rotation_test, find_with_options_test,
+            gcm_invocations_orphan_purge_test, gcm_invocations_test, key_inventory_test,
+            lifecycle_state_contract_test, ui_session_revocation_test, update_if_version_test,
+            wrapping_key_link_test,
         },
         list_uids_for_tags_test::list_uids_for_tags_test,
     },
@@ -38,6 +40,7 @@ mod database_tests;
 mod find_attributes_test;
 mod json_access_test;
 mod list_uids_for_tags_test;
+mod locate_index_test;
 mod owner_test;
 mod permissions_test;
 #[cfg(feature = "non-fips")]
@@ -125,6 +128,7 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     test_protected_parameters().await?;
     Box::pin(json_access(&get_redis_with_findex().await?)).await?;
     find_attributes(&get_redis_with_findex().await?).await?;
+    locate_index(&get_redis_with_findex().await?).await?;
     owner(&get_redis_with_findex().await?).await?;
     permissions(&get_redis_with_findex().await?).await?;
     Box::pin(tags(&get_redis_with_findex().await?, false)).await?;
@@ -146,6 +150,25 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     gcm_invocations_orphan_purge_test(&get_redis_fixed_key(true).await?, || {
         get_redis_fixed_key(false)
     })
+    .await?;
+    derivation_reservations_test(&get_redis_fixed_key(true).await?, || {
+        get_redis_fixed_key(false)
+    })
+    .await?;
+    let redis = get_redis_fixed_key(true).await?;
+    attribute_index_reconcile_test(
+        &redis,
+        |uid| {
+            let redis = &redis;
+            async move { redis.drop_attribute_keywords(&uid).await }
+        },
+        // what `Database::instantiate` runs at every start
+        || async {
+            let reopened = get_redis_fixed_key(false).await?;
+            reopened.backfill_attribute_index().await?;
+            Ok(reopened)
+        },
+    )
     .await?;
     crate::stores::redis::redis_with_findex::tests::test_db_redis_revoked_ceremony_record_is_tombstoned()
         .await?;
@@ -177,6 +200,7 @@ pub(crate) async fn test_db_sqlite() -> DbResult<()> {
     }
     Box::pin(json_access(&get_sqlite(&db_file).await?)).await?;
     find_attributes(&get_sqlite(&db_file).await?).await?;
+    locate_index(&get_sqlite(&db_file).await?).await?;
     owner(&get_sqlite(&db_file).await?).await?;
     permissions(&get_sqlite(&db_file).await?).await?;
     Box::pin(tags(&get_sqlite(&db_file).await?, true)).await?;
@@ -201,6 +225,24 @@ pub(crate) async fn test_db_sqlite() -> DbResult<()> {
     gcm_invocations_orphan_purge_test(&get_sqlite(&db_file).await?, || {
         SqlitePool::instantiate(&db_file, false, None)
     })
+    .await?;
+    derivation_reservations_test(&get_sqlite(&db_file).await?, || {
+        SqlitePool::instantiate(&db_file, false, None)
+    })
+    .await?;
+    attribute_index_reconcile_test(
+        &get_sqlite(&db_file).await?,
+        |uid| async {
+            let uid = uid;
+            rusqlite::Connection::open(&db_file)?.execute_batch(&format!(
+                "DELETE FROM object_attributes WHERE id = '{uid}'; \
+                 INSERT INTO object_attributes (id, name, inst, value) \
+                 VALUES ('orphan-{uid}', 'ObjectType', 0, 'x')"
+            ))?;
+            Ok(())
+        },
+        || SqlitePool::instantiate(&db_file, false, None),
+    )
     .await?;
     Ok(())
 }
@@ -246,6 +288,7 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     // log_init(Some("trace"));
     Box::pin(json_access(&get_pgsql().await?)).await?;
     find_attributes(&get_pgsql().await?).await?;
+    locate_index(&get_pgsql().await?).await?;
     owner(&get_pgsql().await?).await?;
     permissions(&get_pgsql().await?).await?;
     Box::pin(tags(&get_pgsql().await?, true)).await?;
@@ -275,6 +318,33 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
         )
         .await
     })
+    .await?;
+    derivation_reservations_test(&get_pgsql().await?, || async {
+        PgPool::instantiate(
+            option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms"),
+            false,
+            None,
+        )
+        .await
+    })
+    .await?;
+    let pg_url =
+        option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms");
+    attribute_index_reconcile_test(
+        &get_pgsql().await?,
+        |uid| async move {
+            sql_migration_tests::postgres_client(pg_url)
+                .await?
+                .batch_execute(&format!(
+                    "DELETE FROM object_attributes WHERE id = '{uid}'; \
+                     INSERT INTO object_attributes (id, name, inst, value) \
+                     VALUES ('orphan-{uid}', 'ObjectType', 0, 'x')"
+                ))
+                .await?;
+            Ok(())
+        },
+        || PgPool::instantiate(pg_url, false, None),
+    )
     .await?;
     Ok(())
 }
@@ -1150,6 +1220,76 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         }
     }
 
+    // S10: `derivation_reservations` replicates, so a derivation reserved in one region is
+    // refused in the other. While partitioned, both regions can reserve the same tuple (the lag
+    // window); the identical rows then converge.
+    let keyset = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    let master = format!("{keyset}@1");
+    let digest = "c".repeat(64);
+    if !pg1
+        .reserve_derivation(&master, &keyset, &digest, 256, 1)
+        .await?
+    {
+        return Err(DbError::ServerError(
+            "S10 pg1: a fresh derivation tuple was refused".to_owned(),
+        ));
+    }
+    sync_both(&pg1, &pg2).await?;
+    if pg2
+        .reserve_derivation(&master, &keyset, &digest, 256, 1)
+        .await?
+    {
+        return Err(DbError::ServerError(
+            "S10: derivation_reservations was not replicated".to_owned(),
+        ));
+    }
+    set_replication(&pg1, &pg2, false).await?;
+    pg1.reserve_derivation(&master, &keyset, &digest, 256, 2)
+        .await?;
+    pg2.reserve_derivation(&master, &keyset, &digest, 256, 2)
+        .await?;
+    set_replication(&pg1, &pg2, true).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        let max = pg.max_derivation_counter(&keyset, &digest, 256).await?;
+        if max != Some(2)
+            || pg
+                .reserve_derivation(&master, &keyset, &digest, 256, 2)
+                .await?
+        {
+            return Err(DbError::ServerError(format!(
+                "S10 {name}: concurrent reservations did not converge (max {max:?})"
+            )));
+        }
+    }
+
+    // S11: `object_attributes` replicates, so Locate on a custom attribute finds an object
+    // written in the other region, and two objects created concurrently while partitioned are
+    // both found everywhere.
+    let value = Uuid::new_v4().to_string();
+    let uid = locate_index_test::create_with_custom_attribute(&pg1, &value).await?;
+    sync_both(&pg1, &pg2).await?;
+    if locate_index_test::locate_by_custom_attribute(&pg2, &value).await? != HashSet::from([uid]) {
+        return Err(DbError::ServerError(
+            "S11: object_attributes was not replicated".to_owned(),
+        ));
+    }
+    let value = Uuid::new_v4().to_string();
+    set_replication(&pg1, &pg2, false).await?;
+    let a = locate_index_test::create_with_custom_attribute(&pg1, &value).await?;
+    let b = locate_index_test::create_with_custom_attribute(&pg2, &value).await?;
+    set_replication(&pg1, &pg2, true).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        if locate_index_test::locate_by_custom_attribute(pg, &value).await?
+            != HashSet::from([a.clone(), b.clone()])
+        {
+            return Err(DbError::ServerError(format!(
+                "S11 {name}: concurrent objects with one custom attribute value were not both found"
+            )));
+        }
+    }
+
     // Grants: whole-row last-update-wins is the accepted contract; the nodes must agree and
     // the row is either gone or holds both operations.
     let uid = new_object(false).await?;
@@ -1188,6 +1328,7 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
     Box::pin(json_access(&get_mysql().await?)).await?;
     find_attributes(&get_mysql().await?).await?;
+    locate_index(&get_mysql().await?).await?;
     owner(&get_mysql().await?).await?;
     permissions(&get_mysql().await?).await?;
     Box::pin(tags(&get_mysql().await?, true)).await?;
@@ -1217,6 +1358,35 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
         )
         .await
     })
+    .await?;
+    derivation_reservations_test(&get_mysql().await?, || async {
+        MySqlPool::instantiate(
+            option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms"),
+            false,
+            None,
+        )
+        .await
+    })
+    .await?;
+    let mysql_url = option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms");
+    attribute_index_reconcile_test(
+        &get_mysql().await?,
+        |uid| async move {
+            let mut conn = mysql_async::Conn::new(mysql_async::Opts::from_url(mysql_url)?).await?;
+            mysql_async::prelude::Queryable::query_drop(
+                &mut conn,
+                format!(
+                    "DELETE FROM object_attributes WHERE id = '{uid}'; \
+                     INSERT INTO object_attributes (id, name, inst, value) \
+                     VALUES ('orphan-{uid}', 'ObjectType', 0, 'x')"
+                ),
+            )
+            .await?;
+            conn.disconnect().await?;
+            Ok(())
+        },
+        || MySqlPool::instantiate(mysql_url, false, None),
+    )
     .await?;
     Box::pin(sql_migration_tests::mysql_migration_scenarios()).await?;
     Ok(())
@@ -1412,6 +1582,32 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
         ));
     }
 
+    // G7c: a derivation tuple reserved on one node is refused on the other, and a concurrent
+    // reservation of the same tuple on both nodes is won by exactly one (certification).
+    let keyset = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    let master = format!("{keyset}@1");
+    let digest = "c".repeat(64);
+    if !my1
+        .reserve_derivation(&master, &keyset, &digest, 256, 1)
+        .await?
+        || my2
+            .reserve_derivation(&master, &keyset, &digest, 256, 1)
+            .await?
+    {
+        return Err(DbError::ServerError(
+            "G7c: derivation_reservations was not replicated".to_owned(),
+        ));
+    }
+    let (r1, r2) = tokio::join!(
+        my1.reserve_derivation(&master, &keyset, &digest, 256, 2),
+        my2.reserve_derivation(&master, &keyset, &digest, 256, 2)
+    );
+    if !(r1? ^ r2?) {
+        return Err(DbError::ServerError(
+            "G7c: a concurrent derivation reservation was not won by exactly one node".to_owned(),
+        ));
+    }
+
     // G8: grants: read-modify-write can lose one side (as on PostgreSQL), but the nodes agree.
     let uid = new_object(false).await?;
     let alice = UserId::from("alice");
@@ -1437,6 +1633,22 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
         return Err(DbError::ServerError(format!(
             "read_access did not converge: my1={perm1:?}, my2={perm2:?}"
         )));
+    }
+
+    // G10: `object_attributes` replicates synchronously: an object written on one node is found
+    // by its custom attribute on the other, and objects created concurrently on both are all found.
+    let value = Uuid::new_v4().to_string();
+    let (a, b) = tokio::join!(
+        locate_index_test::create_with_custom_attribute(&my1, &value),
+        locate_index_test::create_with_custom_attribute(&my2, &value)
+    );
+    let both = HashSet::from([a?, b?]);
+    for (name, my) in [("my1", &my1), ("my2", &my2)] {
+        if locate_index_test::locate_by_custom_attribute(my, &value).await? != both {
+            return Err(DbError::ServerError(format!(
+                "G10 {name}: object_attributes did not replicate"
+            )));
+        }
     }
 
     // G9: scheduled jobs are mutually exclusive across the two Galera nodes.

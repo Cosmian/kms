@@ -319,9 +319,7 @@ async fn characterization_revoke_destroyed_key_with_compromise_becomes_destroyed
     kms.destroy(
         Destroy {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-            remove: false,
-            cascade: false,
-            expected_object_type: None,
+            ..Default::default()
         },
         &user,
     )
@@ -642,14 +640,27 @@ mod hsm_stub {
             stub()
         }
 
-        async fn set_key_dates(
+        async fn set_key_validity_dates(
             &self,
             _slot_id: usize,
             _key_id: &[u8],
-            _start_date: Option<time::Date>,
-            _end_date: Option<time::Date>,
+            _start: Option<time::Date>,
+            _end: Option<time::Date>,
         ) -> InterfaceResult<()> {
             stub()
+        }
+
+        async fn set_key_rotation_schedule(
+            &self,
+            _slot_id: usize,
+            _key_id: &[u8],
+            _schedule: cosmian_kms_interfaces::RotationSchedule,
+        ) -> InterfaceResult<()> {
+            stub()
+        }
+
+        fn supports_key_dates(&self) -> bool {
+            false
         }
 
         async fn set_key_label(

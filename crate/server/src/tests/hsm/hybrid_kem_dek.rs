@@ -638,9 +638,6 @@ async fn ttlv_wrapped_import(alg: Alg) -> KResult<()> {
             .export(
                 Export {
                     unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-                    key_format_type: None,
-                    key_compression_type: None,
-                    key_wrap_type: None,
                     key_wrapping_specification: Some(KeyWrappingSpecification {
                         wrapping_method: WrappingMethod::Encrypt,
                         encryption_key_information: Some(EncryptionKeyInformation {
@@ -650,6 +647,7 @@ async fn ttlv_wrapped_import(alg: Alg) -> KResult<()> {
                         encoding_option: Some(EncodingOption::TTLVEncoding),
                         ..Default::default()
                     }),
+                    ..Default::default()
                 },
                 &UserId::from(owner.as_str()),
             )

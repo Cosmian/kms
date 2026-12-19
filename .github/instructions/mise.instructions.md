@@ -126,7 +126,7 @@ Never assume `common.sh` is already loaded; always guard the source.
 
 ## Available shared libraries — reuse before writing new code
 
-Check what the nearest related task sources, then search [.mise/lib/](../../.mise/lib/) before writing a helper. Reuse the existing port-wait, port-allocation and SHA-256 helpers. Do not add callers of the legacy `kms_write_config`; use a complete fixture per [rule 4.20](test-configs.instructions.md).
+Check what the nearest related task sources, then search [.mise/lib/](../../.mise/lib/) before writing a helper. Reuse the existing port-wait (`wait_for_port`, `kms_wait_ready`), port-allocation (`kms_pick_free_port`), SHA-256, TOML override (`set_toml_value`), JSON extraction (`json_field`), regex assertion (`assert_contains`), pnpm (`run_pnpm`), HTTP (`kmip_post`, `kv_status` in [.mise/lib/kms_server.sh](../../.mise/lib/kms_server.sh)), PKCS#11 (`create_rsa_keypair` in [.mise/lib/pkcs11_helpers.sh](../../.mise/lib/pkcs11_helpers.sh)), and `ckms` ([.mise/lib/ckms.sh](../../.mise/lib/ckms.sh): `ckms`, `ckms_run`, `ckms_json`, `ckms_run_fail`, `extract_uid`) helpers. Do not add callers of the legacy `kms_write_config`; use a complete fixture per [rule 4.20](test-configs.instructions.md).
 
 ## Test leaves — `skip_test`, `run_test_leaves`
 
@@ -318,3 +318,7 @@ image catalog). In a task or script:
 4. End with `print_success "…"` on the happy path.
 5. For a test, create it under `.mise/tasks/test/<group>/`, start with the leaf prologue and list it in the group `_default` (see § Test leaves).
 6. If a non-test task orchestrates sub-tasks, use the `run_step` aggregator pattern.
+
+## Benchmark regression threshold
+
+`bench:compare` flags a regression at 5% (`.github/workflows/perf-benchmark.yml`, `.mise/tasks/bench/README.md`). That value is a project decision: never raise it, give Criterion its own looser threshold, exclude benchmarks or widen the noise rule to turn a run green. A flagged benchmark is reported and investigated, not silenced.

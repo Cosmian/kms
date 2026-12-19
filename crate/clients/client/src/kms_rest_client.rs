@@ -20,12 +20,14 @@ use cosmian_kms_client_utils::reexport::{
             SignatureVerify, SignatureVerifyResponse, StatusResponse, Validate, ValidateResponse,
         },
     },
-    cosmian_kms_access::access::{
-        Access, AccessRightsObtainedResponse, ObjectOwnedResponse, SuccessResponse,
-        UserAccessResponse,
-    },
-    cosmian_kms_access::events::{
-        CreateEventSubscription, CreatedEventSubscription, EventDeadLetter, EventSubscription,
+    cosmian_kms_access::{
+        access::{
+            Access, AccessRightsObtainedResponse, ObjectOwnedResponse, SuccessResponse,
+            UserAccessResponse,
+        },
+        events::{
+            CreateEventSubscription, CreatedEventSubscription, EventDeadLetter, EventSubscription,
+        },
     },
 };
 use cosmian_logger::{info, trace};

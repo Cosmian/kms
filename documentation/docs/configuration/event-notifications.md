@@ -8,22 +8,7 @@ JSON document, signed with HMAC-SHA256.
 Notifications are disabled by default. They are published after the operation succeeded and
 never block or fail it: a slow or unreachable receiver only delays its own delivery.
 
-```mermaid
-sequenceDiagram
-    participant C as KMIP client
-    participant K as KMS operation
-    participant Q as Event queue
-    participant D as Dispatcher
-    participant W as Webhook
-    C->>K: Revoke
-    K-->>C: RevokeResponse
-    K->>Q: revoked event
-    Q->>D: event
-    D->>W: POST signed CloudEvent
-    W-->>D: 503
-    D->>W: retry with backoff
-    W-->>D: 200
-```
+![Delivery of a revoked event to a webhook, with a retry](diagrams/event-notifications_delivery.svg)
 
 ## Events
 

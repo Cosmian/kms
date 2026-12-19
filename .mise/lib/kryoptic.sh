@@ -218,7 +218,7 @@ activates the FIPS provider, kryoptic and the KMS share fips.so and the KMS RNG 
 }
 # Setup Kryoptic configuration pointing to an SQLite-backed token database.
 # Usage: kryoptic_setup <state_dir>
-# Sets: KRYOPTIC_CONF, KRYOPTIC_HSM_SLOT_ID, HSM_USER_PASSWORD (exported)
+# Sets: KRYOPTIC_CONF, KRYOPTIC_HSM_SLOT_ID, KRYOPTIC_HSM_SLOT_ID_2, HSM_USER_PASSWORD (exported)
 kryoptic_setup() {
   local state_dir="$1"
   rm -rf "$state_dir"
@@ -232,14 +232,22 @@ kryoptic_setup() {
 slot = 1
 dbtype = "sqlite"
 dbargs = "${db_path}"
+
+# second token, for the two-slot key distribution tests (HSM_SLOT_ID_2)
+[[slots]]
+slot = 2
+dbtype = "sqlite"
+dbargs = "${db_path}.2"
 EOF
 
   KRYOPTIC_CONF="$conf_path"
   KRYOPTIC_HSM_SLOT_ID=1
+  KRYOPTIC_HSM_SLOT_ID_2=2
   HSM_USER_PASSWORD="12345678"
 
   export KRYOPTIC_CONF
   export KRYOPTIC_HSM_SLOT_ID
+  export KRYOPTIC_HSM_SLOT_ID_2
   export HSM_USER_PASSWORD
   print_status "Kryoptic token configured at slot ${KRYOPTIC_HSM_SLOT_ID} with config ${KRYOPTIC_CONF}"
 }

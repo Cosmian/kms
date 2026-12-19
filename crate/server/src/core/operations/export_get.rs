@@ -4,7 +4,8 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         KmipError, SensitiveBytes,
         kmip_0::kmip_types::{
-            CertificateType, CryptographicUsageMask, ErrorReason, KeyWrapType, State,
+            CertificateType, CryptographicUsageMask, ErrorReason, KeyWrapType, ProtocolVersion,
+            State,
         },
         kmip_2_1::{
             KmipOperation,
@@ -13,8 +14,8 @@ use cosmian_kms_server_database::reexport::{
             kmip_objects::{Certificate, Object, ObjectType, PrivateKey},
             kmip_operations::{Export, ExportResponse},
             kmip_types::{
-                CryptographicAlgorithm, KeyCompressionType, KeyFormatType, LinkType,
-                UniqueIdentifier,
+                CryptographicAlgorithm, EncodingOption, KeyCompressionType, KeyFormatType,
+                LinkType, UniqueIdentifier,
             },
         },
     },
@@ -48,13 +49,28 @@ use crate::{
         },
         retrieve_object_utils::retrieve_object_for_operation,
         uid_utils::{ObjectHandle, from_request},
-        wrapping::wrap_object,
+        wrapping::{wrap_object, wrap_sensitive_hsm_key},
     },
     error::KmsError,
     kms_bail,
     middlewares::UserId,
     result::{KResult, KResultHelper},
 };
+
+/// A sensitive HSM symmetric key requested with a wrapping specification leaves the HSM only
+/// through `C_WrapKey` (see `wrap_sensitive_hsm_key`), not through a read of its value: under a
+/// KMS RSA public key held in the HSM as a trusted copy, or under an HSM key of the same slot.
+/// Only secret keys: PKCS#11 OAEP and AES-KW/KWP wrap secret keys, and exporting HSM private keys
+/// is not offered.
+fn is_hsm_side_wrap(
+    owm: &ObjectWithMetadata,
+    key_wrapping_specification: &Option<KeyWrappingSpecification>,
+) -> bool {
+    ObjectHandle::from(owm.id()).is_hsm()
+        && owm.attributes().sensitive == Some(true)
+        && owm.object().object_type() == ObjectType::SymmetricKey
+        && key_wrapping_specification.is_some()
+}
 
 /// Validate that the object may be exported/retrieved given its Sensitive,
 /// Extractable, and `NeverExtractable` attributes.
@@ -97,9 +113,11 @@ pub(crate) fn check_extractable_and_sensitive(
     };
 
     // A sensitive HSM key is never readable by the KMS (the HSM refuses CKA_VALUE and the object
-    // is an empty stub) and the KMS never calls C_WrapKey, so wrapping cannot get it out either.
+    // is an empty stub): it leaves the HSM only through `wrap_sensitive_hsm_key`
+    // (C_WrapKey), handled in `export_get` after the state checks.
     let is_hsm = ObjectHandle::from(owm.id()).is_hsm();
-    if owm.attributes().sensitive == Some(true) && (!is_wrapped || is_hsm) {
+    let trusted_wrap = !is_pkcs12 && is_hsm_side_wrap(owm, key_wrapping_specification);
+    if owm.attributes().sensitive == Some(true) && !trusted_wrap && (!is_wrapped || is_hsm) {
         return Err(KmsError::Kmip21Error(
             ErrorReason::Sensitive,
             "DENIED".to_owned(),
@@ -120,15 +138,61 @@ pub(crate) fn check_extractable_and_sensitive(
     Ok(())
 }
 
+/// An `hsm-bound` object (an HSM-derived key wrapped under a distribution KEK) leaves the KMS
+/// only as stored: that wrapped file is the distribution artifact. Opening or re-wrapping it
+/// would put its plaintext in KMS memory.
+fn check_hsm_bound(owm: &ObjectWithMetadata, request: &Export, vendor_id: &str) -> KResult<()> {
+    if owm.attributes().is_hsm_bound(vendor_id)
+        && (request.key_wrapping_specification.is_some()
+            || request.key_wrap_type == Some(KeyWrapType::NotWrapped))
+    {
+        return Err(KmsError::NotSupported(format!(
+            "object {} is hsm-bound: it cannot be exported unwrapped or re-wrapped, only as \
+             stored; it can only be unwrapped inside an HSM (Import with an hsm:: unique \
+             identifier)",
+            owm.id()
+        )));
+    }
+    Ok(())
+}
+
+/// The `hsm-bound` marker is client-settable on Import/Register/Create, so it exempts an object
+/// from the extractable check only when the object is stored wrapped under a distribution KEK,
+/// which no KMS path can open. Fails closed: an unreadable KEK template means no exemption.
+async fn is_distribution_artifact(kms: &KMS, owm: &ObjectWithMetadata) -> bool {
+    if !owm.attributes().is_hsm_bound(kms.vendor_id()) {
+        return false;
+    }
+    let Some(kek_uid) = owm.object().wrapping_key_uid() else {
+        return false;
+    };
+    let ObjectHandle::Hsm { prefix, .. } = ObjectHandle::from(kek_uid.as_str()) else {
+        return false;
+    };
+    let oracles = kms.crypto_oracles.read().await;
+    match oracles.get(prefix) {
+        Some(oracle) => oracle.is_distribution_kek(&kek_uid).await.unwrap_or(false),
+        None => false,
+    }
+}
+
 /// Export an object
 ///
 /// This function is used by the KMIP Export and Get operations
-pub(crate) async fn export_get(
+pub(crate) async fn export_get_with_protocol_version(
     kms: &KMS,
     request: impl Into<Export>,
     operation_type: KmipOperation,
     user: &UserId,
+    protocol_version: Option<ProtocolVersion>,
 ) -> KResult<ExportResponse> {
+    let strip_kmip2_0_rotate = matches!(
+        protocol_version,
+        Some(ProtocolVersion {
+            protocol_version_major: 2,
+            protocol_version_minor: 0,
+        })
+    );
     let request: Export = request.into();
     if request
         .key_compression_type
@@ -153,13 +217,25 @@ pub(crate) async fn export_get(
     // Log basic object metadata before any processing
     trace!(target: "kmip", "retrieved object uid={} type={:?} state={:?} key_fmt={:?}",
         owm.id(), owm.object().object_type(), owm.state(), owm.object().key_block().ok().map(|kb| kb.key_format_type));
-
-    check_extractable_and_sensitive(&owm, &request.key_wrapping_specification, false)?;
+    check_hsm_bound(&owm, &request, kms.vendor_id())?;
+    // An `hsm-bound` key is Sensitive and not Extractable (its plaintext never leaves the HSM), yet
+    // its stored, KEK-wrapped file is the distribution artifact: `check_hsm_bound` restricted the
+    // request to that file.
+    if !is_distribution_artifact(kms, &owm).await {
+        check_extractable_and_sensitive(&owm, &request.key_wrapping_specification, false)?;
+    }
 
     // Revoked (Deactivated / Compromised) objects must NOT be accessible via Get (without
     // allow_revoked). The client uses Export with allow_revoked=true when retrieval of a revoked
     // object is explicitly requested. Enforce denial only for Get so that Export path continues
     if operation_type == KmipOperation::Get && matches!(owm.state(), State::Deactivated) {
+        // the client only gets the generic DENIED: say why in the server log (a rotation leaves
+        // the previous version Deactivated, partners must target the Active one)
+        info!(
+            "Get of {} refused for {user}: the object is Deactivated; use Export (ckms \
+             --allow-revoked) or target the Active version",
+            owm.id()
+        );
         return Err(KmsError::Kmip21Error(
             ErrorReason::Permission_Denied,
             "DENIED".to_owned(),
@@ -194,10 +270,41 @@ pub(crate) async fn export_get(
     };
     // The collected set describes the requested object; a PKCS#12 export of a certificate
     // returns its private key instead, with that key's attributes.
-    let response_attributes = |uid: &str, attributes: Attributes| match export_attributes {
-        Some((id, collected)) if id == uid => collected,
-        _ => attributes,
+    let build_response = |uid: String, mut object: Object, attributes: Attributes| {
+        let mut attrs = match export_attributes {
+            Some((id, collected)) if id == uid => collected,
+            _ => attributes,
+        };
+        if strip_kmip2_0_rotate {
+            super::message::clear_kmip2_1_only_attributes(&mut attrs);
+            super::message::clear_object_kv_kmip2_1_only_attributes(&mut object);
+        }
+        ExportResponse {
+            object_type: object.object_type(),
+            attributes: attrs,
+            unique_identifier: UniqueIdentifier::TextString(uid),
+            object,
+        }
     };
+
+    // A sensitive HSM key leaves the HSM only through C_WrapKey (under the HSM copy of a KMS
+    // public key or an HSM key of the same slot); the state checks above apply as for any other key
+    if let ObjectHandle::Hsm { prefix, .. } = ObjectHandle::from(owm.id())
+        && is_hsm_side_wrap(&owm, &request.key_wrapping_specification)
+        && let Some(kws) = &request.key_wrapping_specification
+    {
+        let object = Box::pin(wrap_sensitive_hsm_key(
+            kms,
+            user,
+            owm.id(),
+            prefix,
+            owm.attributes(),
+            kws,
+        ))
+        .await?;
+        let (uid, _, attributes) = owm.into_parts();
+        return Ok(build_response(uid, object, attributes));
+    }
 
     // KMIP 2.1 §4.27-§4.28: an object registered without its Key Value (Key Value Present
     // false) is returned as registered; there is no key material to convert or wrap.
@@ -213,12 +320,7 @@ pub(crate) async fn export_get(
             ));
         }
         let (uid, object, attributes) = owm.into_parts();
-        return Ok(ExportResponse {
-            object_type: object.object_type(),
-            attributes: response_attributes(&uid, attributes),
-            unique_identifier: UniqueIdentifier::TextString(uid),
-            object,
-        });
+        return Ok(build_response(uid, object, attributes));
     }
 
     // Snapshot the original DB-form object before any response-oriented processing.
@@ -245,6 +347,7 @@ pub(crate) async fn export_get(
                 user,
                 &request,
                 &mut owm,
+                strip_kmip2_0_rotate,
             ))
             .await?;
             // KMIP Fresh semantics: once the private key material has been returned unwrapped,
@@ -276,6 +379,7 @@ pub(crate) async fn export_get(
                     &request.key_wrapping_specification,
                     kms,
                     user,
+                    strip_kmip2_0_rotate,
                 ))
                 .await?;
             }
@@ -300,6 +404,7 @@ pub(crate) async fn export_get(
                     &request.key_wrapping_specification,
                     kms,
                     user,
+                    strip_kmip2_0_rotate,
                 ))
                 .await?;
                 trace!(target: "kmip", "post-process symmetric key uid={} final_format={:?}", owm.id(), owm.object().key_block().ok().map(|kb| kb.key_format_type));
@@ -362,6 +467,7 @@ pub(crate) async fn export_get(
                             key_wrapping_specification: request.key_wrapping_specification.clone(),
                         },
                         &mut owm,
+                        strip_kmip2_0_rotate,
                     ))
                     .await?;
                 } else if *key_format_type == KeyFormatType::PKCS7 {
@@ -415,6 +521,7 @@ pub(crate) async fn export_get(
                     &request.key_wrapping_specification,
                     kms,
                     user,
+                    strip_kmip2_0_rotate,
                 ))
                 .await?;
             }
@@ -461,24 +568,34 @@ pub(crate) async fn export_get(
     );
 
     let (uid, object, attributes) = owm.into_parts();
-    Ok(ExportResponse {
-        object_type: object.object_type(),
-        attributes: response_attributes(&uid, attributes),
-        unique_identifier: UniqueIdentifier::TextString(uid),
-        object,
-    })
+    Ok(build_response(uid, object, attributes))
 }
 /// Post-process a private key
 ///
+/// Wrap `object` for a `Get` or `Export` response, clearing KMIP 2.1-only rotation
+/// attributes first when serving KMIP 2.0 so wrapped `TTLVEncoding` blobs never leak them.
+async fn wrap_export_object(
+    object: &mut Object,
+    key_wrapping_specification: &KeyWrappingSpecification,
+    kms: &KMS,
+    user: &UserId,
+    strip_kmip2_0_rotate: bool,
+) -> KResult<()> {
+    if strip_kmip2_0_rotate {
+        super::message::clear_object_kv_kmip2_1_only_attributes(object);
+    }
+    Box::pin(wrap_object(object, key_wrapping_specification, kms, user)).await
+}
+
 /// This function is used to export a private key
 /// It will wrap or unwrap the key if necessary and convert it to the requested format.
 async fn post_process_private_key(
     kms: &KMS,
     operation_type: KmipOperation,
     user: &UserId,
-
     request: &Export,
     owm: &mut ObjectWithMetadata,
+    strip_kmip2_0_rotate: bool,
 ) -> Result<(), KmsError> {
     trace!(
         "export_get_private_key: {} for operation: {}",
@@ -529,6 +646,7 @@ async fn post_process_private_key(
             },
             kms,
             user,
+            strip_kmip2_0_rotate,
         ))
         .await?;
     }
@@ -557,6 +675,7 @@ async fn post_process_active_private_key(
     key_wrapping_specification: &Option<KeyWrappingSpecification>,
     kms: &KMS,
     user: &UserId,
+    strip_kmip2_0_rotate: bool,
 ) -> KResult<()> {
     trace!("key_format_type: {key_format_type:?}",);
     // First perform any necessary unwrapping to the expected type
@@ -605,6 +724,7 @@ async fn post_process_active_private_key(
             key_format_type,
             kms,
             user,
+            strip_kmip2_0_rotate,
         ))
         .await;
     }
@@ -641,7 +761,7 @@ async fn post_process_active_private_key(
         }
         if let Some(kws) = key_wrapping_specification {
             let mut cloned = object_with_metadata.object().clone();
-            Box::pin(wrap_object(&mut cloned, kws, kms, user)).await?;
+            wrap_export_object(&mut cloned, kws, kms, user, strip_kmip2_0_rotate).await?;
             *object_with_metadata.object_mut() = cloned;
         }
         return Ok(());
@@ -699,7 +819,7 @@ async fn post_process_active_private_key(
             ))
             .await?; // ensure unwrapped first
             let mut cloned = object_with_metadata.object().clone();
-            wrap_object(&mut cloned, kws, kms, user).await?;
+            wrap_export_object(&mut cloned, kws, kms, user, strip_kmip2_0_rotate).await?;
             *object_with_metadata.object_mut() = cloned;
         } else {
             // Just ensure unwrapped if requested (normal path); no format conversion applied
@@ -781,12 +901,13 @@ async fn post_process_active_private_key(
         }
 
         // wrap the key
-        Box::pin(wrap_object(
+        wrap_export_object(
             &mut object,
             key_wrapping_specification,
             kms,
             user,
-        ))
+            strip_kmip2_0_rotate,
+        )
         .await?;
         // reassign the wrapped key
         object_with_metadata.set_object(object);
@@ -839,6 +960,7 @@ async fn process_public_key(
     key_wrapping_specification: &Option<KeyWrappingSpecification>,
     kms: &KMS,
     user: &UserId,
+    strip_kmip2_0_rotate: bool,
 ) -> KResult<()> {
     // perform any necessary unwrapping
     Box::pin(unwrap_if_requested(
@@ -876,6 +998,7 @@ async fn process_public_key(
                 key_format_type,
                 kms,
                 user,
+                strip_kmip2_0_rotate,
             ))
             .await;
         }
@@ -903,6 +1026,12 @@ async fn process_public_key(
                     {
                         *key_material = KeyMaterial::ByteString(raw_bytes.into());
                     }
+                } else if *requested == KeyFormatType::X509 && stored_fmt == KeyFormatType::PKCS8 {
+                    let key_block_mut = object_with_metadata.object_mut().key_block_mut()?;
+                    key_block_mut.key_format_type = KeyFormatType::X509;
+                    if let Ok(attrs) = key_block_mut.attributes_mut() {
+                        attrs.key_format_type = Some(KeyFormatType::X509);
+                    }
                 } else if *requested != stored_fmt {
                     kms_bail!(
                         "export: PQC key stored as {stored_fmt:?} cannot be converted to \
@@ -912,7 +1041,7 @@ async fn process_public_key(
             }
             if let Some(kws) = key_wrapping_specification {
                 let mut cloned = object_with_metadata.object().clone();
-                Box::pin(wrap_object(&mut cloned, kws, kms, user)).await?;
+                wrap_export_object(&mut cloned, kws, kms, user, strip_kmip2_0_rotate).await?;
                 *object_with_metadata.object_mut() = cloned;
             }
             return Ok(());
@@ -940,20 +1069,32 @@ async fn process_public_key(
         .context("export: unable to parse the private key to openssl")?;
 
     if let Some(key_wrapping_specification) = key_wrapping_specification {
-        // The Key Format Type designates the format of the key before it is wrapped
+        let no_encoding = key_wrapping_specification.get_encoding() == EncodingOption::NoEncoding;
+        if no_encoding && *key_format_type == Some(KeyFormatType::TransparentDSAPublicKey) {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Key_Format_Type_Not_Supported,
+                "export: TransparentDSAPublicKey cannot be wrapped with NoEncoding".to_owned(),
+            ));
+        }
+        // The Key Format Type designates the format of the key before it is wrapped.
         // An RSA key wrapped without a requested format is wrapped as PKCS#8 / SPKI, which is
-        // what deployed clients (e.g. the AWS and Azure BYOK imports) expect.
+        // what deployed clients (e.g. the AWS and Azure BYOK imports) expect. For NoEncoding,
+        // a DSA public key also defaults to PKCS#8 / SPKI because transparent structures cannot
+        // be unwrapped without TTLV encoding.
         let wrapped_format = key_format_type.or_else(|| {
-            (openssl_key.id() == openssl::pkey::Id::RSA).then_some(KeyFormatType::PKCS8)
+            (openssl_key.id() == openssl::pkey::Id::RSA
+                || (openssl_key.id() == openssl::pkey::Id::DSA && no_encoding))
+                .then_some(KeyFormatType::PKCS8)
         });
         let mut object = public_key_object(
             &openssl_key,
             wrapped_format,
             attributes.cryptographic_usage_mask,
         )?;
-        // add the attributes back
-        let new_attributes = attributes;
+        // add the attributes back, keeping the converted format on embedded attributes
+        let mut new_attributes = attributes;
         let key_block = object.key_block_mut()?;
+        new_attributes.key_format_type = Some(key_block.key_format_type);
         if let Some(&mut KeyValue::Structure {
             ref mut attributes, ..
         }) = key_block.key_value.as_mut()
@@ -962,12 +1103,13 @@ async fn process_public_key(
         }
 
         // wrap the key
-        Box::pin(wrap_object(
+        wrap_export_object(
             &mut object,
             key_wrapping_specification,
             kms,
             user,
-        ))
+            strip_kmip2_0_rotate,
+        )
         .await?;
         // reassign the wrapped key
         *object_with_metadata.object_mut() = object;
@@ -1051,13 +1193,20 @@ fn public_key_object(
     let Some(key_format_type) = key_format_type else {
         return openssl_public_key_to_kmip_default_format(openssl_key, cryptographic_usage_mask);
     };
-    if !matches!(
-        key_format_type,
-        KeyFormatType::PKCS1
-            | KeyFormatType::PKCS8
-            | KeyFormatType::TransparentECPublicKey
-            | KeyFormatType::TransparentRSAPublicKey
-    ) {
+    // SPKI (`PKCS8` or `X509`) suits every key type; the other formats are type specific.
+    let supported = matches!(key_format_type, KeyFormatType::PKCS8 | KeyFormatType::X509)
+        || match openssl_key.id() {
+            Id::RSA => matches!(
+                key_format_type,
+                KeyFormatType::PKCS1 | KeyFormatType::TransparentRSAPublicKey
+            ),
+            Id::EC | Id::ED25519 | Id::X25519 | Id::ED448 | Id::X448 => {
+                key_format_type == KeyFormatType::TransparentECPublicKey
+            }
+            Id::DSA => key_format_type == KeyFormatType::TransparentDSAPublicKey,
+            _ => false,
+        };
+    if !supported {
         return Err(KmsError::Kmip21Error(
             ErrorReason::Key_Format_Type_Not_Supported,
             format!("export: unsupported Key Format Type: {key_format_type:?}"),
@@ -1082,6 +1231,8 @@ async fn unwrap_if_requested(
     if key_wrap_type.is_none()
         && let Some(defaults) = &kms.params.default_unwrap_types
         && defaults.contains(&object_type)
+        // An hsm-bound object can only be unwrapped inside an HSM: the default never applies.
+        && !object_with_metadata.attributes().is_hsm_bound(kms.vendor_id())
     {
         key_wrap_type = Some(KeyWrapType::NotWrapped);
         debug!("Setting key_wrap_type to NotWrapped due to default_unwrap_types");
@@ -1116,6 +1267,7 @@ async fn process_covercrypt_key(
     key_format_type: &Option<KeyFormatType>,
     kms: &KMS,
     user: &UserId,
+    strip_kmip2_0_rotate: bool,
 ) -> KResult<()> {
     // Wrapping is only available for KeyFormatType being the default (i.e. None)
     if let Some(key_wrapping_specification) = key_wrapping_specification {
@@ -1126,12 +1278,13 @@ async fn process_covercrypt_key(
             )
         }
         // wrap the key
-        Box::pin(wrap_object(
+        wrap_export_object(
             covercrypt_key,
             key_wrapping_specification,
             kms,
             user,
-        ))
+            strip_kmip2_0_rotate,
+        )
         .await?;
     }
     Ok(())
@@ -1202,14 +1355,24 @@ pub(super) fn openssl_public_key_to_kmip_default_format(
             openssl_public_key_to_kmip(key, KeyFormatType::PKCS1, cryptographic_usage_mask)?
         }
         Id::EC | Id::ED25519 | Id::X448 | Id::X25519 => {
-            // The default for EC is `TransparentECPrivateKey`
+            // The default for EC is `TransparentECPublicKey`
             openssl_public_key_to_kmip(
                 key,
                 KeyFormatType::TransparentECPublicKey,
                 cryptographic_usage_mask,
             )?
         }
-        x => kms_bail!("Private Keys of type: {x:?}, are not supported"),
+        Id::DSA => openssl_public_key_to_kmip(
+            key,
+            KeyFormatType::TransparentDSAPublicKey,
+            cryptographic_usage_mask,
+        )?,
+        x => {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Key_Format_Type_Not_Supported,
+                format!("Public Keys of type: {x:?}, are not supported"),
+            ));
+        }
     };
     Ok(object)
 }
@@ -1221,6 +1384,7 @@ async fn process_symmetric_key(
     key_wrapping_specification: &Option<KeyWrappingSpecification>,
     kms: &KMS,
     user: &UserId,
+    strip_kmip2_0_rotate: bool,
 ) -> KResult<()> {
     trace!(target: "kmip", "process_symmetric_key enter uid={} requested_format={:?} wrap_type={:?}",
         object_with_metadata.id(), key_format_type, key_wrap_type);
@@ -1337,7 +1501,14 @@ async fn process_symmetric_key(
             inner.key_format_type = Some(KeyFormatType::Raw);
         }
         // wrap the key
-        Box::pin(wrap_object(object, key_wrapping_specification, kms, user)).await?;
+        wrap_export_object(
+            object,
+            key_wrapping_specification,
+            kms,
+            user,
+            strip_kmip2_0_rotate,
+        )
+        .await?;
         return Ok(());
     }
 
@@ -1649,6 +1820,7 @@ async fn process_secret_data(
     key_wrapping_specification: &Option<KeyWrappingSpecification>,
     kms: &KMS,
     user: &UserId,
+    strip_kmip2_0_rotate: bool,
 ) -> KResult<()> {
     // First check is any unwrapping needs to be done
     Box::pin(unwrap_if_requested(
@@ -1711,7 +1883,14 @@ async fn process_secret_data(
             inner.key_format_type = Some(KeyFormatType::Raw);
         }
         // wrap the key
-        Box::pin(wrap_object(object, key_wrapping_specification, kms, user)).await?;
+        wrap_export_object(
+            object,
+            key_wrapping_specification,
+            kms,
+            user,
+            strip_kmip2_0_rotate,
+        )
+        .await?;
         return Ok(());
     }
 
@@ -2074,6 +2253,73 @@ mod tests {
         }
         Ok(())
     }
+
+    /// KMIP 2.1 §4.23 / §4.55: Sensitive and Extractable are independent. A key that is both
+    /// leaves only wrapped; its plaintext export is refused with `Sensitive`.
+    #[tokio::test]
+    async fn sensitive_extractable_key_exports_wrapped_only() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_data_structures::KeyWrappingSpecification,
+            kmip_operations::Export,
+            kmip_types::{
+                CryptographicAlgorithm, EncodingOption, EncryptionKeyInformation, WrappingMethod,
+            },
+            requests::symmetric_key_create_request,
+        };
+
+        let kms = test_kms().await?;
+        let user = UserId::from("sensitive-extractable@example.com");
+        let mut request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        let wrapping_key = kms.create(request.clone(), &user).await?.unique_identifier;
+        request.attributes.sensitive = Some(true);
+        request.attributes.extractable = Some(true);
+        let key = kms.create(request, &user).await?.unique_identifier;
+
+        let plain = kms
+            .export(Export::new(key.clone(), false, None, None), &user)
+            .await;
+        if !matches!(plain, Err(KmsError::Kmip21Error(ErrorReason::Sensitive, _))) {
+            return Err(KmsError::Default(format!(
+                "plaintext export of a sensitive key was not refused: {:?}",
+                plain.map(|_| ())
+            )));
+        }
+
+        let wrapped = kms
+            .export(
+                Export::new(
+                    key,
+                    false,
+                    Some(KeyWrappingSpecification {
+                        wrapping_method: WrappingMethod::Encrypt,
+                        encryption_key_information: Some(EncryptionKeyInformation {
+                            unique_identifier: wrapping_key,
+                            cryptographic_parameters: None,
+                        }),
+                        encoding_option: Some(EncodingOption::TTLVEncoding),
+                        ..KeyWrappingSpecification::default()
+                    }),
+                    None,
+                ),
+                &user,
+            )
+            .await?;
+        if !wrapped.object.is_wrapped() {
+            return Err(KmsError::Default(
+                "sensitive + extractable key was exported unwrapped".to_owned(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(all(test, feature = "non-fips"))]
@@ -2103,9 +2349,7 @@ mod pgp_export_tests {
         Get {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
             key_wrapping_specification,
-            key_compression_type: None,
-            key_format_type: None,
-            key_wrap_type: None,
+            ..Default::default()
         }
     }
 

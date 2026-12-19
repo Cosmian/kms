@@ -24,6 +24,7 @@ interface ImportKeyFormData {
     tags: string[];
     keyUsage?: KeyUsage[];
     wrappingKeyId?: string;
+    unwrappingKeyId?: string;
 }
 
 type KeyType = "rsa" | "ec" | "symmetric" | "fpe" | "covercrypt" | "pqc" | "pgp" | "secret-data" | "opaque-object";
@@ -40,6 +41,7 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
     const [form] = Form.useForm<ImportKeyFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
+    const unwrap = Form.useWatch("unwrap", form);
 
     const onFinish = async (values: ImportKeyFormData) => {
         await execute(async () => {
@@ -54,6 +56,7 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
                 tags: values.tags,
                 key_usage: values.keyUsage,
                 wrapping_key_id: values.wrappingKeyId,
+                unwrapping_key_id: values.unwrap ? values.unwrappingKeyId : undefined,
             });
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
@@ -261,6 +264,16 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
                         <Form.Item name="unwrap" valuePropName="checked" help={t("keysImport.unwrapHelp")}>
                             <Checkbox>{t("keysImport.unwrapBeforeImport")}</Checkbox>
                         </Form.Item>
+
+                        {unwrap && (
+                            <Form.Item
+                                name="unwrappingKeyId"
+                                label={t("keysImport.unwrappingKeyId")}
+                                help={t("keysImport.unwrappingKeyIdHelp")}
+                            >
+                                <Input placeholder={t("keysImport.enterUnwrappingKeyId")} data-testid="unwrapping-key-id" />
+                            </Form.Item>
+                        )}
 
                         <Form.Item name="replaceExisting" valuePropName="checked" help={t("keysImport.replaceExistingHelp")}>
                             <Checkbox>{t("keysImport.replaceExisting")}</Checkbox>

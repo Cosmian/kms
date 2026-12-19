@@ -153,9 +153,9 @@ cryptography==50.0.2 \
     # via
     #   -r requirements-jose.in
     #   jwcrypto
-jwcrypto==1.6.2 \
-    --hash=sha256:3fb14515fd2ee51cb35842154d358cc15138219c1e829e97ab510066e74dc464 \
-    --hash=sha256:47f3a880a0321ceefaab3e24c7b79e8c661beeaa47bdedc2ce686e9d9e440d8f
+jwcrypto==1.6.3 \
+    --hash=sha256:36c4e1a187a034b7f14172c88970d8c6e0cdbc411eef1adcd6bf289ec2ae7598 \
+    --hash=sha256:a1e7c6bfffc40c57e2994271834eed1ba87184b1c211a1c817a28ecc88b0f569
     # via -r requirements-jose.in
 pycparser==2.23 \
     --hash=sha256:78816d4f24add8f10a06d6f05b4d424ad9e96cfebf68a4ddc99c65c0720d00c2 \
