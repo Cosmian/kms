@@ -103,7 +103,7 @@ fn wrapped_get(
     }
 }
 
-/// KMIP 2.1 §11.29: only the Encrypt Wrapping Method is implemented. Another one is
+/// KMIP 2.1 §11.62: only the Encrypt Wrapping Method is implemented. Another one is
 /// `Feature_Not_Supported` (`Key_Wrap_Type_Not_Supported` is about the Key Wrap Type), and a
 /// wrapping key of a type that cannot wrap is `Invalid_Object_Type`.
 #[tokio::test]

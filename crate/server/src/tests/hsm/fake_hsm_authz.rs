@@ -2505,7 +2505,7 @@ async fn test_sensitive_hsm_key_export_refusals() -> KResult<()> {
     Ok(())
 }
 
-/// KMIP 2.1 §11.29: wrapping with an HSM key, or a sensitive HSM key leaving through
+/// KMIP 2.1 §11.62: wrapping with an HSM key, or a sensitive HSM key leaving through
 /// `C_WrapKey`, supports only the Encrypt Wrapping Method; MAC/sign is `Feature_Not_Supported`.
 #[tokio::test]
 async fn test_hsm_wrap_mac_sign_is_feature_not_supported() -> KResult<()> {
