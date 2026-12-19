@@ -336,6 +336,12 @@ async fn key_pair_certify_is_refused_outside_the_profile() -> KResult<()> {
         issue_key_pair(&kms, &ca, GOOD, Some(60)).await,
         "requested validity of 60 days",
     );
+    for days in [0, -1] {
+        assert_refused(
+            issue_key_pair(&kms, &ca, GOOD, Some(days)).await,
+            &format!("requested validity of {days} days"),
+        );
+    }
     assert_refused(
         issue_key_pair(&kms, &ca, ("CA:FALSE", "clientAuth", GOOD.2), None).await,
         "extended key usage",
@@ -730,5 +736,20 @@ async fn issuer_profile_configuration_is_validated() {
         })
         .unwrap_err()
         .contains("also bound in")
+    );
+    assert!(
+        params(&|c| {
+            c.templates.get_mut("web").unwrap().allowed_algorithms = vec!["dsa".to_owned()];
+        })
+        .unwrap_err()
+        .contains("unknown algorithm 'dsa'")
+    );
+    assert!(
+        params(&|c| {
+            c.templates.get_mut("web").unwrap().san_uri_trust_domains =
+                vec!["Bad..Domain".to_owned()];
+        })
+        .unwrap_err()
+        .contains("invalid trust domain")
     );
 }

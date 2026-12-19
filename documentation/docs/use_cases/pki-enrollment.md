@@ -169,12 +169,17 @@ san_upn_regex = "[a-z0-9.]+@iot\\.example"
 | `san_email_regex` | none | Same, for e-mail addresses. |
 | `san_upn_regex` | none | Same, for Microsoft user principal names. |
 | `allow_any_identity` | `false` | Accept any subject name. Without it the template must set `subject_cn_regex`, and the `serialNumber`, `UID` and `emailAddress` subject attributes (which other systems may use to identify a person) are refused. When no `san_*_regex` is set, it also accepts any SAN. |
+| `allowed_algorithms` | none | Accepted subject key algorithms among `rsa`, `prime256v1`, `secp384r1`, `secp521r1` and `ed25519`. Empty accepts RSA and the `allowed_ec_curves`; Ed25519 is accepted only when listed. |
+| `san_uri_regex` | none | Pattern every URI SAN must match. When it (or `san_uri_trust_domains`) is set, at least one URI SAN is required. |
+| `san_uri_trust_domains` | none | SPIFFE trust domains every URI SAN must belong to (`spiffe://<domain>/...`). |
+| `allow_ca` | `false` | Let a CA bound to this template through `[issuer_profiles]` sign CA certificates (`basicConstraints` `CA:TRUE`, `keyCertSign`, `cRLSign`). Enrollment CSRs asking for `CA:TRUE` are refused regardless. |
 
 **SANs are refused by default.** A CSR may carry a SAN type only when the template has a pattern
 for it: a template that sets only `subject_cn_regex` accepts CSRs **without** SANs. To let devices
-ask for a DNS name, add `san_dns_regex` (likewise `san_email_regex`, `san_upn_regex`). IP address
-and URI SANs have no pattern: they are accepted only with `allow_any_identity = true` and no
-`san_*_regex`, which accepts any SAN. Unknown keys, inconsistent
+ask for a DNS name, add `san_dns_regex` (likewise `san_email_regex`, `san_upn_regex`, and
+`san_uri_regex` / `san_uri_trust_domains` for URIs). IP address SANs, and URI SANs when neither
+URI key is set, are accepted only with `allow_any_identity = true` and no `san_*_regex`, which
+accepts any SAN. Unknown keys, inconsistent
 validity limits and the invalid values above are rejected **at startup**, so a typo cannot silently
 weaken a template.
 
