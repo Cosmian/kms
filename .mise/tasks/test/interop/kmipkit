@@ -66,36 +66,17 @@ HTTP_PORT=$(kms_pick_free_port)
 KMIP_PORT=$(kms_pick_free_port)
 KMS_CONF="${_TMP_DIR}/kms.toml"
 KMS_LOG_FILE="${_TMP_DIR}/kms.log"
-cat >"${KMS_CONF}" <<TOML
-default_username = "admin"
-
-[db]
-database_type  = "sqlite"
-sqlite_path    = "${_TMP_DIR}/db"
-clear_database = true
-
-[http]
-hostname = "127.0.0.1"
-port     = ${HTTP_PORT}
-
-[tls]
-tls_cert_file        = "${CERTS_DIR}/server.crt"
-tls_key_file         = "${CERTS_DIR}/server.key"
-clients_ca_cert_file = "${CERTS_DIR}/ca.crt"
-
-[roles]
-crypto_officer_users            = ["kmipkit"]
-crypto_officer_require_ceremony = false
-
-[socket_server]
-socket_server_start    = true
-socket_server_port     = ${KMIP_PORT}
-socket_server_hostname = "127.0.0.1"
-
-[logging]
-rust_log    = "warn,cosmian_kms_server=info"
-ansi_colors = false
-TOML
+# Complete fixture (rule 4.20); only the runtime values change: ports, data paths, KMIPKit's PKI
+cp "${REPO_ROOT}/test_data/configs/server/test/kmipkit.toml" "${KMS_CONF}"
+set_toml_value "${KMS_CONF}" port "${HTTP_PORT}"
+set_toml_value "${KMS_CONF}" socket_server_port "${KMIP_PORT}"
+set_toml_value "${KMS_CONF}" sqlite_path "\"${_TMP_DIR}/db\""
+set_toml_value "${KMS_CONF}" root_data_path "\"${_TMP_DIR}/workspace\""
+set_toml_value "${KMS_CONF}" tmp_path "\"${_TMP_DIR}/tmp\""
+set_toml_value "${KMS_CONF}" tls_cert_file "\"${CERTS_DIR}/server.crt\""
+set_toml_value "${KMS_CONF}" tls_key_file "\"${CERTS_DIR}/server.key\""
+set_toml_value "${KMS_CONF}" clients_ca_cert_file "\"${CERTS_DIR}/ca.crt\""
+mkdir -p "${_TMP_DIR}/workspace" "${_TMP_DIR}/tmp"
 
 print_status "Starting KMS (binary KMIP + mTLS on port ${KMIP_PORT}, HTTPS on ${HTTP_PORT})..."
 "$(get_kms_bin)" --config "${KMS_CONF}" >"${KMS_LOG_FILE}" 2>&1 &
