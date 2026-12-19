@@ -2294,7 +2294,7 @@
     },
     "inventory": {
         "title": "Cryptographic Inventory",
-        "intro": "Inventory (CycloneDX CBOM) of the keys and certificates you can see, with a quantum-vulnerability verdict per asset (NIST IR 8547): vulnerable (RSA, ECC, DH), at risk (AES-128, Covercrypt) or safe (ML-KEM, ML-DSA, SLH-DSA, AES-192/256). Key material is never exported.",
+        "intro": "Inventory (CycloneDX CBOM) of the keys and certificates you can see, with a quantum-vulnerability verdict per asset (NIST IR 8547; CNSA 2.0 for symmetric keys): vulnerable (RSA, ECC, DH), at risk (AES-128, Covercrypt) or safe (ML-KEM, ML-DSA, SLH-DSA, AES-192/256). Key material is never exported.",
         "refresh": "Refresh",
         "download": "Download CBOM",
         "filterOwner": "Owner",
