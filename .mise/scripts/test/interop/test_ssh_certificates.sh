@@ -180,7 +180,7 @@ raw_sign_body() {
   if [[ "$1" == "rsa" ]]; then
     params='{"tag":"CryptographicParameters","type":"Structure","value":[
       {"tag":"DigitalSignatureAlgorithm","type":"Enumeration","value":"SHA256WithRSAEncryption"},
-      {"tag":"PaddingMethod","type":"Enumeration","value":"PSS"},
+      {"tag":"PaddingMethod","type":"Enumeration","value":"PKCS1v15"},
       {"tag":"HashingAlgorithm","type":"Enumeration","value":"SHA256"}]},'
   fi
   printf '{"tag":"Sign","type":"Structure","value":[{"tag":"UniqueIdentifier","type":"TextString","value":"%s"},%s{"tag":"Data","type":"ByteString","value":"736B69702D636865636B"}]}' \
