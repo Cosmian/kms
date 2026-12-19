@@ -11,8 +11,8 @@ use cosmian_kmip::{
         kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
         kmip_objects::{Object, ObjectType, PrivateKey, PublicKey},
         kmip_types::{
-            CryptographicAlgorithm, CryptographicParameters, KeyFormatType, Link, LinkType,
-            LinkedObjectIdentifier, UniqueIdentifier,
+            CryptographicAlgorithm, KeyFormatType, Link, LinkType, LinkedObjectIdentifier,
+            UniqueIdentifier,
         },
     },
 };
@@ -21,9 +21,10 @@ use num_bigint_dig::{BigInt, Sign};
 use openssl::{pkey::Private, rsa::Rsa};
 use zeroize::Zeroizing;
 
-#[cfg(not(feature = "non-fips"))]
-use crate::crypto_bail;
-use crate::{CryptoResultHelper, crypto::KeyPair, error::CryptoError};
+use crate::{CryptoResultHelper, crypto::KeyPair, crypto_bail, error::CryptoError};
+
+/// Largest RSA modulus (bits) accepted for key generation: OpenSSL's `OPENSSL_RSA_MAX_MODULUS_BITS`.
+pub const MAX_RSA_MODULUS_LENGTH: u32 = 16_384;
 
 #[cfg(not(feature = "non-fips"))]
 /// Check that bits set in `mask` are only bits set in `flags`. If any bit set
@@ -100,17 +101,13 @@ pub fn to_rsa_public_key(
                         &private_key.e().to_vec(),
                     )),
                 },
-                attributes: Some(Attributes {
+                attributes: Some(Box::new(Attributes {
                     object_type: Some(ObjectType::PublicKey),
                     cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                     cryptographic_length: Some(cryptographic_length_in_bits),
                     cryptographic_usage_mask: public_key_mask,
                     vendor_attributes: None,
                     key_format_type: Some(KeyFormatType::TransparentRSAPublicKey),
-                    cryptographic_parameters: Some(CryptographicParameters {
-                        cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
-                        ..CryptographicParameters::default()
-                    }),
                     cryptographic_domain_parameters: None,
                     link: Some(vec![Link {
                         link_type: LinkType::PrivateKeyLink,
@@ -119,7 +116,7 @@ pub fn to_rsa_public_key(
                         ),
                     }]),
                     ..Attributes::default()
-                }),
+                })),
             }),
             cryptographic_length: Some(cryptographic_length_in_bits),
             key_wrapping_data: None,
@@ -176,17 +173,13 @@ pub fn to_rsa_private_key(
                         Box::new(SafeBigInt::from_bytes_be(&Zeroizing::from(iqmp.to_vec())))
                     }),
                 },
-                attributes: Some(Attributes {
+                attributes: Some(Box::new(Attributes {
                     object_type: Some(ObjectType::PrivateKey),
                     cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                     cryptographic_length: Some(cryptographic_length_in_bits),
                     cryptographic_usage_mask: private_key_mask,
                     vendor_attributes: None,
                     key_format_type: Some(KeyFormatType::TransparentRSAPrivateKey),
-                    cryptographic_parameters: Some(CryptographicParameters {
-                        cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
-                        ..CryptographicParameters::default()
-                    }),
                     cryptographic_domain_parameters: None,
                     link: Some(vec![Link {
                         link_type: LinkType::PublicKeyLink,
@@ -196,7 +189,7 @@ pub fn to_rsa_private_key(
                     }]),
                     sensitive: sensitive.then_some(true),
                     ..Attributes::default()
-                }),
+                })),
             }),
             cryptographic_length: Some(cryptographic_length_in_bits),
             key_wrapping_data: None,
@@ -224,6 +217,13 @@ pub fn create_rsa_key_pair(
         crypto_bail!(
             "FIPS 140 mode requires a minimum key length of {} bits",
             FIPS_MIN_RSA_MODULUS_LENGTH
+        )
+    }
+    // OpenSSL refuses RSA operations on moduli above OPENSSL_RSA_MAX_MODULUS_BITS (16384),
+    // while generating such keys still runs for minutes: reject them up front.
+    if key_size_in_bits > MAX_RSA_MODULUS_LENGTH {
+        crypto_bail!(
+            "RSA key size {key_size_in_bits} exceeds the maximum of {MAX_RSA_MODULUS_LENGTH} bits"
         )
     }
 
@@ -273,7 +273,7 @@ pub fn create_rsa_key_pair(
             "Key value not found in RSA private key".to_owned(),
         ));
     };
-    *attributes = Some(private_key_attributes);
+    *attributes = Some(Box::new(private_key_attributes));
 
     // Generate the KMIP RSA Public Key
     let mut public_key_attributes = public_key_attributes.unwrap_or_default();
@@ -303,7 +303,7 @@ pub fn create_rsa_key_pair(
             "Key value not found in RSA public key".to_owned(),
         ));
     };
-    *attributes = Some(public_key_attributes);
+    *attributes = Some(Box::new(public_key_attributes));
 
     debug!("RSA key pair generated: private key id: {private_key_uid}");
 
@@ -311,7 +311,6 @@ pub fn create_rsa_key_pair(
 }
 
 #[cfg(all(test, not(feature = "non-fips"), not(target_os = "windows")))]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use cosmian_kmip::{
         kmip_0::kmip_types::CryptographicUsageMask,
@@ -459,5 +458,32 @@ mod tests {
         );
 
         res.unwrap();
+    }
+
+    /// Above the cap the request fails before OpenSSL starts a minutes-long generation.
+    #[test]
+    fn test_create_rsa_rejects_oversized_modulus() {
+        let common_attributes = Attributes {
+            cryptographic_length: Some(i32::try_from(super::MAX_RSA_MODULUS_LENGTH).unwrap() + 1),
+            ..Attributes::default()
+        };
+        let private_key_attributes = Attributes {
+            cryptographic_usage_mask: Some(FIPS_PRIVATE_RSA_MASK),
+            ..Attributes::default()
+        };
+        let public_key_attributes = Attributes {
+            cryptographic_usage_mask: Some(FIPS_PUBLIC_RSA_MASK),
+            ..Attributes::default()
+        };
+
+        let res = create_rsa_key_pair(
+            VENDOR_ID_COSMIAN,
+            "privkey01",
+            "pubkey01",
+            common_attributes,
+            Some(private_key_attributes),
+            Some(public_key_attributes),
+        );
+        assert!(matches!(&res, Err(e) if e.to_string().contains("exceeds the maximum")));
     }
 }

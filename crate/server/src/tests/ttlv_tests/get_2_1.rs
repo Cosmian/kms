@@ -52,21 +52,19 @@ pub(super) fn get_symmetric_key(client: &SocketClient, key_id: &str) {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V21(
+        batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Get,
                 ephemeral: None,
                 unique_batch_item_id: Some(b"12345".to_vec()),
                 request_payload: Operation::Get(Get {
                     unique_identifier: Some(UniqueIdentifier::TextString(key_id.to_owned())),
-                    key_format_type: None,
-                    key_compression_type: None,
-                    key_wrapping_specification: None,
                     key_wrap_type: Some(KeyWrapType::NotWrapped),
+                    ..Default::default()
                 }),
                 message_extension: None,
             },
-        )],
+        ))],
     };
 
     let response = client

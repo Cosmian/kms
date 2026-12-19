@@ -1,4 +1,6 @@
 // re-export the kmip module as kmip
+use std::io::Write as _;
+
 use cosmian_kms_client_utils::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_operations::{DiscoverVersions, DiscoverVersionsResponse},
@@ -26,11 +28,25 @@ use cosmian_kms_client_utils::reexport::{
 use cosmian_logger::{info, trace};
 use serde::Serialize;
 
+#[cfg(feature = "non-fips")]
+use crate::cosmian_kmip::kmip_2_1::{
+    kmip_data_structures::DerivationParameters, kmip_types::UniqueIdentifier,
+};
 use crate::{
     KmsClientConfig,
     cosmian_kmip::{
-        kmip_0::kmip_messages::{RequestMessage, ResponseMessage},
-        ttlv::{TTLV, from_ttlv, to_ttlv},
+        kmip_0::{
+            kmip_messages::{
+                RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+                ResponseMessage, ResponseMessageBatchItemVersioned,
+            },
+            kmip_types::{ProtocolVersion, ResultStatusEnumeration},
+        },
+        kmip_2_1::{
+            kmip_messages::RequestMessageBatchItem, kmip_operations::Operation,
+            kmip_types::OperationEnumeration,
+        },
+        ttlv::{KmipFlavor, TTLV, from_ttlv, to_ttlv},
     },
     error::{KmsClientError, result::KmsClientResultHelper},
     http_client::HttpClient,
@@ -45,7 +61,6 @@ pub struct KmsClient {
     pub config: KmsClientConfig,
 }
 
-#[expect(clippy::missing_errors_doc)]
 impl KmsClient {
     /// Initialize a KMS REST client.
     ///
@@ -225,6 +240,28 @@ impl KmsClient {
     ) -> Result<DeriveKeyResponse, KmsClientError> {
         self.post_ttlv_2_1::<DeriveKey, DeriveKeyResponse>(&request)
             .await
+    }
+
+    /// Derive a non-exportable X25519 shared secret from a private key and a peer public key.
+    #[cfg(feature = "non-fips")]
+    pub async fn derive_x25519_secret(
+        &self,
+        private_key_uid: impl Into<String>,
+        peer_public_key_uid: impl Into<String>,
+        cryptographic_length: i32,
+    ) -> Result<String, KmsClientError> {
+        let request = DeriveKey::new_asymmetric(
+            UniqueIdentifier::TextString(private_key_uid.into()),
+            UniqueIdentifier::TextString(peer_public_key_uid.into()),
+            DerivationParameters::default(),
+            crate::kmip_2_1::kmip_attributes::Attributes {
+                object_type: Some(crate::kmip_2_1::kmip_objects::ObjectType::SecretData),
+                cryptographic_length: Some(cryptographic_length),
+                ..Default::default()
+            },
+        );
+        let response = self.derive_key(request).await?;
+        Ok(response.unique_identifier.to_string())
     }
 
     /// This operation is used to indicate to the server that the key material
@@ -584,6 +621,61 @@ impl KmsClient {
         self.post_ttlv_2_1::<Sign, SignResponse>(&request).await
     }
 
+    /// Signs through the KMIP 2.1 binary-TTLV message endpoint.
+    pub async fn sign_bytes(&self, request: Sign) -> Result<SignResponse, KmsClientError> {
+        let request = RequestMessage {
+            request_header: RequestMessageHeader {
+                protocol_version: ProtocolVersion {
+                    protocol_version_major: 2,
+                    protocol_version_minor: 1,
+                },
+                batch_count: 1,
+                ..Default::default()
+            },
+            batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
+                RequestMessageBatchItem::new(Operation::Sign(request)),
+            ))],
+        };
+        let response = self.post_message_bytes(&request).await?;
+        if response.batch_item.len() != 1 {
+            return Err(KmsClientError::ResponseFailed(format!(
+                "Sign response contains {} batch items, expected exactly one",
+                response.batch_item.len()
+            )));
+        }
+        let item = response.batch_item.into_iter().next().ok_or_else(|| {
+            KmsClientError::ResponseFailed("Sign response has no batch item".to_owned())
+        })?;
+        let ResponseMessageBatchItemVersioned::V21(item) = item else {
+            return Err(KmsClientError::ResponseFailed(
+                "Sign response is not KMIP 2.1".to_owned(),
+            ));
+        };
+        if item.result_status != ResultStatusEnumeration::Success {
+            return Err(KmsClientError::ResponseFailed(format!(
+                "Sign failed with status {}: {} {}",
+                item.result_status,
+                item.result_reason.unwrap_or_default(),
+                item.result_message.unwrap_or_default()
+            )));
+        }
+        if item.operation != Some(OperationEnumeration::Sign) {
+            return Err(KmsClientError::ResponseFailed(format!(
+                "Sign response contains unexpected operation {:?}",
+                item.operation
+            )));
+        }
+        match item.response_payload {
+            Some(Operation::SignResponse(response)) => Ok(response),
+            Some(_) => Err(KmsClientError::ResponseFailed(
+                "Sign response contains an unexpected operation payload".to_owned(),
+            )),
+            None => Err(KmsClientError::ResponseFailed(
+                "Sign response has no payload".to_owned(),
+            )),
+        }
+    }
+
     /// This operation requests the server to perform a signature verify operation on the provided data using a Managed Cryptographic Object as the key for the signature verification operation.
     ///
     /// The request contains information about the cryptographic parameters (digital signature algorithm or cryptographic algorithm and hash algorithm) and the signature to be verified and MAY contain the data that was passed to the signing operation (for those algorithms which need the original data to verify a signature).
@@ -740,6 +832,12 @@ impl KmsClient {
         self.get_no_ttlv("/version", None::<&()>).await
     }
 
+    /// Download the support bundle (`.tar.gz`, secrets removed, identities pseudonymized).
+    /// Requires an active Crypto Officer.
+    pub async fn support_bundle(&self) -> Result<Vec<u8>, KmsClientError> {
+        self.get_bytes("/support/bundle", None::<&()>).await
+    }
+
     /// This operation requests `google_cse` status of the server
     pub async fn google_cse_status(&self) -> Result<StatusResponse, KmsClientError> {
         self.get_no_ttlv("/google_cse/status", None::<&()>).await
@@ -771,19 +869,67 @@ impl KmsClient {
         R: serde::de::DeserializeOwned + Sized + 'static,
         O: Serialize + Sync,
     {
-        let server_url = format!("{}{endpoint}", self.client.server_url);
-        info!("GET {server_url}");
-        let response = match data {
-            Some(d) => self.client.get_with_query(&server_url, d).await?,
-            None => self.client.get(&server_url).await?,
-        };
-
-        let status_code = response.status;
-        if status_code.is_success() {
+        let response = self.get_response(endpoint, data).await?;
+        if response.status.is_success() {
             return Ok(response.json::<R>()?);
         }
+        Err(process_error_response(endpoint, response.status, &response))
+    }
 
-        Err(process_error_response(endpoint, status_code, &response))
+    /// Like [`Self::get_no_ttlv`], but `404 Not Found` yields `None`: Vault answers an empty KV
+    /// `LIST` with 404.
+    pub async fn get_no_ttlv_or_not_found<R, O>(
+        &self,
+        endpoint: &str,
+        data: Option<&O>,
+    ) -> Result<Option<R>, KmsClientError>
+    where
+        R: serde::de::DeserializeOwned + Sized + 'static,
+        O: Serialize + Sync,
+    {
+        let response = self.get_response(endpoint, data).await?;
+        if response.status == http::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if response.status.is_success() {
+            return Ok(Some(response.json::<R>()?));
+        }
+        Err(process_error_response(endpoint, response.status, &response))
+    }
+
+    /// Perform a GET request and return the raw response bytes.
+    ///
+    /// Useful for endpoints that return non-JSON content (e.g. DER/PEM encoded data).
+    pub async fn get_bytes<O>(
+        &self,
+        endpoint: &str,
+        data: Option<&O>,
+    ) -> Result<Vec<u8>, KmsClientError>
+    where
+        O: Serialize + Sync,
+    {
+        let response = self.get_response(endpoint, data).await?;
+        if response.status.is_success() {
+            return Ok(response.bytes().to_vec());
+        }
+        Err(process_error_response(endpoint, response.status, &response))
+    }
+
+    /// Send a GET request to `endpoint`, with `data` as query parameters.
+    async fn get_response<O>(
+        &self,
+        endpoint: &str,
+        data: Option<&O>,
+    ) -> Result<crate::http_client::HttpResponse, KmsClientError>
+    where
+        O: Serialize + Sync,
+    {
+        let server_url = format!("{}{endpoint}", self.client.server_url);
+        info!("GET {server_url}");
+        Ok(match data {
+            Some(d) => self.client.get_with_query(&server_url, d).await?,
+            None => self.client.get(&server_url).await?,
+        })
     }
 
     pub async fn delete_no_ttlv<O, R>(&self, endpoint: &str, data: &O) -> Result<R, KmsClientError>
@@ -802,6 +948,38 @@ impl KmsClient {
         Err(process_error_response(endpoint, status_code, &response))
     }
 
+    /// Perform a DELETE request whose success response carries no body (e.g. `204 No Content`).
+    pub async fn delete_no_content(&self, endpoint: &str) -> Result<(), KmsClientError> {
+        let server_url = format!("{}{endpoint}", self.client.server_url);
+        let response = self.client.delete_json(&server_url, &()).await?;
+
+        let status_code = response.status;
+        if status_code.is_success() {
+            return Ok(());
+        }
+
+        Err(process_error_response(endpoint, status_code, &response))
+    }
+
+    /// PUT `data` as JSON; the success response carries no body (e.g. `204 No Content`).
+    /// The request body is never logged.
+    pub async fn put_no_content<O>(&self, endpoint: &str, data: &O) -> Result<(), KmsClientError>
+    where
+        O: Serialize + Sync,
+    {
+        let server_url = format!("{}{endpoint}", self.client.server_url);
+        let response = self.client.put_json(&server_url, data).await?;
+
+        let status_code = response.status;
+        if status_code.is_success() {
+            return Ok(());
+        }
+
+        Err(process_error_response(endpoint, status_code, &response))
+    }
+
+    /// POST `data` as JSON. Request and response bodies may carry secrets (e.g. KV values),
+    /// so they are never logged.
     pub async fn post_no_ttlv<O, R>(
         &self,
         endpoint: &str,
@@ -809,28 +987,17 @@ impl KmsClient {
     ) -> Result<R, KmsClientError>
     where
         O: Serialize + Sync,
-        R: serde::de::DeserializeOwned + Sized + Serialize + 'static,
+        R: serde::de::DeserializeOwned + Sized + 'static,
     {
         let server_url = format!("{}{endpoint}", self.client.server_url);
         let response = match data {
-            Some(d) => {
-                trace!(
-                    "==>\n{}",
-                    serde_json::to_string_pretty(&d).unwrap_or_else(|_| "[N/A]".to_owned())
-                );
-                self.client.post_json(&server_url, d).await?
-            }
+            Some(d) => self.client.post_json(&server_url, d).await?,
             None => self.client.post_empty(&server_url).await?,
         };
 
         let status_code = response.status;
         if status_code.is_success() {
-            let result = response.json::<R>()?;
-            trace!(
-                "<==\n{}",
-                serde_json::to_string_pretty(&result).unwrap_or_else(|_| "[N/A]".to_owned())
-            );
-            return Ok(result);
+            return Ok(response.json::<R>()?);
         }
 
         Err(process_error_response(endpoint, status_code, &response))
@@ -840,7 +1007,6 @@ impl KmsClient {
     ///
     /// Serialises `request` to TTLV, POSTs it to `endpoint`, deserialises the TTLV
     /// response, and routes errors through [`process_error_response`].
-    #[expect(clippy::print_stdout)]
     async fn send_ttlv_request<O, R>(
         &self,
         endpoint: &str,
@@ -853,10 +1019,12 @@ impl KmsClient {
         let server_url = format!("{}{endpoint}", self.client.server_url);
         let ttlv = to_ttlv(request)?;
         if self.print_json {
-            println!(
+            writeln!(
+                std::io::stdout().lock(),
                 "\nKMIP Request ==>\n{}",
                 serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
-            );
+            )
+            .map_err(|e| KmsClientError::UnexpectedError(format!("cannot write to stdout: {e}")))?;
         }
         trace!(
             "==>\n{}",
@@ -868,16 +1036,20 @@ impl KmsClient {
         if status_code.is_success() {
             let ttlv = response.json::<TTLV>()?;
             if self.print_json {
-                println!(
+                writeln!(
+                    std::io::stdout().lock(),
                     "\nKMIP Response <==\n{}\n",
                     serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
-                );
+                )
+                .map_err(|e| {
+                    KmsClientError::UnexpectedError(format!("cannot write to stdout: {e}"))
+                })?;
             }
             trace!(
                 "<==\n{}",
                 serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
             );
-            return from_ttlv(ttlv).map_err(|e| KmsClientError::ResponseFailed(e.to_string()));
+            return from_ttlv(&ttlv).map_err(|e| KmsClientError::ResponseFailed(e.to_string()));
         }
 
         Err(process_error_response(endpoint, status_code, &response))
@@ -896,6 +1068,26 @@ impl KmsClient {
         request_message: &RequestMessage,
     ) -> Result<ResponseMessage, KmsClientError> {
         self.send_ttlv_request("/kmip", request_message).await
+    }
+
+    /// Sends a KMIP 2.x [`RequestMessage`] as binary TTLV to the `/kmip`
+    /// octet-stream endpoint and fully deserializes the response message.
+    pub async fn post_message_bytes(
+        &self,
+        request_message: &RequestMessage,
+    ) -> Result<ResponseMessage, KmsClientError> {
+        let server_url = format!("{}/kmip", self.client.server_url);
+        let request_ttlv = to_ttlv(request_message)?;
+        let request_bytes = request_ttlv.to_bytes(KmipFlavor::Kmip2)?;
+        let response = self
+            .client
+            .post_bytes(&server_url, request_bytes, "application/octet-stream")
+            .await?;
+        if !response.status.is_success() {
+            return Err(process_error_response("/kmip", response.status, &response));
+        }
+        let response_ttlv = TTLV::from_bytes(response.bytes(), KmipFlavor::Kmip2)?;
+        from_ttlv(&response_ttlv).map_err(|error| KmsClientError::ResponseFailed(error.to_string()))
     }
 }
 
@@ -923,7 +1115,6 @@ fn handle_error(
     response: &crate::http_client::HttpResponse,
 ) -> String {
     let text = response.text().unwrap_or_default();
-    trace!("Error response on {endpoint}: status={status}, body={text}");
 
     format!(
         "{}: {}",

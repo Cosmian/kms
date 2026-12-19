@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="520" viewBox="0 0 820 520" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Object cache, unwrapped cache and rotate-name cache lookup paths</title>
+  <desc id="d">The caller reaches three caches. retrieve_object goes to the Database then the ObjectCache, which falls back to the backing store (SQLite or Postgres) on a miss. get_unwrapped goes to the UnwrappedCache, which falls back to a KEK unwrap on a miss. find_by_rotate_name goes to the RotateNameCache, which falls back to keyset resolution (SQL or HSM scan). Each cache stores a value: wrapped object with fingerprint, unwrapped key material with fingerprint of the wrapped object, or matching UIDs with attributes.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="272" y="24" width="136" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="272" y="192" width="136" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="456" y="24" width="136" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="456" y="192" width="136" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="456" y="360" width="136" height="56" rx="10"/>
+    </clipPath>
+    <symbol id="i-cache" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M524 80L524 120" marker-end="url(#ah)"/>
+    <path class="edge" d="M524 248L524 288" marker-end="url(#ah)"/>
+    <path class="edge" d="M524 416L524 456" marker-end="url(#ah)"/>
+    <path class="edge" d="M408 52L456 52" marker-end="url(#ah)"/>
+    <path class="edge" d="M592 52L640 52" marker-end="url(#ah)"/>
+    <path class="edge" d="M408 220L456 220" marker-end="url(#ah)"/>
+    <path class="edge" d="M592 220L640 220" marker-end="url(#ah)"/>
+    <path class="edge" d="M592 388L640 388" marker-end="url(#ah)"/>
+    <path class="edge" d="M116 220L128 220Q136 220 136 212L136 60Q136 52 144 52L272 52" marker-end="url(#ah)"/>
+    <path class="edge" d="M116 220L272 220" marker-end="url(#ah)"/>
+    <path class="edge" d="M116 220L128 220Q136 220 136 228L136 380Q136 388 144 388L456 388" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="192" width="100" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="66" y="225" text-anchor="middle">CALLER</text>
+    <rect x="272" y="24" width="136" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="272" y="24" width="136" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-db" x="296" y="44" width="20" height="20"/>
+    <text class="t" x="324" y="59">Database</text>
+    <rect x="272" y="192" width="136" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="272" y="192" width="136" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <text class="t" x="340" y="227" text-anchor="middle">get_unwrapped</text>
+    <rect x="456" y="24" width="136" height="56" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="456" y="24" width="136" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-cache" x="468" y="44" width="20" height="20"/>
+    <text class="t" x="496" y="59">ObjectCache</text>
+    <rect x="456" y="192" width="136" height="56" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="456" y="192" width="136" height="4" fill="#2b8a94" clip-path="url(#c4)"/>
+    <text class="t" x="524" y="227" text-anchor="middle">UnwrappedCache</text>
+    <rect x="456" y="360" width="136" height="56" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="456" y="360" width="136" height="4" fill="#2b8a94" clip-path="url(#c5)"/>
+    <text class="t" x="524" y="395" text-anchor="middle">RotateNameCache</text>
+    <rect x="640" y="24" width="164" height="56" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="652" y="42" width="20" height="20"/>
+    <text class="t" x="680" y="49">Backing Store</text>
+    <text class="s" x="680" y="65">SQLite / Postgres</text>
+    <rect x="640" y="192" width="164" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="659" y="210" width="20" height="20"/>
+    <text class="t" x="687" y="217">unwrap_object</text>
+    <text class="s" x="687" y="233">KEK unwrap</text>
+    <rect x="640" y="360" width="164" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="643" y="378" width="20" height="20"/>
+    <text class="t" x="671" y="385">Keyset resolution</text>
+    <text class="s" x="671" y="401">SQL / HSM scan</text>
+    <rect x="456" y="120" width="348" height="36" rx="10" fill="#ffffff" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="6 4" filter="url(#sh)"/>
+    <text class="s" x="630" y="143" text-anchor="middle">wrapped ObjectWithMetadata + fingerprint</text>
+    <rect x="456" y="288" width="348" height="36" rx="10" fill="#ffffff" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="6 4" filter="url(#sh)"/>
+    <text class="s" x="630" y="311" text-anchor="middle">unwrapped key material + fingerprint of wrapped</text>
+    <rect x="456" y="456" width="348" height="36" rx="10" fill="#ffffff" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="6 4" filter="url(#sh)"/>
+    <text class="s" x="630" y="479" text-anchor="middle">matching UIDs + attributes</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="496" y="89" width="57" height="22" rx="9"/>
+    <text class="lbl" x="524" y="105" text-anchor="middle" fill="#1a1a1a">stores</text>
+    <rect class="pill" x="496" y="257" width="57" height="22" rx="9"/>
+    <text class="lbl" x="524" y="273" text-anchor="middle" fill="#1a1a1a">stores</text>
+    <rect class="pill" x="496" y="425" width="57" height="22" rx="9"/>
+    <text class="lbl" x="524" y="441" text-anchor="middle" fill="#1a1a1a">stores</text>
+    <rect class="pill" x="594" y="41" width="44" height="22" rx="9"/>
+    <text class="lbl" x="616" y="57" text-anchor="middle" fill="#1a1a1a">miss</text>
+    <rect class="pill" x="594" y="209" width="44" height="22" rx="9"/>
+    <text class="lbl" x="616" y="225" text-anchor="middle" fill="#1a1a1a">miss</text>
+    <rect class="pill" x="594" y="377" width="44" height="22" rx="9"/>
+    <text class="lbl" x="616" y="393" text-anchor="middle" fill="#1a1a1a">miss</text>
+    <rect class="pill" x="414" y="41" width="37" height="22" rx="9"/>
+    <text class="lbl" x="432" y="57" text-anchor="middle" fill="#1a1a1a">get</text>
+    <rect class="pill" x="410" y="209" width="44" height="22" rx="9"/>
+    <text class="lbl" x="432" y="225" text-anchor="middle" fill="#1a1a1a">peek</text>
+    <rect class="pill" x="144" y="41" width="120" height="22" rx="9"/>
+    <text class="lbl" x="204" y="57" text-anchor="middle" fill="#1a1a1a">retrieve_object</text>
+    <rect class="pill" x="141" y="209" width="106" height="22" rx="9"/>
+    <text class="lbl" x="194" y="225" text-anchor="middle" fill="#1a1a1a">get_unwrapped</text>
+    <rect class="pill" x="222" y="377" width="147" height="22" rx="9"/>
+    <text class="lbl" x="296" y="393" text-anchor="middle" fill="#1a1a1a">find_by_rotate_name</text>
+  </g>
+</svg>

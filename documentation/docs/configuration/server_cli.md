@@ -30,6 +30,21 @@ Options:
 
           [env: KMS_FORCE_DEFAULT_USERNAME=]
 
+      --region-role <REGION_ROLE>
+          Role of this node's region in a multi-region active-active deployment:
+          `leader` (default) or `follower`. Exactly one region of the deployment is the leader;
+          a single-region deployment keeps `leader`.
+          Only the leader generates CRLs and activates or revokes Crypto Officer ceremonies.
+          A follower requires `PostgreSQL` with logical multi-master replication
+          or a `MySQL` Galera cluster.
+
+          Possible values:
+          - leader:   The single region allowed to generate CRLs and activate/revoke Crypto Officer ceremonies. Default; correct for single-region deployments
+          - follower: A non-leader region. CRL generation and Crypto Officer ceremony activation/revocation are rejected with a clear error naming the restriction
+
+          [env: KMS_REGION_ROLE=]
+          [default: leader]
+
       --ms-dke-service-url <MS_DKE_SERVICE_URL>
           This setting enables the Microsoft Double Key Encryption service feature of this server.
 
@@ -46,19 +61,27 @@ Options:
       --print-default-config
           Serialize the default server configuration as TOML to stdout and exit. This is used to keep the documentation in sync with the Rust struct
 
+      --support-bundle
+          Write a redacted diagnostic archive for Eviden support to
+          ./kms-support-bundle-<UTC timestamp>.tar.gz and exit. Uses this host's configuration
+          and log files; does not start the server, open the database or HSMs, or require a
+          Crypto Officer. Usage: `cosmian_kms [-c kms.toml] --support-bundle`
+
       --hsm-model <HSM_MODEL>
           The HSM model.
-          `Trustway Proteccio`, `Trustway Crypt2pay`, `Utimaco General Purpose HSM`,
-          `Smartcard HSM`, and `SoftHSM2` are natively supported.
+          `Thales Luna SA`, `Trustway Proteccio`, `Trustway Crypt2pay`, `Utimaco General Purpose HSM`,
+          `Smartcard HSM`, `AWS CloudHSM`, `Azure Cloud HSM`, `GCP Cloud HSM`, `SoftHSM2`, `Kryoptic`,
+          and `Idemia SPHERE`
+          are natively supported.
           Other HSMs are supported too; specify `other` and check the documentation
 
           [default: proteccio]
-          [possible values: proteccio, crypt2pay, utimaco, softhsm2, smartcardhsm, other]
+          [possible values: luna, proteccio, crypt2pay, utimaco, softhsm2, smartcardhsm, aws_cloudhsm, azure_cloud_hsm, gcp_cloud_hsm, kryoptic, idemia_sphere, other]
 
       --hsm-admin <HSM_ADMIN>...
           List of KMS usernames that are granted HSM admin privileges.
           HSM admins can create, destroy, and potentially export objects on the HSM.
-          Use `"*"` as the only entry to grant all authenticated users admin access.
+          Use "*" as the only entry to grant all authenticated users admin access.
           Repeat the option or use a comma-separated list to specify multiple admins:
             `--hsm-admin alice@example.com --hsm-admin bob@example.com`
             or set `KMS_HSM_ADMIN=alice@example.com,bob@example.com`
@@ -85,6 +108,51 @@ Options:
           Set `KMS_HSM_PASSWORD` to avoid the password appearing in `ps` output.
 
           [env: KMS_HSM_PASSWORD=]
+
+      --key-encryption-key-wrapping-algorithm <KEY_ENCRYPTION_KEY_WRAPPING_ALGORITHM>
+          Algorithm used to wrap keys at rest with `key_encryption_key`:
+          `aes-gcm`, `aes-key-wrap` (NIST SP 800-38F KW, RFC 3394), `aes-key-wrap-padding`
+          (NIST SP 800-38F KWP, RFC 5649) or `rsa-oaep` (SHA-256). The AES modes need an AES key
+          encryption key, `rsa-oaep` an RSA one. Unset: AES-GCM for an HSM AES key, RSA-OAEP
+          (SHA-256) for an HSM RSA key, AES-KWP for a software AES key, `CKM_RSA_AES_KEY_WRAP` (as
+          `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys and `ecdh-aes-key-wrap`.
+          `rsa-aes-key-wrap` (`CKM_RSA_AES_KEY_WRAP`: RSA-OAEP SHA-256 of an ephemeral AES-256 key,
+          then AES-KWP) needs an RSA key; with an HSM RSA key, the HSM receives only the ephemeral
+          key, never the wrapped key material.
+          `ecdh-aes-key-wrap` needs an HSM EC P-384 key (`CKA_DERIVE`): each object is AES-KWP wrapped
+          under a key derived by ECDH between an ephemeral server key and the KEK; the HSM
+          re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH key, so
+          neither the key material nor the wrapping key crosses the KMS-HSM channel in clear.
+
+          [env: KMS_KEY_ENCRYPTION_KEY_WRAPPING_ALGORITHM=]
+          [possible values: aes-gcm, aes-key-wrap, aes-key-wrap-padding, rsa-oaep, rsa-aes-key-wrap, ecdh-aes-key-wrap]
+
+      --previous-key-encryption-key <PREVIOUS_KEY_ENCRYPTION_KEY>
+          UID of the key encryption key that `key_encryption_key` replaces. At startup, every
+          object it still wraps is re-wrapped once under `key_encryption_key`, bound to its row,
+          and stays readable as before until then. Unset: the previous key encryption key is read
+          from the database (`kek_row_bound`) when it names another key. Startup fails while an
+          object cannot be re-wrapped.
+
+          [env: KMS_PREVIOUS_KEY_ENCRYPTION_KEY=]
+
+      --hsm-transport-key <HSM_TRANSPORT_KEY>
+          UID of the KMS key (a certificate, an RSA or NIST EC private or public key, or an AES
+          key) of which the HSM holds a copy, that receives the HSM symmetric keys before they are
+          used in the KMS: for a certificate or a key, the HSM copy is the public key, its `CKA_ID`
+          or `CKA_LABEL` being the UID of the public key in the KMS; for an AES key, the HSM copy is
+          an AES key whose `CKA_ID` or `CKA_LABEL` is this UID. When set, Encrypt and Decrypt with a
+          sensitive HSM AES key run in the KMS: at a miss of the unwrapped objects cache the HSM
+          wraps the key under that copy (`C_WrapKey`: RSA-OAEP SHA-256, `CKM_ECDH_AES_KEY_WRAP`, or
+          AES key wrap RFC 3394), the KMS unwraps it and caches it in memory only. A key the HSM
+          refuses to wrap because it is not extractable is still used inside the HSM.
+          Rotations (`ReKey`, `ReKeyKeyPair`, `ReCertify`, auto-rotation) are followed through
+          `ReplacementObjectLink`: the newest generation is used, and the previous one while a slot
+          has no copy of the newest yet. The setting keeps the UID it was given.
+            `--hsm-transport-key tk_cert`
+            or set `KMS_HSM_TRANSPORT_KEY=tk_cert`
+
+          [env: KMS_HSM_TRANSPORT_KEY=]
 
       --default-unwrap-type <DEFAULT_UNWRAP_TYPE>
           Specifies which KMIP object types should be automatically unwrapped when retrieved.
@@ -248,6 +316,19 @@ Options:
 
           [env: KMS_CLIENTS_CA_CERT_FILE=]
 
+      --clients-crl-dir <CLIENTS_CRL_DIR>
+          Directory of PEM certificate revocation lists (CRLs) used to reject revoked client
+          certificates presented for mTLS authentication.
+          The directory must be in OpenSSL hashed-directory format (run `openssl rehash <dir>`):
+          one `<issuer-subject-hash>.r0` (then `.r1`, ...) file per issuing CA.
+          When set, the CRL of the CA that issued each client certificate must be present and
+          not expired, otherwise the client is rejected (fail-closed). A renewed CRL must be added
+          under the next suffix (`.r1`, `.r2`, ...) and is then picked up without restarting the
+          server; an overwritten `.rN` file is not reloaded until restart.
+          Requires `--clients-ca-cert-file`.
+
+          [env: KMS_CLIENTS_CRL_DIR=]
+
       --tls-cipher-suites <TLS_CIPHER_SUITES>
           Colon-separated list of TLS cipher suites to enable:
           Example: --tls-cipher-suites `"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256"`
@@ -268,6 +349,17 @@ Options:
           `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_CCM:TLS_ECDHE_ECDSA_WITH_AES_128_CCM:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256`
 
           [env: KMS_TLS_CIPHER_SUITES=]
+
+      --tls-groups <TLS_GROUPS>
+          Colon-separated list of TLS key-exchange groups, in preference order (OpenSSL
+          `SSL_CTX_set1_groups_list` syntax). Applies to the HTTPS and the KMIP socket listeners.
+          Example: `X25519MLKEM768:SecP256r1MLKEM768`, hybrid post-quantum groups only for TLS 1.3.
+          The list does not restrict the DHE key exchange of TLS 1.2: to refuse every classical key
+          exchange also set `--tls-cipher-suites` to TLS 1.3 suites only, which makes TLS 1.3 the minimum.
+          If not specified, the OpenSSL default list is used (X25519MLKEM768 first with OpenSSL 3.6).
+          An unknown group name makes the server fail at startup.
+
+          [env: KMS_TLS_GROUPS=]
 
       --port <PORT>
           The KMS HTTP server port
@@ -293,6 +385,11 @@ Options:
           Leave unset (default) to disable rate limiting.
 
           [env: KMS_RATE_LIMIT_PER_SECOND=]
+
+      --insecure-allow-unauthenticated
+          Allow starting without any authentication method on a non-loopback address. Development only.
+
+          [env: KMS_INSECURE_ALLOW_UNAUTHENTICATED=]
 
       --cors-allowed-origins <CORS_ALLOWED_ORIGINS>
           Comma-separated list of origins allowed to make cross-origin requests to the KMIP API.
@@ -372,6 +469,17 @@ Options:
 
           [env: KMS_JWT_AUTH_PROVIDER=]
 
+      --jwt-svid-auth
+          Accept SPIFFE JWT-SVIDs from the configured `--jwt-auth-provider` issuers.
+
+          A SPIFFE JWT-SVID carries no `email` claim, only a `sub` claim shaped as `spiffe://<trust-domain>/<workload-path>`. When this flag is enabled, a JWT that validates successfully (signature, issuer, audience, expiry) against a configured issuer but has no `email` claim is authenticated using its `sub` claim **only if** `sub` starts with `spiffe://`; every other JWT still requires `email` as before.
+
+          The flag is global: it applies to every `--jwt-auth-provider`. Every provider MUST specify an audience (`issuer,jwks_uri,audience`), and the SVID MUST carry a matching `aud` claim; otherwise the server refuses to start, since an SVID minted for another service could be replayed against the KMS.
+
+          Disabled by default: enabling it only makes sense when the configured issuer(s) are a SPIFFE-aware JWKS source (e.g. a SPIRE OIDC Discovery Provider).
+
+          [env: KMS_JWT_SVID_AUTH=]
+
       --enable
           Disable the embedded web UI. When set to false, the UI HTML assets are not served and all `/ui/` routes return 404
 
@@ -384,6 +492,8 @@ Options:
 
       --ui-session-salt <UI_SESSION_SALT>
           A secret salt used to derive the session cookie encryption key.
+          It must be random: at least 32 bytes encoded as hex or base64
+          (generate one with `openssl rand -hex 32`); passphrases are rejected at startup.
           This MUST be identical across all KMS instances behind the same load balancer.
           This should only be provided when `ui_index_html_folder` is explicitly defined.
 
@@ -429,6 +539,11 @@ Options:
 
           [env: KMS_GOOGLE_CSE_MIGRATION_KEY=]
 
+      --google-cse-privileged-users <GOOGLE_CSE_PRIVILEGED_USERS>
+          Emails (`IdP` `email`/`google_email` claim) allowed to call privilegedwrap, privilegedunwrap and privilegedprivatekeydecrypt. Empty: only whitelisted KACLS migration tokens are accepted on privilegedunwrap
+
+          [env: KMS_GOOGLE_CSE_PRIVILEGED_USERS=]
+
       --azure-ekm-enable
           This setting turns on/off the endpoints handling Azure EKM features
 
@@ -469,7 +584,7 @@ Options:
           Product Name and Version of the EKMS to report in the /info endpoint
 
           [env: KMS_AZURE_EKM_PRODUCT=]
-          [default: "Cosmian KMS v5.26.0"]
+          [default: "Cosmian KMS v5.31.0"]
 
       --root-data-path <ROOT_DATA_PATH>
           The root folder where the KMS will store its data A relative path is taken relative to the user's HOME directory
@@ -478,7 +593,7 @@ Options:
           [default: ./cosmian-kms]
 
       --tmp-path <TMP_PATH>
-          The folder to store temporary data (non-persistent data readable by no one but the current instance during the current execution)
+          The folder to store temporary data (non-persistent data readable by no one but the current instance during the current execution) Defaults to `/tmp`; on Windows to `tmp` under `root_data_path`
 
           [env: KMS_TMP_PATH=]
           [default: /tmp]
@@ -491,10 +606,10 @@ Options:
 
       --otlp <OTLP>
           The OTLP collector URL for gRPC
-          (for instance, <https://localhost:4317>)
+          (for instance, <http://localhost:4317>)
           If not set, the telemetry system will not be initialized.
-          Must use https:// in production.
-          Use --otlp-allow-insecure to permit plaintext http:// connections.
+          https:// is not supported by this build: use a local or sidecar collector.
+          Plaintext http:// connections require --otlp-allow-insecure.
 
           [env: KMS_OTLP_URL=]
 
@@ -509,28 +624,35 @@ Options:
           [env: KMS_LOG_QUIET=]
 
       --log-to-syslog
-          Log to syslog
+          Log to syslog (ignored on Windows, but accepted so that the shared `kms.toml` template loads)
 
           [env: KMS_LOG_TO_SYSLOG=]
 
       --rolling-log-dir <ROLLING_LOG_DIR>
           The directory for daily rolling logs: <rolling_log_name>.YYYY-MM-DD.
-          File logging is disabled unless this option is explicitly set.
-          Suggested paths:
-            Linux: /var/log/
-            Windows: C:\Users\<username>\AppData\Local\Cosmian KMS Server
+          File logging is enabled by default. An empty value (`--rolling-log-dir ""`) disables it.
+          The server disables file logging with a warning when the directory is not writable.
+          Defaults:
+            Linux: /var/log/cosmian
+            Windows: %LOCALAPPDATA%\Cosmian KMS Server
             macOS: ~/Library/Logs/
 
           WARNING: Windows environment variables (e.g. %LOCALAPPDATA%) are NOT
-          expanded. Use the fully-resolved path.
+          expanded in this option. Use the fully-resolved path.
 
           [env: KMS_ROLLING_LOG_DIR=]
 
       --rolling-log-name <ROLLING_LOG_NAME>
           The name of the rolling log file: <rolling_log_name>.YYYY-MM-DD.
-          Defaults to `cosmian_kms` if not set.
+          Defaults to `kms` if not set.
 
           [env: KMS_ROLLING_LOG_NAME=]
+
+      --rolling-log-max-files <ROLLING_LOG_MAX_FILES>
+          The number of daily rolling log files to keep; older ones are deleted at start-up and
+          then hourly. Defaults to 30. `0` keeps every file (the disk usage is then unbounded).
+
+          [env: KMS_ROLLING_LOG_MAX_FILES=]
 
       --enable-metering
           Enable metering in addition to tracing when telemetry is enabled
@@ -550,10 +672,10 @@ Options:
           [env: KMS_ANSI_COLORS=]
 
       --crypto-officer-users <CRYPTO_OFFICER_USERS>
-          Users with the Crypto Officer role (ISO/IEC 19790 "Crypto Officer" / PKCS#11 `CKU_SO`).
+          Users with the Crypto Officer role.
 
           May manage key lifecycle (create, import, certify, rekey, activate, revoke, destroy)
-          and access raw key material (get, export — "key output" per ISO/IEC 19790 §7.4.3).
+          and access raw key material.
           When active, gains ownership bypass on all Managed Objects.
           When set, only listed users (plus those explicitly granted the `Create` right) can
           create and import objects.
@@ -563,8 +685,7 @@ Options:
 
           When `true`, users listed in `crypto_officer_users` are candidates only —
           the role is inactive until a KMIP `JoinSplitKey` with all shares tagged
-          `x-cosmian-crypto-officer-ceremony` completes
-          (NIST SP 800-57 Part 2 Rev 1 §4.6 split knowledge, XOR n-of-n).
+          `x-cosmian-crypto-officer-ceremony` completes.
 
       --ceremony-secret <CEREMONY_SECRET>
           Hex-encoded 32-byte secret for ceremony record encryption.
@@ -654,6 +775,7 @@ Options:
           Accepted values (case-insensitive):
           - `DEFAULT`: enforce the built-in conservative allowlists (aligned with ANSSI/NIST/FIPS).
           - `CUSTOM`: enforce the allowlists provided under `[kmip.allowlists]`.
+          - `PQC`: enforce the built-in post-quantum allowlists (no classical asymmetric keys, AES-256, SHA-384+).
 
           [env: KMS_POLICY_ID=]
 
@@ -663,6 +785,29 @@ Options:
           When enabled, must be at least 60 seconds to avoid excessive database churn.
 
           [default: 0]
+
+      --metrics-count-interval-secs <METRICS_COUNT_INTERVAL_SECS>
+          Interval in seconds between background refreshes of the `kms.objects.total`
+          and `kms.keys.active.count` metrics. Each refresh runs a full COUNT over the
+          objects table, which is expensive on very large databases.
+          Set to 0 to disable both the startup seed and the periodic refresh.
+          Default: 30.
+
+          [default: 30]
+
+      --expiry-alert-check-interval-secs <EXPIRY_ALERT_CHECK_INTERVAL_SECS>
+          Interval in seconds between background checks for objects about to expire.
+          Each check logs one WARN line per object (any type with a Deactivation Date,
+          and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+          The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+          Default: 86400 (daily).
+
+          [default: 86400]
+
+      --expiry-alert-horizon-days <EXPIRY_ALERT_HORIZON_DAYS>
+          Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+
+          [default: 30]
 
       --keyset-warn-depth <KEYSET_WARN_DEPTH>
           Depth at which a successful keyset chain decryption triggers a server-side warning.
@@ -762,7 +907,9 @@ Options:
           [env: KMS_VAULT_API_ENABLED=]
 
       --vault-auth-verifier-url <VAULT_AUTH_VERIFIER_URL>
-          Base URL of the auth-verifier server used to validate `X-Vault-Token` headers.
+          Base URL of the token verifier: a Cosmian Auth Verifier or an OpenBao/Vault server.
+
+          The KMS validates `X-Vault-Token` with `GET <url>/v1/auth/token/lookup-self` and forwards `/v1/auth/*` (logins) to `<url>/v1/auth/*`. With the Auth Verifier, requires the version that serves `/v1/auth/*`.
 
           Required when `vault_api_enabled = true`. Example: `https://auth.example.com`
 
@@ -817,6 +964,401 @@ Options:
 
           [env: KMS_VAULT_TOKEN_CACHE_TTL_SECS=]
           [default: 30]
+
+      --kv-enabled
+          Enable the Vault KV v2-compatible `/<kv_mount>/` scope.
+
+          Defaults to `false`.
+
+          [env: KMS_KV_ENABLED=]
+
+      --kv-mount <KV_MOUNT>
+          KV mount name used by the `/<kv_mount>/data/*` and `/<kv_mount>/metadata/*` routes.
+
+          Mirrors `vault_transit_mount`/`vault_pki_mount`. Defaults to `"kv"`.
+
+          [env: KMS_KV_MOUNT=]
+          [default: kv]
+
+      --kv-ttl-check-interval-secs <KV_TTL_CHECK_INTERVAL_SECS>
+          Interval, in seconds, between KV TTL-expiry sweeps (destroys secret versions whose `options.ttl` has elapsed). `0` disables the sweep. Defaults to `30`
+
+          [env: KMS_KV_TTL_CHECK_INTERVAL_SECS=]
+          [default: 30]
+
+      --audit-enable
+          Enable the structured audit event pipeline.
+
+          When disabled (the default) no audit file is created and no background writer task is spawned.  The value can also be toggled at config-file level (`[audit] enable = true`).
+
+          [env: KMS_AUDIT_ENABLE=]
+
+      --audit-file-path <AUDIT_FILE_PATH>
+          Path to the JSONL audit log file.
+
+          When `--audit-enable` is set and this option is omitted, the file
+          defaults to `<root-data-path>/audit.jsonl`.
+
+          [env: KMS_AUDIT_FILE_PATH=]
+
+      --audit-file-max-size-bytes <AUDIT_FILE_MAX_SIZE_BYTES>
+          Stops all further writes once the audit file reaches this many bytes.
+
+          The event that would reach this size is replaced by a final
+          `audit:size-cap-reached` event. Later events are dropped according to
+          `--audit-failure-mode` until the log is remediated and the KMS is restarted.
+
+          Omitted (the default) means unlimited. Must be > 0 when set.
+
+          [env: KMS_AUDIT_FILE_MAX_SIZE_BYTES=]
+
+      --audit-postgres-url <AUDIT_POSTGRES_URL>
+          `PostgreSQL` connection URL for the audit database.
+
+          When set, audit events are written to this `PostgreSQL` database instead of the
+          JSONL file — backend selection is config-time only, based solely on whether this
+          is set; there is no runtime fallback between the two: a connectivity failure at
+          startup still aborts the server. If `--audit-file-path` is also set, it is only
+          used to log a warning that it's ignored (or, on connection failure, that it is
+          NOT used as a fallback). This database MUST be a different database than the
+          main object-storage database (`--database-url`) when that database is also
+          `PostgreSQL` — the server refuses to start otherwise, since sharing one database
+          would let the KMS's own object-store role bypass the audit database's
+          append-only grants.
+
+          [env: KMS_AUDIT_POSTGRES_URL=]
+
+      --audit-instance-id <AUDIT_INSTANCE_ID>
+          Identifies this KMS instance's audit hash chain when using the `PostgreSQL`
+          backend.
+
+          Must be STABLE across restarts and UNIQUE per KMS instance sharing the same audit
+          database — a second instance reusing an `instance_id` is rejected at startup by an
+          advisory-lock check, before any event is written. Required (no default) when
+          `--audit-postgres-url` is set. Kubernetes deployments should set this from the
+          `StatefulSet` ordinal or the downward API, not an ephemeral pod hostname.
+
+          [env: KMS_AUDIT_INSTANCE_ID=]
+
+      --audit-channel-capacity <AUDIT_CHANNEL_CAPACITY>
+          Capacity of the bounded in-memory channel between request threads and the
+          audit writer task.
+
+          When the channel is full, incoming events are dropped (non-blocking) and
+          an `error!` is logged.  Each event is ≈500 B, so the default (4 096 × 500 B
+          ≈ 2 MiB) absorbs short bursts without blocking request threads.
+
+          Must be ≥ 1.  Raise this value if you see `"AuditFileStore: channel full"`
+          in the server log under sustained high load.
+
+          [env: KMS_AUDIT_CHANNEL_CAPACITY=]
+          [default: 4096]
+
+      --audit-trusted-proxy-cidrs <AUDIT_TRUSTED_PROXY_CIDRS>
+          Only set this if the KMS sits behind a reverse proxy or load balancer.
+
+          When set, `X-Forwarded-For` is trusted only if the direct TCP peer is one of the
+          proxy addresses listed here; the client address is then the rightmost entry that is
+          not itself a listed proxy. It is recorded as the audit `client_ip` and keys the EST/SCEP
+          failed-authentication lockout. This must be scoped to your proxy's own address(es) —
+          trusting it from any peer lets a remote attacker forge `client_ip` in the audit trail.
+
+          Format: comma-separated IP addresses or CIDR blocks, e.g.
+          `"10.0.0.0/8,172.16.0.0/12"`. Single IPs can be expressed as `/32` (IPv4)
+          or `/128` (IPv6).
+
+          [env: KMS_AUDIT_TRUSTED_PROXY_CIDRS=]
+
+      --audit-failure-mode <AUDIT_FAILURE_MODE>
+          What to do when an audit event cannot be queued (channel full or writer dead).
+
+          `continue` (default): log the error, keep serving normally.
+          `reject`: return HTTP 503 to the client. The KMIP operation has already
+          executed at this point — this signals that its outcome was not recorded,
+          it does not prevent the operation from completing.
+
+          Possible values:
+          - continue: Log the error and keep serving — no service disruption (default)
+          - reject:   Return 503 to the client when the event could not be queued
+
+          [env: KMS_AUDIT_FAILURE_MODE=]
+          [default: continue]
+
+      --audit-fail-closed
+          Fail-closed audit: refuse any operation whose audit record cannot be stored.
+
+          When set, every request first writes an `audit:intent` record and waits for it
+          to be durably stored (file `fsync` / PostgreSQL commit). If that fails, the server
+          returns HTTP 503 / KMIP `OperationFailed` and runs nothing. The outcome record is
+          then awaited too. The server refuses to start on a broken audit hash chain.
+          This supersedes `--audit-failure-mode`.
+
+          [env: KMS_AUDIT_FAIL_CLOSED=]
+
+      --audit-max-backlog <AUDIT_MAX_BACKLOG>
+          Audit backlog (queued writer messages) at which `/health` reports the audit
+          pipeline as down.
+
+          `0` (the default) means the full `--audit-channel-capacity`. Otherwise it must be
+          between 1 and `--audit-channel-capacity`.
+
+          [env: KMS_AUDIT_MAX_BACKLOG=]
+          [default: 0]
+
+      --audit-signing-key <AUDIT_SIGNING_KEY>
+          UID of the private key that signs checkpoints (EC, RSA, Ed25519 or ML-DSA).
+
+          EC keys sign with ECDSA over SHA-256; ML-DSA keys (FIPS 204) sign the raw message.
+          Setting it enables checkpoints. The key must be usable for Sign by the server's
+          default username (`--default-username`). Verify with `ckms audit verify
+          --checkpoint-key <public key PEM>`.
+
+          [env: KMS_AUDIT_SIGNING_KEY=]
+
+      --audit-checkpoint-events <AUDIT_CHECKPOINT_EVENTS>
+          Write a checkpoint after this many audit events.
+
+          [env: KMS_AUDIT_CHECKPOINT_EVENTS=]
+          [default: 1000]
+
+      --audit-checkpoint-seconds <AUDIT_CHECKPOINT_SECONDS>
+          Write a checkpoint at least this often (seconds) when new events exist.
+
+          [env: KMS_AUDIT_CHECKPOINT_SECONDS=]
+          [default: 300]
+
+      --audit-tsa-url <AUDIT_TSA_URL>
+          URL of an RFC 3161 time-stamping authority; each checkpoint signature is
+          timestamped through it. Requires `--audit-signing-key`.
+
+          [env: KMS_AUDIT_TSA_URL=]
+
+      --crl-default-validity-days <CRL_DEFAULT_VALIDITY_DAYS>
+          Default CRL validity period in days for CA certificates managed by this server.
+
+          When a CRL is generated without an explicit validity override (e.g., via
+          `GET /certificates/{id}/crl?validity_days=N`), this value is used.
+
+          This value is in whole days (minimum 1 day / 24 h); enterprise PKIs commonly
+          use 7–28 days. Avoid the practical minimum of 1 day unless
+          `crl_refresh_overlap_hours` is also lowered below 24: a 1-day CRL satisfies
+          the default 24-hour refresh-overlap condition immediately after creation,
+          causing the hourly scheduler to continuously re-sign it.
+
+          Valid range: 1–365 when set via the CLI flag.
+          Default: 7.
+
+          This range is enforced by clap's argument parser only; it is not
+          currently re-validated when the value comes from a TOML config file, so
+          a value outside 1–365 in `kms.toml` is silently accepted.
+
+          [default: 7]
+
+      --crl-refresh-check-hours <CRL_REFRESH_CHECK_HOURS>
+          How often (in hours) the background CRL refresh scheduler wakes up to
+          check whether any stored CRL needs to be regenerated.
+
+          Set to 0 to disable the background scheduler entirely.
+          When disabled, CRLs are only refreshed on certificate revocation events.
+
+          The scheduler is only spawned when `kms_public_url` is ALSO configured
+          (the CDP endpoint must be active); with `kms_public_url` unset, this
+          setting has no effect and CRLs are only refreshed on revocation events,
+          which can allow an expired CRL to be served in the meantime.
+
+          Default: 1 (wake up hourly).
+
+          [default: 1]
+
+      --crl-refresh-overlap-hours <CRL_REFRESH_OVERLAP_HOURS>
+          CRL overlap window in hours.
+
+          The background scheduler regenerates a CRL when its `nextUpdate` timestamp
+          is within this many hours of the current time.  This prevents relying parties
+          from seeing an expired CRL during the window between expiry and the next
+          revocation-triggered regeneration.
+
+          Analogy: EJBCA "CRL Overlap Time" (default 10 % of validity); AWS PCA uses
+          a 1-day overlap by default.
+
+          Default: 24 (regenerate 24 hours before expiry).
+
+          [default: 24]
+
+      --ocsp-enabled
+          Enable the OCSP responder endpoint at `GET /ocsp/{encoded_request}` and `POST /ocsp/`.
+
+          When `false` (default) all `/ocsp/` routes return 404.
+
+      --ocsp-ca-uid <OCSP_CA_UID>
+          UID of the CA certificate object in the KMS.
+
+          Used to verify that incoming OCSP requests are for certificates issued by
+          this CA (by comparing issuer name hash and key hash), and to retrieve
+          certificate states for revocation lookup.
+
+          Must be set when `ocsp_enabled = true`.
+
+      --ocsp-responder-cert-uid <OCSP_RESPONDER_CERT_UID>
+          UID of the dedicated OCSP signing certificate (RFC 6960 §4.2.2.2 authorized responder).
+
+          When set, OCSP responses are signed by this delegated key+certificate rather
+          than the CA's own private key.  The referenced certificate MUST have:
+          - `extKeyUsage: OCSPSigning` (OID 1.3.6.1.5.5.7.3.9)
+
+          It SHOULD also have the `id-pkix-ocsp-nocheck` extension (OID
+          1.3.6.1.5.5.7.48.1.5, RFC 6960 §4.2.2.2.1) — this is only one of three
+          RFC-sanctioned ways to let relying parties check the responder certificate's
+          own revocation status (the others being a CDP/AIA pointer, or local policy), so
+          its absence is not required, only logged as a warning.
+
+          The `OCSPSigning` requirement is enforced at request time: the server rejects
+          the delegated certificate (and refuses to sign) if it is missing.
+
+          The referenced key is loaded into an in-process OpenSSL key for signing;
+          this path does not currently dispatch to `kms.crypto_oracles`, so a
+          non-extractable HSM-resident key will fail here while an extractable key
+          is exported from the HSM to sign.
+
+          When unset, the CA's own private key is used (acceptable for small deployments;
+          not recommended for production CAs where the signing key must stay offline).
+
+      --ocsp-cache-ttl-secs <OCSP_CACHE_TTL_SECS>
+          OCSP response validity period in seconds (`thisUpdate` → `nextUpdate`).
+
+          Determines how long a signed response may be cached by relying parties and
+          CDN/proxy intermediaries per RFC 5019 §5.  Shorter values increase freshness;
+          longer values reduce load on the KMS (and HSM) signing key.
+
+          Default: 86400 (24 hours).
+
+          [default: 86400]
+
+      --ocsp-nonce-policy <OCSP_NONCE_POLICY>
+          Nonce handling policy for OCSP responses (RFC 9654 §2.1).
+
+          - `optional` (default): echo the nonce if present, proceed without one if absent.
+          - `required`: reject requests that carry no nonce (returns `malformedRequest`).
+          - `ignore`: never include a nonce in responses (suitable for pre-produced/cached responses).
+
+          Per RFC 9654 §2.1, the responder MUST accept nonces of 16–128 octets and echo
+          them verbatim.  Nonces shorter than 16 octets are silently ignored.
+
+          [default: optional]
+
+      --ocsp-include-cert-chain
+          Include the signing certificate in OCSP `BasicResponse`s.
+
+          Only the signer certificate itself is embedded — not its issuing chain.
+          Set to `true` (default) when `ocsp_responder_cert_uid` is configured so that
+          clients can verify the delegated responder's own certificate without an
+          additional fetch; delegated responders whose signer chain includes
+          intermediates the client does not already trust must distribute those
+          intermediates out of band. Safe to set `false` when the CA signs responses
+          directly.
+
+          This is a bare CLI switch: passing `--ocsp-include-cert-chain` only ever
+          sets it to `true` (already the default). To set it to `false`, use the
+          `ocsp_include_cert_chain = false` key in the TOML config file instead.
+
+      --ocsp-archive-cutoff-secs <OCSP_ARCHIVE_CUTOFF_SECS>
+          Archive-cutoff extension value in seconds (RFC 6960 §4.4.4).
+
+          When non-zero, the `id-pkix-ocsp-archive-cutoff` extension is added to each
+          `BasicResponse` with value = now − `ocsp_archive_cutoff_secs`. This tells clients
+          how far back the responder maintains revocation records.
+
+          Set to 0 (default) to disable the extension.
+          Typical values: 365 days = 31536000.
+
+          [default: 0]
+
+      --est-enabled
+          Enable the EST endpoints under `/.well-known/est/`.
+
+          When `false` (default) all `/.well-known/est/` routes return 404.
+
+      --est-ca-uid <EST_CA_UID>
+          UID of the CA certificate object in the KMS that signs EST-enrolled certificates.
+
+          The CA private key must be linked to this certificate. Must be set when
+          `est_enabled = true`. Certificates are issued as the reserved `[enrollment-service]`
+          identity: the CA owner must grant it `certify` on this certificate and on its private
+          key (plus `create` when `crypto_officer_users` is set). Issued certificates are owned by
+          the CA owner.
+
+      --est-require-client-cert <EST_REQUIRE_CLIENT_CERT>
+          Require TLS client-certificate authentication for `/simpleenroll` (RFC 7030 §3.3.2).
+
+          When `true` (default) initial enrollment is only accepted over mutual TLS.
+          When `false`, HTTP Basic authentication (RFC 7030 §3.2.3) with
+          `est_bootstrap_username` / `est_bootstrap_password` is accepted as a fallback for
+          devices that have no certificate yet. `/simplereenroll` always requires a client
+          certificate (RFC 7030 §4.2.2).
+
+          [default: true]
+          [possible values: true, false]
+
+      --est-bootstrap-username <EST_BOOTSTRAP_USERNAME>
+          Username accepted for HTTP Basic bootstrap authentication on `/simpleenroll`.
+
+      --est-bootstrap-password <EST_BOOTSTRAP_PASSWORD>
+          Password accepted for HTTP Basic bootstrap authentication on `/simpleenroll`.
+
+          At least 8 characters. Prefer the `KMS_EST_BOOTSTRAP_PASSWORD` environment variable (or
+          the configuration file) to the command line, where it is visible in the process list.
+
+          [env: KMS_EST_BOOTSTRAP_PASSWORD]
+
+      --est-template <EST_TEMPLATE>
+          Name of the `[templates.<name>]` section whose issuance policy (key type and size,
+          EKU, Subject/SAN patterns, validity) is enforced on EST enrollments.
+
+          Required when `est_enabled = true`. The template must set `subject_cn_regex` (or
+          `allow_any_identity = true`): the enrollment secret authenticates a class of devices,
+          not the name a device asks for.
+
+      --scep-enabled
+          Enable the SCEP endpoint at `/scep`.
+
+          When `false` (default) the `/scep` route returns 404.
+
+      --scep-ca-uid <SCEP_CA_UID>
+          UID of the CA certificate object in the KMS that signs SCEP-enrolled certificates.
+
+          SCEP encrypts requests to the CA public key, so this MUST be an RSA CA whose private
+          key is linked to the certificate. Must be set when `scep_enabled = true`.
+          Certificates are issued as the reserved `[enrollment-service]` identity: the CA owner
+          must grant it `certify` on this certificate and on its private key (plus `create` when
+          `crypto_officer_users` is set). Issued certificates are owned by the CA owner.
+
+      --scep-challenge-password <SCEP_CHALLENGE_PASSWORD>
+          Shared secret a device must put in the PKCS#10 `challengePassword` attribute for an
+          initial enrollment (`PKCSReq`). Must be set when `scep_enabled = true`.
+
+          At least 8 characters. Prefer the `KMS_SCEP_CHALLENGE_PASSWORD` environment variable (or
+          the configuration file) to the command line, where it is visible in the process list.
+
+          [env: KMS_SCEP_CHALLENGE_PASSWORD]
+
+      --scep-allow-renewal-without-challenge <SCEP_ALLOW_RENEWAL_WITHOUT_CHALLENGE>
+          Accept `RenewalReq` messages signed with a still-valid certificate issued by the SCEP
+          CA without requiring the challenge password (RFC 8894 §2.3, §2.4).
+
+          When `false` (default), renewal requests are rejected with `badRequest` and a device
+          must re-enroll with the challenge password. Set to `true` only if every certificate
+          issued by the SCEP CA may be renewed by whoever holds its private key.
+
+          [default: false]
+          [possible values: true, false]
+
+      --scep-template <SCEP_TEMPLATE>
+          Name of the `[templates.<name>]` section whose issuance policy (key type and size,
+          EKU, Subject/SAN patterns, validity) is enforced on SCEP enrollments.
+
+          Required when `scep_enabled = true`. The template must set `subject_cn_regex` (or
+          `allow_any_identity = true`): the enrollment secret authenticates a class of devices,
+          not the name a device asks for.
 
   -h, --help
           Print help (see a summary with '-h')

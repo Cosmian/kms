@@ -4,9 +4,7 @@ use cosmian_kmip::{
     KmipError,
     kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason, State},
     kmip_2_1::{
-        kmip_attributes::Attributes,
-        kmip_objects::Object,
-        kmip_types::{CryptographicAlgorithm, UsageLimitsUnit},
+        kmip_attributes::Attributes, kmip_objects::Object, kmip_types::CryptographicAlgorithm,
     },
     time_normalize,
 };
@@ -25,6 +23,8 @@ pub struct ObjectWithMetadata {
     owner: UserId,
     state: State,
     attributes: Attributes,
+    // optimistic-lock counter as read from the store; `None` if the store does not track it
+    version: Option<u64>,
 }
 
 impl ObjectWithMetadata {
@@ -42,7 +42,28 @@ impl ObjectWithMetadata {
             owner: owner.into(),
             state,
             attributes,
+            version: None,
         }
+    }
+
+    /// Set the version read from the store (see `AtomicOperation::UpdateObjectIfVersion`).
+    #[must_use]
+    pub const fn with_version(mut self, version: u64) -> Self {
+        self.version = Some(version);
+        self
+    }
+
+    /// Replace the lifecycle state, for stores that compute it from the object itself.
+    #[must_use]
+    pub const fn with_state(mut self, state: State) -> Self {
+        self.state = state;
+        self
+    }
+
+    /// The optimistic-lock version read from the store, if the store tracks one.
+    #[must_use]
+    pub const fn version(&self) -> Option<u64> {
+        self.version
     }
 
     #[must_use]
@@ -93,6 +114,13 @@ impl ObjectWithMetadata {
         &mut self.attributes
     }
 
+    /// Consume `self`, moving out the id, object and attributes without cloning.
+    /// Read `owner`/`state` beforehand if they are still needed.
+    #[must_use]
+    pub fn into_parts(self) -> (String, Object, Attributes) {
+        (self.id, self.object, self.attributes)
+    }
+
     /// Resolve the effective cryptographic algorithm for this managed object.
     ///
     /// Checks the key block's algorithm first, then falls back to the object's
@@ -104,6 +132,17 @@ impl ObjectWithMetadata {
             .ok()
             .and_then(|kb| kb.cryptographic_algorithm().copied())
             .or(self.attributes.cryptographic_algorithm)
+    }
+
+    /// State reported for a row: the lifecycle column wins, except a `PreActive` column defers
+    /// to the attributes' state when set. Clock-free, unlike [`Self::effective_state`], so it is
+    /// safe in migrations.
+    #[must_use]
+    pub const fn stored_state_precedence(column: State, attributes_state: Option<State>) -> State {
+        match (column, attributes_state) {
+            (State::PreActive, Some(attributes_state)) => attributes_state,
+            _ => column,
+        }
     }
 
     // ─── Lifecycle predicates ────────────────────────────────────────────────
@@ -213,18 +252,10 @@ impl ObjectWithMetadata {
     /// Returns `true` when no `UsageLimits` are set or the budget is sufficient.
     #[must_use]
     pub fn has_usage_budget(&self, data_len: usize) -> bool {
-        let Some(ul) = self.attributes.usage_limits.as_ref() else {
-            return true;
-        };
-        match ul.usage_limits_unit {
-            UsageLimitsUnit::Byte => {
-                let needed = i64::try_from(data_len).unwrap_or(i64::MAX);
-                ul.usage_limits_total >= needed
-            }
-            UsageLimitsUnit::Object | UsageLimitsUnit::Block | UsageLimitsUnit::Operation => {
-                ul.usage_limits_total > 0
-            }
-        }
+        self.attributes
+            .usage_limits
+            .as_ref()
+            .is_none_or(|limits| limits.allows(data_len))
     }
 
     // ─── Enforcement (error-returning) ───────────────────────────────────────
@@ -269,9 +300,13 @@ impl Display for ObjectWithMetadata {
 }
 
 #[cfg(test)]
-#[allow(clippy::panic_in_result_fn)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result-returning tests assert with assert!/assert_eq!"
+)]
 mod tests {
     use cosmian_kmip::{
+        SensitiveBytes,
         kmip_0::kmip_types::State,
         kmip_2_1::{
             kmip_attributes::Attributes,
@@ -282,7 +317,6 @@ mod tests {
         time_normalize,
     };
     use time::Duration;
-    use zeroize::Zeroizing;
 
     use super::ObjectWithMetadata;
 
@@ -292,8 +326,8 @@ mod tests {
             key_block: KeyBlock {
                 key_format_type: KeyFormatType::Raw,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(Zeroizing::new(vec![0_u8; 32])),
-                    attributes: Some(Attributes::default()),
+                    key_material: KeyMaterial::ByteString(SensitiveBytes::from(vec![0_u8; 32])),
+                    attributes: Some(Box::new(Attributes::default())),
                 }),
                 key_compression_type: None,
                 cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
@@ -399,8 +433,8 @@ mod tests {
             key_block: KeyBlock {
                 key_format_type: KeyFormatType::Raw,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(Zeroizing::new(vec![0_u8; 32])),
-                    attributes: Some(kb_attrs),
+                    key_material: KeyMaterial::ByteString(SensitiveBytes::from(vec![0_u8; 32])),
+                    attributes: Some(Box::new(kb_attrs)),
                 }),
                 key_compression_type: None,
                 cryptographic_algorithm: Some(CryptographicAlgorithm::AES),

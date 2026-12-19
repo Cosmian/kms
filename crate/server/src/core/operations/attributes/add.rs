@@ -1,19 +1,23 @@
-use cosmian_kms_server_database::reexport::{
-    cosmian_kmip::{
-        kmip_0::kmip_types::ErrorReason,
-        kmip_2_1::{
-            KmipOperation,
-            kmip_attributes::Attribute,
-            kmip_objects::ObjectType,
-            kmip_operations::{AddAttribute, AddAttributeResponse},
-            kmip_types::UniqueIdentifier,
-        },
-        time_normalize,
+use std::sync::Arc;
+
+use cosmian_kms_server_database::reexport::cosmian_kmip::{
+    kmip_0::kmip_types::ErrorReason,
+    kmip_2_1::{
+        KmipOperation,
+        kmip_attributes::Attribute,
+        kmip_objects::ObjectType,
+        kmip_operations::{AddAttribute, AddAttributeResponse},
+        kmip_types::UniqueIdentifier,
     },
-    cosmian_kms_interfaces::ObjectWithMetadata,
+    time_normalize,
 };
 use cosmian_logger::{debug, trace};
 
+use super::policy::{
+    apply_hsm_validity_date, apply_kmip_tag_edit, check_deactivation_date_state, check_grant,
+    check_read_only, check_rotation_attribute, check_sql_rotate_name, check_vendor_attribute,
+    parse_kmip_user_tags, read_only_error, single_valued, validity_date_attribute,
+};
 use crate::{
     core::{
         KMS,
@@ -27,134 +31,86 @@ use crate::{
 
 pub(crate) async fn add_attribute(
     kms: &KMS,
-    request: AddAttribute,
+    mut request: AddAttribute,
     user: &UserId,
 ) -> KResult<AddAttributeResponse> {
-    trace!("{}", serde_json::to_string(&request)?);
+    trace!("AddAttribute request");
 
     // there must be an identifier
     let object_handle = from_request(Some(&request.unique_identifier), "Add Attribute")?;
 
     // Read-only guard — these attributes are server-managed.
-    match &request.new_attribute {
-        Attribute::AlwaysSensitive(_)
-        | Attribute::RotateAutomatic(_)
-        | Attribute::RotateGeneration(_)
-        | Attribute::RotateDate(_)
-        | Attribute::RotateLatest(_) => {
-            return Err(KmsError::Kmip21Error(
-                ErrorReason::Attribute_Read_Only,
-                "DENIED: this attribute is server-managed and cannot be added by the user"
-                    .to_owned(),
-            ));
-        }
-        Attribute::RotateName(name) if name.contains('@') => {
-            return Err(KmsError::InvalidRequest(
-                "AddAttribute: rotate_name must not contain '@' (reserved for keyset versioning)"
-                    .to_owned(),
-            ));
-        }
-        _ => {}
+    check_read_only(request.new_attribute.tag(), KmipOperation::AddAttribute)?;
+    check_rotation_attribute(&request.new_attribute, "AddAttribute")?;
+    check_vendor_attribute(
+        kms.vendor_id(),
+        &request.new_attribute,
+        KmipOperation::AddAttribute,
+    )?;
+    let kmip_user_tags = parse_kmip_user_tags(
+        kms.vendor_id(),
+        &request.new_attribute,
+        KmipOperation::AddAttribute,
+    )?;
+    // KMIP 2.1 §4.59: clients set Total and Unit only; the server owns the Count.
+    if let Attribute::UsageLimits(limits) = &mut request.new_attribute {
+        limits.reset_count();
     }
 
-    let mut owm: ObjectWithMetadata = Box::pin(retrieve_object_for_operation(
+    let owm = Box::pin(retrieve_object_for_operation(
         object_handle,
         KmipOperation::AddAttribute,
         kms,
         user,
     ))
     .await?;
-    trace!("Retrieved object for: {}", owm.object());
+    let owm = Arc::unwrap_or_clone(owm);
+    trace!("Retrieved object for AddAttribute");
 
-    // For SQL keys (non-HSM): rotate_name must equal the key's UID.
-    // This enforces the gen-0 UID = keyset name invariant for deterministic @N addressing.
-    if !ObjectHandle::from(owm.id()).is_hsm() {
-        if let Attribute::RotateName(name) = &request.new_attribute {
-            let key_uid = owm.id();
-            if name.as_str() != key_uid {
-                return Err(KmsError::InvalidRequest(format!(
-                    "AddAttribute: rotate_name ('{name}') must equal the key's UID \
-                     ('{key_uid}') — create the key with the keyset name as its ID"
-                )));
-            }
-        }
+    if let Some(new_user_tags) = kmip_user_tags {
+        apply_kmip_tag_edit(kms, &owm, user, KmipOperation::AddAttribute, |tags| {
+            let before = tags.len();
+            tags.extend(new_user_tags.iter().cloned());
+            Ok(tags.len() != before)
+        })
+        .await?;
+        return Ok(AddAttributeResponse {
+            unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+            echoed_attribute: Some(request.new_attribute),
+        });
     }
 
-    let mut attributes = owm.attributes_mut().clone();
+    check_sql_rotate_name(owm.id(), &request.new_attribute, "AddAttribute", "key")?;
 
     // Capture before the macro runs (which may partially move request.new_attribute).
     let is_adding_rotate_name_on_sql = matches!(&request.new_attribute, Attribute::RotateName(_))
         && !ObjectHandle::from(owm.id()).is_hsm();
 
+    check_grant(
+        kms,
+        &owm,
+        user,
+        KmipOperation::AddAttribute,
+        request.new_attribute.tag(),
+    )
+    .await?;
+
+    let echoed_attribute = Some(request.new_attribute.clone());
+    check_deactivation_date_state("AddAttribute", &request.new_attribute, owm.state())?;
+    let validity_attribute = validity_date_attribute(&request.new_attribute);
+    let (id, mut object, mut attributes) = owm.into_parts();
     // Check if the attribute is allowed to be set
-    match_add_attribute! {
-        request.new_attribute, attributes,
+    with_common_simple_attributes! {
+        match_add_attribute! { request.new_attribute, attributes, }
         simple {
             ActivationDate => activation_date,
-            CryptographicAlgorithm => cryptographic_algorithm,
             CryptographicLength => cryptographic_length,
-            CryptographicParameters => cryptographic_parameters,
-            CryptographicDomainParameters => cryptographic_domain_parameters,
-            CryptographicUsageMask => cryptographic_usage_mask,
-            Digest => digest,
-            DeactivationDate => deactivation_date,
-            ObjectGroup => object_group,
-            ContactInformation => contact_information,
-            ObjectType => object_type,
-            UniqueIdentifier => unique_identifier,
-            X509CertificateSubject => x_509_certificate_subject,
-            X509CertificateIssuer => x_509_certificate_issuer,
-            AlternativeName => alternative_name,
-            ApplicationSpecificInformation => application_specific_information,
-            ArchiveDate => archive_date,
-            AttributeIndex => attribute_index,
-            CertificateAttributes => certificate_attributes,
-            CertificateType => certificate_type,
-            CertificateLength => certificate_length,
-            Comment => comment,
-            CompromiseDate => compromise_date,
-            CompromiseOccurrenceDate => compromise_occurrence_date,
-            Critical => critical,
-            DestroyDate => destroy_date,
-            DigitalSignatureAlgorithm => digital_signature_algorithm,
-            Extractable => extractable,
-            Fresh => fresh,
-            InitialDate => initial_date,
-            KeyFormatType => key_format_type,
-            KeyValueLocation => key_value_location,
-            KeyValuePresent => key_value_present,
-            LastChangeDate => last_change_date,
-            LeaseTime => lease_time,
-            NeverExtractable => never_extractable,
-            NistKeyType => nist_key_type,
-            ObjectGroupMember => object_group_member,
-            OpaqueDataType => opaque_data_type,
-            OriginalCreationDate => original_creation_date,
-            Pkcs12FriendlyName => pkcs_12_friendly_name,
-            ProcessStartDate => process_start_date,
-            ProtectStopDate => protect_stop_date,
-            ProtectionLevel => protection_level,
-            ProtectionPeriod => protection_period,
-            ProtectionStorageMasks => protection_storage_masks,
-            QuantumSafe => quantum_safe,
-            RandomNumberGenerator => random_number_generator,
-            RevocationReason => revocation_reason,
-            RotateAutomatic => rotate_automatic,
-            RotateDate => rotate_date,
-            RotateGeneration => rotate_generation,
-            RotateInterval => rotate_interval,
-            RotateLatest => rotate_latest,
-            RotateName => rotate_name,
-            RotateOffset => rotate_offset,
-            ShortUniqueIdentifier => short_unique_identifier,
-            UsageLimits => usage_limits,
-            X509CertificateIdentifier => x_509_certificate_identifier,
         }
         custom {
             Attribute::Link(link) => {
                 trace!("Link: {}", link);
                 if attributes.get_link(link.link_type).is_some() {
-                    return Err(KmsError::InvalidRequest("Link already exists".to_owned()));
+                    return Err(single_valued("Link already exists"));
                 }
                 attributes.set_link(link.link_type, link.linked_object_identifier);
             }
@@ -174,9 +130,7 @@ pub(crate) async fn add_attribute(
                         )
                         .is_some()
                 {
-                    return Err(KmsError::InvalidRequest(
-                        "Vendor Attribute already exists".to_owned(),
-                    ));
+                    return Err(single_valued("Vendor Attribute already exists"));
                 }
                 attributes.set_vendor_attribute(
                     &vendor_attribute.vendor_identification,
@@ -205,31 +159,28 @@ pub(crate) async fn add_attribute(
                 }
                 attributes.description = Some(description);
             }
-            Attribute::AlwaysSensitive(_) => {
-                // Defensive: rejected earlier by the read-only guard (KMIP 2.1 §4.3).
-                return Err(KmsError::Kmip21Error(
-                    ErrorReason::Attribute_Read_Only,
-                    "DENIED: AlwaysSensitive is server-managed and cannot be added by the user"
-                        .to_owned(),
-                ));
+            Attribute::AlwaysSensitive(_)
+            | Attribute::NeverExtractable(_)
+            | Attribute::State(_)
+            | Attribute::Digest(_) => {
+                // Defensive: already refused by `check_read_only`.
+                return Err(read_only_error(KmipOperation::AddAttribute));
             }
             Attribute::Sensitive(sensitive) => {
                 trace!("Sensitive: {:?}", sensitive);
                 if attributes.sensitive.is_some() {
-                    return Err(KmsError::InvalidRequest(
-                        "Sensitive already exists".to_owned(),
-                    ));
+                    return Err(single_valued("Sensitive already exists"));
                 }
                 // Setting Sensitive also (re)computes the server-managed
                 // AlwaysSensitive attribute (KMIP 2.1 §4.3).
                 attributes.apply_sensitive(sensitive);
             }
-            Attribute::State(_state) => {
-                return Err(KmsError::InvalidRequest(
-                    "Attribute: State cannot be modified. Use Revoke and Destroy to change the \
-                     object state"
-                        .to_owned(),
-                ));
+            Attribute::Extractable(extractable) => {
+                trace!("Extractable: {:?}", extractable);
+                if attributes.extractable.is_some() {
+                    return Err(single_valued("Extractable already exists"));
+                }
+                attributes.apply_extractable(extractable);
             }
         }
     }
@@ -247,33 +198,36 @@ pub(crate) async fn add_attribute(
     // update the last change date
     attributes.last_change_date = Some(time_normalize()?);
 
-    let tags = kms.database.retrieve_tags(owm.id()).await?;
-
-    match owm.object().object_type() {
+    match object.object_type() {
         ObjectType::PublicKey
         | ObjectType::PrivateKey
         | ObjectType::SplitKey
         | ObjectType::SecretData
         | ObjectType::PGPKey
         | ObjectType::SymmetricKey => {
-            let object_attributes = owm.object_mut().attributes_mut()?;
-            *object_attributes = attributes.clone();
-            debug!("Set Object Attribute: {}", object_attributes);
+            if let Ok(object_attributes) = object.attributes_mut() {
+                object_attributes.clone_from(&attributes);
+                debug!("Synchronized embedded object attributes");
+            }
         }
         _ => {
             trace!(
                 "Attribute: Object type {:?} does not have attributes (nor key block)",
-                owm.object().object_type()
+                object.object_type()
             );
         }
     }
 
-    debug!("Add Attribute: {}", attributes);
+    if let Some(attribute) = &validity_attribute {
+        apply_hsm_validity_date(kms, &id, attribute, "AddAttribute").await?;
+    }
+    debug!("Added object attribute");
     kms.database
-        .update_object(owm.id(), owm.object(), &attributes, Some(&tags))
+        .update_object(&id, &object, &attributes, None)
         .await?;
 
     Ok(AddAttributeResponse {
-        unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+        unique_identifier: UniqueIdentifier::TextString(id),
+        echoed_attribute,
     })
 }

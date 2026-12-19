@@ -4,7 +4,10 @@ use cosmian_kms_client::{
     kmip_2_1::kmip_operations::{RNGRetrieve, RNGSeed},
 };
 
-use crate::{actions::console, error::result::KmsCliResult};
+use crate::{
+    actions::{console, shared::utils::parse_hex_string},
+    error::result::KmsCliResult,
+};
 
 #[derive(Parser, Debug)]
 #[clap(verbatim_doc_comment)]
@@ -25,7 +28,7 @@ pub enum RngCommands {
     /// Seed the server RNG with provided hex-encoded bytes.
     Seed {
         /// Seed data as hex string
-        #[clap(long, short = 'd', value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e)))]
+        #[clap(long, short = 'd', value_parser = parse_hex_string)]
         data: String,
     },
 }

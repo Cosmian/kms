@@ -38,10 +38,9 @@ enum KmipVersion {
 
 #[derive(PartialEq, Eq, Serialize, Clone, Debug)]
 #[serde(untagged)]
-#[expect(clippy::large_enum_variant)]
 pub enum RequestMessageBatchItemVersioned {
-    V14(crate::kmip_1_4::kmip_messages::RequestMessageBatchItem),
-    V21(crate::kmip_2_1::kmip_messages::RequestMessageBatchItem),
+    V14(Box<crate::kmip_1_4::kmip_messages::RequestMessageBatchItem>),
+    V21(Box<crate::kmip_2_1::kmip_messages::RequestMessageBatchItem>),
 }
 
 impl Display for RequestMessageBatchItemVersioned {
@@ -67,12 +66,12 @@ impl<'de> DeserializeSeed<'de> for &mut RequestMessageBatchItemVersionedDeserial
         D: serde::Deserializer<'de>,
     {
         match self.kmip_version {
-            KmipVersion::V14 => Ok(RequestMessageBatchItemVersioned::V14(
+            KmipVersion::V14 => Ok(RequestMessageBatchItemVersioned::V14(Box::new(
                 crate::kmip_1_4::kmip_messages::RequestMessageBatchItem::deserialize(deserializer)?,
-            )),
-            KmipVersion::V21 => Ok(RequestMessageBatchItemVersioned::V21(
+            ))),
+            KmipVersion::V21 => Ok(RequestMessageBatchItemVersioned::V21(Box::new(
                 crate::kmip_2_1::kmip_messages::RequestMessageBatchItem::deserialize(deserializer)?,
-            )),
+            ))),
         }
     }
 }
@@ -260,7 +259,10 @@ pub struct RequestMessageHeader {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch_order_option: Option<bool>,
 
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::ttlv::date_time::serialize_option"
+    )]
     pub time_stamp: Option<OffsetDateTime>,
 
     /// This field contains the number of Batch Items in a message and is REQUIRED.
@@ -277,7 +279,8 @@ impl Default for RequestMessageHeader {
                 protocol_version_major: 2,
                 protocol_version_minor: 1,
             },
-            maximum_response_size: Some(1024 * 1024),
+            // Unbounded unless the client asks: the server enforces any limit sent (§9.12)
+            maximum_response_size: None,
             client_correlation_value: None,
             server_correlation_value: None,
             asynchronous_indicator: None,
@@ -333,10 +336,9 @@ impl Display for RequestMessageHeader {
 
 #[derive(PartialEq, Eq, Serialize, Debug)]
 #[serde(untagged)]
-#[expect(clippy::large_enum_variant)]
 pub enum ResponseMessageBatchItemVersioned {
-    V14(crate::kmip_1_4::kmip_messages::ResponseMessageBatchItem),
-    V21(crate::kmip_2_1::kmip_messages::ResponseMessageBatchItem),
+    V14(Box<crate::kmip_1_4::kmip_messages::ResponseMessageBatchItem>),
+    V21(Box<crate::kmip_2_1::kmip_messages::ResponseMessageBatchItem>),
 }
 
 impl Display for ResponseMessageBatchItemVersioned {
@@ -360,16 +362,16 @@ impl<'de> DeserializeSeed<'de> for &mut ResponseMessageBatchItemVersionedDeseria
         D: serde::Deserializer<'de>,
     {
         match self.kmip_version {
-            KmipVersion::V14 => Ok(ResponseMessageBatchItemVersioned::V14(
+            KmipVersion::V14 => Ok(ResponseMessageBatchItemVersioned::V14(Box::new(
                 crate::kmip_1_4::kmip_messages::ResponseMessageBatchItem::deserialize(
                     deserializer,
                 )?,
-            )),
-            KmipVersion::V21 => Ok(ResponseMessageBatchItemVersioned::V21(
+            ))),
+            KmipVersion::V21 => Ok(ResponseMessageBatchItemVersioned::V21(Box::new(
                 crate::kmip_2_1::kmip_messages::ResponseMessageBatchItem::deserialize(
                     deserializer,
                 )?,
-            )),
+            ))),
         }
     }
 }
@@ -499,6 +501,7 @@ pub struct ResponseMessageHeader {
     pub protocol_version: ProtocolVersion,
 
     /// The time stamp when the response was created
+    #[serde(serialize_with = "crate::ttlv::date_time::serialize")]
     pub time_stamp: OffsetDateTime,
 
     /// The nonce provided by the server if the operation is asynchronous

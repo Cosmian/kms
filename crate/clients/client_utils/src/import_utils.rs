@@ -3,8 +3,8 @@ use cosmian_kmip::{
     kmip_0::kmip_types::{CertificateType, CryptographicUsageMask},
     kmip_2_1::{
         kmip_attributes::Attributes,
-        kmip_objects::{Certificate, ObjectType, PrivateKey, PublicKey, SymmetricKey},
-        kmip_types::{CryptographicAlgorithm, LinkType, LinkedObjectIdentifier},
+        kmip_objects::{Certificate, ObjectType, PGPKey, PrivateKey, PublicKey, SymmetricKey},
+        kmip_types::{CryptographicAlgorithm, LinkType, LinkedObjectIdentifier, UniqueIdentifier},
     },
     time_normalize,
     ttlv::{TTLV, from_ttlv},
@@ -27,6 +27,7 @@ pub enum ImportKeyFormat {
     Pkcs8Pub,
     Aes,
     Chacha20,
+    Pgp,
 }
 
 #[derive(Deserialize, Debug, Clone, EnumIter, PartialEq, Eq, EnumString, ValueEnum)]
@@ -106,8 +107,8 @@ pub fn build_private_key_from_der_bytes(
             key_format_type,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(bytes),
-                attributes: Some(Attributes::default()),
+                key_material: KeyMaterial::ByteString(bytes.into()),
+                attributes: Some(Box::new(Attributes::default())),
             }),
             // According to the KMIP spec, the cryptographic algorithm is not required
             // as long as it can be recovered from the Key Format Type or the Key Value.
@@ -131,14 +132,34 @@ fn build_public_key_from_der_bytes(
             key_format_type,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(bytes),
-                attributes: Some(Attributes::default()),
+                key_material: KeyMaterial::ByteString(bytes.into()),
+                attributes: Some(Box::new(Attributes::default())),
             }),
             // According to the KMIP spec, the cryptographic algorithm is not required
             // as long as it can be recovered from the Key Format Type or the Key Value.
             // Also it should not be specified if the cryptographic length is not specified.
             cryptographic_algorithm: None,
             // See comment above
+            cryptographic_length: None,
+            key_wrapping_data: None,
+        },
+    })
+}
+
+/// Wrap raw `OpenPGP` key bytes (armored or binary, secret or public) into a `PGPKey`
+/// managed object. The server normalizes and classifies the material during Import,
+/// so the client only has to produce a well-formed envelope.
+fn build_pgp_key_from_bytes(bytes: Zeroizing<Vec<u8>>) -> Object {
+    Object::PGPKey(PGPKey {
+        pgp_key_version: 4,
+        key_block: KeyBlock {
+            key_format_type: KeyFormatType::OpenPgpSecretKey,
+            key_compression_type: None,
+            key_value: Some(KeyValue::Structure {
+                key_material: KeyMaterial::ByteString(bytes.into()),
+                attributes: None,
+            }),
+            cryptographic_algorithm: None,
             cryptographic_length: None,
             key_wrapping_data: None,
         },
@@ -155,14 +176,42 @@ fn build_symmetric_key_from_bytes(
             key_format_type: KeyFormatType::TransparentSymmetricKey,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::TransparentSymmetricKey { key: bytes },
-                attributes: Some(Attributes::default()),
+                key_material: KeyMaterial::TransparentSymmetricKey { key: bytes.into() },
+                attributes: Some(Box::new(Attributes::default())),
             }),
             cryptographic_algorithm: Some(cryptographic_algorithm),
             cryptographic_length: Some(len),
             key_wrapping_data: None,
         },
     }))
+}
+
+/// Replace the unwrapping key named in the key block of a wrapped `object`.
+///
+/// A key wrapped by one HSM names that HSM's wrapping key, whose identifier is not the one of
+/// the key holding the same value on the target HSM of an Import with `Key Wrap Type = Not
+/// Wrapped`.
+///
+/// # Errors
+/// When `object` has no key block or is not wrapped by an encryption key: the flag would
+/// otherwise be silently ignored.
+pub fn set_unwrapping_key_id(
+    object: &mut Object,
+    unwrapping_key_id: &str,
+) -> Result<(), UtilsError> {
+    let info = object
+        .key_block_mut()?
+        .key_wrapping_data
+        .as_mut()
+        .and_then(|data| data.encryption_key_information.as_mut())
+        .ok_or_else(|| {
+            UtilsError::Default(
+                "an unwrapping key can only be set on a key wrapped by an encryption key"
+                    .to_owned(),
+            )
+        })?;
+    info.unique_identifier = UniqueIdentifier::TextString(unwrapping_key_id.to_owned());
+    Ok(())
 }
 
 #[must_use]
@@ -197,7 +246,7 @@ pub fn read_object_from_json_ttlv_bytes(bytes: &[u8]) -> Result<Object, UtilsErr
     // Read the object from the file
     let ttlv = serde_json::from_slice::<TTLV>(bytes)?;
     // Deserialize the object
-    let object: Object = from_ttlv(ttlv)?;
+    let object: Object = from_ttlv(&ttlv)?;
     Ok(object)
 }
 
@@ -208,7 +257,7 @@ use cosmian_kmip::kmip_2_1::{
 };
 use zeroize::Zeroizing;
 
-use crate::error::UtilsError;
+use crate::{error::UtilsError, locate_utils::ObjectLinkIds};
 
 /// Build KMIP Objects from a PEM file.
 /// The PEM file can contain multiple objects.
@@ -314,8 +363,8 @@ fn key_block(key_format_type: KeyFormatType, bytes: Vec<u8>) -> KeyBlock {
         key_value: Some(KeyValue::Structure {
             // No need to specify zeroizing as parameter type for this function
             // seems to only deal with public components.
-            key_material: KeyMaterial::ByteString(Zeroizing::from(bytes)),
-            attributes: Some(Attributes::default()),
+            key_material: KeyMaterial::ByteString(bytes.into()),
+            attributes: Some(Box::new(Attributes::default())),
         }),
         // According to the KMIP spec, the cryptographic algorithm is not required
         // as long as it can be recovered from the Key Format Type or the Key Value.
@@ -327,23 +376,32 @@ fn key_block(key_format_type: KeyFormatType, bytes: Vec<u8>) -> KeyBlock {
     }
 }
 
-#[expect(clippy::too_many_arguments)]
+/// Key material to import, together with the format describing how to decode it.
+pub struct KeyMaterialSource<'a> {
+    /// Format of the key bytes
+    pub format: &'a ImportKeyFormat,
+    /// Raw key bytes, as read from the input
+    pub bytes: Vec<u8>,
+}
+
+/// Prepare the KMIP object and import attributes for a key import.
+///
+/// # Errors
+/// Returns an error if the key bytes cannot be decoded according to the format
+/// or if the activation date cannot be computed.
 pub fn prepare_key_import_elements(
     vendor_id: &str,
     key_usage: &Option<Vec<KeyUsage>>,
-    key_format: &ImportKeyFormat,
-    key_bytes: Vec<u8>,
-    certificate_id: &Option<String>,
-    private_key_id: &Option<String>,
-    public_key_id: &Option<String>,
+    key_source: KeyMaterialSource<'_>,
+    link_ids: &ObjectLinkIds,
     wrapping_key_id: Option<&String>,
 ) -> Result<(Object, Attributes), UtilsError> {
     let cryptographic_usage_mask = key_usage
         .as_deref()
         .and_then(build_usage_mask_from_key_usage);
-    let bytes = Zeroizing::from(key_bytes);
+    let bytes = Zeroizing::from(key_source.bytes);
 
-    let object = match &key_format {
+    let object = match key_source.format {
         ImportKeyFormat::JsonTtlv => read_object_from_json_ttlv_bytes(&bytes)?,
         ImportKeyFormat::Pem => read_key_from_pem(&bytes)?,
         ImportKeyFormat::Sec1 => {
@@ -357,6 +415,7 @@ pub fn prepare_key_import_elements(
         ImportKeyFormat::Chacha20 => {
             build_symmetric_key_from_bytes(CryptographicAlgorithm::ChaCha20, bytes)?
         }
+        ImportKeyFormat::Pgp => build_pgp_key_from_bytes(bytes),
     };
 
     // Generate the import attributes if links are specified.
@@ -367,19 +426,19 @@ pub fn prepare_key_import_elements(
         import_attributes.set_cryptographic_usage_mask(Some(cryptographic_usage_mask));
     }
 
-    if let Some(issuer_certificate_id) = &certificate_id {
+    if let Some(issuer_certificate_id) = &link_ids.certificate_id {
         import_attributes.set_link(
             LinkType::CertificateLink,
             LinkedObjectIdentifier::TextString(issuer_certificate_id.clone()),
         );
     }
-    if let Some(private_key_id) = &private_key_id {
+    if let Some(private_key_id) = &link_ids.private_key_id {
         import_attributes.set_link(
             LinkType::PrivateKeyLink,
             LinkedObjectIdentifier::TextString(private_key_id.clone()),
         );
     }
-    if let Some(public_key_id) = &public_key_id {
+    if let Some(public_key_id) = &link_ids.public_key_id {
         import_attributes.set_link(
             LinkType::PublicKeyLink,
             LinkedObjectIdentifier::TextString(public_key_id.clone()),

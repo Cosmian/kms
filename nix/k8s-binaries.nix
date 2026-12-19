@@ -8,7 +8,7 @@
   pkgs ? import <nixpkgs> { },
   lib ? pkgs.lib,
   openssl36 ? null,
-  openssl312 ? null,
+  opensslFips ? null,
   rustPlatform ? pkgs.rustPlatform,
   version,
   features ? [ ],
@@ -21,7 +21,7 @@ let
       pkgs
       lib
       openssl36
-      openssl312
+      opensslFips
       static
       features
       ;
@@ -78,7 +78,7 @@ let
       doCheck = false;
 
       src = filteredSrc;
-      cargoSha256 = mkCargoHash ./expected-hashes/k8s-operator.vendor.linux.sha256;
+      cargoSha256 = mkCargoHash ./expected-hashes/cargo.vendor.linux.sha256;
       buildType = "release";
 
       inherit nativeBuildInputs buildInputs;
@@ -120,7 +120,7 @@ let
       doCheck = false;
 
       src = filteredSrc;
-      cargoSha256 = mkCargoHash ./expected-hashes/k8s-csi-provider.vendor.linux.sha256;
+      cargoSha256 = mkCargoHash ./expected-hashes/cargo.vendor.linux.sha256;
       buildType = "release";
 
       inherit nativeBuildInputs buildInputs;

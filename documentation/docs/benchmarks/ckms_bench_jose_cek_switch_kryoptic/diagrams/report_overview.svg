@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="524" viewBox="0 0 820 524" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">JOSE CEK switch benchmark: ckms bench, N KMS servers, one shared HSM token</title>
+  <desc id="d">The ckms bench load driver sends a fixed-rate stream of JWEs round-robin to N Eviden KMS servers. Each server exposes the JOSE decrypt and encrypt endpoints, keeps its own unwrapped-CEK cache and its own SQLite database. On a cache miss, each server unwraps the CEK with RSA-OAEP on the one HSM token shared by all servers.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="280" y="16" width="260" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="28" y="188" width="330" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="462" y="188" width="330" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="260" y="420" width="300" height="88" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="12" y="152" width="796" height="156" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="24" y="172" fill="#f14611">KMS SERVERS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M340 104L340 112Q340 120 332 120L201 120Q193 120 193 128L193 188" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M480 104L480 112Q480 120 488 120L619 120Q627 120 627 128L627 188" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M193 292L193 364Q193 372 201 372L322 372Q330 372 330 380L330 420" marker-end="url(#ah)"/>
+    <path class="edge" d="M627 292L627 364Q627 372 619 372L498 372Q490 372 490 380L490 420" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="280" y="16" width="260" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="280" y="16" width="260" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="315" y="26" width="20" height="20"/>
+    <text class="t" x="423" y="41" text-anchor="middle">ckms bench --cek-switch</text>
+    <text class="s" x="410" y="57" text-anchor="middle">fixed-rate JWE stream, N senders</text>
+    <text class="s" x="410" y="73" text-anchor="middle">decrypt, then dir re-encrypt</text>
+    <text class="s" x="410" y="89" text-anchor="middle">CEK switched mid-run</text>
+    <rect x="28" y="188" width="330" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="28" y="188" width="330" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="137" y="198" width="20" height="20"/>
+    <text class="t" x="206" y="213" text-anchor="middle">Eviden KMS 1</text>
+    <text class="s" x="193" y="229" text-anchor="middle">POST /v1/crypto/decrypt</text>
+    <text class="s" x="193" y="245" text-anchor="middle">POST /v1/crypto/encrypt</text>
+    <text class="s" x="193" y="261" text-anchor="middle">UnwrappedCache (per process)</text>
+    <text class="s" x="193" y="277" text-anchor="middle">own SQLite DB (target AES key)</text>
+    <rect x="462" y="188" width="330" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="462" y="188" width="330" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="571" y="198" width="20" height="20"/>
+    <text class="t" x="640" y="213" text-anchor="middle">Eviden KMS N</text>
+    <text class="s" x="627" y="229" text-anchor="middle">POST /v1/crypto/decrypt</text>
+    <text class="s" x="627" y="245" text-anchor="middle">POST /v1/crypto/encrypt</text>
+    <text class="s" x="627" y="261" text-anchor="middle">UnwrappedCache (per process)</text>
+    <text class="s" x="627" y="277" text-anchor="middle">own SQLite DB (target AES key)</text>
+    <rect x="260" y="420" width="300" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="260" y="420" width="300" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="340" y="430" width="20" height="20"/>
+    <text class="t" x="423" y="445" text-anchor="middle">Shared HSM token</text>
+    <text class="s" x="410" y="461" text-anchor="middle">one token for every server</text>
+    <text class="s" x="410" y="477" text-anchor="middle">Kryoptic or a real HSM</text>
+    <text class="s" x="410" y="493" text-anchor="middle">RSA key pair (RSA-OAEP)</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="147" y="123" width="92" height="22" rx="9"/>
+    <text class="lbl" x="193" y="139" text-anchor="middle">round-robin</text>
+    <rect class="pill" x="581" y="123" width="92" height="22" rx="9"/>
+    <text class="lbl" x="627" y="139" text-anchor="middle">round-robin</text>
+    <rect class="pill" x="92" y="321" width="202" height="38" rx="9"/>
+    <text class="lbl" x="193" y="337" text-anchor="middle">PKCS#11 unwrap (RSA-OAEP)</text>
+    <text class="lbl" x="193" y="353" text-anchor="middle">on cache miss: once per CEK</text>
+    <rect class="pill" x="526" y="321" width="202" height="38" rx="9"/>
+    <text class="lbl" x="627" y="337" text-anchor="middle">PKCS#11 unwrap (RSA-OAEP)</text>
+    <text class="lbl" x="627" y="353" text-anchor="middle">on cache miss: once per CEK</text>
+    <text class="s" x="410" y="236" text-anchor="middle">no cache</text>
+    <text class="s" x="410" y="252" text-anchor="middle">sharing</text>
+  </g>
+</svg>

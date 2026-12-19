@@ -1,22 +1,22 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, post,
     web::{Data, Json},
 };
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     KmipOperation,
-    kmip_operations::Sign as KmipSign,
+    kmip_operations::{Operation, Sign as KmipSign},
     kmip_types::{LinkType, UniqueIdentifier},
 };
 use cosmian_logger::trace;
-use zeroize::Zeroizing;
 
 use super::{
     CryptoApiError, CryptoResult, SignRequest, SignResponse as CryptoSignResponse, b64_decode,
-    b64_encode, ecdsa_coord_size, ecdsa_der_to_p1363, jose_to_kmip_params,
+    b64_encode, ecdsa_coord_size, ecdsa_der_to_p1363, jose_to_kmip_params, jws_signing_input,
 };
-use crate::core::{KMS, ObjectHandle, retrieve_object_utils::retrieve_object_for_operation};
+use crate::core::{
+    KMS, ObjectHandle, operations::algorithm_policy::enforce_kmip_algorithm_policy_for_request,
+    retrieve_object_utils::retrieve_object_for_operation,
+};
 
 /// `POST /v1/crypto/sign` — Detached JWS signature over arbitrary payload.
 ///
@@ -27,7 +27,7 @@ use crate::core::{KMS, ObjectHandle, retrieve_object_utils::retrieve_object_for_
 #[post("/sign")]
 pub(crate) async fn sign(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<SignRequest>,
 ) -> CryptoResult<CryptoSignResponse> {
     let user = kms.get_user(&req);
@@ -37,6 +37,7 @@ pub(crate) async fn sign(
         user = user.as_str(),
         "POST /v1/crypto/sign kid={}", body.kid
     );
+    super::audit(&req, Some(&body.kid));
 
     // JWS convention (RFC 7515 §4.1.4): `kid` in the protected header identifies
     // the public key that can verify the signature, not the signing private key.
@@ -61,20 +62,20 @@ pub(crate) async fn sign(
     let protected_b64 = b64_encode(protected_json.as_bytes());
 
     b64_decode("data", &body.data)?;
-    let payload_b64 = body.data.as_str();
 
     // RFC 7515 §2: signing_input = ASCII(protected_b64 + "." + payload_b64)
-    let signing_input = format!("{protected_b64}.{payload_b64}");
-    let signing_input_bytes = signing_input.as_bytes().to_vec();
+    let signing_input_bytes = jws_signing_input(&protected_b64, &body.data);
 
     let kmip_params = jose_to_kmip_params(body.alg, None)?;
     let sign_req = KmipSign {
         unique_identifier: Some(UniqueIdentifier::TextString(body.kid.clone())),
         cryptographic_parameters: Some(kmip_params),
-        data: Some(Zeroizing::new(signing_input_bytes)),
+        data: Some(signing_input_bytes.into()),
         ..Default::default()
     };
 
+    enforce_kmip_algorithm_policy_for_request(&kms.params, &Operation::Sign(sign_req.clone()))
+        .map_err(CryptoApiError::from)?;
     let resp = kms
         .sign(sign_req, &user)
         .await

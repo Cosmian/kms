@@ -1,3 +1,8 @@
+---
+name: ckms-subcommand-test
+description: 'Generate and run integration tests for a new or modified ckms subcommand: test file, helpers, happy-path + error-case + CO-gating coverage, module registration, cargo test -p ckms --features non-fips. Enforces the rule that no clap action ships without Rust tests on the ckms binary. Use after adding a ckms subcommand or flag, before committing any change under crate/clients/clap/src/actions/, or when CI/review flags missing CLI test coverage.'
+---
+
 # ckms Subcommand Integration Tests
 
 Write and run integration tests for a new or modified `ckms` subcommand, following the
@@ -8,10 +13,30 @@ project's established test patterns.
 - After adding a new `ckms` subcommand or new flags to an existing one.
 - When a code review or CI failure indicates missing test coverage for a CLI command.
 - When `/kms-sync-rules` emits sync rule 4.4 (CLI ↔ UI parity) and the CLI side has no tests.
+- Before committing any change under `crate/clients/clap/src/actions/`.
+
+## Hard rule
+
+**No clap action is added or changed without Rust integration tests that run the `ckms` binary** (`crate/clients/ckms/src/tests/`, via `run_ckms` / `run_ckms_expect_error`). A clap action is a subcommand, a flag (`#[arg(...)]`), an accepted value of a flag, or a flag default. Unit tests in `crate/clients/clap/` do not satisfy the rule. The tests are committed with the action, never deferred, never `#[ignore]`d. An action without tests is a **High** review finding and a blocker for `/kms-sync-rules`. Normative text: `.github/instructions/rust-cli.instructions.md` § Mandatory.
 
 ---
 
-## Step 0 — Identify the subcommand
+## Step 0 — Find the untested actions, then identify the subcommand
+
+List the clap actions the branch adds or changes and whether any `ckms` test changed with them:
+
+```bash
+BASE=$(git merge-base HEAD origin/develop)
+# added/changed clap actions (also lists untracked files via the second command)
+git diff -U0 "$BASE" -- crate/clients/clap/src/actions \
+  | grep -E '^\+\s*(#\[(arg|command)\(|#\[derive\(.*(Parser|Args|Subcommand)|pub (struct|enum) )'
+git ls-files --others --exclude-standard crate/clients/clap/src/actions
+# ckms binary tests changed with them
+git diff --name-only "$BASE" -- crate/clients/ckms/src/tests
+git ls-files --others --exclude-standard crate/clients/ckms/src/tests
+```
+
+Actions listed by the first two commands with an empty result from the last two are untested: write the tests now (Steps 1-4). A non-empty test list is not enough on its own: confirm each listed flag is exercised by a test that asserts an effect specific to it.
 
 Locate the implementation:
 
@@ -109,7 +134,10 @@ async fn test_<operation>_default() -> CosmianResult<()> {
     // Exercise the subcommand.
     let result = my_operation(&conf, &key_id, &[])?;
     // Assert invariants.
-    assert!(!result.is_empty(), "expected non-empty result");
+    assert!(
+        crate::tests::utils::extract_uids::extract_uid(&result, "Unique identifier").is_some(),
+        "expected a unique identifier in the output: {result}"
+    );
     Ok(())
 }
 ```
@@ -125,10 +153,16 @@ async fn test_<operation>_with_flags() -> CosmianResult<()> {
     let conf = owner_config(ctx);
     let key_id = crate::tests::symmetric::create_key::create_symmetric_key(&conf, &[])?;
     // Exercise specific flag.
-    my_operation(&conf, &key_id, &["--some-flag", "value"])?;
+    let out = my_operation(&conf, &key_id, &["--some-flag", "value"])?;
+    assert!(
+        out.contains("<fragment produced only when --some-flag is set>"),
+        "flag had no visible effect: {out}"
+    );
     Ok(())
 }
 ```
+
+Every flag test asserts an effect specific to that flag; a call whose result is discarded proves nothing.
 
 ### 2e. Error path test(s)
 
@@ -198,13 +232,13 @@ mod <feature>;
 
 ```bash
 # Run only the new tests (fast feedback):
-cargo test -p ckms -- <feature>
+cargo test -p ckms --features non-fips -- <feature>
 
 # Run the full ckms suite to check for regressions:
-cargo test -p ckms
+cargo test -p ckms --features non-fips
 ```
 
-Fix every failure before proceeding. Never mark tests `#[ignore]`.
+`crate/clients/ckms/src/lib.rs` compiles `mod tests` only with `--features non-fips`. Without the flag cargo builds no integration test, matches 0 tests and still reports success: never run the commands above without it, and never treat "0 failures" as proof. Check that the `test result` line reports `N passed` with `N` at least the number of tests you wrote. Fix every failure before proceeding. Never mark tests `#[ignore]`.
 
 ---
 
@@ -212,13 +246,14 @@ Fix every failure before proceeding. Never mark tests `#[ignore]`.
 
 Verify before closing the task:
 
+- [ ] Step 0 lists no untested clap action (every added/changed subcommand, flag, value or default has a `ckms` binary test in the same commit).
 - [ ] Happy path: default flags succeed and produce a parseable output.
 - [ ] Every non-default flag exercised at least once.
-- [ ] At least one error case: invalid input, object not found, or permission denied.
+- [ ] Positive, negative and edge tests (`rust.instructions.md` § Positive, negative and edge tests): at least one error case (invalid input, object not found, permission denied) and the edge inputs (empty, boundary, malformed, wrong case) of every new flag.
 - [ ] CO-gated commands: operator rejection test exists (`#[cfg(feature = "non-fips")]`).
 - [ ] Helper function is `pub(crate)` and re-exported from `mod.rs` if other tests need it.
 - [ ] New module registered in `crate/clients/ckms/src/tests/mod.rs` with correct feature gate.
-- [ ] `cargo test -p ckms -- <feature>` passes with 0 failures.
+- [ ] `cargo test -p ckms --features non-fips -- <feature>` reports at least one executed test per new test and 0 failures (a run with `0 passed` proves nothing).
 
 ---
 
@@ -233,6 +268,7 @@ Verify before closing the task:
 | `owner_config(ctx)` | `tests/utils/mod.rs` | Path to `owner.client.acme.com.toml` config |
 | `load_client_config(name, ctx)` | `tests/utils/mod.rs` | Path to any test-cert config file |
 | `extract_uid(stdout, label)` | `tests/utils/extract_uids.rs` | Parse a UID from a line like `Unique identifier: <uid>` |
-| `start_default_test_kms_server()` | `test_kms_server` crate | Start an in-process KMS with SQLite + cert auth |
+| `start_default_test_kms_server()` | `test_kms_server` crate | Shared singleton KMS: SQLite, plain HTTP, no auth (`auth/plain.toml`) |
 | `start_default_test_kms_server_with_crypto_officer_users(users)` | `test_kms_server` crate | Start KMS with CO role enabled |
 | `start_default_test_kms_server_with_multi_crypto_officer_users()` | `test_kms_server` crate | Two-CO pre-configured setup |
+| other server variants | `test_kms_server` crate | See `.github/instructions/rust.instructions.md` § Test KMS servers |

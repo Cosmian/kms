@@ -6,10 +6,12 @@
 #
 # Provides:
 #   Colors & printing:  RED GREEN YELLOW BLUE NC, print_header/status/warning/error/success/info
-#   Environment:        kms_init_env, get_repo_root, require_cmd, ensure_macos_sdk_env,
-#                       ensure_macos_frameworks_ldflags, setup_test_logging, run_isolated,
+#   Environment:        kms_init_env, get_repo_root, require_cmd, has_cmd, has_env_vars,
+#                       docker_ready, ensure_macos_sdk_env, ensure_macos_frameworks_ldflags,
+#                       setup_test_logging, run_isolated, run_pnpm, wait_for_command,
 #                       wait_for_port, compute_sha256
-#   Test helpers:       build_test_deps, run_db_tests, check_and_test_db
+#   Test helpers:       set_toml_value, assert_contains, json_field,
+#                       build_test_deps, run_db_tests, check_and_test_db
 
 # ── Guard against double-sourcing ─────────────────────────────────────────────
 [ -n "${_MISE_COMMON_SH_LOADED:-}" ] && return 0
@@ -45,6 +47,25 @@ export PIN_URL="https://package.cosmian.com/nixpkgs/8b27c1239e5c421a2bbc2c65d52e
 export PINNED_NIXPKGS_URL="$PIN_URL"
 
 # ── macOS SDK helpers ─────────────────────────────────────────────────────────
+
+# Prepends $2 to the flag variable $1, first removing the prefix recorded by the previous
+# call. A task re-exec'd inside the non-pure nix-shell inherits the host's flags: without
+# this, the host SDK's `-isysroot` stays last and wins over Nix's, and Nix's ld64 then
+# fails to link against the newer host `libSystem`.
+_kms_set_flag_prefix() {
+  local var="$1" record="_KMS_SDK_PREFIX_$1" prefix="$2"
+  local current="${!var:-}" previous="${!record:-}"
+  if [ -n "$previous" ]; then
+    current="${current#"$previous"}"
+    current="${current# }"
+  fi
+  if [ -n "$current" ]; then
+    export "$var=${prefix} ${current}"
+  else
+    export "$var=${prefix}"
+  fi
+  export "$record=${prefix}"
+}
 
 ensure_macos_sdk_env() {
   if [ "$(uname -s)" != "Darwin" ]; then return 0; fi
@@ -87,21 +108,9 @@ ensure_macos_sdk_env() {
       framework_flags="-F${framework_dir} -iframework ${framework_dir}"
     fi
 
-    if [ -n "${CFLAGS:-}" ]; then
-      export CFLAGS="${sysroot_flag} ${framework_flags} ${CFLAGS}"
-    else
-      export CFLAGS="${sysroot_flag} ${framework_flags}"
-    fi
-    if [ -n "${CPPFLAGS:-}" ]; then
-      export CPPFLAGS="${sysroot_flag} ${framework_flags} ${CPPFLAGS}"
-    else
-      export CPPFLAGS="${sysroot_flag} ${framework_flags}"
-    fi
-    if [ -n "${CXXFLAGS:-}" ]; then
-      export CXXFLAGS="${sysroot_flag} ${framework_flags} ${CXXFLAGS}"
-    else
-      export CXXFLAGS="${sysroot_flag} ${framework_flags}"
-    fi
+    _kms_set_flag_prefix CFLAGS "${sysroot_flag} ${framework_flags}"
+    _kms_set_flag_prefix CPPFLAGS "${sysroot_flag} ${framework_flags}"
+    _kms_set_flag_prefix CXXFLAGS "${sysroot_flag} ${framework_flags}"
   fi
 }
 
@@ -115,17 +124,8 @@ ensure_macos_frameworks_ldflags() {
   local frameworks_dir="${SDKROOT}/System/Library/Frameworks"
   if [ ! -d "${frameworks_dir}" ]; then return 0; fi
 
-  local fw_ldflags="-F${frameworks_dir} -Wl,-F,${frameworks_dir}"
-  if [ -n "${LDFLAGS:-}" ]; then
-    export LDFLAGS="${fw_ldflags} ${LDFLAGS}"
-  else
-    export LDFLAGS="${fw_ldflags}"
-  fi
-  if [ -n "${RUSTFLAGS:-}" ]; then
-    export RUSTFLAGS="-C link-arg=-F${frameworks_dir} -C link-arg=-Wl,-F,${frameworks_dir} ${RUSTFLAGS}"
-  else
-    export RUSTFLAGS="-C link-arg=-F${frameworks_dir} -C link-arg=-Wl,-F,${frameworks_dir}"
-  fi
+  _kms_set_flag_prefix LDFLAGS "-F${frameworks_dir} -Wl,-F,${frameworks_dir}"
+  _kms_set_flag_prefix RUSTFLAGS "-C link-arg=-F${frameworks_dir} -C link-arg=-Wl,-F,${frameworks_dir}"
 }
 
 # ── Core helpers ──────────────────────────────────────────────────────────────
@@ -161,6 +161,25 @@ kms_init_env() {
   export VARIANT VARIANT_NAME LINK
 }
 
+# Validate the --variant/--link values parsed by packaging scripts that own their argument loop.
+# Usage: require_variant_link <variant> <link>
+require_variant_link() {
+  case "$1" in
+    fips | non-fips) : ;;
+    *)
+      echo "Error: --variant must be 'fips' or 'non-fips'" >&2
+      exit 1
+      ;;
+  esac
+  case "$2" in
+    static | dynamic) : ;;
+    *)
+      echo "Error: --link must be 'static' or 'dynamic'" >&2
+      exit 1
+      ;;
+  esac
+}
+
 require_cmd() {
   local cmd="$1"
   shift || true
@@ -170,6 +189,79 @@ require_cmd() {
     print_error "$msg"
   fi
 }
+
+# Non-fatal existence check — unlike require_cmd, never exits.
+# Usage: has_cmd <cmd>
+has_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+# Run a command, retrying on failure (transient network errors on CI runners: DNS, 5xx).
+# Usage: [RETRY_ATTEMPTS=<n>] [RETRY_DELAY=<s>] retry <command> [args...]
+# Defaults: 3 attempts, 10 s then 20 s backoff (attempt k waits k * RETRY_DELAY seconds).
+retry() {
+  local attempt=1 max="${RETRY_ATTEMPTS:-3}" delay="${RETRY_DELAY:-10}"
+  until "$@"; do
+    if [ "$attempt" -ge "$max" ]; then
+      return 1
+    fi
+    print_warning "'$1' failed (attempt ${attempt}/${max}); retrying in $((attempt * delay))s"
+    sleep $((attempt * delay))
+    attempt=$((attempt + 1))
+  done
+}
+
+# Put a Corepack pnpm shim first on PATH.
+#
+# Corepack runs the exact pnpm pinned in ui/package.json "packageManager" and
+# refuses a download whose sha512 does not match; `npm install pnpm` checks nothing.
+# Usage: ensure_pnpm
+ensure_pnpm() {
+  require_cmd corepack "Corepack (bundled with Node.js 22) is required to run the hash-pinned pnpm."
+  local shim_dir="${TMPDIR:-/tmp}/kms-corepack-shims"
+  mkdir -p "${shim_dir}"
+  export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  # Skip the "latest pnpm" lookup: Corepack < 0.31 (Node 23.2 in nix-shell) cannot verify npm's rotated
+  # signing key and fails on it. The pinned version is still checked against its sha512.
+  export COREPACK_DEFAULT_TO_LATEST=0
+  run_isolated corepack enable --install-directory "${shim_dir}" pnpm
+  export PATH="${shim_dir}:${PATH}"
+  (cd "$(get_repo_root "$(pwd)")/ui" && run_isolated pnpm --version >/dev/null)
+}
+
+# pnpm hashes package paths with MD4, which the Nix FIPS provider blocks.
+run_pnpm() {
+  env -u LD_PRELOAD -u OPENSSL_CONF -u OPENSSL_MODULES pnpm "$@"
+}
+
+# Returns success only if every named environment variable is set and non-empty.
+# Usage: has_env_vars VAR_ONE VAR_TWO ...
+has_env_vars() {
+  local v
+  for v in "$@"; do
+    [ -z "${!v:-}" ] && return 1
+  done
+  return 0
+}
+
+# Returns success if Docker is installed and its daemon is reachable.
+# Usage: docker_ready
+docker_ready() {
+  has_cmd docker && docker info >/dev/null 2>&1
+}
+
+# Prints the image reference of a service of the root docker-compose.yml, the single source of
+# truth for test images (incl. the `images` profile catalog). Exits when it cannot be resolved.
+# Usage: compose_image <service>
+compose_image() {
+  local root image
+  # Anchored to this library (not the caller's cwd, which may be a temp dir or the test_data submodule).
+  root="${MISE_CONFIG_ROOT:-$(get_repo_root "$(dirname "${BASH_SOURCE[0]}")")}"
+  image="$(docker compose -f "${root}/docker-compose.yml" --profile '*' config --format json |
+    jq -r --arg s "$1" '.services[$s].image // empty')"
+  [ -n "${image}" ] || print_error "no image for service '$1' in ${root}/docker-compose.yml"
+  printf '%s\n' "${image}"
+}
+# Call as `VAR="$(compose_image svc)"` (a plain assignment) so that a failure stops the caller under `set -e`;
+# inside command arguments or heredocs the failure would be ignored and leave an empty image.
 
 get_repo_root() {
   local hint="${1:-$(pwd)}"
@@ -208,13 +300,28 @@ wait_for_port() {
   local start now
   start=$(date +%s)
   while true; do
-    if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
-      exec 3>&- 3<&-
+    # Bound each probe: a connect to a blackholed route (e.g. a VPN still coming up) blocks for minutes.
+    if timeout 2 bash -c "</dev/tcp/$host/$port" 2>/dev/null; then
       return 0
     fi
     now=$(date +%s)
     [ $((now - start)) -ge "$timeout" ] && return 1
     sleep 1
+  done
+}
+
+# Retry a command until it succeeds or the timeout expires.
+# Usage: [WAIT_INTERVAL=<s>] wait_for_command <timeout_sec> <command> [args...]
+# Polls once per second unless WAIT_INTERVAL says otherwise.
+wait_for_command() {
+  local timeout="$1" interval="${WAIT_INTERVAL:-1}"
+  shift
+  local start now
+  start=$(date +%s)
+  while ! "$@"; do
+    now=$(date +%s)
+    [ $((now - start)) -ge "${timeout}" ] && return 1
+    sleep "${interval}"
   done
 }
 
@@ -230,6 +337,30 @@ compute_sha256() {
 
 # ── Test helpers ──────────────────────────────────────────────────────────────
 
+# Replace an existing scalar key in a copied TOML fixture; aborts when the key is absent.
+# Usage: set_toml_value <file> <key> <already-quoted-value>
+set_toml_value() {
+  local file="$1" key="$2" value="$3"
+  grep -qE "^${key} *= " "${file}" || print_error "key '${key}' missing in ${file}"
+  sed -E "s|^(${key} *= *).*|\1${value}|" "${file}" >"${file}.tmp" && mv "${file}.tmp" "${file}"
+}
+
+# Assert that $1 matches extended case-insensitive regex $2; abort with $3 otherwise.
+assert_contains() {
+  if ! grep -Eqi "$2" <<<"$1"; then
+    echo "----- unexpected output -----" >&2
+    echo "$1" >&2
+    echo "------------------------------" >&2
+    print_error "FAIL: $3 (expected to match: $2)"
+  fi
+  print_success "PASS: $3"
+}
+
+# Print a field or expression from JSON input: json_field '<json>' '<python expr on d>'.
+json_field() {
+  printf '%s' "$1" | python3 -c "import sys, json; d = json.load(sys.stdin); print($2)"
+}
+
 build_test_deps() {
   if [ "${KMS_SKIP_BUILD:-}" = "1" ]; then
     echo "Skipping build (KMS_SKIP_BUILD=1)"
@@ -241,6 +372,11 @@ build_test_deps() {
     cargo build -p cosmian_pkcs11 "${FEATURES_FLAG[@]}"
   fi
 }
+
+# Only the packages whose lib tests start the shared test server (dev-dependency on
+# `test_kms_server`) read KMS_TEST_DB / KMS_HSM_KEK (crate/test_kms_server/src/test_server.rs).
+# Re-derive the list with: grep -rl --include=Cargo.toml test_kms_server crate
+KMS_SHARED_SERVER_TEST_PACKAGES=(-p test_kms_server -p ckms -p cosmian_kms_cli_actions -p cosmian_pkcs11 -p cosmian_kms_k8s_plugin -p cosmian_cng)
 
 _run_workspace_tests() {
   local db="$1"
@@ -268,12 +404,15 @@ _run_workspace_tests() {
       export REDIS_HOST REDIS_PORT
       ;;
   esac
-  if [ "$db" != "sqlite" ]; then
+  if [ "$db" = "sqlite" ]; then
+    # sqlite runs the whole workspace once per variant (DB-agnostic tests included).
+    cargo test --workspace --lib --all-targets "${FEATURES_FLAG[@]}" --bench benches --no-run
+    cargo test --workspace --lib --bins "${FEATURES_FLAG[@]}" -- --nocapture
+  else
     cargo test -p cosmian_kms_server_database --lib "${FEATURES_FLAG[@]}" \
       -- --ignored --nocapture "test_db_${db}" test_certificate_validate
+    cargo test --lib "${KMS_SHARED_SERVER_TEST_PACKAGES[@]}" "${FEATURES_FLAG[@]}" -- --nocapture
   fi
-  cargo test --workspace --lib --all-targets "${FEATURES_FLAG[@]}" --bench benches --no-run
-  cargo test --workspace --lib "${FEATURES_FLAG[@]}" -- --nocapture
 }
 
 run_db_tests() {
@@ -381,27 +520,32 @@ _warn_system_kms_conf() {
 }
 
 # Wait for a running KMS server to accept HTTP requests.
-# Usage: kms_wait_ready <probe_url> <kms_pid> <log_file> [<timeout_secs>]
+# Usage: kms_wait_ready <probe_url> <kms_pid> <log_file> [<timeout_secs>] [<curl_args...>]
 kms_wait_ready() {
   local probe_url="$1" kms_pid="$2" log_file="$3" timeout="${4:-60}"
+  shift 3
+  if [ $# -gt 0 ]; then shift; fi
   require_cmd curl "curl is required for kms_wait_ready"
-  local _i
+  local _i ready=0
   for _i in $(seq 1 "$timeout"); do
-    if env -u LD_PRELOAD -u LD_LIBRARY_PATH \
-      curl -sS --max-time 2 -o /dev/null -w "%{http_code}" \
-      -X POST -H "Content-Type: application/json" -d '{}' "$probe_url" 2>/dev/null |
-      grep -Eq '^[0-9]{3}$'; then
+    if kill -0 "$kms_pid" 2>/dev/null &&
+      run_isolated curl -sS --max-time 2 -o /dev/null -w "%{http_code}" "$@" \
+        -X POST -H "Content-Type: application/json" -d '{}' "$probe_url" 2>/dev/null |
+      grep -Eq '^[1-5][0-9]{2}$'; then
+      ready=1
+    fi
+    if ! kill -0 "$kms_pid" 2>/dev/null; then
+      echo "ERROR: KMS server process exited early; log:" >&2
+      tail -n 200 "$log_file" >&2 2>/dev/null || true
+      exit 1
+    fi
+    if [ "$ready" -eq 1 ]; then
       return 0
     fi
     sleep 1
-    if ! kill -0 "$kms_pid" 2>/dev/null; then
-      echo "ERROR: KMS server process exited early; log:" >&2
-      cat "$log_file" >&2
-      exit 1
-    fi
   done
   echo "ERROR: KMS server did not start in ${timeout}s; log:" >&2
-  cat "$log_file" >&2
+  tail -n 200 "$log_file" >&2 2>/dev/null || true
   exit 1
 }
 
@@ -420,4 +564,55 @@ pkcs11_check_warnings() {
     return 1
   fi
   return 0
+}
+
+# Exit status of a test task that cannot run on this machine; run_test_leaves counts it as SKIP.
+skip_test() {
+  print_warning "SKIP: $*"
+  exit 77
+}
+
+# Prints the first python3 >= 3.12 on PATH. The hash-pinned requirements-*.txt are pip-compiled for 3.12,
+# but the first python3 can be older (macOS Command Line Tools ships 3.9), so never use bare python3 -m venv.
+# Usage: "$(pick_python312)" -m venv "${VENV_DIR}"
+pick_python312() {
+  local cand
+  for cand in python3 python3.12 python3.13 python3.14; do
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  print_error "Python >= 3.12 is required (found: $(python3 --version 2>&1))"
+}
+
+# Runs the test scripts $2... (paths relative to directory $1) one after the other under VARIANT/LINK,
+# never stopping on a failure, then prints a PASS/SKIP/FAIL summary. Returns 1 if any script failed.
+# Leaves named <group>:<leaf> in the space-separated TEST_SKIP_LEAVES count as SKIP without running.
+# Usage: run_test_leaves "$(dirname "$0")" <leaf>...
+run_test_leaves() {
+  local dir="$1" leaf rc
+  local -a pass=() skip=() fail=()
+  shift
+  for leaf in "$@"; do
+    print_header "test ${leaf} (${VARIANT})"
+    if [[ " ${TEST_SKIP_LEAVES:-} " == *" $(basename "$dir"):${leaf} "* ]]; then
+      print_warning "SKIP: listed in TEST_SKIP_LEAVES"
+      skip+=("$leaf")
+      continue
+    fi
+    if usage_variant="$VARIANT" usage_link="$LINK" bash "${dir}/${leaf}"; then rc=0; else rc=$?; fi
+    case "$rc" in
+      0) pass+=("$leaf") ;;
+      77) skip+=("$leaf") ;;
+      *) fail+=("$leaf") ;;
+    esac
+  done
+  echo ""
+  echo "============================================"
+  for leaf in ${pass[@]+"${pass[@]}"}; do echo "  [PASS] ${leaf}"; done
+  for leaf in ${skip[@]+"${skip[@]}"}; do echo "  [SKIP] ${leaf}"; done
+  for leaf in ${fail[@]+"${fail[@]}"}; do echo "  [FAIL] ${leaf}"; done
+  printf '  PASS: %d  SKIP: %d  FAIL: %d\n' "${#pass[@]}" "${#skip[@]}" "${#fail[@]}"
+  [ "${#fail[@]}" -eq 0 ]
 }

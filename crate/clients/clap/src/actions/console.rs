@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, io::Write};
 
+use clap::ValueEnum;
 use cosmian_kms_client::{
     kmip_2_1::{kmip_attributes::Attribute, kmip_types::UniqueIdentifier},
     reexport::cosmian_kms_access::access::{
@@ -9,35 +10,24 @@ use cosmian_kms_client::{
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{
-    cli_bail,
-    error::{KmsCliError, result::KmsCliResult},
-};
+use crate::{cli_error, error::result::KmsCliResult};
 
 pub const COSMIAN_KMS_CLI_FORMAT: &str = "COSMIAN_KMS_CLI_FORMAT";
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum OutputFormat {
     Text,
     Json,
     Quiet,
 }
 
-impl TryFrom<&str> for OutputFormat {
-    type Error = KmsCliError;
-
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        match value.to_lowercase().as_str() {
-            "json" => Ok(Self::Json),
-            "text" => Ok(Self::Text),
-            "quiet" => Ok(Self::Quiet),
-            _ => {
-                cli_bail!(
-                    "Invalid output format: {value}. Supported values are: json, text, quiet"
-                );
-            }
-        }
-    }
+/// The output format selected by `COSMIAN_KMS_CLI_FORMAT` (text when unset).
+fn output_format(variable: Option<&str>) -> KmsCliResult<OutputFormat> {
+    variable.map_or(Ok(OutputFormat::Text), |value| {
+        <OutputFormat as ValueEnum>::from_str(value, true).map_err(|_e| {
+            cli_error!("Invalid output format: {value}. Supported values are: json, text, quiet")
+        })
+    })
 }
 
 #[derive(Serialize, Default)]
@@ -128,96 +118,119 @@ impl Stdout {
     /// # Errors
     ///
     /// Returns an error if there is an issue with writing to the console.
-    #[expect(clippy::print_stdout)]
     pub fn write(&self) -> KmsCliResult<()> {
+        let mut out = std::io::stdout().lock();
         // Check if the output format should be JSON
-        let output_format = match std::env::var(COSMIAN_KMS_CLI_FORMAT) {
-            Ok(output_format_var_env) => OutputFormat::try_from(output_format_var_env.as_ref())?,
-            Err(_) => OutputFormat::Text,
-        };
+        let output_format = output_format(std::env::var(COSMIAN_KMS_CLI_FORMAT).ok().as_deref())?;
 
         match output_format {
             OutputFormat::Text => {
                 // Print the output in text format
                 if !self.str_out.is_empty() {
-                    println!("{}", self.str_out);
+                    writeln!(out, "{}", self.str_out)?;
                 }
 
                 // Print the unique identifier if present
                 if let Some(id) = &self.unique_identifier {
-                    println!("\tUnique identifier: {id}");
+                    writeln!(out, "\tUnique identifier: {id}")?;
                 }
 
                 // Print the list of unique identifiers if present
                 if let Some(ids) = &self.unique_identifiers {
                     for id in ids {
-                        println!("{id}");
+                        writeln!(out, "{id}")?;
                     }
                 }
 
                 // Print the public key unique identifier if present
                 if let Some(id) = &self.public_key_unique_identifier {
-                    println!("\tPublic key unique identifier: {id}");
+                    writeln!(out, "\tPublic key unique identifier: {id}")?;
                 }
 
                 // Print the private key unique identifier if present
                 if let Some(id) = &self.private_key_unique_identifier {
-                    println!("\tPrivate key unique identifier: {id}");
+                    writeln!(out, "\tPrivate key unique identifier: {id}")?;
                 }
 
                 // Print the attribute if present: attribute is a single element
                 if let Some(attribute) = &self.attribute {
                     let json = serde_json::to_string_pretty(attribute)?;
-                    println!("{json}");
+                    writeln!(out, "{json}")?;
                 }
 
                 // Print the attributes if present: attributes are a hashmap of key-value pairs
                 if let Some(attributes) = &self.attributes {
                     let json = serde_json::to_string_pretty(attributes)?;
-                    println!("{json}");
+                    writeln!(out, "{json}")?;
                 }
 
                 // Print the list of accesses if present
                 if let Some(accesses) = &self.accesses {
                     for access in accesses {
-                        println!(" - {}: {:?}", access.user_id, access.operations);
+                        writeln!(out, " - {}: {:?}", access.user_id, access.operations)?;
                     }
                 }
 
                 // Print the list of access rights obtained if present
                 if let Some(access_rights_obtained) = &self.access_rights_obtained {
                     for access in access_rights_obtained {
-                        println!("{access}");
+                        writeln!(out, "{access}")?;
                     }
                 }
 
                 // Print the list of objects owned if present
                 if let Some(object_owned) = &self.object_owned {
                     for obj in object_owned {
-                        println!("{obj}");
+                        writeln!(out, "{obj}")?;
                     }
                 }
 
                 // Print the list of tags if present
-                if let Some(t) = &self.tags {
-                    if !t.is_empty() {
-                        println!("\tTags:");
-                        for tag in t {
-                            println!("\t\t- {tag}");
-                        }
+                if let Some(t) = &self.tags
+                    && !t.is_empty()
+                {
+                    writeln!(out, "\tTags:")?;
+                    for tag in t {
+                        writeln!(out, "\t\t- {tag}")?;
                     }
                 }
-                println!(); // consecutive calls feel cluttered and become hard to read
+                writeln!(out)?; // consecutive calls feel cluttered and become hard to read
             }
             OutputFormat::Json => {
                 // Serialize the output as JSON and print it
                 let console_stdout = serde_json::to_string_pretty(&self)?;
-                println!("{console_stdout}");
+                writeln!(out, "{console_stdout}")?;
             }
             OutputFormat::Quiet => {
                 // Print nothing
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::{OutputFormat, output_format};
+
+    #[test]
+    fn output_format_is_case_insensitive() {
+        assert!(matches!(output_format(None), Ok(OutputFormat::Text)));
+        assert!(matches!(
+            output_format(Some("JSON")),
+            Ok(OutputFormat::Json)
+        ));
+        assert!(matches!(
+            output_format(Some("Quiet")),
+            Ok(OutputFormat::Quiet)
+        ));
+    }
+
+    #[test]
+    fn unknown_output_format_is_rejected() {
+        assert_eq!(
+            output_format(Some("xml")).unwrap_err().to_string(),
+            "Invalid output format: xml. Supported values are: json, text, quiet"
+        );
     }
 }

@@ -1,9 +1,12 @@
 //! `GET /.well-known/jwks.json` — RFC 7517 JSON Web Key Set endpoint.
 //!
-//! Serves all public keys owned by (or granted to) the server's
-//! `default_username` that are tagged [`JWKS_TAG`] and in `Active` or
-//! `Deactivated` state (rotation-overlap support).  The endpoint is
-//! intentionally **unauthenticated**.
+//! Serves all public keys **owned by** the server's `default_username` that are
+//! tagged [`JWKS_TAG`] and in `Active` or `Deactivated` state (rotation-overlap
+//! support).  The endpoint is intentionally **unauthenticated**.
+//!
+//! Keys merely granted to `default_username` (or shared with `*`) are excluded:
+//! any user can grant access on their own keys, so including them would let any
+//! user publish a key they control in the server's trusted key set.
 
 use std::sync::Arc;
 
@@ -11,23 +14,25 @@ use actix_web::{HttpRequest, HttpResponse, get, web::Data};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::State,
+        kmip_0::kmip_types::{CryptographicUsageMask, State},
         kmip_2_1::{
             kmip_attributes::Attributes,
             kmip_objects::{Object, ObjectType},
         },
     },
     cosmian_kms_crypto::openssl::kmip_public_key_to_openssl,
+    cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::{info, trace, warn};
 use jsonwebtoken::jwk::{
     AlgorithmParameters, CommonParameters, EllipticCurve, EllipticCurveKeyParameters,
-    EllipticCurveKeyType, Jwk, JwkSet, KeyAlgorithm, PublicKeyUse, RSAKeyParameters, RSAKeyType,
+    EllipticCurveKeyType, Jwk, KeyAlgorithm, PublicKeyUse, RSAKeyParameters, RSAKeyType,
 };
 use openssl::{
     bn::{BigNum, BigNumContext},
     pkey::{Id, PKey, Public},
 };
+use serde::Serialize;
 
 use crate::{core::KMS, error::KmsError, middlewares::UserId, result::KResult};
 
@@ -38,10 +43,22 @@ use crate::{core::KMS, error::KmsError, middlewares::UserId, result::KResult};
 /// Remove this tag from an individual key to opt it out.
 pub(crate) const JWKS_TAG: &str = "jwks";
 
+/// JSON Web Key Set envelope (RFC 7517 §5).
+///
+/// Built from raw [`serde_json::Value`] entries rather than the `jsonwebtoken`
+/// crate's typed `JwkSet` because that crate's `EllipticCurve` enum has no
+/// `X25519` variant — an OKP/X25519 key-agreement JWK must be hand-built as
+/// raw JSON (see [`x25519_to_jwk`]). Typed entries (RSA/EC/Ed25519) are
+/// converted via `serde_json::to_value`, so the wire format is unaffected.
+#[derive(Serialize)]
+struct RawJwkSet {
+    keys: Vec<serde_json::Value>,
+}
+
 /// `GET /.well-known/jwks.json` — RFC 7517 public key endpoint.
 ///
-/// Returns the JWK Set of all public keys accessible to the server's
-/// default user that have `Verify` in their `CryptographicUsageMask`.
+/// Returns the JWK Set of all `jwks`-tagged public keys owned by the server's
+/// default user.
 /// Only keys in `Active` or `Deactivated` state are included (rotation
 /// overlap: verifiers still need old public keys while tokens signed with
 /// the retired private key are in circulation).
@@ -50,7 +67,7 @@ pub(crate) const JWKS_TAG: &str = "jwks";
 /// The handler is registered inside a `web::scope("/.well-known")` scope so the
 /// full request path is `/.well-known/jwks.json`.
 #[get("/jwks.json")]
-pub(crate) async fn get_jwks(req: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<HttpResponse> {
+pub(crate) async fn get_jwks(req: HttpRequest, kms: Data<KMS>) -> KResult<HttpResponse> {
     info!("GET /.well-known/jwks.json");
 
     let (jwk_set, truncated) = Box::pin(build_jwk_set(&kms)).await?;
@@ -79,7 +96,7 @@ pub(crate) async fn get_jwks(req: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<H
     if truncated {
         warn!(
             "JWKS response truncated: more than {} eligible public keys found",
-            kms.params.jwks_endpoint.jwks_endpoint_max_keys
+            kms.params.jwks_endpoint.max_keys
         );
         response.insert_header(("X-JWKS-Truncated", "true"));
     }
@@ -87,17 +104,24 @@ pub(crate) async fn get_jwks(req: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<H
 }
 
 /// Build the JWK Set and a boolean indicating whether the result was truncated.
-async fn build_jwk_set(kms: &KMS) -> KResult<(JwkSet, bool)> {
-    let objects = Box::pin(discover_eligible_public_keys(kms)).await?;
-    let max_keys = kms.params.jwks_endpoint.jwks_endpoint_max_keys;
-    let truncated = objects.len() > max_keys;
+async fn build_jwk_set(kms: &KMS) -> KResult<(RawJwkSet, bool)> {
+    let max_keys = kms.params.jwks_endpoint.max_keys;
+    let (objects, truncated) = Box::pin(discover_eligible_public_keys(kms, max_keys)).await?;
 
-    let mut keys = Vec::with_capacity(objects.len().min(max_keys));
-    for (uid, object) in objects.into_iter().take(max_keys) {
-        match object_to_jwk(&uid, &object) {
+    let user = UserId::from(kms.params.default_username.as_str());
+    let mut keys = Vec::with_capacity(objects.len());
+    for (uid, owm) in objects {
+        let object = match Box::pin(kms.get_readable(&uid, owm.object(), &user)).await {
+            Ok(object) => object,
+            Err(e) => {
+                warn!("Skipping key uid={uid} from JWKS (unwrap failed): {e}");
+                continue;
+            }
+        };
+        match object_to_jwk(&uid, &object, owm.attributes()) {
             Ok(Some(jwk)) => keys.push(jwk),
             Ok(None) => {
-                // Unsupported key type — silently skip (e.g., X25519, Ed448).
+                // Unsupported key type — silently skip (e.g., Ed448).
             }
             Err(e) => {
                 // One bad key must not poison the entire JWKS.
@@ -105,7 +129,7 @@ async fn build_jwk_set(kms: &KMS) -> KResult<(JwkSet, bool)> {
             }
         }
     }
-    Ok((JwkSet { keys }, truncated))
+    Ok((RawJwkSet { keys }, truncated))
 }
 
 /// Query the database for all public keys eligible for JWKS inclusion.
@@ -119,7 +143,10 @@ async fn build_jwk_set(kms: &KMS) -> KResult<(JwkSet, bool)> {
 /// The order is stable within a session but is not guaranteed to be stable across
 /// server restarts or across different database backends (`PostgreSQL`, `MySQL`).
 /// JWKS consumers **must not** rely on position — always match keys by `kid`.
-async fn discover_eligible_public_keys(kms: &KMS) -> KResult<Vec<(String, Object)>> {
+async fn discover_eligible_public_keys(
+    kms: &KMS,
+    max_keys: usize,
+) -> KResult<(Vec<(String, Arc<ObjectWithMetadata>)>, bool)> {
     let mut filter = Attributes {
         object_type: Some(ObjectType::PublicKey),
         ..Default::default()
@@ -134,22 +161,27 @@ async fn discover_eligible_public_keys(kms: &KMS) -> KResult<Vec<(String, Object
             Some(&filter),
             None, // no state pre-filter: filter client-side to include both Active and Deactivated
             &UserId::from(kms.params.default_username.as_str()),
-            false,
+            // Owned keys only — see the module documentation.
+            true,
             kms.vendor_id(),
         )
         .await?;
 
-    let mut objects = Vec::new();
+    let mut objects = Vec::with_capacity(results.len().min(max_keys));
+    let mut eligible_count = 0_usize;
     for (uid, state, _attrs) in results {
         // Include Active (in service) and Deactivated (retired, rotation overlap).
         // Exclude Compromised, Destroyed, and Destroyed_Compromised.
         if !matches!(state, State::Active | State::Deactivated) {
             continue;
         }
-        match kms.database.retrieve_object(&uid).await? {
-            Some(owm) => objects.push((uid, owm.object().clone())),
-            None => {
-                warn!("Key uid={uid} found by Locate but missing on retrieve — skipping");
+        eligible_count += 1;
+        if objects.len() < max_keys {
+            match kms.database.retrieve_object_arc(&uid).await? {
+                Some(owm) => objects.push((uid, owm)),
+                None => {
+                    warn!("Key uid={uid} found by Locate but missing on retrieve — skipping");
+                }
             }
         }
     }
@@ -158,36 +190,62 @@ async fn discover_eligible_public_keys(kms: &KMS) -> KResult<Vec<(String, Object
          Returning {} eligible key(s); consumers must match by `kid`, not position.",
         objects.len()
     );
-    Ok(objects)
+    let truncated = eligible_count > max_keys;
+    Ok((objects, truncated))
 }
 
-/// Convert a KMIP `PublicKey` object to a [`Jwk`].
+/// Convert a KMIP `PublicKey` object to a JWK, serialized as raw JSON.
 ///
 /// Returns `Ok(None)` for key types not representable in RFC 7517
-/// (e.g., X25519/X448 ECDH keys, Ed448 which is absent from the
-/// `jsonwebtoken` crate's `EllipticCurve` enum).
-fn object_to_jwk(uid: &str, object: &Object) -> KResult<Option<Jwk>> {
+/// (e.g., Ed448, which is absent from the `jsonwebtoken` crate's
+/// `EllipticCurve` enum).
+pub(crate) fn object_to_jwk(
+    uid: &str,
+    object: &Object,
+    attributes: &Attributes,
+) -> KResult<Option<serde_json::Value>> {
     let pkey = kmip_public_key_to_openssl(object).map_err(|e| {
         KmsError::ServerError(format!(
             "Failed to convert public key uid={uid} to OpenSSL: {e}"
         ))
     })?;
 
+    let usage_mask = attributes.cryptographic_usage_mask;
+
     match pkey.id() {
-        Id::RSA => Ok(Some(rsa_to_jwk(uid, &pkey)?)),
-        Id::EC => ec_to_jwk(uid, &pkey),
+        Id::RSA => rsa_to_jwk(uid, &pkey, usage_mask).map(|jwk| to_json_value(uid, &jwk)),
+        Id::EC => Ok(ec_to_jwk(uid, &pkey, usage_mask)?.and_then(|jwk| to_json_value(uid, &jwk))),
+        Id::ED25519 => Ok(eddsa_to_jwk(uid, &pkey)?.and_then(|jwk| to_json_value(uid, &jwk))),
         #[cfg(feature = "non-fips")]
-        Id::ED25519 => eddsa_to_jwk(uid, &pkey),
+        Id::X25519 => x25519_to_jwk(uid, &pkey),
         _ => Ok(None),
     }
+}
+
+/// Serialize a typed [`Jwk`] to a raw [`serde_json::Value`].
+///
+/// Returns `None` (logging the failure, but not propagating it) if
+/// serialization fails, so the caller can skip the key entirely rather than
+/// emit an invalid `null` entry in the JWKS `keys` array.
+fn to_json_value(uid: &str, jwk: &Jwk) -> Option<serde_json::Value> {
+    serde_json::to_value(jwk)
+        .inspect_err(|e| warn!("JWK serialization failed uid={uid}: {e}"))
+        .ok()
 }
 
 /// Serialize an RSA public key to JWK.
 ///
 /// Encodes the modulus (`n`) and public exponent (`e`) as unsigned big-endian
-/// base64url strings.  The `alg` field is inferred from the modulus bit length:
-/// 2048 → `RS256`, 3072 → `RS384`, 4096 → `RS512`.
-fn rsa_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Jwk> {
+/// base64url strings.  `use`/`alg` are derived from the `CryptographicUsageMask`:
+/// - absent mask, or `Verify` without `Encrypt`/`WrapKey` → `use=sig`, `alg` inferred
+///   from the modulus bit length (2048 → `RS256`, 3072 → `RS384`, 4096 → `RS512`);
+/// - `Encrypt`/`WrapKey` without `Verify` → `use=enc`, no `alg`;
+/// - both, or neither → neither `use` nor `alg` (the key is not restricted to one purpose).
+fn rsa_to_jwk(
+    uid: &str,
+    pkey: &PKey<Public>,
+    usage_mask: Option<CryptographicUsageMask>,
+) -> KResult<Jwk> {
     let rsa = pkey
         .rsa()
         .map_err(|e| KmsError::ServerError(format!("Failed to extract RSA key uid={uid}: {e}")))?;
@@ -206,16 +264,28 @@ fn rsa_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Jwk> {
     // Exponent is typically 3 bytes (65537 = 0x010001) — no padding needed.
     let e_bytes = rsa.e().to_vec();
 
-    let alg = match key_bits {
+    let size_alg = match key_bits {
         2048 => Some(KeyAlgorithm::RS256),
         3072 => Some(KeyAlgorithm::RS384),
         4096 => Some(KeyAlgorithm::RS512),
         _ => None,
     };
 
+    let (public_key_use, alg) =
+        usage_mask.map_or((Some(PublicKeyUse::Signature), size_alg), |mask| {
+            let has_verify = mask.contains(CryptographicUsageMask::Verify);
+            let has_enc =
+                mask.intersects(CryptographicUsageMask::Encrypt | CryptographicUsageMask::WrapKey);
+            match (has_verify, has_enc) {
+                (true, false) => (Some(PublicKeyUse::Signature), size_alg),
+                (false, true) => (Some(PublicKeyUse::Encryption), None),
+                _ => (None, None),
+            }
+        });
+
     Ok(Jwk {
         common: CommonParameters {
-            public_key_use: Some(PublicKeyUse::Signature),
+            public_key_use,
             key_algorithm: alg,
             key_id: Some(uid.to_owned()),
             ..Default::default()
@@ -233,8 +303,20 @@ fn rsa_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Jwk> {
 /// Supported NIST curves: P-256 (`ES256`), P-384 (`ES384`), P-521 (no `alg`
 /// because `ES512` is absent from the `jsonwebtoken` crate's [`KeyAlgorithm`]).
 ///
+/// `use`/`alg` are derived from the key's actual `CryptographicUsageMask`
+/// (this function operates on the *public* key, so signature usage is denoted
+/// by `Verify`, not `Sign`, which only appears on the private-key mask):
+/// - `KeyAgreement` (and not `Verify`) → `use=enc`, no `alg` (no ECDH-ES variant
+///   exists in the `jsonwebtoken` crate's `KeyAlgorithm` enum either).
+/// - Otherwise (default / `Verify`) → `use=sig`, `alg=ES256/ES384` (unchanged
+///   pre-existing behavior).
+///
 /// Returns `Ok(None)` for any other curve (e.g., secp256k1).
-fn ec_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<Jwk>> {
+fn ec_to_jwk(
+    uid: &str,
+    pkey: &PKey<Public>,
+    usage_mask: Option<CryptographicUsageMask>,
+) -> KResult<Option<Jwk>> {
     let ec_key = pkey
         .ec_key()
         .map_err(|e| KmsError::ServerError(format!("Failed to extract EC key uid={uid}: {e}")))?;
@@ -244,7 +326,16 @@ fn ec_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<Jwk>> {
         .curve_name()
         .ok_or_else(|| KmsError::ServerError(format!("EC key uid={uid} has no named curve")))?;
 
-    let (curve, coord_len, alg) = match nid {
+    // Key-agreement-only keys (ECDH-ES) never carry a signature `alg`, regardless
+    // of curve, since `jsonwebtoken::KeyAlgorithm` has no ECDH-ES variant.
+    // NOTE: this function operates on the *public* key, whose signature usage is
+    // denoted by `Verify` (not `Sign`, which only appears on the private-key mask).
+    let is_key_agreement_only = usage_mask.is_some_and(|mask| {
+        mask.contains(CryptographicUsageMask::KeyAgreement)
+            && !mask.contains(CryptographicUsageMask::Verify)
+    });
+
+    let (curve, coord_len, sig_alg) = match nid {
         openssl::nid::Nid::X9_62_PRIME256V1 => {
             (EllipticCurve::P256, 32_usize, Some(KeyAlgorithm::ES256))
         }
@@ -252,6 +343,12 @@ fn ec_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<Jwk>> {
         // ES512 does not exist in KeyAlgorithm — omit `alg` per RFC 7517 §4.4.
         openssl::nid::Nid::SECP521R1 => (EllipticCurve::P521, 66_usize, None),
         _ => return Ok(None),
+    };
+
+    let (public_key_use, alg) = if is_key_agreement_only {
+        (Some(PublicKeyUse::Encryption), None)
+    } else {
+        (Some(PublicKeyUse::Signature), sig_alg)
     };
 
     let mut ctx = BigNumContext::new().map_err(|e| {
@@ -284,7 +381,7 @@ fn ec_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<Jwk>> {
 
     Ok(Some(Jwk {
         common: CommonParameters {
-            public_key_use: Some(PublicKeyUse::Signature),
+            public_key_use,
             key_algorithm: alg,
             key_id: Some(uid.to_owned()),
             ..Default::default()
@@ -298,12 +395,11 @@ fn ec_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<Jwk>> {
     }))
 }
 
-/// Serialize an Ed25519 public key to JWK (OKP, non-FIPS only).
+/// Serialize an Ed25519 public key to JWK (OKP).
 ///
 /// Uses the raw public key bytes (RFC 8037 §2): 32 bytes for Ed25519.
 /// Ed448 is not supported because `jsonwebtoken` v10 lacks the `Ed448` variant
 /// in its [`EllipticCurve`] enum; those keys are silently skipped.
-#[cfg(feature = "non-fips")]
 fn eddsa_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<Jwk>> {
     use jsonwebtoken::jwk::{OctetKeyPairParameters, OctetKeyPairType};
 
@@ -326,4 +422,83 @@ fn eddsa_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<Jwk>> {
             x: URL_SAFE_NO_PAD.encode(&x_bytes),
         }),
     }))
+}
+
+/// Serialize an X25519 static public key to a raw JWK JSON object (OKP,
+/// non-FIPS only, ECDH-ES key agreement).
+///
+/// Hand-built as raw JSON because `jsonwebtoken` v10's `EllipticCurve` enum
+/// has no `X25519` variant — the typed `Jwk`/`AlgorithmParameters::OctetKeyPair`
+/// structs cannot represent this curve. Format per RFC 8037 §2: raw 32-byte
+/// public point, base64url-encoded, no `alg` (ECDH-ES has no registered
+/// `jsonwebtoken` equivalent either way).
+#[cfg(feature = "non-fips")]
+fn x25519_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<serde_json::Value>> {
+    let x_bytes = pkey.raw_public_key().map_err(|e| {
+        KmsError::ServerError(format!(
+            "Failed to extract X25519 raw public key uid={uid}: {e}"
+        ))
+    })?;
+
+    Ok(Some(serde_json::json!({
+        "kty": "OKP",
+        "crv": "X25519",
+        "use": "enc",
+        "kid": uid,
+        "x": URL_SAFE_NO_PAD.encode(&x_bytes),
+    })))
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result-returning tests assert with assert!/assert_eq!"
+)]
+mod tests {
+
+    use cosmian_kms_access::access::Access;
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        KmipOperation, extra::tagging::VENDOR_ID_COSMIAN, requests::create_rsa_key_pair_request,
+    };
+
+    use super::{JWKS_TAG, discover_eligible_public_keys};
+    use crate::{middlewares::UserId, result::KResult, tests::test_utils::test_kms};
+
+    /// A `jwks`-tagged key owned by another user and shared with `*` must not be
+    /// published; the same kind of key owned by `default_username` must be.
+    #[tokio::test]
+    async fn test_jwks_excludes_keys_only_shared_with_default_user() -> KResult<()> {
+        let kms = test_kms().await?;
+        let attacker = UserId::from("attacker");
+        let request =
+            || create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, [JWKS_TAG], 2048, false, None);
+
+        let foreign = kms.create_key_pair(request()?, &attacker).await?;
+        for user in ["*", kms.params.default_username.as_str()] {
+            kms.grant_access(
+                &Access {
+                    unique_identifier: Some(foreign.public_key_unique_identifier.clone()),
+                    user_id: user.to_owned(),
+                    operation_types: vec![KmipOperation::GetAttributes],
+                },
+                &attacker,
+            )
+            .await?;
+        }
+        let owned = kms
+            .create_key_pair(
+                request()?,
+                &UserId::from(kms.params.default_username.as_str()),
+            )
+            .await?;
+
+        let (keys, _truncated) = Box::pin(discover_eligible_public_keys(&kms, usize::MAX)).await?;
+        let published: Vec<String> = keys.into_iter().map(|(uid, _)| uid).collect();
+        assert!(
+            !published.contains(&foreign.public_key_unique_identifier.to_string()),
+            "a key shared with the default user must not be published"
+        );
+        assert!(published.contains(&owned.public_key_unique_identifier.to_string()));
+        Ok(())
+    }
 }

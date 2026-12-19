@@ -3,6 +3,8 @@
 The Eviden KMS server publishes its complete API as an [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0)
 specification and serves an interactive Swagger UI browser directly from the server binary.
 
+![Browser and API tooling reach the Swagger UI, OpenAPI spec and API routes](diagrams/openapi_overview.svg)
+
 ## Endpoints
 
 | Endpoint | Method | Description |

@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="524" viewBox="0 0 700 524" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMIP object life cycle states and the operations allowed</title>
+  <desc id="d">A key starts PreActive after Create or Register, becomes Active on Activate, Deactivated on Revoke and Destroyed on Destroy. While Active the client can use Get, GetAttributes, GetAttributeList, Locate, Encrypt, Decrypt, Sign and SignatureVerify without changing state.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M240 32L240 96" marker-end="url(#ah)"/>
+    <path class="edge" d="M240 140L240 196" marker-end="url(#ah)"/>
+    <path class="edge" d="M240 240L240 296" marker-end="url(#ah)"/>
+    <path class="edge" d="M240 340L240 396" marker-end="url(#ah)"/>
+    <path class="edge" d="M240 440L240 488" marker-end="url(#ah)"/>
+    <path class="edge" d="M320 208L366 208Q374 208 374 216L374 220Q374 228 366 228L320 228" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <circle cx="240" cy="24" r="8" fill="#1a1a1a"/>
+    <rect x="160" y="96" width="160" height="44" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="240" y="123" text-anchor="middle">PreActive</text>
+    <rect x="160" y="196" width="160" height="44" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="240" y="223" text-anchor="middle">Active</text>
+    <rect x="160" y="296" width="160" height="44" rx="10" fill="#fff8c5" stroke="#d4a72c" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="240" y="323" text-anchor="middle">Deactivated</text>
+    <rect x="160" y="396" width="160" height="44" rx="10" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="240" y="423" text-anchor="middle">Destroyed</text>
+    <circle cx="240" cy="498" r="10" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/>
+    <circle cx="240" cy="498" r="5.5" fill="#1a1a1a"/>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="174" y="53" width="133" height="22" rx="9"/>
+    <text class="lbl" x="240" y="69" text-anchor="middle" fill="#1a1a1a">Create / Register</text>
+    <rect class="pill" x="204" y="157" width="71" height="22" rx="9"/>
+    <text class="lbl" x="240" y="173" text-anchor="middle" fill="#1a1a1a">Activate</text>
+    <rect class="pill" x="212" y="257" width="57" height="22" rx="9"/>
+    <text class="lbl" x="240" y="273" text-anchor="middle" fill="#1a1a1a">Revoke</text>
+    <rect class="pill" x="208" y="357" width="64" height="22" rx="9"/>
+    <text class="lbl" x="240" y="373" text-anchor="middle" fill="#1a1a1a">Destroy</text>
+    <rect class="pill" x="376" y="191" width="278" height="54" rx="9"/>
+    <text class="lbl" x="515" y="207" text-anchor="middle" fill="#1a1a1a">Get · GetAttributes · GetAttributeList</text>
+    <text class="lbl" x="515" y="223" text-anchor="middle" fill="#1a1a1a">Locate · Encrypt · Decrypt</text>
+    <text class="lbl" x="515" y="239" text-anchor="middle" fill="#1a1a1a">Sign · SignatureVerify</text>
+  </g>
+</svg>

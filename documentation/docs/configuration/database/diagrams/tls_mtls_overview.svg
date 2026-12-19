@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="376" viewBox="0 0 820 376" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMS connecting to PostgreSQL and MySQL over TLS or mTLS</title>
+  <desc id="d">The KMS server reads TLS parameters from the query string of its database-url. For PostgreSQL it uses sslmode, sslrootcert, sslcert and sslkey; for MySQL or MariaDB it uses ssl-mode, ssl-ca and a PKCS#12 client identity. Each connection is encrypted, and mTLS adds a client certificate.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="28" y="44" width="368" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="28" y="172" width="368" height="112" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="12" y="12" width="400" height="284" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="24" y="32" fill="#f14611">KMS SERVER: DATABASE-URL PARAMETERS</text>
+    <rect class="zone" x="560" y="12" width="248" height="284" rx="14" fill="#e6f3f5" stroke="#2b8a94"/>
+    <text class="zl" x="572" y="32" fill="#2b8a94">DATABASE SERVERS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M396 100L576 100" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M396 228L576 228" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="28" y="44" width="368" height="112" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="28" y="44" width="368" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-lock" x="40" y="62" width="20" height="20"/>
+    <text class="t" x="70" y="76.5">PostgreSQL connection</text>
+    <text class="s" x="70" y="96.5">sslmode (verify-full recommended)</text>
+    <text class="s" x="70" y="112.5">sslrootcert: CA certificate, PEM</text>
+    <text class="s" x="70" y="128.5">sslcert, sslkey: client identity, PEM (mTLS)</text>
+    <rect x="28" y="172" width="368" height="112" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="28" y="172" width="368" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-lock" x="40" y="190" width="20" height="20"/>
+    <text class="t" x="70" y="204.5">MySQL / MariaDB connection</text>
+    <text class="s" x="70" y="224.5">ssl-mode: VERIFY_CA or VERIFY_IDENTITY</text>
+    <text class="s" x="70" y="240.5">ssl-ca: CA certificate, PEM</text>
+    <text class="s" x="70" y="256.5">ssl-client-identity: PKCS#12 bundle (mTLS)</text>
+    <text class="s" x="70" y="272.5">ssl-client-identity-password</text>
+    <rect x="576" y="44" width="216" height="112" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="588" y="62" width="20" height="20"/>
+    <text class="t" x="618" y="76.5">PostgreSQL</text>
+    <text class="s" x="618" y="96.5">pgsql-server:5432</text>
+    <text class="s" x="618" y="112.5">server certificate checked</text>
+    <text class="s" x="618" y="128.5">according to sslmode</text>
+    <rect x="576" y="172" width="216" height="112" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="588" y="190" width="20" height="20"/>
+    <text class="t" x="618" y="204.5">MySQL / MariaDB</text>
+    <text class="s" x="618" y="224.5">mysql-server:3306</text>
+    <text class="s" x="618" y="240.5">server certificate checked</text>
+    <text class="s" x="618" y="256.5">according to ssl-mode</text>
+    <rect class="note" x="12" y="312" width="796" height="52" rx="6"/>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="444" y="82" width="84" height="26" rx="9"/>
+    <text class="lbl" x="486" y="99.5" text-anchor="middle">TLS / mTLS</text>
+    <rect class="pill" x="444" y="210" width="84" height="26" rx="9"/>
+    <text class="lbl" x="486" y="227.5" text-anchor="middle">TLS / mTLS</text>
+    <text class="s" x="28" y="334">Production: CA, server and client certificates must come from a trusted CA, never self-signed.</text>
+    <text class="s" x="28" y="350">MySQL client certificates (PKCS#12) are not available in FIPS mode; they need the non-fips feature.</text>
+  </g>
+</svg>

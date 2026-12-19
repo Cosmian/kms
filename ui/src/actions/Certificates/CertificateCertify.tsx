@@ -1,14 +1,16 @@
-import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Radio, RadioChangeEvent, Select, Space } from "antd";
+import { Button, Card, Checkbox, Form, Input, Radio, RadioChangeEvent, Select, Space } from "antd";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import { FormUploadDragger } from "../../components/common/FormUpload";
 import { useActionState } from "../../hooks/useActionState";
 import { sendKmipRequest } from "../../utils/utils";
+import { applyCertificateRotationPolicy, type RotationPolicyValues } from "../../utils/rotationPolicy";
 import * as wasm from "../../wasm/pkg";
 import KeyIdInput from "../../components/common/KeyIdInput";
+import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
-interface CertificateCertifyFormData {
+interface CertificateCertifyFormData extends RotationPolicyValues {
     certificateId?: string;
     certificateSigningRequest?: Uint8Array;
     csrFormat: "pem" | "der";
@@ -22,9 +24,6 @@ interface CertificateCertifyFormData {
     numberOfDays: number;
     certificateExtensions?: Uint8Array;
     tags: string[];
-    enrollKeyset: boolean;
-    rotateInterval?: number;
-    rotateOffset?: number;
 }
 
 type AlgoOption = { label: string; value: string };
@@ -38,8 +37,7 @@ const CertificateCertifyForm: React.FC = () => {
 
     useEffect(() => {
         try {
-            const w = wasm as unknown as { get_certificate_algorithms?: () => AlgoOption[] };
-            const opts = w.get_certificate_algorithms ? w.get_certificate_algorithms() : [];
+            const opts = wasm.get_certificate_algorithms() as AlgoOption[];
             setAlgorithmOptions(opts);
         } catch (e) {
             console.error("Error loading certificate algorithms from WASM:", e);
@@ -86,54 +84,30 @@ const CertificateCertifyForm: React.FC = () => {
                 if (result_str) {
                     const response = await wasm.parse_re_certify_ttlv_response(result_str);
                     const newCertId = response.UniqueIdentifier;
-                    if (values.enrollKeyset) {
-                        const req = wasm.set_rotate_name_ttlv_request(newCertId, newCertId);
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.enrollKeyset && values.rotateInterval !== undefined) {
-                        const req = wasm.set_rotate_interval_ttlv_request(newCertId, BigInt(values.rotateInterval));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.enrollKeyset && values.rotateOffset !== undefined) {
-                        const req = wasm.set_rotate_offset_ttlv_request(newCertId, BigInt(values.rotateOffset));
-                        await sendKmipRequest(req, serverUrl);
-                    }
+                    await applyCertificateRotationPolicy(newCertId, values, serverUrl);
                     return t("certificateCertify.successReCertify", { newCertId });
                 }
                 return;
             }
 
-            const request = wasm.certify_ttlv_request(
-                normalize(values.certificateId),
-                values.csrFormat,
-                values.certificateSigningRequest,
-                normalize(values.publicKeyIdToCertify),
-                normalize(values.certificateIdToReCertify),
-                values.generateKeyPair,
-                normalize(values.subjectName),
-                normalize(values.algorithm),
-                normalize(values.issuerPrivateKeyId),
-                normalize(values.issuerCertificateId),
-                values.numberOfDays,
-                values.certificateExtensions,
-                values.tags,
-            );
+            const request = wasm.certify_ttlv_request(values.certificateSigningRequest, values.certificateExtensions, {
+                certificate_id: normalize(values.certificateId),
+                certificate_signing_request_format: values.csrFormat,
+                public_key_id_to_certify: normalize(values.publicKeyIdToCertify),
+                certificate_id_to_re_certify: normalize(values.certificateIdToReCertify),
+                generate_key_pair: values.generateKeyPair,
+                subject_name: normalize(values.subjectName),
+                algorithm: normalize(values.algorithm),
+                issuer_private_key_id: normalize(values.issuerPrivateKeyId),
+                issuer_certificate_id: normalize(values.issuerCertificateId),
+                number_of_days: values.numberOfDays,
+                tags: values.tags,
+            });
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const response = await wasm.parse_certify_ttlv_response(result_str);
                 const newCertId = response.UniqueIdentifier;
-                if (values.enrollKeyset) {
-                    const req = wasm.set_rotate_name_ttlv_request(newCertId, newCertId);
-                    await sendKmipRequest(req, serverUrl);
-                }
-                if (values.enrollKeyset && values.rotateInterval !== undefined) {
-                    const req = wasm.set_rotate_interval_ttlv_request(newCertId, BigInt(values.rotateInterval));
-                    await sendKmipRequest(req, serverUrl);
-                }
-                if (values.enrollKeyset && values.rotateOffset !== undefined) {
-                    const req = wasm.set_rotate_offset_ttlv_request(newCertId, BigInt(values.rotateOffset));
-                    await sendKmipRequest(req, serverUrl);
-                }
+                await applyCertificateRotationPolicy(newCertId, values, serverUrl);
                 return t("certificateCertify.success", { newCertId });
             }
         });
@@ -194,15 +168,10 @@ const CertificateCertifyForm: React.FC = () => {
                                 >
                                     <FormUploadDragger
                                         beforeUpload={(file) => {
-                                            const reader = new FileReader();
-                                            reader.onload = (e) => {
-                                                const arrayBuffer = e.target?.result;
-                                                if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                                    const bytes = new Uint8Array(arrayBuffer);
-                                                    form.setFieldsValue({ certificateSigningRequest: bytes });
-                                                }
-                                            };
-                                            reader.readAsArrayBuffer(file);
+                                            void file.arrayBuffer().then((arrayBuffer) => {
+                                                const bytes = new Uint8Array(arrayBuffer);
+                                                form.setFieldsValue({ certificateSigningRequest: bytes });
+                                            });
                                             return false;
                                         }}
                                         maxCount={1}
@@ -321,15 +290,10 @@ const CertificateCertifyForm: React.FC = () => {
                         >
                             <FormUploadDragger
                                 beforeUpload={(file) => {
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const arrayBuffer = e.target?.result;
-                                        if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                            const bytes = new Uint8Array(arrayBuffer);
-                                            form.setFieldsValue({ certificateExtensions: bytes });
-                                        }
-                                    };
-                                    reader.readAsArrayBuffer(file);
+                                    void file.arrayBuffer().then((arrayBuffer) => {
+                                        const bytes = new Uint8Array(arrayBuffer);
+                                        form.setFieldsValue({ certificateExtensions: bytes });
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}
@@ -342,47 +306,7 @@ const CertificateCertifyForm: React.FC = () => {
                             <Select mode="tags" placeholder={t("common:enterTags")} open={false} />
                         </Form.Item>
 
-                        <Divider orientation="left" plain>
-                            {t("certificateCertify.rotationPolicy")}
-                        </Divider>
-
-                        <Form.Item name="enrollKeyset" valuePropName="checked" help={t("certificateCertify.enrollKeysetHelp")}>
-                            <Checkbox data-testid="cert-enroll-keyset">{t("certificateCertify.enrollKeyset")}</Checkbox>
-                        </Form.Item>
-
-                        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.enrollKeyset !== curr.enrollKeyset}>
-                            {({ getFieldValue }) =>
-                                getFieldValue("enrollKeyset") ? (
-                                    <>
-                                        <Form.Item
-                                            name="rotateInterval"
-                                            label={t("certificateCertify.rotateInterval")}
-                                            help={t("certificateCertify.rotateIntervalHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={1}
-                                                placeholder={t("certificateCertify.rotateIntervalPlaceholder")}
-                                                data-testid="cert-rotation-interval"
-                                            />
-                                        </Form.Item>
-
-                                        <Form.Item
-                                            name="rotateOffset"
-                                            label={t("certificateCertify.rotateOffset")}
-                                            help={t("certificateCertify.rotateOffsetHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("certificateCertify.rotateOffsetPlaceholder")}
-                                                data-testid="cert-rotation-offset"
-                                            />
-                                        </Form.Item>
-                                    </>
-                                ) : null
-                            }
-                        </Form.Item>
+                        <RotationPolicyFields i18nPrefix="certificateCertify" testIdPrefix="cert" intervalMin={1} />
                     </Card>
 
                     <Form.Item>

@@ -8,14 +8,22 @@ use crate::ttlv::{
 /// Write a tag as a 3-byte big-endian integer.
 /// Falls back to the forward enum-lookup table when the tag name does not
 /// exactly match a [`KmipTag`] variant (e.g. `PascalCase` serde renames like
-/// `CertificateSubjectCn` vs `CertificateSubjectCN`).
+/// `CertificateSubjectCn` vs `CertificateSubjectCN`), and accepts vendor extension
+/// tags (`0x54xxxx`) in their KMIP JSON hex form.
 fn write_tag<W: Write, TAG: KmipTag>(writer: &mut W, tag_str: &str) -> Result<(), TtlvError> {
-    let tag = TAG::from_str(tag_str).or_else(|_| {
-        lookup_enum_code(tag_str)
+    let tag_value = match TAG::from_str(tag_str) {
+        Ok(tag) => tag.to_u32(),
+        Err(_) => lookup_enum_code(tag_str)
             .and_then(|(code, _)| TAG::from_u32(code).ok())
-            .ok_or_else(|| TtlvError::from(format!("Unknown tag: {tag_str}")))
-    })?;
-    let tag_value: u32 = tag.to_u32();
+            .map(|tag| tag.to_u32())
+            .or_else(|| {
+                tag_str
+                    .strip_prefix("0x")
+                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                    .filter(|value| value >> 16 == 0x54)
+            })
+            .ok_or_else(|| TtlvError::from(format!("Unknown tag: {tag_str}")))?,
+    };
     let tag_bytes = tag_value.to_be_bytes();
     // Write only the lowest 3 bytes in big-endian
     writer.write_all(&tag_bytes[1..])?;
@@ -51,6 +59,29 @@ fn write_padding<W: Write>(writer: &mut W, content_len: usize) -> Result<(), Ttl
     Ok(())
 }
 
+/// Number of bytes `ttlv` occupies on the wire: 8-byte header plus value and padding.
+pub(crate) fn encoded_len(ttlv: &TTLV) -> usize {
+    8 + encoded_value_len(ttlv)
+}
+
+/// Number of bytes following the header: the Structure length field, or the
+/// value plus its padding for primitives.
+fn encoded_value_len(ttlv: &TTLV) -> usize {
+    match &ttlv.value {
+        TTLValue::Structure(items) => items.iter().map(encoded_len).sum(),
+        TTLValue::Integer(_)
+        | TTLValue::Enumeration(_)
+        | TTLValue::Interval(_)
+        | TTLValue::LongInteger(_)
+        | TTLValue::Boolean(_)
+        | TTLValue::DateTime(_)
+        | TTLValue::DateTimeExtended(_) => 8,
+        TTLValue::BigInteger(value) => value.encoded_len(),
+        TTLValue::TextString(value) => value.len().next_multiple_of(8),
+        TTLValue::ByteString(value) => value.len().next_multiple_of(8),
+    }
+}
+
 pub struct TTLVBytesSerializer<W> {
     writer: W,
 }
@@ -73,16 +104,12 @@ where
             TTLValue::Structure(items) => {
                 // Write Type (1 byte)
                 write_type(&mut self.writer, TtlvType::Structure)?;
-                // Calculate total length of nested items
-                let mut temp_buffer = Vec::new();
-                let mut temp_serializer = TTLVBytesSerializer::new(&mut temp_buffer);
+                // Length is computed up front so children stream straight into
+                // the writer instead of a per-level temporary buffer.
+                write_length(&mut self.writer, encoded_value_len(ttlv))?;
                 for item in items {
-                    temp_serializer.write_ttlv::<TAG>(item)?;
+                    self.write_ttlv::<TAG>(item)?;
                 }
-                // Write Length (4 bytes)
-                write_length(&mut self.writer, temp_buffer.len())?;
-                // Write actual nested items
-                self.writer.write_all(&temp_buffer)?;
             }
             TTLValue::Integer(value) => {
                 write_type(&mut self.writer, TtlvType::Integer)?;
@@ -158,9 +185,6 @@ where
     }
 }
 
-#[expect(clippy::unwrap_used)]
-#[expect(clippy::as_conversions)]
-#[expect(clippy::indexing_slicing)]
 #[cfg(test)]
 mod tests {
     use std::str::FromStr;
@@ -173,22 +197,25 @@ mod tests {
         ttlv::{
             KmipBigInt, KmipEnumerationVariant, TTLV, TTLVBytesSerializer, TTLValue, TtlvError,
             TtlvType,
-            wire::ttlv_bytes_serializer::{write_length, write_tag, write_type},
+            wire::{
+                kmip_tag::KmipTag,
+                ttlv_bytes_serializer::{write_length, write_tag, write_type},
+            },
         },
     };
 
     #[test]
     fn test_tag_u32_from_tag_name() {
         let tag = kmip_2_1::kmip_types::Tag::from_str("Link").unwrap();
-        let tag_u32 = tag as u32;
+        let tag_u32 = tag.to_u32();
         assert_eq!(tag_u32, 0x42_004A);
 
         let tag = kmip_2_1::kmip_types::Tag::from_str("PublicProtectionStorageMasks").unwrap();
-        let tag_u32 = tag as u32;
+        let tag_u32 = tag.to_u32();
         assert_eq!(tag_u32, 0x42_0165);
 
         let tag = kmip_1_4::kmip_types::Tag::from_str("Link").unwrap();
-        let tag_u32 = tag as u32;
+        let tag_u32 = tag.to_u32();
         assert_eq!(tag_u32, 0x42_004A);
     }
 
@@ -198,7 +225,7 @@ mod tests {
 
         // Get a Tag value (Link = 0x42_004A)
         let tag = kmip_1_4::kmip_types::Tag::from_str("Link").unwrap();
-        let tag_u32: u32 = tag as u32;
+        let tag_u32: u32 = tag.to_u32();
 
         // Convert to big-endian bytes
         let tag_bytes = tag_u32.to_be_bytes();
@@ -211,7 +238,7 @@ mod tests {
 
         // Test with another tag (ObjectType = 0x42_0057)
         let tag2 = kmip_1_4::kmip_types::Tag::from_str("ObjectType").unwrap();
-        let tag2_u32: u32 = tag2 as u32;
+        let tag2_u32: u32 = tag2.to_u32();
         let tag2_bytes = tag2_u32.to_be_bytes();
         let last_three_bytes2 = &tag2_bytes[1..];
 
@@ -221,7 +248,7 @@ mod tests {
     #[test]
     fn test_write_tag() {
         let tag = kmip_1_4::kmip_types::Tag::from_str("Link").unwrap();
-        let tag_u32: u32 = tag as u32;
+        let tag_u32: u32 = tag.to_u32();
         let tag_bytes = tag_u32.to_be_bytes();
         let last_three_bytes = &tag_bytes[1..];
 
@@ -286,7 +313,7 @@ mod tests {
     #[test]
     fn test_write_integer() {
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::BatchCount.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::BatchCount.to_string().into(),
             value: TTLValue::Integer(123),
         };
         let mut buffer = Vec::new();
@@ -302,10 +329,10 @@ mod tests {
         // Check the first 3 bytes (tag) - BatchCount
         assert_eq!(
             &buffer[0..3],
-            &(kmip_1_4::kmip_types::Tag::BatchCount as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::BatchCount.to_u32().to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3], TtlvType::Integer as u8);
+        assert_eq!(buffer[3], TtlvType::Integer.to_byte());
         // Check the length bytes
         assert_eq!(&buffer[4..8], &[0x00, 0x00, 0x00, 0x04]);
         // Check the value bytes
@@ -317,7 +344,7 @@ mod tests {
     #[test]
     fn test_long_integer() {
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::IterationCount.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::IterationCount.to_string().into(),
             value: TTLValue::LongInteger(1_234_567_890_123_456_789),
         };
         let mut buffer = Vec::new();
@@ -333,10 +360,12 @@ mod tests {
         // Check the first 3 bytes (tag) - IterationCount
         assert_eq!(
             &buffer[0..3],
-            &(kmip_1_4::kmip_types::Tag::IterationCount as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::IterationCount
+                .to_u32()
+                .to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3], TtlvType::LongInteger as u8);
+        assert_eq!(buffer[3], TtlvType::LongInteger.to_byte());
         // Check the length bytes
         assert_eq!(&buffer[4..8], &[0x00, 0x00, 0x00, 0x08]);
         // Check the value bytes
@@ -353,7 +382,7 @@ mod tests {
         assert_eq!(bi_bytes.len() % 8, 0);
 
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::D.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::D.to_string().into(),
             value: TTLValue::BigInteger(bi.clone()),
         };
         let mut buffer = Vec::new();
@@ -369,10 +398,10 @@ mod tests {
         // Check the first 3 bytes (tag) - D
         assert_eq!(
             &buffer[0..3],
-            &(kmip_1_4::kmip_types::Tag::D as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::D.to_u32().to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3], TtlvType::BigInteger as u8);
+        assert_eq!(buffer[3], TtlvType::BigInteger.to_byte());
         // Check the length bytes
         assert_eq!(
             &buffer[4..8],
@@ -388,10 +417,12 @@ mod tests {
     fn test_enumeration() {
         let variant = KmipEnumerationVariant {
             value: 0x03,
-            name: "AES".to_owned(),
+            name: "AES".into(),
         };
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::CryptographicAlgorithm.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::CryptographicAlgorithm
+                .to_string()
+                .into(),
             value: TTLValue::Enumeration(variant),
         };
         let mut buffer = Vec::new();
@@ -407,17 +438,16 @@ mod tests {
         // Check the first 3 bytes (tag) - CryptographicAlgorithm
         assert_eq!(
             &buffer[0..3],
-            &(kmip_1_4::kmip_types::Tag::CryptographicAlgorithm as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::CryptographicAlgorithm
+                .to_u32()
+                .to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3], TtlvType::Enumeration as u8);
+        assert_eq!(buffer[3], TtlvType::Enumeration.to_byte());
         // Check the length bytes
         assert_eq!(&buffer[4..8], &[0x00, 0x00, 0x00, 0x04]);
         // Check the value bytes
-        assert_eq!(
-            &buffer[8..12],
-            u32::to_be_bytes(kmip_1_4::kmip_types::CryptographicAlgorithm::AES as u32)
-        );
+        assert_eq!(&buffer[8..12], u32::to_be_bytes(0x3 /* AES */));
         // Check the padding bytes
         assert_eq!(&buffer[12..16], &[0; 4]);
     }
@@ -425,7 +455,7 @@ mod tests {
     #[test]
     fn test_boolean() {
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::Sensitive.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::Sensitive.to_string().into(),
             value: TTLValue::Boolean(true),
         };
         let mut buffer = Vec::new();
@@ -441,10 +471,10 @@ mod tests {
         // Check the first 3 bytes (tag) - Sensitive
         assert_eq!(
             &buffer[0..3],
-            &(kmip_1_4::kmip_types::Tag::Sensitive as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::Sensitive.to_u32().to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3], TtlvType::Boolean as u8);
+        assert_eq!(buffer[3], TtlvType::Boolean.to_byte());
         // Check the length bytes
         assert_eq!(&buffer[4..8], &[0x00, 0x00, 0x00, 0x08]);
         // Check the value bytes
@@ -459,7 +489,7 @@ mod tests {
         let msg_len = msg_bytes.len();
 
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::Name.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::Name.to_string().into(),
             value: TTLValue::TextString(msg.to_owned()),
         };
         let mut buffer = Vec::new();
@@ -475,10 +505,10 @@ mod tests {
         // Check the first 3 bytes (tag) - Name
         assert_eq!(
             &buffer[0..3],
-            &(kmip_1_4::kmip_types::Tag::Name as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::Name.to_u32().to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3], TtlvType::TextString as u8);
+        assert_eq!(buffer[3], TtlvType::TextString.to_byte());
         // Check the length bytes
         assert_eq!(&buffer[4..8], u32::try_from(msg_len).unwrap().to_be_bytes());
         // Check the value bytes
@@ -493,7 +523,7 @@ mod tests {
         let msg_len = msg.len();
 
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::KeyValue.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::KeyValue.to_string().into(),
             value: TTLValue::ByteString(msg),
         };
         let mut buffer = Vec::new();
@@ -509,10 +539,10 @@ mod tests {
         // Check the first 3 bytes (tag) - KeyValue
         assert_eq!(
             &buffer[0..3],
-            &(kmip_1_4::kmip_types::Tag::KeyValue as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::KeyValue.to_u32().to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3], TtlvType::ByteString as u8);
+        assert_eq!(buffer[3], TtlvType::ByteString.to_byte());
         // Check the length bytes
         assert_eq!(&buffer[4..8], u32::try_from(msg_len).unwrap().to_be_bytes());
         // Check the value bytes
@@ -525,7 +555,9 @@ mod tests {
     fn test_date_time() {
         let now = OffsetDateTime::now_utc();
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::DeactivationDate.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::DeactivationDate
+                .to_string()
+                .into(),
             value: TTLValue::DateTime(now),
         };
         let mut buffer = Vec::new();
@@ -541,10 +573,12 @@ mod tests {
         // Check the first 3 bytes (tag) - DeactivationDate
         assert_eq!(
             &buffer[0..3],
-            &(kmip_1_4::kmip_types::Tag::DeactivationDate as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::DeactivationDate
+                .to_u32()
+                .to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3], TtlvType::DateTime as u8);
+        assert_eq!(buffer[3], TtlvType::DateTime.to_byte());
         // Check the length bytes
         assert_eq!(&buffer[4..8], &[0x00, 0x00, 0x00, 0x08]);
         // Check the value bytes
@@ -554,7 +588,9 @@ mod tests {
     #[test]
     fn test_interval() {
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::ValidityIndicator.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::ValidityIndicator
+                .to_string()
+                .into(),
             value: TTLValue::Interval(86400),
         };
         let mut buffer = Vec::new();
@@ -570,10 +606,12 @@ mod tests {
         // Check the first 3 bytes (tag) - ValidityIndicator
         assert_eq!(
             &buffer[0..3],
-            &(kmip_1_4::kmip_types::Tag::ValidityIndicator as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::ValidityIndicator
+                .to_u32()
+                .to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3], TtlvType::Interval as u8);
+        assert_eq!(buffer[3], TtlvType::Interval.to_byte());
         // Check the length bytes
         assert_eq!(&buffer[4..8], &[0x00, 0x00, 0x00, 0x04]);
         // Check the value bytes
@@ -589,7 +627,7 @@ mod tests {
             .map_err(|_e| TtlvError::from(format!("Date Time Extended value too large: {now}")))
             .unwrap();
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::ActivationDate.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::ActivationDate.to_string().into(),
             value: TTLValue::DateTimeExtended(i128::from(micros)),
         };
         let mut buffer = Vec::new();
@@ -605,10 +643,12 @@ mod tests {
         // Check the first 3 bytes (tag) - ActivationDate
         assert_eq!(
             &buffer[0..3],
-            &(kmip_1_4::kmip_types::Tag::ActivationDate as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::ActivationDate
+                .to_u32()
+                .to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3], TtlvType::DateTimeExtended as u8);
+        assert_eq!(buffer[3], TtlvType::DateTimeExtended.to_byte());
         // Check the length bytes
         assert_eq!(&buffer[4..8], &[0x00, 0x00, 0x00, 0x08]);
         // Check the value bytes
@@ -617,15 +657,19 @@ mod tests {
 
     #[test]
     fn test_structure() {
+        const OFFSET_1: usize = 8;
+        const OFFSET_2: usize = 8 + 16;
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::Link.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::Link.to_string().into(),
             value: TTLValue::Structure(vec![
                 TTLV {
-                    tag: kmip_1_4::kmip_types::Tag::LinkType.to_string(),
+                    tag: kmip_1_4::kmip_types::Tag::LinkType.to_string().into(),
                     value: TTLValue::Integer(123),
                 },
                 TTLV {
-                    tag: kmip_1_4::kmip_types::Tag::LinkedObjectIdentifier.to_string(),
+                    tag: kmip_1_4::kmip_types::Tag::LinkedObjectIdentifier
+                        .to_string()
+                        .into(),
                     value: TTLValue::TextString("Hello KMIP".to_owned()),
                 },
             ]),
@@ -646,22 +690,20 @@ mod tests {
         // Check the first 3 bytes (tag) - Link
         assert_eq!(
             &buffer[0..3],
-            &(kmip_1_4::kmip_types::Tag::Link as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::Link.to_u32().to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3], TtlvType::Structure as u8);
+        assert_eq!(buffer[3], TtlvType::Structure.to_byte());
         // Check the length bytes
         assert_eq!(&buffer[4..8], &(8_u32 + 8 + 8 + 16).to_be_bytes());
 
         // Check LinkType inner structure
-        #[expect(clippy::items_after_statements)]
-        const OFFSET_1: usize = 8;
         assert_eq!(
             &buffer[OFFSET_1..3 + OFFSET_1],
-            &(kmip_1_4::kmip_types::Tag::LinkType as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::LinkType.to_u32().to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3 + OFFSET_1], TtlvType::Integer as u8);
+        assert_eq!(buffer[3 + OFFSET_1], TtlvType::Integer.to_byte());
         // Check the length bytes
         assert_eq!(
             &buffer[4 + OFFSET_1..8 + OFFSET_1],
@@ -673,14 +715,14 @@ mod tests {
         assert_eq!(&buffer[12 + OFFSET_1..16 + OFFSET_1], &[0; 4]);
 
         // Check LinkedObjectIdentifier inner structure
-        #[expect(clippy::items_after_statements)]
-        const OFFSET_2: usize = 8 + 16;
         assert_eq!(
             &buffer[OFFSET_2..3 + OFFSET_2],
-            &(kmip_1_4::kmip_types::Tag::LinkedObjectIdentifier as u32).to_be_bytes()[1..4]
+            &kmip_1_4::kmip_types::Tag::LinkedObjectIdentifier
+                .to_u32()
+                .to_be_bytes()[1..4]
         );
         // Check the type byte
-        assert_eq!(buffer[3 + OFFSET_2], TtlvType::TextString as u8);
+        assert_eq!(buffer[3 + OFFSET_2], TtlvType::TextString.to_byte());
         // Check the length bytes
         assert_eq!(
             &buffer[4 + OFFSET_2..8 + OFFSET_2],
@@ -698,7 +740,7 @@ mod tests {
         // An Integer containing the decimal value 8:
         // 42 00 20 | 02 | 00 00 00 04 | 00 00 00 08 00 00 00 00
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string().into(),
             value: TTLValue::Integer(8),
         };
         let mut buffer = Vec::new();
@@ -720,7 +762,7 @@ mod tests {
         // A Long Integer containing the decimal value 123456789000000000:
         // 42 00 20 | 03 | 00 00 00 08 | 01 B6 9B 4B A5 74 92 00
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string(), // tag 42 00 20
+            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string().into(), // tag 42 00 20
             value: TTLValue::LongInteger(123_456_789_000_000_000),
         };
         buffer.clear();
@@ -743,7 +785,7 @@ mod tests {
         let bi =
             KmipBigInt::from(BigInt::parse_bytes(b"1234567890000000000000000000", 10).unwrap());
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string().into(),
             value: TTLValue::BigInteger(bi),
         };
         buffer.clear();
@@ -766,10 +808,10 @@ mod tests {
         // 42 00 20 | 05 | 00 00 00 04 | 00 00 00 FF 00 00 00 00
         let variant = KmipEnumerationVariant {
             value: 255,
-            name: "TestEnum".to_owned(),
+            name: "TestEnum".into(),
         };
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string().into(),
             value: TTLValue::Enumeration(variant),
         };
         buffer.clear();
@@ -791,7 +833,7 @@ mod tests {
         // A Boolean with the value True:
         // 42 00 20 | 06 | 00 00 00 08 | 00 00 00 00 00 00 00 01
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string().into(),
             value: TTLValue::Boolean(true),
         };
         buffer.clear();
@@ -812,7 +854,7 @@ mod tests {
         // A Text String with the value "Hello World":
         // 42 00 20 | 07 | 00 00 00 0B | 48 65 6C 6C 6F 20 57 6F 72 6C 64 00 00 00 00 00
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string().into(),
             value: TTLValue::TextString("Hello World".to_owned()),
         };
         buffer.clear();
@@ -834,7 +876,7 @@ mod tests {
         // A Byte String with the value { 0x01, 0x02, 0x03 }:
         // 42 00 20 | 08 | 00 00 00 03 | 01 02 03 00 00 00 00 00
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string().into(),
             value: TTLValue::ByteString(vec![0x01, 0x02, 0x03]),
         };
         buffer.clear();
@@ -857,7 +899,7 @@ mod tests {
         let dt = datetime!(2008-03-14 11:56:40 UTC);
         // let dt = OffsetDateTime::from_unix_timestamp(1205499400).unwrap();
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string().into(),
             value: TTLValue::DateTime(dt),
         };
         buffer.clear();
@@ -878,7 +920,7 @@ mod tests {
         // An Interval, containing the value for 10 days:
         // 42 00 20 | 0A | 00 00 00 04 | 00 0D 2F 00 00 00 00 00
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string().into(),
             value: TTLValue::Interval(864_000), // 10 days in seconds
         };
         buffer.clear();
@@ -903,18 +945,20 @@ mod tests {
         // 42 00 05 | 02 | 00 00 00 04 | 00 00 00 FF 00 00 00 00
         let enum_variant = KmipEnumerationVariant {
             value: 254,
-            name: "TestEnum".to_owned(),
+            name: "TestEnum".into(),
         };
         let ttlv_enum = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::ApplicationSpecificInformation.to_string(), /* "420004", Custom tag from example */
+            tag: kmip_1_4::kmip_types::Tag::ApplicationSpecificInformation
+                .to_string()
+                .into(), // "420004", Custom tag from example
             value: TTLValue::Enumeration(enum_variant),
         };
         let ttlv_int = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::ArchiveDate.to_string(), //"420005", Custom tag from example
+            tag: kmip_1_4::kmip_types::Tag::ArchiveDate.to_string().into(), //"420005", Custom tag from example
             value: TTLValue::Integer(255),
         };
         let ttlv = TTLV {
-            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string(),
+            tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string().into(),
             value: TTLValue::Structure(vec![ttlv_enum, ttlv_int]),
         };
         buffer.clear();
@@ -942,5 +986,57 @@ mod tests {
                 0x00, 0x00, 0x00, 0x00, // Padding
             ]
         );
+    }
+
+    #[test]
+    fn test_encoded_len_matches_actual_serialized_len_across_variants() {
+        use num_bigint_dig::BigInt;
+        use time::OffsetDateTime;
+
+        use super::encoded_len;
+        use crate::ttlv::{KmipEnumerationVariant, KmipFlavor, kmip_big_int::KmipBigInt};
+
+        let variants = vec![
+            TTLValue::Integer(42),
+            TTLValue::LongInteger(1_234_567_890_123_456_789),
+            TTLValue::BigInteger(KmipBigInt::from(BigInt::from(123_456_789_i128))),
+            TTLValue::BigInteger(KmipBigInt::from(-BigInt::from(123_456_789_i128))),
+            TTLValue::Enumeration(KmipEnumerationVariant {
+                value: 7,
+                name: "TestEnum".into(),
+            }),
+            TTLValue::Boolean(true),
+            TTLValue::Boolean(false),
+            TTLValue::TextString("hello world".into()),
+            TTLValue::ByteString(vec![0xAA; 13]),
+            TTLValue::DateTime(OffsetDateTime::UNIX_EPOCH),
+            TTLValue::Interval(3600),
+            TTLValue::DateTimeExtended(1_700_000_000_123_456),
+            TTLValue::Structure(vec![
+                TTLV {
+                    tag: kmip_1_4::kmip_types::Tag::BatchCount.to_string().into(),
+                    value: TTLValue::Integer(1),
+                },
+                TTLV {
+                    tag: kmip_1_4::kmip_types::Tag::CompromiseDate.to_string().into(),
+                    value: TTLValue::DateTimeExtended(123_456_789),
+                },
+            ]),
+        ];
+
+        for val in variants {
+            let ttlv = TTLV {
+                tag: kmip_1_4::kmip_types::Tag::BatchCount.to_string().into(),
+                value: val,
+            };
+            let expected_len = encoded_len(&ttlv);
+            let bytes = ttlv.to_bytes(KmipFlavor::Kmip1).unwrap();
+            assert_eq!(
+                expected_len,
+                bytes.len(),
+                "encoded_len mismatch for value {:?}",
+                ttlv.value
+            );
+        }
     }
 }

@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="372" viewBox="0 0 820 372" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMIP interfaces of the Eviden KMS: binary on port 5696, JSON on port 9998</title>
+  <desc id="d">KMIP binary clients reach the KMS over TLS on port 5696 with a client certificate. KMIP JSON clients POST to /kmip or /kmip/2_1 on port 9998, with optional TLS. All messages are translated to KMIP 2.1 internally and converted back to KMIP 1.x when necessary.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="56" width="200" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="12" y="184" width="200" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="272" y="56" width="230" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="272" y="184" width="230" height="108" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="582" y="120" width="206" height="108" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="252" y="16" width="556" height="292" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="264" y="36" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M212 104L272 104" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M212 232L272 232" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M502 104L534 104Q542 104 542 112L542 152Q542 160 550 160L582 160" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M502 238L534 238Q542 238 542 230L542 198Q542 190 550 190L582 190" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="56" width="200" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="56" width="200" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="102" y="60" width="20" height="20"/>
+    <text class="t" x="112" y="100" text-anchor="middle">KMIP binary client</text>
+    <text class="s" x="112" y="116" text-anchor="middle">TLS secured</text>
+    <text class="s" x="112" y="132" text-anchor="middle">client certificate</text>
+    <text class="s" x="112" y="148" text-anchor="middle">required</text>
+    <rect x="12" y="184" width="200" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="184" width="200" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-app" x="102" y="188" width="20" height="20"/>
+    <text class="t" x="112" y="228" text-anchor="middle">KMIP JSON client</text>
+    <text class="s" x="112" y="244" text-anchor="middle">HTTP POST, optional TLS</text>
+    <text class="s" x="112" y="260" text-anchor="middle">authentication</text>
+    <text class="s" x="112" y="276" text-anchor="middle">mechanisms</text>
+    <rect x="272" y="56" width="230" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="272" y="56" width="230" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-lock" x="286" y="88" width="20" height="20"/>
+    <text class="t" x="314" y="100">Binary protocol</text>
+    <text class="s" x="314" y="116">port 5696</text>
+    <rect x="272" y="184" width="230" height="108" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="272" y="184" width="230" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-doc" x="286" y="206" width="20" height="20"/>
+    <text class="t" x="314" y="218">JSON protocol</text>
+    <text class="s" x="314" y="234">port 9998, REST POST</text>
+    <text class="s" x="314" y="250">/kmip: KMIP 1.x and 2.x</text>
+    <text class="s" x="314" y="266">/kmip/2_1: KMIP 2.1</text>
+    <rect x="582" y="120" width="206" height="108" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="582" y="120" width="206" height="4" fill="#f14611" clip-path="url(#c5)"/>
+    <use href="#i-kms" x="675" y="130" width="20" height="20"/>
+    <text class="t" x="685" y="170" text-anchor="middle">KMIP 2.1 core</text>
+    <text class="s" x="685" y="186" text-anchor="middle">messages translated</text>
+    <text class="s" x="685" y="202" text-anchor="middle">to KMIP 2.1, converted</text>
+    <text class="s" x="685" y="218" text-anchor="middle">back to 1.x if needed</text>
+    <rect x="12" y="324" width="796" height="32" rx="6" class="note" stroke-width="1.2"/>
+    <text class="s" x="410.0" y="344" text-anchor="middle">Other major versions than 1 and 2 on /kmip get Unsupported_Protocol_Version</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

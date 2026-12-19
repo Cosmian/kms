@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="184" viewBox="0 0 820 184" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Rotated keys form a chain of replacement and replaced links</title>
+  <desc id="d">Key 0 (generation 0, Deactivated) points to Key 1 (generation 1, Deactivated) through ReplacementObjectLink, and Key 1 points to Key 2 (generation 2, Active) the same way. Key 2 points back to Key 1 and Key 1 to Key 0 through ReplacedObjectLink.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M170 76L335 76" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M485 76L650 76" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M725 112L725 136Q725 144 717 144L448 144Q440 144 440 136L440 112" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M380 112L380 136Q380 144 372 144L103 144Q95 144 95 136L95 112" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="40" width="150" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="35" y="66" width="20" height="20"/>
+    <text class="t" x="63" y="73">Key₀ (gen 0)</text>
+    <text class="s" x="63" y="89">Deactivated</text>
+    <rect x="335" y="40" width="150" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="350" y="66" width="20" height="20"/>
+    <text class="t" x="378" y="73">Key₁ (gen 1)</text>
+    <text class="s" x="378" y="89">Deactivated</text>
+    <rect x="650" y="40" width="150" height="72" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="665" y="66" width="20" height="20"/>
+    <text class="t" x="693" y="73">Key₂ (gen 2)</text>
+    <text class="s" x="693" y="89">Active</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="206" y="57" width="92" height="38" rx="9"/>
+    <text class="lbl" x="252" y="73" text-anchor="middle" fill="#1a1a1a">Replacement</text>
+    <text class="lbl" x="252" y="89" text-anchor="middle" fill="#1a1a1a">ObjectLink</text>
+    <rect class="pill" x="521" y="57" width="92" height="38" rx="9"/>
+    <text class="lbl" x="567" y="73" text-anchor="middle" fill="#1a1a1a">Replacement</text>
+    <text class="lbl" x="567" y="89" text-anchor="middle" fill="#1a1a1a">ObjectLink</text>
+    <rect class="pill" x="540" y="125" width="85" height="38" rx="9"/>
+    <text class="lbl" x="582" y="141" text-anchor="middle" fill="#1a1a1a">Replaced</text>
+    <text class="lbl" x="582" y="157" text-anchor="middle" fill="#1a1a1a">ObjectLink</text>
+    <rect class="pill" x="194" y="125" width="85" height="38" rx="9"/>
+    <text class="lbl" x="237" y="141" text-anchor="middle" fill="#1a1a1a">Replaced</text>
+    <text class="lbl" x="237" y="157" text-anchor="middle" fill="#1a1a1a">ObjectLink</text>
+  </g>
+</svg>

@@ -1,6 +1,8 @@
 use std::{
     collections::BTreeMap,
+    fmt::Write as _,
     fs,
+    io::Write as _,
     path::{Path, PathBuf},
 };
 
@@ -15,23 +17,17 @@ use crate::error::{KmsCliError, result::KmsCliResult};
 struct CriterionEstimates {
     mean: CriterionEstimate,
     median: CriterionEstimate,
-    #[allow(dead_code)]
-    std_dev: CriterionEstimate,
     median_abs_dev: Option<CriterionEstimate>,
 }
 
 #[derive(Deserialize)]
 struct CriterionEstimate {
     point_estimate: f64,
-    #[allow(dead_code)]
-    standard_error: f64,
     confidence_interval: CriterionCI,
 }
 
 #[derive(Deserialize)]
 struct CriterionCI {
-    #[allow(dead_code)]
-    confidence_level: f64,
     lower_bound: f64,
     upper_bound: f64,
 }
@@ -87,14 +83,14 @@ fn count_baseline_recursive(dir: fs::ReadDir, baseline: &str, count: &mut usize)
     }
 }
 
-pub(super) fn criterion_home() -> PathBuf {
+pub(crate) fn criterion_home() -> PathBuf {
     std::env::var("CRITERION_HOME")
         .map(PathBuf::from)
         .or_else(|_| std::env::var("CARGO_TARGET_DIR").map(|p| PathBuf::from(p).join("criterion")))
         .unwrap_or_else(|_| PathBuf::from("target/criterion"))
 }
 
-pub(super) fn collect_json_output(
+pub(crate) fn collect_json_output(
     version_label: Option<&str>,
     protocol_slug: &str,
 ) -> KmsCliResult<()> {
@@ -109,9 +105,8 @@ pub(super) fn collect_json_output(
     for entry in &entries {
         let line = serde_json::to_string(entry)
             .map_err(|e| KmsCliError::Default(format!("JSON serialization: {e}")))?;
-        #[allow(clippy::print_stdout)]
         {
-            println!("{line}");
+            writeln!(std::io::stdout().lock(), "{line}")?;
         }
     }
 
@@ -176,11 +171,14 @@ fn collect_estimates_recursive(
         let content = fs::read_to_string(&estimates_path)
             .map_err(|e| KmsCliError::Default(format!("Read {}: {e}", estimates_path.display())))?;
         if let Ok(estimates) = serde_json::from_str::<CriterionEstimates>(&content) {
+            // Criterion IDs are always `/`-separated, whatever the platform's path separator.
             let raw_id = dir
                 .strip_prefix(base)
                 .unwrap_or(dir)
-                .to_string_lossy()
-                .to_string();
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
             let id = version_label.map_or_else(
                 || raw_id.clone(),
                 |label| apply_version_label(&raw_id, label),
@@ -237,10 +235,6 @@ struct BenchmarkMeta {
     group_id: String,
     function_id: Option<String>,
     value_str: Option<String>,
-    #[allow(dead_code)]
-    full_id: String,
-    #[allow(dead_code)]
-    directory_name: String,
 }
 
 /// Slope estimate from criterion's `estimates.json`.
@@ -314,7 +308,9 @@ fn group_description(group_id: &str) -> Option<&'static str> {
         // Key creation
         "key-creation/symmetric" => Some("AES (and ChaCha20 in non-FIPS) symmetric key creation."),
         "key-creation/rsa" => Some("RSA key pair generation (2048/3072/4096-bit)."),
-        "key-creation/ec" => Some("Elliptic curve key pair generation (NIST and non-FIPS curves)."),
+        "key-creation/ec" => {
+            Some("Elliptic curve key pair generation (NIST, Edwards and non-FIPS curves).")
+        }
         "key-creation/covercrypt" => Some("Covercrypt master key pair generation. Non-FIPS."),
         "key-creation/kem" => {
             Some("Configurable KEM key pair generation (ML-KEM, hybrid variants). Non-FIPS.")
@@ -389,12 +385,11 @@ fn group_description(group_id: &str) -> Option<&'static str> {
 /// Walk `target/criterion/` and collect all benchmark data points.
 fn collect_bench_points(home: &Path) -> KmsCliResult<BTreeMap<String, Vec<BenchPoint>>> {
     let mut groups: BTreeMap<String, Vec<BenchPoint>> = BTreeMap::new();
-    collect_bench_points_recursive(home, home, &mut groups)?;
+    collect_bench_points_recursive(home, &mut groups)?;
     Ok(groups)
 }
 
 fn collect_bench_points_recursive(
-    home: &Path,
     dir: &Path,
     groups: &mut BTreeMap<String, Vec<BenchPoint>>,
 ) -> KmsCliResult<()> {
@@ -433,7 +428,7 @@ fn collect_bench_points_recursive(
                 && name_str != "change"
                 && name_str != "report"
             {
-                collect_bench_points_recursive(home, &entry.path(), groups)?;
+                collect_bench_points_recursive(&entry.path(), groups)?;
             }
         }
     }
@@ -448,9 +443,9 @@ fn render_group_table(group_id: &str, points: &[BenchPoint]) -> String {
     let mut out = String::new();
 
     // Group heading
-    out.push_str(&format!("### {group_id}\n\n"));
+    let _ = write!(out, "### {group_id}\n\n");
     if let Some(desc) = group_description(group_id) {
-        out.push_str(&format!("{desc}\n\n"));
+        let _ = write!(out, "{desc}\n\n");
     }
 
     // Collect unique function_ids and value_strs preserving insertion order
@@ -481,51 +476,40 @@ fn render_group_table(group_id: &str, points: &[BenchPoint]) -> String {
         }
     });
 
+    // Header: one column per function_id.
+    out.push_str("| |");
+    for fid in &func_ids {
+        let _ = write!(out, " `{fid}` |");
+    }
+    out.push('\n');
+
+    out.push_str("| :--- |");
+    for _ in &func_ids {
+        out.push_str(" :--- |");
+    }
+    out.push('\n');
+
     if param_strs.is_empty() {
-        // Flat table: one column per function_id
-        out.push_str("| |");
-        for fid in &func_ids {
-            out.push_str(&format!(" `{fid}` |"));
-        }
-        out.push('\n');
-
-        out.push_str("| :--- |");
-        for _ in &func_ids {
-            out.push_str(" :--- |");
-        }
-        out.push('\n');
-
+        // Flat table: a single row of timings
         out.push_str("| |");
         for fid in &func_ids {
             let val = points
                 .iter()
                 .find(|p| p.function_id == *fid)
                 .map_or_else(|| "N/A".to_owned(), |p| format_time(p.time_ns));
-            out.push_str(&format!(" `{val}` |"));
+            let _ = write!(out, " `{val}` |");
         }
         out.push('\n');
     } else {
-        // Pivot table: columns = function_ids, rows = parameters
-        out.push_str("| |");
-        for fid in &func_ids {
-            out.push_str(&format!(" `{fid}` |"));
-        }
-        out.push('\n');
-
-        out.push_str("| :--- |");
-        for _ in &func_ids {
-            out.push_str(" :--- |");
-        }
-        out.push('\n');
-
+        // Pivot table: rows = parameters
         for param in &param_strs {
-            out.push_str(&format!("| **`{param}`** |"));
+            let _ = write!(out, "| **`{param}`** |");
             for fid in &func_ids {
                 let val = points
                     .iter()
                     .find(|p| p.function_id == *fid && p.value_str == *param)
                     .map_or_else(|| "N/A".to_owned(), |p| format_time(p.time_ns));
-                out.push_str(&format!(" `{val}` |"));
+                let _ = write!(out, " `{val}` |");
             }
             out.push('\n');
         }
@@ -623,9 +607,8 @@ pub(super) fn generate_compact_output(run_start: std::time::SystemTime) -> KmsCl
     let width = results.keys().map(String::len).max().unwrap_or(40) + 2;
     for (name, ok) in &results {
         let status = if *ok { "OK" } else { "KO" };
-        #[allow(clippy::print_stdout)]
         {
-            println!("{name:<width$} {status}");
+            writeln!(std::io::stdout().lock(), "{name:<width$} {status}")?;
         }
     }
 
@@ -640,3 +623,140 @@ pub(super) fn generate_compact_output(run_start: std::time::SystemTime) -> KmsCl
 }
 
 // =============================================================================
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeMap, fs};
+
+    use super::{
+        BenchPoint, CtBenchmarkComplete, collect_bench_points, collect_estimates_recursive,
+    };
+
+    /// A complete criterion `estimates.json`: it carries `std_dev`, `standard_error` and
+    /// `confidence_level` entries that the CLI never reads but that must not prevent parsing.
+    const FULL_ESTIMATES: &str = r#"{
+        "mean": {"confidence_interval": {"confidence_level": 0.95, "lower_bound": 90.0, "upper_bound": 110.0}, "point_estimate": 100.0, "standard_error": 2.0},
+        "median": {"confidence_interval": {"confidence_level": 0.95, "lower_bound": 88.0, "upper_bound": 108.0}, "point_estimate": 98.0, "standard_error": 1.5},
+        "median_abs_dev": {"confidence_interval": {"confidence_level": 0.95, "lower_bound": 4.0, "upper_bound": 6.0}, "point_estimate": 5.0, "standard_error": 0.5},
+        "slope": {"confidence_interval": {"confidence_level": 0.95, "lower_bound": 95.0, "upper_bound": 105.0}, "point_estimate": 99.0, "standard_error": 1.0},
+        "std_dev": {"confidence_interval": {"confidence_level": 0.95, "lower_bound": 8.0, "upper_bound": 12.0}, "point_estimate": 10.0, "standard_error": 1.1}
+    }"#;
+
+    /// A complete criterion `benchmark.json`, including `full_id` and `directory_name`.
+    const FULL_BENCHMARK: &str = r#"{
+        "group_id": "encrypt",
+        "function_id": "aes-gcm",
+        "value_str": "256",
+        "throughput": null,
+        "full_id": "encrypt/aes-gcm/256",
+        "directory_name": "encrypt/aes-gcm/256",
+        "title": "encrypt/aes-gcm/256"
+    }"#;
+
+    type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+    fn write_benchmark(dir: &std::path::Path) -> TestResult<()> {
+        let new_dir = dir.join("encrypt").join("aes-gcm").join("256").join("new");
+        fs::create_dir_all(&new_dir)?;
+        fs::write(new_dir.join("estimates.json"), FULL_ESTIMATES)?;
+        fs::write(new_dir.join("benchmark.json"), FULL_BENCHMARK)?;
+        Ok(())
+    }
+
+    fn collect_estimates() -> TestResult<Vec<CtBenchmarkComplete>> {
+        let home = tempfile::tempdir()?;
+        write_benchmark(home.path())?;
+        let mut results = vec![];
+        collect_estimates_recursive(home.path(), home.path(), None, &mut results)?;
+        Ok(results)
+    }
+
+    fn collect_points() -> TestResult<BTreeMap<String, Vec<BenchPoint>>> {
+        let home = tempfile::tempdir()?;
+        write_benchmark(home.path())?;
+        Ok(collect_bench_points(home.path())?)
+    }
+
+    #[test]
+    fn full_criterion_estimates_are_collected() {
+        let results = collect_estimates().ok().unwrap_or_default();
+        assert_eq!(results.len(), 1);
+        let entry = results.first();
+        assert_eq!(entry.map(|e| e.id.as_str()), Some("encrypt/aes-gcm/256"));
+        let values = entry.map(|e| {
+            [
+                e.mean.estimate,
+                e.mean.lower_bound,
+                e.mean.upper_bound,
+                e.median.estimate,
+                e.median_abs_dev.estimate,
+            ]
+        });
+        assert_eq!(values, Some([100.0, 90.0, 110.0, 98.0, 5.0]));
+    }
+
+    #[test]
+    fn full_criterion_benchmark_metadata_is_collected() {
+        let groups = collect_points().ok().unwrap_or_default();
+        let points = groups.get("encrypt");
+        assert_eq!(points.map(Vec::len), Some(1));
+        let point = points.and_then(|points| points.first());
+        assert_eq!(point.map(|p| p.function_id.as_str()), Some("aes-gcm"));
+        assert_eq!(point.map(|p| p.value_str.as_str()), Some("256"));
+        // `slope` takes precedence over `mean` as the reported time.
+        assert_eq!(point.map(|p| p.time_ns), Some(99.0));
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::{BenchPoint, render_group_table};
+
+    fn point(function_id: &str, value_str: &str, time_ns: f64) -> BenchPoint {
+        BenchPoint {
+            function_id: function_id.to_owned(),
+            value_str: value_str.to_owned(),
+            time_ns,
+        }
+    }
+
+    #[test]
+    fn characterization_render_group_table_flat_no_params_with_description() {
+        let points = vec![point("encrypt", "", 850.0), point("decrypt", "", 12_500.0)];
+        assert_eq!(
+            render_group_table("encrypt/aes-gcm", &points),
+            "### encrypt/aes-gcm\n\nAES-GCM encrypt and decrypt (128/192/256-bit keys, 64-byte plaintext).\n\n| | `encrypt` | `decrypt` |\n| :--- | :--- | :--- |\n| | `850.00 ns` | `12.50 µs` |\n"
+        );
+    }
+
+    #[test]
+    fn characterization_render_group_table_flat_no_params_unknown_group() {
+        let points = vec![point("op", "", 2_500_000.0)];
+        assert_eq!(
+            render_group_table("unknown/group", &points),
+            "### unknown/group\n\n| | `op` |\n| :--- | :--- |\n| | `2.50 ms` |\n"
+        );
+    }
+
+    #[test]
+    fn characterization_render_group_table_pivot_params() {
+        let points = vec![
+            point("encrypt", "50 requests", 3_000_000_000.0),
+            point("encrypt", "1 request", 1_500.0),
+            point("decrypt", "1 request", 2_000_000.0),
+            point("encrypt", "abc", 10.0),
+        ];
+        assert_eq!(
+            render_group_table("encrypt/aes-gcm", &points),
+            "### encrypt/aes-gcm\n\nAES-GCM encrypt and decrypt (128/192/256-bit keys, 64-byte plaintext).\n\n| | `encrypt` | `decrypt` |\n| :--- | :--- | :--- |\n| **`1 request`** | `1.50 µs` | `2.00 ms` |\n| **`50 requests`** | `3.00 s` | `N/A` |\n| **`abc`** | `10.00 ns` | `N/A` |\n"
+        );
+    }
+
+    #[test]
+    fn characterization_render_group_table_empty_points() {
+        assert_eq!(
+            render_group_table("unknown/group", &[]),
+            "### unknown/group\n\n| |\n| :--- |\n| |\n"
+        );
+    }
+}

@@ -22,6 +22,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Hash, Eq, PartialEq, Serialize, Deserialize)]
 pub struct UserId(String);
 
+/// Error returned by [`UserId::try_new`] when the string is empty.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("UserId must not be empty")]
+pub struct EmptyUserId;
+
 impl UserId {
     /// Try to wrap a string as a `UserId`, rejecting empty strings.
     ///
@@ -31,10 +36,10 @@ impl UserId {
     ///
     /// # Errors
     /// Returns an error if the string is empty.
-    pub fn try_new(s: impl Into<String>) -> Result<Self, String> {
+    pub fn try_new(s: impl Into<String>) -> Result<Self, EmptyUserId> {
         let s = s.into();
         if s.is_empty() {
-            return Err("UserId must not be empty".to_owned());
+            return Err(EmptyUserId);
         }
         Ok(Self(s))
     }
@@ -122,6 +127,7 @@ impl PartialEq<UserId> for String {
 }
 
 #[cfg(test)]
+// Test-only: `expect()` and `assert!` on result states are idiomatic in unit tests.
 mod tests {
     use super::*;
 
@@ -148,5 +154,16 @@ mod tests {
         let mut set = HashSet::new();
         set.insert(a);
         assert!(set.contains(&b));
+    }
+
+    #[test]
+    fn try_new_rejects_empty_string() {
+        UserId::try_new("").unwrap_err();
+    }
+
+    #[test]
+    fn try_new_accepts_non_empty_string() {
+        let uid = UserId::try_new("carol@example.com").expect("non-empty string must be accepted");
+        assert_eq!(uid.as_str(), "carol@example.com");
     }
 }

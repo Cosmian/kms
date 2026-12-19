@@ -1,32 +1,49 @@
 use std::{cell::RefCell, str::FromStr};
 
 use base64::{Engine as _, engine::general_purpose};
+#[cfg(feature = "non-fips")]
+use cosmian_kms_client_utils::configurable_kem_utils::{
+    KemAlgorithm, build_create_configurable_kem_keypair_request,
+};
 use cosmian_kms_client_utils::{
     attributes_utils::{
         LOCATE_ENRICH_ATTRIBUTE_KEYS, build_selected_attribute, parse_selected_attributes_flatten,
     },
-    certificate_utils::{Algorithm, build_certify_request, build_re_certify_request},
-    configurable_kem_utils::{KemAlgorithm, build_create_configurable_kem_keypair_request},
+    certificate_utils::{
+        Algorithm, CertificationSource, CertifyRequestParams, build_certify_request,
+        build_re_certify_request,
+    },
     cover_crypt_utils::{
+        CoverCryptEncryptionHint, CoverCryptRekeyAction, build_covercrypt_rekey_keypair_request,
         build_create_covercrypt_master_keypair_request, build_create_covercrypt_usk_request,
     },
-    create_utils::{Curve, SymmetricAlgorithm, prepare_sym_key_elements},
+    create_utils::{
+        Curve, Nist800108cDerivation, SymmetricAlgorithm, nist800_108c_derive_key_request,
+        prepare_sym_key_elements, set_key_pair_validity_dates, set_validity_dates,
+    },
     error::UtilsError,
     export_utils::{
         CertificateExportFormat, ExportKeyFormat, WrappingAlgorithm, der_to_pem, export_request,
-        get_export_key_format_type, prepare_certificate_export_elements,
+        get_export_key_format_type, openpgp_key_to_binary, prepare_certificate_export_elements,
         prepare_key_export_elements, tag_from_object,
     },
     import_utils::{
-        CertificateInputFormat, ImportKeyFormat, KeyUsage, build_private_key_from_der_bytes,
-        build_usage_mask_from_key_usage, prepare_certificate_attributes,
-        prepare_key_import_elements, read_object_from_json_ttlv_bytes,
+        CertificateInputFormat, ImportKeyFormat, KeyMaterialSource, KeyUsage,
+        build_private_key_from_der_bytes, build_usage_mask_from_key_usage,
+        prepare_certificate_attributes, prepare_key_import_elements,
+        read_object_from_json_ttlv_bytes, set_unwrapping_key_id,
     },
-    locate_utils::build_locate_request,
+    locate_utils::{
+        LocateCriteria, ObjectLinkIds, build_locate_request, parse_date_range,
+        parse_vendor_attribute, parse_vendor_attribute_value,
+    },
     reexport::cosmian_kmip::{
         kmip_0::{
             self,
-            kmip_types::{CertificateType, RevocationReason, RevocationReasonCode, SecretDataType},
+            kmip_types::{
+                BlockCipherMode, CertificateType, HashingAlgorithm, RevocationReason,
+                RevocationReasonCode, SecretDataType,
+            },
         },
         kmip_2_1::{
             KmipOperation,
@@ -38,11 +55,11 @@ use cosmian_kms_client_utils::{
                 OpaqueObject as KmipOpaqueObject, PrivateKey,
             },
             kmip_operations::{
-                CertifyResponse, CreateKeyPair, CreateKeyPairResponse, CreateResponse,
-                CreateSplitKeyResponse, Decrypt, DecryptResponse, DeleteAttribute,
+                Activate, ActivateResponse, CertifyResponse, CreateKeyPair, CreateKeyPairResponse,
+                CreateResponse, CreateSplitKeyResponse, Decrypt, DecryptResponse, DeleteAttribute,
                 DeleteAttributeResponse, DeriveKey, DeriveKeyResponse, Destroy, DestroyResponse,
                 EncryptResponse, ExportResponse, GetAttributes, GetAttributesResponse, Hash,
-                HashResponse, ImportResponse, JoinSplitKeyResponse, LocateResponse,
+                HashResponse, ImportResponse, JoinSplitKeyResponse, LocateResponse, MAC, MACVerify,
                 ModifyAttribute, ModifyAttributeResponse, Query, QueryResponse, ReCertifyResponse,
                 ReKey, ReKeyKeyPair, ReKeyKeyPairResponse, ReKeyResponse, RevokeResponse,
                 SetAttribute, SetAttributeResponse, Sign, SignResponse, SignatureVerify,
@@ -52,15 +69,15 @@ use cosmian_kms_client_utils::{
                 AttributeReference, CryptographicAlgorithm, CryptographicParameters,
                 DerivationMethod, KeyFormatType, LinkType, LinkedObjectIdentifier, OpaqueDataType,
                 QueryFunction, RecommendedCurve, Tag, UniqueIdentifier, VendorAttribute,
-                VendorAttributeValue,
             },
             requests::{
-                build_revoke_key_request, create_ec_key_pair_request, create_pqc_key_pair_request,
+                EcKeyUsage, PgpKeyCreateCommon, build_revoke_key_request,
+                create_ec_key_pair_request, create_pqc_key_pair_request,
                 create_rsa_key_pair_request, create_secret_data_kmip_object,
                 create_symmetric_key_kmip_object, decrypt_request, encrypt_request,
                 get_ec_private_key_request, get_ec_public_key_request, get_rsa_private_key_request,
-                get_rsa_public_key_request, import_object_request, secret_data_create_request,
-                symmetric_key_create_request,
+                get_rsa_public_key_request, import_object_request, pgp_key_create_request,
+                secret_data_create_request, symmetric_key_create_request,
             },
         },
         ttlv::{TTLV, from_ttlv, to_ttlv},
@@ -69,7 +86,7 @@ use cosmian_kms_client_utils::{
     symmetric_utils::{DataEncryptionAlgorithm, parse_decrypt_elements},
 };
 use js_sys::Uint8Array;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use x509_cert::{
     Certificate,
@@ -117,6 +134,7 @@ pub fn set_vendor_id(vendor_id: &str) {
 pub fn query_server_information_ttlv_request() -> Result<JsValue, JsValue> {
     let request = Query {
         query_function: Some(vec![QueryFunction::QueryServerInformation]),
+        ..Default::default()
     };
     to_wasm_ttlv(&request)
 }
@@ -126,7 +144,7 @@ pub fn query_server_information_ttlv_request() -> Result<JsValue, JsValue> {
 #[wasm_bindgen]
 pub fn parse_query_server_information_response(response: &str) -> Result<JsValue, JsValue> {
     let ttlv: TTLV = serde_json::from_str(response).map_err(|e| JsValue::from(e.to_string()))?;
-    let qr: QueryResponse = from_ttlv(ttlv).map_err(|e| JsValue::from(e.to_string()))?;
+    let qr: QueryResponse = from_ttlv(&ttlv).map_err(|e| JsValue::from(e.to_string()))?;
     let vendor_id = qr
         .vendor_identification
         .unwrap_or_else(|| VENDOR_ID_COSMIAN.to_owned());
@@ -236,9 +254,11 @@ fn list_ec_algorithms() -> Vec<AlgoOption> {
 /// FIPS-approved EC curves (always available).
 fn fips_ec_alg_options() -> impl Iterator<Item = AlgoOption> {
     [
-        ("nist-p256", "NIST P-256"),
+        ("nist-p256", "NIST P-256 (legacy)"),
         ("nist-p384", "NIST P-384"),
         ("nist-p521", "NIST P-521"),
+        ("ed25519", "Ed25519"),
+        ("ed448", "Ed448"),
     ]
     .into_iter()
     .map(|(value, label)| AlgoOption {
@@ -267,9 +287,7 @@ fn non_fips_ec_alg_options_append() -> Vec<AlgoOption> {
     [
         ("secp256k1", "SECP256k1"),
         ("x25519", "X25519"),
-        ("ed25519", "Ed25519"),
         ("x448", "X448"),
-        ("ed448", "Ed448"),
     ]
     .into_iter()
     .map(|(value, label)| AlgoOption {
@@ -295,6 +313,25 @@ pub fn get_ec_algorithms() -> Result<JsValue, JsValue> {
     serde_wasm_bindgen::to_value(&list_ec_algorithms()).map_err(|e| JsValue::from(e.to_string()))
 }
 
+/// Covercrypt algorithms are offered by non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+fn push_covercrypt_algorithms(variants: &mut Vec<CryptographicAlgorithm>) {
+    variants.push(CryptographicAlgorithm::CoverCrypt);
+    variants.push(CryptographicAlgorithm::CoverCryptBulk);
+}
+
+#[cfg(not(feature = "non-fips"))]
+const fn push_covercrypt_algorithms(_variants: &mut Vec<CryptographicAlgorithm>) {}
+
+/// `X448MLKEM1024` is served by non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+fn push_non_fips_pqc_algorithms(variants: &mut Vec<CryptographicAlgorithm>) {
+    variants.push(CryptographicAlgorithm::X448MLKEM1024);
+}
+
+#[cfg(not(feature = "non-fips"))]
+const fn push_non_fips_pqc_algorithms(_variants: &mut Vec<CryptographicAlgorithm>) {}
+
 /// Returns the list of cryptographic algorithms available in this build.
 /// Now reuses EC and Symmetric lists for feature-driven consistency.
 #[wasm_bindgen]
@@ -302,7 +339,6 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
     let sym = list_symmetric_algorithms();
     let ec_list = list_ec_algorithms();
 
-    #[allow(unused_mut)]
     let mut variants: Vec<CryptographicAlgorithm> = vec![
         CryptographicAlgorithm::AES,
         CryptographicAlgorithm::RSA,
@@ -314,11 +350,7 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
         CryptographicAlgorithm::SHA3384,
         CryptographicAlgorithm::SHA3512,
     ];
-    #[cfg(feature = "non-fips")]
-    {
-        variants.push(CryptographicAlgorithm::CoverCrypt);
-        variants.push(CryptographicAlgorithm::CoverCryptBulk);
-    }
+    push_covercrypt_algorithms(&mut variants);
 
     if ec_list.iter().any(|o| o.value == "ed25519") {
         variants.push(CryptographicAlgorithm::Ed25519);
@@ -332,8 +364,7 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
         variants.push(CryptographicAlgorithm::ChaCha20Poly1305);
     }
 
-    // PQC algorithms (non-fips only — uses OpenSSL 3.6+ default provider)
-    #[cfg(feature = "non-fips")]
+    // PQC algorithms (served by the OpenSSL FIPS provider; X448MLKEM1024 is non-FIPS only)
     {
         variants.push(CryptographicAlgorithm::MLKEM_512);
         variants.push(CryptographicAlgorithm::MLKEM_768);
@@ -342,7 +373,6 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
         variants.push(CryptographicAlgorithm::MLDSA_65);
         variants.push(CryptographicAlgorithm::MLDSA_87);
         variants.push(CryptographicAlgorithm::X25519MLKEM768);
-        variants.push(CryptographicAlgorithm::X448MLKEM1024);
         variants.push(CryptographicAlgorithm::SLHDSA_SHA2_128s);
         variants.push(CryptographicAlgorithm::SLHDSA_SHA2_128f);
         variants.push(CryptographicAlgorithm::SLHDSA_SHA2_192s);
@@ -356,6 +386,7 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
         variants.push(CryptographicAlgorithm::SLHDSA_SHAKE_256s);
         variants.push(CryptographicAlgorithm::SLHDSA_SHAKE_256f);
     }
+    push_non_fips_pqc_algorithms(&mut variants);
 
     let algorithms: Vec<AlgoOption> = variants
         .into_iter()
@@ -373,9 +404,9 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
 /// mirroring `crate/clients/client_utils/src/certificate_utils.rs` `Algorithm` variants.
 #[wasm_bindgen]
 pub fn get_certificate_algorithms() -> Result<JsValue, JsValue> {
-    #[cfg(feature = "non-fips")]
-    let opts: Vec<AlgoOption> = vec![
+    let opts: Vec<AlgoOption> = Vec::from([
         // EC curves (keep NIST P-192 first)
+        #[cfg(feature = "non-fips")]
         AlgoOption {
             value: "nist-p192".into(),
             label: "NIST P-192".into(),
@@ -386,7 +417,7 @@ pub fn get_certificate_algorithms() -> Result<JsValue, JsValue> {
         },
         AlgoOption {
             value: "nist-p256".into(),
-            label: "NIST P-256".into(),
+            label: "NIST P-256 (legacy)".into(),
         },
         AlgoOption {
             value: "nist-p384".into(),
@@ -396,7 +427,7 @@ pub fn get_certificate_algorithms() -> Result<JsValue, JsValue> {
             value: "nist-p521".into(),
             label: "NIST P-521".into(),
         },
-        // Additional EC (non-FIPS)
+        // Edwards curves
         AlgoOption {
             value: "ed25519".into(),
             label: "Ed25519".into(),
@@ -406,6 +437,7 @@ pub fn get_certificate_algorithms() -> Result<JsValue, JsValue> {
             label: "Ed448".into(),
         },
         // RSA sizes
+        #[cfg(feature = "non-fips")]
         AlgoOption {
             value: "rsa1024".into(),
             label: "RSA 1024".into(),
@@ -502,60 +534,32 @@ pub fn get_certificate_algorithms() -> Result<JsValue, JsValue> {
             value: "x25519-ml-kem-768".into(),
             label: "X25519/ML-KEM-768 (Hybrid KEM)".into(),
         },
+        #[cfg(feature = "non-fips")]
         AlgoOption {
             value: "x448-ml-kem-1024".into(),
             label: "X448/ML-KEM-1024 (Hybrid KEM)".into(),
         },
+        #[cfg(feature = "non-fips")]
         AlgoOption {
             value: "ml-kem-512-p256".into(),
             label: "ML-KEM-512/P-256 (Hybrid KEM)".into(),
         },
+        #[cfg(feature = "non-fips")]
         AlgoOption {
             value: "ml-kem-768-p256".into(),
             label: "ML-KEM-768/P-256 (Hybrid KEM)".into(),
         },
+        #[cfg(feature = "non-fips")]
         AlgoOption {
             value: "ml-kem-512-curve25519".into(),
             label: "ML-KEM-512/Curve25519 (Hybrid KEM)".into(),
         },
+        #[cfg(feature = "non-fips")]
         AlgoOption {
             value: "ml-kem-768-curve25519".into(),
             label: "ML-KEM-768/Curve25519 (Hybrid KEM)".into(),
         },
-    ];
-    #[cfg(not(feature = "non-fips"))]
-    let opts: Vec<AlgoOption> = vec![
-        // EC curves (FIPS subset)
-        AlgoOption {
-            value: "nist-p224".into(),
-            label: "NIST P-224".into(),
-        },
-        AlgoOption {
-            value: "nist-p256".into(),
-            label: "NIST P-256".into(),
-        },
-        AlgoOption {
-            value: "nist-p384".into(),
-            label: "NIST P-384".into(),
-        },
-        AlgoOption {
-            value: "nist-p521".into(),
-            label: "NIST P-521".into(),
-        },
-        // RSA sizes
-        AlgoOption {
-            value: "rsa2048".into(),
-            label: "RSA 2048".into(),
-        },
-        AlgoOption {
-            value: "rsa3072".into(),
-            label: "RSA 3072".into(),
-        },
-        AlgoOption {
-            value: "rsa4096".into(),
-            label: "RSA 4096".into(),
-        },
-    ];
+    ]);
 
     serde_wasm_bindgen::to_value(&opts).map_err(|e| JsValue::from(e.to_string()))
 }
@@ -583,6 +587,8 @@ pub fn get_key_format_types() -> Result<JsValue, JsValue> {
         KeyFormatType::PKCS12,
         KeyFormatType::CoverCryptSecretKey,
         KeyFormatType::CoverCryptPublicKey,
+        KeyFormatType::OpenPgpSecretKey,
+        KeyFormatType::OpenPgpPublicKey,
     ];
 
     let formats: Vec<AlgoOption> = variants
@@ -592,6 +598,8 @@ pub fn get_key_format_types() -> Result<JsValue, JsValue> {
             let label = match k {
                 KeyFormatType::CoverCryptSecretKey => String::from("CoverCrypt Secret Key"),
                 KeyFormatType::CoverCryptPublicKey => String::from("CoverCrypt Public Key"),
+                KeyFormatType::OpenPgpSecretKey => String::from("OpenPGP Secret Key"),
+                KeyFormatType::OpenPgpPublicKey => String::from("OpenPGP Public Key"),
                 _ => value.clone(),
             };
             AlgoOption { value, label }
@@ -651,6 +659,7 @@ pub fn get_object_states() -> Result<JsValue, JsValue> {
 }
 
 /// Returns the list of delegable KMIP operations for the access-rights UI.
+///
 /// The `create` operation is excluded because it is handled separately
 /// (it applies to the wildcard object `*`, not to a specific object).
 #[wasm_bindgen]
@@ -714,36 +723,133 @@ pub fn get_kmip_operations() -> Result<JsValue, JsValue> {
 }
 
 #[wasm_bindgen(start)]
-#[allow(clippy::missing_const_for_fn)]
 pub fn init_panic_hook() {
     // Improve error messages for panics in the browser console
-    #[cfg(target_arch = "wasm32")]
     console_error_panic_hook::set_once();
 }
 
 /// Returns true when compiled in FIPS mode (default), false in non-FIPS builds.
 #[wasm_bindgen]
-#[allow(clippy::missing_const_for_fn)]
 #[must_use]
 pub fn is_fips_mode() -> bool {
-    // `non-fips` feature disables FIPS mode
-    !cfg!(feature = "non-fips")
+    // FIPS unless the `non-fips` feature is on. `then_some` (non-const) keeps this non-const:
+    // wasm_bindgen exports cannot be `const fn` and no lint attribute survives its macro.
+    cfg!(not(feature = "non-fips")).then_some(()).is_some()
+}
+
+/// Deserializes an option field, treating an explicit JS `undefined`/`null` like a missing key.
+///
+/// `serde_wasm_bindgen` reads `undefined` as a unit value, which a plain `bool`/`Vec` field rejects.
+fn undefined_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// A JS integer, a numeric string (form inputs) or `undefined`/`null`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum LenientInt {
+    Int(i64),
+    Text(String),
+    Missing(()),
+}
+
+/// Reads a number the way the former positional `wasm_bindgen` parameters did: numeric strings are
+/// parsed and `undefined`/`null`/empty give `None`.
+fn lenient_option_number<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: TryFrom<i64>,
+    T::Error: std::fmt::Display,
+{
+    let value = match LenientInt::deserialize(deserializer)? {
+        LenientInt::Int(value) => value,
+        LenientInt::Text(text) if text.trim().is_empty() => return Ok(None),
+        LenientInt::Text(text) => text
+            .trim()
+            .parse::<i64>()
+            .map_err(serde::de::Error::custom)?,
+        LenientInt::Missing(()) => return Ok(None),
+    };
+    T::try_from(value)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
+/// Like [`lenient_option_number`], with `0` for a missing value (the former `wasm_bindgen` default).
+fn lenient_number<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: TryFrom<i64> + Default,
+    T::Error: std::fmt::Display,
+{
+    Ok(lenient_option_number(deserializer)?.unwrap_or_default())
 }
 
 // Locate request
+/// Options for [`locate_ttlv_request`]; field names match the former positional parameters.
+#[derive(Deserialize, Serialize)]
+pub struct LocateTtlvRequestOptions {
+    /// Tags.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub tags: Option<Vec<String>>,
+    /// Cryptographic algorithm.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub cryptographic_algorithm: Option<String>,
+    /// Cryptographic length.
+    #[serde(default, deserialize_with = "lenient_option_number")]
+    pub cryptographic_length: Option<usize>,
+    /// Key format type.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub key_format_type: Option<String>,
+    /// Object type.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub object_type: Option<String>,
+    /// Public key id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub public_key_id: Option<String>,
+    /// Private key id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub private_key_id: Option<String>,
+    /// Certificate id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub certificate_id: Option<String>,
+    /// Custom attributes, as `VENDOR:NAME=[TYPE:]VALUE`.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub vendor_attributes: Vec<String>,
+    /// Date ranges, as `NAME=START..END` with Unix seconds bounds.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub date_ranges: Vec<String>,
+}
+
 #[wasm_bindgen]
-#[allow(clippy::too_many_arguments)]
-#[allow(clippy::needless_pass_by_value)]
-pub fn locate_ttlv_request(
-    tags: Option<Vec<String>>,
-    cryptographic_algorithm: Option<String>,
-    cryptographic_length: Option<usize>,
-    key_format_type: Option<String>,
-    object_type: Option<String>,
-    public_key_id: Option<String>,
-    private_key_id: Option<String>,
-    certificate_id: Option<String>,
-) -> Result<JsValue, JsValue> {
+pub fn locate_ttlv_request(options: JsValue) -> Result<JsValue, JsValue> {
+    let LocateTtlvRequestOptions {
+        tags,
+        cryptographic_algorithm,
+        cryptographic_length,
+        key_format_type,
+        object_type,
+        public_key_id,
+        private_key_id,
+        certificate_id,
+        vendor_attributes,
+        date_ranges,
+    } = serde_wasm_bindgen::from_value(options)
+        .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?;
+    let vendor_attributes = vendor_attributes
+        .iter()
+        .map(|value| parse_vendor_attribute(value))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(JsValue::from)?;
+    let date_ranges = date_ranges
+        .iter()
+        .map(|value| parse_date_range(value))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(JsValue::from)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let cryptographic_algorithm = none_if_empty(cryptographic_algorithm);
@@ -774,13 +880,19 @@ pub fn locate_ttlv_request(
     let request = build_locate_request(
         vendor_id,
         tags,
-        cryptographic_algorithm,
-        cryptographic_length,
-        key_format_type,
-        object_type,
-        public_key_id.as_deref(),
-        private_key_id.as_deref(),
-        certificate_id.as_deref(),
+        &LocateCriteria {
+            cryptographic_algorithm,
+            cryptographic_length,
+            key_format_type,
+            object_type,
+            vendor_attributes,
+            date_ranges,
+        },
+        &ObjectLinkIds {
+            certificate_id,
+            private_key_id,
+            public_key_id,
+        },
     )
     .map_err(|e| JsValue::from(e.to_string()))?;
     to_wasm_ttlv(&request)
@@ -789,21 +901,145 @@ pub fn locate_ttlv_request(
 wasm_response_parser!(parse_locate_ttlv_response, LocateResponse);
 
 // Create keys Requests
+
+/// Optional settings of the `create_*_ttlv_request` exports, passed as one JS object so the
+/// exports keep a sane arity; the key names are the `snake_case` names listed here.
+///
+/// Dates are Unix seconds (UTC); a missing date keeps the server default (activation = creation
+/// time, no deactivation). Unknown keys are rejected by [`parse_create_options`] so a misspelled
+/// option cannot be silently dropped, and exports that cannot wrap the new object refuse a `wrap_key_id`.
+#[derive(Deserialize, Default)]
+struct CreateOptions {
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    wrap_key_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient_option_number")]
+    activation_date: Option<i64>,
+    #[serde(default, deserialize_with = "lenient_option_number")]
+    deactivation_date: Option<i64>,
+    /// Custom attributes of the new object, each as `VENDOR:NAME=[TYPE:]VALUE`: the syntax of
+    /// `ckms --vendor-attribute` and of the Locate filter. Sent in the creation request itself.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    vendor_attributes: Vec<String>,
+}
+
+/// Parse the `vendor_attributes` option and add them to the attributes of a create request.
+fn apply_vendor_attributes(
+    attributes: &mut Attributes,
+    vendor_attributes: &[String],
+) -> Result<(), JsValue> {
+    if vendor_attributes.is_empty() {
+        return Ok(());
+    }
+    let parsed = vendor_attributes
+        .iter()
+        .map(|value| parse_vendor_attribute(value))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(JsValue::from)?;
+    attributes
+        .vendor_attributes
+        .get_or_insert_with(Vec::new)
+        .extend(parsed);
+    Ok(())
+}
+
+/// Same as [`apply_vendor_attributes`] for the common attributes of a `CreateKeyPair` request,
+/// which both keys inherit.
+fn apply_key_pair_vendor_attributes(
+    request: &mut CreateKeyPair,
+    vendor_attributes: &[String],
+) -> Result<(), JsValue> {
+    if vendor_attributes.is_empty() {
+        return Ok(());
+    }
+    apply_vendor_attributes(
+        request
+            .common_attributes
+            .get_or_insert_with(Attributes::default),
+        vendor_attributes,
+    )
+}
+
+fn reject_wrap_key_id(wrap_key_id: Option<&str>) -> Result<(), JsValue> {
+    if wrap_key_id.is_some_and(|id| !id.is_empty()) {
+        return Err(JsValue::from_str(
+            "this object type cannot be created wrapped: remove `wrap_key_id`",
+        ));
+    }
+    Ok(())
+}
+
+fn parse_create_options(options: JsValue) -> Result<CreateOptions, JsValue> {
+    parse_create_options_with(options, &[])
+}
+
+/// Like [`parse_create_options`], for a function that reads `extra_keys` of the same object itself.
+fn parse_create_options_with(
+    options: JsValue,
+    extra_keys: &[&str],
+) -> Result<CreateOptions, JsValue> {
+    if options.is_undefined() || options.is_null() {
+        return Ok(CreateOptions::default());
+    }
+    // `serde_wasm_bindgen` only reads the declared fields of a struct, so `deny_unknown_fields`
+    // has no effect: check the keys by hand.
+    let object: &js_sys::Object = options
+        .dyn_ref()
+        .ok_or_else(|| JsValue::from_str("Invalid options: expected an object"))?;
+    for key in js_sys::Object::keys(object) {
+        match key.as_string().as_deref() {
+            Some("wrap_key_id" | "activation_date" | "deactivation_date" | "vendor_attributes") => {
+            }
+            Some(key) if extra_keys.contains(&key) => {}
+            other => {
+                return Err(JsValue::from_str(&format!(
+                    "Invalid options: unknown key {}",
+                    other.unwrap_or("<non-string>")
+                )));
+            }
+        }
+    }
+    serde_wasm_bindgen::from_value(options)
+        .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))
+}
+
+fn apply_validity_dates(
+    attributes: &mut Attributes,
+    activation_date: Option<i64>,
+    deactivation_date: Option<i64>,
+) -> Result<(), JsValue> {
+    set_validity_dates(attributes, activation_date, deactivation_date)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Same as [`apply_validity_dates`] for a `CreateKeyPair` request.
+fn apply_key_pair_validity_dates(
+    request: &mut CreateKeyPair,
+    activation_date: Option<i64>,
+    deactivation_date: Option<i64>,
+) -> Result<(), JsValue> {
+    set_key_pair_validity_dates(request, activation_date, deactivation_date)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 #[wasm_bindgen]
-#[allow(clippy::needless_pass_by_value)]
-#[allow(clippy::too_many_arguments)]
 pub fn create_rsa_key_pair_ttlv_request(
     private_key_id: Option<String>,
     tags: Vec<String>,
     cryptographic_length: usize,
     sensitive: bool,
-    wrapping_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id: wrapping_key_id,
+        activation_date,
+        deactivation_date,
+        vendor_attributes,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let private_key_id = none_if_empty(private_key_id).map(UniqueIdentifier::TextString);
     let wrapping_key_id = none_if_empty(wrapping_key_id);
-    let request: CreateKeyPair = create_rsa_key_pair_request(
+    let mut request: CreateKeyPair = create_rsa_key_pair_request(
         vendor_id,
         private_key_id,
         tags,
@@ -812,19 +1048,26 @@ pub fn create_rsa_key_pair_ttlv_request(
         wrapping_key_id.as_ref(),
     )
     .map_err(|e| JsValue::from_str(&format!("Key pair creation failed: {e}")))?;
+    apply_key_pair_validity_dates(&mut request, activation_date, deactivation_date)?;
+    apply_key_pair_vendor_attributes(&mut request, &vendor_attributes)?;
     to_wasm_ttlv(&request)
 }
 
 #[wasm_bindgen]
-#[allow(clippy::needless_pass_by_value)]
-#[allow(clippy::too_many_arguments)]
 pub fn create_ec_key_pair_ttlv_request(
     private_key_id: Option<String>,
     tags: Vec<String>,
     recommended_curve: &str,
+    usage: &str,
     sensitive: bool,
-    wrapping_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id: wrapping_key_id,
+        activation_date,
+        deactivation_date,
+        vendor_attributes,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let private_key_id = none_if_empty(private_key_id).map(UniqueIdentifier::TextString);
@@ -832,15 +1075,24 @@ pub fn create_ec_key_pair_ttlv_request(
     let recommended_curve: RecommendedCurve = Curve::from_str(recommended_curve)
         .map_err(|e| JsValue::from_str(&format!("Invalid recommended curve: {e}")))?
         .into();
-    let request: CreateKeyPair = create_ec_key_pair_request(
+    let usage = match usage {
+        "sign" => EcKeyUsage::Sign,
+        "key-agreement" => EcKeyUsage::KeyAgreement,
+        "sign-and-key-agreement" => EcKeyUsage::SignAndKeyAgreement,
+        other => return Err(JsValue::from_str(&format!("Invalid EC key usage: {other}"))),
+    };
+    let mut request: CreateKeyPair = create_ec_key_pair_request(
         vendor_id,
         private_key_id,
         tags,
         recommended_curve,
+        usage,
         sensitive,
         wrapping_key_id.as_ref(),
     )
     .map_err(|e| JsValue::from_str(&format!("Key pair creation failed: {e}")))?;
+    apply_key_pair_validity_dates(&mut request, activation_date, deactivation_date)?;
+    apply_key_pair_vendor_attributes(&mut request, &vendor_attributes)?;
     to_wasm_ttlv(&request)
 }
 
@@ -851,12 +1103,19 @@ wasm_response_parser!(parse_create_keypair_ttlv_response, CreateKeyPairResponse)
 /// `algorithm` must be one of: `ml-kem-512`, `ml-kem-768`, `ml-kem-1024`,
 /// `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`.
 #[wasm_bindgen]
-#[allow(clippy::needless_pass_by_value)]
 pub fn create_pqc_key_pair_ttlv_request(
     tags: Vec<String>,
     algorithm: &str,
     sensitive: bool,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        activation_date,
+        deactivation_date,
+        wrap_key_id,
+        vendor_attributes,
+    } = parse_create_options(options)?;
+    reject_wrap_key_id(wrap_key_id.as_deref())?;
     let vendor_id = get_vendor_id();
     let crypto_algorithm = match algorithm {
         "ml-kem-512" => CryptographicAlgorithm::MLKEM_512,
@@ -866,6 +1125,7 @@ pub fn create_pqc_key_pair_ttlv_request(
         "ml-dsa-65" => CryptographicAlgorithm::MLDSA_65,
         "ml-dsa-87" => CryptographicAlgorithm::MLDSA_87,
         "x25519-ml-kem-768" => CryptographicAlgorithm::X25519MLKEM768,
+        #[cfg(feature = "non-fips")]
         "x448-ml-kem-1024" => CryptographicAlgorithm::X448MLKEM1024,
         "slh-dsa-sha2-128s" => CryptographicAlgorithm::SLHDSA_SHA2_128s,
         "slh-dsa-sha2-128f" => CryptographicAlgorithm::SLHDSA_SHA2_128f,
@@ -879,6 +1139,7 @@ pub fn create_pqc_key_pair_ttlv_request(
         "slh-dsa-shake-192f" => CryptographicAlgorithm::SLHDSA_SHAKE_192f,
         "slh-dsa-shake-256s" => CryptographicAlgorithm::SLHDSA_SHAKE_256s,
         "slh-dsa-shake-256f" => CryptographicAlgorithm::SLHDSA_SHAKE_256f,
+        #[cfg(feature = "non-fips")]
         "ml-kem-512-p256"
         | "ml-kem-768-p256"
         | "ml-kem-512-curve25519"
@@ -890,39 +1151,44 @@ pub fn create_pqc_key_pair_ttlv_request(
                 "ml-kem-512-curve25519" => KemAlgorithm::MlKem512Curve25519,
                 _ => KemAlgorithm::MlKem768Curve25519,
             };
-            let request: CreateKeyPair = build_create_configurable_kem_keypair_request(
+            let mut request: CreateKeyPair = build_create_configurable_kem_keypair_request(
                 &vendor_id,
                 None,
-                &tags,
+                tags,
                 kem_algorithm,
                 sensitive,
                 None,
             )
             .map_err(|e| JsValue::from_str(&format!("Hybrid KEM key pair creation failed: {e}")))?;
+            apply_key_pair_validity_dates(&mut request, activation_date, deactivation_date)?;
+            apply_key_pair_vendor_attributes(&mut request, &vendor_attributes)?;
             return to_wasm_ttlv(&request);
         }
         _ => {
             return Err(JsValue::from_str(&format!(
                 "Invalid PQC algorithm: {algorithm}. \
                  Use one of: ml-kem-512, ml-kem-768, ml-kem-1024, ml-dsa-44, ml-dsa-65, ml-dsa-87, \
-                 x25519-ml-kem-768, x448-ml-kem-1024, \
+                 x25519-ml-kem-768, \
                  slh-dsa-sha2-128s, slh-dsa-sha2-128f, slh-dsa-sha2-192s, slh-dsa-sha2-192f, \
                  slh-dsa-sha2-256s, slh-dsa-sha2-256f, slh-dsa-shake-128s, slh-dsa-shake-128f, \
-                 slh-dsa-shake-192s, slh-dsa-shake-192f, slh-dsa-shake-256s, slh-dsa-shake-256f, \
-                 ml-kem-512-p256, ml-kem-768-p256, ml-kem-512-curve25519, ml-kem-768-curve25519"
+                 slh-dsa-shake-192s, slh-dsa-shake-192f, slh-dsa-shake-256s, slh-dsa-shake-256f \
+                 (non-FIPS builds also: x448-ml-kem-1024, ml-kem-512-p256, ml-kem-768-p256, \
+                 ml-kem-512-curve25519, ml-kem-768-curve25519)"
             )));
         }
     };
-    let request: CreateKeyPair =
-        create_pqc_key_pair_request(&vendor_id, &tags, crypto_algorithm, sensitive)
+    let mut request: CreateKeyPair =
+        create_pqc_key_pair_request(&vendor_id, tags, crypto_algorithm, sensitive)
             .map_err(|e| JsValue::from_str(&format!("PQC key pair creation failed: {e}")))?;
+    apply_key_pair_validity_dates(&mut request, activation_date, deactivation_date)?;
+    apply_key_pair_vendor_attributes(&mut request, &vendor_attributes)?;
     to_wasm_ttlv(&request)
 }
 
 /// Returns the list of PQC algorithms available.
 #[wasm_bindgen]
 pub fn get_pqc_algorithms() -> Result<JsValue, JsValue> {
-    let algorithms: Vec<AlgoOption> = vec![
+    let algorithms: Vec<AlgoOption> = Vec::from([
         AlgoOption {
             value: "ml-kem-512".to_owned(),
             label: "ML-KEM-512".to_owned(),
@@ -951,6 +1217,7 @@ pub fn get_pqc_algorithms() -> Result<JsValue, JsValue> {
             value: "x25519-ml-kem-768".to_owned(),
             label: "X25519MLKEM768".to_owned(),
         },
+        #[cfg(feature = "non-fips")]
         AlgoOption {
             value: "x448-ml-kem-1024".to_owned(),
             label: "X448MLKEM1024".to_owned(),
@@ -1003,42 +1270,85 @@ pub fn get_pqc_algorithms() -> Result<JsValue, JsValue> {
             value: "slh-dsa-shake-256f".to_owned(),
             label: "SLH-DSA-SHAKE-256f".to_owned(),
         },
+        #[cfg(feature = "non-fips")]
         AlgoOption {
             value: "ml-kem-512-p256".to_owned(),
             label: "ML-KEM-512/P-256".to_owned(),
         },
+        #[cfg(feature = "non-fips")]
         AlgoOption {
             value: "ml-kem-768-p256".to_owned(),
             label: "ML-KEM-768/P-256".to_owned(),
         },
+        #[cfg(feature = "non-fips")]
         AlgoOption {
             value: "ml-kem-512-curve25519".to_owned(),
             label: "ML-KEM-512/Curve25519".to_owned(),
         },
+        #[cfg(feature = "non-fips")]
         AlgoOption {
             value: "ml-kem-768-curve25519".to_owned(),
             label: "ML-KEM-768/Curve25519".to_owned(),
         },
-    ];
+    ]);
     serde_wasm_bindgen::to_value(&algorithms).map_err(|e| JsValue::from(e.to_string()))
 }
 
+/// Options of [`create_sym_key_ttlv_request`] that [`CreateOptions`] does not carry.
+#[derive(Deserialize, Default)]
+struct SymKeyCreateOptions {
+    /// Cryptographic usages of the key (`derive-key`, `encrypt`, ...); the algorithm default when empty.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    key_usage: Option<Vec<String>>,
+}
+
 #[wasm_bindgen]
-#[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
 pub fn create_sym_key_ttlv_request(
     key_id: Option<String>,
     tags: Vec<String>,
     number_of_bits: Option<usize>,
     symmetric_algorithm: &str,
     sensitive: bool,
-    wrap_key_id: Option<String>,
     wrap_key_b64: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let SymKeyCreateOptions { key_usage } = if options.is_undefined() || options.is_null() {
+        SymKeyCreateOptions::default()
+    } else {
+        serde_wasm_bindgen::from_value(options.clone())
+            .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?
+    };
+    let CreateOptions {
+        wrap_key_id,
+        activation_date,
+        deactivation_date,
+        vendor_attributes,
+    } = parse_create_options_with(options, &["key_usage"])?;
+    let usage_mask = key_usage
+        .filter(|usages| !usages.is_empty())
+        .map(|usages| {
+            let usages = usages
+                .iter()
+                .map(|usage| {
+                    usage
+                        .parse::<KeyUsage>()
+                        .map_err(|e| JsValue::from_str(&format!("Invalid key usage {usage}: {e}")))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            build_usage_mask_from_key_usage(&usages)
+                .ok_or_else(|| JsValue::from_str("Invalid key usage"))
+        })
+        .transpose()?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let key_id = none_if_empty(key_id);
     let wrap_key_id = none_if_empty(wrap_key_id);
     let wrap_key_b64 = none_if_empty(wrap_key_b64);
+    if usage_mask.is_some() && wrap_key_b64.is_some() {
+        return Err(JsValue::from_str(
+            "key_usage cannot be combined with an imported key (wrap_key_b64)",
+        ));
+    }
     let algorithm = SymmetricAlgorithm::from_str(symmetric_algorithm)
         .map_err(|e| JsValue::from_str(&format!("Invalid cryptographic algorithm: {e}")))?;
     let (number_of_bits, key_bytes, algorithm) =
@@ -1062,27 +1372,34 @@ pub fn create_sym_key_ttlv_request(
             })?;
             attributes.set_wrapping_key_id(vendor_id, wrapping_key_id);
         }
-        let request =
-            import_object_request(vendor_id, key_id, object, None, false, false, &tags)
+        let mut request =
+            import_object_request(vendor_id, key_id, object, None, false, false, tags)
                 .map_err(|e| JsValue::from_str(&format!("Error forging import request: {e}")))?;
+        // `import_object_request` stamps activation = now: override it afterwards
+        apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
+        apply_vendor_attributes(&mut request.attributes, &vendor_attributes)?;
         to_wasm_ttlv(&request)
     } else {
         let key_id = key_id.map(UniqueIdentifier::TextString);
-        let request = symmetric_key_create_request(
+        let mut request = symmetric_key_create_request(
             vendor_id,
             key_id,
             number_of_bits,
             algorithm,
-            &tags,
+            tags,
             sensitive,
             wrap_key_id.as_ref(),
         )
         .map_err(|e| JsValue::from_str(&format!("Sym key request creation failed: {e}")))?;
+        if usage_mask.is_some() {
+            request.attributes.cryptographic_usage_mask = usage_mask;
+        }
+        apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
+        apply_vendor_attributes(&mut request.attributes, &vendor_attributes)?;
         to_wasm_ttlv(&request)
     }
 }
 
-#[allow(clippy::needless_pass_by_value)]
 #[wasm_bindgen]
 pub fn create_secret_data_ttlv_request(
     secret_type: &str,
@@ -1090,8 +1407,14 @@ pub fn create_secret_data_ttlv_request(
     secret_id: Option<String>,
     tags: Vec<String>,
     sensitive: bool,
-    wrap_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id,
+        activation_date,
+        deactivation_date,
+        vendor_attributes,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let secret_value = none_if_empty(secret_value);
@@ -1114,23 +1437,114 @@ pub fn create_secret_data_ttlv_request(
             })?;
             attributes.set_wrapping_key_id(vendor_id, wrapping_key_id);
         }
-        let request =
-            import_object_request(vendor_id, secret_id, object, None, false, false, &tags)
+        let mut request =
+            import_object_request(vendor_id, secret_id, object, None, false, false, tags)
                 .map_err(|e| JsValue::from_str(&format!("Error forging import request: {e}")))?;
-
+        // `import_object_request` stamps activation = now: override it afterwards
+        apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
+        apply_vendor_attributes(&mut request.attributes, &vendor_attributes)?;
         to_wasm_ttlv(&request)
     } else {
         let secret_id = secret_id.map(UniqueIdentifier::TextString);
-        let request = secret_data_create_request(
-            vendor_id,
-            secret_id,
-            &tags,
-            sensitive,
-            wrap_key_id.as_ref(),
-        )
-        .map_err(|e| JsValue::from_str(&format!("Secret Data request creation failed: {e}")))?;
+        let mut request =
+            secret_data_create_request(vendor_id, secret_id, tags, sensitive, wrap_key_id.as_ref())
+                .map_err(|e| {
+                    JsValue::from_str(&format!("Secret Data request creation failed: {e}"))
+                })?;
+        apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
+        apply_vendor_attributes(&mut request.attributes, &vendor_attributes)?;
         to_wasm_ttlv(&request)
     }
+}
+
+/// Builds the TTLV `Create` request for an `OpenPGP` key (`Ed25519` or `RSA`).
+#[wasm_bindgen]
+pub fn create_pgp_key_ttlv_request(
+    key_id: Option<String>,
+    tags: Vec<String>,
+    algorithm: &str,
+    cryptographic_length: Option<i32>,
+    user_id: Option<String>,
+    sensitive: bool,
+    options: JsValue,
+) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id,
+        activation_date,
+        deactivation_date,
+        vendor_attributes,
+    } = parse_create_options(options)?;
+    let vendor_id = get_vendor_id();
+    let vendor_id = vendor_id.as_str();
+    let key_id = none_if_empty(key_id).map(UniqueIdentifier::TextString);
+    let user_id = none_if_empty(user_id);
+    let wrap_key_id = none_if_empty(wrap_key_id);
+
+    let algo = match algorithm.to_ascii_lowercase().as_str() {
+        "ed25519" => CryptographicAlgorithm::Ed25519,
+        "rsa" => CryptographicAlgorithm::RSA,
+        other => {
+            return Err(JsValue::from_str(&format!(
+                "Invalid OpenPGP algorithm: {other}. Expected 'Ed25519' or 'RSA'"
+            )));
+        }
+    };
+
+    let mut request = pgp_key_create_request(
+        key_id,
+        algo,
+        cryptographic_length,
+        user_id.as_deref(),
+        PgpKeyCreateCommon {
+            vendor_id,
+            tags,
+            sensitive,
+            wrap_key_id: wrap_key_id.as_ref(),
+        },
+    )
+    .map_err(|e| JsValue::from_str(&format!("OpenPGP Key request creation failed: {e}")))?;
+    apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
+    apply_vendor_attributes(&mut request.attributes, &vendor_attributes)?;
+
+    to_wasm_ttlv(&request)
+}
+
+/// Returns the `OpenPGP` key algorithms supported by this build.
+#[wasm_bindgen]
+pub fn get_pgp_algorithms() -> Result<JsValue, JsValue> {
+    let algos = vec![
+        AlgoOption {
+            value: "Ed25519".to_owned(),
+            label: "Ed25519 (Curve25519)".to_owned(),
+        },
+        AlgoOption {
+            value: "RSA".to_owned(),
+            label: "RSA".to_owned(),
+        },
+    ];
+    serde_wasm_bindgen::to_value(&algos).map_err(|e| JsValue::from(e.to_string()))
+}
+
+/// Encrypt to an `OpenPGP` key. No cryptographic parameters: the server always uses
+/// `SEIPDv1` / AES-256 to the certificate's encryption subkey.
+#[wasm_bindgen]
+pub fn encrypt_pgp_ttlv_request(
+    key_unique_identifier: &str,
+    plaintext: Vec<u8>,
+) -> Result<JsValue, JsValue> {
+    let request = encrypt_request(key_unique_identifier, None, plaintext, None, None, None)
+        .map_err(|e| JsValue::from_str(&format!("Encryption failed: {e}")))?;
+    to_wasm_ttlv(&request)
+}
+
+/// Decrypt an `OpenPGP` message (binary or ASCII-armored).
+#[wasm_bindgen]
+pub fn decrypt_pgp_ttlv_request(
+    key_unique_identifier: &str,
+    ciphertext: Vec<u8>,
+) -> Result<JsValue, JsValue> {
+    let request = decrypt_request(key_unique_identifier, None, ciphertext, None, None, None);
+    to_wasm_ttlv(&request)
 }
 
 wasm_response_parser!(parse_create_ttlv_response, CreateResponse);
@@ -1140,17 +1554,23 @@ wasm_response_parser!(parse_create_split_key_ttlv_response, CreateSplitKeyRespon
 wasm_response_parser!(parse_join_split_key_ttlv_response, JoinSplitKeyResponse);
 
 /// Create an Opaque Object (via Import) TTLV request.
+///
 /// If `object_value` is provided, builds an `OpaqueObject` and forges an `Import` request.
 /// Wrapping key id can be provided to set the object wrapping attribute.
 #[wasm_bindgen]
-#[allow(clippy::needless_pass_by_value)]
 pub fn create_opaque_object_ttlv_request(
     object_value: Option<String>,
     object_id: Option<String>,
     tags: Vec<String>,
     _sensitive: bool,
-    wrap_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id,
+        activation_date,
+        deactivation_date,
+        vendor_attributes,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let object_id = none_if_empty(object_id);
@@ -1169,8 +1589,11 @@ pub fn create_opaque_object_ttlv_request(
         attributes.set_wrapping_key_id(vendor_id, wrapping_key_id);
     }
 
-    let request = import_object_request(vendor_id, object_id, object, None, false, false, &tags)
+    let mut request = import_object_request(vendor_id, object_id, object, None, false, false, tags)
         .map_err(|e| JsValue::from_str(&format!("Error forging import request: {e}")))?;
+    // `import_object_request` stamps activation = now: override it afterwards
+    apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
+    apply_vendor_attributes(&mut request.attributes, &vendor_attributes)?;
     to_wasm_ttlv(&request)
 }
 
@@ -1229,6 +1652,17 @@ pub fn decrypt_ec_ttlv_request(
 }
 
 wasm_response_parser!(parse_decrypt_ttlv_response, DecryptResponse);
+
+// Activate request
+#[wasm_bindgen]
+pub fn activate_ttlv_request(unique_identifier: String) -> Result<JsValue, JsValue> {
+    let request = Activate {
+        unique_identifier: UniqueIdentifier::TextString(unique_identifier),
+    };
+    to_wasm_ttlv(&request)
+}
+
+wasm_response_parser!(parse_activate_ttlv_response, ActivateResponse);
 
 // Destroy request
 #[wasm_bindgen]
@@ -1314,13 +1748,20 @@ pub fn encrypt_ec_ttlv_request(
 wasm_response_parser!(parse_encrypt_ttlv_response, EncryptResponse);
 
 // FPE (Format-Preserving Encryption) requests
-#[allow(clippy::needless_pass_by_value)]
 #[wasm_bindgen]
 pub fn create_fpe_key_ttlv_request(
     key_id: Option<String>,
     tags: Vec<String>,
     sensitive: bool,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        activation_date,
+        deactivation_date,
+        wrap_key_id,
+        vendor_attributes,
+    } = parse_create_options(options)?;
+    reject_wrap_key_id(wrap_key_id.as_deref())?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let mut all_tags = tags;
@@ -1330,7 +1771,7 @@ pub fn create_fpe_key_ttlv_request(
     let key_id = key_id
         .filter(|s| !s.is_empty())
         .map(UniqueIdentifier::TextString);
-    let request = symmetric_key_create_request(
+    let mut request = symmetric_key_create_request(
         vendor_id,
         key_id,
         256,
@@ -1340,11 +1781,12 @@ pub fn create_fpe_key_ttlv_request(
         None,
     )
     .map_err(|e| JsValue::from_str(&format!("FPE key request creation failed: {e}")))?;
+    apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
+    apply_vendor_attributes(&mut request.attributes, &vendor_attributes)?;
     let objects = to_ttlv(&request).map_err(|e| JsValue::from(e.to_string()))?;
     serde_wasm_bindgen::to_value(&objects).map_err(|e| JsValue::from(e.to_string()))
 }
 
-#[allow(clippy::needless_pass_by_value)]
 #[wasm_bindgen]
 pub fn encrypt_fpe_ttlv_request(
     key_unique_identifier: &str,
@@ -1368,7 +1810,6 @@ pub fn encrypt_fpe_ttlv_request(
     serde_wasm_bindgen::to_value(&objects).map_err(|e| JsValue::from(e.to_string()))
 }
 
-#[allow(clippy::needless_pass_by_value)]
 #[wasm_bindgen]
 pub fn decrypt_fpe_ttlv_request(
     key_unique_identifier: &str,
@@ -1468,11 +1909,8 @@ pub fn sign_ttlv_request(
                 key_unique_identifier.to_owned(),
             )),
             cryptographic_parameters: cp,
-            data: None,
             digested_data: Some(data_or_digest),
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         }
     } else {
         Sign {
@@ -1481,10 +1919,7 @@ pub fn sign_ttlv_request(
             )),
             cryptographic_parameters: cp,
             data: Some(data_or_digest.into()),
-            digested_data: None,
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         }
     };
     to_wasm_ttlv(&request)
@@ -1511,12 +1946,9 @@ pub fn signature_verify_ttlv_request(
                 key_unique_identifier.to_owned(),
             )),
             cryptographic_parameters: cp,
-            data: None,
             digested_data: Some(data_or_digest),
             signature_data: Some(signature),
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         }
     } else {
         SignatureVerify {
@@ -1525,11 +1957,8 @@ pub fn signature_verify_ttlv_request(
             )),
             cryptographic_parameters: cp,
             data: Some(data_or_digest),
-            digested_data: None,
             signature_data: Some(signature),
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         }
     };
     to_wasm_ttlv(&request)
@@ -1541,7 +1970,6 @@ wasm_response_parser!(
 );
 
 // Export request
-#[allow(clippy::needless_pass_by_value)]
 #[wasm_bindgen]
 pub fn export_ttlv_request(
     unique_identifier: &str,
@@ -1549,11 +1977,9 @@ pub fn export_ttlv_request(
     key_format: &str,
     wrap_key_id: Option<String>,
     wrapping_algorithm: Option<String>,
-    authentication_data: Option<String>,
 ) -> Result<JsValue, JsValue> {
     let wrap_key_id = none_if_empty(wrap_key_id);
     let wrapping_algorithm = none_if_empty(wrapping_algorithm);
-    let authentication_data = none_if_empty(authentication_data);
     let key_format = ExportKeyFormat::from_str(key_format)
         .map_err(|e| JsValue::from_str(&format!("Invalid key format: {e}")))?;
     let wrapping_algorithm = wrapping_algorithm.and_then(|s| {
@@ -1571,7 +1997,6 @@ pub fn export_ttlv_request(
         key_format_type,
         encode_to_ttlv,
         wrapping_cryptographic_parameters,
-        authentication_data,
     );
     to_wasm_ttlv(&request)
 }
@@ -1582,22 +2007,27 @@ pub fn parse_export_ttlv_response(response: &str, key_format: &str) -> Result<Js
     let key_format = ExportKeyFormat::from_str(key_format)
         .map_err(|e| JsValue::from_str(&format!("Invalid export key format type: {e}")))?;
     let ttlv: TTLV = serde_json::from_str(response).map_err(|e| JsValue::from(e.to_string()))?;
-    let response: ExportResponse = from_ttlv(ttlv).map_err(|e| JsValue::from(e.to_string()))?;
+    let response: ExportResponse = from_ttlv(&ttlv).map_err(|e| JsValue::from(e.to_string()))?;
     let data = match key_format {
         ExportKeyFormat::JsonTtlv => {
             let kmip_object = response.object;
             let mut ttlv = to_ttlv(&kmip_object).map_err(|e| JsValue::from(e.to_string()))?;
-            ttlv.tag = tag_from_object(&kmip_object);
+            ttlv.tag = tag_from_object(&kmip_object).into();
             let bytes = serde_json::to_vec::<TTLV>(&ttlv)
                 .map_err(|e| JsValue::from_str(&format!("{e}")))?;
             JsValue::from(Uint8Array::from(bytes.as_slice()))
         }
         ExportKeyFormat::Base64 => {
             let kmip_object = response.object;
-            let string = general_purpose::STANDARD
-                .encode(get_object_bytes(&kmip_object)?)
-                .to_lowercase();
+            let string = general_purpose::STANDARD.encode(get_object_bytes(&kmip_object)?);
             JsValue::from(string)
+        }
+        ExportKeyFormat::PgpSecretBinary | ExportKeyFormat::PgpPublicBinary => {
+            let kmip_object = response.object;
+            let armored = get_object_bytes(&kmip_object)?;
+            let binary =
+                openpgp_key_to_binary(&armored).map_err(|e| JsValue::from_str(&format!("{e}")))?;
+            JsValue::from(Uint8Array::from(binary.as_slice()))
         }
         _ => {
             let kmip_object = response.object;
@@ -1678,22 +2108,60 @@ pub fn get_ec_public_key_ttlv_request(key_unique_identifier: &str) -> Result<JsV
 }
 
 // Import request
-#[allow(clippy::needless_pass_by_value)]
-#[allow(clippy::too_many_arguments)]
+/// Options for [`import_ttlv_request`]; field names match the former positional parameters.
+#[derive(Deserialize, Serialize)]
+pub struct ImportTtlvRequestOptions {
+    /// Unique identifier.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub unique_identifier: Option<String>,
+    /// Key format.
+    pub key_format: String,
+    /// Public key id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub public_key_id: Option<String>,
+    /// Private key id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub private_key_id: Option<String>,
+    /// Certificate id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub certificate_id: Option<String>,
+    /// Unwrap on import.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub unwrap: bool,
+    /// Replace existing object.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub replace_existing: bool,
+    /// Tags.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub tags: Vec<String>,
+    /// Key usages.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub key_usage: Option<Vec<String>>,
+    /// Wrapping key id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub wrapping_key_id: Option<String>,
+    /// With `unwrap`: the key that unwraps the object, replacing the one named in the file
+    /// (an HSM key on the target HSM for a key wrapped on another HSM).
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub unwrapping_key_id: Option<String>,
+}
+
 #[wasm_bindgen]
-pub fn import_ttlv_request(
-    unique_identifier: Option<String>,
-    key_bytes: Vec<u8>,
-    key_format: &str,
-    public_key_id: Option<String>,
-    private_key_id: Option<String>,
-    certificate_id: Option<String>,
-    unwrap: bool,
-    replace_existing: bool,
-    tags: Vec<String>,
-    key_usage: Option<Vec<String>>,
-    wrapping_key_id: Option<String>,
-) -> Result<JsValue, JsValue> {
+pub fn import_ttlv_request(key_bytes: &[u8], options: JsValue) -> Result<JsValue, JsValue> {
+    let ImportTtlvRequestOptions {
+        unique_identifier,
+        key_format,
+        public_key_id,
+        private_key_id,
+        certificate_id,
+        unwrap,
+        replace_existing,
+        tags,
+        key_usage,
+        wrapping_key_id,
+        unwrapping_key_id,
+    } = serde_wasm_bindgen::from_value(options)
+        .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let unique_identifier = none_if_empty(unique_identifier);
@@ -1701,25 +2169,38 @@ pub fn import_ttlv_request(
     let private_key_id = none_if_empty(private_key_id);
     let certificate_id = none_if_empty(certificate_id);
     let wrapping_key_id = none_if_empty(wrapping_key_id);
+    let unwrapping_key_id = none_if_empty(unwrapping_key_id);
     let key_usage = key_usage.map(|vec| {
         vec.into_iter()
             .filter_map(|s| s.parse::<KeyUsage>().ok())
             .collect()
     });
     let key_format =
-        ImportKeyFormat::from_str(key_format).map_err(|e| JsValue::from(e.to_string()))?;
+        ImportKeyFormat::from_str(&key_format).map_err(|e| JsValue::from(e.to_string()))?;
 
+    if unwrapping_key_id.is_some() && !unwrap {
+        return Err(JsValue::from_str("unwrapping_key_id requires unwrap"));
+    }
     let (object, import_attributes) = prepare_key_import_elements(
         vendor_id,
         &key_usage,
-        &key_format,
-        key_bytes,
-        &certificate_id,
-        &private_key_id,
-        &public_key_id,
+        KeyMaterialSource {
+            format: &key_format,
+            bytes: key_bytes.to_vec(),
+        },
+        &ObjectLinkIds {
+            certificate_id,
+            private_key_id,
+            public_key_id,
+        },
         wrapping_key_id.as_ref(),
     )
     .map_err(|e| JsValue::from(e.to_string()))?;
+    let mut object = object;
+    if let Some(unwrapping_key_id) = &unwrapping_key_id {
+        set_unwrapping_key_id(&mut object, unwrapping_key_id)
+            .map_err(|e| JsValue::from(e.to_string()))?;
+    }
     let request = import_object_request(
         vendor_id,
         unique_identifier,
@@ -1738,19 +2219,15 @@ wasm_response_parser!(parse_import_ttlv_response, ImportResponse);
 
 // Revoke request
 #[wasm_bindgen]
-#[allow(clippy::needless_pass_by_value)] // required by wasm_bindgen: Option<String> from JS
 pub fn revoke_ttlv_request(
     unique_identifier: &str,
     revocation_reason_message: String,
     revocation_reason_code: Option<String>,
 ) -> Result<JsValue, JsValue> {
-    let reason_code =
-        revocation_reason_code
-            .as_deref()
-            .map_or(RevocationReasonCode::Unspecified, |s| {
-                cosmian_kms_client_utils::revoke_utils::try_parse_revocation_reason_code(s)
-                    .unwrap_or(RevocationReasonCode::Unspecified)
-            });
+    let reason_code = revocation_reason_code.map_or(RevocationReasonCode::Unspecified, |s| {
+        cosmian_kms_client_utils::revoke_utils::try_parse_revocation_reason_code(&s)
+            .unwrap_or(RevocationReasonCode::Unspecified)
+    });
     let revocation_reason = RevocationReason {
         revocation_reason_code: reason_code,
         revocation_message: Some(revocation_reason_message),
@@ -1764,17 +2241,22 @@ wasm_response_parser!(parse_revoke_ttlv_response, RevokeResponse);
 
 // Covercrypt requests
 #[wasm_bindgen]
-#[allow(clippy::needless_pass_by_value)]
 pub fn create_cc_master_keypair_ttlv_request(
     access_structure: &str,
     tags: Vec<String>,
     sensitive: bool,
-    wrapping_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id: wrapping_key_id,
+        activation_date,
+        deactivation_date,
+        vendor_attributes,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let wrapping_key_id = none_if_empty(wrapping_key_id);
-    let request = build_create_covercrypt_master_keypair_request(
+    let mut request = build_create_covercrypt_master_keypair_request(
         vendor_id,
         access_structure,
         tags,
@@ -1782,22 +2264,29 @@ pub fn create_cc_master_keypair_ttlv_request(
         wrapping_key_id.as_ref(),
     )
     .map_err(|e| JsValue::from_str(&format!("Covercrypt master keypair creation failed: {e}")))?;
+    apply_key_pair_validity_dates(&mut request, activation_date, deactivation_date)?;
+    apply_key_pair_vendor_attributes(&mut request, &vendor_attributes)?;
     to_wasm_ttlv(&request)
 }
 
 #[wasm_bindgen]
-#[allow(clippy::needless_pass_by_value)]
 pub fn create_cc_user_key_ttlv_request(
     master_secret_key_id: &str,
     access_policy: &str,
     tags: Vec<String>,
     sensitive: bool,
-    wrapping_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id: wrapping_key_id,
+        activation_date,
+        deactivation_date,
+        vendor_attributes,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let wrapping_key_id = none_if_empty(wrapping_key_id);
-    let request = build_create_covercrypt_usk_request(
+    let mut request = build_create_covercrypt_usk_request(
         vendor_id,
         access_policy,
         master_secret_key_id,
@@ -1806,6 +2295,8 @@ pub fn create_cc_user_key_ttlv_request(
         wrapping_key_id.as_ref(),
     )
     .map_err(|e| JsValue::from_str(&format!("Covercrypt user key creation failed: {e}")))?;
+    apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
+    apply_vendor_attributes(&mut request.attributes, &vendor_attributes)?;
     to_wasm_ttlv(&request)
 }
 
@@ -1851,22 +2342,195 @@ pub fn decrypt_cc_ttlv_request(
     to_wasm_ttlv(&request)
 }
 
+// Covercrypt master key edits — `ReKeyKeyPair` requests carrying a Covercrypt action, one
+// per `ckms cc` command (`keys rekey`/`prune`, `access-structure add-attribute`/…/
+// `add-dimension`). Their response parses with `parse_rekey_keypair_ttlv_response`. A
+// qualified attribute is written `"Dimension::name"`; an encryption hint is `Classic`,
+// `PostQuantum` or `Hybridized`.
+
+fn cc_rekey_ttlv_request(
+    master_secret_key_id: &str,
+    action: &CoverCryptRekeyAction,
+) -> Result<JsValue, JsValue> {
+    let request =
+        build_covercrypt_rekey_keypair_request(&get_vendor_id(), master_secret_key_id, action)
+            .map_err(|e| JsValue::from_str(&format!("Covercrypt re-key request failed: {e}")))?;
+    to_wasm_ttlv(&request)
+}
+
+fn cc_encryption_hint(encryption_hint: &str) -> Result<CoverCryptEncryptionHint, JsValue> {
+    CoverCryptEncryptionHint::from_str(encryption_hint)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Renew the master secrets of every right `access_policy` covers — user keys are then
+/// refreshed by the server (`ckms cc keys rekey`).
+#[wasm_bindgen]
+pub fn rekey_cc_access_policy_ttlv_request(
+    master_secret_key_id: &str,
+    access_policy: String,
+) -> Result<JsValue, JsValue> {
+    cc_rekey_ttlv_request(
+        master_secret_key_id,
+        &CoverCryptRekeyAction::RekeyAccessPolicy(access_policy),
+    )
+}
+
+/// Remove all but the latest master secret of every right `access_policy` covers
+/// (`ckms cc keys prune`).
+#[wasm_bindgen]
+pub fn prune_cc_access_policy_ttlv_request(
+    master_secret_key_id: &str,
+    access_policy: String,
+) -> Result<JsValue, JsValue> {
+    cc_rekey_ttlv_request(
+        master_secret_key_id,
+        &CoverCryptRekeyAction::PruneAccessPolicy(access_policy),
+    )
+}
+
+/// Add `attribute` (`"Dimension::name"`) to an existing dimension — in a hierarchical one,
+/// ranked right above the existing attribute named `after` (`None`: at the very bottom)
+/// (`ckms cc access-structure add-attribute`).
+#[wasm_bindgen]
+pub fn add_cc_attribute_ttlv_request(
+    master_secret_key_id: &str,
+    attribute: String,
+    encryption_hint: &str,
+    after: Option<String>,
+) -> Result<JsValue, JsValue> {
+    cc_rekey_ttlv_request(
+        master_secret_key_id,
+        &CoverCryptRekeyAction::AddAttribute(vec![(
+            attribute,
+            cc_encryption_hint(encryption_hint)?,
+            none_if_empty(after),
+        )]),
+    )
+}
+
+/// Rename `attribute` (`"Dimension::name"`) to `new_name` (unqualified)
+/// (`ckms cc access-structure rename-attribute`).
+#[wasm_bindgen]
+pub fn rename_cc_attribute_ttlv_request(
+    master_secret_key_id: &str,
+    attribute: String,
+    new_name: String,
+) -> Result<JsValue, JsValue> {
+    cc_rekey_ttlv_request(
+        master_secret_key_id,
+        &CoverCryptRekeyAction::RenameAttribute(vec![(attribute, new_name)]),
+    )
+}
+
+/// Stop encrypting under `attribute` (`"Dimension::name"`) — existing ciphertexts still
+/// decrypt (`ckms cc access-structure disable-attribute`).
+#[wasm_bindgen]
+pub fn disable_cc_attribute_ttlv_request(
+    master_secret_key_id: &str,
+    attribute: String,
+) -> Result<JsValue, JsValue> {
+    cc_rekey_ttlv_request(
+        master_secret_key_id,
+        &CoverCryptRekeyAction::DisableAttribute(vec![attribute]),
+    )
+}
+
+/// Remove `attribute` (`"Dimension::name"`) from the access structure
+/// (`ckms cc access-structure remove-attribute`).
+#[wasm_bindgen]
+pub fn remove_cc_attribute_ttlv_request(
+    master_secret_key_id: &str,
+    attribute: String,
+) -> Result<JsValue, JsValue> {
+    cc_rekey_ttlv_request(
+        master_secret_key_id,
+        &CoverCryptRekeyAction::DeleteAttribute(vec![attribute]),
+    )
+}
+
+/// Add a new dimension named `dimension` with `attributes` (unqualified names, lowest first
+/// if `hierarchical`), `encryption_hints[i]` being the hint of `attributes[i]` — both must
+/// have the same length (`ckms cc access-structure add-dimension`).
+#[wasm_bindgen]
+pub fn add_cc_dimension_ttlv_request(
+    master_secret_key_id: &str,
+    dimension: String,
+    attributes: Vec<String>,
+    encryption_hints: Vec<String>,
+    hierarchical: bool,
+) -> Result<JsValue, JsValue> {
+    if attributes.len() != encryption_hints.len() {
+        return Err(JsValue::from_str(&format!(
+            "{} attributes but {} encryption hints: one hint per attribute is expected",
+            attributes.len(),
+            encryption_hints.len()
+        )));
+    }
+    let attributes = attributes
+        .into_iter()
+        .zip(encryption_hints)
+        .map(|(name, hint)| Ok((format!("{dimension}::{name}"), cc_encryption_hint(&hint)?)))
+        .collect::<Result<_, JsValue>>()?;
+    cc_rekey_ttlv_request(
+        master_secret_key_id,
+        &if hierarchical {
+            CoverCryptRekeyAction::AddHierarchy(dimension, attributes)
+        } else {
+            CoverCryptRekeyAction::AddAnarchy(dimension, attributes)
+        },
+    )
+}
+
 // Certificate requests
-#[allow(clippy::needless_pass_by_value)]
-#[allow(clippy::too_many_arguments)]
+/// Options for [`import_certificate_ttlv_request`]; field names match the former positional parameters.
+#[derive(Deserialize, Serialize)]
+pub struct ImportCertificateTtlvRequestOptions {
+    /// Certificate id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub certificate_id: Option<String>,
+    /// Input format.
+    pub input_format: String,
+    /// Private key id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub private_key_id: Option<String>,
+    /// Public key id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub public_key_id: Option<String>,
+    /// Issuer certificate id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub issuer_certificate_id: Option<String>,
+    /// PKCS12 password.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub pkcs12_password: Option<String>,
+    /// Replace existing object.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub replace_existing: bool,
+    /// Tags.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub tags: Vec<String>,
+    /// Key usages.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub key_usage: Option<Vec<String>>,
+}
+
 #[wasm_bindgen]
 pub fn import_certificate_ttlv_request(
-    certificate_id: Option<String>,
-    certificate_bytes: Vec<u8>,
-    input_format: &str,
-    private_key_id: Option<String>,
-    public_key_id: Option<String>,
-    issuer_certificate_id: Option<String>,
-    pkcs12_password: Option<String>,
-    replace_existing: bool,
-    tags: Vec<String>,
-    key_usage: Option<Vec<String>>,
+    certificate_bytes: &[u8],
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let ImportCertificateTtlvRequestOptions {
+        certificate_id,
+        input_format,
+        private_key_id,
+        public_key_id,
+        issuer_certificate_id,
+        pkcs12_password,
+        replace_existing,
+        tags,
+        key_usage,
+    } = serde_wasm_bindgen::from_value(options)
+        .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let certificate_id = none_if_empty(certificate_id);
@@ -1874,8 +2538,8 @@ pub fn import_certificate_ttlv_request(
     let public_key_id = none_if_empty(public_key_id);
     let issuer_certificate_id = none_if_empty(issuer_certificate_id);
     let pkcs12_password = none_if_empty(pkcs12_password);
-    let input_format =
-        CertificateInputFormat::from_str(input_format).map_err(|e| JsValue::from(e.to_string()))?;
+    let input_format = CertificateInputFormat::from_str(&input_format)
+        .map_err(|e| JsValue::from(e.to_string()))?;
     let key_usage: Option<Vec<KeyUsage>> = key_usage.map(|vec| {
         vec.into_iter()
             .filter_map(|s| s.parse::<KeyUsage>().ok()) // Parse and filter out errors
@@ -1885,7 +2549,7 @@ pub fn import_certificate_ttlv_request(
         prepare_certificate_attributes(&issuer_certificate_id, &private_key_id, &public_key_id);
     let request = match input_format {
         CertificateInputFormat::JsonTtlv => {
-            let object: Object = read_object_from_json_ttlv_bytes(&certificate_bytes)
+            let object: Object = read_object_from_json_ttlv_bytes(certificate_bytes)
                 .map_err(|e| JsValue::from(e.to_string()))?;
             import_object_request(
                 vendor_id,
@@ -1898,7 +2562,7 @@ pub fn import_certificate_ttlv_request(
             )
         }
         CertificateInputFormat::Pem => {
-            let certificate = Certificate::from_pem(&certificate_bytes)
+            let certificate = Certificate::from_pem(certificate_bytes)
                 .map_err(|e| JsValue::from(e.to_string()))?;
             let object = Object::Certificate(KmipCertificate {
                 certificate_type: CertificateType::X509,
@@ -1917,7 +2581,7 @@ pub fn import_certificate_ttlv_request(
             )
         }
         CertificateInputFormat::Der => {
-            let certificate = Certificate::from_der(&certificate_bytes)
+            let certificate = Certificate::from_der(certificate_bytes)
                 .map_err(|e| JsValue::from(e.to_string()))?;
             let object = Object::Certificate(KmipCertificate {
                 certificate_type: CertificateType::X509,
@@ -1939,7 +2603,7 @@ pub fn import_certificate_ttlv_request(
             let cryptographic_usage_mask = key_usage
                 .as_deref()
                 .and_then(build_usage_mask_from_key_usage);
-            let pkcs12_bytes = Zeroizing::from(certificate_bytes);
+            let pkcs12_bytes = Zeroizing::from(certificate_bytes.to_vec());
             let private_key = build_private_key_from_der_bytes(KeyFormatType::PKCS12, pkcs12_bytes);
             let mut attributes = private_key.attributes().cloned().unwrap_or_default();
             attributes.set_cryptographic_usage_mask(cryptographic_usage_mask);
@@ -1956,7 +2620,7 @@ pub fn import_certificate_ttlv_request(
                 Some(attributes),
                 false,
                 replace_existing,
-                &tags,
+                tags,
             )
         }
         CertificateInputFormat::Chain => Err(UtilsError::Default(
@@ -1972,7 +2636,6 @@ pub fn import_certificate_ttlv_request(
     to_wasm_ttlv(&request)
 }
 
-#[allow(clippy::needless_pass_by_value)]
 #[wasm_bindgen]
 pub fn export_certificate_ttlv_request(
     unique_identifier: &str,
@@ -1991,7 +2654,6 @@ pub fn export_certificate_ttlv_request(
         Some(key_format_type),
         false,
         None,
-        None,
     );
     to_wasm_ttlv(&request)
 }
@@ -2005,7 +2667,7 @@ pub fn parse_export_certificate_ttlv_response(
     let output_format = CertificateExportFormat::from_str(output_format)
         .map_err(|e| JsValue::from(e.to_string()))?;
     let ttlv: TTLV = serde_json::from_str(response).map_err(|e| JsValue::from(e.to_string()))?;
-    let response: ExportResponse = from_ttlv(ttlv).map_err(|e| JsValue::from(e.to_string()))?;
+    let response: ExportResponse = from_ttlv(&ttlv).map_err(|e| JsValue::from(e.to_string()))?;
     let object = response.object;
     let object_type = response.object_type;
     match &object {
@@ -2015,15 +2677,20 @@ pub fn parse_export_certificate_ttlv_response(
             let data = match output_format {
                 CertificateExportFormat::JsonTtlv => {
                     let mut ttlv = to_ttlv(&object).map_err(|e| JsValue::from(e.to_string()))?;
-                    ttlv.tag = tag_from_object(&object);
+                    ttlv.tag = tag_from_object(&object).into();
                     let bytes = serde_json::to_vec::<TTLV>(&ttlv)
                         .map_err(|e| JsValue::from_str(&format!("{e}")))?;
                     JsValue::from(Uint8Array::from(bytes.as_slice()))
                 }
                 CertificateExportFormat::Pem => {
                     // save the pem to a file
-                    let pem = pem::Pem::new("CERTIFICATE", certificate_value.as_slice());
-                    JsValue::from(Uint8Array::from(pem.to_string().as_bytes()))
+                    let pem = x509_cert::der::pem::encode_string(
+                        "CERTIFICATE",
+                        x509_cert::der::pem::LineEnding::CRLF,
+                        certificate_value,
+                    )
+                    .map_err(|e| JsValue::from(e.to_string()))?;
+                    JsValue::from(Uint8Array::from(pem.as_bytes()))
                 }
                 CertificateExportFormat::Pkcs12 => {
                     // PKCS12 is exported as a private key object
@@ -2042,8 +2709,13 @@ pub fn parse_export_certificate_ttlv_response(
                 }
                 CertificateExportFormat::Pkcs7 => {
                     // save the pem to a file
-                    let pem = pem::Pem::new(String::from("PKCS7"), certificate_value.as_slice());
-                    JsValue::from(Uint8Array::from(pem.to_string().as_bytes()))
+                    let pem = x509_cert::der::pem::encode_string(
+                        "PKCS7",
+                        x509_cert::der::pem::LineEnding::CRLF,
+                        certificate_value,
+                    )
+                    .map_err(|e| JsValue::from(e.to_string()))?;
+                    JsValue::from(Uint8Array::from(pem.as_bytes()))
                 }
             };
             Ok(data)
@@ -2128,24 +2800,65 @@ pub fn decrypt_certificate_ttlv_request(
 }
 
 // Certify request
-#[allow(clippy::needless_pass_by_value)]
-#[allow(clippy::too_many_arguments)]
+
+/// Options for [`certify_ttlv_request`]; field names match the former positional parameters.
+#[derive(Deserialize, Serialize)]
+pub struct CertifyTtlvRequestOptions {
+    /// Certificate id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub certificate_id: Option<String>,
+    /// CSR format.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub certificate_signing_request_format: Option<String>,
+    /// Public key to certify.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub public_key_id_to_certify: Option<String>,
+    /// Certificate to re-certify.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub certificate_id_to_re_certify: Option<String>,
+    /// Generate a key pair.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub generate_key_pair: bool,
+    /// Subject name.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub subject_name: Option<String>,
+    /// Key algorithm.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub algorithm: Option<String>,
+    /// Issuer private key id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub issuer_private_key_id: Option<String>,
+    /// Issuer certificate id.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub issuer_certificate_id: Option<String>,
+    /// Validity in days.
+    #[serde(default, deserialize_with = "lenient_number")]
+    pub number_of_days: usize,
+    /// Tags.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub tags: Vec<String>,
+}
+
 #[wasm_bindgen]
 pub fn certify_ttlv_request(
-    certificate_id: Option<String>,
-    certificate_signing_request_format: Option<String>,
     certificate_signing_request: Option<Vec<u8>>,
-    public_key_id_to_certify: Option<String>,
-    certificate_id_to_re_certify: Option<String>,
-    generate_key_pair: bool,
-    subject_name: Option<String>,
-    algorithm: Option<String>,
-    issuer_private_key_id: Option<String>,
-    issuer_certificate_id: Option<String>,
-    number_of_days: usize,
     certificate_extensions: Option<Vec<u8>>,
-    tags: Vec<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CertifyTtlvRequestOptions {
+        certificate_id,
+        certificate_signing_request_format,
+        public_key_id_to_certify,
+        certificate_id_to_re_certify,
+        generate_key_pair,
+        subject_name,
+        algorithm,
+        issuer_private_key_id,
+        issuer_certificate_id,
+        number_of_days,
+        tags,
+    } = serde_wasm_bindgen::from_value(options)
+        .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let certificate_id = none_if_empty(certificate_id);
@@ -2158,21 +2871,44 @@ pub fn certify_ttlv_request(
     let issuer_certificate_id = none_if_empty(issuer_certificate_id);
     let algorithm = Algorithm::from_str(&algorithm.unwrap_or_else(|| "rsa4096".to_owned()))
         .map_err(|e| JsValue::from(e.to_string()))?;
+    let source = if let Some(request) = certificate_signing_request {
+        CertificationSource::Csr {
+            request,
+            format: certificate_signing_request_format,
+        }
+    } else if let Some(id) = public_key_id_to_certify {
+        CertificationSource::PublicKey {
+            id,
+            subject_name: subject_name.ok_or_else(|| {
+                JsValue::from("subject name is required when certifying a public key")
+            })?,
+        }
+    } else if let Some(certificate_id) = certificate_id_to_re_certify {
+        CertificationSource::ReCertify { certificate_id }
+    } else if generate_key_pair {
+        CertificationSource::GenerateKeyPair {
+            subject_name: subject_name.ok_or_else(|| {
+                JsValue::from("subject name is required when generating a keypair")
+            })?,
+            algorithm,
+        }
+    } else {
+        return Err(JsValue::from(
+            "Supply a certificate signing request, a public key id or an existing certificate id \
+             or request a keypair to be generated",
+        ));
+    };
     let request = build_certify_request(
         vendor_id,
-        &certificate_id,
-        &certificate_signing_request_format,
-        &certificate_signing_request,
-        &public_key_id_to_certify,
-        &certificate_id_to_re_certify,
-        generate_key_pair,
-        &subject_name,
-        algorithm,
-        &issuer_private_key_id,
-        &issuer_certificate_id,
-        number_of_days,
-        &certificate_extensions,
-        &tags,
+        &CertifyRequestParams {
+            certificate_id,
+            source,
+            issuer_private_key_id,
+            issuer_certificate_id,
+            number_of_days,
+            certificate_extensions,
+            tags,
+        },
     )
     .map_err(|e| JsValue::from(e.to_string()))?;
     to_wasm_ttlv(&request)
@@ -2186,10 +2922,9 @@ wasm_response_parser!(parse_certify_ttlv_response, CertifyResponse);
 /// replaces in-place), this sends the dedicated KMIP `ReCertify` operation
 /// that creates a **new certificate** with a fresh UID and links the old and
 /// new certificates via `ReplacedObjectLink` / `ReplacementObjectLink`.
-#[allow(clippy::needless_pass_by_value)]
 #[wasm_bindgen]
 pub fn re_certify_ttlv_request(
-    certificate_id_to_re_certify: String,
+    certificate_id_to_re_certify: &str,
     issuer_private_key_id: Option<String>,
     issuer_certificate_id: Option<String>,
     number_of_days: usize,
@@ -2201,11 +2936,11 @@ pub fn re_certify_ttlv_request(
     let issuer_certificate_id = none_if_empty(issuer_certificate_id);
     let request = build_re_certify_request(
         vendor_id,
-        &certificate_id_to_re_certify,
+        certificate_id_to_re_certify,
         &issuer_private_key_id,
         &issuer_certificate_id,
         number_of_days,
-        &tags,
+        tags,
     )
     .map_err(|e| JsValue::from(e.to_string()))?;
     to_wasm_ttlv(&request)
@@ -2216,6 +2951,7 @@ wasm_response_parser!(parse_re_certify_ttlv_response, ReCertifyResponse);
 // Attributes request
 
 /// Returns the canonical list of attribute key strings used to enrich KMIP Locate results.
+///
 /// Sourced from [`cosmian_kms_client_utils::attributes_utils::LOCATE_ENRICH_ATTRIBUTE_KEYS`] —
 /// single source of truth defined next to `parse_selected_attributes_flatten`.
 #[wasm_bindgen]
@@ -2259,20 +2995,18 @@ pub fn get_attributes_ttlv_request_with_options(
     to_wasm_ttlv(&request)
 }
 
-#[allow(clippy::needless_pass_by_value)]
 #[wasm_bindgen]
 pub fn parse_get_attributes_ttlv_response(
     response: &str,
     selected_attributes: Vec<String>,
 ) -> Result<JsValue, JsValue> {
-    let selected_attributes: Vec<&str> = selected_attributes.iter().map(String::as_str).collect();
     let ttlv: TTLV = serde_json::from_str(response).map_err(|e| JsValue::from(e.to_string()))?;
     let GetAttributesResponse {
         unique_identifier: _,
         attributes,
-    } = from_ttlv(ttlv).map_err(|e| JsValue::from(e.to_string()))?;
+    } = from_ttlv(&ttlv).map_err(|e| JsValue::from(e.to_string()))?;
     let results =
-        parse_selected_attributes_flatten(&get_vendor_id(), &attributes, &selected_attributes)
+        parse_selected_attributes_flatten(&get_vendor_id(), &attributes, selected_attributes)
             .map_err(|e| JsValue::from(e.to_string()))?;
     Ok(serde_wasm_bindgen::to_value(&results)?)
 }
@@ -2305,22 +3039,43 @@ wasm_response_parser!(parse_set_attribute_ttlv_response, SetAttributeResponse);
 /// * `unique_identifier` — The UID of the object to update.
 /// * `vendor_id` — The vendor identification string (e.g. `"cosmian"`).
 /// * `attr_name` — The vendor attribute name (e.g. `"x-cosmian-crypto-officer-ceremony"`).
-/// * `attr_value` — The string value; serialized as `VendorAttributeValue::TextString`.
+/// * `attr_type` — The value type, one of the `ckms` types: `text`, `integer`, `long-integer`,
+///   `big-integer`, `bytes` (hex), `boolean`, `date-time` (Unix seconds), `interval` or
+///   `date-time-extended`. Locate matches on the type, so it must be the one to search with.
+/// * `attr_value` — The value, in the format of `attr_type`.
 #[wasm_bindgen]
 pub fn set_vendor_attribute_ttlv_request(
     unique_identifier: String,
     vendor_id: &str,
     attr_name: &str,
+    attr_type: &str,
     attr_value: &str,
 ) -> Result<JsValue, JsValue> {
     let attr = Attribute::VendorAttribute(VendorAttribute {
         vendor_identification: vendor_id.to_owned(),
         attribute_name: attr_name.to_owned(),
-        attribute_value: VendorAttributeValue::TextString(attr_value.to_owned()),
+        attribute_value: parse_vendor_attribute_value(attr_type, attr_value)
+            .map_err(JsValue::from)?,
     });
     let request = SetAttribute {
         unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier)),
         new_attribute: attr,
+    };
+    to_wasm_ttlv(&request)
+}
+
+/// Build a `SetAttribute` request that sets one custom attribute given as
+/// `VENDOR:NAME=[TYPE:]VALUE`, the syntax of `ckms --vendor-attribute`.
+#[wasm_bindgen]
+pub fn set_vendor_attribute_spec_ttlv_request(
+    unique_identifier: String,
+    vendor_attribute: &str,
+) -> Result<JsValue, JsValue> {
+    let request = SetAttribute {
+        unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier)),
+        new_attribute: Attribute::VendorAttribute(
+            parse_vendor_attribute(vendor_attribute).map_err(JsValue::from)?,
+        ),
     };
     to_wasm_ttlv(&request)
 }
@@ -2335,6 +3090,7 @@ pub fn modify_attribute_ttlv_request(
     let attribute = build_selected_attribute(attribute_name, attribute_value)
         .map_err(|e| JsValue::from(e.to_string()))?;
     let request = ModifyAttribute {
+        current_attribute: None,
         unique_identifier: Some(unique_identifier),
         new_attribute: attribute,
     };
@@ -2440,8 +3196,6 @@ pub fn get_hash_algorithms() -> Result<JsValue, JsValue> {
 /// `SHA3224`, `SHA3256`, `SHA3384`, `SHA3512`.
 #[wasm_bindgen]
 pub fn hash_ttlv_request(data: &[u8], hashing_algorithm: &str) -> Result<JsValue, JsValue> {
-    use kmip_0::kmip_types::HashingAlgorithm;
-
     let algorithm = match hashing_algorithm {
         "SHA256" => HashingAlgorithm::SHA256,
         "SHA384" => HashingAlgorithm::SHA384,
@@ -2462,6 +3216,126 @@ pub fn hash_ttlv_request(data: &[u8], hashing_algorithm: &str) -> Result<JsValue
             ..CryptographicParameters::default()
         },
         data: Some(data.to_vec()),
+        ..Default::default()
+    };
+    to_wasm_ttlv(&request)
+}
+
+wasm_response_parser!(parse_hash_ttlv_response, HashResponse);
+
+/// MAC flavours the KMS supports, as `(value, label)`.
+const MAC_TYPES: [(&str, &str); 3] = [
+    ("HMAC", "HMAC"),
+    ("AES-CMAC", "AES-CMAC"),
+    ("AES-GMAC", "AES-GMAC"),
+];
+
+/// HMAC hash functions, as `(value, label, algorithm)`; the single source of the list and of the parsing.
+const MAC_HASHES: [(&str, &str, HashingAlgorithm); 9] = [
+    ("SHA1", "SHA-1", HashingAlgorithm::SHA1),
+    ("SHA224", "SHA-224", HashingAlgorithm::SHA224),
+    ("SHA256", "SHA-256", HashingAlgorithm::SHA256),
+    ("SHA384", "SHA-384", HashingAlgorithm::SHA384),
+    ("SHA512", "SHA-512", HashingAlgorithm::SHA512),
+    ("SHA3224", "SHA3-224", HashingAlgorithm::SHA3224),
+    ("SHA3256", "SHA3-256", HashingAlgorithm::SHA3256),
+    ("SHA3384", "SHA3-384", HashingAlgorithm::SHA3384),
+    ("SHA3512", "SHA3-512", HashingAlgorithm::SHA3512),
+];
+
+/// Returns the MAC types (`HMAC`, `AES-CMAC`, `AES-GMAC`) as `{ value, label }` options.
+#[wasm_bindgen]
+pub fn get_mac_types() -> Result<JsValue, JsValue> {
+    let options: Vec<AlgoOption> = MAC_TYPES
+        .iter()
+        .map(|&(value, label)| AlgoOption {
+            value: value.to_owned(),
+            label: label.to_owned(),
+        })
+        .collect();
+    serde_wasm_bindgen::to_value(&options).map_err(|e| JsValue::from(e.to_string()))
+}
+
+/// Returns the HMAC hashing algorithms as `{ value, label }` options.
+#[wasm_bindgen]
+pub fn get_mac_hashing_algorithms() -> Result<JsValue, JsValue> {
+    let options: Vec<AlgoOption> = MAC_HASHES
+        .iter()
+        .map(|&(value, label, _)| AlgoOption {
+            value: value.to_owned(),
+            label: label.to_owned(),
+        })
+        .collect();
+    serde_wasm_bindgen::to_value(&options).map_err(|e| JsValue::from(e.to_string()))
+}
+
+/// HMAC selects the hash; AES-CMAC and AES-GMAC select the AES block cipher mode and take no hash.
+fn mac_cryptographic_parameters(
+    mac_type: &str,
+    hashing_algorithm: Option<String>,
+) -> Result<CryptographicParameters, JsValue> {
+    let aes_mode = |mode| CryptographicParameters {
+        block_cipher_mode: Some(mode),
+        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+        ..CryptographicParameters::default()
+    };
+    match mac_type {
+        "HMAC" => {
+            let name = hashing_algorithm
+                .ok_or_else(|| JsValue::from("HMAC requires a hashing algorithm"))?;
+            let hash = MAC_HASHES
+                .iter()
+                .find(|&&(value, _, _)| value == name.as_str())
+                .map(|&(_, _, hash)| hash)
+                .ok_or_else(|| {
+                    JsValue::from(format!("Unsupported HMAC hashing algorithm: {name}"))
+                })?;
+            Ok(CryptographicParameters {
+                hashing_algorithm: Some(hash),
+                ..CryptographicParameters::default()
+            })
+        }
+        "AES-CMAC" => Ok(aes_mode(BlockCipherMode::CMAC)),
+        "AES-GMAC" => Ok(aes_mode(BlockCipherMode::GCM)),
+        other => Err(JsValue::from(format!("Unsupported MAC type: {other}"))),
+    }
+}
+
+/// Build a KMIP `MAC` TTLV request (single part).
+///
+/// `mac_type` is one of [`get_mac_types`]; `hashing_algorithm` one of
+/// [`get_mac_hashing_algorithms`], required by `HMAC` and omitted (`undefined`) for AES MACs.
+#[wasm_bindgen]
+pub fn mac_ttlv_request(
+    unique_identifier: &str,
+    data: &[u8],
+    mac_type: &str,
+    hashing_algorithm: Option<String>,
+) -> Result<JsValue, JsValue> {
+    let request = MAC {
+        unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier.to_owned())),
+        cryptographic_parameters: Some(mac_cryptographic_parameters(mac_type, hashing_algorithm)?),
+        data: Some(data.to_vec()),
+        ..MAC::default()
+    };
+    to_wasm_ttlv(&request)
+}
+
+/// Build a KMIP `MACVerify` TTLV request (single part); `mac_data` is the MAC to check
+/// (for AES-GMAC, the IV followed by the tag).
+#[wasm_bindgen]
+pub fn mac_verify_ttlv_request(
+    unique_identifier: &str,
+    data: &[u8],
+    mac_data: &[u8],
+    mac_type: &str,
+    hashing_algorithm: Option<String>,
+) -> Result<JsValue, JsValue> {
+    let request = MACVerify {
+        unique_identifier: UniqueIdentifier::TextString(unique_identifier.to_owned()),
+        cryptographic_parameters: Some(mac_cryptographic_parameters(mac_type, hashing_algorithm)?),
+        data: data.to_vec(),
+        mac_data: mac_data.to_vec(),
         correlation_value: None,
         init_indicator: None,
         final_indicator: None,
@@ -2469,37 +3343,96 @@ pub fn hash_ttlv_request(data: &[u8], hashing_algorithm: &str) -> Result<JsValue
     to_wasm_ttlv(&request)
 }
 
-wasm_response_parser!(parse_hash_ttlv_response, HashResponse);
+/// Options for [`derive_key_ttlv_request`]; field names match the former positional parameters.
+#[derive(Deserialize, Serialize)]
+pub struct DeriveKeyTtlvRequestOptions {
+    /// Unique identifier of the base key.
+    pub base_key_id: String,
+    /// `PBKDF2`, `HKDF` or `NIST800-108-C`.
+    pub derivation_method: String,
+    /// PBKDF2 iteration count.
+    #[serde(default, deserialize_with = "lenient_number")]
+    pub iteration_count: i32,
+    /// Hashing algorithm, e.g. `SHA256`.
+    pub hashing_algorithm: String,
+    /// Output key algorithm, e.g. `aes`.
+    pub symmetric_algorithm: String,
+    /// Output key length in bits.
+    #[serde(default, deserialize_with = "lenient_number")]
+    pub cryptographic_length: usize,
+    /// Optional unique identifier for the derived key.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub derived_key_id: Option<String>,
+    /// `NIST800-108-C` only: the operator counter (0 to 4294967295).
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub counter: Option<u32>,
+    /// `NIST800-108-C` only: the label, UTF-8, at most 64 bytes, no NUL byte.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub label: Option<String>,
+    /// `NIST800-108-C` only: the distribution key that wraps the derived key.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub wrapping_key_id: Option<String>,
+}
 
 /// Build a KMIP `DeriveKey` TTLV request.
 ///
 /// Derives a new symmetric key from an existing key or secret data object.
 ///
-/// - `base_key_id`: unique identifier of the source key or secret data.
-/// - `derivation_method`: `"PBKDF2"` or `"HKDF"`.
 /// - `salt`: salt bytes (required).
-/// - `iteration_count`: number of iterations, used for PBKDF2 (ignored for HKDF).
 /// - `initialization_vector`: optional IV bytes.
-/// - `hashing_algorithm`: one of `SHA256`, `SHA384`, `SHA512`, `SHA3256`, etc.
-/// - `symmetric_algorithm`: output key algorithm, e.g. `"aes"`.
-/// - `cryptographic_length`: output key length in bits (e.g. `256`).
-/// - `derived_key_id`: optional unique identifier for the newly derived key.
-#[allow(clippy::too_many_arguments)]
+/// - `options`: `DeriveKeyTtlvRequestOptions` (`base_key_id`, `derivation_method`
+///   `"PBKDF2"`/`"HKDF"`/`"NIST800-108-C"`, `iteration_count`, `hashing_algorithm`,
+///   `symmetric_algorithm`, `cryptographic_length`, `derived_key_id`, and for NIST800-108-C
+///   `counter`, `label` and `wrapping_key_id`; `salt` and `initialization_vector` are ignored
+///   by that method).
 #[wasm_bindgen]
 pub fn derive_key_ttlv_request(
-    base_key_id: &str,
-    derivation_method: &str,
-    salt: Vec<u8>,
-    iteration_count: i32,
+    salt: &[u8],
     initialization_vector: Option<Vec<u8>>,
-    hashing_algorithm: &str,
-    symmetric_algorithm: &str,
-    cryptographic_length: usize,
-    derived_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
     use kmip_0::kmip_types::{CryptographicUsageMask, HashingAlgorithm};
 
+    let DeriveKeyTtlvRequestOptions {
+        base_key_id,
+        derivation_method,
+        iteration_count,
+        hashing_algorithm,
+        symmetric_algorithm,
+        cryptographic_length,
+        derived_key_id,
+        counter,
+        label,
+        wrapping_key_id,
+    } = serde_wasm_bindgen::from_value(options)
+        .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?;
+    let salt = salt.to_vec();
     let derived_key_id = none_if_empty(derived_key_id);
+    if matches!(
+        derivation_method.to_uppercase().as_str(),
+        "NIST800-108-C" | "NIST800_108C"
+    ) {
+        let counter =
+            counter.ok_or_else(|| JsValue::from_str("counter is required with NIST800-108-C"))?;
+        let wrapping_key_id = none_if_empty(wrapping_key_id)
+            .ok_or_else(|| JsValue::from_str("wrapping_key_id is required with NIST800-108-C"))?;
+        let algorithm = SymmetricAlgorithm::from_str(&symmetric_algorithm)
+            .map_err(|e| JsValue::from_str(&format!("Invalid symmetric algorithm: {e}")))?;
+        let request = nist800_108c_derive_key_request(
+            get_vendor_id().as_str(),
+            &Nist800108cDerivation {
+                base_key_id: &base_key_id,
+                counter,
+                label: label.as_deref().unwrap_or_default(),
+                wrapping_key_id: &wrapping_key_id,
+                length_in_bits: cryptographic_length,
+                algorithm,
+                derived_key_id: derived_key_id.as_deref(),
+            },
+        )
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        return to_wasm_ttlv(&request);
+    }
     let method = match derivation_method.to_uppercase().as_str() {
         "PBKDF2" => DerivationMethod::PBKDF2,
         "HKDF" => DerivationMethod::HKDF,
@@ -2525,7 +3458,7 @@ pub fn derive_key_ttlv_request(
         }
     };
 
-    let sym_algo = SymmetricAlgorithm::from_str(symmetric_algorithm)
+    let sym_algo = SymmetricAlgorithm::from_str(&symmetric_algorithm)
         .map_err(|e| JsValue::from_str(&format!("Invalid symmetric algorithm: {e}")))?;
     let (length_bits, _, crypto_algorithm) =
         prepare_sym_key_elements(Some(cryptographic_length), &None, sym_algo)
@@ -2536,9 +3469,9 @@ pub fn derive_key_ttlv_request(
             hashing_algorithm: Some(hash_alg),
             ..CryptographicParameters::default()
         }),
-        initialization_vector,
+        initialization_vector: initialization_vector.map(Into::into),
         derivation_data: None,
-        salt: Some(salt),
+        salt: Some(salt.into()),
         iteration_count: Some(iteration_count),
     };
 
@@ -2557,18 +3490,54 @@ pub fn derive_key_ttlv_request(
         ..Attributes::default()
     };
 
-    let request = DeriveKey {
-        object_type: ObjectType::SymmetricKey,
-        object_unique_identifier: UniqueIdentifier::TextString(base_key_id.to_owned()),
-        derivation_method: method,
+    let request = DeriveKey::new_single_base(
+        ObjectType::SymmetricKey,
+        UniqueIdentifier::TextString(base_key_id),
+        method,
         derivation_parameters,
         attributes,
-    };
+    );
 
     to_wasm_ttlv(&request)
 }
 
 wasm_response_parser!(parse_derive_key_ttlv_response, DeriveKeyResponse);
+
+/// Build a KMIP `DeriveKey` TTLV request for asymmetric (X25519 ECDH) key agreement.
+///
+/// Derives a shared secret from a local X25519 private key and a peer's X25519
+/// public key. The result is always persisted as a `SecretData` object of 256
+/// bits (32 bytes); it is not usable directly as a symmetric key and should be
+/// expanded (e.g. via HKDF) before use.
+///
+/// - `private_key_id`: unique identifier of the local X25519 private key.
+/// - `peer_public_key_id`: unique identifier of the peer's X25519 public key.
+/// - `derived_key_id`: optional unique identifier for the newly derived secret data.
+#[wasm_bindgen]
+pub fn derive_key_asymmetric_ttlv_request(
+    private_key_id: &str,
+    peer_public_key_id: &str,
+    derived_key_id: Option<String>,
+) -> Result<JsValue, JsValue> {
+    let derived_key_id = none_if_empty(derived_key_id);
+
+    let attributes = Attributes {
+        object_type: Some(ObjectType::SecretData),
+        unique_identifier: derived_key_id.map(UniqueIdentifier::TextString),
+        ..Attributes::default()
+    };
+
+    let request = DeriveKey::new_asymmetric(
+        UniqueIdentifier::TextString(private_key_id.to_owned()),
+        UniqueIdentifier::TextString(peer_public_key_id.to_owned()),
+        DerivationParameters::default(),
+        attributes,
+    );
+
+    to_wasm_ttlv(&request)
+}
+
+wasm_response_parser!(parse_derive_key_asymmetric_ttlv_response, DeriveKeyResponse);
 
 // ── ReKey (symmetric key rotation) ───────────────────────────────────────────
 
@@ -2638,7 +3607,7 @@ pub fn set_rotate_name_ttlv_request(
 ) -> Result<JsValue, JsValue> {
     let request = SetAttribute {
         unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier)),
-        new_attribute: Attribute::RotateName(name),
+        new_attribute: Attribute::RotateName(name.into()),
     };
     to_wasm_ttlv(&request)
 }
@@ -2663,12 +3632,12 @@ pub fn parse_rotation_policy_response(response: &str) -> Result<JsValue, JsValue
     let GetAttributesResponse {
         unique_identifier: _,
         attributes,
-    } = from_ttlv(ttlv).map_err(|e| JsValue::from(e.to_string()))?;
+    } = from_ttlv(&ttlv).map_err(|e| JsValue::from(e.to_string()))?;
 
     let policy = RotationPolicyDto {
         interval: attributes.rotate_interval.unwrap_or(0),
         offset: attributes.rotate_offset.unwrap_or(0),
-        name: attributes.rotate_name.clone(),
+        name: attributes.rotate_name.and_then(|rn| rn.rotate_name_value),
         generation: attributes.rotate_generation.unwrap_or(0),
         date: attributes.rotate_date.map(|d| d.to_string()),
     };

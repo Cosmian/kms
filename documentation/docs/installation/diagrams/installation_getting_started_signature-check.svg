@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="436" viewBox="0 0 820 436" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Verifying the GPG signature of a downloaded release package</title>
+  <desc id="d">The administrator downloads the package and its .asc signature from package.cosmian.com, imports the Eviden public key with gpg, then runs gpg --verify. A good signature prints Good signature from Eviden KMS Release; on a mismatch the package must not be used.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="45" y="16" width="210" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="335" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="595" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="150" y1="68" x2="150" y2="420"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="420"/>
+    <line class="life" x1="670" y1="68" x2="670" y2="420"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M410 112H150" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M150 160H410" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 224H670" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 272H670" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M670 336H410" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="45" y="16" width="210" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="45" y="16" width="210" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-cloud" x="64" y="34" width="20" height="20"/>
+    <text class="t" x="92" y="49">package.cosmian.com</text>
+    <rect x="335" y="16" width="150" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="335" y="16" width="150" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-user" x="347" y="34" width="20" height="20"/>
+    <text class="t" x="375" y="49">Administrator</text>
+    <rect x="595" y="16" width="150" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="595" y="16" width="150" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-key" x="645" y="34" width="20" height="20"/>
+    <text class="t" x="673" y="49">gpg</text>
+    <rect x="150" y="364" width="520" height="32" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="280" y="104" text-anchor="middle">Download package and .asc</text>
+    <circle cx="432" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="280" y="152" text-anchor="middle">Package and signature file</text>
+    <circle cx="128" cy="160" r="10" fill="#f14611"/>
+    <text class="num" x="128" y="164" text-anchor="middle">2</text>
+    <text class="lbl" x="540" y="200" text-anchor="middle">gpg --import cosmian-kms-public.asc</text>
+    <text class="lbl" x="540" y="216" text-anchor="middle">(from GitHub, or in the DMG)</text>
+    <circle cx="388" cy="224" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="228" text-anchor="middle">3</text>
+    <text class="lbl" x="540" y="264" text-anchor="middle">gpg --verify &lt;package&gt;.asc &lt;package&gt;</text>
+    <circle cx="388" cy="272" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="276" text-anchor="middle">4</text>
+    <text class="lbl" x="540" y="312" text-anchor="middle">Good signature from</text>
+    <text class="lbl" x="540" y="328" text-anchor="middle">"Eviden KMS Release"</text>
+    <circle cx="692" cy="336" r="10" fill="#f14611"/>
+    <text class="num" x="692" y="340" text-anchor="middle">5</text>
+    <text class="s" x="410" y="384" text-anchor="middle">Signature does not match: do not use the package</text>
+  </g>
+</svg>

@@ -6,6 +6,8 @@ All endpoints accept a JSON body and return a JSON object with a single `result`
 
 The `ckms tokenize` CLI command wraps each of these endpoints if you prefer working from the command line.
 
+![Anonymization: a client calls the stateless tokenize API of the KMS](diagrams/anonymization_overview.svg)
+
 ## Endpoints
 
 ### Hash

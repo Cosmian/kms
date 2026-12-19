@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="328" viewBox="0 0 820 328" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">AWS Fargate deployment: client, ALB, ECS Fargate container and security groups</title>
+  <desc id="d">The KMS CLI client sends HTTP on port 80 to the ALB in the public subnet, which forwards to the container on port 9998 inside ECS Fargate. Two security groups, SG-ALB and SG-ECS, control the ALB and the container.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="264" y="92" width="208" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="548" y="100" width="212" height="64" rx="10"/>
+    </clipPath>
+    <symbol id="i-k8s" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/>
+        <path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>
+      </g>
+    </symbol>
+    <symbol id="i-lb" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="9.5" width="5" height="5" rx="1"/>
+        <path d="M8 12h4M12 5.5v13M12 5.5h4M12 12h4M12 18.5h4"/>
+        <rect x="16" y="3.5" width="5" height="4" rx="1"/>
+        <rect x="16" y="10" width="5" height="4" rx="1"/>
+        <rect x="16" y="16.5" width="5" height="4" rx="1"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="232" y="16" width="572" height="296" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="244" y="36" fill="#6e7781">AWS CLOUD</text>
+    <rect class="zone" x="516" y="52" width="276" height="144" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="528" y="72" fill="#f14611">ECS FARGATE (PRIVATE/PUBLIC)</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M160 132L264 132" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M472 132L548 132" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M368 236L368 172" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M654 236L654 164" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="100" width="144" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="21" y="122" width="20" height="20"/>
+    <text class="t" x="49" y="129">Client Station</text>
+    <text class="s" x="49" y="145">(KMS CLI)</text>
+    <rect x="264" y="92" width="208" height="80" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="264" y="92" width="208" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-lb" x="301" y="124" width="20" height="20"/>
+    <text class="t" x="329" y="123">ALB</text>
+    <text class="s" x="329" y="139">(Public Subnet)</text>
+    <text class="s" x="329" y="155">Listener Port 80</text>
+    <rect x="548" y="100" width="212" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="548" y="100" width="212" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-k8s" x="606" y="124" width="20" height="20"/>
+    <text class="t" x="634" y="131">Container</text>
+    <text class="s" x="634" y="147">Port 9998</text>
+    <rect x="264" y="236" width="208" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-shield" x="301" y="254" width="20" height="20"/>
+    <text class="t" x="329" y="261">Security Group</text>
+    <text class="s" x="329" y="277">(SG-ALB)</text>
+    <rect x="548" y="236" width="212" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-shield" x="587" y="254" width="20" height="20"/>
+    <text class="t" x="615" y="261">Security Group</text>
+    <text class="s" x="615" y="277">(SG-ECS)</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="176" y="121" width="71" height="22" rx="9"/>
+    <text class="lbl" x="212" y="137" text-anchor="middle" fill="#1a1a1a">HTTP :80</text>
+    <rect class="pill" x="332" y="193" width="71" height="22" rx="9"/>
+    <text class="lbl" x="368" y="209" text-anchor="middle" fill="#1a1a1a">controls</text>
+    <rect class="pill" x="618" y="205" width="71" height="22" rx="9"/>
+    <text class="lbl" x="654" y="221" text-anchor="middle" fill="#1a1a1a">controls</text>
+  </g>
+</svg>

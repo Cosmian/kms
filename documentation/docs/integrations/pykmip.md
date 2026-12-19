@@ -3,6 +3,8 @@
 The Eviden KMS strives to be compatible with the PyKMIP client library, which is widely used for KMIP protocol interactions.
 This document provides a comprehensive guide to testing and validating PyKMIP compatibility with the Eviden KMS server.
 
+![The PyKMIP test suite runs KMIP operations against the KMS socket server](diagrams/pykmip_overview.svg)
+
 ## Overview
 
 | Item | Details |
@@ -453,4 +455,5 @@ python scripts/pykmip_client.py \
 - [TLS Configuration](../configuration/tls.md)
 - [Authentication](../configuration/authentication.md)
 - [PyKMIP Official Documentation](https://pykmip.readthedocs.io/)
+- [KMIP compliance tests (ovh/kmip-go)](kmip_go.md)
 - [Eviden KMS Server Documentation](../index.md)

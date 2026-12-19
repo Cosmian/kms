@@ -76,21 +76,21 @@ export const ATTRIBUTE_REGISTRY: AttributeEntry[] = [
     },
 
     // ── Cryptographic properties ──────────────────────────────────────────────
+    // Cryptographic Algorithm/Length are server-managed (KMIP 2.1 §4.13, §4.15):
+    // shown only in the Get selector.
     {
         value: "cryptographic_algorithm",
-        deleteValue: "CryptographicAlgorithm",
         label: "Cryptographic Algorithm",
         inputType: "algorithm",
-        writable: true,
-        deletable: true,
+        writable: false,
+        deletable: false,
     },
     {
         value: "cryptographic_length",
-        deleteValue: "CryptographicLength",
         label: "Cryptographic Length",
         inputType: "number",
-        writable: true,
-        deletable: true,
+        writable: false,
+        deletable: false,
     },
     {
         value: "key_usage",
@@ -301,6 +301,25 @@ export const ATTRIBUTE_REGISTRY: AttributeEntry[] = [
         deletable: true,
     },
 ];
+
+/**
+ * Pseudo attribute name of the Set page that sets a custom (vendor) attribute. It is not part of
+ * ATTRIBUTE_REGISTRY, so Modify, Delete and Get do not offer it.
+ */
+export const VENDOR_ATTRIBUTE_OPTION = "vendor_attribute";
+
+/** Value types of a custom attribute; same list as `ckms attributes set --attribute-type`. */
+export const VENDOR_ATTRIBUTE_TYPES = [
+    "text",
+    "integer",
+    "long-integer",
+    "big-integer",
+    "bytes",
+    "boolean",
+    "date-time",
+    "interval",
+    "date-time-extended",
+] as const;
 
 /** Attributes the user may Set or Modify on a KMIP object. */
 export const SET_MODIFY_ATTRIBUTES = ATTRIBUTE_REGISTRY.filter((a) => a.writable);

@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="304" viewBox="0 0 820 304" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">The PyKMIP test suite runs KMIP operations against the KMS socket server</title>
+  <desc id="d">The test runner script activates the Python environment and runs pykmip_client.py, which reads pykmip.conf and sends KMIP operations over TCP with mutual TLS on port 5696 to the KMS socket server configured by kms.toml.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="232" y="44" width="248" height="95" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="634" y="44" width="160" height="79" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="480" height="270" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="28" y="36" fill="#1565c0">TEST SUITE (SCRIPTS/)</text>
+    <rect class="zone" x="624" y="16" width="180" height="270" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="636" y="36" fill="#f14611">EVIDEN KMS (NON-FIPS)</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M192 90L232 90" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M480 90L634 90" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M356 176L356 137" marker-end="url(#ah)"/>
+    <path class="edge" d="M714 176L714 121" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="32" y="44" width="160" height="93" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="45" y="57" width="20" height="20"/>
+    <text class="t" x="71" y="73">test_pykmip.sh</text>
+    <text class="s" x="112" y="91" text-anchor="middle">activates .venv</text>
+    <text class="s" x="112" y="107" text-anchor="middle">checks prerequisites</text>
+    <text class="s" x="112" y="123" text-anchor="middle">runs with a timeout</text>
+    <rect x="232" y="44" width="248" height="95" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="232" y="44" width="248" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="282" y="59" width="20" height="20"/>
+    <text class="t" x="308" y="75">pykmip_client.py</text>
+    <text class="s" x="356" y="93" text-anchor="middle">PyKMIP client</text>
+    <text class="s" x="356" y="109" text-anchor="middle">12 operations</text>
+    <text class="s" x="356" y="125" text-anchor="middle">JSON output</text>
+    <rect x="232" y="176" width="248" height="93" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="301" y="189" width="20" height="20"/>
+    <text class="t" x="327" y="205">pykmip.conf</text>
+    <text class="s" x="356" y="223" text-anchor="middle">host, port 5696</text>
+    <text class="s" x="356" y="239" text-anchor="middle">client cert, key and CA</text>
+    <text class="s" x="356" y="255" text-anchor="middle">kmip_version</text>
+    <rect x="634" y="44" width="160" height="79" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="634" y="44" width="160" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="651" y="59" width="20" height="20"/>
+    <text class="t" x="677" y="75">Socket server</text>
+    <text class="s" x="714" y="93" text-anchor="middle">KMIP, port 5696</text>
+    <text class="s" x="714" y="109" text-anchor="middle">mutual TLS</text>
+    <rect x="634" y="176" width="160" height="93" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="670" y="189" width="20" height="20"/>
+    <text class="t" x="696" y="205">kms.toml</text>
+    <text class="s" x="714" y="223" text-anchor="middle">socket_server_start</text>
+    <text class="s" x="714" y="239" text-anchor="middle">TLS cert and key</text>
+    <text class="s" x="714" y="255" text-anchor="middle">clients_ca_cert_file</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="520" y="71" width="80" height="38" rx="9"/>
+    <text class="lbl" x="560" y="87" text-anchor="middle" fill="#1a1a1a">KMIP over</text>
+    <text class="lbl" x="560" y="103" text-anchor="middle" fill="#1a1a1a">TCP/TLS</text>
+  </g>
+</svg>

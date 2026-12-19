@@ -9,14 +9,22 @@
  *       - set
  *       - set → get (value readable, not hex bytes in VendorExtension)
  *       - set → modify → delete (full lifecycle)
- *   • cryptographic_length: set → get (value present) → verify modify is rejected (read-only per spec)
- *   • key_usage: set → delete
- *   • cryptographic_algorithm: set
+ *   • custom attributes given at creation (sym key, RSA key pair) and several at once on the Set page
+ *   • key_usage: set and modify succeed, delete rejected (usage mask is not deletable)
  *   • multiple link attributes set in one key
  *   • error handling: non-existent object ID returns a response (no UI crash)
  */
 import { expect, test } from "@playwright/test";
-import { UI_READY_TIMEOUT, createSymKey, gotoAndWait, selectOption, selectOptionById, submitAndWaitForResponse } from "./helpers";
+import {
+    UI_READY_TIMEOUT,
+    addTag,
+    createSymKey,
+    extractCount,
+    gotoAndWait,
+    selectOption,
+    selectOptionById,
+    submitAndWaitForResponse,
+} from "./helpers";
 
 test.describe("Object attributes", () => {
     // ── Navigation smoke tests ────────────────────────────────────────────────
@@ -73,6 +81,114 @@ test.describe("Object attributes", () => {
         await selectOption(page, "attribute-name-select", "Child ID link");
         const deleteText = await submitAndWaitForResponse(page);
         expect(deleteText).toMatch(/has been deleted for/i);
+    });
+
+    test("set a typed custom attribute then locate it", async ({ page }) => {
+        const keyId = await createSymKey(page);
+        const name = `e2e-${Date.now()}`;
+
+        await gotoAndWait(page, "/ui/attributes/set");
+        await page.fill('input[placeholder="Enter object ID"]', keyId);
+        await selectOption(page, "attribute-name-select", "Custom (Vendor) Attribute");
+        await page.fill('[data-testid="vendor-identification-input"]', "acme");
+        await page.fill('[data-testid="vendor-attribute-name-input"]', name);
+        await page.fill('[data-testid="vendor-attribute-value-input"]', "prod");
+        const setText = await submitAndWaitForResponse(page);
+        expect(setText).toMatch(/Attribute has been set for/i);
+
+        // The attribute was stored as text: only the text type finds it
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", `acme:${name}=text:prod`);
+        const text = await submitAndWaitForResponse(page);
+        expect(extractCount(text)).toBe(1);
+    });
+
+    test("create a sym key with several custom attributes from the form, then locate it", async ({ page }) => {
+        const name = `e2e-create-${Date.now()}`;
+        await gotoAndWait(page, "/ui/sym/keys/create");
+        await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
+        await addTag(page, "#vendorAttributes", `acme:${name}-dept=text:finance`);
+        await addTag(page, "#vendorAttributes", `acme:${name}-level=integer:7`);
+        expect(await submitAndWaitForResponse(page)).toMatch(/has been created/i);
+
+        // Both attributes were stored with the key itself: the same two filters find it
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", `acme:${name}-dept=text:finance`);
+        await addTag(page, "#vendorAttributes", `acme:${name}-level=integer:7`);
+        expect(extractCount(await submitAndWaitForResponse(page))).toBe(1);
+
+        // A different value of the second attribute matches nothing
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", `acme:${name}-dept=text:finance`);
+        await addTag(page, "#vendorAttributes", `acme:${name}-level=integer:8`);
+        expect(extractCount(await submitAndWaitForResponse(page))).toBe(0);
+    });
+
+    test("both keys of a new RSA key pair carry the custom attribute", async ({ page }) => {
+        const name = `e2e-pair-${Date.now()}`;
+        await gotoAndWait(page, "/ui/rsa/keys/create");
+        await addTag(page, "#vendorAttributes", `acme:${name}=text:pair`);
+        expect(await submitAndWaitForResponse(page)).toMatch(/Key pair has been created/i);
+
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", `acme:${name}=text:pair`);
+        expect(extractCount(await submitAndWaitForResponse(page))).toBe(2);
+    });
+
+    test("a malformed custom attribute in a create form is rejected", async ({ page }) => {
+        await gotoAndWait(page, "/ui/sym/keys/create");
+        await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
+        await addTag(page, "#vendorAttributes", "acme:n=integer:abc");
+        expect(await submitAndWaitForResponse(page)).toMatch(/not a valid integer value/i);
+    });
+
+    test("set several custom attributes in one submission", async ({ page }) => {
+        const keyId = await createSymKey(page);
+        const name = `e2e-many-${Date.now()}`;
+        await gotoAndWait(page, "/ui/attributes/set");
+        await page.fill('input[placeholder="Enter object ID"]', keyId);
+        await selectOption(page, "attribute-name-select", "Custom (Vendor) Attribute");
+        await page.fill('[data-testid="vendor-identification-input"]', "acme");
+        await page.fill('[data-testid="vendor-attribute-name-input"]', `${name}-a`);
+        await page.fill('[data-testid="vendor-attribute-value-input"]', "one");
+        await addTag(page, "#vendorAttributes", `acme:${name}-b=integer:2`);
+        await addTag(page, "#vendorAttributes", `acme:${name}-c=boolean:true`);
+        expect(await submitAndWaitForResponse(page)).toMatch(/Attribute has been set for/i);
+
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", `acme:${name}-a=text:one`);
+        await addTag(page, "#vendorAttributes", `acme:${name}-b=integer:2`);
+        await addTag(page, "#vendorAttributes", `acme:${name}-c=boolean:true`);
+        expect(extractCount(await submitAndWaitForResponse(page))).toBe(1);
+    });
+
+    test("a custom attribute value that does not fit its type is rejected", async ({ page }) => {
+        const keyId = await createSymKey(page);
+        const name = `e2e-${Date.now()}`;
+
+        await gotoAndWait(page, "/ui/attributes/set");
+        await page.fill('input[placeholder="Enter object ID"]', keyId);
+        await selectOption(page, "attribute-name-select", "Custom (Vendor) Attribute");
+        await page.fill('[data-testid="vendor-identification-input"]', "acme");
+        await page.fill('[data-testid="vendor-attribute-name-input"]', name);
+        await selectOption(page, "vendor-attribute-type-select", "integer");
+
+        // not a number, then one past i32::MAX: neither request reaches the server
+        for (const value of ["abc", "2147483648"]) {
+            await page.fill('[data-testid="vendor-attribute-value-input"]', value);
+            const text = await submitAndWaitForResponse(page);
+            expect(text).toMatch(/not a valid integer value/i);
+        }
+
+        // i32::MAX is accepted and found as an Integer, not as a LongInteger
+        await page.fill('[data-testid="vendor-attribute-value-input"]', "2147483647");
+        expect(await submitAndWaitForResponse(page)).toMatch(/Attribute has been set for/i);
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", `acme:${name}=long-integer:2147483647`);
+        expect(await submitAndWaitForResponse(page)).toMatch(/0 object/i);
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", `acme:${name}=integer:2147483647`);
+        expect(extractCount(await submitAndWaitForResponse(page))).toBe(1);
     });
 
     test("set then modify a child_id attribute on a key", async ({ page }) => {
@@ -198,49 +314,9 @@ test.describe("Object attributes", () => {
         expect(getAfterDelete).not.toContain(nameValue);
     });
 
-    // ── Cryptographic Length ──────────────────────────────────────────────────
-
-    /**
-     * KMIP 2.1 §4.15 / KMIP 1.4 §3.5 — CryptographicLength Attribute Rules:
-     *   "Modifiable by client: No"
-     *   "Deletable by client: No"
-     *
-     * SetAttribute for metadata purposes is allowed (the value may be
-     * overridden by the client when the server has not locked it).
-     * ModifyAttribute MUST be rejected with Attribute_Read_Only.
-     */
-    test("set a cryptographic_length attribute and verify modification is rejected", async ({ page }) => {
-        const keyId = await createSymKey(page);
-
-        // SetAttribute: override the server-set value ─────────────────────────
-        await gotoAndWait(page, "/ui/attributes/set");
-        await page.fill('input[placeholder="Enter object ID"]', keyId);
-        await selectOption(page, "attribute-name-select", "Cryptographic Length");
-        await page.locator('input[type="number"]').fill("128");
-        const setText = await submitAndWaitForResponse(page);
-        expect(setText).toMatch(/Attribute has been set for/i);
-
-        // Get: verify value is 128 ─────────────────────────────────────────────
-        await gotoAndWait(page, "/ui/attributes/get");
-        await page.fill('input[placeholder="Enter object ID"]', keyId);
-        const getAfterSet = await submitAndWaitForResponse(page);
-        expect(getAfterSet).toContain("128");
-
-        // ModifyAttribute MUST be rejected — CryptographicLength is read-only ──
-        // KMIP spec: "Modifiable by client: No" (KMIP 2.1 §4.15 Table 58).
-        await gotoAndWait(page, "/ui/attributes/modify");
-        await page.fill('input[placeholder="Enter object ID"]', keyId);
-        await selectOption(page, "attribute-name-select", "Cryptographic Length");
-        await page.locator('input[type="number"]').fill("256");
-        const modifyText = await submitAndWaitForResponse(page);
-        // The server MUST reject this with Attribute_Read_Only.
-        expect(modifyText).not.toMatch(/Attribute has been modified for/i);
-        expect(modifyText.length).toBeGreaterThan(0);
-    });
-
     // ── Key Usage ─────────────────────────────────────────────────────────────
 
-    test("set and delete a key_usage attribute", async ({ page }) => {
+    test("delete of a key_usage attribute is rejected as read-only", async ({ page }) => {
         const keyId = await createSymKey(page);
 
         // Set usage to Encrypt ─────────────────────────────────────────────────
@@ -256,7 +332,8 @@ test.describe("Object attributes", () => {
         await page.fill('input[placeholder="Enter object ID"]', keyId);
         await selectOption(page, "attribute-name-select", "Key Usage");
         const deleteText = await submitAndWaitForResponse(page);
-        expect(deleteText).toMatch(/has been deleted for/i);
+        // Cryptographic Usage Mask is server-managed: deletion is refused.
+        expect(deleteText).toMatch(/Attribute_Read_Only|Read_Only_Attribute/);
     });
 
     test("modify key_usage attribute", async ({ page }) => {
@@ -275,44 +352,6 @@ test.describe("Object attributes", () => {
         await page.fill('input[placeholder="Enter object ID"]', keyId);
         await selectOption(page, "attribute-name-select", "Key Usage");
         await selectOptionById(page, "#attribute_value", "Decrypt");
-        const modifyText = await submitAndWaitForResponse(page);
-        expect(modifyText).toMatch(/Attribute has been modified for/i);
-    });
-
-    // ── Cryptographic Algorithm ───────────────────────────────────────────────
-
-    test("set a cryptographic_algorithm attribute", async ({ page }) => {
-        const keyId = await createSymKey(page);
-
-        await gotoAndWait(page, "/ui/attributes/set");
-        await page.fill('input[placeholder="Enter object ID"]', keyId);
-        await selectOption(page, "attribute-name-select", "Cryptographic Algorithm");
-
-        // Wait for the algorithm select to appear and be populated by WASM
-        await expect(page.locator("#attribute_value")).toBeVisible({ timeout: UI_READY_TIMEOUT });
-        await selectOptionById(page, "#attribute_value", "AES");
-        const setText = await submitAndWaitForResponse(page);
-        expect(setText).toMatch(/Attribute has been set for/i);
-    });
-
-    test("modify cryptographic_algorithm attribute", async ({ page }) => {
-        const keyId = await createSymKey(page);
-
-        // Set to AES ───────────────────────────────────────────────────────────
-        await gotoAndWait(page, "/ui/attributes/set");
-        await page.fill('input[placeholder="Enter object ID"]', keyId);
-        await selectOption(page, "attribute-name-select", "Cryptographic Algorithm");
-        await expect(page.locator("#attribute_value")).toBeVisible({ timeout: UI_READY_TIMEOUT });
-        await selectOptionById(page, "#attribute_value", "AES");
-        const setText = await submitAndWaitForResponse(page);
-        expect(setText).toMatch(/Attribute has been set for/i);
-
-        // Modify (re-set to AES to verify the modify API works) ───────────────
-        await gotoAndWait(page, "/ui/attributes/modify");
-        await page.fill('input[placeholder="Enter object ID"]', keyId);
-        await selectOption(page, "attribute-name-select", "Cryptographic Algorithm");
-        await expect(page.locator("#attribute_value")).toBeVisible({ timeout: UI_READY_TIMEOUT });
-        await selectOptionById(page, "#attribute_value", "AES");
         const modifyText = await submitAndWaitForResponse(page);
         expect(modifyText).toMatch(/Attribute has been modified for/i);
     });

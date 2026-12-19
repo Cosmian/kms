@@ -4,10 +4,11 @@ pub mod ml_kem;
 pub mod slh_dsa;
 
 use std::{
-    ffi::{CString, c_char},
+    ffi::{CStr, CString},
     ptr,
 };
 
+use cosmian_crypto_core::bytes_ser_de::Serializable;
 use cosmian_kmip::{
     kmip_0::kmip_types::CryptographicUsageMask,
     kmip_2_1::{
@@ -21,263 +22,264 @@ use cosmian_kmip::{
         },
     },
 };
+use foreign_types::ForeignType;
+use openssl::{
+    pkey::{PKey, Private, Public},
+    pkey_ctx::PkeyCtx,
+};
 use zeroize::Zeroizing;
 
-use crate::{crypto::KeyPair, error::CryptoError};
+use crate::{
+    crypto::{KeyPair, KeyPairIdentity, KmsRng},
+    error::CryptoError,
+};
 
-/// RAII guard for an owned `EVP_PKEY` pointer — calls `EVP_PKEY_free` on drop.
-///
-/// `PKey<T>` from the `openssl` crate offers the same guarantee, but constructing
-/// it from a raw pointer requires importing the `ForeignType` trait from
-/// `foreign_types_shared` which is not a direct workspace dependency. This thin
-/// wrapper achieves the same RAII semantics without the extra dependency.
-pub(crate) struct PKeyGuard(pub(crate) *mut openssl_sys::EVP_PKEY);
+/// A KEM result: `(shared secret, encapsulation)`.
+pub type KemEncapsulation = (Zeroizing<Vec<u8>>, Zeroizing<Vec<u8>>);
 
-/// RAII guard for an owned `BIO` pointer — calls `BIO_free_all` on drop.
-///
-/// Ensures the BIO memory is freed even if the code reading its contents
-/// panics (e.g. an OOM abort in `to_vec()`), eliminating a resource leak
-/// in `evp_pkey_to_pkcs8_der` / `evp_pkey_to_spki_der`.
-struct BioGuard(*mut openssl_sys::BIO);
-
-impl Drop for BioGuard {
-    #[expect(unsafe_code)]
-    fn drop(&mut self) {
-        // SAFETY: pointer was checked for null before wrapping; BIO_free_all
-        // accepts null as a documented no-op, so double-drop is also safe.
-        unsafe { openssl_sys::BIO_free_all(self.0) }
-    }
+/// Pack a KEM result as the `Data` of a KMIP `Encrypt` response: the serialized
+/// `(shared secret, encapsulation)` tuple. The encapsulation is a KEM ciphertext, not an
+/// IV/counter/nonce, so `IVCounterNonce` stays empty for every KEM.
+pub fn pack_kem_encapsulation(
+    shared_secret: Zeroizing<Vec<u8>>,
+    encapsulation: Zeroizing<Vec<u8>>,
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    (shared_secret, encapsulation).serialize().map_err(|e| {
+        CryptoError::ConversionError(format!("failed serializing the KEM encapsulation: {e}"))
+    })
 }
 
-impl PKeyGuard {
-    pub(crate) const fn as_ptr(&self) -> *mut openssl_sys::EVP_PKEY {
-        self.0
-    }
-}
-
-impl Drop for PKeyGuard {
-    #[expect(unsafe_code)]
-    fn drop(&mut self) {
-        unsafe {
-            openssl_sys::EVP_PKEY_free(self.0);
-        }
-    }
+/// Inverse of [`pack_kem_encapsulation`]: returns `(shared secret, encapsulation)`.
+pub fn unpack_kem_encapsulation(data: &[u8]) -> Result<KemEncapsulation, CryptoError> {
+    KemEncapsulation::deserialize(data).map_err(|e| {
+        CryptoError::ConversionError(format!(
+            "the KEM response data is not a (shared secret, encapsulation) tuple: {e}"
+        ))
+    })
 }
 
 /// Result of [`pqc_keygen`]: (private PKCS#8 DER, public SPKI DER, key bits).
 type PqcKeygenResult = (Zeroizing<Vec<u8>>, Vec<u8>, u32);
 
-/// Serialize an `EVP_PKEY` to PKCS#8 DER (private key).
-#[expect(unsafe_code)]
-fn evp_pkey_to_pkcs8_der(pkey: *mut openssl_sys::EVP_PKEY) -> Result<Vec<u8>, CryptoError> {
-    unsafe {
-        let bio = openssl_sys::BIO_new(openssl_sys::BIO_s_mem());
-        if bio.is_null() {
-            return Err(CryptoError::Default("BIO_new failed".to_owned()));
-        }
-        // SAFETY: BioGuard frees the BIO on drop — even if to_vec() panics
-        // with OOM later in this function, preventing a resource leak.
-        let _bio_guard = BioGuard(bio);
+/// Generate deterministic seed bytes for PQC key generation.
+///
+/// Returns `seed_len` random bytes from `KmsRng`, in a zeroizing buffer.
+///
+/// When `rng` is supplied to [`pqc_keygen`], seeds of 64 bytes (ML-KEM) or 32 bytes
+/// (ML-DSA) are drawn from this function and injected into OpenSSL's keygen context.
+///
+/// # Arguments
+/// * `rng` - The KMS RNG instance
+/// * `seed_len` - Desired seed length in bytes
+///
+/// # Returns
+/// A `Zeroizing<Vec<u8>>` containing cryptographically random seed bytes that
+/// are automatically zeroed on drop, preventing accidental leakage of entropy state.
+pub fn generate_pqc_seed(rng: &KmsRng, seed_len: usize) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    rng.random_vec(seed_len)
+        .map_err(|e| CryptoError::Default(format!("PQC seed generation failed: {e}")))
+}
 
-        if openssl_sys::i2d_PrivateKey_bio(bio, pkey) != 1 {
+/// Algorithm name and seed length (bytes) of the algorithms OpenSSL derives from a seed:
+/// ML-KEM takes a 64-byte seed (FIPS 203 §7.1), ML-DSA a 32-byte seed (FIPS 204 §6.1).
+fn seeded_key_type(algorithm_name: &str) -> Option<(&'static CStr, usize)> {
+    Some(match algorithm_name {
+        "ML-KEM-512" => (c"ML-KEM-512", 64),
+        "ML-KEM-768" => (c"ML-KEM-768", 64),
+        "ML-KEM-1024" => (c"ML-KEM-1024", 64),
+        "ML-DSA-44" => (c"ML-DSA-44", 32),
+        "ML-DSA-65" => (c"ML-DSA-65", 32),
+        "ML-DSA-87" => (c"ML-DSA-87", 32),
+        _ => return None,
+    })
+}
+
+/// Derive an ML-KEM or ML-DSA key pair from `seed` with `EVP_PKEY_fromdata` and the `seed`
+/// parameter; the provider's import runs the pairwise consistency test.
+///
+/// Upstream tracking: `PKey::private_key_from_seed` is gated on `ossl350`, which `openssl-sys`
+/// derives from the OpenSSL headers it is compiled against, not from the OpenSSL that
+/// `crate/crypto/build.rs` builds afterwards; use it once that holds (Issue #1251).
+#[expect(
+    unsafe_code,
+    reason = "EVP_PKEY_fromdata with a seed parameter has no ungated safe rust-openssl binding (#1251)"
+)]
+fn pqc_keygen_seeded(
+    name: &CStr,
+    seed: &[u8],
+    propquery: Option<&CStr>,
+) -> Result<PKey<Private>, CryptoError> {
+    // OSSL_PARAM_OCTET_STRING is 5 and OSSL_PARAM_UNMODIFIED is (size_t)-1.
+    let params = [
+        openssl_sys::OSSL_PARAM {
+            key: c"seed".as_ptr(),
+            data_type: 5,
+            data: seed.as_ptr().cast_mut().cast::<std::ffi::c_void>(),
+            data_size: seed.len(),
+            return_size: usize::MAX,
+        },
+        openssl_sys::OSSL_PARAM {
+            key: ptr::null(),
+            data_type: 0,
+            data: ptr::null_mut(),
+            data_size: 0,
+            return_size: 0,
+        },
+    ];
+    // SAFETY: `name`, `propquery` (when `Some`), `seed` and `params` are valid for the duration
+    // of each call; the context is owned by `PkeyCtx` and freed on every return path, and a
+    // non-null `raw_pkey` returned by `EVP_PKEY_fromdata` is owned by `PKey`.
+    unsafe {
+        openssl_sys::init();
+        let ctx = openssl_sys::EVP_PKEY_CTX_new_from_name(
+            ptr::null_mut(),
+            name.as_ptr(),
+            propquery.map_or(ptr::null(), CStr::as_ptr),
+        );
+        if ctx.is_null() {
             return Err(CryptoError::Default(format!(
-                "i2d_PKCS8PrivateKeyInfo_bio failed: {}",
+                "EVP_PKEY_CTX_new_from_name failed for {name:?}: {}",
                 openssl::error::ErrorStack::get()
             )));
         }
-        let mut ptr: *mut c_char = ptr::null_mut();
-        let len = openssl_sys::BIO_get_mem_data(bio, ptr::from_mut(&mut ptr));
-        if len <= 0 || ptr.is_null() {
-            return Err(CryptoError::Default("BIO_get_mem_data failed".to_owned()));
+        let ctx = PkeyCtx::<Private>::from_ptr(ctx);
+        if openssl_sys::EVP_PKEY_fromdata_init(ctx.as_ptr()) <= 0 {
+            return Err(CryptoError::Default(format!(
+                "EVP_PKEY_fromdata_init failed for {name:?}: {}",
+                openssl::error::ErrorStack::get()
+            )));
         }
-        // Propagate length overflow as an error rather than silently returning
-        // an empty slice (would only happen on 32-bit targets with >2 GB keys).
-        let len_usize = usize::try_from(len)
-            .map_err(|e| CryptoError::Default(format!("BIO data length overflow: {e}")))?;
-        // Copy the bytes *before* _bio_guard drops — the slice borrows BIO
-        // internal memory, so it must not outlive the BIO.
-        let der = std::slice::from_raw_parts(ptr.cast::<u8>(), len_usize).to_vec();
-        Ok(der)
-        // _bio_guard drops here, freeing the BIO.
+        let mut raw_pkey: *mut openssl_sys::EVP_PKEY = ptr::null_mut();
+        if openssl_sys::EVP_PKEY_fromdata(
+            ctx.as_ptr(),
+            &raw mut raw_pkey,
+            openssl_sys::EVP_PKEY_KEYPAIR,
+            params.as_ptr().cast_mut(),
+        ) <= 0
+            || raw_pkey.is_null()
+        {
+            return Err(CryptoError::Default(format!(
+                "seeded PQC key generation failed for {name:?}: {}",
+                openssl::error::ErrorStack::get()
+            )));
+        }
+        Ok(PKey::from_ptr(raw_pkey))
     }
 }
 
-/// Serialize an `EVP_PKEY` to `SubjectPublicKeyInfo` DER (public key).
-#[expect(unsafe_code)]
-fn evp_pkey_to_spki_der(pkey: *mut openssl_sys::EVP_PKEY) -> Result<Vec<u8>, CryptoError> {
-    unsafe {
-        let bio = openssl_sys::BIO_new(openssl_sys::BIO_s_mem());
-        if bio.is_null() {
-            return Err(CryptoError::Default("BIO_new failed".to_owned()));
-        }
-        // SAFETY: BioGuard frees the BIO on drop — even if to_vec() panics
-        // with OOM later in this function, preventing a resource leak.
-        let _bio_guard = BioGuard(bio);
-
-        if openssl_sys::i2d_PUBKEY_bio(bio, pkey) != 1 {
-            return Err(CryptoError::Default(format!(
-                "i2d_PUBKEY_bio failed: {}",
-                openssl::error::ErrorStack::get()
-            )));
-        }
-        let mut ptr: *mut c_char = ptr::null_mut();
-        let len = openssl_sys::BIO_get_mem_data(bio, ptr::from_mut(&mut ptr));
-        if len <= 0 || ptr.is_null() {
-            return Err(CryptoError::Default("BIO_get_mem_data failed".to_owned()));
-        }
-        // Propagate length overflow as an error rather than silently returning
-        // an empty slice (would only happen on 32-bit targets with >2 GB keys).
-        let len_usize = usize::try_from(len)
-            .map_err(|e| CryptoError::Default(format!("BIO data length overflow: {e}")))?;
-        // Copy the bytes *before* _bio_guard drops — the slice borrows BIO
-        // internal memory, so it must not outlive the BIO.
-        let der = std::slice::from_raw_parts(ptr.cast::<u8>(), len_usize).to_vec();
-        Ok(der)
-        // _bio_guard drops here, freeing the BIO.
-    }
-}
-
-/// Extract the raw private key bytes from an `EVP_PKEY`.
-#[expect(unsafe_code)]
-fn evp_pkey_get_raw_private(pkey: *mut openssl_sys::EVP_PKEY) -> Result<Vec<u8>, CryptoError> {
-    unsafe {
-        let mut len: usize = 0;
-        if openssl_sys::EVP_PKEY_get_raw_private_key(pkey, ptr::null_mut(), &raw mut len) != 1 {
-            return Err(CryptoError::Default(format!(
-                "EVP_PKEY_get_raw_private_key (size) failed: {}",
-                openssl::error::ErrorStack::get()
-            )));
-        }
-        let mut buf = vec![0_u8; len];
-        let expected = len;
-        if openssl_sys::EVP_PKEY_get_raw_private_key(pkey, buf.as_mut_ptr(), &raw mut len) != 1 {
-            return Err(CryptoError::Default(format!(
-                "EVP_PKEY_get_raw_private_key (data) failed: {}",
-                openssl::error::ErrorStack::get()
-            )));
-        }
-        if len != expected {
-            return Err(CryptoError::Default(format!(
-                "EVP_PKEY_get_raw_private_key: size mismatch (expected {expected}, got {len})"
-            )));
-        }
-        Ok(buf)
-    }
-}
-
-/// Extract the raw public key bytes from an `EVP_PKEY`.
-#[expect(unsafe_code)]
-fn evp_pkey_get_raw_public(pkey: *mut openssl_sys::EVP_PKEY) -> Result<Vec<u8>, CryptoError> {
-    unsafe {
-        let mut len: usize = 0;
-        if openssl_sys::EVP_PKEY_get_raw_public_key(pkey, ptr::null_mut(), &raw mut len) != 1 {
-            return Err(CryptoError::Default(format!(
-                "EVP_PKEY_get_raw_public_key (size) failed: {}",
-                openssl::error::ErrorStack::get()
-            )));
-        }
-        let mut buf = vec![0_u8; len];
-        let expected = len;
-        if openssl_sys::EVP_PKEY_get_raw_public_key(pkey, buf.as_mut_ptr(), &raw mut len) != 1 {
-            return Err(CryptoError::Default(format!(
-                "EVP_PKEY_get_raw_public_key (data) failed: {}",
-                openssl::error::ErrorStack::get()
-            )));
-        }
-        if len != expected {
-            return Err(CryptoError::Default(format!(
-                "EVP_PKEY_get_raw_public_key: size mismatch (expected {expected}, got {len})"
-            )));
-        }
-        Ok(buf)
-    }
-}
-
-/// Generate a PQC key pair using OpenSSL `EVP_PKEY_Q_keygen`.
-#[expect(unsafe_code)]
-fn pqc_keygen(algorithm_name: &str) -> Result<PqcKeygenResult, CryptoError> {
+/// Generate a key pair by algorithm name with OpenSSL's internal DRBG.
+///
+/// Upstream tracking: `EVP_PKEY_Q_keygen` is used until `rust-openssl` offers keygen by
+/// algorithm name (Issue #1251, upstream PRs #2649, #2646, #2636, #2611).
+#[expect(
+    unsafe_code,
+    reason = "EVP_PKEY_Q_keygen has no safe rust-openssl binding (#1251)"
+)]
+fn pqc_keygen_unseeded(
+    algorithm_name: &str,
+    propquery: Option<&CStr>,
+) -> Result<PKey<Private>, CryptoError> {
     let name = CString::new(algorithm_name)
         .map_err(|e| CryptoError::Default(format!("invalid algorithm name: {e}")))?;
-
+    // SAFETY: `name` and `propquery` (when `Some`) are valid NUL-terminated strings that
+    // outlive the call; a null propq selects OpenSSL defaults. The returned non-null key is
+    // owned by `PKey`.
     unsafe {
-        let raw = openssl_sys::EVP_PKEY_Q_keygen(ptr::null_mut(), ptr::null(), name.as_ptr());
+        let raw = openssl_sys::EVP_PKEY_Q_keygen(
+            ptr::null_mut(),
+            propquery.map_or(ptr::null(), CStr::as_ptr),
+            name.as_ptr(),
+        );
         if raw.is_null() {
             return Err(CryptoError::Default(format!(
                 "EVP_PKEY_Q_keygen failed for {algorithm_name}: {}",
                 openssl::error::ErrorStack::get()
             )));
         }
-        // Take ownership: freed automatically on drop, even if subsequent calls error.
-        let pkey = PKeyGuard(raw);
-
-        let bits = u32::try_from(openssl_sys::EVP_PKEY_bits(pkey.as_ptr())).map_err(|e| {
-            CryptoError::Default(format!("EVP_PKEY_bits returned negative value: {e}"))
-        })?;
-
-        let private_der = evp_pkey_to_pkcs8_der(pkey.as_ptr())?;
-        let public_der = evp_pkey_to_spki_der(pkey.as_ptr())?;
-
-        Ok((Zeroizing::from(private_der), public_der, bits))
+        Ok(PKey::from_ptr(raw))
     }
+}
+
+/// Convert an optional string slice propquery to an optional `CString`.
+fn parse_propquery(propquery: Option<&str>) -> Result<Option<CString>, CryptoError> {
+    propquery
+        .map(|pq| {
+            CString::new(pq)
+                .map_err(|e| CryptoError::Default(format!("invalid propquery string: {e}")))
+        })
+        .transpose()
+}
+
+/// Generate a PQC key pair, seeded from `KmsRng` when possible.
+///
+/// When `rng` is `Some`:
+/// - ML-KEM draws a 64-byte seed from `KmsRng` (FIPS 203 §7.1 / OpenSSL `ml_kem_kmgmt.c`).
+/// - ML-DSA draws a 32-byte seed from `KmsRng` (FIPS 204 §6.1 / OpenSSL `ml_dsa_kmgmt.c`).
+///
+/// Seeded keys come from `EVP_PKEY_fromdata` with the `seed` parameter. SLH-DSA, whose seed parameter
+/// OpenSSL documents as testing-only (`EVP_PKEY-SLH-DSA(7)`), and every call with `rng`
+/// `None` use OpenSSL's internal DRBG through [`pqc_keygen_unseeded`].
+fn pqc_keygen(
+    algorithm_name: &str,
+    rng: Option<&KmsRng>,
+    propquery: Option<&str>,
+) -> Result<PqcKeygenResult, CryptoError> {
+    let propq_c = parse_propquery(propquery)?;
+    let safe_pkey = match (rng, seeded_key_type(algorithm_name)) {
+        (Some(rng), Some((key_type, seed_len))) => {
+            let seed = generate_pqc_seed(rng, seed_len)?;
+            pqc_keygen_seeded(key_type, &seed, propq_c.as_deref())?
+        }
+        _ => pqc_keygen_unseeded(algorithm_name, propq_c.as_deref())?,
+    };
+
+    let bits = safe_pkey.bits();
+    let private_der = safe_pkey
+        .private_key_to_pkcs8()
+        .map_err(|e| CryptoError::Default(format!("private_key_to_pkcs8 failed: {e}")))?;
+    let public_der = safe_pkey
+        .public_key_to_der()
+        .map_err(|e| CryptoError::Default(format!("public_key_to_der failed: {e}")))?;
+
+    Ok((Zeroizing::from(private_der), public_der, bits))
 }
 
 /// Generate a PQC key pair and extract raw key bytes (for algorithms that don't
 /// support DER serialization, such as hybrid KEMs).
-#[expect(unsafe_code)]
-fn pqc_keygen_raw(algorithm_name: &str) -> Result<PqcKeygenResult, CryptoError> {
-    let name = CString::new(algorithm_name)
-        .map_err(|e| CryptoError::Default(format!("invalid algorithm name: {e}")))?;
+///
+/// `rng` is unused for hybrid KEMs: OpenSSL 3.6.5 generates composite keys atomically
+/// without exposing a seed parameter (see `mlx_kmgmt.c`).
+fn pqc_keygen_raw(
+    algorithm_name: &str,
+    rng: Option<&KmsRng>,
+    propquery: Option<&str>,
+) -> Result<PqcKeygenResult, CryptoError> {
+    let _ = rng;
+    let propq_c = parse_propquery(propquery)?;
+    let safe_pkey = pqc_keygen_unseeded(algorithm_name, propq_c.as_deref())?;
+    let bits = safe_pkey.bits();
+    let private_raw = safe_pkey
+        .raw_private_key()
+        .map_err(|e| CryptoError::Default(format!("raw_private_key failed: {e}")))?;
+    let public_raw = safe_pkey
+        .raw_public_key()
+        .map_err(|e| CryptoError::Default(format!("raw_public_key failed: {e}")))?;
 
-    unsafe {
-        let raw = openssl_sys::EVP_PKEY_Q_keygen(ptr::null_mut(), ptr::null(), name.as_ptr());
-        if raw.is_null() {
-            return Err(CryptoError::Default(format!(
-                "EVP_PKEY_Q_keygen failed for {algorithm_name}: {}",
-                openssl::error::ErrorStack::get()
-            )));
-        }
-        // Take ownership: freed automatically on drop, even if subsequent calls error.
-        let pkey = PKeyGuard(raw);
-
-        let bits = u32::try_from(openssl_sys::EVP_PKEY_bits(pkey.as_ptr())).map_err(|e| {
-            CryptoError::Default(format!("EVP_PKEY_bits returned negative value: {e}"))
-        })?;
-
-        let private_raw = evp_pkey_get_raw_private(pkey.as_ptr())?;
-        let public_raw = evp_pkey_get_raw_public(pkey.as_ptr())?;
-
-        Ok((Zeroizing::from(private_raw), public_raw, bits))
-    }
+    Ok((Zeroizing::from(private_raw), public_raw, bits))
 }
 
-// FFI declarations for OpenSSL 3.x _ex raw key loading functions
-// (not available in openssl-sys crate)
-#[expect(unsafe_code)]
-unsafe extern "C" {
-    fn EVP_PKEY_new_raw_public_key_ex(
-        libctx: *mut openssl_sys::OSSL_LIB_CTX,
-        keytype: *const std::ffi::c_char,
-        propq: *const std::ffi::c_char,
-        key: *const u8,
-        keylen: usize,
-    ) -> *mut openssl_sys::EVP_PKEY;
-
-    fn EVP_PKEY_new_raw_private_key_ex(
-        libctx: *mut openssl_sys::OSSL_LIB_CTX,
-        keytype: *const std::ffi::c_char,
-        propq: *const std::ffi::c_char,
-        key: *const u8,
-        keylen: usize,
-    ) -> *mut openssl_sys::EVP_PKEY;
-}
-
-/// Load a raw public key into a `PKeyGuard` using the algorithm name.
-/// The returned guard owns the allocation and frees it on drop.
-#[expect(unsafe_code)]
+/// Load a raw public key by algorithm name.
+///
+/// Upstream tracking: `openssl::pkey::PKey::public_key_from_raw_bytes_ex` takes a `KeyType`,
+/// which has no hybrid KEM value (Issue #1251); `EVP_PKEY_new_raw_public_key_ex` is used.
+#[expect(
+    unsafe_code,
+    reason = "KeyType has no hybrid KEM value for public_key_from_raw_bytes_ex (#1251)"
+)]
 pub(crate) fn load_raw_public_key(
     algorithm_name: &str,
     raw_bytes: &[u8],
-) -> Result<PKeyGuard, CryptoError> {
+) -> Result<PKey<Public>, CryptoError> {
     // Guard: an empty slice has a dangling .as_ptr(); passing it to C is UB.
     if raw_bytes.is_empty() {
         return Err(CryptoError::Default(format!(
@@ -286,8 +288,11 @@ pub(crate) fn load_raw_public_key(
     }
     let name = CString::new(algorithm_name)
         .map_err(|e| CryptoError::Default(format!("invalid algorithm name: {e}")))?;
+    // SAFETY: `name` is a valid NUL-terminated CString and `raw_bytes` is non-empty (checked
+    // above); a null libctx/propq selects OpenSSL defaults. The returned non-null key is
+    // owned by `PKey`.
     unsafe {
-        let raw = EVP_PKEY_new_raw_public_key_ex(
+        let raw = openssl_sys::EVP_PKEY_new_raw_public_key_ex(
             ptr::null_mut(),
             name.as_ptr(),
             ptr::null(),
@@ -300,17 +305,22 @@ pub(crate) fn load_raw_public_key(
                 openssl::error::ErrorStack::get()
             )));
         }
-        Ok(PKeyGuard(raw))
+        Ok(PKey::from_ptr(raw))
     }
 }
 
-/// Load a raw private key into a `PKeyGuard` using the algorithm name.
-/// The returned guard owns the allocation and frees it on drop.
-#[expect(unsafe_code)]
+/// Load a raw private key by algorithm name.
+///
+/// Upstream tracking: `openssl::pkey::PKey::private_key_from_raw_bytes_ex` takes a `KeyType`,
+/// which has no hybrid KEM value (Issue #1251); `EVP_PKEY_new_raw_private_key_ex` is used.
+#[expect(
+    unsafe_code,
+    reason = "KeyType has no hybrid KEM value for private_key_from_raw_bytes_ex (#1251)"
+)]
 pub(crate) fn load_raw_private_key(
     algorithm_name: &str,
     raw_bytes: &[u8],
-) -> Result<PKeyGuard, CryptoError> {
+) -> Result<PKey<Private>, CryptoError> {
     // Guard: an empty slice has a dangling .as_ptr(); passing it to C is UB.
     if raw_bytes.is_empty() {
         return Err(CryptoError::Default(format!(
@@ -319,8 +329,11 @@ pub(crate) fn load_raw_private_key(
     }
     let name = CString::new(algorithm_name)
         .map_err(|e| CryptoError::Default(format!("invalid algorithm name: {e}")))?;
+    // SAFETY: `name` is a valid NUL-terminated CString and `raw_bytes` is non-empty (checked
+    // above); a null libctx/propq selects OpenSSL defaults. The returned non-null key is
+    // owned by `PKey`.
     unsafe {
-        let raw = EVP_PKEY_new_raw_private_key_ex(
+        let raw = openssl_sys::EVP_PKEY_new_raw_private_key_ex(
             ptr::null_mut(),
             name.as_ptr(),
             ptr::null(),
@@ -333,10 +346,43 @@ pub(crate) fn load_raw_private_key(
                 openssl::error::ErrorStack::get()
             )));
         }
-        Ok(PKeyGuard(raw))
+        Ok(PKey::from_ptr(raw))
     }
 }
 
+/// Convert a PQC private key from PKCS#8 DER to raw bytes.
+///
+/// Completely safe implementation using native `openssl::pkey::PKey` methods (Issue #894).
+pub fn pqc_private_key_pkcs8_to_raw(pkcs8_der: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    if pkcs8_der.is_empty() {
+        return Err(CryptoError::Default(
+            "pqc_private_key_pkcs8_to_raw: empty PKCS#8 DER input".to_owned(),
+        ));
+    }
+    let pkey = PKey::private_key_from_der(pkcs8_der)
+        .map_err(|e| CryptoError::Default(format!("pqc_private_key_pkcs8_to_raw: {e}")))?;
+    let raw = pkey
+        .raw_private_key()
+        .map_err(|e| CryptoError::Default(format!("pqc_private_key_pkcs8_to_raw: {e}")))?;
+    Ok(raw)
+}
+
+/// Convert a PQC public key from SPKI DER to raw bytes.
+///
+/// Completely safe implementation using native `openssl::pkey::PKey` methods (Issue #894).
+pub fn pqc_public_key_spki_to_raw(spki_der: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    if spki_der.is_empty() {
+        return Err(CryptoError::Default(
+            "pqc_public_key_spki_to_raw: empty SPKI DER input".to_owned(),
+        ));
+    }
+    let pkey = PKey::public_key_from_der(spki_der)
+        .map_err(|e| CryptoError::Default(format!("pqc_public_key_spki_to_raw: {e}")))?;
+    let raw = pkey
+        .raw_public_key()
+        .map_err(|e| CryptoError::Default(format!("pqc_public_key_spki_to_raw: {e}")))?;
+    Ok(raw)
+}
 /// Map a `CryptographicAlgorithm` to the OpenSSL algorithm name string.
 fn ml_kem_algorithm_name(algorithm: CryptographicAlgorithm) -> Result<&'static str, CryptoError> {
     match algorithm {
@@ -367,7 +413,13 @@ fn hybrid_kem_algorithm_name(
 ) -> Result<&'static str, CryptoError> {
     match algorithm {
         CryptographicAlgorithm::X25519MLKEM768 => Ok("X25519MLKEM768"),
+        #[cfg(feature = "non-fips")]
         CryptographicAlgorithm::X448MLKEM1024 => Ok("X448MLKEM1024"),
+        #[cfg(not(feature = "non-fips"))]
+        CryptographicAlgorithm::X448MLKEM1024 => Err(CryptoError::NotSupported(
+            "X448MLKEM1024 is not available in a FIPS build: the OpenSSL FIPS provider does not serve it"
+                .to_owned(),
+        )),
         other => Err(CryptoError::Default(format!(
             "Not a hybrid KEM algorithm: {other:?}"
         ))),
@@ -395,23 +447,49 @@ fn slh_dsa_algorithm_name(algorithm: CryptographicAlgorithm) -> Result<&'static 
     }
 }
 
-/// Build a KMIP key pair from key bytes.
-#[expect(clippy::too_many_arguments)]
-fn create_pqc_key_pair(
-    vendor_id: &str,
-    private_key_der: &Zeroizing<Vec<u8>>,
-    public_key_der: &[u8],
+/// Raw key material of a freshly generated PQC key pair.
+#[derive(Clone, Copy)]
+struct PqcKeyMaterial<'a> {
+    private_key_der: &'a Zeroizing<Vec<u8>>,
+    public_key_der: &'a [u8],
     cryptographic_length: i32,
-    cryptographic_algorithm: CryptographicAlgorithm,
     key_format_type: KeyFormatType,
-    private_key_uid: &str,
-    public_key_uid: &str,
-    mut common_attributes: Attributes,
-    private_key_attributes: Option<Attributes>,
-    public_key_attributes: Option<Attributes>,
+}
+
+/// Algorithm and default usage masks applied to a PQC key pair.
+#[derive(Clone, Copy)]
+struct PqcKeyPolicy {
+    cryptographic_algorithm: CryptographicAlgorithm,
     private_key_usage_mask: CryptographicUsageMask,
     public_key_usage_mask: CryptographicUsageMask,
+}
+
+/// Build a KMIP key pair from key bytes.
+fn create_pqc_key_pair(
+    identity: KeyPairIdentity<'_>,
+    material: PqcKeyMaterial<'_>,
+    policy: PqcKeyPolicy,
 ) -> Result<KeyPair, CryptoError> {
+    let KeyPairIdentity {
+        vendor_id,
+        private_key_uid,
+        public_key_uid,
+        mut common_attributes,
+        private_key_attributes,
+        public_key_attributes,
+    } = identity;
+    let PqcKeyMaterial {
+        private_key_der,
+        public_key_der,
+        cryptographic_length,
+        key_format_type,
+    } = material;
+    let PqcKeyPolicy {
+        cryptographic_algorithm,
+        private_key_usage_mask,
+        public_key_usage_mask,
+    } = policy;
+
     // Recover tags and clean them from common attributes
     let tags = common_attributes.remove_tags(vendor_id).unwrap_or_default();
     Attributes::check_user_tags(&tags)?;
@@ -439,8 +517,8 @@ fn create_pqc_key_pair(
         key_block: KeyBlock {
             key_format_type,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(private_key_der.clone()),
-                attributes: Some(priv_attrs),
+                key_material: KeyMaterial::ByteString(private_key_der.clone().into()),
+                attributes: Some(Box::new(priv_attrs)),
             }),
             cryptographic_algorithm: Some(cryptographic_algorithm),
             cryptographic_length: Some(cryptographic_length),
@@ -472,8 +550,10 @@ fn create_pqc_key_pair(
         key_block: KeyBlock {
             key_format_type,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::from(public_key_der.to_vec())),
-                attributes: Some(pub_attrs),
+                key_material: KeyMaterial::ByteString(cosmian_kmip::SensitiveBytes::from(
+                    public_key_der.to_vec(),
+                )),
+                attributes: Some(Box::new(pub_attrs)),
             }),
             cryptographic_algorithm: Some(cryptographic_algorithm),
             cryptographic_length: Some(cryptographic_length),
@@ -487,18 +567,16 @@ fn create_pqc_key_pair(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
 
-    // ── BIO RAII / serialization round-trip ─────────────────────────────────
+    // ── Safe serialization round-trip ───────────────────────────────────────
 
-    /// Verify that the key serialization helpers (`evp_pkey_to_pkcs8_der` /
-    /// `evp_pkey_to_spki_der`) work and do not panic or leak when called with a
-    /// freshly generated ML-DSA key (the cheapest DER-capable PQC key).
+    /// Verify that safe key serialization (`private_key_to_pkcs8` / `public_key_to_der`)
+    /// works and does not panic or leak when called with a freshly generated ML-DSA key.
     #[test]
-    fn bio_serialization_roundtrip_does_not_panic() {
-        let (priv_der, pub_der, _bits) = pqc_keygen("ML-DSA-44").expect("keygen");
+    fn safe_serialization_roundtrip_does_not_panic() {
+        let (priv_der, pub_der, _bits) = pqc_keygen("ML-DSA-44", None, None).expect("keygen");
         assert!(!priv_der.is_empty(), "private DER must not be empty");
         assert!(!pub_der.is_empty(), "public DER must not be empty");
     }
@@ -518,11 +596,13 @@ mod tests {
         assert!(result.is_err(), "garbage bytes must return Err, not panic");
     }
 
+    // Loads under `X448MLKEM1024`, which is non-FIPS.
+    #[cfg(feature = "non-fips")]
     #[test]
     fn load_raw_pub_key_wrong_algorithm_returns_err() {
         // Generate a valid X25519MLKEM768 raw public key, then load it under a
         // different (wrong) algorithm name — OpenSSL must reject it.
-        let (_, pub_raw, _) = pqc_keygen_raw("X25519MLKEM768").expect("keygen");
+        let (_, pub_raw, _) = pqc_keygen_raw("X25519MLKEM768", None, None).expect("keygen");
         let result = load_raw_public_key("X448MLKEM1024", &pub_raw);
         assert!(
             result.is_err(),
@@ -544,13 +624,397 @@ mod tests {
         assert!(result.is_err(), "garbage bytes must return Err, not panic");
     }
 
+    // Loads under `X448MLKEM1024`, which is non-FIPS.
+    #[cfg(feature = "non-fips")]
     #[test]
     fn load_raw_priv_key_wrong_algorithm_returns_err() {
-        let (priv_raw, _, _) = pqc_keygen_raw("X25519MLKEM768").expect("keygen");
+        let (priv_raw, _, _) = pqc_keygen_raw("X25519MLKEM768", None, None).expect("keygen");
         let result = load_raw_private_key("X448MLKEM1024", &priv_raw);
         assert!(
             result.is_err(),
             "key for wrong algorithm must return Err, not panic"
         );
+    }
+
+    // ── PKCS8/SPKI → Raw conversion round-trip ─────────────────────────────
+
+    #[test]
+    fn pkcs8_to_raw_private_roundtrip_ml_dsa_44() {
+        let (pkcs8_der, _, _) = pqc_keygen("ML-DSA-44", None, None).expect("keygen");
+        let raw = pqc_private_key_pkcs8_to_raw(&pkcs8_der).expect("pkcs8 to raw");
+        assert!(!raw.is_empty(), "raw private key must not be empty");
+        let pkey = PKey::private_key_from_der(&pkcs8_der).expect("reload der");
+        let raw2 = pkey.raw_private_key().expect("re-extract");
+        assert_eq!(raw, raw2, "round-trip raw private key must match");
+    }
+
+    #[test]
+    fn spki_to_raw_public_roundtrip_ml_dsa_44() {
+        let (_, spki_der, _) = pqc_keygen("ML-DSA-44", None, None).expect("keygen");
+        let raw = pqc_public_key_spki_to_raw(&spki_der).expect("spki to raw");
+        assert!(!raw.is_empty(), "raw public key must not be empty");
+        let pkey = PKey::public_key_from_der(&spki_der).expect("reload der");
+        let raw2 = pkey.raw_public_key().expect("re-extract");
+        assert_eq!(raw, raw2, "round-trip raw public key must match");
+    }
+
+    #[test]
+    fn pkcs8_to_raw_private_roundtrip_ml_kem_768() {
+        let (pkcs8_der, _, _) = pqc_keygen("ML-KEM-768", None, None).expect("keygen");
+        let raw = pqc_private_key_pkcs8_to_raw(&pkcs8_der).expect("pkcs8 to raw");
+        assert!(!raw.is_empty(), "raw private key must not be empty");
+        let pkey = PKey::private_key_from_der(&pkcs8_der).expect("reload der");
+        let raw2 = pkey.raw_private_key().expect("re-extract");
+        assert_eq!(raw, raw2, "round-trip raw private key must match");
+    }
+
+    #[test]
+    fn spki_to_raw_public_roundtrip_ml_kem_768() {
+        let (_, spki_der, _) = pqc_keygen("ML-KEM-768", None, None).expect("keygen");
+        let raw = pqc_public_key_spki_to_raw(&spki_der).expect("spki to raw");
+        assert!(!raw.is_empty(), "raw public key must not be empty");
+        let pkey = PKey::public_key_from_der(&spki_der).expect("reload der");
+        let raw2 = pkey.raw_public_key().expect("re-extract");
+        assert_eq!(raw, raw2, "round-trip raw public key must match");
+    }
+
+    #[test]
+    fn pkcs8_to_raw_private_roundtrip_slh_dsa_sha2_128s() {
+        let (pkcs8_der, _, _) = pqc_keygen("SLH-DSA-SHA2-128s", None, None).expect("keygen");
+        let raw = pqc_private_key_pkcs8_to_raw(&pkcs8_der).expect("pkcs8 to raw");
+        assert!(!raw.is_empty(), "raw private key must not be empty");
+        let pkey = PKey::private_key_from_der(&pkcs8_der).expect("reload der");
+        let raw2 = pkey.raw_private_key().expect("re-extract");
+        assert_eq!(raw, raw2, "round-trip raw private key must match");
+    }
+
+    #[test]
+    fn spki_to_raw_public_roundtrip_slh_dsa_sha2_128s() {
+        let (_, spki_der, _) = pqc_keygen("SLH-DSA-SHA2-128s", None, None).expect("keygen");
+        let raw = pqc_public_key_spki_to_raw(&spki_der).expect("spki to raw");
+        assert!(!raw.is_empty(), "raw public key must not be empty");
+        let pkey = PKey::public_key_from_der(&spki_der).expect("reload der");
+        let raw2 = pkey.raw_public_key().expect("re-extract");
+        assert_eq!(raw, raw2, "round-trip raw public key must match");
+    }
+    #[test]
+    fn pkcs8_to_raw_empty_input_returns_err() {
+        assert!(
+            pqc_private_key_pkcs8_to_raw(&[]).is_err(),
+            "empty private key input should fail"
+        );
+        assert!(
+            pqc_public_key_spki_to_raw(&[]).is_err(),
+            "empty public key input should fail"
+        );
+    }
+
+    #[test]
+    fn pkcs8_to_raw_garbage_input_returns_err() {
+        assert!(
+            pqc_private_key_pkcs8_to_raw(&[0xDE; 128]).is_err(),
+            "garbage private key input should fail"
+        );
+        assert!(
+            pqc_public_key_spki_to_raw(&[0xDE; 128]).is_err(),
+            "garbage public key input should fail"
+        );
+    }
+
+    // ── PQC seed generation for NIST SP 800-133r3 compliance ───────────────
+
+    #[test]
+    fn generate_pqc_seed_produces_entropy() {
+        let rng = super::super::KmsRng::new();
+
+        // Generate a 32-byte seed (typical for ML-KEM per FIPS 203)
+        let seed_32 = generate_pqc_seed(&rng, 32).expect("seed generation");
+        assert_eq!(seed_32.len(), 32, "seed must be exactly 32 bytes");
+        assert!(
+            !seed_32.iter().all(|&b| b == 0),
+            "seed must not be all zeros"
+        );
+
+        // Generate a 64-byte seed (alternative for ML-DSA per FIPS 204)
+        let seed_64 = generate_pqc_seed(&rng, 64).expect("seed generation");
+        assert_eq!(seed_64.len(), 64, "seed must be exactly 64 bytes");
+        assert!(
+            !seed_64.iter().all(|&b| b == 0),
+            "seed must not be all zeros"
+        );
+
+        // Verify that two consecutive seeds are different (entropy is not deterministic)
+        let seed_a = generate_pqc_seed(&rng, 32).expect("seed a");
+        let seed_b = generate_pqc_seed(&rng, 32).expect("seed b");
+        assert_ne!(
+            seed_a.as_slice(),
+            seed_b.as_slice(),
+            "consecutive seeds must differ"
+        );
+    }
+
+    #[test]
+    fn generate_pqc_seed_zeroizes_on_drop() {
+        let rng = super::super::KmsRng::new();
+
+        // This test verifies that Zeroizing works by creating a seed and
+        // allowing it to be dropped. The actual memory zeroization is
+        // checked by tools like valgrind in CI, but we verify the type exists.
+        let seed = generate_pqc_seed(&rng, 32).expect("seed generation");
+        assert_eq!(seed.len(), 32);
+        // seed is dropped here; Zeroizing::drop() zero-fills the memory
+    }
+
+    // ── Deterministic seeded PQC key generation tests ────────────────────────
+
+    #[test]
+    fn pqc_keygen_seeded_is_deterministic_ml_kem() {
+        let seed = [0x42_u8; 64];
+
+        let pkey1 = pqc_keygen_seeded(c"ML-KEM-768", &seed, None).expect("seeded keygen 1");
+        let pkey2 = pqc_keygen_seeded(c"ML-KEM-768", &seed, None).expect("seeded keygen 2");
+        let priv1 = pkey1.private_key_to_pkcs8().expect("priv1");
+        let priv2 = pkey2.private_key_to_pkcs8().expect("priv2");
+        assert_eq!(
+            priv1, priv2,
+            "same seed must produce identical ML-KEM private key"
+        );
+
+        let pub1 = pkey1.public_key_to_der().expect("pub1");
+        let pub2 = pkey2.public_key_to_der().expect("pub2");
+        assert_eq!(
+            pub1, pub2,
+            "same seed must produce identical ML-KEM public key"
+        );
+    }
+
+    #[test]
+    fn pqc_keygen_seeded_is_deterministic_ml_dsa() {
+        let seed = [0x55_u8; 32];
+
+        let pkey1 = pqc_keygen_seeded(c"ML-DSA-65", &seed, None).expect("seeded keygen 1");
+        let pkey2 = pqc_keygen_seeded(c"ML-DSA-65", &seed, None).expect("seeded keygen 2");
+        let priv1 = pkey1.private_key_to_pkcs8().expect("priv1");
+        let priv2 = pkey2.private_key_to_pkcs8().expect("priv2");
+        assert_eq!(
+            priv1, priv2,
+            "same seed must produce identical ML-DSA private key"
+        );
+
+        let pub1 = pkey1.public_key_to_der().expect("pub1");
+        let pub2 = pkey2.public_key_to_der().expect("pub2");
+        assert_eq!(
+            pub1, pub2,
+            "same seed must produce identical ML-DSA public key"
+        );
+    }
+
+    #[test]
+    fn pqc_keygen_draws_seed_from_kms_rng_for_ml_kem_and_ml_dsa() {
+        let rng = super::super::KmsRng::new();
+
+        // Two key generations with RNG must yield distinct keys
+        let (priv1, _, _) = pqc_keygen("ML-KEM-768", Some(&rng), None).expect("keygen 1");
+        let (priv2, _, _) = pqc_keygen("ML-KEM-768", Some(&rng), None).expect("keygen 2");
+        assert_ne!(
+            priv1.as_slice(),
+            priv2.as_slice(),
+            "randomly seeded keys must differ"
+        );
+
+        let (priv_dsa1, _, _) = pqc_keygen("ML-DSA-65", Some(&rng), None).expect("dsa 1");
+        let (priv_dsa2, _, _) = pqc_keygen("ML-DSA-65", Some(&rng), None).expect("dsa 2");
+        assert_ne!(
+            priv_dsa1.as_slice(),
+            priv_dsa2.as_slice(),
+            "randomly seeded keys must differ"
+        );
+    }
+
+    #[test]
+    fn pqc_keygen_ignores_rng_for_slh_dsa() {
+        let rng = super::super::KmsRng::new();
+
+        // Calling with Some(&rng) for SLH-DSA should succeed (generating unseeded)
+        let (priv_slh, pub_slh, bits) =
+            pqc_keygen("SLH-DSA-SHA2-128s", Some(&rng), None).expect("slh-dsa keygen");
+        assert!(!priv_slh.is_empty());
+        assert_ne!(pub_slh.len(), 0);
+        assert!(bits > 0);
+    }
+
+    // ── Propquery tests (SP 800-227 / RS4 readiness) ─────────────────────────
+
+    // `provider=default` is not loaded in a FIPS process.
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn pqc_keygen_with_propquery_default_succeeds() {
+        // Passing standard default provider properties explicitly should succeed
+        let (priv_kem, pub_kem, bits) = pqc_keygen("ML-KEM-768", None, Some("provider=default"))
+            .expect("default propquery kem");
+        assert!(!priv_kem.is_empty());
+        assert_ne!(pub_kem.len(), 0);
+        assert!(bits > 0);
+
+        let (priv_dsa, pub_dsa, _) =
+            pqc_keygen("ML-DSA-65", None, Some("provider=default")).expect("default propquery dsa");
+        assert!(!priv_dsa.is_empty());
+        assert_ne!(pub_dsa.len(), 0);
+    }
+
+    #[test]
+    fn pqc_keygen_with_nonexistent_propquery_fails() {
+        // A property query requiring a non-existent provider property must fail cleanly
+        let result = pqc_keygen("ML-KEM-768", None, Some("nonexistent_property=yes"));
+        assert!(
+            result.is_err(),
+            "keygen with impossible propquery must return Err"
+        );
+    }
+
+    // `provider=default` is not loaded in a FIPS process.
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn pqc_keygen_raw_with_propquery_succeeds() {
+        let (priv_raw, pub_raw, bits) =
+            pqc_keygen_raw("X25519MLKEM768", None, Some("provider=default"))
+                .expect("raw default propquery");
+        assert!(!priv_raw.is_empty());
+        assert_ne!(pub_raw.len(), 0);
+        assert!(bits > 0);
+
+        let result = pqc_keygen_raw("X25519MLKEM768", None, Some("nonexistent_property=yes"));
+        assert!(
+            result.is_err(),
+            "raw keygen with impossible propquery must return Err"
+        );
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn pqc_keygen_seeded_with_propquery_fips_rejects_without_fips_provider() {
+        // When "fips=yes" is requested but the FIPS provider is not loaded, key generation
+        // must return an Err.
+        let result = pqc_keygen_seeded(c"ML-KEM-768", &[0x77_u8; 64], Some(c"fips=yes"));
+        assert!(
+            result.is_err(),
+            "requesting fips=yes without loaded FIPS provider must fail"
+        );
+    }
+
+    // ── Official known-answer vectors ────────────────────────────────────────
+
+    /// Seeded keygen must reproduce the ACVP raw public key and the expanded private key.
+    fn check_keygen_official_vectors(vectors: Vec<crate::kat_vectors::PqcKeygenVector>) {
+        for v in vectors {
+            let (key_type, _) = seeded_key_type(v.parameter_set.as_str()).unwrap();
+            let key = pqc_keygen_seeded(key_type, &v.seed, None).unwrap();
+            assert_eq!(
+                key.raw_public_key().unwrap(),
+                v.pk,
+                "{} ({}) pk",
+                v.id,
+                v.source
+            );
+            assert_eq!(
+                key.raw_private_key().unwrap(),
+                v.sk,
+                "{} ({}) sk",
+                v.id,
+                v.source
+            );
+        }
+    }
+
+    #[test]
+    fn test_ml_kem_keygen_official_vectors() {
+        check_keygen_official_vectors(crate::kat_vectors::ml_kem_keygen_vectors().unwrap());
+    }
+
+    #[test]
+    fn test_ml_dsa_keygen_official_vectors() {
+        check_keygen_official_vectors(crate::kat_vectors::ml_dsa_keygen_vectors().unwrap());
+    }
+
+    #[test]
+    fn test_ml_kem_decaps_official_vectors() {
+        for v in crate::kat_vectors::ml_kem_decaps_vectors().unwrap() {
+            let (key_type, _) = seeded_key_type(v.parameter_set.as_str()).unwrap();
+            let key = pqc_keygen_seeded(key_type, &v.seed, None).unwrap();
+            let decapsulated =
+                ml_kem::ml_kem_decapsulate(&key.private_key_to_pkcs8().unwrap(), &v.c);
+            if v.valid {
+                assert_eq!(decapsulated.unwrap(), v.k, "{} ({})", v.id, v.source);
+            } else {
+                decapsulated.unwrap_err();
+            }
+        }
+    }
+
+    /// `ml_dsa_verify` is also the SLH-DSA verifier (OpenSSL picks the algorithm from the key).
+    fn check_verify_official_vectors(groups: Vec<crate::kat_vectors::PqcVerifyGroup>) {
+        for g in groups {
+            let key = PKey::public_key_from_der(&g.public_key_spki).unwrap();
+            for t in g.tests {
+                let verified = ml_dsa::ml_dsa_verify(&key, &t.msg, &t.sig);
+                // An Err on an invalid record counts as rejected.
+                if t.valid {
+                    assert!(verified.unwrap(), "{} ({})", t.id, g.source);
+                } else {
+                    assert!(!verified.unwrap_or(false), "{} ({})", t.id, g.source);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_ml_dsa_verify_official_vectors() {
+        check_verify_official_vectors(crate::kat_vectors::ml_dsa_verify_groups().unwrap());
+    }
+
+    #[test]
+    fn test_slh_dsa_verify_official_vectors() {
+        check_verify_official_vectors(crate::kat_vectors::slh_dsa_verify_groups().unwrap());
+    }
+
+    #[test]
+    fn kem_encapsulation_pack_round_trip() {
+        // a ciphertext longer than 127 bytes has a multi-byte length prefix
+        let secret = Zeroizing::new(vec![7_u8; 32]);
+        let encapsulation = Zeroizing::new(vec![9_u8; 1088]);
+        let packed = pack_kem_encapsulation(secret.clone(), encapsulation.clone()).unwrap();
+        let (s, e) = unpack_kem_encapsulation(&packed).unwrap();
+        assert_eq!((s, e), (secret, encapsulation));
+        // golden layout, shared with the Web UI parser and the vector runner:
+        // LEB128 length + secret, LEB128 length (1088 = 0xC0 0x08) + encapsulation
+        assert_eq!(packed.len(), 1 + 32 + 2 + 1088);
+        assert_eq!(packed.get(..1).unwrap(), &[32]);
+        assert_eq!(packed.get(33..35).unwrap(), &[0xC0, 0x08]);
+        // truncated and trailing data are refused, not silently shortened or ignored
+        let (_, truncated) = packed.split_last().unwrap();
+        unpack_kem_encapsulation(truncated).unwrap_err();
+        unpack_kem_encapsulation(&[]).unwrap_err();
+        let mut trailing = packed.to_vec();
+        trailing.push(0);
+        unpack_kem_encapsulation(&trailing).unwrap_err();
+    }
+
+    #[cfg(not(feature = "non-fips"))]
+    #[test]
+    fn hybrid_kem_algorithm_name_rejects_x448_in_fips() {
+        assert!(matches!(
+            hybrid_kem_algorithm_name(CryptographicAlgorithm::X448MLKEM1024),
+            Err(CryptoError::NotSupported(_))
+        ));
+    }
+
+    #[cfg(not(feature = "non-fips"))]
+    #[test]
+    fn seeded_pqc_keygen_runs_on_the_fips_provider() {
+        for name in ["ML-KEM-768", "ML-DSA-65"] {
+            let (key_type, seed_len) = seeded_key_type(name).unwrap();
+            let key = pqc_keygen_seeded(key_type, &vec![0x11_u8; seed_len], Some(c"fips=yes"));
+            assert!(key.is_ok(), "{name}: {key:?}");
+        }
     }
 }

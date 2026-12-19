@@ -8,7 +8,7 @@ import { import_ttlv_request, parse_import_ttlv_response } from "../../wasm/pkg"
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 
-type ImportKeyFormat = "json-ttlv" | "pem" | "sec1" | "pkcs1-priv" | "pkcs1-pub" | "pkcs8-pub" | "pkcs8-priv" | "aes" | "chacha20";
+type ImportKeyFormat = "json-ttlv" | "pem" | "sec1" | "pkcs1-priv" | "pkcs1-pub" | "pkcs8-pub" | "pkcs8-priv" | "aes" | "chacha20" | "pgp";
 
 type KeyUsage = "Sign" | "Verify" | "Encrypt" | "Decrypt" | "WrapKey" | "UnwrapKey";
 
@@ -23,11 +23,11 @@ interface ImportKeyFormData {
     replaceExisting: boolean;
     tags: string[];
     keyUsage?: KeyUsage[];
-    authenticatedAdditionalData?: string;
     wrappingKeyId?: string;
+    unwrappingKeyId?: string;
 }
 
-type KeyType = "rsa" | "ec" | "symmetric" | "fpe" | "covercrypt" | "pqc" | "secret-data" | "opaque-object";
+type KeyType = "rsa" | "ec" | "symmetric" | "fpe" | "covercrypt" | "pqc" | "pgp" | "secret-data" | "opaque-object";
 
 interface KeyImportFormProps {
     key_type: KeyType;
@@ -41,22 +41,23 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
     const [form] = Form.useForm<ImportKeyFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
+    const unwrap = Form.useWatch("unwrap", form);
 
     const onFinish = async (values: ImportKeyFormData) => {
         await execute(async () => {
-            const request = import_ttlv_request(
-                values.keyId,
-                values.keyFile,
-                values.keyFormat,
-                values.publicKeyId,
-                values.privateKeyId,
-                values.certificateId,
-                values.unwrap,
-                values.replaceExisting,
-                values.tags,
-                values.keyUsage,
-                values.wrappingKeyId,
-            );
+            const request = import_ttlv_request(values.keyFile, {
+                unique_identifier: values.keyId,
+                key_format: values.keyFormat,
+                public_key_id: values.publicKeyId,
+                private_key_id: values.privateKeyId,
+                certificate_id: values.certificateId,
+                unwrap: values.unwrap,
+                replace_existing: values.replaceExisting,
+                tags: values.tags,
+                key_usage: values.keyUsage,
+                wrapping_key_id: values.wrappingKeyId,
+                unwrapping_key_id: values.unwrap ? values.unwrappingKeyId : undefined,
+            });
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const result: KeyImportResponse = await parse_import_ttlv_response(result_str);
@@ -112,6 +113,17 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
             { label: t("keysImport.usageDecrypt"), value: "Decrypt" },
             { label: t("keysImport.usageWrap"), value: "WrapKey" },
             { label: t("keysImport.usageUnwrap"), value: "UnwrapKey" },
+        ];
+    } else if (key_type === "pgp") {
+        key_formats = [
+            { label: t("keysImport.formatJsonTtlv"), value: "json-ttlv" },
+            { label: t("keysImport.formatPgp", { defaultValue: "OpenPGP (.asc or binary)" }), value: "pgp" },
+        ];
+        key_usages = [
+            { label: t("keysImport.usageSign"), value: "Sign" },
+            { label: t("keysImport.usageVerify"), value: "Verify" },
+            { label: t("keysImport.usageEncrypt"), value: "Encrypt" },
+            { label: t("keysImport.usageDecrypt"), value: "Decrypt" },
         ];
     } else if (key_type === "secret-data" || key_type === "opaque-object") {
         key_formats = [{ label: t("keysImport.formatJsonTtlv"), value: "json-ttlv" }];
@@ -172,35 +184,25 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
                         >
                             <FormUpload
                                 beforeUpload={(file) => {
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const content = e.target?.result;
-                                        if (typeof content === "string") {
-                                            try {
-                                                if (/^[A-Za-z0-9+/=]+$/.test(content.trim())) {
-                                                    const decoded = atob(content.trim());
-                                                    const bytes = new Uint8Array([...decoded].map((char) => char.charCodeAt(0)));
-                                                    form.setFieldsValue({ keyFile: bytes });
-                                                } else {
-                                                    throw new Error(t("keysImport.invalidBase64"));
-                                                }
-                                            } catch {
-                                                const binaryReader = new FileReader();
-                                                binaryReader.onload = (event) => {
-                                                    const rawContent = event.target?.result;
-                                                    if (rawContent instanceof ArrayBuffer) {
-                                                        const bytes = new Uint8Array(rawContent);
-                                                        form.setFieldsValue({ keyFile: bytes });
-                                                    }
-                                                };
-                                                binaryReader.readAsArrayBuffer(file);
+                                    void file.text().then((content) => {
+                                        try {
+                                            if (/^[A-Za-z0-9+/=]+$/.test(content.trim())) {
+                                                const decoded = atob(content.trim());
+                                                const bytes = new Uint8Array([...decoded].map((char) => char.charCodeAt(0)));
+                                                form.setFieldsValue({ keyFile: bytes });
+                                            } else {
+                                                throw new Error(t("keysImport.invalidBase64"));
                                             }
+                                        } catch {
+                                            void file.arrayBuffer().then((rawContent) => {
+                                                form.setFieldsValue({ keyFile: new Uint8Array(rawContent) });
+                                            });
                                         }
-                                    };
-                                    reader.readAsText(file);
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}
+                                data-testid="key-file-upload"
                             >
                                 <Button icon={<UploadOutlined />}>
                                     {isSecretData
@@ -222,7 +224,7 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
                             help={t("keysImport.formatHelp")}
                             rules={[{ required: true }]}
                         >
-                            <Select options={key_formats} />
+                            <Select data-testid="key-format-select" options={key_formats} />
                         </Form.Item>
                     </Card>
 
@@ -263,18 +265,18 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
                             <Checkbox>{t("keysImport.unwrapBeforeImport")}</Checkbox>
                         </Form.Item>
 
+                        {unwrap && (
+                            <Form.Item
+                                name="unwrappingKeyId"
+                                label={t("keysImport.unwrappingKeyId")}
+                                help={t("keysImport.unwrappingKeyIdHelp")}
+                            >
+                                <Input placeholder={t("keysImport.enterUnwrappingKeyId")} data-testid="unwrapping-key-id" />
+                            </Form.Item>
+                        )}
+
                         <Form.Item name="replaceExisting" valuePropName="checked" help={t("keysImport.replaceExistingHelp")}>
                             <Checkbox>{t("keysImport.replaceExisting")}</Checkbox>
-                        </Form.Item>
-                    </Card>
-
-                    <Card>
-                        <Form.Item
-                            name="authenticatedAdditionalData"
-                            label={t("keysImport.authenticatedAdditionalData")}
-                            help={t("keysImport.authenticatedAdditionalDataHelp")}
-                        >
-                            <Input placeholder={t("keysImport.enterAuthenticatedData")} />
                         </Form.Item>
                     </Card>
 

@@ -1,15 +1,32 @@
-use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::ErrorReason,
-    kmip_2_1::{
-        KmipOperation,
-        kmip_attributes::{Attribute, Attributes},
-        kmip_objects::{Object, PrivateKey, PublicKey, SecretData, SymmetricKey},
-        kmip_operations::{DeleteAttribute, DeleteAttributeResponse},
-        kmip_types::{AttributeReference, Tag, UniqueIdentifier},
+use std::{collections::HashSet, sync::Arc};
+
+use cosmian_kms_server_database::{
+    DbError,
+    reexport::{
+        cosmian_kmip::{
+            kmip_0::kmip_types::ErrorReason,
+            kmip_2_1::{
+                KmipOperation,
+                extra::tagging::VENDOR_ATTR_TAG,
+                kmip_attributes::{Attribute, Attributes},
+                kmip_operations::{DeleteAttribute, DeleteAttributeResponse},
+                kmip_types::{
+                    AttributeReference, LinkedObjectIdentifier, Tag, UniqueIdentifier,
+                    VendorAttribute, VendorAttributeValue,
+                },
+            },
+            time_normalize,
+        },
+        cosmian_kms_interfaces::AtomicOperation,
     },
 };
 use cosmian_logger::trace;
 
+use super::policy::{
+    apply_kmip_tag_edit, check_grant, check_read_only, check_tag_edit_permission,
+    check_vendor_attribute, is_protected_attribute_edit, is_server_vendor_attribute,
+    is_tag_vendor_attribute, parse_kmip_user_tags, read_only_error,
+};
 use crate::{
     core::{KMS, retrieve_object_utils::retrieve_object_for_operation, uid_utils::from_request},
     error::KmsError,
@@ -22,140 +39,211 @@ pub(crate) async fn delete_attribute(
     request: DeleteAttribute,
     user: &UserId,
 ) -> KResult<DeleteAttributeResponse> {
-    trace!("{}", serde_json::to_string(&request)?);
+    trace!("DeleteAttribute request");
 
     // there must be an identifier
     let object_handle = from_request(request.unique_identifier.as_ref(), "Delete Attribute")?;
 
-    let mut owm = Box::pin(retrieve_object_for_operation(
+    // Read-only guards — server-managed attributes cannot be deleted by the user.
+    let mut current_tag_delete: Option<HashSet<String>> = None;
+    if let Some(attribute) = &request.current_attribute {
+        check_read_only(attribute.tag(), KmipOperation::DeleteAttribute)?;
+        check_vendor_attribute(kms.vendor_id(), attribute, KmipOperation::DeleteAttribute)?;
+        if let Some(tags) =
+            parse_kmip_user_tags(kms.vendor_id(), attribute, KmipOperation::DeleteAttribute)?
+        {
+            if tags.is_empty() {
+                return Err(KmsError::Kmip21Error(
+                    ErrorReason::Invalid_Field,
+                    "DeleteAttribute: tag list cannot be empty".to_owned(),
+                ));
+            }
+            current_tag_delete = Some(tags);
+        }
+    }
+    let mut has_tag_ref = false;
+    let mut has_other_ref = false;
+    for reference in request.attribute_references.iter().flatten() {
+        match reference {
+            AttributeReference::Standard(tag) => {
+                check_read_only(Some(*tag), KmipOperation::DeleteAttribute)?;
+                has_other_ref = true;
+            }
+            AttributeReference::Vendor(vendor_ref) => {
+                if is_server_vendor_attribute(
+                    &vendor_ref.vendor_identification,
+                    &vendor_ref.attribute_name,
+                ) {
+                    return Err(read_only_error(KmipOperation::DeleteAttribute));
+                }
+                if is_tag_vendor_attribute(
+                    kms.vendor_id(),
+                    &vendor_ref.vendor_identification,
+                    &vendor_ref.attribute_name,
+                ) {
+                    has_tag_ref = true;
+                } else {
+                    has_other_ref = true;
+                }
+            }
+        }
+    }
+
+    let owm = Box::pin(retrieve_object_for_operation(
         object_handle,
         KmipOperation::DeleteAttribute,
         kms,
         user,
     ))
     .await?;
-    trace!("Retrieved object for: {}", owm.object());
 
-    let mut attributes = owm.attributes().to_owned();
+    // Pure user-tag deletion: route through the version-checked CAS tag updater so system
+    // `_` tags always survive and concurrent tag writes are never clobbered.
+    if (current_tag_delete.is_some() || has_tag_ref) && !has_other_ref {
+        let mut removed_user_tags: Vec<String> = Vec::new();
+        apply_kmip_tag_edit(kms, &owm, user, KmipOperation::DeleteAttribute, |tags| {
+            let has_any_user_tag = tags.iter().any(|t| !t.starts_with('_'));
+            if let Some(to_remove) = &current_tag_delete
+                && !to_remove.iter().all(|t| tags.contains(t))
+            {
+                let reason = if has_any_user_tag {
+                    ErrorReason::Attribute_Instance_Not_Found
+                } else {
+                    ErrorReason::Attribute_Not_Found
+                };
+                return Err(KmsError::Kmip21Error(
+                    reason,
+                    "DeleteAttribute: requested user tag(s) not set on the object".to_owned(),
+                ));
+            }
+            if has_tag_ref {
+                removed_user_tags = tags
+                    .iter()
+                    .filter(|t| !t.starts_with('_'))
+                    .cloned()
+                    .collect();
+                if removed_user_tags.is_empty() {
+                    return Err(KmsError::Kmip21Error(
+                        ErrorReason::Attribute_Not_Found,
+                        "DeleteAttribute: no user tags are set on the object".to_owned(),
+                    ));
+                }
+                tags.retain(|t| t.starts_with('_'));
+            } else if let Some(to_remove) = &current_tag_delete {
+                removed_user_tags = to_remove.iter().cloned().collect();
+                tags.retain(|t| !to_remove.contains(t));
+            }
+            removed_user_tags.sort_unstable();
+            Ok(true)
+        })
+        .await?;
+        let echoed_attribute = Some(Attribute::VendorAttribute(VendorAttribute {
+            vendor_identification: kms.vendor_id().to_owned(),
+            attribute_name: VENDOR_ATTR_TAG.to_owned(),
+            attribute_value: VendorAttributeValue::TextString(serde_json::to_string(
+                &removed_user_tags,
+            )?),
+        }));
+        return Ok(DeleteAttributeResponse {
+            unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+            echoed_attribute,
+        });
+    }
+
+    if current_tag_delete.is_some() || has_tag_ref {
+        check_tag_edit_permission(kms, &owm, user, KmipOperation::DeleteAttribute).await?;
+    }
+    let deleted_tags =
+        request
+            .current_attribute
+            .as_ref()
+            .map(Attribute::tag)
+            .into_iter()
+            .chain(request.attribute_references.iter().flatten().map(
+                |reference| match reference {
+                    AttributeReference::Standard(tag) => Some(*tag),
+                    AttributeReference::Vendor(_) => None,
+                },
+            ));
+    for tag in deleted_tags {
+        check_grant(kms, &owm, user, KmipOperation::DeleteAttribute, tag).await?;
+    }
+    let owm_version = owm.version();
+    let owm_owner = owm.owner_id().clone();
+    let (id, mut object, mut attributes) = Arc::unwrap_or_clone(owm).into_parts();
+    trace!("Retrieved object for DeleteAttribute");
+
     // Snapshot the attribute set so the response can echo the attribute that was
     // actually removed: KMIP 1.4 §4.16 Table 205 requires the deleted `Attribute`
     // in the response payload (KMIP 2.1 §6.1.13 Table 203 requires only the UID).
     let attributes_before = attributes.clone();
-    // The attribute actually removed, echoed back in the response.
     let mut removed_attribute: Option<Attribute> = None;
 
-    if let Some(attribute) = request.current_attribute {
-        // Read-only guard — these attributes are server-managed.
-        match &attribute {
-            Attribute::AlwaysSensitive(_)
-            | Attribute::RotateAutomatic(_)
-            | Attribute::RotateGeneration(_)
-            | Attribute::RotateDate(_)
-            | Attribute::RotateLatest(_) => {
-                return Err(KmsError::Kmip21Error(
-                    ErrorReason::Attribute_Read_Only,
-                    "DENIED: this attribute is server-managed and cannot be deleted by the user"
-                        .to_owned(),
-                ));
-            }
-            _ => {}
+    let mut updated_db_tags: Option<HashSet<String>> = None;
+    let mut removed_user_tags: HashSet<String> = HashSet::new();
+    let mut tags_modified = false;
+    if let Some(to_remove) = current_tag_delete {
+        let mut db_tags = kms.database.retrieve_tags(&id).await?;
+        let has_any_user_tag = db_tags.iter().any(|t| !t.starts_with('_'));
+        if !to_remove.iter().all(|t| db_tags.contains(t)) {
+            let reason = if has_any_user_tag {
+                ErrorReason::Attribute_Instance_Not_Found
+            } else {
+                ErrorReason::Attribute_Not_Found
+            };
+            return Err(KmsError::Kmip21Error(
+                reason,
+                "DeleteAttribute: requested user tag(s) not set on the object".to_owned(),
+            ));
         }
-        match_delete_attribute! {
-            attribute, attributes,
+        removed_user_tags.extend(to_remove.iter().cloned());
+        db_tags.retain(|t| !to_remove.contains(t));
+        attributes.set_tags(kms.vendor_id(), &db_tags)?;
+        updated_db_tags = Some(db_tags);
+        tags_modified = true;
+    } else if let Some(attribute) = request.current_attribute.clone() {
+        with_common_simple_attributes! {
+            match_delete_attribute! { attribute, attributes, }
             simple {
                 ActivationDate => activation_date,
-                AlternativeName => alternative_name,
-                ApplicationSpecificInformation => application_specific_information,
-                ArchiveDate => archive_date,
-                AttributeIndex => attribute_index,
-                CertificateAttributes => certificate_attributes,
-                CertificateLength => certificate_length,
-                CertificateType => certificate_type,
-                Comment => comment,
-                CompromiseDate => compromise_date,
-                CompromiseOccurrenceDate => compromise_occurrence_date,
-                ContactInformation => contact_information,
-                Critical => critical,
-                CryptographicAlgorithm => cryptographic_algorithm,
-                CryptographicDomainParameters => cryptographic_domain_parameters,
-                CryptographicParameters => cryptographic_parameters,
-                CryptographicUsageMask => cryptographic_usage_mask,
-                DeactivationDate => deactivation_date,
                 Description => description,
-                DestroyDate => destroy_date,
-                Digest => digest,
-                DigitalSignatureAlgorithm => digital_signature_algorithm,
                 Extractable => extractable,
-                Fresh => fresh,
-                InitialDate => initial_date,
-                KeyFormatType => key_format_type,
-                KeyValueLocation => key_value_location,
-                KeyValuePresent => key_value_present,
-                LastChangeDate => last_change_date,
-                LeaseTime => lease_time,
                 NeverExtractable => never_extractable,
-                NistKeyType => nist_key_type,
-                ObjectGroup => object_group,
-                ObjectGroupMember => object_group_member,
-                ObjectType => object_type,
-                OpaqueDataType => opaque_data_type,
-                OriginalCreationDate => original_creation_date,
-                Pkcs12FriendlyName => pkcs_12_friendly_name,
-                ProcessStartDate => process_start_date,
-                ProtectStopDate => protect_stop_date,
-                ProtectionLevel => protection_level,
-                ProtectionPeriod => protection_period,
-                ProtectionStorageMasks => protection_storage_masks,
-                QuantumSafe => quantum_safe,
-                RandomNumberGenerator => random_number_generator,
-                RevocationReason => revocation_reason,
-                RotateAutomatic => rotate_automatic,
-                RotateDate => rotate_date,
-                RotateGeneration => rotate_generation,
-                RotateInterval => rotate_interval,
-                RotateLatest => rotate_latest,
-                RotateName => rotate_name,
-                RotateOffset => rotate_offset,
                 Sensitive => sensitive,
-                ShortUniqueIdentifier => short_unique_identifier,
                 State => state,
-                UniqueIdentifier => unique_identifier,
-                UsageLimits => usage_limits,
-                X509CertificateIdentifier => x_509_certificate_identifier,
-                X509CertificateIssuer => x_509_certificate_issuer,
-                X509CertificateSubject => x_509_certificate_subject,
             }
             custom {
-                Attribute::AlwaysSensitive(_) => {
-                    // Defensive: rejected earlier by the read-only guard (KMIP 2.1 §4.3).
-                    return Err(KmsError::Kmip21Error(
-                        ErrorReason::Attribute_Read_Only,
-                        "DENIED: AlwaysSensitive is server-managed and cannot be deleted by the \
-                         user"
-                            .to_owned(),
-                    ));
+                Attribute::AlwaysSensitive(_)
+                | Attribute::CryptographicLength(_)
+                | Attribute::Digest(_) => {
+                    // Defensive: already refused by `check_read_only`.
+                    return Err(read_only_error(KmipOperation::DeleteAttribute));
                 }
-                Attribute::CryptographicLength(length) => {
-                    if Some(length) == attributes.cryptographic_length {
-                        attributes.cryptographic_length = None;
-                        match owm.object_mut() {
-                            Object::SymmetricKey(SymmetricKey { key_block })
-                            | Object::PrivateKey(PrivateKey { key_block })
-                            | Object::PublicKey(PublicKey { key_block })
-                            | Object::SecretData(SecretData { key_block, .. }) => {
-                                key_block.cryptographic_length = None;
-                            }
-                            _ => {}
+                Attribute::Link(requested_link) => {
+                    if let Some(links) = attributes.link.as_mut() {
+                        // An empty identifier (sent by the Web UI) selects every link of that type.
+                        let any_target = matches!(
+                            &requested_link.linked_object_identifier,
+                            LinkedObjectIdentifier::TextString(s) if s.is_empty()
+                        );
+                        links.retain(|l| {
+                            !(l.link_type == requested_link.link_type
+                                && (any_target
+                                    || l.linked_object_identifier
+                                        == requested_link.linked_object_identifier))
+                        });
+                        if links.is_empty() {
+                            attributes.link = None;
                         }
                     }
                 }
-                Attribute::Link(requested_link) => {
-                    attributes.remove_link(requested_link.link_type);
-                }
                 Attribute::Name(name) => {
-                    attributes.name = attributes
-                        .name
-                        .map(|v| v.into_iter().filter(|n| n != &name).collect());
+                    if let Some(names) = &mut attributes.name {
+                        names.retain(|n| n != &name);
+                        if names.is_empty() {
+                            attributes.name = None;
+                        }
+                    }
                 }
                 Attribute::VendorAttribute(vendor_attribute) => {
                     attributes.remove_vendor_attribute(
@@ -166,52 +254,25 @@ pub(crate) async fn delete_attribute(
             }
         }
     }
-
+    if request.current_attribute.is_some() && !tags_modified && attributes == attributes_before {
+        // KMIP 2.1 §6.1.13: a Current Attribute matching no instance is an error.
+        let reason = if Vec::<Attribute>::from(attributes_before)
+            .iter()
+            .any(|a| a.tag() == request.current_attribute.as_ref().and_then(Attribute::tag))
+        {
+            ErrorReason::Attribute_Instance_Not_Found
+        } else {
+            ErrorReason::Attribute_Not_Found
+        };
+        return Err(KmsError::Kmip21Error(
+            reason,
+            "DeleteAttribute: no matching attribute to delete".to_owned(),
+        ));
+    }
     if let Some(attribute_references) = request.attribute_references {
         for attribute_reference in attribute_references {
             match attribute_reference {
                 AttributeReference::Standard(tag) => {
-                    // Read-only guard — every tag below is marked
-                    // "Deletable by client: No" in its KMIP Attribute Rules table.
-                    if matches!(
-                        tag,
-                        // KMIP 1.4 §3.1  — Unique Identifier
-                        Tag::UniqueIdentifier
-                        // KMIP 1.4 §3.3  — Object Type
-                            | Tag::ObjectType
-                        // KMIP 1.4 §3.5  — Cryptographic Length
-                            | Tag::CryptographicLength
-                        // KMIP 1.4 §3.9  — Certificate Length
-                            | Tag::CertificateLength
-                        // KMIP 1.4 §3.17 — Digest
-                            | Tag::Digest
-                        // KMIP 1.4 §3.22 — State
-                            | Tag::State
-                        // KMIP 1.4 §3.23 — Initial Date
-                            | Tag::InitialDate
-                        // KMIP 1.4 §3.34 — Fresh
-                            | Tag::Fresh
-                        // KMIP 1.4 §3.38 — Last Change Date
-                            | Tag::LastChangeDate
-                        // KMIP 1.4 §3.43 — Original Creation Date
-                            | Tag::OriginalCreationDate
-                        // KMIP 1.4 §3.49 — Always Sensitive
-                            | Tag::AlwaysSensitive
-                        // KMIP 1.4 §3.51 — Never Extractable
-                            | Tag::NeverExtractable
-                        // Cosmian keyset rotation metadata is server-managed.
-                            | Tag::RotateAutomatic
-                            | Tag::RotateGeneration
-                            | Tag::RotateDate
-                            | Tag::RotateLatest
-                    ) {
-                        return Err(KmsError::Kmip21Error(
-                            ErrorReason::Attribute_Read_Only,
-                            "DENIED: this attribute is server-managed and cannot be deleted by \
-                             the user"
-                                .to_owned(),
-                        ));
-                    }
                     match_delete_attribute_by_tag! {
                         tag, attributes,
                         simple {
@@ -247,7 +308,7 @@ pub(crate) async fn delete_attribute(
                             ProtectStopDate => protect_stop_date,
                             ProtectionLevel => protection_level,
                             ProtectionPeriod => protection_period,
-                            ProtectionStorageMasks => protection_storage_masks,
+                            ProtectionStorageMask => protection_storage_masks,
                             QuantumSafe => quantum_safe,
                             RandomNumberGenerator => random_number_generator,
                             RevocationReason => revocation_reason,
@@ -262,14 +323,26 @@ pub(crate) async fn delete_attribute(
                             X509CertificateSubject => x_509_certificate_subject,
                         }
                         custom {
-                            Tag::LinkType => {
+                            Tag::LinkType | Tag::Link => {
                                 attributes.link = None;
                             }
                             Tag::Name => {
                                 attributes.name = None;
                             }
                             Tag::VendorExtension => {
-                                attributes.vendor_attributes = None;
+                                // Server-owned custom attributes and KMS tags survive a wipe of the others
+                                if let Some(vendor_attributes) = attributes.vendor_attributes.as_mut() {
+                                    vendor_attributes.retain(|va| {
+                                        is_protected_attribute_edit(
+                                            kms.vendor_id(),
+                                            &va.vendor_identification,
+                                            &va.attribute_name,
+                                        )
+                                    });
+                                    if vendor_attributes.is_empty() {
+                                        attributes.vendor_attributes = None;
+                                    }
+                                }
                             }
                             unsupported => {
                                 return Err(KmsError::Kmip21Error(
@@ -283,7 +356,30 @@ pub(crate) async fn delete_attribute(
                     }
                 }
                 AttributeReference::Vendor(vendor_ref) => {
-                    if let Some(vendor_attributes) = attributes.vendor_attributes.as_mut() {
+                    if is_tag_vendor_attribute(
+                        kms.vendor_id(),
+                        &vendor_ref.vendor_identification,
+                        &vendor_ref.attribute_name,
+                    ) {
+                        let mut db_tags = match updated_db_tags.take() {
+                            Some(t) => t,
+                            None => kms.database.retrieve_tags(&id).await?,
+                        };
+                        let extra_removed: Vec<String> = db_tags
+                            .iter()
+                            .filter(|t| !t.starts_with('_'))
+                            .cloned()
+                            .collect();
+                        if !extra_removed.is_empty() {
+                            removed_user_tags.extend(extra_removed);
+                            db_tags.retain(|t| t.starts_with('_'));
+                            attributes.set_tags(kms.vendor_id(), &db_tags)?;
+                            tags_modified = true;
+                        }
+                        if tags_modified {
+                            updated_db_tags = Some(db_tags);
+                        }
+                    } else if let Some(vendor_attributes) = attributes.vendor_attributes.as_mut() {
                         if let Some(found) = vendor_attributes.iter().find(|va| {
                             va.vendor_identification == vendor_ref.vendor_identification
                                 && va.attribute_name == vendor_ref.attribute_name
@@ -303,20 +399,56 @@ pub(crate) async fn delete_attribute(
         }
     }
 
-    let tags = kms.database.retrieve_tags(owm.id()).await?;
+    // Deletions only remove fields, so an unchanged set means nothing was deleted at all.
+    if !tags_modified && attributes == attributes_before {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Attribute_Not_Found,
+            "DeleteAttribute: the attribute is not set on the object".to_owned(),
+        ));
+    }
+    if !removed_user_tags.is_empty() && removed_attribute.is_none() {
+        let mut sorted: Vec<String> = removed_user_tags.into_iter().collect();
+        sorted.sort_unstable();
+        removed_attribute = Some(Attribute::VendorAttribute(VendorAttribute {
+            vendor_identification: kms.vendor_id().to_owned(),
+            attribute_name: VENDOR_ATTR_TAG.to_owned(),
+            attribute_value: VendorAttributeValue::TextString(serde_json::to_string(&sorted)?),
+        }));
+    }
+    let echoed_attribute =
+        removed_attribute.or_else(|| deleted_attribute(attributes_before, &attributes));
+    attributes.last_change_date = Some(time_normalize()?);
 
-    if let Ok(object_attributes) = owm.object_mut().attributes_mut() {
-        *object_attributes = attributes.clone();
+    if let Ok(object_attributes) = object.attributes_mut() {
+        object_attributes.clone_from(&attributes);
     }
 
-    kms.database
-        .update_object(owm.id(), owm.object(), &attributes, Some(&tags))
-        .await?;
+    if let (Some(db_tags), Some(version)) = (updated_db_tags.as_ref(), owm_version) {
+        kms.database
+            .atomic(
+                &owm_owner,
+                &[AtomicOperation::UpdateObjectIfVersion((
+                    id.clone(),
+                    object,
+                    attributes,
+                    Some(db_tags.clone()),
+                    version,
+                ))],
+            )
+            .await
+            .map_err(|e| match e {
+                DbError::Conflict(msg) => KmsError::Conflict(msg),
+                other => other.into(),
+            })?;
+    } else {
+        kms.database
+            .update_object(&id, &object, &attributes, updated_db_tags.as_ref())
+            .await?;
+    }
 
     Ok(DeleteAttributeResponse {
-        unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
-        echoed_attribute: removed_attribute
-            .or_else(|| deleted_attribute(&attributes_before, &attributes)),
+        unique_identifier: UniqueIdentifier::TextString(id),
+        echoed_attribute,
     })
 }
 
@@ -325,9 +457,10 @@ pub(crate) async fn delete_attribute(
 /// KMIP 1.4 §4.16 Table 205 requires a Delete Attribute response to name the
 /// deleted attribute. Diffing the two attribute sets keeps this generic: no
 /// per-tag bookkeeping is needed and it stays correct as new attributes are added.
-fn deleted_attribute(before: &Attributes, after: &Attributes) -> Option<Attribute> {
+fn deleted_attribute(before: Attributes, after: &Attributes) -> Option<Attribute> {
+    // Only convert before into attributes list, check after field-by-field or contains
     let after_attributes: Vec<Attribute> = after.clone().into();
-    Vec::<Attribute>::from(before.clone())
+    Vec::<Attribute>::from(before)
         .into_iter()
         .find(|candidate| !after_attributes.contains(candidate))
 }

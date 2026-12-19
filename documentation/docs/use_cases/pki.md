@@ -4,6 +4,8 @@ The Eviden KMS is a full-featured X.509 certificate authority capable of issuing
 storing, validating, and revoking certificates for both **classical** and
 **post-quantum** algorithms.
 
+![PKI in the KMS: issuing, storing, revoking and publishing certificate status](diagrams/pki_overview.svg)
+
 ## Supported standards
 
 | Standard | Description | Scope |
@@ -16,6 +18,8 @@ storing, validating, and revoking certificates for both **classical** and
 | [RFC 9909](https://datatracker.ietf.org/doc/html/rfc9909) | SLH-DSA in X.509 (FIPS 205) | Post-quantum signing certificates |
 | [RFC 9935](https://datatracker.ietf.org/doc/html/rfc9935) | ML-KEM in X.509 (FIPS 203) | Post-quantum KEM certificates |
 | [RFC 9608](https://datatracker.ietf.org/doc/html/rfc9608) | No Revocation Available extension | All self-signed end-entity certs |
+| [RFC 6960](https://www.rfc-editor.org/rfc/rfc6960) | Online Certificate Status Protocol (OCSP) | Real-time certificate status |
+| [RFC 9654](https://www.rfc-editor.org/rfc/rfc9654) | OCSP Nonce Extension | OCSP request/response freshness |
 
 ### Not supported
 
@@ -23,8 +27,7 @@ The following specifications are **not** currently implemented:
 
 - **Merkle Tree Certificates** (IETF draft) — transparency-based certificate format.
 - **Composite Certificates** (draft-ietf-lamps-pq-composite-sigs / draft-ietf-lamps-pq-composite-kem) — hybrid classical+PQC keys in a single certificate.
-- **OCSP responder** — the KMS does not act as an OCSP responder.
-- **CRL generation** — the KMS does not generate CRLs; it can include `crlDistributionPoints` pointing to an external CRL.
+- **Delta CRLs** ([RFC 5280 §5.2.4](https://www.rfc-editor.org/rfc/rfc5280#section-5.2.4)) — incremental CRLs containing only certificates revoked since the last full CRL baseline.
 
 ## Certificate export formats
 
@@ -36,10 +39,10 @@ Certificates and their associated private keys can be exported in:
 
 ## Post-quantum algorithms
 
-!!! note "Non-FIPS build required"
-    PQC algorithms (ML-DSA, SLH-DSA, ML-KEM) are only available in the **non-FIPS** build
-    (`--features non-fips`). The FIPS build restricts algorithms to those approved under
-    the FIPS 140-3 boundary.
+!!! note "FIPS and non-FIPS builds"
+    PQC algorithms (ML-DSA, SLH-DSA, ML-KEM) are available in the FIPS and the non-FIPS builds: the
+    FIPS build serves them from the OpenSSL FIPS provider 3.5.9. `X448MLKEM1024` and `ConfigurableKEM`
+    are only available in the **non-FIPS** build (`--features non-fips`).
 
 ### Algorithm identifiers (OIDs)
 
@@ -53,20 +56,20 @@ Certificates and their associated private keys can be exported in:
 
 #### SLH-DSA — signing (RFC 9909, FIPS 205)
 
-| Variant              | OID                        |
-| -------------------- | -------------------------- |
-| SLH-DSA-SHA2-128s    | `2.16.840.1.101.3.4.20`    |
-| SLH-DSA-SHA2-128f    | `2.16.840.1.101.3.4.21`    |
-| SLH-DSA-SHA2-192s    | `2.16.840.1.101.3.4.22`    |
-| SLH-DSA-SHA2-192f    | `2.16.840.1.101.3.4.23`    |
-| SLH-DSA-SHA2-256s    | `2.16.840.1.101.3.4.24`    |
-| SLH-DSA-SHA2-256f    | `2.16.840.1.101.3.4.25`    |
-| SLH-DSA-SHAKE-128s   | `2.16.840.1.101.3.4.26`    |
-| SLH-DSA-SHAKE-128f   | `2.16.840.1.101.3.4.27`    |
-| SLH-DSA-SHAKE-192s   | `2.16.840.1.101.3.4.28`    |
-| SLH-DSA-SHAKE-192f   | `2.16.840.1.101.3.4.29`    |
-| SLH-DSA-SHAKE-256s   | `2.16.840.1.101.3.4.30`    |
-| SLH-DSA-SHAKE-256f   | `2.16.840.1.101.3.4.31`    |
+| Variant              | OID                          |
+| -------------------- | ---------------------------- |
+| SLH-DSA-SHA2-128s    | `2.16.840.1.101.3.4.3.20`    |
+| SLH-DSA-SHA2-128f    | `2.16.840.1.101.3.4.3.21`    |
+| SLH-DSA-SHA2-192s    | `2.16.840.1.101.3.4.3.22`    |
+| SLH-DSA-SHA2-192f    | `2.16.840.1.101.3.4.3.23`    |
+| SLH-DSA-SHA2-256s    | `2.16.840.1.101.3.4.3.24`    |
+| SLH-DSA-SHA2-256f    | `2.16.840.1.101.3.4.3.25`    |
+| SLH-DSA-SHAKE-128s   | `2.16.840.1.101.3.4.3.26`    |
+| SLH-DSA-SHAKE-128f   | `2.16.840.1.101.3.4.3.27`    |
+| SLH-DSA-SHAKE-192s   | `2.16.840.1.101.3.4.3.28`    |
+| SLH-DSA-SHAKE-192f   | `2.16.840.1.101.3.4.3.29`    |
+| SLH-DSA-SHAKE-256s   | `2.16.840.1.101.3.4.3.30`    |
+| SLH-DSA-SHAKE-256f   | `2.16.840.1.101.3.4.3.31`    |
 
 #### ML-KEM — key encapsulation (RFC 9935, FIPS 203)
 
@@ -174,6 +177,8 @@ The server will:
 3. Automatically add a **critical** `keyUsage` extension with `keyEncipherment`
    only (per RFC 9935).
 
+![Issuing an ML-KEM-512 certificate signed by an ML-DSA-44 CA](diagrams/pki_ml-kem-leaf.svg)
+
 ### SLH-DSA-SHA2-128s self-signed certificate
 
 ```shell
@@ -250,49 +255,17 @@ Examples of supported combinations:
 
 All standard KMIP certificate lifecycle operations work with certificates:
 
-| Operation | Description                                             |
-| --------- | ------------------------------------------------------- |
-| `Certify` | Generate a new certificate (self-signed or CA-issued)   |
-| `Export`  | Export in PEM, DER, or PKCS#12 format                   |
-| `Import`  | Import an externally generated certificate              |
-| `Validate`| Validate a certificate chain                            |
-| `Revoke`  | Revoke a certificate                                    |
-| `Destroy` | Permanently delete a certificate and its keys           |
+| Operation       | Description                                                   |
+| --------------- | ------------------------------------------------------------- |
+| `Certify`       | Generate a new certificate (self-signed or CA-issued)         |
+| `Export`        | Export in PEM, DER, or PKCS#12 format                         |
+| `Import`        | Import an externally generated certificate                    |
+| `Validate`      | Validate a certificate chain                                  |
+| `Revoke`        | Revoke a certificate                                          |
+| `Generate-CRL`  | Generate a signed CRL for an issuer CA                        |
+| `Destroy`       | Permanently delete a certificate and its keys                 |
 
-## Revocation handling
-
-### CRL distribution points
-
-To include a CRL distribution point in a certificate, add a
-`crlDistributionPoints` entry in the extension config file passed via
-`--certificate-extensions`:
-
-```ini
-[ v3_ext ]
-crlDistributionPoints=URI:http://ca.example.com/crl.pem
-```
-
-### Authority Information Access (AIA)
-
-The AIA extension (`authorityInfoAccess`, OID 1.3.6.1.5.5.7.1.1) can be added
-via the extension config file to point to an OCSP responder or CA issuer:
-
-```ini
-[ v3_ext ]
-authorityInfoAccess=OCSP;URI:http://ocsp.example.com/,caIssuers;URI:http://ca.example.com/ca.crt
-```
-
-### No Revocation Available (`id-ce-noRevAvail`, RFC 9608)
-
-For **self-signed certificates** (no issuer key provided) that do not carry a
-CRL distribution point, the KMS automatically adds the
-`id-ce-noRevAvail` extension (OID 2.5.29.56, RFC 9608 §2). This signals
-to relying parties that no revocation information is available for this
-certificate, and that they should not reject it for lack of a CRL or OCSP
-response.
-
-This behavior applies to **all algorithms** (RSA, EC, ML-DSA, SLH-DSA, …),
-not only PQC.
-
-When validating a chain, the KMS skips CRL fetching for any certificate that
-carries this extension.
+See **[Revocation & CRL Distribution](pki-revocation.md)** for CRL generation,
+automatic CDP injection, the public distribution endpoint, and the `noRevAvail`
+extension. See **[OCSP Responder](pki-ocsp.md)** for real-time, per-certificate
+revocation status.

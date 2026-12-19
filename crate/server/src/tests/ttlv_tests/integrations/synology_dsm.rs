@@ -37,8 +37,6 @@
 //! Steps 8 and 9 only proceed if `ModifyAttributeResponse` correctly echoes
 //! the modified `Name` attribute (KMIP 1.2 spec §4.14, issue #820).
 
-use std::sync::Arc;
-
 use cosmian_kms_interfaces::as_hsm_uid;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::{
@@ -68,16 +66,13 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 };
 use cosmian_logger::log_init;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use crate::{
-    config::ServerParams,
-    core::KMS,
     middlewares::UserId,
     result::KResult,
     tests::{
         hsm::test_helpers::{get_hsm_password, get_hsm_slot_id},
-        test_utils::get_tmp_sqlite_path,
+        test_utils::{get_tmp_sqlite_path, test_kms_with_config},
         ttlv_tests::{get_client, socket_client::SocketClient},
     },
 };
@@ -175,7 +170,7 @@ fn query(client: &SocketClient) {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V14(
+        batch_item: vec![RequestMessageBatchItemVersioned::V14(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Query,
                 ephemeral: None,
@@ -192,7 +187,7 @@ fn query(client: &SocketClient) {
                 }),
                 message_extension: None,
             },
-        )],
+        ))],
     };
 
     let response = client
@@ -219,13 +214,14 @@ fn locate_by_name(client: &SocketClient, name_value: &str) -> Vec<String> {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V14(
+        batch_item: vec![RequestMessageBatchItemVersioned::V14(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Locate,
                 ephemeral: None,
                 unique_batch_item_id: None,
                 request_payload: Operation::Locate(Locate {
                     maximum_items: None,
+                    offset_items: None,
                     storage_status_mask: None,
                     object_group_member: None,
                     attribute: Some(vec![Attribute::Name(Name {
@@ -236,7 +232,7 @@ fn locate_by_name(client: &SocketClient, name_value: &str) -> Vec<String> {
                 }),
                 message_extension: None,
             },
-        )],
+        ))],
     };
 
     let response = client
@@ -274,7 +270,7 @@ fn register_volume_key(client: &SocketClient) -> String {
         key_block: KeyBlock {
             key_format_type: KeyFormatType::Opaque,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::new(KEY_MATERIAL.to_vec())),
+                key_material: KeyMaterial::ByteString(KEY_MATERIAL.to_vec().into()),
                 attribute: None,
             }),
             key_compression_type: None,
@@ -290,7 +286,7 @@ fn register_volume_key(client: &SocketClient) -> String {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V14(
+        batch_item: vec![RequestMessageBatchItemVersioned::V14(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Register,
                 ephemeral: None,
@@ -311,7 +307,7 @@ fn register_volume_key(client: &SocketClient) -> String {
                 }),
                 message_extension: None,
             },
-        )],
+        ))],
     };
 
     let response = client
@@ -350,17 +346,17 @@ fn activate_volume_key(client: &SocketClient, uid: &str) {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V14(
+        batch_item: vec![RequestMessageBatchItemVersioned::V14(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Activate,
                 ephemeral: None,
                 unique_batch_item_id: None,
                 request_payload: Operation::Activate(Activate {
-                    unique_identifier: uid.to_owned(),
+                    unique_identifier: Some(uid.to_owned()),
                 }),
                 message_extension: None,
             },
-        )],
+        ))],
     };
 
     let response = client
@@ -395,7 +391,7 @@ fn get_attribute_list(client: &SocketClient, uid: &str) {
             ..Default::default()
         },
         batch_item: vec![RequestMessageBatchItemVersioned::V14(
-            RequestMessageBatchItem {
+            Box::new(RequestMessageBatchItem {
                 operation: OperationEnumeration::GetAttributeList,
                 ephemeral: None,
                 unique_batch_item_id: None,
@@ -405,7 +401,7 @@ fn get_attribute_list(client: &SocketClient, uid: &str) {
                     },
                 ),
                 message_extension: None,
-            },
+            }),
         )],
     };
 
@@ -434,7 +430,7 @@ fn get_attributes(client: &SocketClient, uid: &str) {
             ..Default::default()
         },
         batch_item: vec![RequestMessageBatchItemVersioned::V14(
-            RequestMessageBatchItem {
+            Box::new(RequestMessageBatchItem {
                 operation: OperationEnumeration::GetAttributes,
                 ephemeral: None,
                 unique_batch_item_id: None,
@@ -448,7 +444,7 @@ fn get_attributes(client: &SocketClient, uid: &str) {
                     },
                 ),
                 message_extension: None,
-            },
+            }),
         )],
     };
 
@@ -477,7 +473,7 @@ fn get_key(client: &SocketClient, uid: &str) {
             ..Default::default()
         },
         batch_item: vec![RequestMessageBatchItemVersioned::V14(
-            RequestMessageBatchItem {
+            Box::new(RequestMessageBatchItem {
                 operation: OperationEnumeration::Get,
                 ephemeral: None,
                 unique_batch_item_id: None,
@@ -485,12 +481,13 @@ fn get_key(client: &SocketClient, uid: &str) {
                     cosmian_kms_server_database::reexport::cosmian_kmip::kmip_1_4::kmip_operations::Get {
                         unique_identifier: Some(uid.to_owned()),
                         key_format_type: None,
+                        key_wrap_type: None,
                         key_compression_type: None,
                         key_wrapping_specification: None,
                     },
                 ),
                 message_extension: None,
-            },
+            }),
         )],
     };
 
@@ -531,7 +528,7 @@ fn modify_name_to_uuid(client: &SocketClient, uid: &str, new_name: &str) {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V14(
+        batch_item: vec![RequestMessageBatchItemVersioned::V14(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::ModifyAttribute,
                 ephemeral: None,
@@ -545,7 +542,7 @@ fn modify_name_to_uuid(client: &SocketClient, uid: &str, new_name: &str) {
                 }),
                 message_extension: None,
             },
-        )],
+        ))],
     };
 
     let response = client
@@ -628,7 +625,7 @@ async fn test_issue_933_modify_attribute_kmip12_payload() -> KResult<()> {
     clap_config.hsm.hsm_password = vec![user_password];
     clap_config.db.sqlite_path = sqlite_path;
 
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
+    let kms = test_kms_with_config(clap_config).await?;
 
     // Step 1: Create a sensitive AES-256 key in the HSM (non-extractable).
     let create_request = symmetric_key_create_request(
@@ -651,9 +648,9 @@ async fn test_issue_933_modify_attribute_kmip12_payload() -> KResult<()> {
             ..Default::default()
         },
         batch_item: vec![RequestMessageBatchItemVersioned::V21(
-            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_messages::RequestMessageBatchItem::new(
-                Operation21::Create(create_request),
-            ),
+            Box::new(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_messages::RequestMessageBatchItem::new(
+                Operation21::Create(Box::new(create_request)),
+            )),
         )],
     };
     let create_resp = kms.message(request, &UserId::from(owner.as_str())).await?;
@@ -677,7 +674,7 @@ async fn test_issue_933_modify_attribute_kmip12_payload() -> KResult<()> {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V14(
+        batch_item: vec![RequestMessageBatchItemVersioned::V14(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::ModifyAttribute,
                 ephemeral: None,
@@ -691,7 +688,7 @@ async fn test_issue_933_modify_attribute_kmip12_payload() -> KResult<()> {
                 }),
                 message_extension: None,
             },
-        )],
+        ))],
     };
     let modify_resp = kms
         .message(modify_request, &UserId::from(owner.as_str()))
@@ -719,7 +716,7 @@ async fn test_issue_933_modify_attribute_kmip12_payload() -> KResult<()> {
             ..Default::default()
         },
         batch_item: vec![RequestMessageBatchItemVersioned::V21(
-            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_messages::RequestMessageBatchItem::new(
+            Box::new(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_messages::RequestMessageBatchItem::new(
                 Operation21::Destroy(
                     cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::Destroy {
                         unique_identifier: Some(UniqueIdentifier::TextString(kek_uid.clone())),
@@ -728,7 +725,7 @@ async fn test_issue_933_modify_attribute_kmip12_payload() -> KResult<()> {
                         expected_object_type: None,
                     },
                 ),
-            ),
+            )),
         )],
     };
     drop(

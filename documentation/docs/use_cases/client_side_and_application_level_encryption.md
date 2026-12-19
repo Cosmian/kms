@@ -9,6 +9,8 @@ The KMS offers two mechanisms for encrypting and decrypting data:
   parallelization, concurrency, and optimized batching capabilities.
 - by using the `cosmian` CLI client to encrypt and decrypt data locally, including large files.
 
+![Application and ckms encryption through the KMS Encrypt and Decrypt API](diagrams/client_side_and_application_level_encryption_overview.svg)
+
 ## Calling the KMS API
 
 The KMS provides a high-performance encryption and decryption API for encrypting and decrypting data at scale.
@@ -80,6 +82,8 @@ returns to the standard KMIP protocol (i.e., single item encryption or decryptio
 
 If the decoding is successful, the server processes each item in the array as a separate encryption
 or decryption request and re-encodes the results.
+
+![Optimized batching: one Encrypt request carrying a BulkData array](diagrams/client_side_and_application_level_encryption_bulkdata.svg)
 
 When processing symmetric encryption results, the server will first, for each encrypted item,
 concatenate the IV, the ciphertext, and the MAC, and then encode the result as a single item in the
@@ -198,6 +202,8 @@ hybrid encryption scheme with key wrapping:
 - The DEK is server-side encrypted (i.e., wrapped) using the specified
   `--key-encryption-algorithm` for the key encryption mechanism (KEM) and the KMS key encryption
   key (KEK) identified by `--key-id`.
+
+![Client-side encryption: ckms wraps a random DEK with a KMS key](diagrams/client_side_and_application_level_encryption_client-side.svg)
 
 To use this method, use the `encrypt` or `decrypt` command and specify BOTH the
 `--key-encryption-algorithm` and `--data-encryption-algorithm`.

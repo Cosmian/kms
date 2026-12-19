@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::CreateResponse;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
@@ -7,7 +5,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_objects::ObjectType,
-        kmip_operations::{Create, Hash, Operation},
+        kmip_operations::{Create, Hash, MAC, Operation},
         kmip_types::{
             CryptographicAlgorithm, CryptographicDomainParameters, CryptographicParameters,
             DigitalSignatureAlgorithm, RecommendedCurve,
@@ -39,7 +37,7 @@ fn override_allowlists_can_tighten_policy() {
 
     let params = params_with_allowlists(conf);
 
-    let create_aes = Operation::Create(Create {
+    let create_aes = Operation::Create(Box::new(Create {
         object_type: ObjectType::SymmetricKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
@@ -47,7 +45,7 @@ fn override_allowlists_can_tighten_policy() {
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
     assert_policy_denied(enforce(&params, "Create", &create_aes));
 
     let op_hash = Operation::Hash(Hash {
@@ -55,15 +53,23 @@ fn override_allowlists_can_tighten_policy() {
             hashing_algorithm: Some(HashingAlgorithm::SHA256),
             ..Default::default()
         },
-        data: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     });
     assert_policy_denied(enforce(&params, "Hash", &op_hash));
 
+    // `MAC` is subject to the same hash allow-list.
+    let op_mac = Operation::MAC(MAC {
+        cryptographic_parameters: Some(CryptographicParameters {
+            hashing_algorithm: Some(HashingAlgorithm::SHA256),
+            ..Default::default()
+        }),
+        data: Some(vec![0; 16]),
+        ..Default::default()
+    });
+    assert_policy_denied(enforce(&params, "MAC", &op_mac));
+
     // Sanity: curve also restricted.
-    let create_ec = Operation::Create(Create {
+    let create_ec = Operation::Create(Box::new(Create {
         object_type: ObjectType::PublicKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::EC),
@@ -74,7 +80,7 @@ fn override_allowlists_can_tighten_policy() {
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
     assert_policy_denied(enforce(&params, "Create", &create_ec));
 }
 
@@ -97,7 +103,7 @@ async fn e2e_override_allowlists_can_tighten_policy() {
 
     let app = Box::pin(test_app_with_clap_config(conf)).await;
 
-    let create_aes = Operation::Create(Create {
+    let create_aes = Operation::Create(Box::new(Create {
         object_type: ObjectType::SymmetricKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
@@ -105,7 +111,7 @@ async fn e2e_override_allowlists_can_tighten_policy() {
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
     let err = post_2_1::<_, _, CreateResponse, _>(&app, &create_aes)
         .await
         .unwrap_err();

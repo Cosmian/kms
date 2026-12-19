@@ -11,5 +11,5 @@ pub mod reexport {
     pub use cosmian_kms_cli_actions;
 }
 
-#[cfg(all(test, feature = "non-fips"))]
+#[cfg(test)]
 mod tests;

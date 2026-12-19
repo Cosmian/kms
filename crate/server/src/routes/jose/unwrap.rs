@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, post,
     web::{Data, Json},
@@ -22,11 +20,22 @@ use cosmian_kms_server_database::reexport::{
     },
 };
 use cosmian_logger::trace;
+use serde::Deserialize;
 use zeroize::Zeroizing;
 
+#[derive(Deserialize)]
+struct JweUnwrapProtectedHeader<'a> {
+    #[serde(default, borrow, deserialize_with = "super::lenient_str")]
+    kid: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "super::lenient_str")]
+    alg: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "super::lenient_str")]
+    enc: Option<std::borrow::Cow<'a, str>>,
+}
 use super::{
     CryptoApiError, CryptoResult, JoseAlgorithm, JoseEncAlgorithm, KeyUnwrapRequest,
-    KeyUnwrapResponse, b64_decode, cek_size_bytes, jose_oaep_hashes,
+    KeyUnwrapResponse, b64_decode, cek_size_bytes, ensure_json_object, jose_oaep_hashes,
+    keys::policy_checked_import,
 };
 use crate::core::{KMS, ObjectHandle, retrieve_object_utils::retrieve_object_for_operation};
 
@@ -42,48 +51,51 @@ use crate::core::{KMS, ObjectHandle, retrieve_object_utils::retrieve_object_for_
 #[post("/keys/unwrap")]
 pub(crate) async fn unwrap_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<KeyUnwrapRequest>,
 ) -> CryptoResult<KeyUnwrapResponse> {
     let user = kms.get_user(&req);
     let body = body.into_inner();
 
     trace!(user = user.as_str(), "POST /v1/crypto/keys/unwrap");
+    super::audit(&req, None);
 
     // Parse the protected header
     let header_bytes = b64_decode("protected", &body.protected)?;
-    let header_json: serde_json::Value = serde_json::from_slice(&header_bytes).map_err(|e| {
-        CryptoApiError::BadRequest(format!(
-            "Field 'protected' is not valid JSON after base64url decode: {e}"
-        ))
-    })?;
+    ensure_json_object(&header_bytes)?;
+    let header: JweUnwrapProtectedHeader<'_> =
+        serde_json::from_slice(&header_bytes).map_err(|e| {
+            CryptoApiError::BadRequest(format!(
+                "Field 'protected' is not valid JSON after base64url decode: {e}"
+            ))
+        })?;
 
-    let kid = header_json
-        .get("kid")
-        .and_then(|v| v.as_str())
+    let kid = header
+        .kid
+        .as_deref()
         .ok_or_else(|| {
             CryptoApiError::BadRequest("Protected header missing required 'kid' field".to_owned())
         })?
         .to_owned();
+    super::audit(&req, Some(&kid));
 
-    let alg: JoseAlgorithm = header_json
-        .get("alg")
-        .and_then(|v| v.as_str())
+    let alg: JoseAlgorithm = header
+        .alg
+        .as_deref()
         .ok_or_else(|| {
             CryptoApiError::BadRequest("Protected header missing required 'alg' field".to_owned())
         })?
         .parse()
         .map_err(CryptoApiError::UnsupportedAlgorithm)?;
 
-    let enc: JoseEncAlgorithm = header_json
-        .get("enc")
-        .and_then(|v| v.as_str())
+    let enc: JoseEncAlgorithm = header
+        .enc
+        .as_deref()
         .ok_or_else(|| {
             CryptoApiError::BadRequest("Protected header missing required 'enc' field".to_owned())
         })?
         .parse()
         .map_err(CryptoApiError::UnsupportedAlgorithm)?;
-
     // Only RSA-OAEP algorithms are supported for key unwrapping
     match alg {
         JoseAlgorithm::RsaOaep | JoseAlgorithm::RsaOaep256 => {}
@@ -142,7 +154,11 @@ pub(crate) async fn unwrap_key(
     };
 
     // Convert to OpenSSL private key
-    let private_key = kmip_private_key_to_openssl(private_key_owm.object()).map_err(|e| {
+    let readable =
+        Box::pin(kms.get_readable(private_key_owm.id(), private_key_owm.object(), &user))
+            .await
+            .map_err(CryptoApiError::from)?;
+    let private_key = kmip_private_key_to_openssl(&readable).map_err(|e| {
         CryptoApiError::CryptoFailure(format!("Key unwrap: failed to load private key: {e}"))
     })?;
 
@@ -210,10 +226,7 @@ pub(crate) async fn unwrap_key(
         object,
     };
 
-    let import_response = kms
-        .import(import_request, &user)
-        .await
-        .map_err(CryptoApiError::from)?;
+    let import_response = policy_checked_import(&kms, import_request, &user).await?;
 
     let new_kid = import_response.unique_identifier.to_string();
 

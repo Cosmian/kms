@@ -1,32 +1,48 @@
 //! Advanced / miscellaneous configuration step of the KMS configuration wizard.
 //!
 //! Covers: workspace paths, key management, vendor identification, Microsoft
-//! DKE, KMS public URL, KMIP policy, Google CSE, Azure EKM, AWS XKS, and UI
-//! settings.
+//! DKE, KMS public URL, KMIP policy, Google CSE, Azure EKM, AWS XKS, Vault KV,
+//! and UI settings.
 
-#![allow(unreachable_pub)]
+#![expect(
+    unreachable_pub,
+    reason = "wizard items are pub for sibling modules; narrowing deferred"
+)]
 
-use std::path::PathBuf;
+use std::{
+    collections::HashMap,
+    io::Write as _,
+    path::{Path, PathBuf},
+};
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     extra::tagging::VENDOR_ID_COSMIAN, kmip_objects::ObjectType,
 };
 use dialoguer::{Confirm, Input, MultiSelect, Select, theme::ColorfulTheme};
-use strum::IntoEnumIterator;
+use strum::{IntoEnumIterator, VariantArray as _};
 
+use super::PromptResultExt;
 use crate::{
     config::{
-        AzureEkmConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId, UiConfig, WorkspaceConfig,
+        AzureEkmConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId, KvConfig,
+        ScepConfig, TlsConfig, UiConfig, WorkspaceConfig,
     },
+    core::operations::certify::template::CertTemplate,
     error::KmsError,
     result::KResult,
     routes::aws_xks::AwsXksConfig,
 };
 
+/// Name of the certificate template the wizard generates for EST / SCEP.
+const ENROLLMENT_TEMPLATE: &str = "enrollment";
+
 pub struct AdvancedConfig {
     pub workspace: WorkspaceConfig,
     pub vendor_identification: String,
     pub key_encryption_key: Option<String>,
+    pub key_encryption_key_wrapping_algorithm: Option<String>,
+    pub previous_key_encryption_key: Option<String>,
+    pub hsm_transport_key: Option<String>,
     pub default_unwrap_type: Option<Vec<String>>,
     pub crypto_officer_users: Option<Vec<String>>,
     pub crypto_officer_require_ceremony: bool,
@@ -36,10 +52,14 @@ pub struct AdvancedConfig {
     pub google_cse_config: GoogleCseConfig,
     pub azure_ekm_config: AzureEkmConfig,
     pub aws_xks_config: AwsXksConfig,
+    pub kv_config: KvConfig,
+    pub est: EstConfig,
+    pub scep: ScepConfig,
+    pub templates: HashMap<String, CertTemplate>,
     pub ui_config: UiConfig,
 }
 
-pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
+pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<AdvancedConfig> {
     let theme = ColorfulTheme::default();
 
     // ── Workspace ─────────────────────────────────────────────────────────────
@@ -47,7 +67,7 @@ pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
         .with_prompt("KMS data root directory")
         .default("./cosmian-kms".to_owned())
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     // Create the root data directory immediately for early validation.
     let root_data_pb = PathBuf::from(&root_data_path);
@@ -58,19 +78,13 @@ pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
         ))
     })?;
 
-    #[cfg(not(target_os = "windows"))]
-    let default_tmp = "/tmp".to_owned();
-    #[cfg(target_os = "windows")]
-    let default_tmp = std::env::temp_dir()
-        .to_str()
-        .unwrap_or("C:\\Temp")
-        .to_owned();
+    let default_tmp = default_tmp_path(&root_data_pb);
 
     let tmp_path: String = Input::with_theme(&theme)
         .with_prompt("Temporary data directory")
         .default(default_tmp)
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     // Create the temporary directory immediately for early validation.
     let tmp_pb = PathBuf::from(&tmp_path);
@@ -94,7 +108,7 @@ pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
         )
         .default(VENDOR_ID_COSMIAN.to_owned())
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     // ── Key Management ────────────────────────────────────────────────────────
     let kek: String = Input::with_theme(&theme)
@@ -104,12 +118,59 @@ pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
         )
         .allow_empty(true)
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
     let key_encryption_key = if kek.trim().is_empty() {
         None
     } else {
         Some(kek)
     };
+    let key_encryption_key_wrapping_algorithm = if key_encryption_key.is_some() {
+        let items = [
+            "default (HSM: AES-GCM or RSA-OAEP; software: AES-KWP or CKM_RSA_AES_KEY_WRAP)",
+            "aes-gcm",
+            "aes-key-wrap",
+            "aes-key-wrap-padding",
+            "rsa-oaep",
+            "rsa-aes-key-wrap",
+            "ecdh-aes-key-wrap",
+        ];
+        let idx = Select::with_theme(&theme)
+            .with_prompt("Algorithm used to wrap keys at rest with the KEK")
+            .items(&items)
+            .default(0)
+            .interact()
+            .prompt_err()?;
+        (idx > 0)
+            .then(|| items.get(idx).map(|s| (*s).to_owned()))
+            .flatten()
+    } else {
+        None
+    };
+
+    let previous_key_encryption_key = if key_encryption_key.is_some() {
+        let previous: String = Input::with_theme(&theme)
+            .with_prompt(
+                "UID of the previous KEK this one replaces: objects it still wraps are \
+                 re-wrapped once at startup (leave blank if none)",
+            )
+            .allow_empty(true)
+            .interact_text()
+            .prompt_err()?;
+        Some(previous.trim().to_owned()).filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+
+    let hsm_transport_key: String = Input::with_theme(&theme)
+        .with_prompt(
+            "HSM transport key UID (certificate, key pair or AES key in the KMS): HSM symmetric \
+             keys are wrapped by the HSM under its copy and used in the KMS (leave blank to \
+             disable)",
+        )
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    let hsm_transport_key = Some(hsm_transport_key.trim().to_owned()).filter(|s| !s.is_empty());
 
     let mut unwrap_type_labels: Vec<&str> = vec!["All"];
     unwrap_type_labels.extend(ObjectType::iter().map(|t| -> &'static str { t.into() }));
@@ -120,7 +181,7 @@ pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
         )
         .items(&unwrap_type_labels)
         .interact()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
     let default_unwrap_type = if selected_unwrap.is_empty() {
         None
     } else {
@@ -140,7 +201,7 @@ pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
         )
         .allow_empty(true)
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
     let crypto_officer_users = if crypto_officer_str.trim().is_empty() {
         None
     } else {
@@ -165,7 +226,7 @@ pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
             )
             .default(true)
             .interact()
-            .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?
+            .prompt_err()?
     } else {
         false
     };
@@ -178,7 +239,7 @@ pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
         )
         .allow_empty(true)
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
     let ms_dke_service_url = if ms_dke.trim().is_empty() {
         None
     } else {
@@ -191,7 +252,7 @@ pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
         )
         .allow_empty(true)
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
     let kms_public_url = if public_url.trim().is_empty() {
         None
     } else {
@@ -206,7 +267,7 @@ pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
         .items(&policy_items)
         .default(0)
         .interact()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
     let kmip_policy = KmipPolicyConfig {
         policy_id: if policy_idx == 0 {
             None
@@ -227,33 +288,43 @@ pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
     // ── AWS XKS ───────────────────────────────────────────────────────────────
     let aws_xks_config = configure_aws_xks(&theme)?;
 
+    // ── Vault KV ──────────────────────────────────────────────────────────────
+    let kv_config = configure_kv(&theme)?;
+
     // ── UI dist path ──────────────────────────────────────────────────────────
     let ui_dist: String = Input::with_theme(&theme)
         .with_prompt("UI distribution folder path")
         .default(crate::config::get_default_ui_dist_path())
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
-    ui.ui_index_html_folder = Some(ui_dist);
+        .prompt_err()?;
+    ui.index_html_folder = Some(ui_dist);
 
     let session_salt: String = Input::with_theme(&theme)
         .with_prompt(
-            "Session cookie salt (leave blank to auto-generate; \
+            "Session cookie salt: >=32 random bytes as hex or base64, e.g. \
+             `openssl rand -hex 32` (leave blank to auto-generate; \
              must match across load-balanced instances)",
         )
         .allow_empty(true)
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
-    ui.ui_session_salt = if session_salt.trim().is_empty() {
+        .prompt_err()?;
+    ui.session_salt = if session_salt.trim().is_empty() {
         None
     } else {
         Some(session_salt)
     };
     ui.enable = true;
 
+    // ── EST / SCEP enrollment ─────────────────────────────────────────────────
+    let (est, scep, templates) = configure_enrollment(&theme, tls)?;
+
     Ok(AdvancedConfig {
         workspace,
         vendor_identification,
         key_encryption_key,
+        key_encryption_key_wrapping_algorithm,
+        previous_key_encryption_key,
+        hsm_transport_key,
         default_unwrap_type,
         crypto_officer_users,
         crypto_officer_require_ceremony,
@@ -263,7 +334,40 @@ pub fn configure_advanced(mut ui: UiConfig) -> KResult<AdvancedConfig> {
         google_cse_config,
         azure_ekm_config,
         aws_xks_config,
+        kv_config,
+        est,
+        scep,
+        templates,
         ui_config: ui,
+    })
+}
+
+fn configure_kv(theme: &ColorfulTheme) -> KResult<KvConfig> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Enable the Vault KV v2-compatible secret store?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+
+    if !enabled {
+        return Ok(KvConfig::default());
+    }
+
+    let mount: String = Input::with_theme(theme)
+        .with_prompt("Vault KV mount name")
+        .default("kv".to_owned())
+        .interact_text()
+        .prompt_err()?;
+    let ttl_check_interval_secs: u64 = Input::with_theme(theme)
+        .with_prompt("KV TTL-expiry sweep interval in seconds (0 disables the sweep)")
+        .default(30)
+        .interact_text()
+        .prompt_err()?;
+
+    Ok(KvConfig {
+        enabled,
+        mount,
+        ttl_check_interval_secs,
     })
 }
 
@@ -272,7 +376,7 @@ fn configure_google_cse(theme: &ColorfulTheme) -> KResult<GoogleCseConfig> {
         .with_prompt("Enable Google Client-Side Encryption (CSE) endpoints?")
         .default(false)
         .interact()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     if !enable {
         return Ok(GoogleCseConfig::default());
@@ -282,7 +386,7 @@ fn configure_google_cse(theme: &ColorfulTheme) -> KResult<GoogleCseConfig> {
         .with_prompt("Disable Google CSE token validation? (not recommended for production)")
         .default(false)
         .interact()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     let whitelist_str: String = Input::with_theme(theme)
         .with_prompt(
@@ -290,7 +394,7 @@ fn configure_google_cse(theme: &ColorfulTheme) -> KResult<GoogleCseConfig> {
         )
         .allow_empty(true)
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
     let google_cse_incoming_url_whitelist = if whitelist_str.trim().is_empty() {
         None
     } else {
@@ -307,18 +411,201 @@ fn configure_google_cse(theme: &ColorfulTheme) -> KResult<GoogleCseConfig> {
         .with_prompt("CSE migration key (PEM PKCS#8 RSA key; leave blank to auto-generate)")
         .allow_empty(true)
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
+
+    let privileged_users_str: String = Input::with_theme(theme)
+        .with_prompt(
+            "CSE privileged users: emails allowed to call the privileged endpoints \
+             (comma-separated; leave blank for migration tokens only)",
+        )
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    let google_cse_privileged_users = if privileged_users_str.trim().is_empty() {
+        None
+    } else {
+        Some(
+            privileged_users_str
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect(),
+        )
+    };
 
     Ok(GoogleCseConfig {
-        google_cse_enable: true,
-        google_cse_disable_tokens_validation: disable_validation,
-        google_cse_incoming_url_whitelist,
-        google_cse_migration_key: if migration_key.trim().is_empty() {
+        enable: true,
+        disable_tokens_validation: disable_validation,
+        incoming_url_whitelist: google_cse_incoming_url_whitelist,
+        migration_key: if migration_key.trim().is_empty() {
             None
         } else {
             Some(migration_key)
         },
+        privileged_users: google_cse_privileged_users,
     })
+}
+
+/// EST / SCEP device enrollment. The CA must already exist in the KMS (create it with
+/// `ckms certificates certify`, then delegate it to `[enrollment-service]`, see the PKI
+/// enrollment guide); the server re-validates every value at startup.
+fn configure_enrollment(
+    theme: &ColorfulTheme,
+    tls: &TlsConfig,
+) -> KResult<(EstConfig, ScepConfig, HashMap<String, CertTemplate>)> {
+    let mut est = EstConfig::default();
+    let mut scep = ScepConfig::default();
+    let mut templates = HashMap::new();
+
+    est.enabled = Confirm::with_theme(theme)
+        .with_prompt("Enable EST (RFC 7030) device enrollment endpoints?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    scep.enabled = Confirm::with_theme(theme)
+        .with_prompt("Enable SCEP (RFC 8894) device enrollment endpoint?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    if est.enabled && !tls.is_tls_enabled() {
+        writeln!(
+            std::io::stdout().lock(),
+            "  ⚠  EST requires TLS (RFC 7030 §3.3) but no TLS certificate is configured: \
+             EST is left disabled. Configure TLS, then enable it in the config file."
+        )?;
+        est.enabled = false;
+    }
+    if !est.enabled && !scep.enabled {
+        return Ok((est, scep, templates));
+    }
+    if est.enabled {
+        let ca: String = Input::with_theme(theme)
+            .with_prompt(
+                "EST: unique identifier of the CA certificate that signs enrolled certificates",
+            )
+            .interact_text()
+            .prompt_err()?;
+        est.ca_uid = Some(ca.trim().to_owned());
+        // Mutual TLS needs a client CA to validate the presented certificate.
+        if tls.clients_ca_cert_file.is_some() {
+            est.require_client_cert = Confirm::with_theme(theme)
+                .with_prompt(
+                    "EST: require a TLS client certificate for initial enrollment? \
+                     (no = HTTP Basic bootstrap credentials)",
+                )
+                .default(true)
+                .interact()
+                .prompt_err()?;
+        } else {
+            writeln!(
+                std::io::stdout().lock(),
+                "  ℹ  No clients CA certificate is configured: EST uses HTTP Basic bootstrap credentials."
+            )?;
+            est.require_client_cert = false;
+        }
+        if !est.require_client_cert {
+            let user: String = Input::with_theme(theme)
+                .with_prompt("EST: bootstrap username (must not contain ':')")
+                .validate_with(|u: &String| -> Result<(), &str> {
+                    if u.trim().is_empty() || u.contains(':') {
+                        Err("must be non-empty and must not contain ':'")
+                    } else {
+                        Ok(())
+                    }
+                })
+                .interact_text()
+                .prompt_err()?;
+            let password: String = dialoguer::Password::with_theme(theme)
+                .with_prompt("EST: bootstrap password (at least 8 characters)")
+                .with_confirmation("Confirm password", "Passwords do not match")
+                .validate_with(|p: &String| -> Result<(), &str> {
+                    if p.trim().chars().count() < 8 {
+                        Err("at least 8 characters are required")
+                    } else {
+                        Ok(())
+                    }
+                })
+                .interact()
+                .prompt_err()?;
+            est.bootstrap_username = Some(user.trim().to_owned());
+            est.bootstrap_password = Some(password);
+        }
+    }
+    if scep.enabled {
+        let ca: String = Input::with_theme(theme)
+            .with_prompt("SCEP: unique identifier of the RSA CA certificate that signs enrolled certificates")
+            .interact_text().prompt_err()?;
+        scep.ca_uid = Some(ca.trim().to_owned());
+        let challenge: String = dialoguer::Password::with_theme(theme)
+            .with_prompt("SCEP: challenge password devices must present (at least 8 characters)")
+            .with_confirmation("Confirm password", "Passwords do not match")
+            .validate_with(|p: &String| -> Result<(), &str> {
+                if p.trim().chars().count() < 8 {
+                    Err("at least 8 characters are required")
+                } else {
+                    Ok(())
+                }
+            })
+            .interact()
+            .prompt_err()?;
+        scep.challenge_password = Some(challenge);
+    }
+
+    // The enrollment secret authenticates a class of devices, not the name a device asks for:
+    // the template must constrain the subject CN (`.*` explicitly accepts any CN).
+    let valid_regex = |r: &String| -> Result<(), String> {
+        regex::Regex::new(r.trim())
+            .and_then(|_| regex::Regex::new(&format!("^(?:{})$", r.trim())))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    let cn_regex: String = Input::with_theme(theme)
+        .with_prompt(
+            "Regular expression every enrolled subject CN must match, anchored \
+             (required; `.*` accepts any CN)",
+        )
+        .validate_with(valid_regex)
+        .interact_text()
+        .prompt_err()?;
+    // SANs are default-deny: without a pattern, CSRs carrying DNS SANs are refused.
+    let san_dns_regex: String = Input::with_theme(theme)
+        .with_prompt(
+            "Regular expression every DNS subject alternative name must match, anchored \
+             (leave blank to refuse CSRs with DNS SANs)",
+        )
+        .allow_empty(true)
+        .validate_with(valid_regex)
+        .interact_text()
+        .prompt_err()?;
+    templates.insert(
+        ENROLLMENT_TEMPLATE.to_owned(),
+        CertTemplate {
+            name: ENROLLMENT_TEMPLATE.to_owned(),
+            subject_cn_regex: Some(cn_regex.trim().to_owned()),
+            san_dns_regex: Some(san_dns_regex.trim().to_owned()).filter(|r| !r.is_empty()),
+            ..CertTemplate::default()
+        },
+    );
+    if est.enabled {
+        est.template = Some(ENROLLMENT_TEMPLATE.to_owned());
+    }
+    if scep.enabled {
+        scep.template = Some(ENROLLMENT_TEMPLATE.to_owned());
+    }
+    writeln!(
+        std::io::stdout().lock(),
+        "  ℹ  The enrollment endpoints are reachable before authentication: set \
+         rate_limit_per_second in the configuration file for production. The file is written \
+         readable by its owner only because it contains the enrollment secrets."
+    )?;
+    writeln!(
+        std::io::stdout().lock(),
+        "  Next: grant the CA to the enrollment service identity:\n    \
+         ckms access-rights grant \"[enrollment-service]\" -i <ca uid> certify\n  \
+         (and the same for the CA private key; plus `create` when Crypto Officers are \
+         configured)."
+    )?;
+    Ok((est, scep, templates))
 }
 
 fn configure_azure_ekm(theme: &ColorfulTheme) -> KResult<AzureEkmConfig> {
@@ -326,7 +613,7 @@ fn configure_azure_ekm(theme: &ColorfulTheme) -> KResult<AzureEkmConfig> {
         .with_prompt("Enable Azure EKM proxy endpoints?")
         .default(false)
         .interact()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     if !enable {
         return Ok(AzureEkmConfig::default());
@@ -336,50 +623,50 @@ fn configure_azure_ekm(theme: &ColorfulTheme) -> KResult<AzureEkmConfig> {
         .with_prompt("Azure EKM path prefix (leave blank to skip)")
         .allow_empty(true)
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     let disable_client_auth: bool = Confirm::with_theme(theme)
         .with_prompt("⚠  Disable mTLS client auth? (testing only)")
         .default(false)
         .interact()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     let proxy_vendor: String = Input::with_theme(theme)
         .with_prompt("EKM proxy vendor name")
         .default("Cosmian".to_owned())
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     let proxy_name: String = Input::with_theme(theme)
         .with_prompt("EKM proxy name")
         .default("EKM Proxy Service".to_owned())
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     let ekm_vendor: String = Input::with_theme(theme)
         .with_prompt("EKMS vendor name")
         .default("Cosmian".to_owned())
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     let ekm_product: String = Input::with_theme(theme)
         .with_prompt("EKMS product name and version")
         .default(format!("Cosmian KMS v{}", env!("CARGO_PKG_VERSION")))
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     Ok(AzureEkmConfig {
-        azure_ekm_enable: true,
-        azure_ekm_path_prefix: if path_prefix.trim().is_empty() {
+        enable: true,
+        path_prefix: if path_prefix.trim().is_empty() {
             None
         } else {
             Some(path_prefix)
         },
-        azure_ekm_disable_client_auth: disable_client_auth,
-        azure_ekm_proxy_vendor: proxy_vendor,
-        azure_ekm_proxy_name: proxy_name,
-        azure_ekm_ekm_vendor: ekm_vendor,
-        azure_ekm_ekm_product: ekm_product,
+        disable_client_auth,
+        proxy_vendor,
+        proxy_name,
+        ekm_vendor,
+        ekm_product,
     })
 }
 
@@ -388,7 +675,7 @@ fn configure_aws_xks(theme: &ColorfulTheme) -> KResult<AwsXksConfig> {
         .with_prompt("Enable AWS External Key Store (XKS) endpoints?")
         .default(false)
         .interact()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     if !enable {
         return Ok(AwsXksConfig::default());
@@ -397,29 +684,41 @@ fn configure_aws_xks(theme: &ColorfulTheme) -> KResult<AwsXksConfig> {
     let region: String = Input::with_theme(theme)
         .with_prompt("AWS region (for SigV4 signing)")
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     let service: String = Input::with_theme(theme)
         .with_prompt("AWS service name (for SigV4 signing)")
         .default("kms".to_owned())
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     let access_key_id: String = Input::with_theme(theme)
         .with_prompt("AWS XKS SigV4 access key ID")
         .interact_text()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     let secret_access_key: String = dialoguer::Password::with_theme(theme)
         .with_prompt("AWS XKS SigV4 secret access key")
         .interact()
-        .map_err(|e| KmsError::ServerError(format!("Prompt error: {e}")))?;
+        .prompt_err()?;
 
     Ok(AwsXksConfig {
-        aws_xks_enable: true,
-        aws_xks_region: Some(region),
-        aws_xks_service: Some(service),
-        aws_xks_sigv4_access_key_id: Some(access_key_id),
-        aws_xks_sigv4_secret_access_key: Some(secret_access_key),
+        enable: true,
+        region: Some(region),
+        service: Some(service),
+        sigv4_access_key_id: Some(access_key_id),
+        sigv4_secret_access_key: Some(secret_access_key),
     })
+}
+
+/// Default temporary directory offered by the wizard.
+#[cfg(not(windows))]
+fn default_tmp_path(_root: &Path) -> String {
+    "/tmp".to_owned()
+}
+
+/// Default temporary directory offered by the wizard: under the (ACL'd) data root.
+#[cfg(windows)]
+fn default_tmp_path(root: &Path) -> String {
+    root.join("tmp").display().to_string()
 }

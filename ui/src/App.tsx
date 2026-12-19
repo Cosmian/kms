@@ -15,6 +15,8 @@ import CertificateCertifyForm from "./actions/Certificates/CertificateCertify";
 import CertificateDecryptForm from "./actions/Certificates/CertificateDecrypt";
 import CertificateEncryptForm from "./actions/Certificates/CertificateEncrypt";
 import CertificateExportForm from "./actions/Certificates/CertificateExport";
+import CertificateGenerateCrlForm from "./actions/Certificates/CertificateGenerateCrl";
+import CertificateGenerateCsrForm from "./actions/Certificates/CertificateGenerateCsr";
 import CertificateImportForm from "./actions/Certificates/CertificateImport";
 import CertificateReCertifyForm from "./actions/Certificates/CertificateReCertify";
 import CertificateValidateForm from "./actions/Certificates/CertificateValidate";
@@ -22,6 +24,7 @@ import AwsExportKeyMaterialForm from "./actions/CloudProviders/AwsExportKeyMater
 import ImportAwsKekForm from "./actions/CloudProviders/AwsImportKek";
 import ExportAzureBYOKForm from "./actions/CloudProviders/AzureExportByok";
 import ImportAzureKekForm from "./actions/CloudProviders/AzureImportKek";
+import CovercryptAccessStructureForm from "./actions/Covercrypt/CovercryptAccessStructure";
 import CCDecryptForm from "./actions/Covercrypt/CovercryptDecrypt";
 import CCEncryptForm from "./actions/Covercrypt/CovercryptEncrypt";
 import CovercryptMasterKeyForm from "./actions/Covercrypt/CovercryptMasterKey";
@@ -44,6 +47,13 @@ import SymKeyCreateForm from "./actions/Keys/SymKeysCreate";
 import MacComputeForm from "./actions/MAC/MacCompute";
 import MacVerifyForm from "./actions/MAC/MacVerify";
 import HsmStatus from "./actions/Objects/HsmStatus";
+import ServerHealth from "./actions/Objects/ServerHealth";
+import SupportBundle from "./actions/Objects/SupportBundle";
+import KvSecrets from "./actions/Secrets/KvSecrets";
+import GeneratePassword from "./actions/Secrets/GeneratePassword";
+import SshCa from "./actions/Secrets/SshCa";
+import SshCertificate from "./actions/Secrets/SshCertificate";
+import ActivateForm from "./actions/Objects/ObjectsActivate";
 import DestroyForm from "./actions/Objects/ObjectsDestroy";
 import ObjectsReKeyForm from "./actions/Objects/ObjectsReKey";
 import ObjectsOwnedList from "./actions/Objects/ObjectsOwned";
@@ -55,6 +65,11 @@ import PqcEncapsulateForm from "./actions/PQC/PqcEncapsulate";
 import PqcKeysCreateForm from "./actions/PQC/PqcKeysCreate";
 import PqcSignForm from "./actions/PQC/PqcSign";
 import PqcVerifyForm from "./actions/PQC/PqcVerify";
+import PgpKeyCreateForm from "./actions/Pgp/PgpKeysCreate";
+import PgpEncryptForm from "./actions/Pgp/PgpEncrypt";
+import PgpDecryptForm from "./actions/Pgp/PgpDecrypt";
+import PgpSignForm from "./actions/Pgp/PgpSign";
+import PgpVerifyForm from "./actions/Pgp/PgpVerify";
 import GetRotationPolicyForm from "./actions/RotationPolicy/GetRotationPolicy";
 import SetRotationPolicyForm from "./actions/RotationPolicy/SetRotationPolicy";
 import RsaDecryptForm from "./actions/RSA/RsaDecrypt";
@@ -75,7 +90,10 @@ import TokenizeWordPatternMask from "./actions/Tokenize/TokenizeWordPatternMask"
 import TokenizeWordTokenize from "./actions/Tokenize/TokenizeWordTokenize";
 import LocateForm from "./components/common/Locate";
 import MainLayout from "./components/layout/MainLayout";
-import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import FeatureRoute from "./components/layout/FeatureRoute";
+import NonFipsRoute from "./components/layout/NonFipsRoute";
+import { AuthProvider } from "./contexts/AuthContext";
+import { useAuth } from "./contexts/useAuth";
 import { useBranding } from "./contexts/useBranding";
 import { useAppLocale } from "./i18n/useAppLocale";
 import LoginPage from "./pages/LoginPage";
@@ -90,7 +108,6 @@ type AppContentProps = {
 };
 
 const LS_DARKMODE_KEY = "darkMode";
-const initialDarkMode = localStorage.getItem(LS_DARKMODE_KEY);
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
@@ -129,10 +146,6 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
     const [loginError, setLoginError] = useState<string | undefined>(undefined);
 
     useEffect(() => {
-        setIsDarkMode(initialDarkMode == "true" ? true : false);
-    }, [setIsDarkMode]);
-
-    useEffect(() => {
         localStorage.setItem(LS_DARKMODE_KEY, JSON.stringify(isDarkMode));
     }, [isDarkMode]);
 
@@ -162,10 +175,13 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                 console.warn("[KMS] Could not query server vendor_id, using default:", e);
             }
         };
-        void syncVendorId();
 
         const fetchUser = async () => {
+            // Form requests must use the server's vendor ID, not the WASM default.
+            // Keep the app in its initial loading state until both bootstrap queries settle.
+            const vendorIdSync = syncVendorId();
             const methods = await fetchAuthMethods(location);
+            await vendorIdSync;
             // `undefined` means the server was unreachable or the response could not
             // be parsed: leave `authMethod` undefined so the error UI is shown.
             if (methods === undefined) {
@@ -189,9 +205,13 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
             // certificate prompt. Only if there is no session do we probe the cert.
             const sessionMethod: AuthMethod = methods.includes("JWT")
                 ? "JWT"
-                : methods.includes("AUTH_VERIFIER")
-                  ? "AUTH_VERIFIER"
-                  : undefined;
+                : methods.includes("SPIFFE")
+                  ? "SPIFFE"
+                  : methods.includes("AUTH_VERIFIER_SAML")
+                    ? "AUTH_VERIFIER_SAML"
+                    : methods.includes("AUTH_VERIFIER")
+                      ? "AUTH_VERIFIER"
+                      : undefined;
 
             if (sessionMethod) {
                 const data = await fetchWhoAmI(location);
@@ -315,6 +335,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/export" element={<KeyExportForm key_type={"symmetric"} />} />
                             <Route path="keys/import" element={<KeyImportForm key_type="symmetric" />} />
                             <Route path="keys/rekey" element={<ObjectsReKeyForm keyType="symmetric" />} />
+                            <Route path="keys/activate" element={<ActivateForm objectType="symmetric" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="symmetric" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="symmetric" />} />
                             <Route path="encrypt" element={<SymmetricEncryptForm />} />
@@ -326,6 +347,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/export" element={<KeyExportForm key_type={"rsa"} />} />
                             <Route path="keys/import" element={<KeyImportForm key_type="rsa" />} />
                             <Route path="keys/rekey" element={<ObjectsReKeyForm keyType="rsa" />} />
+                            <Route path="keys/activate" element={<ActivateForm objectType="rsa" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="rsa" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="rsa" />} />
                             <Route path="encrypt" element={<RsaEncryptForm />} />
@@ -338,6 +360,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/export" element={<KeyExportForm key_type={"ec"} />} />
                             <Route path="keys/import" element={<KeyImportForm key_type="ec" />} />
                             <Route path="keys/rekey" element={<ObjectsReKeyForm keyType="ec" />} />
+                            <Route path="keys/activate" element={<ActivateForm objectType="ec" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="ec" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="ec" />} />
                             <Route path="encrypt" element={<ECEncryptForm />} />
@@ -350,12 +373,24 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/export" element={<KeyExportForm key_type={"pqc"} />} />
                             <Route path="keys/import" element={<KeyImportForm key_type="pqc" />} />
                             <Route path="keys/rekey" element={<ObjectsReKeyForm keyType="pqc" />} />
+                            <Route path="keys/activate" element={<ActivateForm objectType="pqc" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="pqc" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="pqc" />} />
                             <Route path="encapsulate" element={<PqcEncapsulateForm />} />
                             <Route path="decapsulate" element={<PqcDecapsulateForm />} />
                             <Route path="sign" element={<PqcSignForm />} />
                             <Route path="verify" element={<PqcVerifyForm />} />
+                        </Route>
+                        <Route path="pgp" element={<NonFipsRoute />}>
+                            <Route path="keys/create" element={<PgpKeyCreateForm />} />
+                            <Route path="keys/export" element={<KeyExportForm key_type="pgp" />} />
+                            <Route path="keys/import" element={<KeyImportForm key_type="pgp" />} />
+                            <Route path="keys/revoke" element={<RevokeForm objectType="pgp" />} />
+                            <Route path="keys/destroy" element={<DestroyForm objectType="pgp" />} />
+                            <Route path="encrypt" element={<PgpEncryptForm />} />
+                            <Route path="decrypt" element={<PgpDecryptForm />} />
+                            <Route path="sign" element={<PgpSignForm />} />
+                            <Route path="verify" element={<PgpVerifyForm />} />
                         </Route>
                         <Route path="mac">
                             <Route path="compute" element={<MacComputeForm />} />
@@ -379,31 +414,35 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                                 <Route path="get" element={<GetRotationPolicyForm />} />
                             </Route>
                         </Route>
-                        <Route path="fpe">
+                        <Route path="fpe" element={<NonFipsRoute />}>
                             <Route path="keys/create" element={<FpeKeyCreateForm />} />
                             <Route path="keys/export" element={<KeyExportForm key_type={"fpe"} />} />
                             <Route path="keys/import" element={<KeyImportForm key_type="fpe" />} />
+                            <Route path="keys/activate" element={<ActivateForm objectType="fpe" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="fpe" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="fpe" />} />
                             <Route path="encrypt" element={<FpeEncryptForm />} />
                             <Route path="decrypt" element={<FpeDecryptForm />} />
                         </Route>
                         {branding.enableCovercrypt !== false && (
-                            <Route path="cc">
+                            <Route path="cc" element={<NonFipsRoute />}>
                                 <Route path="keys/create-master-key-pair" element={<CovercryptMasterKeyForm />} />
                                 <Route path="keys/create-user-key" element={<CovercryptUserKeyForm />} />
                                 <Route path="keys/export" element={<KeyExportForm key_type={"covercrypt"} />} />
                                 <Route path="keys/import" element={<KeyImportForm key_type={"covercrypt"} />} />
+                                <Route path="keys/activate" element={<ActivateForm objectType="covercrypt" />} />
                                 <Route path="keys/revoke" element={<RevokeForm objectType="covercrypt" />} />
                                 <Route path="keys/destroy" element={<DestroyForm objectType="covercrypt" />} />
                                 <Route path="encrypt" element={<CCEncryptForm />} />
                                 <Route path="decrypt" element={<CCDecryptForm />} />
+                                <Route path="access-structure" element={<CovercryptAccessStructureForm />} />
                             </Route>
                         )}
                         <Route path="secret-data">
                             <Route path="create" element={<SecretDataCreateForm />} />
                             <Route path="export" element={<KeyExportForm key_type={"secret-data"} />} />
                             <Route path="import" element={<KeyImportForm key_type={"secret-data"} />} />
+                            <Route path="activate" element={<ActivateForm objectType="secret-data" />} />
                             <Route path="revoke" element={<RevokeForm objectType="secret-data" />} />
                             <Route path="destroy" element={<DestroyForm objectType="secret-data" />} />
                         </Route>
@@ -421,15 +460,32 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="list" element={<AccessListForm />} />
                             <Route path="owned" element={<ObjectsOwnedList />} />
                             <Route path="obtained" element={<AccessObtainedList />} />
-                            <Route path="crypto-officer" element={<CryptoOfficerRole />} />
+                            <Route element={<FeatureRoute feature="crypto_officer" />}>
+                                <Route path="crypto-officer" element={<CryptoOfficerRole />} />
+                            </Route>
                         </Route>
-                        <Route path="hsm-status" element={<HsmStatus />} />
+                        <Route element={<FeatureRoute feature="hsm" />}>
+                            <Route path="hsm-status" element={<HsmStatus />} />
+                        </Route>
+                        <Route element={<FeatureRoute feature="kv" />}>
+                            <Route path="kv-secrets" element={<KvSecrets />} />
+                        </Route>
+                        <Route path="server-health" element={<ServerHealth />} />
+                        <Route element={<FeatureRoute feature="crypto_officer" />}>
+                            <Route path="support-bundle" element={<SupportBundle />} />
+                        </Route>
+                        <Route path="ssh/certificate" element={<SshCertificate />} />
+                        <Route path="ssh/ca" element={<SshCa />} />
+                        <Route path="generate-password" element={<GeneratePassword />} />
                         <Route path="certificates">
                             <Route path="certs/import" element={<CertificateImportForm />} />
                             <Route path="certs/export" element={<CertificateExportForm />} />
+                            <Route path="certs/activate" element={<ActivateForm objectType="certificate" />} />
                             <Route path="certs/revoke" element={<RevokeForm objectType="certificate" />} />
                             <Route path="certs/destroy" element={<DestroyForm objectType="certificate" />} />
                             <Route path="certs/validate" element={<CertificateValidateForm />} />
+                            <Route path="certs/generate-crl" element={<CertificateGenerateCrlForm />} />
+                            <Route path="certs/generate-csr" element={<CertificateGenerateCsrForm />} />
                             <Route path="encrypt" element={<CertificateEncryptForm />} />
                             <Route path="decrypt" element={<CertificateDecryptForm />} />
                             <Route path="certs/certify" element={<CertificateCertifyForm />} />
@@ -449,8 +505,10 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="import-kek" element={<ImportAwsKekForm />} />
                             <Route path="export-key-material" element={<AwsExportKeyMaterialForm />} />
                         </Route>
-                        <Route path="google-cse" element={<CseInfo />} />
-                        <Route path="tokenize">
+                        <Route element={<FeatureRoute feature="google_cse" />}>
+                            <Route path="google-cse" element={<CseInfo />} />
+                        </Route>
+                        <Route path="tokenize" element={<NonFipsRoute />}>
                             <Route path="hash" element={<TokenizeHash />} />
                             <Route path="noise" element={<TokenizeNoise />} />
                             <Route path="word-mask" element={<TokenizeWordMask />} />
@@ -469,7 +527,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
 };
 
 function App() {
-    const [isDarkMode, setIsDarkMode] = useState(false);
+    const [isDarkMode, setIsDarkMode] = useState(() => localStorage.getItem(LS_DARKMODE_KEY) === "true");
     const [isWasmReady, setIsWasmReady] = useState(false);
     const [wasmError, setWasmError] = useState(false);
     const branding = useBranding();

@@ -41,6 +41,13 @@ case "$FORMAT" in
     ;;
 esac
 
+# nix/k8s-plugin.nix reads only the Linux vendor hash (nix/expected-hashes/cargo.vendor.linux.sha256);
+# on macOS the vendor derivation fails with a hash mismatch after several minutes.
+if [ "$(uname -s)" != "Linux" ]; then
+  echo "Error: the Kubernetes plugin deb/rpm packages are built on Linux only" >&2
+  exit 1
+fi
+
 PLUGIN_CRATE="$REPO_ROOT/crate/clients/k8s/plugin"
 VERSION=$("$REPO_ROOT/.mise/scripts/release/get_version.sh")
 
@@ -85,9 +92,9 @@ sign_package() {
   local keys_dir="$REPO_ROOT/nix/signing-keys"
   local key_id_file="$keys_dir/key-id.txt"
 
-  # Signing is mandatory in CI; can be forced locally with REQUIRE_SIGNING=1
+  # Signing is mandatory only in the isolated sign jobs (REQUIRE_SIGNING=1); build jobs hold no key
   local require_signing="0"
-  if [ "${REQUIRE_SIGNING:-}" = "1" ] || [ -n "${CI:-}" ]; then
+  if [ "${REQUIRE_SIGNING:-}" = "1" ]; then
     require_signing="1"
   fi
 

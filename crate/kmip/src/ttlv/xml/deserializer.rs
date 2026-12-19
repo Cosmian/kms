@@ -9,7 +9,10 @@ use time::OffsetDateTime;
 
 use crate::{
     KmipError,
-    ttlv::{KmipEnumerationVariant, TTLV, TTLValue, enum_lookup::lookup_enum_code},
+    ttlv::{
+        KmipEnumerationVariant, TTLV, TTLValue, enum_lookup::lookup_enum_code,
+        locate_date_ranges::is_locate_batch_item,
+    },
 };
 
 // Strict behavior is now always enforced for enumerations and usage mask tokens.
@@ -49,7 +52,8 @@ define_usage_mask_lookup! {
     "MACGenerate" | "Container" => 0x0000_0080,
     "MACVerify" | "OnPremises" => 0x0000_0100,
     "DeriveKey" | "OffPremises" => 0x0000_0200,
-    "SelfManaged" => 0x0000_0400,
+    // KMIP 1.4 Table 325 "Content Commitment (Non Repudiation)"; reserved since KMIP 2.0
+    "SelfManaged" | "ContentCommitment" => 0x0000_0400,
     "KeyAgreement" | "Outsourced" => 0x0000_0800,
     "CertificateSign" | "Validated" => 0x0000_1000,
     "CRLSign" | "SameJurisdiction" => 0x0000_2000,
@@ -166,18 +170,27 @@ impl TTLVXMLDeserializer {
     // We keep the first occurrence and drop subsequent ones for tags that map to single-instance fields.
     fn dedup_single_instance_attributes(root: &mut TTLV) {
         // Only process structures
+        // A Locate payload keeps both instances of a repeated Date attribute: they are an
+        // inclusive range (KMIP 2.1 §6.1.28).
+        if root.tag == "Locate" {
+            return;
+        }
+        let locate_batch_item = is_locate_batch_item(root);
         if let TTLValue::Structure(children) = &mut root.value {
             // Traverse recursively
             for child in children.iter_mut() {
+                if locate_batch_item && child.tag == "RequestPayload" {
+                    continue;
+                }
                 Self::dedup_single_instance_attributes(child);
             }
             // If this node looks like an Attributes aggregate (heuristic: contains many attribute-like tags)
             // perform dedup on known single-instance attribute tags (ProtectStopDate, ProcessStartDate, etc.)
-            let mut seen: HashSet<String> = HashSet::new();
+            let mut seen: HashSet<&'static str> = HashSet::new();
             // NOTE: Do NOT include "Attribute" here for KMIP 2.1. Under an Attributes aggregate,
             // multiple <Attribute> elements are used to carry Vendor-Defined Attributes and must
             // be preserved. Deduplicating them would drop all but the first vendor attribute.
-            let single_instance_tags: [&str; 6] = [
+            let single_instance_tags: [&'static str; 6] = [
                 "ProtectStopDate",
                 "ProcessStartDate",
                 "ActivationDate",
@@ -186,17 +199,11 @@ impl TTLVXMLDeserializer {
                 "CompromiseDate",
             ];
             children.retain(|c| {
-                if single_instance_tags.contains(&c.tag.as_str()) {
-                    if seen.contains(&c.tag) {
-                        // drop duplicate
-                        false
-                    } else {
-                        seen.insert(c.tag.clone());
-                        true
-                    }
-                } else {
-                    true
-                }
+                // keep first occurrence of each single-instance tag, drop duplicates
+                single_instance_tags
+                    .iter()
+                    .find(|t| **t == &*c.tag)
+                    .is_none_or(|t| seen.insert(*t))
             });
         }
     }
@@ -210,7 +217,7 @@ impl TTLVXMLDeserializer {
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Eof) => break,
                 Ok(Event::Start(e)) => {
-                    let mut tag = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                    let mut tag = e.name().as_ref().to_owned();
                     // Preserve original RNGAlgorithm tag spelling (spec uses RNGAlgorithm). Older
                     // logic rewrote to RngAlgorithm which conflicted with explicit serde rename.
                     if tag.starts_with("PKCS_11") {
@@ -223,17 +230,13 @@ impl TTLVXMLDeserializer {
                     }
                     let mut node_type = None;
                     for a in e.attributes().flatten() {
-                        if a.key.as_ref() == b"type" {
-                            node_type = Some(String::from_utf8_lossy(&a.value).into_owned());
+                        if a.key.as_ref() == "type" {
+                            node_type = Some(a.value.into_owned());
                         }
                     }
-                    let ttlv = TTLV {
-                        tag: tag.clone(),
-                        value: TTLValue::Structure(Vec::new()),
-                    };
-                    stack.push(match node_type.as_deref() {
-                        Some("Structure") => ttlv,
-                        None if ALLOW_IMPLICIT_STRUCTURE => ttlv,
+                    match node_type.as_deref() {
+                        Some("Structure") => {}
+                        None if ALLOW_IMPLICIT_STRUCTURE => {}
                         None => {
                             return Err(KmipError::Default(format!(
                                 "missing type=\"Structure\" for element '{tag}'"
@@ -244,10 +247,14 @@ impl TTLVXMLDeserializer {
                                 "expected Structure start for tag '{tag}', got {other:?}"
                             )));
                         }
+                    }
+                    stack.push(TTLV {
+                        tag: tag.into(),
+                        value: TTLValue::Structure(Vec::new()),
                     });
                 }
                 Ok(Event::Empty(e)) => {
-                    let mut tag = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                    let mut tag = e.name().as_ref().to_owned();
                     // Keep RNGAlgorithm as-is.
                     if tag.starts_with("PKCS_11") {
                         tag = tag.replace("PKCS_11", "PKCS11");
@@ -257,11 +264,11 @@ impl TTLVXMLDeserializer {
                     let mut name: Option<String> = None;
                     for a in e.attributes().flatten() {
                         let k = a.key.as_ref();
-                        let v = String::from_utf8_lossy(&a.value).into_owned();
+                        let v = a.value.into_owned();
                         match k {
-                            b"type" => ty = Some(v),
-                            b"value" => value = Some(v),
-                            b"name" => name = Some(v),
+                            "type" => ty = Some(v),
+                            "value" => value = Some(v),
+                            "name" => name = Some(v),
                             _ => {}
                         }
                     }
@@ -271,7 +278,7 @@ impl TTLVXMLDeserializer {
                         // Accept an empty structure: either implicit (no type/value) or
                         // explicit type="Structure" on a self-closing element.
                         let ttlv = TTLV {
-                            tag,
+                            tag: tag.into(),
                             value: TTLValue::Structure(Vec::new()),
                         };
                         if let Some(parent) = stack.last_mut() {
@@ -287,7 +294,7 @@ impl TTLVXMLDeserializer {
                         KmipError::Default(format!("missing type attribute for element '{tag}'"))
                     })?;
                     let mut ttlv = TTLV {
-                        tag,
+                        tag: tag.into(),
                         value: Self::parse_primitive(&ty, value.as_deref(), name.as_deref())?,
                     };
                     // Root empty element case
@@ -296,18 +303,18 @@ impl TTLVXMLDeserializer {
                         Self::dedup_single_instance_attributes(&mut ttlv);
                         return Ok(ttlv);
                     }
-                    if let Some(parent) = stack.last_mut() {
-                        if let TTLValue::Structure(children) = &mut parent.value {
-                            children.push(ttlv);
-                        }
+                    if let Some(parent) = stack.last_mut()
+                        && let TTLValue::Structure(children) = &mut parent.value
+                    {
+                        children.push(ttlv);
                     }
                 }
                 Ok(Event::End(e)) => {
-                    let end_tag_vec = e.name().as_ref().to_vec();
+                    let end_tag = e.name().as_ref().to_owned();
                     let ttlv = stack
                         .pop()
                         .ok_or_else(|| KmipError::Default("unbalanced XML".into()))?;
-                    debug_assert_eq!(ttlv.tag.as_bytes(), end_tag_vec.as_slice());
+                    debug_assert_eq!(ttlv.tag, end_tag);
                     if let Some(parent) = stack.last_mut() {
                         if let TTLValue::Structure(children) = &mut parent.value {
                             children.push(ttlv);
@@ -391,15 +398,21 @@ impl TTLVXMLDeserializer {
                 let raw = value.ok_or_else(|| KmipError::Default("missing value".into()))?;
                 // Accept the following literal forms:
                 //   1. 0x... (hex, big-endian two's complement bytes)
-                //   2. <hex without 0x> (if any hex alphabetic characters present a-fA-F)
+                //   2. <hex without 0x> if any hex alphabetic character is present, or if it is
+                //      padded to a multiple of 8 bytes (the KMIP XML profile form, e.g. the
+                //      exponent `0000000000010001`)
                 //   3. <decimal integer> (optionally negative)
-                // The KMIP XML interop vectors frequently provide leading zero padded hex without 0x.
+                // Hex is big-endian two's complement as given: leading zero bytes are kept so
+                // that a positive value whose top bit is set stays positive.
                 let is_decimal_candidate = raw
                     .chars()
                     .all(|c| c.is_ascii_digit() || (c == '-' && raw.len() > 1));
-                let contains_hex_alpha = raw
+                let is_hex = raw
                     .chars()
-                    .any(|c| c.is_ascii_hexdigit() && c.is_ascii_alphabetic());
+                    .any(|c| c.is_ascii_hexdigit() && c.is_ascii_alphabetic())
+                    || (!raw.is_empty()
+                        && raw.len().is_multiple_of(16)
+                        && raw.chars().all(|c| c.is_ascii_hexdigit()));
                 let bytes = if let Some(stripped) = raw.strip_prefix("0x") {
                     let even_hex = if stripped.len() % 2 == 1 {
                         format!("0{stripped}")
@@ -408,18 +421,12 @@ impl TTLVXMLDeserializer {
                     };
                     hex::decode(&even_hex)
                         .map_err(|e| KmipError::Default(format!("bigint hex decode: {e}")))?
-                } else if contains_hex_alpha {
-                    // Treat as hex (letters force hex interpretation)
-                    let s = raw.trim_start_matches('0');
-                    let hex_body = if s.is_empty() {
-                        "00".to_owned()
+                } else if is_hex {
+                    // Treat as hex
+                    let even_hex = if raw.len() % 2 == 1 {
+                        format!("0{raw}")
                     } else {
-                        s.to_owned()
-                    };
-                    let even_hex = if hex_body.len() % 2 == 1 {
-                        format!("0{hex_body}")
-                    } else {
-                        hex_body
+                        raw.to_owned()
                     };
                     hex::decode(&even_hex)
                         .map_err(|e| KmipError::Default(format!("bigint hex decode: {e}")))?
@@ -467,37 +474,38 @@ impl TTLVXMLDeserializer {
                 // Try numeric first; otherwise attempt known textual KMIP enumeration name mapping
                 // via the shared lookup table in `enum_lookup`. Returns (code, canonical_variant_name).
                 // Support decimal or 0x prefixed hexadecimal numeric enumeration literals.
-                let (v, final_name) = if let Some(stripped) = raw.strip_prefix("0x") {
-                    match u32::from_str_radix(stripped, 16) {
-                        Ok(num) => (num, name.unwrap_or("").to_owned()),
-                        Err(_) => {
-                            if let Some((code, canonical)) = lookup_enum_code(raw) {
-                                (code, canonical.to_owned())
-                            } else if let Some(code) = lookup_attribute_reference_tag(raw) {
-                                (code, name.unwrap_or(raw).to_owned())
-                            } else {
-                                return Err(KmipError::Default(format!(
-                                    "unknown Enumeration value '{raw}'"
-                                )));
+                let (v, final_name): (u32, std::borrow::Cow<'static, str>) =
+                    if let Some(stripped) = raw.strip_prefix("0x") {
+                        match u32::from_str_radix(stripped, 16) {
+                            Ok(num) => (num, name.unwrap_or("").to_owned().into()),
+                            Err(_) => {
+                                if let Some((code, canonical)) = lookup_enum_code(raw) {
+                                    (code, canonical.into())
+                                } else if let Some(code) = lookup_attribute_reference_tag(raw) {
+                                    (code, name.unwrap_or(raw).to_owned().into())
+                                } else {
+                                    return Err(KmipError::Default(format!(
+                                        "unknown Enumeration value '{raw}'"
+                                    )));
+                                }
                             }
                         }
-                    }
-                } else {
-                    match raw.parse::<u32>() {
-                        Ok(num) => (num, name.unwrap_or("").to_owned()),
-                        Err(_) => {
-                            if let Some((code, canonical)) = lookup_enum_code(raw) {
-                                (code, canonical.to_owned())
-                            } else if let Some(code) = lookup_attribute_reference_tag(raw) {
-                                (code, name.unwrap_or(raw).to_owned())
-                            } else {
-                                return Err(KmipError::Default(format!(
-                                    "unknown Enumeration value '{raw}'"
-                                )));
+                    } else {
+                        match raw.parse::<u32>() {
+                            Ok(num) => (num, name.unwrap_or("").to_owned().into()),
+                            Err(_) => {
+                                if let Some((code, canonical)) = lookup_enum_code(raw) {
+                                    (code, canonical.into())
+                                } else if let Some(code) = lookup_attribute_reference_tag(raw) {
+                                    (code, name.unwrap_or(raw).to_owned().into())
+                                } else {
+                                    return Err(KmipError::Default(format!(
+                                        "unknown Enumeration value '{raw}'"
+                                    )));
+                                }
                             }
                         }
-                    }
-                };
+                    };
                 Enumeration(KmipEnumerationVariant {
                     value: v,
                     name: final_name,

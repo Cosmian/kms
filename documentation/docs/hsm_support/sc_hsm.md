@@ -6,6 +6,8 @@ It has been tested with the following devices:
 - **SC HSM 4k** (Smartcard and USB variants)
 - **Nitrokey HSM 2**
 
+![Eviden KMS reaches a SmartCard-HSM or Nitrokey HSM 2 through sc-hsm-embedded](diagrams/sc_hsm_overview.svg)
+
 ## Smartcard HSM library setup
 
 To use a Smartcard HSM with the KMS, the **`sc-hsm-embedded` PKCS#11 library** must be installed.
@@ -96,3 +98,16 @@ These options can be repeated to configure multiple slots.
 > ```shell
 > pkcs11-tool --module /usr/local/lib/libsc-hsm-pkcs11.so --list-slots
 > ```
+
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in slot 0, encrypt and decrypt a small file with it, then destroy it. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM admin](hsm_operations.md#hsm-admin)).
+
+```shell
+echo 'ckms HSM check' > verify.txt
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::0::verify
+ckms sym encrypt --key-id hsm::0::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::0::verify -o verify.out verify.enc
+diff verify.txt verify.out
+ckms sym keys destroy --key-id hsm::0::verify
+```

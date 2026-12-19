@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use cosmian_kms_client_utils::reexport::cosmian_kmip::{
     kmip_0::kmip_types::SecretDataType,
     kmip_2_1::{
@@ -11,16 +9,13 @@ use cosmian_kms_client_utils::reexport::cosmian_kmip::{
 };
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use crate::{
-    config::ServerParams,
-    core::KMS,
     error::KmsError,
     result::KResult,
     tests::{
         hsm::{create_kek, delete_key, export_object, hsm_clap_config, import_object, revoke_key},
-        test_utils::get_tmp_sqlite_path,
+        test_utils::{get_tmp_sqlite_path, test_kms_with_config},
     },
 };
 
@@ -36,7 +31,7 @@ pub(super) async fn test_wrapped_secret_data() -> KResult<()> {
         return Err(KmsError::Default("Missing KEK".to_owned()));
     };
 
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
+    let kms = test_kms_with_config(clap_config).await?;
 
     create_kek(&kek_uid, &owner, &kms).await?;
 
@@ -50,6 +45,7 @@ pub(super) async fn test_wrapped_secret_data() -> KResult<()> {
         &secret_id,
         &secret_data,
         ObjectType::SecretData,
+        None,
     )
     .await?;
     assert_eq!(
@@ -64,7 +60,7 @@ pub(super) async fn test_wrapped_secret_data() -> KResult<()> {
     // re-instantiate the kms
     let mut clap_config = hsm_clap_config(&owner, Some(kek_uuid))?;
     clap_config.db.sqlite_path = sqlite_path.clone();
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
+    let kms = test_kms_with_config(clap_config).await?;
 
     let exported = export_object(&kms, &owner, &secret_id).await?;
     assert_eq!(exported.object_type(), secret_data.object_type());
@@ -79,7 +75,7 @@ pub(super) async fn test_wrapped_secret_data() -> KResult<()> {
     let Some(kek_uid) = clap_config.key_encryption_key.clone() else {
         return Err(KmsError::Default("Missing KEK".to_owned()));
     };
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
+    let kms = test_kms_with_config(clap_config).await?;
 
     let exported = export_object(&kms, &owner, &secret_id).await?;
     assert_eq!(exported.object_type(), secret_data.object_type());
@@ -112,12 +108,12 @@ fn create_secret_data(secret_id: &str, data: Vec<u8>) -> Object {
             key_format_type: KeyFormatType::Opaque,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::from(data)),
-                attributes: Some(Attributes {
+                key_material: KeyMaterial::ByteString(data.into()),
+                attributes: Some(Box::new(Attributes {
                     object_type: Some(ObjectType::SecretData),
                     unique_identifier: Some(UniqueIdentifier::TextString(secret_id.to_owned())),
                     ..Default::default()
-                }),
+                })),
             }),
             cryptographic_algorithm: None,
             cryptographic_length: None,

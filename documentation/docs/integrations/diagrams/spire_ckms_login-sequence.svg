@@ -1,0 +1,233 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1066" viewBox="0 0 820 1066" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">ckms login spire: JWT-SVID fetch, storage and bearer-authenticated call</title>
+  <desc id="d">In phase 1 the ckms CLI connects to the SPIRE Agent over the Unix socket, the kernel verifies peer credentials, the agent attests the workload and returns a JWT-SVID. In phase 2 the CLI stores the token in ckms.toml. In phase 3 it calls the KMS with a Bearer token; the KMS fetches JWKS from the SPIRE OIDC provider, validates the token and returns 200 OK.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="16" width="148" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="172" y="16" width="148" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="336" y="16" width="148" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="500" y="16" width="148" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="664" y="16" width="148" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="8" y="986" width="148" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c7">
+      <rect x="172" y="986" width="148" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c8">
+      <rect x="336" y="986" width="148" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c9">
+      <rect x="500" y="986" width="148" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c10">
+      <rect x="664" y="986" width="148" height="64" rx="10"/>
+    </clipPath>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="14" y="714" width="792" height="186" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M14 714h81.2v14l-8 8h-73.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line class="life" x1="82" y1="80" x2="82" y2="962"/>
+    <line class="life" x1="246" y1="80" x2="246" y2="962"/>
+    <line class="life" x1="410" y1="80" x2="410" y2="962"/>
+    <line class="life" x1="574" y1="80" x2="574" y2="962"/>
+    <line class="life" x1="738" y1="80" x2="738" y2="962"/>
+    <line class="life" x1="82" y1="962" x2="82" y2="986"/>
+    <line class="life" x1="246" y1="962" x2="246" y2="986"/>
+    <line class="life" x1="410" y1="962" x2="410" y2="986"/>
+    <line class="life" x1="574" y1="962" x2="574" y2="986"/>
+    <line class="life" x1="738" y1="962" x2="738" y2="986"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M82 184L410 184" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 296L438 296Q446 296 446 304L446 310Q446 318 438 318L412 318" marker-end="url(#ah)"/>
+    <path class="edge" d="M82 374L410 374" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M410 418L82 418" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M82 530L246 530" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M82 574L110 574Q118 574 118 582L118 588Q118 596 110 596L84 596" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M82 686L738 686" marker-end="url(#ah)"/>
+    <path class="edge" d="M738 764L574 764" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M574 808L738 808" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M738 852L710 852Q702 852 702 860L702 866Q702 874 710 874L736 874" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M738 926L82 926" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="62" y="104" width="368" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="62" y="216" width="368" height="48" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="53" y="450" width="222" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="62" y="606" width="696" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="8" y="16" width="148" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="16" width="148" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="72" y="29" width="20" height="20"/>
+    <text class="t" x="82" y="66" text-anchor="middle">ckms CLI</text>
+    <rect x="172" y="16" width="148" height="64" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="172" y="16" width="148" height="4" fill="#2b8a94" clip-path="url(#c2)"/>
+    <use href="#i-doc" x="236" y="29" width="20" height="20"/>
+    <text class="t" x="246" y="66" text-anchor="middle">ckms.toml</text>
+    <rect x="336" y="16" width="148" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="336" y="16" width="148" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-server" x="400" y="21" width="20" height="20"/>
+    <text class="t" x="410" y="58" text-anchor="middle">SPIRE Agent</text>
+    <text class="s" x="410" y="74" text-anchor="middle">(Workload API)</text>
+    <rect x="500" y="16" width="148" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="500" y="16" width="148" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <use href="#i-shield" x="564" y="21" width="20" height="20"/>
+    <text class="t" x="574" y="58" text-anchor="middle">SPIRE OIDC</text>
+    <text class="s" x="574" y="74" text-anchor="middle">Discovery Provider</text>
+    <rect x="664" y="16" width="148" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="664" y="16" width="148" height="4" fill="#f14611" clip-path="url(#c5)"/>
+    <use href="#i-kms" x="728" y="29" width="20" height="20"/>
+    <text class="t" x="738" y="66" text-anchor="middle">Eviden KMS Server</text>
+    <rect x="8" y="986" width="148" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="986" width="148" height="4" fill="#1565c0" clip-path="url(#c6)"/>
+    <use href="#i-terminal" x="72" y="999" width="20" height="20"/>
+    <text class="t" x="82" y="1036" text-anchor="middle">ckms CLI</text>
+    <rect x="172" y="986" width="148" height="64" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="172" y="986" width="148" height="4" fill="#2b8a94" clip-path="url(#c7)"/>
+    <use href="#i-doc" x="236" y="999" width="20" height="20"/>
+    <text class="t" x="246" y="1036" text-anchor="middle">ckms.toml</text>
+    <rect x="336" y="986" width="148" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="336" y="986" width="148" height="4" fill="#6e7781" clip-path="url(#c8)"/>
+    <use href="#i-server" x="400" y="991" width="20" height="20"/>
+    <text class="t" x="410" y="1028" text-anchor="middle">SPIRE Agent</text>
+    <text class="s" x="410" y="1044" text-anchor="middle">(Workload API)</text>
+    <rect x="500" y="986" width="148" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="500" y="986" width="148" height="4" fill="#6e7781" clip-path="url(#c9)"/>
+    <use href="#i-shield" x="564" y="991" width="20" height="20"/>
+    <text class="t" x="574" y="1028" text-anchor="middle">SPIRE OIDC</text>
+    <text class="s" x="574" y="1044" text-anchor="middle">Discovery Provider</text>
+    <rect x="664" y="986" width="148" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="664" y="986" width="148" height="4" fill="#f14611" clip-path="url(#c10)"/>
+    <use href="#i-kms" x="728" y="999" width="20" height="20"/>
+    <text class="t" x="738" y="1036" text-anchor="middle">Eviden KMS Server</text>
+  </g>
+  <g id="labels">
+    <text class="nt" x="246" y="126" text-anchor="middle">Phase 1: Native Workload API Call &amp; Peer Attestation</text>
+    <text class="lbl" x="246.0" y="160" text-anchor="middle">Connect via SPIFFE_ENDPOINT_SOCKET</text>
+    <text class="lbl" x="246.0" y="176" text-anchor="middle">(UNIX Domain Socket)</text>
+    <circle cx="60" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="60" y="188" text-anchor="middle">1</text>
+    <text class="nt" x="246" y="238" text-anchor="middle">Kernel verifies peer credentials</text>
+    <text class="nt" x="246" y="254" text-anchor="middle">(SO_PEERCRED: UID/GID/PID)</text>
+    <text class="lbl" x="454.0" y="300">Workload Attestor matches</text>
+    <text class="lbl" x="454.0" y="316">selectors (e.g., unix:uid)</text>
+    <circle cx="388" cy="296" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="300" text-anchor="middle">2</text>
+    <rect x="104.5" y="337" width="355" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="282" y="350" text-anchor="middle">gRPC FetchJWTSVIDRequest(audience: [kms-audience],</text>
+    <rect x="201.1" y="353" width="161.8" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="282" y="366" text-anchor="middle">spiffe_id: [optional])</text>
+    <circle cx="60" cy="374" r="10" fill="#f14611"/>
+    <text class="num" x="60" y="378" text-anchor="middle">3</text>
+    <text class="lbl" x="246.0" y="410" text-anchor="middle">FetchJWTSVIDResponse(JWT-SVID token)</text>
+    <circle cx="432" cy="418" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="422" text-anchor="middle">4</text>
+    <text class="nt" x="164" y="472" text-anchor="middle">Phase 2: Configuration Storage</text>
+    <rect x="60.45" y="493" width="279.1" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="200" y="506" text-anchor="middle">Store token in http_config.access_token</text>
+    <rect x="129.45" y="509" width="141.1" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="200" y="522" text-anchor="middle">(clear vault_token)</text>
+    <circle cx="60" cy="530" r="10" fill="#f14611"/>
+    <text class="num" x="60" y="534" text-anchor="middle">5</text>
+    <text class="lbl" x="126.0" y="578">Print success message</text>
+    <circle cx="60" cy="574" r="10" fill="#f14611"/>
+    <text class="num" x="60" y="578" text-anchor="middle">6</text>
+    <text class="nt" x="410" y="628" text-anchor="middle">Phase 3: Bearer-Authenticated KMS API Calls</text>
+    <text class="lbl" x="410.0" y="662" text-anchor="middle">POST /kmip/2_1</text>
+    <text class="lbl" x="410.0" y="678" text-anchor="middle">(Authorization: Bearer &lt;JWT-SVID&gt;)</text>
+    <circle cx="60" cy="686" r="10" fill="#f14611"/>
+    <text class="num" x="60" y="690" text-anchor="middle">7</text>
+    <rect x="473.55" y="737" width="292.9" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="620" y="750" text-anchor="middle">Fetch JWKS public keys (cached in memory)</text>
+    <rect x="597.3" y="787" width="189.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="692" y="800" text-anchor="middle">RSA / EC verification keys</text>
+    <circle cx="552" cy="808" r="10" fill="#f14611"/>
+    <text class="num" x="552" y="812" text-anchor="middle">9</text>
+    <rect x="433.7" y="843" width="265.3" height="36" rx="4" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="694.0" y="856" text-anchor="end">Validate signature, issuer, expiry,</text>
+    <text class="lbl" x="694.0" y="872" text-anchor="end">non-empty audience, subject SPIFFE ID</text>
+    <circle cx="716" cy="852" r="10" fill="#f14611"/>
+    <text class="num" x="716" y="856" text-anchor="middle">10</text>
+    <text class="zl" x="22" y="730">CRITICAL</text>
+    <text class="s" x="103.2" y="730">[JWT-SVID Verification (jwt_auth_middleware, handle_jwt, resolve_authenticated_user)]</text>
+    <circle cx="760" cy="764" r="10" fill="#f14611"/>
+    <text class="num" x="760" y="768" text-anchor="middle">8</text>
+    <text class="lbl" x="410.0" y="918" text-anchor="middle">200 OK (Key Created / Operation Response)</text>
+    <circle cx="760" cy="926" r="10" fill="#f14611"/>
+    <text class="num" x="760" y="930" text-anchor="middle">11</text>
+  </g>
+</svg>

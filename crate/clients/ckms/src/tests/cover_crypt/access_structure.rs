@@ -363,3 +363,101 @@ async fn test_edit_access_structure() -> CosmianResult<()> {
 
     Ok(())
 }
+
+/// `ckms cc access-structure add-dimension`: an anarchical and a hierarchical dimension are
+/// added to a master key selected by `--key-id` or by `--tag`, and show up in the access
+/// structure of the public key; a missing key selector or an invalid `--attributes` is refused.
+#[tokio::test]
+async fn test_add_dimension() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let owner_client_conf_path = owner_config(ctx);
+    let (master_secret_key_id, master_public_key_id) = create_cc_master_key_pair(
+        &owner_client_conf_path,
+        "--specification",
+        "../../../test_data/access_structure_specifications.json",
+        &["dimension-test"],
+        false,
+    )?;
+
+    let add_dimension = |dimension: &str, attributes: &str, extra: &[&str]| {
+        let mut cmd = ckms_bin();
+        cmd.env(CKMS_CONF_ENV, &owner_client_conf_path);
+        cmd.arg(SUB_COMMAND)
+            .args(["access-structure", "add-dimension", dimension])
+            .args(["--attributes", attributes])
+            .args(extra);
+        recover_cmd_logs(&mut cmd)
+    };
+    let view = || -> CosmianResult<String> {
+        let tmp_dir = TempDir::new()?;
+        let public_key_path = tmp_dir.path().join("public_key.json");
+        export_key(ExportKeyParams {
+            cli_conf_path: owner_client_conf_path.clone(),
+            sub_command: "cc".to_owned(),
+            key_id: master_public_key_id.clone(),
+            key_file: format!("{}", public_key_path.display()),
+            ..Default::default()
+        })?;
+        let mut cmd = ckms_bin();
+        cmd.env(CKMS_CONF_ENV, &owner_client_conf_path);
+        cmd.arg(SUB_COMMAND).args([
+            "access-structure",
+            "view",
+            "-f",
+            &format!("{}", public_key_path.display()),
+        ]);
+        let output = recover_cmd_logs(&mut cmd);
+        assert!(output.status.success());
+        Ok(String::from_utf8(output.stdout)?)
+    };
+
+    // an anarchical dimension, selected by key id
+    let output = add_dimension(
+        "Region",
+        r#"[{"name":"EU","hint":false},{"name":"US","hint":false}]"#,
+        &["--key-id", &master_secret_key_id],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8(output.stdout)?.contains("New dimension Region was successfully"));
+    let structure = view()?;
+    assert!(structure.contains("Region") && structure.contains("EU") && structure.contains("US"));
+
+    // a hierarchical dimension, selected by tag
+    let output = add_dimension(
+        "Clearance",
+        r#"[{"name":"Low","hint":false},{"name":"High","hint":false}]"#,
+        &["--hierarchical", "--tag", "dimension-test"],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let structure = view()?;
+    assert!(structure.contains("Clearance") && structure.contains("High"));
+
+    // the dimension already exists
+    let output = add_dimension(
+        "Region",
+        r#"[{"name":"APAC","hint":false}]"#,
+        &["--key-id", &master_secret_key_id],
+    );
+    assert!(!output.status.success());
+
+    // neither a key id nor a tag, then malformed attributes
+    assert!(
+        !add_dimension("Other", r#"[{"name":"A","hint":false}]"#, &[])
+            .status
+            .success()
+    );
+    assert!(
+        !add_dimension("Other", "not json", &["--key-id", &master_secret_key_id])
+            .status
+            .success()
+    );
+    Ok(())
+}

@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::print_stdout, clippy::unwrap_in_result)]
-
 use base64::{Engine, engine::general_purpose::STANDARD};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{HashingAlgorithm, PaddingMethod},
@@ -59,12 +57,12 @@ async fn decrypt_data_test() -> KResult<()> {
 
     let app = test_utils::test_app(None).await;
 
-    let pem: pem::Pem = pem::parse(RSA_PRIVATE_KEY.as_bytes())
-        .map_err(|e| kms_error!(format!("cannot parse RSA private key: {}", e)))?;
+    let (_, pem) = x509_parser::pem::parse_x509_pem(RSA_PRIVATE_KEY.as_bytes())
+        .map_err(|e| kms_error!(format!("cannot parse RSA private key: {e}")))?;
 
     let import_key = Import {
         unique_identifier: UniqueIdentifier::TextString(String::new()),
-        object_type: ObjectType::PrivateKey,
+        object_type: ObjectType::PublicKey,
         replace_existing: Some(true),
         key_wrap_type: None,
         attributes: Attributes::default(),
@@ -73,7 +71,7 @@ async fn decrypt_data_test() -> KResult<()> {
                 key_format_type: KeyFormatType::PKCS8,
                 key_compression_type: None,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(pem.contents().to_vec().into()),
+                    key_material: KeyMaterial::ByteString(pem.contents.into()),
                     attributes: None,
                 }),
                 cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),

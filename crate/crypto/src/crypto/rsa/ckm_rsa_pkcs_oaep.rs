@@ -210,13 +210,11 @@ fn init_ckm_rsa_pkcs_oaep_decryption_context(
     Ok((ctx, plaintext))
 }
 
-#[allow(
-    clippy::panic_in_result_fn,
-    clippy::unwrap_in_result,
-    clippy::unwrap_used,
-    clippy::expect_used
-)]
 #[cfg(test)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result-returning tests assert with assert!/assert_eq!"
+)]
 mod tests {
     use cosmian_kmip::kmip_0::kmip_types::HashingAlgorithm;
     use openssl::pkey::PKey;
@@ -259,5 +257,32 @@ mod tests {
         assert_eq!(unwrapped_key, dek_to_wrap);
 
         Ok(())
+    }
+
+    /// OAEP decryption against Wycheproof vectors.
+    #[test]
+    fn test_rsa_oaep_official_vectors() {
+        #[cfg(not(feature = "non-fips"))]
+        openssl::provider::Provider::load(None, "fips").unwrap();
+
+        for g in crate::kat_vectors::rsa_oaep_groups().unwrap() {
+            let pk = PKey::private_key_from_der(&g.private_key_pkcs8).unwrap();
+            for t in &g.tests {
+                let label = (!t.label.is_empty()).then_some(t.label.as_slice());
+                let decrypted =
+                    super::ckm_rsa_pkcs_oaep_key_decrypt(&pk, g.hash, g.mgf_hash, label, &t.ct);
+                if t.valid {
+                    assert_eq!(
+                        decrypted.unwrap().to_vec(),
+                        t.msg,
+                        "{} ({})",
+                        t.id,
+                        g.source
+                    );
+                } else {
+                    decrypted.unwrap_err();
+                }
+            }
+        }
     }
 }

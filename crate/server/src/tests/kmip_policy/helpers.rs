@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::AlternativeName;
 #[cfg(feature = "non-fips")]
@@ -11,7 +13,9 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operatio
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::ErrorReason, kmip_2_1::kmip_operations::Operation, ttlv::to_ttlv,
+    kmip_0::kmip_types::ErrorReason,
+    kmip_2_1::{kmip_operations::Operation, kmip_types::OperationEnumeration},
+    ttlv::to_ttlv,
 };
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
@@ -32,6 +36,12 @@ pub(super) fn params_with_default_policy() -> ServerParams {
     let mut conf = ClapConfig::default();
     conf.kmip_policy.policy_id = Some("DEFAULT".to_owned());
     ServerParams::try_from(conf).expect("default policy config should build")
+}
+
+pub(super) fn params_with_pqc_policy() -> ServerParams {
+    let mut conf = ClapConfig::default();
+    conf.kmip_policy.policy_id = Some("PQC".to_owned());
+    ServerParams::try_from(conf).expect("PQC policy config should build")
 }
 
 pub(super) fn params_with_allowlists(conf: ClapConfig) -> ServerParams {
@@ -62,8 +72,10 @@ pub(super) fn enforce(
     operation_tag: &str,
     op: &Operation,
 ) -> Result<(), KmsError> {
+    let operation = OperationEnumeration::from_str(operation_tag)
+        .map_err(|e| KmsError::InvalidRequest(format!("{operation_tag}: {e}")))?;
     let ttlv = to_ttlv(op)?;
-    enforce_kmip_algorithm_policy_for_operation(params, operation_tag, &ttlv)
+    enforce_kmip_algorithm_policy_for_operation(params, operation, &ttlv)
 }
 
 #[cfg(feature = "non-fips")]
@@ -80,7 +92,7 @@ where
         >,
     B: actix_web::body::MessageBody,
 {
-    let req = Operation::Create(Create {
+    let req = Operation::Create(Box::new(Create {
         object_type: ObjectType::SymmetricKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
@@ -94,7 +106,7 @@ where
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
     let resp: cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::CreateResponse =
         post_2_1(app, &req).await?;
     Ok(resp
@@ -104,6 +116,7 @@ where
         .to_owned())
 }
 
+#[cfg(feature = "non-fips")]
 pub(super) fn assert_constraint_violation(err: KmsError) {
     match err {
         KmsError::Kmip21Error(ErrorReason::Constraint_Violation, _) => {}

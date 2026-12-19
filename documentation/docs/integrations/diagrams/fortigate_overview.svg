@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="312" viewBox="0 0 820 312" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">FortiGate retrieves its keys from Eviden KMS over KMIP on port 5696</title>
+  <desc id="d">FortiOS 7.4+ on a FortiGate connects to the Eviden KMS socket server with KMIP 1.0 to 1.4 over TCP and TLS on port 5696. FortiOS uses the Create, Locate, Get, Activate and Destroy operations. The KMS can optionally back the key store with an HSM.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="330" y="40" width="210" height="128" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="640" y="40" width="168" height="128" rx="10"/>
+    </clipPath>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M194 104L330 104" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M540 104L640 104" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="24" y="40" width="170" height="128" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="99" y="65" width="20" height="20"/>
+    <text class="t" x="109" y="106" text-anchor="middle">FortiGate</text>
+    <text class="s" x="109" y="122" text-anchor="middle">FortiOS 7.4+</text>
+    <text class="s" x="109" y="138" text-anchor="middle">config system kmip</text>
+    <rect x="330" y="40" width="210" height="128" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="330" y="40" width="210" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="425" y="57" width="20" height="20"/>
+    <text class="t" x="435" y="98" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="435" y="114" text-anchor="middle">socket server</text>
+    <text class="s" x="435" y="130" text-anchor="middle">[socket_server] port 5696</text>
+    <text class="s" x="435" y="146" text-anchor="middle">TLS required</text>
+    <rect x="640" y="40" width="168" height="128" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="640" y="40" width="168" height="4" fill="#37474f" clip-path="url(#c2)"/>
+    <use href="#i-hsm" x="714" y="65" width="20" height="20"/>
+    <text class="t" x="724" y="106" text-anchor="middle">HSM</text>
+    <text class="s" x="724" y="122" text-anchor="middle">optional HSM-backed</text>
+    <text class="s" x="724" y="138" text-anchor="middle">key store</text>
+    <rect x="24" y="216" width="516" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="282" y="244" text-anchor="middle">KMIP operations used by FortiOS</text>
+    <text class="s" x="282" y="260" text-anchor="middle">Create · Locate · Get · Activate · Destroy</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="209.2" y="60" width="105.7" height="38" rx="9"/>
+    <text class="lbl" x="262" y="76" text-anchor="middle" fill="#1a1a1a">KMIP 1.0-1.4</text>
+    <text class="lbl" x="262" y="92" text-anchor="middle" fill="#1a1a1a">TCP/TLS, 5696</text>
+    <rect class="pill" x="554.4" y="76" width="71.2" height="22" rx="9"/>
+    <text class="lbl" x="590" y="92" text-anchor="middle" fill="#1a1a1a">optional</text>
+  </g>
+</svg>

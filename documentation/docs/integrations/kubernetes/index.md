@@ -10,6 +10,8 @@ server itself to deep integration with the Kubernetes secrets management ecosyst
 | [Secrets Store CSI Driver Provider](csi-provider.md) | Mount KMS-managed secrets as files inside pods |
 | [Kubernetes Operator](operator.md) | Sync KMS secrets into native `Secret` objects via a `KMSSecret` CRD |
 
+![Three Kubernetes integrations use one Eviden KMS server deployed with Helm](diagrams/index_overview.svg)
+
 ---
 
 ## Deployment first
@@ -18,15 +20,7 @@ All integrations assume a running Eviden KMS server. The recommended way to run 
 on Kubernetes is the [Helm chart](helm.md). Once the server is up, choose the integration
 that matches your workload needs:
 
-```mermaid
-flowchart TD
-    HELM["Deploy KMS server\n(Helm chart)"] --> Q1
-    Q1{Do you need to<br/>encrypt all etcd Secrets?}
-    Q1 -- Yes --> PLUGIN["KMS Provider Plugin\n(etcd at-rest encryption)"]
-    Q1 -- No --> Q2{How do workloads<br/>consume secrets?}
-    Q2 -- "As mounted files\n(read from /mnt/secrets/...)" --> CSI["Secrets Store CSI Driver Provider\n(files injected into pods)"]
-    Q2 -- "As env vars or k8s Secret refs\n(require a real k8s Secret)" --> OPERATOR["Kubernetes Operator\n(KMSSecret → k8s Secret sync)"]
-```
+![Which Kubernetes integration to use](diagrams/index_integration-choice.svg)
 
 | Criterion | KMS Provider Plugin | CSI Driver Provider | Operator |
 |---|---|---|---|

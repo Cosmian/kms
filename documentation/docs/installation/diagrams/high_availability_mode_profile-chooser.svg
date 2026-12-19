@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="774" viewBox="0 0 820 774" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Choosing a deployment profile</title>
+  <desc id="d">Decision tree: a Cosmian confidential VM or a single node gives profile 1. Several regions with one database each give profile 6. Several nodes in the cloud use a managed load balancer (profile 2); without a load balancer or failover, round-robin DNS (profile 3); on premises, Keepalived only (profile 4) when failover is enough, or HAProxy with Keepalived (profile 5) to spread the load.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="182" width="130" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="596" y="190" width="212" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="596" y="450" width="212" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="12" y="578" width="130" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="596" y="582" width="212" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="190" y="702" width="200" height="56" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M180 70L85 70Q77 70 77 78L77 182" marker-end="url(#ah)"/>
+    <path class="edge" d="M290 126L290 174" marker-end="url(#ah)"/>
+    <path class="edge" d="M400 218L596 218" marker-end="url(#ah)"/>
+    <path class="edge" d="M290 262L290 310" marker-end="url(#ah)"/>
+    <path class="edge" d="M190 350L85 350Q77 350 77 342L77 238" marker-end="url(#ah)"/>
+    <path class="edge" d="M290 390L290 438" marker-end="url(#ah)"/>
+    <path class="edge" d="M385 478L596 478" marker-end="url(#ah)"/>
+    <path class="edge" d="M195 478L85 478Q77 478 77 486L77 578" marker-end="url(#ah)"/>
+    <path class="edge" d="M290 518L290 566" marker-end="url(#ah)"/>
+    <path class="edge" d="M395 610L596 610" marker-end="url(#ah)"/>
+    <path class="edge" d="M290 654L290 702" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <polygon points="290,14 400,70 290,126 180,70" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="290" y="59" text-anchor="middle">Run the KMS in a</text>
+    <text class="lbl" x="290" y="75" text-anchor="middle">Cosmian</text>
+    <text class="lbl" x="290" y="91" text-anchor="middle">confidential VM?</text>
+    <polygon points="290,174 400,218 290,262 180,218" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="290" y="215" text-anchor="middle">Serve clients from</text>
+    <text class="lbl" x="290" y="231" text-anchor="middle">several regions?</text>
+    <polygon points="290,310 390,350 290,390 190,350" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="290" y="347" text-anchor="middle">More than one</text>
+    <text class="lbl" x="290" y="363" text-anchor="middle">KMS node?</text>
+    <polygon points="290,438 385,478 290,518 195,478" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="290" y="475" text-anchor="middle">Where do the</text>
+    <text class="lbl" x="290" y="491" text-anchor="middle">nodes run?</text>
+    <polygon points="290,566 395,610 290,654 185,610" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="290" y="607" text-anchor="middle">Spread the load</text>
+    <text class="lbl" x="290" y="623" text-anchor="middle">over all nodes?</text>
+    <rect x="12" y="182" width="130" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="182" width="130" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="77" y="209" text-anchor="middle">Profile 1</text>
+    <text class="s" x="77" y="225" text-anchor="middle">Single node</text>
+    <rect x="596" y="190" width="212" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="596" y="190" width="212" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <text class="t" x="702" y="217" text-anchor="middle">Profile 6</text>
+    <text class="s" x="702" y="233" text-anchor="middle">Multi-region active-active</text>
+    <rect x="596" y="450" width="212" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="596" y="450" width="212" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <text class="t" x="702" y="477" text-anchor="middle">Profile 2</text>
+    <text class="s" x="702" y="493" text-anchor="middle">Cloud load balancer</text>
+    <rect x="12" y="578" width="130" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="578" width="130" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <text class="t" x="77" y="605" text-anchor="middle">Profile 3</text>
+    <text class="s" x="77" y="621" text-anchor="middle">Round-robin DNS</text>
+    <rect x="596" y="582" width="212" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="596" y="582" width="212" height="4" fill="#f14611" clip-path="url(#c5)"/>
+    <text class="t" x="702" y="609" text-anchor="middle">Profile 4</text>
+    <text class="s" x="702" y="625" text-anchor="middle">Keepalived only</text>
+    <rect x="190" y="702" width="200" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="190" y="702" width="200" height="4" fill="#f14611" clip-path="url(#c6)"/>
+    <text class="t" x="290" y="729" text-anchor="middle">Profile 5</text>
+    <text class="s" x="290" y="745" text-anchor="middle">HAProxy (+ Keepalived)</text>
+  </g>
+  <g id="labels">
+    <rect x="82" y="59" width="92" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="128" y="75" text-anchor="middle" fill="#1a7f37">yes: one VM</text>
+    <rect x="275" y="139" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="290" y="155" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="432" y="199" width="133" height="38" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="498" y="215" text-anchor="middle" fill="#1a7f37">yes, one database</text>
+    <text class="lbl" x="498" y="231" text-anchor="middle" fill="#1a7f37">per region</text>
+    <rect x="275" y="275" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="290" y="291" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="118" y="339" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="133" y="355" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="272" y="403" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="290" y="419" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect class="pill" x="434" y="459" width="113" height="38" rx="9"/>
+    <text class="lbl" x="490" y="475" text-anchor="middle" fill="#1a1a1a">cloud, managed</text>
+    <text class="lbl" x="490" y="491" text-anchor="middle" fill="#1a1a1a">load balancer</text>
+    <rect class="pill" x="7" y="509" width="140" height="38" rx="9"/>
+    <text class="lbl" x="77" y="525" text-anchor="middle" fill="#1a1a1a">no load balancer,</text>
+    <text class="lbl" x="77" y="541" text-anchor="middle" fill="#1a1a1a">no failover needed</text>
+    <rect class="pill" x="244" y="531" width="92" height="22" rx="9"/>
+    <text class="lbl" x="290" y="547" text-anchor="middle" fill="#1a1a1a">on premises</text>
+    <rect class="pill" x="412" y="599" width="168" height="22" rx="9"/>
+    <text class="lbl" x="496" y="615" text-anchor="middle" fill="#1a1a1a">no, failover is enough</text>
+    <rect x="272" y="667" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="290" y="683" text-anchor="middle" fill="#1a7f37">yes</text>
+  </g>
+</svg>

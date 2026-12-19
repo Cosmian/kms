@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="536" viewBox="0 0 820 536" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Ticket life cycle between a KMIP client and the Eviden KMS</title>
+  <desc id="d">A KMIP client logs in with a Request Count of 1 and receives a 32-byte ticket. The first request with the ticket succeeds and consumes the count; the second is refused with Usage Limit Exceeded. The client then logs out and the ticket is invalidated.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .bad{fill:#cf222e}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="110" y="16" width="180" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="530" y="16" width="180" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="200" y1="68" x2="200" y2="520"/>
+    <line class="life" x1="620" y1="68" x2="620" y2="520"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M200 188H615" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M615 232H205" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M200 276H615" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M615 320H205" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M200 364H615" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M615 408H205" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M200 452H615" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M615 496H205" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="110" y="16" width="180" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="110" y="16" width="180" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="144" y="32" width="20" height="20"/>
+    <text class="t" x="172" y="47">KMIP client</text>
+    <rect x="530" y="16" width="180" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="530" y="16" width="180" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="565" y="32" width="20" height="20"/>
+    <text class="t" x="593" y="47">Eviden KMS</text>
+    <rect x="170" y="92" width="480" height="52" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="615" y="180" width="10" height="52" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="615" y="268" width="10" height="52" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="615" y="356" width="10" height="52" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="615" y="444" width="10" height="52" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="s" x="410" y="114" text-anchor="middle">Transport already authenticated</text>
+    <text class="s" x="410" y="130" text-anchor="middle">(TLS client certificate, JWT or API token)</text>
+    <text class="lbl" x="410" y="180" text-anchor="middle">Login (Request Count = 1 in this example)</text>
+    <circle cx="178" cy="188" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="192" text-anchor="middle">1</text>
+    <text class="lbl" x="410" y="224" text-anchor="middle">Ticket (32 random bytes)</text>
+    <circle cx="637" cy="232" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="236" text-anchor="middle">2</text>
+    <text class="lbl" x="410" y="268" text-anchor="middle">Request Message with Ticket credential</text>
+    <circle cx="178" cy="276" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="280" text-anchor="middle">3</text>
+    <text class="lbl" x="410" y="312" text-anchor="middle">Response (one request consumed)</text>
+    <circle cx="637" cy="320" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="324" text-anchor="middle">4</text>
+    <text class="lbl" x="410" y="356" text-anchor="middle">Request Message with Ticket credential</text>
+    <circle cx="178" cy="364" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="368" text-anchor="middle">5</text>
+    <text class="lbl bad" x="410" y="400" text-anchor="middle">Usage Limit Exceeded (the single request is used)</text>
+    <circle cx="637" cy="408" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="412" text-anchor="middle">6</text>
+    <text class="lbl" x="410" y="444" text-anchor="middle">Logout (Ticket)</text>
+    <circle cx="178" cy="452" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="456" text-anchor="middle">7</text>
+    <text class="lbl" x="410" y="488" text-anchor="middle">Ticket invalidated</text>
+    <circle cx="637" cy="496" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="500" text-anchor="middle">8</text>
+  </g>
+</svg>

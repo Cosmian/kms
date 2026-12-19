@@ -10,7 +10,10 @@ use openssl::{
 };
 use tracing::warn;
 
-use super::{HttpClientConfig, error::result::HttpClientResult};
+use super::{
+    HttpClientConfig,
+    error::{HttpClientError, result::HttpClientResult},
+};
 
 /// Map a TLS 1.2 IANA cipher suite name to its OpenSSL equivalent.
 ///
@@ -41,15 +44,42 @@ fn iana_to_openssl_tls12(iana: &str) -> Option<&'static str> {
     }
 }
 
+/// Well-known system CA bundle locations (same candidates as `openssl-probe`).
+const SYSTEM_CA_BUNDLES: &[&str] = &[
+    "/etc/ssl/cert.pem",                                 // macOS, Alpine, OpenBSD
+    "/etc/ssl/certs/ca-certificates.crt",                // Debian/Ubuntu/Gentoo
+    "/etc/pki/tls/certs/ca-bundle.crt",                  // RHEL/CentOS/Fedora
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // RHEL/CentOS
+    "/etc/ssl/ca-bundle.pem",                            // openSUSE
+    "/etc/pki/tls/cacert.pem",                           // OpenELEC
+    "/usr/local/etc/ssl/cert.pem",                       // FreeBSD
+    "/usr/local/share/certs/ca-root-nss.crt",            // FreeBSD
+    "/etc/ssl/certs/ca-bundle.crt",
+    "/var/lib/ca-certificates/ca-bundle.pem",
+];
+
 /// Build an `SslConnectorBuilder` from the HTTP client configuration.
 ///
 /// This replaces the former `reqwest`-based TLS builder. OpenSSL is used
 /// exclusively, providing native PQC algorithm support (ML-DSA, ML-KEM,
-/// SLH-DSA) through OpenSSL 3.6.2.
+/// SLH-DSA) through OpenSSL 3.6.5.
 pub(crate) fn build_ssl_connector(
     http_conf: &HttpClientConfig,
 ) -> HttpClientResult<SslConnectorBuilder> {
     let mut builder = SslConnector::builder(SslMethod::tls_client())?;
+
+    // The statically linked OpenSSL has an empty default trust store (its `ssl/certs` dir is
+    // empty), so fall back to the host CA bundle unless SSL_CERT_FILE/SSL_CERT_DIR is set
+    // (OpenSSL's default verify paths already honor those).
+    if std::env::var_os("SSL_CERT_FILE").is_none()
+        && std::env::var_os("SSL_CERT_DIR").is_none()
+        && let Some(bundle) = SYSTEM_CA_BUNDLES
+            .iter()
+            .find(|p| std::path::Path::new(p).is_file())
+        && let Err(e) = builder.load_verify_locations(Some(std::path::Path::new(bundle)), None)
+    {
+        warn!("Failed to load system CA bundle {bundle}: {e}");
+    }
 
     // Certificate verification
     if http_conf.accept_invalid_certs {
@@ -71,6 +101,18 @@ pub(crate) fn build_ssl_connector(
     // Cipher suites configuration
     if let Some(ref cipher_suites) = http_conf.cipher_suites {
         configure_cipher_suites(&mut builder, cipher_suites);
+    }
+
+    // Key-exchange groups: fails hard (unlike cipher suites) as a groups list is a security policy.
+    if let Some(groups) = &http_conf.tls_groups {
+        if groups.contains('\0') {
+            return Err(HttpClientError::Default(
+                "TLS groups list contains a NUL byte".to_owned(),
+            ));
+        }
+        builder.set_groups_list(groups).map_err(|e| {
+            HttpClientError::Default(format!("invalid TLS groups list '{groups}': {e}"))
+        })?;
     }
 
     Ok(builder)

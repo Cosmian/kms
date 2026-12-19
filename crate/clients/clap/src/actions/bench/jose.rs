@@ -1,13 +1,29 @@
+use cosmian_kmip::kmip_0::kmip_types::HashingAlgorithm;
 use cosmian_kms_client::{
     KmsClient,
+    http_client::Bytes,
     jose::{
         JoseDecryptReq, JoseEncReq, JoseKeyReq, JoseMacReq, JoseSignReq, JoseVerifyReq, b64url,
     },
+    kmip_2_1::kmip_objects::Object,
+};
+use cosmian_kms_crypto::{
+    crypto::{
+        KmsRng,
+        rsa::ckm_rsa_pkcs_oaep::ckm_rsa_pkcs_oaep_key_wrap,
+        symmetric::symmetric_ciphers::{SymCipher, aes_gcm_encrypt_generated_iv, random_key},
+    },
+    openssl::kmip_public_key_to_openssl,
 };
 use criterion::{BenchmarkId, Criterion, Throughput};
 use tokio::runtime::Runtime;
+use zeroize::Zeroizing;
 
-use super::types::bench_ko;
+use super::{
+    transport::{bench_filter_matches, timed_group},
+    types::bench_ko,
+};
+use crate::error::result::{KmsCliResult, KmsCliResultHelper as _};
 
 // =============================================================================
 // JOSE BENCHMARKS (REST /v1/crypto/* endpoints)
@@ -45,7 +61,7 @@ pub(super) fn jose_try_create_ec_kp(
     Some((resp.kid, resp.kid_public?))
 }
 
-fn jose_try_create_rsa_kp(
+pub(super) fn jose_try_create_rsa_kp(
     rt: &Runtime,
     client: &KmsClient,
     alg: &'static str,
@@ -61,8 +77,69 @@ fn jose_try_create_rsa_kp(
     Some((resp.kid, resp.kid_public?))
 }
 
-#[cfg(feature = "non-fips")]
-fn jose_try_create_okp_kp(rt: &Runtime, client: &KmsClient) -> Option<(String, String)> {
+/// Base64url JWE protected header `{"alg":<alg>,"enc":"A256GCM","kid":<kid>}`.
+pub(super) fn jose_protected_header(alg: &str, kid: &str) -> KmsCliResult<String> {
+    Ok(b64url(
+        serde_json::to_string(&serde_json::json!({"alg": alg, "enc": "A256GCM", "kid": kid}))
+            .context("JOSE protected header serialization")?
+            .as_bytes(),
+    ))
+}
+
+/// Fresh random A256GCM CEK and its RSA-OAEP wrap under `public_key`, with `hash` for both
+/// OAEP and MGF1.
+pub(super) fn jose_wrap_new_cek(
+    public_key: &Object,
+    hash: HashingAlgorithm,
+) -> KmsCliResult<(Zeroizing<Vec<u8>>, Vec<u8>)> {
+    let cek = random_key(&KmsRng::new(), SymCipher::Aes256Gcm)?;
+    let encrypted_key = ckm_rsa_pkcs_oaep_key_wrap(
+        &kmip_public_key_to_openssl(public_key)?,
+        hash,
+        hash,
+        None,
+        &cek,
+    )?;
+    Ok((cek, encrypted_key))
+}
+
+/// `POST /v1/crypto/decrypt` body for an A256GCM JWE under `cek`: fresh IV, AAD = ASCII(`protected`).
+pub(super) fn jose_jwe_decrypt_body(
+    protected: &str,
+    cek: &[u8],
+    encrypted_key: &[u8],
+    plaintext: &[u8],
+) -> KmsCliResult<Bytes> {
+    let (iv, ciphertext, tag) =
+        aes_gcm_encrypt_generated_iv(SymCipher::Aes256Gcm, cek, protected.as_bytes(), plaintext)?;
+    let req = JoseDecryptReq {
+        protected: protected.to_owned(),
+        encrypted_key: b64url(encrypted_key),
+        iv: b64url(&iv),
+        ciphertext: b64url(&ciphertext),
+        tag: b64url(&tag),
+        aad: None,
+    };
+    Ok(serde_json::to_vec(&req)
+        .context("JOSE decrypt JSON serialization")?
+        .into())
+}
+
+/// Build a `POST /v1/crypto/decrypt` body for a JWE made client-side (like a producer
+/// application): fresh CEK + IV, `RSA-OAEP-256` CEK wrap under `public_key`, `A256GCM`
+/// content encryption with AAD = ASCII(protected). Every call yields a new `encrypted_key`,
+/// so the server's CEK cache never holds it.
+pub(super) fn jose_rsa_oaep_decrypt_body(
+    public_key: &Object,
+    kid: &str,
+    plaintext: &[u8],
+) -> KmsCliResult<Bytes> {
+    let protected = jose_protected_header("RSA-OAEP-256", kid)?;
+    let (cek, encrypted_key) = jose_wrap_new_cek(public_key, HashingAlgorithm::SHA256)?;
+    jose_jwe_decrypt_body(&protected, &cek, &encrypted_key, plaintext)
+}
+
+pub(super) fn jose_try_create_okp_kp(rt: &Runtime, client: &KmsClient) -> Option<(String, String)> {
     let req = JoseKeyReq {
         kty: "OKP",
         alg: Some("EdDSA"),
@@ -80,10 +157,14 @@ fn jose_try_create_okp_kp(rt: &Runtime, client: &KmsClient) -> Option<(String, S
 // ─── JOSE encrypt / decrypt (dir + AES-GCM) ────────────────────────────────
 
 pub(super) fn bench_jose_encrypt(c: &mut Criterion, client: &KmsClient, rt: &Runtime) {
-    let mut group = c.benchmark_group("jose/encrypt");
+    let mut group = timed_group(c, "jose/encrypt");
     let payload = b64url(&[1_u8; 64]);
 
-    for enc in ["A128GCM", "A192GCM", "A256GCM"] {
+    for (enc, bits) in [("A128GCM", "128"), ("A192GCM", "192"), ("A256GCM", "256")] {
+        // Accept the KMIP vocabulary (`-a aes-gcm -k 256`) as well as the JWA name.
+        if !bench_filter_matches("aes-gcm", Some(bits)) && !bench_filter_matches(enc, None) {
+            continue;
+        }
         let Some(kid) = jose_create_sym_key(rt, client, enc) else {
             eprintln!("[bench] JOSE encrypt {enc} key creation failed, skipping");
             bench_ko("jose/encrypt");
@@ -91,7 +172,7 @@ pub(super) fn bench_jose_encrypt(c: &mut Criterion, client: &KmsClient, rt: &Run
         };
 
         let enc_req = JoseEncReq {
-            kid: kid.clone(),
+            kid,
             alg: "dir",
             enc,
             data: payload.clone(),
@@ -104,7 +185,7 @@ pub(super) fn bench_jose_encrypt(c: &mut Criterion, client: &KmsClient, rt: &Run
             continue;
         };
 
-        let enc_req_clone = enc_req.clone();
+        let enc_req_clone = enc_req;
         group.bench_function(BenchmarkId::new("encrypt", enc), |b| {
             b.to_async(rt)
                 .iter(|| client.jose_encrypt(enc_req_clone.clone()));
@@ -139,10 +220,12 @@ pub(super) fn bench_jose_encrypt(c: &mut Criterion, client: &KmsClient, rt: &Run
 /// Plaintext: 64 bytes (same as other JOSE JWE benchmarks).
 fn bench_jose_encrypt_rsa_oaep(c: &mut Criterion, client: &KmsClient, rt: &Runtime) {
     let payload = b64url(&[1_u8; 64]);
-    let mut group = c.benchmark_group("jose/encrypt/rsa-oaep");
-
+    let mut group = timed_group(c, "jose/encrypt/rsa-oaep");
     for bits in [2048_usize, 4096] {
-        // Create an RSA key pair; re-use the existing helper (any JWS alg works
+        let bits_str = bits.to_string();
+        if !bench_filter_matches("rsa-oaep", Some(&bits_str)) {
+            continue;
+        }
         // to provision an RSA key — we use RS256 for key-creation only).
         let Some((_priv_kid, pub_kid)) = jose_try_create_rsa_kp(rt, client, "RS256", bits) else {
             eprintln!("[bench] JOSE RSA-OAEP: {bits}-bit key creation failed, skipping");
@@ -164,7 +247,7 @@ fn bench_jose_encrypt_rsa_oaep(c: &mut Criterion, client: &KmsClient, rt: &Runti
             continue;
         };
 
-        let enc_req_clone = enc_req.clone();
+        let enc_req_clone = enc_req;
         group.bench_function(BenchmarkId::new("encrypt", bits), |b| {
             b.to_async(rt)
                 .iter(|| client.jose_encrypt(enc_req_clone.clone()));
@@ -227,14 +310,11 @@ pub(super) fn bench_jose_sign_verify(c: &mut Criterion, client: &KmsClient, rt: 
         bench_jose_sign_verify_one(c, client, rt, alg, &priv_kid, &payload);
     }
 
-    #[cfg(feature = "non-fips")]
-    {
-        if let Some((priv_kid, _pub_kid)) = jose_try_create_okp_kp(rt, client) {
-            bench_jose_sign_verify_one(c, client, rt, "EdDSA", &priv_kid, &payload);
-        } else {
-            eprintln!("[bench] JOSE sign EdDSA key creation failed, skipping");
-            bench_ko("jose/sign-verify/eddsa-ed25519");
-        }
+    if let Some((priv_kid, _pub_kid)) = jose_try_create_okp_kp(rt, client) {
+        bench_jose_sign_verify_one(c, client, rt, "EdDSA", &priv_kid, &payload);
+    } else {
+        eprintln!("[bench] JOSE sign EdDSA key creation failed, skipping");
+        bench_ko("jose/sign-verify/eddsa-ed25519");
     }
 }
 
@@ -251,6 +331,9 @@ pub(super) fn bench_jose_sign_verify_one(
     payload: &str,
 ) {
     let label = jwa_sig_to_kmip_label(alg);
+    if !bench_filter_matches(label, None) && !bench_filter_matches(alg, None) {
+        return;
+    }
     let sign_req = JoseSignReq {
         kid: priv_kid.to_owned(),
         alg,
@@ -263,7 +346,7 @@ pub(super) fn bench_jose_sign_verify_one(
         return;
     };
 
-    let mut group = c.benchmark_group(format!("jose/sign-verify/{label}"));
+    let mut group = timed_group(c, format!("jose/sign-verify/{label}"));
     group.bench_function("sign", |b| {
         b.to_async(rt).iter(|| client.jose_sign(sign_req.clone()));
     });
@@ -283,10 +366,13 @@ pub(super) fn bench_jose_sign_verify_one(
 // ─── JOSE MAC (HMAC) ────────────────────────────────────────────────────────
 
 pub(super) fn bench_jose_mac(c: &mut Criterion, client: &KmsClient, rt: &Runtime) {
-    let mut group = c.benchmark_group("jose/mac");
+    let mut group = timed_group(c, "jose/mac");
     let payload = b64url(&[0xAB_u8; 64]);
 
     for alg in ["HS256", "HS384", "HS512"] {
+        if !bench_filter_matches(alg, None) {
+            continue;
+        }
         let Some(kid) = jose_create_sym_key(rt, client, alg) else {
             eprintln!("[bench] JOSE MAC {alg} key creation failed, skipping");
             bench_ko("jose/mac");
@@ -306,7 +392,7 @@ pub(super) fn bench_jose_mac(c: &mut Criterion, client: &KmsClient, rt: &Runtime
             continue;
         };
 
-        let mac_req_clone = mac_req.clone();
+        let mac_req_clone = mac_req;
         group.bench_function(BenchmarkId::new("compute", alg), |b| {
             b.to_async(rt)
                 .iter(|| client.jose_mac_compute(mac_req_clone.clone()));
@@ -329,10 +415,13 @@ pub(super) fn bench_jose_mac(c: &mut Criterion, client: &KmsClient, rt: &Runtime
 // ─── JOSE key creation ──────────────────────────────────────────────────────
 
 pub(super) fn bench_jose_key_creation(c: &mut Criterion, client: &KmsClient, rt: &Runtime) {
-    let mut group = c.benchmark_group("jose/key-creation");
+    let mut group = timed_group(c, "jose/key-creation");
 
     // Symmetric keys
     for alg in ["A128GCM", "A256GCM"] {
+        if !bench_filter_matches(alg, None) {
+            continue;
+        }
         let req = JoseKeyReq {
             kty: "oct",
             alg: Some(alg),
@@ -351,6 +440,9 @@ pub(super) fn bench_jose_key_creation(c: &mut Criterion, client: &KmsClient, rt:
 
     // EC keys
     for (alg, crv) in [("ES256", "P-256"), ("ES384", "P-384")] {
+        if !bench_filter_matches(alg, Some(crv)) {
+            continue;
+        }
         let req = JoseKeyReq {
             kty: "EC",
             alg: Some(alg),
@@ -374,13 +466,15 @@ pub(super) fn bench_jose_key_creation(c: &mut Criterion, client: &KmsClient, rt:
         crv: None,
         bits: Some(2048),
     };
-    if rt.block_on(client.jose_create_key(rsa_req)).is_ok() {
-        group.bench_function(BenchmarkId::new("RSA", "2048"), |b| {
-            b.to_async(rt).iter(|| client.jose_create_key(rsa_req));
-        });
-    } else {
-        eprintln!("[bench] JOSE key-creation RSA/2048 not supported, skipping");
-        bench_ko("jose/key-creation");
+    if bench_filter_matches("rsa", Some("2048")) {
+        if rt.block_on(client.jose_create_key(rsa_req)).is_ok() {
+            group.bench_function(BenchmarkId::new("RSA", "2048"), |b| {
+                b.to_async(rt).iter(|| client.jose_create_key(rsa_req));
+            });
+        } else {
+            eprintln!("[bench] JOSE key-creation RSA/2048 not supported, skipping");
+            bench_ko("jose/key-creation");
+        }
     }
 
     group.finish();
@@ -391,8 +485,10 @@ pub(super) fn bench_jose_key_creation(c: &mut Criterion, client: &KmsClient, rt:
 // =============================================================================
 
 pub(super) fn bench_jose_batch(c: &mut Criterion, client: &KmsClient, rt: &Runtime, sanity: bool) {
-    let mut group = c.benchmark_group("jose/batch");
-
+    if !bench_filter_matches("batch", None) {
+        return;
+    }
+    let mut group = timed_group(c, "jose/batch");
     let Some(kid) = jose_create_sym_key(rt, client, "A256GCM") else {
         eprintln!("[bench] JOSE batch key creation failed, skipping");
         bench_ko("jose/batch");
@@ -423,7 +519,7 @@ pub(super) fn bench_jose_batch(c: &mut Criterion, client: &KmsClient, rt: &Runti
             format!("{n} requests")
         };
 
-        group.throughput(Throughput::Elements(n as u64));
+        group.throughput(Throughput::Elements(u64::try_from(n).unwrap_or(u64::MAX)));
         group.bench_with_input(
             BenchmarkId::new("encrypt", &parameter_name),
             &n,
@@ -437,4 +533,96 @@ pub(super) fn bench_jose_batch(c: &mut Criterion, client: &KmsClient, rt: &Runti
         );
     }
     group.finish();
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use cosmian_kmip::{
+        kmip_0::kmip_types::HashingAlgorithm,
+        kmip_2_1::{
+            extra::{
+                VENDOR_ID_COSMIAN,
+                fips::{FIPS_PRIVATE_RSA_MASK, FIPS_PUBLIC_RSA_MASK},
+            },
+            kmip_attributes::Attributes,
+            kmip_types::CryptographicAlgorithm,
+        },
+    };
+    use cosmian_kms_crypto::{
+        crypto::{
+            rsa::{
+                ckm_rsa_pkcs_oaep::ckm_rsa_pkcs_oaep_key_unwrap, operation::create_rsa_key_pair,
+            },
+            symmetric::symmetric_ciphers::{SymCipher, decrypt},
+        },
+        openssl::kmip_private_key_to_openssl,
+    };
+    use serde_json::Value;
+
+    use super::jose_rsa_oaep_decrypt_body;
+    use crate::error::result::KmsCliResult;
+
+    fn field(body: &Value, name: &str) -> KmsCliResult<Vec<u8>> {
+        Ok(URL_SAFE_NO_PAD.decode(body[name].as_str().unwrap_or_default())?)
+    }
+
+    #[test]
+    #[expect(clippy::panic_in_result_fn, reason = "assertions in a test")]
+    fn jose_rsa_oaep_decrypt_body_round_trips_and_is_fresh() -> KmsCliResult<()> {
+        let kp = create_rsa_key_pair(
+            VENDOR_ID_COSMIAN,
+            "sk",
+            "pk",
+            Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                cryptographic_length: Some(2048),
+                ..Default::default()
+            },
+            Some(Attributes {
+                cryptographic_usage_mask: Some(FIPS_PRIVATE_RSA_MASK),
+                ..Default::default()
+            }),
+            Some(Attributes {
+                cryptographic_usage_mask: Some(FIPS_PUBLIC_RSA_MASK),
+                ..Default::default()
+            }),
+        )?;
+        let body1: Value = serde_json::from_slice(&jose_rsa_oaep_decrypt_body(
+            kp.public_key(),
+            "pk",
+            b"diagram",
+        )?)?;
+        let body2: Value = serde_json::from_slice(&jose_rsa_oaep_decrypt_body(
+            kp.public_key(),
+            "pk",
+            b"diagram",
+        )?)?;
+
+        let protected = body1["protected"].as_str().unwrap_or_default();
+        let header: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(protected)?)?;
+        assert_eq!(header["alg"], "RSA-OAEP-256");
+        assert_eq!(header["enc"], "A256GCM");
+        assert_eq!(header["kid"], "pk");
+
+        let cek = ckm_rsa_pkcs_oaep_key_unwrap(
+            &kmip_private_key_to_openssl(kp.private_key())?,
+            HashingAlgorithm::SHA256,
+            HashingAlgorithm::SHA256,
+            None,
+            &field(&body1, "encrypted_key")?,
+        )?;
+        let plaintext = decrypt(
+            SymCipher::Aes256Gcm,
+            &cek,
+            &field(&body1, "iv")?,
+            protected.as_bytes(),
+            &field(&body1, "ciphertext")?,
+            &field(&body1, "tag")?,
+            None,
+        )?;
+        assert_eq!(plaintext.as_slice(), b"diagram");
+        assert_ne!(body1["encrypted_key"], body2["encrypted_key"]);
+        Ok(())
+    }
 }

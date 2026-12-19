@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="356" viewBox="0 0 820 356" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">CO candidate creates a ceremony key and receives its split shares</title>
+  <desc id="d">The Crypto Officer candidate creates an AES-256 key, sets the ceremony attribute and asks the KMS to split the key. The KMS returns the shares, which the candidate distributes out-of-band while asking each Crypto Officer to grant GET access.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="140" y1="68" x2="140" y2="332"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="332"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 96L680 96" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 140L680 140" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 184L680 184" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 228L140 228" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="154" y="260" width="228.6" height="48" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="80" y="34" width="20" height="20"/>
+    <text class="t" x="108" y="49">CO candidate</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="655" y="34" width="20" height="20"/>
+    <text class="t" x="683" y="49">KMS</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="410.0" y="88" text-anchor="middle">Create(AES-256) → key_id</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
+    <text class="lbl" x="410.0" y="132" text-anchor="middle">SetAttribute(key_id, ceremony=true)</text>
+    <circle cx="118" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="144" text-anchor="middle">2</text>
+    <text class="lbl" x="410.0" y="176" text-anchor="middle">CreateSplitKey(key_id)</text>
+    <circle cx="118" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="188" text-anchor="middle">3</text>
+    <text class="lbl" x="410.0" y="220" text-anchor="middle">share_1, share_2, ..., share_n</text>
+    <circle cx="702" cy="228" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="232" text-anchor="middle">4</text>
+    <text class="nt" x="268" y="282" text-anchor="middle">Distribute shares out-of-band,</text>
+    <text class="nt" x="268" y="298" text-anchor="middle">ask each CO to grant GET access</text>
+  </g>
+</svg>

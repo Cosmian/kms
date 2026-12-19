@@ -1,9 +1,8 @@
 use cosmian_logger::{info, log_init};
 use num_bigint_dig::BigInt;
-use zeroize::Zeroizing;
 
 use crate::{
-    SafeBigInt,
+    SafeBigInt, SensitiveBytes,
     kmip_0::{
         kmip_messages::{RequestMessage, RequestMessageBatchItemVersioned},
         kmip_types::{CredentialType, CredentialValue, CryptographicUsageMask},
@@ -15,7 +14,7 @@ use crate::{
         kmip_operations::Locate,
         kmip_types::{
             CryptographicAlgorithm, CryptographicDomainParameters, KeyFormatType, Name, NameType,
-            RecommendedCurve,
+            ObjectGroupMember, RecommendedCurve, StorageStatusMask,
         },
     },
     ttlv::{from_ttlv, to_ttlv},
@@ -52,7 +51,7 @@ fn test_template_attributes() {
 
     // Deserialize the TTLV back to TemplateAttribute
     let deserialized_template_attribute: TemplateAttribute =
-        from_ttlv(ttlv).expect("Failed to deserialize TTLV");
+        from_ttlv(&ttlv).expect("Failed to deserialize TTLV");
 
     info!(
         "Deserialized TemplateAttribute: {:#?}",
@@ -73,7 +72,7 @@ fn test_object_raw() {
             key_format_type: KeyFormatType::Raw,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::new(vec![0x01, 0x02, 0x03])),
+                key_material: KeyMaterial::ByteString(SensitiveBytes::from(vec![0x01, 0x02, 0x03])),
                 attribute: None,
             }),
             cryptographic_algorithm: None,
@@ -86,7 +85,7 @@ fn test_object_raw() {
     info!("TTLV: {:#?}", ttlv);
 
     // Deserialize the TTLV back to Object
-    let deserialized_object: Object = from_ttlv(ttlv).expect("Failed to deserialize TTLV");
+    let deserialized_object: Object = from_ttlv(&ttlv).expect("Failed to deserialize TTLV");
 
     info!("Deserialized Object: {:#?}", deserialized_object);
     assert_eq!(
@@ -114,7 +113,7 @@ fn test_object_structured_sym() {
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
                 key_material: KeyMaterial::TransparentSymmetricKey {
-                    key: Zeroizing::new(vec![0x01, 0x02, 0x03]),
+                    key: SensitiveBytes::from(vec![0x01, 0x02, 0x03]),
                 },
                 attribute: None,
             }),
@@ -128,7 +127,7 @@ fn test_object_structured_sym() {
     info!("TTLV: {:#?}", ttlv);
 
     // Deserialize the TTLV back to Object
-    let deserialized_object: Object = from_ttlv(ttlv).expect("Failed to deserialize TTLV");
+    let deserialized_object: Object = from_ttlv(&ttlv).expect("Failed to deserialize TTLV");
 
     info!("Deserialized Object: {:#?}", deserialized_object);
     assert_eq!(
@@ -183,45 +182,45 @@ fn test_kmip_1_0_authentication_fortigate() {
     //   }
     // }
     let ttlv = TTLV {
-        tag: "RequestMessage".to_owned(),
+        tag: "RequestMessage".into(),
         value: TTLValue::Structure(vec![
             TTLV {
-                tag: "RequestHeader".to_owned(),
+                tag: "RequestHeader".into(),
                 value: TTLValue::Structure(vec![
                     TTLV {
-                        tag: "ProtocolVersion".to_owned(),
+                        tag: "ProtocolVersion".into(),
                         value: TTLValue::Structure(vec![
                             TTLV {
-                                tag: "ProtocolVersionMajor".to_owned(),
+                                tag: "ProtocolVersionMajor".into(),
                                 value: TTLValue::Integer(1),
                             },
                             TTLV {
-                                tag: "ProtocolVersionMinor".to_owned(),
+                                tag: "ProtocolVersionMinor".into(),
                                 value: TTLValue::Integer(0),
                             },
                         ]),
                     },
                     TTLV {
-                        tag: "Authentication".to_owned(),
+                        tag: "Authentication".into(),
                         value: TTLValue::Structure(vec![TTLV {
-                            tag: "Credential".to_owned(),
+                            tag: "Credential".into(),
                             value: TTLValue::Structure(vec![
                                 TTLV {
-                                    tag: "CredentialType".to_owned(),
+                                    tag: "CredentialType".into(),
                                     value: TTLValue::Enumeration(KmipEnumerationVariant {
                                         value: 0x0000_0001, // UsernameAndPassword
-                                        name: String::new(),
+                                        name: "".into(),
                                     }),
                                 },
                                 TTLV {
-                                    tag: "CredentialValue".to_owned(),
+                                    tag: "CredentialValue".into(),
                                     value: TTLValue::Structure(vec![
                                         TTLV {
-                                            tag: "Username".to_owned(),
+                                            tag: "Username".into(),
                                             value: TTLValue::TextString("fg-client".to_owned()),
                                         },
                                         TTLV {
-                                            tag: "Password".to_owned(),
+                                            tag: "Password".into(),
                                             value: TTLValue::TextString("password".to_owned()),
                                         },
                                     ]),
@@ -230,23 +229,23 @@ fn test_kmip_1_0_authentication_fortigate() {
                         }]),
                     },
                     TTLV {
-                        tag: "BatchCount".to_owned(),
+                        tag: "BatchCount".into(),
                         value: TTLValue::Integer(1),
                     },
                 ]),
             },
             TTLV {
-                tag: "BatchItem".to_owned(),
+                tag: "BatchItem".into(),
                 value: TTLValue::Structure(vec![
                     TTLV {
-                        tag: "Operation".to_owned(),
+                        tag: "Operation".into(),
                         value: TTLValue::Enumeration(KmipEnumerationVariant {
                             value: 0x0000_0008, // Locate
-                            name: "Locate".to_owned(),
+                            name: "Locate".into(),
                         }),
                     },
                     TTLV {
-                        tag: "RequestPayload".to_owned(),
+                        tag: "RequestPayload".into(),
                         value: TTLValue::Structure(vec![]),
                     },
                 ]),
@@ -254,7 +253,7 @@ fn test_kmip_1_0_authentication_fortigate() {
         ]),
     };
 
-    let req: RequestMessage = from_ttlv(ttlv).expect(
+    let req: RequestMessage = from_ttlv(&ttlv).expect(
         "Failed to parse KMIP 1.0 RequestMessage with Authentication — FortiGate regression",
     );
 
@@ -328,7 +327,7 @@ fn test_object_structured_rsa() {
     info!("TTLV: {:#?}", ttlv);
 
     // Deserialize the TTLV back to Object
-    let deserialized_object: Object = from_ttlv(ttlv).expect("Failed to deserialize TTLV");
+    let deserialized_object: Object = from_ttlv(&ttlv).expect("Failed to deserialize TTLV");
 
     info!("Deserialized Object: {:#?}", deserialized_object);
     assert_eq!(
@@ -374,8 +373,11 @@ fn test_locate_template_attribute_fortigate() {
     // wrapped in a TemplateAttribute instead of placed directly in the payload.
     let locate_1_4 = Locate {
         maximum_items: Some(1),
-        storage_status_mask: None,
-        object_group_member: None,
+        offset_items: Some(1),
+        storage_status_mask: Some(
+            StorageStatusMask::OnlineStorage | StorageStatusMask::ArchivalStorage,
+        ),
+        object_group_member: Some(ObjectGroupMember::GroupMemberFresh),
         attribute: None, // no direct attributes — name filter arrives via TemplateAttribute
         template_attribute: Some(TemplateAttribute {
             attribute: Some(vec![Attribute::Name(Name {
@@ -388,7 +390,12 @@ fn test_locate_template_attribute_fortigate() {
     // Verify the struct round-trips through TTLV correctly.
     let ttlv = to_ttlv(&locate_1_4).expect("Failed to serialize Locate to TTLV");
     info!("Locate TTLV: {:#?}", ttlv);
-    let deserialized: Locate = from_ttlv(ttlv).expect("Failed to deserialize Locate from TTLV");
+    let deserialized: Locate = from_ttlv(&ttlv).expect("Failed to deserialize Locate from TTLV");
+    // KMIP 1.4 Storage Status Mask is an Integer bit mask: a combined value must survive.
+    assert_eq!(
+        deserialized.storage_status_mask,
+        locate_1_4.storage_status_mask
+    );
 
     let ta = deserialized
         .template_attribute
@@ -409,10 +416,47 @@ fn test_locate_template_attribute_fortigate() {
         .attributes
         .name
         .expect("KMIP 2.1 Locate.attributes.name should contain the Name filter");
+    assert_eq!(locate_2_1.offset_items, Some(1));
+    assert!(matches!(
+        locate_2_1.storage_status_mask.as_ref(),
+        Some(mask) if mask.contains(crate::kmip_2_1::kmip_types::StorageStatusMask::OnlineStorage)
+    ));
+    assert_eq!(
+        locate_2_1.object_group_member,
+        Some(crate::kmip_2_1::kmip_types::ObjectGroupMember::Group_Member_Fresh)
+    );
     assert!(
         names.iter().any(|n| n.name_value == key_name),
         "KMIP 2.1 Attributes.name should contain '{key_name}'; got: {names:?}"
     );
+}
+
+/// KMIP 1.4 §4.9: two instances of one Date attribute in a Locate are an inclusive range; they
+/// become a `LocateDateRange` of the KMIP 2.1 request, and a single instance stays an equality.
+#[test]
+fn test_locate_1_4_date_range_conversion() {
+    use time::OffsetDateTime;
+
+    let ts = |secs| OffsetDateTime::from_unix_timestamp(secs).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    let locate_1_4 = Locate {
+        maximum_items: None,
+        offset_items: None,
+        storage_status_mask: None,
+        object_group_member: None,
+        attribute: Some(vec![
+            Attribute::ActivationDate(ts(1_000)),
+            Attribute::ActivationDate(ts(2_000)),
+            Attribute::ProcessStartDate(ts(500)),
+        ]),
+        template_attribute: None,
+    };
+    let locate_2_1: crate::kmip_2_1::kmip_operations::Locate = locate_1_4.into();
+    assert_eq!(locate_2_1.date_ranges.len(), 1);
+    assert_eq!(locate_2_1.date_ranges[0].attribute_name, "ActivationDate");
+    assert_eq!(locate_2_1.date_ranges[0].start, ts(1_000));
+    assert_eq!(locate_2_1.date_ranges[0].end, ts(2_000));
+    assert_eq!(locate_2_1.attributes.activation_date, None);
+    assert_eq!(locate_2_1.attributes.process_start_date, Some(ts(500)));
 }
 
 /// Test that KMIP 1.4 `CreateSplitKey` round-trips through TTLV serialization and that
@@ -436,7 +480,7 @@ fn test_create_split_key_1_4_serialization_and_conversion() {
     // Serialise to TTLV and back.
     let ttlv = to_ttlv(&req).expect("CreateSplitKey: TTLV serialization failed");
     let roundtrip: CreateSplitKey =
-        from_ttlv(ttlv).expect("CreateSplitKey: TTLV deserialization failed");
+        from_ttlv(&ttlv).expect("CreateSplitKey: TTLV deserialization failed");
     assert_eq!(roundtrip.split_key_parts, 3);
     assert_eq!(roundtrip.split_key_threshold, 2);
     assert_eq!(
@@ -484,6 +528,105 @@ fn test_create_split_key_1_4_no_uid_conversion() {
 /// Test that KMIP 1.4 `JoinSplitKey` round-trips through TTLV and that the 1.4→2.1
 /// `From` conversion preserves all UIDs and the object type.
 #[test]
+fn test_derive_key_1_4_single_identifier_round_trip() {
+    use crate::{
+        kmip_0::kmip_types::HashingAlgorithm,
+        kmip_1_4::{
+            kmip_attributes::Attribute,
+            kmip_data_structures::{
+                CryptographicParameters, DerivationParameters, TemplateAttribute,
+            },
+            kmip_operations::DeriveKey,
+            kmip_types::{DerivationMethod, ObjectType},
+        },
+        ttlv::{from_ttlv, to_ttlv},
+    };
+
+    let request = DeriveKey::new_single_base(
+        ObjectType::SecretData,
+        "base-key",
+        DerivationMethod::PBKDF2,
+        Some(DerivationParameters {
+            cryptographic_parameters: Some(CryptographicParameters {
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..CryptographicParameters::default()
+            }),
+            salt: Some(b"salt".to_vec().into()),
+            iteration_count: Some(10_000),
+            ..DerivationParameters::default()
+        }),
+        Some(TemplateAttribute {
+            attribute: Some(vec![
+                Attribute::ObjectType(ObjectType::SecretData),
+                Attribute::CryptographicLength(256),
+            ]),
+        }),
+    );
+
+    let ttlv = to_ttlv(&request).expect("DeriveKey 1.4 TTLV serialization failed");
+    let ttlv_roundtrip: DeriveKey =
+        from_ttlv(&ttlv).expect("DeriveKey 1.4 TTLV deserialization failed");
+    assert!(ttlv_roundtrip == request);
+
+    let json = serde_json::to_string_pretty(&request).expect("DeriveKey 1.4 JSON serialization");
+    let json_roundtrip: DeriveKey =
+        serde_json::from_str(&json).expect("DeriveKey 1.4 JSON deserialization");
+    assert!(json_roundtrip == request);
+
+    let request_2_1: crate::kmip_2_1::kmip_operations::DeriveKey = request.into();
+    assert_eq!(request_2_1.object_unique_identifier.len(), 1);
+    assert_eq!(
+        request_2_1.object_type,
+        crate::kmip_2_1::kmip_objects::ObjectType::SecretData
+    );
+}
+
+#[test]
+fn test_derive_key_1_4_repeated_identifiers_round_trip_and_conversion_order() {
+    use crate::{
+        kmip_1_4::{
+            kmip_attributes::Attribute, kmip_data_structures::TemplateAttribute,
+            kmip_operations::DeriveKey, kmip_types::ObjectType,
+        },
+        ttlv::{from_ttlv, to_ttlv},
+    };
+
+    let request = DeriveKey::new_asymmetric(
+        ObjectType::SecretData,
+        "private-key",
+        "peer-public-key",
+        None,
+        Some(TemplateAttribute {
+            attribute: Some(vec![
+                Attribute::ObjectType(ObjectType::SecretData),
+                Attribute::CryptographicLength(256),
+            ]),
+        }),
+    );
+
+    let ttlv = to_ttlv(&request).expect("DeriveKey 1.4 TTLV serialization failed");
+    let ttlv_roundtrip: DeriveKey =
+        from_ttlv(&ttlv).expect("DeriveKey 1.4 TTLV deserialization failed");
+    assert_eq!(ttlv_roundtrip.unique_identifier, request.unique_identifier);
+
+    let json = serde_json::to_string_pretty(&request).expect("DeriveKey 1.4 JSON serialization");
+    let json_roundtrip: DeriveKey =
+        serde_json::from_str(&json).expect("DeriveKey 1.4 JSON deserialization");
+    assert_eq!(json_roundtrip.unique_identifier, request.unique_identifier);
+
+    let request_2_1: crate::kmip_2_1::kmip_operations::DeriveKey = request.into();
+    assert_eq!(request_2_1.object_unique_identifier.len(), 2);
+    assert_eq!(
+        request_2_1.object_unique_identifier[0].to_string(),
+        "private-key".to_owned()
+    );
+    assert_eq!(
+        request_2_1.object_unique_identifier[1].to_string(),
+        "peer-public-key".to_owned()
+    );
+}
+
+#[test]
 fn test_join_split_key_1_4_serialization_and_conversion() {
     use crate::kmip_1_4::{kmip_operations::JoinSplitKey, kmip_types::ObjectType};
 
@@ -497,7 +640,7 @@ fn test_join_split_key_1_4_serialization_and_conversion() {
     // Serialise to TTLV and back.
     let ttlv = to_ttlv(&req).expect("JoinSplitKey: TTLV serialization failed");
     let roundtrip: JoinSplitKey =
-        from_ttlv(ttlv).expect("JoinSplitKey: TTLV deserialization failed");
+        from_ttlv(&ttlv).expect("JoinSplitKey: TTLV deserialization failed");
     assert_eq!(roundtrip.unique_identifier.len(), 2);
     assert_eq!(roundtrip.unique_identifier[0], "share-1");
     assert_eq!(roundtrip.unique_identifier[1], "share-2");

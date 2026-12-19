@@ -8,12 +8,14 @@ All configuration examples can be used by:
 2. Starting the server with: `cosmian_kms_server -c kms.toml` or using the environment variable `COSMIAN_KMS_CONF=kms.toml`
 
 > **Note on default path:** If no `-c` flag or `COSMIAN_KMS_CONF` variable is set, the server
-> automatically loads `/etc/cosmian/kms.toml` (Linux/macOS) or
-> `C:\ProgramData\Cosmian\kms.toml` (Windows) when it exists. If that file is present and you
+> automatically loads `/etc/cosmian/kms.toml` (Linux/macOS) or, on Windows, the `kms.toml` next to
+> `cosmian_kms.exe` (else `C:\Program Files\Cosmian KMS Server\kms.toml`) when it exists. If that file is present and you
 > also pass command-line arguments, the server **exits with an error** to prevent your arguments
 > from being silently ignored.
 
 For complete documentation on all available configuration options, see the [Configuration file](server_configuration_file.md) reference.
+
+![Ways to select kms.toml and the configuration areas the server reads](diagrams/configurations_overview.svg)
 
 ## Quick Start Configurations
 
@@ -27,6 +29,10 @@ Basic HTTP server configuration with default settings.
 port = 9998
 hostname = "0.0.0.0"
 cors_allowed_origins = ["http://localhost:9998", "http://127.0.0.1:9998"]
+# Required because no authentication method is configured and the server binds a
+# non-loopback address (development only; otherwise the server refuses to start).
+# Alternatively, bind hostname = "127.0.0.1" or configure authentication.
+insecure_allow_unauthenticated = true
 ```
 
 **Use case:** Development, testing, or internal networks where TLS is not required.
@@ -179,8 +185,8 @@ MySQL database with client certificate authentication.
 [db]
 database_type = "mysql"
 database_url = "mysql://mysql_server:3306/kms"
-# Note: Configure client certificate via command-line option:
-# --mysql-user-cert-file cert.p12
+# Note: the client certificate is set in the URL query, see database/tls_mtls.md:
+# ?ssl-mode=VERIFY_CA&ssl-ca=ca.crt&ssl-client-identity=client.p12&ssl-client-identity-password=...
 ```
 
 **Use case:** MySQL deployments requiring certificate-based database authentication.
@@ -366,7 +372,8 @@ ui_index_html_folder = "./ui/dist"
 # Session salt used to derive the UI session cookie encryption key.
 # This value MUST be identical across all KMS instances behind the
 # same load balancer so any instance can decrypt the UI session cookie.
-ui_session_salt = "change-me-and-keep-secret"
+# It must be random: >= 32 bytes encoded as hex or base64.
+ui_session_salt = "<output of openssl rand -hex 32>"
 
 [logging]
 rust_log = "info,cosmian_kms_server=info"
@@ -470,6 +477,25 @@ rust_log = "info,cosmian_kms_server=info"
 **Use case:** Ensure all keys in the KMS database are wrapped by an HSM key for enhanced security.
 The server transparently unwraps keys when needed, caching them in memory without storing clear-text keys in the database.
 Commonly used with HSM integration to protect all KMS keys with a master KEK stored in the HSM. The cache expires after a configurable duration (default 15 minutes).
+
+With an HSM RSA KEK, `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"` always wraps with `CKM_RSA_AES_KEY_WRAP`: the HSM only receives a random 32-byte AES key (RSA-OAEP SHA-256), never the wrapped key material, which an object that fits one RSA-OAEP block would otherwise be (plain RSA-OAEP through `C_Encrypt`). It is opt-in: the previous release cannot read this format from an HSM KEK (see [Database tables](database/tables.md#objects)).
+
+![RSA key encryption key with rsa-aes-key-wrap: the HSM only sees an AES key](diagrams/configurations_rsa-aes-key-wrap.svg)
+
+With an HSM EC P-384 KEK, `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` keeps both the key material and its wrapping value off the KMS-HSM channel: each object is wrapped under a value derived by ECDH between an ephemeral server key and the KEK, and the HSM re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH-derived key. Create the KEK with `ckms ec keys create --curve nist-p384 --usage key-agreement --sensitive true hsm::<slot>::kek` (KMIP algorithm `ECDH`: the HSM private key gets `CKA_DERIVE`). The server checks it at startup with one round trip and refuses to start if the round trip fails:
+
+```toml
+key_encryption_key = "hsm::<slot>::kek"
+key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"
+```
+
+The setup, the wrap and unwrap flows and the failure modes are described on [ECDH key encryption key](../hsm_support/hsm_ecdh_kek.md).
+
+Changing `key_encryption_key` on an existing database re-wraps the objects of the previous key encryption key at startup, once, under the new one; `previous_key_encryption_key` names the previous one when the database does not (see [Migrate from another key encryption key](../hsm_support/hsm_ecdh_kek.md#migrate-from-another-key-encryption-key)).
+
+Objects wrapped with plain RSA-OAEP before `rsa-aes-key-wrap` was enabled are re-wrapped once at the first start with the setting: see [Migrating to `rsa-aes-key-wrap`](../hsm_support/hsm_wrapping.md#migrating-to-rsa-aes-key-wrap).
+
+Each object wrapped by the KEK is also bound to its database row: the wrapped plaintext records the row UID, and the server refuses an object whose ciphertext was copied from another row. At startup, the server binds the objects wrapped by the KEK before this protection existed (see [Database tables](database/tables.md#objects)). Without a KEK, objects are stored in clear and are not bound.
 
 ---
 

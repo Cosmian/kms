@@ -4,6 +4,8 @@ This use case describes how to decrypt JWE (JSON Web Encryption) tokens using th
 Eviden KMS without ever exposing the symmetric content encryption key (CEK) to the
 calling application.
 
+![Application sends JWE parts to the KMS, which decrypts without exposing Ksym](diagrams/jwe_decryption_overview.svg)
+
 ## Problem Statement
 
 You receive JWE tokens with the structure: `Kpub(Ksym) . Ksym(value)`
@@ -24,23 +26,7 @@ field), the REST crypto endpoint performs all operations server-side in a single
 
 ### Flow
 
-```mermaid
-sequenceDiagram
-    participant App as Application
-    participant KMS as KMS Server
-    participant HSM as HSM (optional)
-
-    App->>KMS: POST /v1/crypto/decrypt<br/>{protected, encrypted_key=Kpub(Ksym),<br/>iv, ciphertext=Ksym(value), tag}
-    alt Kpriv in HSM
-        KMS->>HSM: C_Decrypt(handle_kpriv, Kpub(Ksym))
-        HSM-->>KMS: Ksym (stays in server RAM only)
-    else Kpriv in database
-        KMS->>KMS: RSA-OAEP decrypt(Kpriv, Kpub(Ksym)) → Ksym
-    end
-    KMS->>KMS: AES-GCM decrypt(Ksym, iv, ciphertext, tag) → value
-    KMS->>KMS: Zeroize(Ksym)
-    KMS-->>App: {"kid":"<kid>", "data":"<base64url(value)>"}
-```
+![JWE decryption in one call, Kpriv in HSM or in the database](diagrams/jwe_decryption_single-call.svg)
 
 ### Request
 
@@ -77,7 +63,7 @@ hsm_password = ["changeme"]
 
 [http]
 port = 9998
-hostname = "0.0.0.0"
+hostname = "127.0.0.1"   # no authentication configured: stay on loopback (or add an authentication method)
 
 [db]
 database_type = "sqlite"
@@ -86,7 +72,9 @@ sqlite_path   = "data/kms-objects"
 
 If `Kpriv` is stored in the HSM with UID `hsm::softhsm2::0::my_rsa_key`, set the
 `kid` in the JWE protected header to this UID. The KMS automatically routes the
-RSA-OAEP decrypt to the HSM via the crypto oracle.
+RSA-OAEP decrypt to the HSM via the crypto oracle (`CKM_RSA_PKCS_OAEP`, SHA-1 or SHA-256).
+The HSM object must be an RSA key. Tested with Kryoptic; SoftHSM2 2.6.1 is not supported
+for this path.
 
 ### Re-encryption
 
@@ -113,28 +101,7 @@ ever exposing the raw key material to the calling application.
 
 ### Flow
 
-```mermaid
-sequenceDiagram
-    participant App as Application
-    participant KMS as KMS Server
-    participant HSM as HSM (optional)
-
-    Note over App,KMS: Step 1 — Unwrap and persist Ksym (once)
-    App->>KMS: POST /v1/crypto/keys/unwrap<br/>{protected: {alg:"RSA-OAEP-256",<br/>enc:"A256GCM", kid:"<kpriv_uid>"},<br/>encrypted_key: Kpub(Ksym)}
-    alt Kpriv in HSM
-        KMS->>HSM: C_Decrypt(handle_kpriv, Kpub(Ksym))
-        HSM-->>KMS: Ksym
-    else Kpriv in database
-        KMS->>KMS: RSA-OAEP decrypt(Kpriv, Kpub(Ksym)) → Ksym
-    end
-    KMS->>KMS: Import Ksym as Active symmetric key
-    KMS-->>App: {"kid":"<ksym_uid>", "kty":"oct",<br/>"alg":"A256GCM", "key_ops":["encrypt","decrypt"]}
-
-    Note over App,KMS: Step 2 — Decrypt with persisted Ksym (subsequent calls)
-    App->>KMS: POST /v1/crypto/decrypt<br/>{protected: {alg:"dir", enc:"A256GCM",<br/>kid:"<ksym_uid>"},<br/>iv, ciphertext, tag}
-    KMS->>KMS: AES-GCM decrypt(Ksym, iv, ciphertext, tag) → value
-    KMS-->>App: {"kid":"<ksym_uid>", "data":"<base64url(value)>"}
-```
+![JWE decryption: unwrap and persist Ksym once, then decrypt](diagrams/jwe_decryption_persist-ksym.svg)
 
 ### Step 1: Unwrap the CEK
 
@@ -214,25 +181,7 @@ key directly into the HSM hardware.
 
 ### Target Flow (After Development)
 
-```mermaid
-sequenceDiagram
-    participant App as Application
-    participant KMS as KMS Server
-    participant HSM as HSM
-
-    Note over App,HSM: Step 1 — Unwrap and persist Ksym (once)
-    App->>KMS: KMIP Import {wrapped_key=Kpub(Ksym),<br/>wrapping_key="hsm::softhsm2::0::kpriv",<br/>store_in_hsm=true}
-    KMS->>HSM: C_UnwrapKey(CKM_RSA_PKCS_OAEP, handle_kpriv, Kpub(Ksym))
-    HSM->>HSM: Decrypt + store AES key<br/>CKA_SENSITIVE=TRUE, CKA_EXTRACTABLE=FALSE
-    HSM-->>KMS: handle_ksym (opaque)
-    KMS-->>App: {"UniqueIdentifier": "hsm::softhsm2::0::ksym_123"}
-
-    Note over App,HSM: Step 2 — Decrypt with persisted Ksym (subsequent calls)
-    App->>KMS: POST /v1/crypto/decrypt<br/>{protected: {alg:"dir", enc:"A256GCM",<br/>kid:"hsm::softhsm2::0::ksym_123"},<br/>iv, ciphertext, tag}
-    KMS->>HSM: C_Decrypt(handle_ksym, iv||ciphertext||tag)
-    HSM-->>KMS: value
-    KMS-->>App: {"kid":"hsm::softhsm2::0::ksym_123", "data":"<base64url(value)>"}
-```
+![JWE decryption with Ksym persisted inside the HSM](diagrams/jwe_decryption_hsm-persisted.svg)
 
 !!! note "Step 2 already works"
     The `POST /v1/crypto/decrypt` endpoint with `alg=dir` and a `kid` referencing an
@@ -252,7 +201,7 @@ sequenceDiagram
 
 | Approach | Ksym exposed? | Ksym persisted? | Dev required? | Conformant? |
 |----------|---------------|-----------------|---------------|-------------|
-| `POST /v1/crypto/decrypt` (RSA-OAEP, full JWE) | ❌ No | ❌ No | ❌ No | ✅ If full JWE always available |
+| `POST /v1/crypto/decrypt` (RSA-OAEP, full JWE) | ❌ No | ❌ No (KMS-DB keys: CEK cached in RAM) | ❌ No | ✅ If full JWE always available; also with the RSA key in an HSM |
 | `POST /v1/crypto/keys/unwrap` + `alg=dir` decrypt | ❌ No | ✅ Yes (KMS DB) | ❌ No | ✅ Yes |
 | KMIP Decrypt + Import | ✅ Yes | ✅ Yes | ❌ No | ❌ No (violates constraint) |
 | HSM `C_UnwrapKey` + `alg=dir` | ❌ No | ✅ Yes (HSM) | ⚠️ Yes | ✅ Yes |

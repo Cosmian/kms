@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="536" viewBox="0 0 820 536" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">File backend startup: the KMS serves at once and recovers the audit file in the background</title>
+  <desc id="d">At startup the KMS scans the whole audit chain in the background while serving requests, whose events are queued. A torn write is truncated and logged; a tampered chain is sealed aside and a fresh chain starts with an audit:reanchor event. The queued events are then written.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="330" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="640" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="8" y="232" width="804" height="232" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M8 232h37.2v13l-8 8h-29.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="8" y1="344" x2="812" y2="344" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line class="life" x1="100" y1="68" x2="100" y2="524"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="524"/>
+    <line class="life" x1="720" y1="68" x2="720" y2="524"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M410 112L718 112" marker-end="url(#ah)"/>
+    <path class="edge" d="M100 156L408 156" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 268L718 268" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 328L718 328" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 388L718 388" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 448L718 448" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 500L718 500" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="160" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="160" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="60.4" y="32" width="20" height="20"/>
+    <text class="t" x="86.4" y="47">Clients</text>
+    <rect x="330" y="16" width="160" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="330" y="16" width="160" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="359" y="32" width="20" height="20"/>
+    <text class="t" x="385" y="47">Eviden KMS</text>
+    <rect x="640" y="16" width="160" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="640" y="16" width="160" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-doc" x="669" y="32" width="20" height="20"/>
+    <text class="t" x="695" y="47">Audit file</text>
+    <rect x="80" y="172" width="350" height="48" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="565" y="104" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Whole-chain scan on every boot (background)</text>
+    <circle cx="388" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="255" y="148" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Requests (served immediately)</text>
+    <circle cx="78" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="160" text-anchor="middle">2</text>
+    <text class="s" x="255" y="190" text-anchor="middle">Events submitted meanwhile are queued</text>
+    <text class="s" x="255" y="206" text-anchor="middle">until recovery completes</text>
+    <text class="lbl" x="565" y="260" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Truncate the incomplete trailing row</text>
+    <text class="lbl" x="565" y="304" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Append audit:torn-write-recovered</text>
+    <text class="lbl" x="565" y="320" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">chain continues in place</text>
+    <circle cx="388" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="332" text-anchor="middle">4</text>
+    <text class="lbl" x="565" y="380" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Rename the file aside as *.corrupt.jsonl</text>
+    <text class="lbl" x="565" y="424" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Start a new chain: audit:reanchor as row 0</text>
+    <text class="lbl" x="565" y="440" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">(sealed_file, sha256, size, reason)</text>
+    <circle cx="388" cy="448" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="452" text-anchor="middle">6</text>
+    <text class="zl" x="16" y="247">ALT</text>
+    <text class="s" x="53.2" y="247" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[torn write: incomplete trailing row]</text>
+    <circle cx="388" cy="268" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="272" text-anchor="middle">3</text>
+    <text class="s" x="16" y="359" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[tampered chain: seal-and-roll]</text>
+    <circle cx="388" cy="388" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="392" text-anchor="middle">5</text>
+    <text class="lbl" x="565" y="492" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Write the queued events</text>
+    <circle cx="388" cy="500" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="504" text-anchor="middle">7</text>
+  </g>
+</svg>

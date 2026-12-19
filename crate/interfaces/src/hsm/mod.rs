@@ -1,8 +1,9 @@
 mod hsm_store;
 mod interface;
 
-pub use hsm_store::HsmStore;
+pub use hsm_store::{HSM_ACTIVATION_CLOCK_SKEW, HsmStore};
 pub use interface::{
-    HSM, HsmKeyAlgorithm, HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, KeyMaterial,
-    RsaPrivateKeyMaterial, RsaPublicKeyMaterial,
+    EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
+    HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, KeyMaterial, RsaPrivateKeyMaterial,
+    RsaPublicKeyMaterial,
 };

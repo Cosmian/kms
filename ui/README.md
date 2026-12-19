@@ -24,9 +24,9 @@ The `src` directory is organized like follows:
 | Component | Required Version |
 | --------- | ---------------- |
 | Node.js   | 22.x             |
-| pnpm      | 10.17.1          |
+| pnpm      | 10.34.9          |
 
-> These versions are pinned: non-Nix environments use `pnpm@10.17.1` as declared
+> These versions are pinned: non-Nix environments use `pnpm@10.34.9` as declared
 > in the `"packageManager"` field in `package.json`. The Nix derivation uses
 > `nodejs_22` + `pnpm_9` (v9.12.3, latest available in the pinned nixpkgs; it
 > is compatible with lockfile format 9.0 used by both pnpm 9 and pnpm 10).
@@ -35,7 +35,7 @@ Install pnpm via corepack (bundled with Node.js):
 
 ```bash
 corepack enable
-corepack prepare pnpm@10.17.1 --activate
+corepack prepare pnpm@10.34.9 --activate
 ```
 
 ---
@@ -87,6 +87,8 @@ pnpm run dev
 
 `dev` runs Vite in development mode with `VITE_DEV_MODE=true`, which skips the authentication gate so the full UI is accessible regardless of the KMS server's auth configuration. WASM must be built first — run `pnpm run build:wasm` once before starting the dev server if `ui/src/wasm/pkg/` does not exist yet.
 
+The Vite dev UI uses the connected KMS's feature settings when `/ui/config` is available with the current credentials. To test filtering, point the KMS's `ui_index_html_folder` at a built UI and allow the Vite origin in `cors_allowed_origins` if the browser calls KMS directly. With a headless or older KMS, the existing dev command keeps the default menu and explains the fallback in the dev banner tooltip. Existing FIPS restrictions still apply.
+
 ---
 
 ## Build the Production App
@@ -129,7 +131,7 @@ WASM tests are particular and use Nix for a fully reproducible environment:
 
 ```bash
 # From the repo root:
-mise run test:wasm --variant non-fips
+mise run test:ui:wasm --variant non-fips
 ```
 
 ### E2E tests (Playwright)

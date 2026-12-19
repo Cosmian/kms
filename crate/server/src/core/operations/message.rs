@@ -2,28 +2,488 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     KmipResultHelper,
     kmip_0::{
         kmip_messages::{
-            RequestMessage, RequestMessageBatchItemVersioned, ResponseMessage,
-            ResponseMessageBatchItemVersioned, ResponseMessageHeader,
+            RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+            ResponseMessage, ResponseMessageBatchItemVersioned, ResponseMessageHeader,
         },
         kmip_types::{
-            BatchErrorContinuationOption, ErrorReason, ProtocolVersion, ResultStatusEnumeration,
-            State,
+            AsynchronousIndicator, BatchErrorContinuationOption, CredentialValue, ErrorReason,
+            MessageExtension, ProtocolVersion, ResultStatusEnumeration,
         },
     },
+    kmip_1_4::kmip_types::OperationEnumeration as Kmip14OperationEnumeration,
     kmip_2_1::{
         extra::tagging::VENDOR_ATTR_TAG,
-        kmip_messages::ResponseMessageBatchItem,
-        kmip_operations::{InteropResponse, LogResponse, Operation},
+        kmip_attributes::Attributes,
+        kmip_data_structures::KeyValue,
+        kmip_messages::{
+            RequestMessageBatchItem as V21RequestMessageBatchItem, ResponseMessageBatchItem,
+            UNSUPPORTED_OPERATION,
+        },
+        kmip_objects::Object,
+        kmip_operations::{Log, LogResponse, Operation, PingResponse},
         kmip_types::{OperationEnumeration, UniqueIdentifier, UniqueIdentifierEnumeration},
     },
     time_normalize,
-    ttlv::KmipFlavor,
+    ttlv::{
+        KmipFlavor, TTLV, TTLValue, TtlvDeserializer, TtlvError, normalize_locate_date_ranges,
+        to_ttlv,
+    },
 };
-use cosmian_logger::{info, trace};
+use cosmian_logger::{error, info, trace};
+use serde::{Deserialize, de::DeserializeOwned};
 use strum::IntoEnumIterator;
 
-use super::modify_attribute;
-use crate::{core::KMS, error::KmsError, middlewares::UserId, result::KResult};
+use super::{batch_undo, modify_attribute, work_budget};
+use crate::{
+    core::{KMS, otel_metrics::outcome_label},
+    error::KmsError,
+    middlewares::UserId,
+    result::KResult,
+};
+
+/// Maximum number of batch items processed from one `RequestMessage`: items run
+/// sequentially, so an unbounded batch would monopolise a worker and DB connections.
+pub(crate) const MAX_BATCH_ITEMS: usize = 10_000;
+
+/// Size of the response to a multi-item batch beyond which the following items are refused
+/// (`Response_Too_Large`) instead of run, so the response stays below this plus one item. A
+/// client `Maximum Response Size` is only honoured for Query (see below), so without this a
+/// batch of `RNGRetrieve` items would build a response of hundreds of megabytes in memory.
+#[cfg(not(test))]
+const MAX_BATCH_RESPONSE_SIZE: usize = 64 * 1024 * 1024;
+/// Small enough for a test to reach it with a few items; encoding 64 MiB takes minutes unoptimised.
+#[cfg(test)]
+const MAX_BATCH_RESPONSE_SIZE: usize = 2 * 1024 * 1024;
+
+/// Largest `Log Message` accepted, in bytes.
+const MAX_LOG_MESSAGE_BYTES: usize = 64 * 1024;
+
+/// Lazily formats the operations of the first batch items as a list (same output as a
+/// `Vec<OperationEnumeration>` debug print, without allocating the `Vec`).
+struct BatchOperations<'a>(&'a [BatchItemInput]);
+
+impl std::fmt::Debug for BatchOperations<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(BatchItemInput::operation))
+            .finish()
+    }
+}
+
+/// Maps internal operation failures to the KMIP result reason and message returned to clients.
+pub(crate) fn kmip_error_response_fields(error: &KmsError) -> (ErrorReason, String) {
+    match error {
+        KmsError::Kmip21Error(reason, error_message) => (*reason, error_message.clone()),
+        KmsError::ItemNotFound(error_message) => {
+            (ErrorReason::Item_Not_Found, error_message.clone())
+        }
+        KmsError::CryptographicError(error_message) => {
+            (ErrorReason::Cryptographic_Failure, error_message.clone())
+        }
+        KmsError::Unauthorized(error_message) => {
+            (ErrorReason::Permission_Denied, error_message.clone())
+        }
+        KmsError::Kmip14Error(reason, error_message) => ((*reason).into(), error_message.clone()),
+        KmsError::RouteNotFound(_) => (ErrorReason::Operation_Not_Supported, error.to_string()),
+        KmsError::ConversionError(_) => (ErrorReason::Codec_Error, error.to_string()),
+        KmsError::InvalidRequest(_) | KmsError::InconsistentOperation(_) => {
+            (ErrorReason::Invalid_Field, error.to_string())
+        }
+        KmsError::UnsupportedPlaceholder => (ErrorReason::Invalid_Message, error.to_string()),
+        KmsError::NotSupported(_)
+        | KmsError::UnsupportedAlgorithm(_)
+        | KmsError::UnsupportedProtectionMasks => {
+            (ErrorReason::Feature_Not_Supported, error.to_string())
+        }
+        _ => (ErrorReason::General_Failure, error.to_string()),
+    }
+}
+
+/// KMIP 2.0 lists no Wrong Key Lifecycle State for the attribute operations (2.0 Tables 154,
+/// 157, 189, 249, 298 list Permission Denied); KMIP 2.1 added it. Unknown Object Group,
+/// Constraint Violation and Duplicate Process Request (§11.46, 0x4A–0x4C) are 2.1-only too and
+/// collapse to the closest KMIP 2.0 reason, as for KMIP 1.x. Other versions: unchanged.
+const fn result_reason_for_version(
+    reason: ErrorReason,
+    operation: OperationEnumeration,
+    version: ProtocolVersion,
+) -> ErrorReason {
+    if version.protocol_version_major != 2 || version.protocol_version_minor != 0 {
+        return reason;
+    }
+    let attribute_operation = matches!(
+        operation,
+        OperationEnumeration::AddAttribute
+            | OperationEnumeration::AdjustAttribute
+            | OperationEnumeration::DeleteAttribute
+            | OperationEnumeration::ModifyAttribute
+            | OperationEnumeration::SetAttribute
+    );
+    match reason {
+        ErrorReason::Constraint_Violation | ErrorReason::Duplicate_Process_Request => {
+            ErrorReason::Invalid_Field
+        }
+        ErrorReason::Unknown_Object_Group => ErrorReason::Item_Not_Found,
+        ErrorReason::Wrong_Key_Lifecycle_State if attribute_operation => {
+            ErrorReason::Permission_Denied
+        }
+        other => other,
+    }
+}
+
+/// A request batch item, or the per-item failure that replaces an item the server cannot run.
+pub(crate) enum BatchItemInput {
+    /// A decoded batch item
+    Item(Box<RequestMessageBatchItemVersioned>),
+    /// An item whose operation the server does not implement. It is answered with
+    /// `Operation Not Supported` while the other items run (KMIP 2.1 §11.42).
+    Unsupported {
+        operation: OperationEnumeration,
+        unique_batch_item_id: Option<Vec<u8>>,
+        message_extension: Option<Vec<MessageExtension>>,
+        flavor: KmipFlavor,
+        message: String,
+    },
+}
+
+impl BatchItemInput {
+    fn operation(&self) -> OperationEnumeration {
+        match self {
+            Self::Item(item) => match &**item {
+                RequestMessageBatchItemVersioned::V14(item) => item.operation.into(),
+                RequestMessageBatchItemVersioned::V21(item) => item.operation,
+            },
+            Self::Unsupported { operation, .. } => *operation,
+        }
+    }
+
+    fn unique_batch_item_id(&self) -> Option<&Vec<u8>> {
+        match self {
+            Self::Item(item) => match &**item {
+                RequestMessageBatchItemVersioned::V14(item) => item.unique_batch_item_id.as_ref(),
+                RequestMessageBatchItemVersioned::V21(item) => item.unique_batch_item_id.as_ref(),
+            },
+            Self::Unsupported {
+                unique_batch_item_id,
+                ..
+            } => unique_batch_item_id.as_ref(),
+        }
+    }
+
+    fn message_extension(&self) -> Option<&Vec<MessageExtension>> {
+        match self {
+            Self::Item(item) => match &**item {
+                RequestMessageBatchItemVersioned::V14(item) => item.message_extension.as_ref(),
+                RequestMessageBatchItemVersioned::V21(item) => item.message_extension.as_ref(),
+            },
+            Self::Unsupported {
+                message_extension, ..
+            } => message_extension.as_ref(),
+        }
+    }
+
+    fn flavor(&self) -> KmipFlavor {
+        match self {
+            Self::Item(item) => match &**item {
+                RequestMessageBatchItemVersioned::V14(_) => KmipFlavor::Kmip1,
+                RequestMessageBatchItemVersioned::V21(_) => KmipFlavor::Kmip2,
+            },
+            Self::Unsupported { flavor, .. } => *flavor,
+        }
+    }
+}
+
+/// A Request Message whose batch items were decoded one by one.
+pub(crate) struct DecodedRequestMessage {
+    pub(crate) request_header: RequestMessageHeader,
+    pub(crate) batch_item: Vec<BatchItemInput>,
+}
+
+impl From<RequestMessage> for DecodedRequestMessage {
+    fn from(request: RequestMessage) -> Self {
+        Self {
+            request_header: request.request_header,
+            batch_item: request
+                .batch_item
+                .into_iter()
+                .map(|item| BatchItemInput::Item(Box::new(item)))
+                .collect(),
+        }
+    }
+}
+
+/// The fields of a batch item that a response echoes, decoded without its payload.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct BatchItemHead<O> {
+    operation: O,
+    #[serde(rename = "UniqueBatchItemID")]
+    unique_batch_item_id: Option<Vec<u8>>,
+    message_extension: Option<Vec<MessageExtension>>,
+}
+
+fn decode<T: DeserializeOwned>(ttlv: &TTLV) -> Result<T, TtlvError> {
+    T::deserialize(&mut TtlvDeserializer::from_ttlv(ttlv))
+}
+
+/// Decodes a Request Message TTLV item by item, so that an item whose operation the server
+/// does not implement fails alone with `Operation Not Supported` instead of failing the
+/// whole message. Any other decoding error fails the message.
+pub(crate) fn decode_request_message(ttlv: &TTLV) -> Result<DecodedRequestMessage, TtlvError> {
+    let TTLValue::Structure(children) = &ttlv.value else {
+        return Err(TtlvError::from("a Request Message must be a Structure"));
+    };
+    if ttlv.tag != "RequestMessage" {
+        return Err(TtlvError::from(format!(
+            "expected a RequestMessage, got {}",
+            ttlv.tag
+        )));
+    }
+    let mut children = children.iter();
+    let request_header: RequestMessageHeader = match children.next() {
+        Some(header) if header.tag == "RequestHeader" => decode(header)?,
+        _ => {
+            return Err(TtlvError::from(
+                "the Request Header must be the first field of a Request Message",
+            ));
+        }
+    };
+    let major = request_header.protocol_version.protocol_version_major;
+    let batch_item = children
+        .map(|item| {
+            if item.tag != "BatchItem" {
+                return Err(TtlvError::from(format!(
+                    "unexpected field in a Request Message: {}",
+                    item.tag
+                )));
+            }
+            let decoded = match major {
+                1 => decode(item).map(RequestMessageBatchItemVersioned::V14),
+                2 => normalize_locate_date_ranges(item)
+                    .and_then(|item| decode(&item))
+                    .map(RequestMessageBatchItemVersioned::V21),
+                x => {
+                    return Err(TtlvError::from(format!(
+                        "unsupported protocol version: {x}"
+                    )));
+                }
+            };
+            match decoded {
+                Ok(item) => Ok(BatchItemInput::Item(Box::new(item))),
+                Err(error) if error.to_string().contains(UNSUPPORTED_OPERATION) => {
+                    let (operation, unique_batch_item_id, message_extension, flavor) = if major == 1
+                    {
+                        let head: BatchItemHead<Kmip14OperationEnumeration> = decode(item)?;
+                        (
+                            head.operation.into(),
+                            head.unique_batch_item_id,
+                            head.message_extension,
+                            KmipFlavor::Kmip1,
+                        )
+                    } else {
+                        let head: BatchItemHead<OperationEnumeration> = decode(item)?;
+                        (
+                            head.operation,
+                            head.unique_batch_item_id,
+                            head.message_extension,
+                            KmipFlavor::Kmip2,
+                        )
+                    };
+                    Ok(BatchItemInput::Unsupported {
+                        operation,
+                        unique_batch_item_id,
+                        message_extension,
+                        flavor,
+                        message: format!("Operation not supported by this server: {operation}"),
+                    })
+                }
+                Err(error) => Err(error),
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(DecodedRequestMessage {
+        request_header,
+        batch_item,
+    })
+}
+
+fn critical_extension_vendor(request: &DecodedRequestMessage) -> Option<&str> {
+    request.batch_item.iter().find_map(|batch_item| {
+        batch_item
+            .message_extension()
+            .and_then(|extensions| {
+                extensions
+                    .iter()
+                    .find(|extension| extension.criticality_indicator)
+            })
+            .map(|extension| extension.vendor_identification.as_str())
+    })
+}
+
+/// Builds a failed response item, converted to the item's protocol flavor.
+fn failed_item(
+    operation: OperationEnumeration,
+    unique_batch_item_id: Option<Vec<u8>>,
+    flavor: KmipFlavor,
+    reason: ErrorReason,
+    message: String,
+) -> KResult<ResponseMessageBatchItemVersioned> {
+    to_versioned(
+        ResponseMessageBatchItem {
+            operation: Some(operation),
+            unique_batch_item_id,
+            result_status: ResultStatusEnumeration::OperationFailed,
+            result_reason: Some(reason),
+            result_message: Some(message),
+            asynchronous_correlation_value: None,
+            response_payload: None,
+            message_extension: None,
+        },
+        flavor,
+    )
+}
+
+fn to_versioned(
+    item: ResponseMessageBatchItem,
+    flavor: KmipFlavor,
+) -> KResult<ResponseMessageBatchItemVersioned> {
+    Ok(match flavor {
+        KmipFlavor::Kmip1 => ResponseMessageBatchItemVersioned::V14(Box::new(
+            item.try_into().context("conversion to KMIP 1 failed")?,
+        )),
+        KmipFlavor::Kmip2 => ResponseMessageBatchItemVersioned::V21(Box::new(item)),
+    })
+}
+
+fn response_header(request_header: &RequestMessageHeader) -> KResult<ResponseMessageHeader> {
+    Ok(ResponseMessageHeader {
+        protocol_version: request_header.protocol_version,
+        client_correlation_value: request_header.client_correlation_value.clone(),
+        time_stamp: time_normalize()?,
+        ..Default::default()
+    })
+}
+
+/// Build an error `ResponseMessage` failing every batch item with `reason` (regardless of
+/// `BatchErrorContinuationOption`), preserving `protocol_version` and `client_correlation_value`.
+fn refuse_all(
+    request: &DecodedRequestMessage,
+    reason: ErrorReason,
+    message: &str,
+) -> KResult<ResponseMessage> {
+    let response_items = request
+        .batch_item
+        .iter()
+        .map(|batch_item| {
+            failed_item(
+                batch_item.operation(),
+                batch_item.unique_batch_item_id().cloned(),
+                batch_item.flavor(),
+                reason,
+                message.to_owned(),
+            )
+        })
+        .collect::<KResult<Vec<_>>>()?;
+    let mut response_header = response_header(&request.request_header)?;
+    response_header.batch_count = i32::try_from(response_items.len())?;
+    Ok(ResponseMessage {
+        response_header,
+        batch_item: response_items,
+    })
+}
+
+fn reject_critical_extensions(request: &DecodedRequestMessage) -> KResult<Option<ResponseMessage>> {
+    let Some(vendor_identification) = critical_extension_vendor(request) else {
+        return Ok(None);
+    };
+    let result_message = format!(
+        "critical message extension from vendor '{vendor_identification}' is not supported"
+    );
+    Ok(Some(refuse_all(
+        request,
+        ErrorReason::Unknown_Message_Extension,
+        &result_message,
+    )?))
+}
+
+/// Reject KMIP 2.x messages with `AsynchronousIndicator = Mandatory` (KMIP 2.1 §9.2, §11.3):
+/// the server has no `Poll`/`Cancel` async queue and cannot execute them synchronously.
+/// KMIP 1.x headers are untouched (KMIP 1.4 §6.7 uses a Boolean capability flag).
+fn reject_mandatory_async(request: &DecodedRequestMessage) -> KResult<Option<ResponseMessage>> {
+    if request
+        .request_header
+        .protocol_version
+        .protocol_version_major
+        == 2
+        && request.request_header.asynchronous_indicator == Some(AsynchronousIndicator::Mandatory)
+    {
+        return Ok(Some(refuse_all(
+            request,
+            ErrorReason::Feature_Not_Supported,
+            "Asynchronous processing is not supported by this server",
+        )?));
+    }
+    Ok(None)
+}
+
+/// The server cannot verify a Hashed Password credential: it holds no client password, so it
+/// can neither check the credential nor compute the Server Hashed Password that KMIP 2.1
+/// Table 398 requires in the response. Such messages are rejected.
+fn reject_hashed_password(request_header: &RequestMessageHeader) -> KResult<()> {
+    let hashed_password = request_header
+        .authentication
+        .as_ref()
+        .is_some_and(|authentication| {
+            authentication.credential.iter().any(|credential| {
+                matches!(
+                    credential.credential_value,
+                    CredentialValue::HashedPassword { .. }
+                )
+            })
+        });
+    if hashed_password {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Feature_Not_Supported,
+            "Hashed Password credentials are not supported: the server cannot compute the \
+             Server Hashed Password"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Size in bytes of the TTLV encoding of a response header (with the 8-byte Response Message
+/// envelope) or of a response batch item, as sent in `flavor`.
+fn encoded_size(
+    header: Option<&ResponseMessageHeader>,
+    item: Option<&ResponseMessageBatchItemVersioned>,
+    flavor: KmipFlavor,
+) -> Option<usize> {
+    #[derive(serde::Serialize)]
+    #[serde(rename = "ResponseMessage")]
+    struct Envelope<'a> {
+        #[serde(rename = "ResponseHeader", skip_serializing_if = "Option::is_none")]
+        header: Option<&'a ResponseMessageHeader>,
+        #[serde(rename = "BatchItem", skip_serializing_if = "Option::is_none")]
+        item: Option<&'a ResponseMessageBatchItemVersioned>,
+    }
+    let bytes = to_ttlv(&Envelope { header, item })
+        .ok()?
+        .to_bytes(flavor)
+        .ok()?;
+    Some(if item.is_some() {
+        bytes.len().saturating_sub(8)
+    } else {
+        bytes.len()
+    })
+}
+
+const fn status_of(item: &ResponseMessageBatchItemVersioned) -> ResultStatusEnumeration {
+    match item {
+        ResponseMessageBatchItemVersioned::V14(item) => item.result_status,
+        ResponseMessageBatchItemVersioned::V21(item) => item.result_status,
+    }
+}
 
 /// Processing of an input KMIP Message
 ///
@@ -32,137 +492,264 @@ use crate::{core::KMS, error::KmsError, middlewares::UserId, result::KResult};
 ///
 /// The items are processed sequentially.
 /// Each item may fail, but a response is still sent back.
+#[cfg(test)]
 pub(crate) async fn message(
     kms: &KMS,
     request: RequestMessage,
+    user: &UserId,
+) -> KResult<ResponseMessage> {
+    Box::pin(process_message(kms, request.into(), user)).await
+}
+
+/// Processes a Request Message decoded by [`decode_request_message`].
+pub(crate) async fn process_message(
+    kms: &KMS,
+    request: DecodedRequestMessage,
     user: &UserId,
 ) -> KResult<ResponseMessage> {
     info!(
         user = user.as_str(),
         "KMIP Request message with {} operation(s): {:?}",
         request.batch_item.len(),
-        request
-            .batch_item
-            .get(..request.batch_item.len().min(10))
-            .unwrap_or(&[])
-            .iter()
-            .map(|bi| match bi {
-                RequestMessageBatchItemVersioned::V14(item) => item.operation.into(),
-                RequestMessageBatchItemVersioned::V21(item) => item.operation,
-            })
-            .collect::<Vec<OperationEnumeration>>(),
+        BatchOperations(
+            request
+                .batch_item
+                .get(..request.batch_item.len().min(10))
+                .unwrap_or(&[])
+        ),
     );
-    trace!("Entering message KMIP operation: {request}");
+    if request.batch_item.is_empty()
+        || request.request_header.batch_count != i32::try_from(request.batch_item.len())?
+    {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Message,
+            "BatchCount must match the number of BatchItem values".to_owned(),
+        ));
+    }
+    if request.batch_item.len() > MAX_BATCH_ITEMS {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Message,
+            format!(
+                "KMIP request message has {} batch items; the maximum is {MAX_BATCH_ITEMS}",
+                request.batch_item.len()
+            ),
+        ));
+    }
+    if request.request_header.batch_error_continuation_option
+        == Some(BatchErrorContinuationOption::Undo)
+        && request.batch_item.len() > batch_undo::MAX_UNDO_BATCH_ITEMS
+    {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Server_Limit_Exceeded,
+            format!(
+                "KMIP request message has {} batch items; with the Undo batch error \
+                 continuation option the maximum is {}",
+                request.batch_item.len(),
+                batch_undo::MAX_UNDO_BATCH_ITEMS
+            ),
+        ));
+    }
+    reject_hashed_password(&request.request_header)?;
+    // Refuse Mandatory async before redeeming any Login ticket so rejected requests do not
+    // consume limited RequestCount uses (an invalid ticket with Mandatory therefore yields
+    // Feature_Not_Supported rather than Invalid_Ticket).
+    if let Some(response) = reject_mandatory_async(&request)? {
+        return Ok(response);
+    }
+    super::login::redeem_ticket_credentials(kms, &request.request_header, user)?;
+    if let Some(response) = reject_critical_extensions(&request)? {
+        return Ok(response);
+    }
+    // The Unique Batch Item ID is REQUIRED from clients when Batch Count > 1 (KMIP 2.1
+    // Table 396); the server tolerates its absence and echoes it when present.
 
-    let mut response_items = Vec::with_capacity(request.batch_item.len());
-    // Track the KMIP ID Placeholder within this RequestMessage. Multiple operations set
-    // or clear it (e.g., Create, Register, CreateKeyPair, DeriveKey, Export set it; Locate
-    // sets it iff exactly one UID is returned, otherwise clears it). Subsequent operations
-    // that omit the UniqueIdentifier, or explicitly use the placeholder (uid-0 / IDPlaceholder),
-    // implicitly target this value.
-    //
-    // This provides minimal batch-scoped placeholder support for operations like Get
-    // that don't specify a unique_identifier, allowing them to reference the most recently
-    // created object within the same batch. This enables KMIP test vectors like AX-M-1-14
-    // to work correctly without implementing full session-persistent placeholder support.
+    let DecodedRequestMessage {
+        request_header,
+        batch_item: request_items,
+    } = request;
+    let mut response_header = response_header(&request_header)?;
+    let message_flavor = if request_header.protocol_version.protocol_version_major == 1 {
+        KmipFlavor::Kmip1
+    } else {
+        KmipFlavor::Kmip2
+    };
+    let maximum_response_size = request_header
+        .maximum_response_size
+        .map(usize::try_from)
+        .transpose()
+        .map_err(|_error| {
+            KmsError::Kmip21Error(
+                ErrorReason::Invalid_Field,
+                "MaximumResponseSize must be non-negative".to_owned(),
+            )
+        })?;
+    // Maximum Response Size bounds the whole encoded response (KMIP 2.1 §9.12). A single item
+    // is bounded by its own operation caps; only multi-item batches have the server-side cap.
+    let batch_len = request_items.len();
+    let track_response_size = maximum_response_size.is_some() || batch_len > 1;
+    let mut response_size = if track_response_size {
+        encoded_size(Some(&response_header), None, message_flavor).unwrap_or(0)
+    } else {
+        0
+    };
+    let work = work_budget::new_budget();
+    let batch_error_mode = request_header
+        .batch_error_continuation_option
+        .unwrap_or(BatchErrorContinuationOption::Stop);
+    let undo_mode = batch_error_mode == BatchErrorContinuationOption::Undo;
+    let mut undo_triggered = false;
+    let mut undo_records = Vec::new();
+    let mut undo_snapshot_budget = batch_undo::MAX_UNDO_SNAPSHOTS;
+
+    let mut response_items = Vec::with_capacity(request_items.len());
+    // The ID Placeholder lasts for this RequestMessage only. Operations that create or
+    // select one object update it; a following operation may omit its Unique Identifier.
     let mut id_placeholder: Option<UniqueIdentifier> = None;
-    // Capture maximum_response_size from request header if present; apply uniformly to all batch items.
-    let remaining_max_response_size = request.request_header.maximum_response_size;
-    // Capture batch error continuation option (same location in 1.4 / 2.1 header structures after normalization)
-    let batch_error_mode = request.request_header.batch_error_continuation_option;
-    // Stash original successful indices so we can undo them if needed
-    let mut success_indices: Vec<usize> = Vec::with_capacity(request.batch_item.len());
-    // When in Undo mode, once a failure occurs we mark all prior successes as OperationUndone
-    let mut undo_triggered: Option<(ErrorReason, String)> = None;
+    // Unique Identifiers returned by the earlier successful items, for the batch-relative
+    // (Enumeration and Integer) Linked Object Identifiers.
+    let mut returned: ReturnedIds = Vec::new();
 
-    // Track successful Activate responses so we can revert side-effects if UNDO is triggered
-    let mut undo_activate_uids: Vec<String> = Vec::new();
+    for input in request_items {
+        let item_index = response_items.len();
+        let kmip_version = input.flavor();
+        let batch_item = match input {
+            BatchItemInput::Item(item) => match *item {
+                RequestMessageBatchItemVersioned::V21(item) => Ok(*item),
+                RequestMessageBatchItemVersioned::V14(item) => {
+                    let operation = item.operation.into();
+                    let unique_batch_item_id = item.unique_batch_item_id.clone();
+                    V21RequestMessageBatchItem::try_from(*item)
+                        .map_err(|e| (operation, unique_batch_item_id, KmsError::from(e)))
+                }
+            },
+            BatchItemInput::Unsupported {
+                operation,
+                unique_batch_item_id,
+                message,
+                ..
+            } => Err((
+                operation,
+                unique_batch_item_id,
+                KmsError::Kmip21Error(ErrorReason::Operation_Not_Supported, message),
+            )),
+        };
 
-    for versioned_batch_item in request.batch_item {
-        let (batch_item, kmip_version) = match versioned_batch_item {
-            RequestMessageBatchItemVersioned::V14(item_request) => {
-                (item_request.try_into()?, KmipFlavor::Kmip1)
+        let (
+            operation,
+            unique_batch_item_id,
+            response_operation,
+            get_attrs_explicit_refs,
+            pre_state,
+        ) = match batch_item {
+            Ok(batch_item) => {
+                let ephemeral = batch_item.ephemeral == Some(true);
+                let mut request_operation = batch_item.request_payload;
+
+                // 1) Resolve ID placeholder across operations in the batch
+                resolve_id_placeholder_for_operation(&mut request_operation, &id_placeholder);
+
+                // Linked Object Identifiers designating earlier items become Text Strings
+                let links_resolved = resolve_batch_relative_links(
+                    &mut request_operation,
+                    &returned,
+                    &id_placeholder,
+                );
+
+                // Capture whether this batch item explicitly requested attributes (used for KMIP 1.x shaping)
+                let get_attrs_explicit_refs = get_attrs_has_explicit_refs(&request_operation);
+
+                // 2) Expand KMIP 2.1 GetAttributes with empty AttributeReference into the full explicit list
+                expand_kmip2_get_attributes_request(&mut request_operation, kmip_version);
+
+                // 3) With Undo, snapshot what the operation may change before running it
+                let pre_state = if undo_mode && links_resolved.is_ok() {
+                    Some(
+                        batch_undo::capture(
+                            kms,
+                            user,
+                            &request_operation,
+                            &mut undo_snapshot_budget,
+                        )
+                        .await,
+                    )
+                } else {
+                    None
+                };
+
+                // KMIP 2.1 Table 434: with Undo, an item the server cannot revert is refused
+                // before it runs; the failure undoes the earlier items
+                let refused = pre_state.as_ref().is_some_and(|p| !p.is_revertible());
+                let mut response_operation = match links_resolved {
+                    Ok(()) if refused => Err(KmsError::Kmip21Error(
+                        ErrorReason::Operation_Not_Supported,
+                        "this operation cannot be undone, so it is refused in an Undo batch"
+                            .to_owned(),
+                    )),
+                    // The cap is checked before running the item, never on its response: an item
+                    // that ran (a Create, say) must not have its response replaced.
+                    Ok(()) if batch_len > 1 && response_size > MAX_BATCH_RESPONSE_SIZE => {
+                        Err(KmsError::Kmip21Error(
+                            ErrorReason::Response_Too_Large,
+                            "TOO_LARGE".to_owned(),
+                        ))
+                    }
+                    Ok(()) => {
+                        work_budget::with_budget(
+                            work.clone(),
+                            Box::pin(process_operation(
+                                kms,
+                                user,
+                                request_operation,
+                                Some(request_header.protocol_version),
+                            )),
+                        )
+                        .await
+                    }
+                    Err(error) => Err(error),
+                };
+
+                if ephemeral && let Ok(payload) = &mut response_operation {
+                    clear_ephemeral_response(payload);
+                }
+                (
+                    batch_item.operation,
+                    batch_item.unique_batch_item_id,
+                    response_operation,
+                    get_attrs_explicit_refs,
+                    pre_state,
+                )
             }
-            RequestMessageBatchItemVersioned::V21(item_request) => {
-                (item_request, KmipFlavor::Kmip2)
+            Err((operation, unique_batch_item_id, error)) => {
+                (operation, unique_batch_item_id, Err(error), false, None)
             }
         };
 
-        let mut request_operation = batch_item.request_payload;
-
-        // 1) Resolve ID placeholder across operations in the batch
-        resolve_id_placeholder_for_operation(&mut request_operation, &id_placeholder);
-
-        // Capture whether this batch item explicitly requested attributes (used for KMIP 1.x shaping)
-        let get_attrs_requested_refs = extract_get_attrs_requested_refs(&request_operation);
-
-        // 2) Expand KMIP 2.1 GetAttributes with empty AttributeReference into the full explicit list
-        expand_kmip2_get_attributes_request(&mut request_operation, kmip_version);
-
-        let response_operation = Box::pin(process_operation(
-            kms,
-            user,
-            request_operation,
-            Some(request.request_header.protocol_version),
-        ))
-        .await;
-
-        // 3) Optionally enforce MaximumResponseSize for Query
-        let forced_size_error =
-            enforce_max_response_size_for_query(&response_operation, remaining_max_response_size)?;
-
-        match response_operation {
-            Ok(ref op) => trace!("Operation processed successfully: {op}"),
-            Err(ref e) => trace!("Operation processing failed: {e}"),
+        if let Err(error) = &response_operation {
+            error!(target: "kmip", "Operation processing failed: {error}");
         }
 
         let (result_status, result_reason, result_message, response_payload) =
-            if let Some((rs, rr, msg)) = forced_size_error {
-                (rs, Some(rr), Some(msg), None)
-            } else {
-                match response_operation {
-                    Ok(operation) => (
-                        ResultStatusEnumeration::Success,
-                        None,
-                        None,
-                        Some(operation),
-                    ),
-                    Err(KmsError::Kmip21Error(reason, error_message)) => (
+            match response_operation {
+                Ok(payload) => (ResultStatusEnumeration::Success, None, None, Some(payload)),
+                Err(error) => {
+                    let (reason, message) = kmip_error_response_fields(&error);
+                    let reason = result_reason_for_version(
+                        reason,
+                        operation,
+                        request_header.protocol_version,
+                    );
+                    (
                         ResultStatusEnumeration::OperationFailed,
                         Some(reason),
-                        Some(error_message),
+                        Some(message),
                         None,
-                    ),
-                    Err(KmsError::ItemNotFound(error_message)) => (
-                        ResultStatusEnumeration::OperationFailed,
-                        Some(ErrorReason::Item_Not_Found),
-                        Some(error_message),
-                        None,
-                    ),
-                    Err(KmsError::CryptographicError(error_message)) => (
-                        ResultStatusEnumeration::OperationFailed,
-                        Some(ErrorReason::Cryptographic_Failure),
-                        Some(error_message),
-                        None,
-                    ),
-                    Err(KmsError::Unauthorized(error_message)) => (
-                        ResultStatusEnumeration::OperationFailed,
-                        Some(ErrorReason::Permission_Denied),
-                        Some(error_message),
-                        None,
-                    ),
-                    Err(err) => (
-                        ResultStatusEnumeration::OperationFailed,
-                        Some(ErrorReason::Operation_Not_Supported),
-                        Some(err.to_string()),
-                        None,
-                    ),
+                    )
                 }
             };
 
         let mut response_message_batch_item = ResponseMessageBatchItem {
-            operation: Some(batch_item.operation),
-            unique_batch_item_id: batch_item.unique_batch_item_id,
+            operation: Some(operation),
+            unique_batch_item_id: unique_batch_item_id.clone(),
             result_status,
             result_reason,
             result_message,
@@ -179,178 +766,127 @@ pub(crate) async fn message(
         shape_kmip1_get_attributes_response(
             kmip_version,
             &mut response_message_batch_item,
-            get_attrs_requested_refs
-                .as_ref()
-                .is_some_and(|v| !v.is_empty()),
+            get_attrs_explicit_refs,
             kms.vendor_id(),
         );
+        shape_kmip2_0_response(
+            request_header.protocol_version,
+            &mut response_message_batch_item,
+        );
 
-        // Update ID placeholder after successful operations that yield a clear target UID.
-        // This enables intra-batch references where a following operation omits the
-        // UniqueIdentifier and expects the server to use the latest placeholder.
-        if response_message_batch_item.result_status == ResultStatusEnumeration::Success {
-            update_id_placeholder_from_response(&mut id_placeholder, &response_message_batch_item);
-        }
-
-        // Record Activate successes for potential UNDO side-effect revert
-        if response_message_batch_item.result_status == ResultStatusEnumeration::Success {
-            if let Some(Operation::ActivateResponse(ar)) =
-                &response_message_batch_item.response_payload
-            {
-                if let UniqueIdentifier::TextString(uid) = &ar.unique_identifier {
-                    undo_activate_uids.push(uid.clone());
-                }
-            }
-        }
-
-        // Record successes (before potential undo handling)
-        if response_message_batch_item.result_status == ResultStatusEnumeration::Success {
-            success_indices.push(response_items.len());
-        } else if response_message_batch_item.result_status
-            == ResultStatusEnumeration::OperationFailed
+        // An executed operation is reverted on Undo even if its response is then replaced
+        if let Some(pre_state) = pre_state
+            && result_status == ResultStatusEnumeration::Success
+            && let Some(record) = batch_undo::record(
+                kms,
+                item_index,
+                pre_state,
+                response_message_batch_item.response_payload.as_ref(),
+            )
+            .await
         {
-            // On first failure, if Undo selected, capture reason/message
-            if undo_triggered.is_none()
-                && matches!(batch_error_mode, Some(BatchErrorContinuationOption::Undo))
+            undo_records.push(record);
+        }
+        let mut next_placeholder = id_placeholder.clone();
+        update_id_placeholder_from_response(&mut next_placeholder, &response_message_batch_item);
+        let item_ids = returned_unique_identifiers(&response_message_batch_item);
+
+        let mut response_item = to_versioned(response_message_batch_item, kmip_version)?;
+
+        if track_response_size {
+            let mut item_size = encoded_size(None, Some(&response_item), kmip_version).unwrap_or(0);
+            // Enforced for Query only, as before: deployed clients send a fixed value (9999 bytes
+            // or 1 MiB) on every operation without expecting it to be applied.
+            if operation == OperationEnumeration::Query
+                && maximum_response_size
+                    .is_some_and(|limit| response_size.saturating_add(item_size) > limit)
+                && status_of(&response_item) == ResultStatusEnumeration::Success
             {
-                let reason = response_message_batch_item
-                    .result_reason
-                    .unwrap_or(ErrorReason::General_Failure);
-                let msg = response_message_batch_item
-                    .result_message
-                    .clone()
-                    .unwrap_or_else(|| "UNDONE".to_owned());
-                undo_triggered = Some((reason, msg));
+                response_item = failed_item(
+                    operation,
+                    unique_batch_item_id,
+                    kmip_version,
+                    ErrorReason::Response_Too_Large,
+                    "TOO_LARGE".to_owned(),
+                )?;
+                item_size = encoded_size(None, Some(&response_item), kmip_version).unwrap_or(0);
             }
+            response_size = response_size.saturating_add(item_size);
         }
 
-        if let Some((_reason, ref _msg)) = undo_triggered {
-            // If undo is active and this item was earlier marked success, convert to OperationUndone
-            if response_message_batch_item.result_status == ResultStatusEnumeration::Success {
-                response_message_batch_item.result_status =
-                    ResultStatusEnumeration::OperationUndone;
-                // Per BL-M-2-21 expectations, keep the original payload and omit reason/message
-                response_message_batch_item.result_reason = None;
-                response_message_batch_item.result_message = None;
-            }
+        let failed = status_of(&response_item) == ResultStatusEnumeration::OperationFailed;
+        if !failed {
+            id_placeholder = next_placeholder;
+            returned.extend(item_ids);
+        } else if operation == OperationEnumeration::Check {
+            // A failed Check empties the ID Placeholder (KMIP 2.1 §6.1.7)
+            id_placeholder = None;
         }
+        response_items.push(response_item);
 
-        let response_message_batch_item = match kmip_version {
-            KmipFlavor::Kmip1 => ResponseMessageBatchItemVersioned::V14(
-                response_message_batch_item
-                    .try_into()
-                    .context("conversion to KMIP 1 failed")?,
-            ),
-            KmipFlavor::Kmip2 => {
-                ResponseMessageBatchItemVersioned::V21(response_message_batch_item)
+        if failed {
+            undo_triggered = undo_mode;
+            // Stop and Undo neither process nor return the following items (KMIP 2.1 Table 434)
+            if batch_error_mode != BatchErrorContinuationOption::Continue {
+                break;
             }
-        };
-
-        response_items.push(response_message_batch_item);
-        // If undo triggered at or before this item, retroactively mutate all recorded successes
-        if let Some((_reason, ref _msg)) = undo_triggered {
-            mark_successes_undone(&mut response_items, &success_indices)?;
         }
     }
 
-    // If UNDO mode was triggered, revert side-effects for operations that had already mutated state.
-    if undo_triggered.is_some() {
-        for uid in undo_activate_uids {
-            Box::pin(revert_activation_to_preactive(kms, &uid, user)).await?;
+    if undo_triggered {
+        for record in undo_records.iter().rev() {
+            if batch_undo::revert(kms, user, record).await
+                && let Some(item) = response_items.get_mut(record.item_index)
+            {
+                mark_undone(item);
+            }
         }
     }
 
-    let response_message = ResponseMessage {
-        response_header: ResponseMessageHeader {
-            protocol_version: request.request_header.protocol_version,
-            batch_count: i32::try_from(response_items.len())?,
-            client_correlation_value: None,
-            server_correlation_value: None,
-            attestation_type: None,
-            time_stamp: time_normalize()?,
-            nonce: None,
-            server_hashed_password: None,
-        },
+    response_header.batch_count = i32::try_from(response_items.len())?;
+    Ok(ResponseMessage {
+        response_header,
         batch_item: response_items,
-    };
-
-    trace!("Response message: {response_message}");
-
-    Ok(response_message)
+    })
 }
 
-/// Revert an Activate operation by setting the object's state back to `PreActive` and clearing
-/// the `activation_date`. This is a best-effort revert used when batch UNDO is triggered.
-async fn revert_activation_to_preactive(kms: &KMS, uid: &str, user: &UserId) -> KResult<()> {
-    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::KmipOperation;
+#[cfg(feature = "interop")]
+const INTEROP_ENABLED: bool = true;
+#[cfg(not(feature = "interop"))]
+const INTEROP_ENABLED: bool = false;
 
-    use crate::core::{
-        retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
-    };
-
-    let mut owm = Box::pin(retrieve_object_for_operation(
-        ObjectHandle::from(uid),
-        KmipOperation::GetAttributes,
-        kms,
-        user,
+pub(super) fn process_interop_operation() -> KResult<Operation> {
+    if !INTEROP_ENABLED {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Operation_Not_Supported,
+            "Interop is disabled".to_owned(),
+        ));
+    }
+    Ok(Operation::InteropResponse(
+        cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::InteropResponse,
     ))
-    .await?;
-
-    // Reset internal attributes
-    if let Ok(attrs) = owm.object_mut().attributes_mut() {
-        attrs.state = Some(State::PreActive);
-        attrs.activation_date = None;
-    }
-    // Reset external attributes
-    owm.attributes_mut().state = Some(State::PreActive);
-    owm.attributes_mut().activation_date = None;
-
-    kms.database
-        .update_object(owm.id(), owm.object(), owm.attributes(), None)
-        .await?;
-
-    // Update the state in the database (separate column)
-    kms.database
-        .update_state(owm.id(), State::PreActive)
-        .await?;
-
-    Ok(())
 }
 
-/// Helper function to get the operation name from an Operation enum variant
-#[allow(clippy::missing_const_for_fn)]
-fn get_operation_name(operation: &Operation) -> &'static str {
-    match operation {
-        Operation::Activate(_) => "Activate",
-        Operation::AddAttribute(_) => "AddAttribute",
-        Operation::Certify(_) => "Certify",
-        Operation::Create(_) => "Create",
-        Operation::CreateKeyPair(_) => "CreateKeyPair",
-        Operation::Decrypt(_) => "Decrypt",
-        Operation::DeleteAttribute(_) => "DeleteAttribute",
-        Operation::DeriveKey(_) => "DeriveKey",
-        Operation::Destroy(_) => "Destroy",
-        Operation::DiscoverVersions(_) => "DiscoverVersions",
-        Operation::Encrypt(_) => "Encrypt",
-        Operation::Export(_) => "Export",
-        Operation::Get(_) => "Get",
-        Operation::GetAttributes(_) => "GetAttributes",
-        Operation::Hash(_) => "Hash",
-        Operation::Import(_) => "Import",
-        Operation::Locate(_) => "Locate",
-        Operation::MAC(_) => "MAC",
-        Operation::Query(_) => "Query",
-        Operation::Register(_) => "Register",
-        Operation::ReCertify(_) => "ReCertify",
-        Operation::ReKey(_) => "ReKey",
-        Operation::ReKeyKeyPair(_) => "ReKeyKeyPair",
-        Operation::Revoke(_) => "Revoke",
-        Operation::SetAttribute(_) => "SetAttribute",
-        Operation::Sign(_) => "Sign",
-        Operation::SignatureVerify(_) => "SignatureVerify",
-        Operation::Validate(_) => "Validate",
-        _ => "Unknown",
+/// Executes the Log operation (KMIP 2.1 §6.1.29): writes the client message to the server log.
+/// The message is `{:?}`-formatted so control characters cannot forge log lines.
+pub(super) fn process_log_operation(request: Log, user: &UserId) -> KResult<Operation> {
+    let message = request.log_message.ok_or_else(|| {
+        KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            "Log: the Log Message is required".to_owned(),
+        )
+    })?;
+    if message.len() > MAX_LOG_MESSAGE_BYTES {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Server_Limit_Exceeded,
+            format!(
+                "Log: the Log Message has {} bytes; the maximum is {MAX_LOG_MESSAGE_BYTES}",
+                message.len()
+            ),
+        ));
     }
+    info!("KMIP Log operation from user {user:?}: {message:?}");
+    Ok(Operation::LogResponse(LogResponse { log_message: None }))
 }
 
 async fn process_operation(
@@ -360,8 +896,9 @@ async fn process_operation(
     request_operation: Operation,
     protocol_version: Option<ProtocolVersion>,
 ) -> Result<Operation, KmsError> {
-    // Get operation name for metrics
-    let operation_name = get_operation_name(&request_operation);
+    // The KMIP operation enumeration drives both the role check and the metrics label
+    let operation = request_operation.operation_enum();
+    let operation_name: &'static str = operation.into();
     trace!("Processing KMIP operation: {operation_name} with user: {user:?}");
 
     // Only capture start time when metrics are enabled to avoid unconditional syscall overhead.
@@ -369,19 +906,30 @@ async fn process_operation(
 
     // Enforce role-based access control for the RequestMessage path.
     // This mirrors the check in dispatch_inner() for the single-operation TTLV path.
-    super::dispatch::check_role_permission(kms, user, operation_name, &kms.params.crypto_officer)
+    super::dispatch::check_role_permission(kms, user, operation, &kms.params.crypto_officer)
         .await?;
+    // Request-time algorithm policy, as on the single-operation TTLV path.
+    super::algorithm_policy::enforce_kmip_algorithm_policy_for_request(
+        &kms.params,
+        &request_operation,
+    )?;
 
     // Process the operation and capture the result
     let result: Result<Operation, KmsError> = Box::pin(async {
         Ok(match request_operation {
         // New operations currently unsupported server-side: return explicit not supported errors
-    Operation::PKCS11Response(_) // response variants unsupported as requests
-    | Operation::CheckResponse(_)
-    | Operation::LogResponse(_)
+        Operation::PKCS11Response(_) // response variants unsupported as requests
+        | Operation::CheckResponse(_)
+        | Operation::InteropResponse(_)
+        | Operation::LogResponse(_)
         | Operation::RNGRetrieveResponse(_)
         | Operation::RNGSeedResponse(_)
-        | Operation::GetAttributeListResponse(_) => {
+        | Operation::GetAttributeListResponse(_)
+        | Operation::LoginResponse(_)
+        | Operation::LogoutResponse(_)
+        | Operation::SetConstraintsResponse(_)
+        | Operation::PingResponse(_)
+        | Operation::GetConstraintsResponse(_) => {
             return Err(KmsError::Kmip21Error(
                 ErrorReason::Operation_Not_Supported,
                 "Operation not supported by server".to_owned(),
@@ -404,17 +952,21 @@ async fn process_operation(
             let resp = kms.pkcs11(pkcs_req, user).await?;
             Operation::PKCS11Response(resp)
         }
-        Operation::Interop(_kmip_request) => {
-            // Minimal interoperability operation implementation: always succeed with empty response
-            Operation::InteropResponse(InteropResponse)
+        Operation::Interop(_) => process_interop_operation()?,
+        Operation::Log(kmip_request) => process_log_operation(kmip_request, user)?,
+        Operation::Login(kmip_request) => {
+            Operation::LoginResponse(super::login::login(kms, &kmip_request, user)?)
         }
-        Operation::Log(kmip_request) => {
-            // Minimal Log operation implementation: accept and return empty success payload.
-            // KMIP BL-M-1-21 vector expects LogResponse with no LogMessage in the response.
-            drop(kmip_request); // message accepted but not echoed back
-            Operation::LogResponse(LogResponse { log_message: None })
+        Operation::Logout(kmip_request) => {
+            Operation::LogoutResponse(super::login::logout(kms, &kmip_request, user)?)
         }
-        Operation::InteropResponse(r) => Operation::InteropResponse(r),
+        Operation::SetConstraints(kmip_request) => Operation::SetConstraintsResponse(
+            super::constraints::set_constraints(kms, kmip_request, user)?,
+        ),
+        Operation::Ping(_) => Operation::PingResponse(PingResponse),
+        Operation::GetConstraints(_) => {
+            Operation::GetConstraintsResponse(super::constraints::get_constraints(kms))
+        }
         Operation::GetAttributeList(kmip_request) => Operation::GetAttributeListResponse(
             crate::core::operations::attributes::get_attribute_list_with_protocol_version(
                 kms,
@@ -445,7 +997,7 @@ async fn process_operation(
                     .await?,
             ),
             Operation::Create(kmip_request) => Operation::CreateResponse(
-                kms.create(kmip_request, user)
+                kms.create(*kmip_request, user)
                     .await?,
             ),
             Operation::CreateKeyPair(kmip_request) => Operation::CreateKeyPairResponse(
@@ -461,13 +1013,13 @@ async fn process_operation(
                 kms.delete_attribute(kmip_request, user).await?,
             ),
             Operation::DeriveKey(kmip_request) => Operation::DeriveKeyResponse(
-                Box::pin(kms.derive_key(kmip_request, user)).await?,
+                Box::pin(kms.derive_key(*kmip_request, user)).await?,
             ),
             Operation::Destroy(kmip_request) => {
                 Operation::DestroyResponse(kms.destroy(kmip_request, user).await?)
             }
             Operation::DiscoverVersions(kmip_request) => Operation::DiscoverVersionsResponse(
-                kms.discover_versions(kmip_request, user).await,
+                crate::core::operations::discover_versions(kmip_request),
             ),
             Operation::Encrypt(kmip_request) => {
                 Operation::EncryptResponse(
@@ -475,12 +1027,14 @@ async fn process_operation(
                         .await?,
                 )
             }
-            Operation::Export(kmip_request) => {
-                Operation::ExportResponse(Box::new(kms.export(kmip_request, user).await?))
-            }
-            Operation::Get(kmip_request) => {
-                Operation::GetResponse(kms.get(kmip_request, user).await?)
-            }
+            Operation::Export(kmip_request) => Operation::ExportResponse(Box::new(
+                kms.export_with_protocol_version(kmip_request, user, protocol_version)
+                    .await?,
+            )),
+            Operation::Get(kmip_request) => Operation::GetResponse(Box::new(
+                kms.get_with_protocol_version(kmip_request, user, protocol_version)
+                    .await?,
+            )),
             Operation::GetAttributes(kmip_request) => Operation::GetAttributesResponse(Box::new(
                 kms.get_attributes(kmip_request, user).await?,
             )),
@@ -505,7 +1059,26 @@ async fn process_operation(
             )
         }
             Operation::Query(kmip_request) => {
-                Operation::QueryResponse(Box::new(kms.query(kmip_request).await?))
+                let mut response = kms.query(kmip_request).await?;
+                // Ping, Set/Get Constraints are KMIP 2.1 operations: a 2.0 client must not see them.
+                let is_kmip_2_0 = matches!(
+                    protocol_version,
+                    Some(ProtocolVersion {
+                        protocol_version_major: 2,
+                        protocol_version_minor: 0,
+                    })
+                );
+                if is_kmip_2_0 && let Some(operations) = response.operation.as_mut() {
+                    operations.retain(|op| {
+                        !matches!(
+                            op,
+                            OperationEnumeration::Ping
+                                | OperationEnumeration::SetConstraints
+                                | OperationEnumeration::GetConstraints
+                        )
+                    });
+                }
+                Operation::QueryResponse(Box::new(response))
             }
             Operation::Register(kmip_request) => Operation::RegisterResponse(
                 kms.register(*kmip_request, user)
@@ -516,7 +1089,7 @@ async fn process_operation(
                     .await?,
             ),
             Operation::ReKey(kmip_request) => {
-                Operation::ReKeyResponse(kms.rekey(kmip_request, user).await?)
+                Operation::ReKeyResponse(kms.rekey(*kmip_request, user).await?)
             }
             Operation::ReKeyKeyPair(kmip_request) => Operation::ReKeyKeyPairResponse(
                 kms.rekey_keypair(*kmip_request, user)
@@ -579,10 +1152,10 @@ async fn process_operation(
                 ));
             }
             Operation::CreateSplitKey(req) => {
-                Operation::CreateSplitKeyResponse(Box::pin(kms.create_split_key(req, user)).await?)
+                Operation::CreateSplitKeyResponse(Box::pin(kms.create_split_key(*req, user)).await?)
             }
             Operation::JoinSplitKey(req) => {
-                Operation::JoinSplitKeyResponse(Box::pin(kms.join_split_key(req, user)).await?)
+                Operation::JoinSplitKeyResponse(Box::pin(kms.join_split_key(*req, user)).await?)
             }
         })
     })
@@ -591,7 +1164,7 @@ async fn process_operation(
     // Record metrics if enabled
     if let (Some(metrics), Some(start)) = (kms.metrics.as_ref(), start_time) {
         let duration = start.elapsed().as_secs_f64();
-        metrics.record_kmip_operation(operation_name, user);
+        metrics.record_kmip_operation(operation_name, user, outcome_label(&result));
         metrics.record_kmip_operation_duration(operation_name, duration);
 
         // Record error if operation failed
@@ -609,109 +1182,147 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
 };
 
 fn resolve_id_placeholder_for_operation(
-    op: &mut Operation,
+    operation: &mut Operation,
     id_placeholder: &Option<v21types::UniqueIdentifier>,
 ) {
-    match op {
-        Operation::Get(get_request) => match &get_request.unique_identifier {
-            None
-            | Some(v21types::UniqueIdentifier::Enumeration(
-                UniqueIdentifierEnumeration::IDPlaceholder,
-            )) => {
-                if let Some(uid) = id_placeholder {
-                    get_request.unique_identifier = Some(uid.clone());
-                }
-            }
-            _ => {}
-        },
-        Operation::GetAttributes(get_attrs_request) => match &get_attrs_request.unique_identifier {
-            None
-            | Some(v21types::UniqueIdentifier::Enumeration(
-                UniqueIdentifierEnumeration::IDPlaceholder,
-            )) => {
-                if let Some(uid) = id_placeholder {
-                    get_attrs_request.unique_identifier = Some(uid.clone());
-                }
-            }
-            _ => {}
-        },
-        Operation::GetAttributeList(gal_request) => match &gal_request.unique_identifier {
-            None
-            | Some(v21types::UniqueIdentifier::Enumeration(
-                UniqueIdentifierEnumeration::IDPlaceholder,
-            )) => {
-                if let Some(uid) = id_placeholder {
-                    gal_request.unique_identifier = Some(uid.clone());
-                }
-            }
-            _ => {}
-        },
-        Operation::ModifyAttribute(mod_attr_request) => match &mod_attr_request.unique_identifier {
-            None
-            | Some(v21types::UniqueIdentifier::Enumeration(
-                UniqueIdentifierEnumeration::IDPlaceholder,
-            )) => {
-                if let Some(uid) = id_placeholder {
-                    mod_attr_request.unique_identifier = Some(uid.clone());
-                }
-            }
-            _ => {}
-        },
+    match operation {
+        Operation::Activate(request) => {
+            resolve_required_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::AddAttribute(request) => {
+            resolve_required_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::Check(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        // A Certify carrying a certificate request certifies that request's key instead.
+        Operation::Certify(request) if request.certificate_request_value.is_none() => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::Decrypt(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::DeleteAttribute(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::Destroy(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::Encrypt(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::Export(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::Get(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::GetAttributeList(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::GetAttributes(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::MAC(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::MACVerify(request) => {
+            resolve_required_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::ModifyAttribute(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::ReCertify(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::ReKey(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::ReKeyKeyPair(request) => {
+            resolve_optional_id_placeholder(
+                &mut request.private_key_unique_identifier,
+                id_placeholder,
+            );
+        }
+        Operation::Revoke(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::SetAttribute(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::Sign(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
+        Operation::SignatureVerify(request) => {
+            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+        }
         _ => {}
     }
 }
 
-fn extract_get_attrs_requested_refs(op: &Operation) -> Option<Vec<v21types::AttributeReference>> {
-    if let Operation::GetAttributes(ga) = op {
-        return ga.attribute_reference.clone();
+fn resolve_optional_id_placeholder(
+    unique_identifier: &mut Option<v21types::UniqueIdentifier>,
+    id_placeholder: &Option<v21types::UniqueIdentifier>,
+) {
+    if unique_identifier.as_ref().is_none_or(|unique_identifier| {
+        matches!(
+            unique_identifier,
+            v21types::UniqueIdentifier::Enumeration(UniqueIdentifierEnumeration::IDPlaceholder)
+        )
+    }) {
+        unique_identifier.clone_from(id_placeholder);
     }
-    None
+}
+
+fn resolve_required_id_placeholder(
+    unique_identifier: &mut v21types::UniqueIdentifier,
+    id_placeholder: &Option<v21types::UniqueIdentifier>,
+) {
+    if matches!(
+        unique_identifier,
+        v21types::UniqueIdentifier::Enumeration(UniqueIdentifierEnumeration::IDPlaceholder)
+    ) && let Some(id_placeholder) = id_placeholder
+    {
+        *unique_identifier = id_placeholder.clone();
+    }
+}
+
+/// Whether this batch item is a `GetAttributes` request that explicitly lists attribute references.
+fn get_attrs_has_explicit_refs(op: &Operation) -> bool {
+    matches!(op, Operation::GetAttributes(ga) if ga.attribute_reference.as_ref().is_some_and(|v| !v.is_empty()))
+}
+
+fn clear_ephemeral_response(response: &mut Operation) {
+    match response {
+        Operation::EncryptResponse(response) => response.data = None,
+        Operation::DecryptResponse(response) => response.data = None,
+        Operation::SignResponse(response) => response.signature_data = None,
+        Operation::MACResponse(response) => response.mac_data = None,
+        Operation::HashResponse(response) => response.data = None,
+        Operation::RNGRetrieveResponse(response) => response.data.clear(),
+        _ => {}
+    }
 }
 
 fn expand_kmip2_get_attributes_request(op: &mut Operation, kmip_version: KmipFlavor) {
     if !matches!(kmip_version, KmipFlavor::Kmip2) {
         return;
     }
-    if let Operation::GetAttributes(ga) = op {
-        if ga
+    if let Operation::GetAttributes(ga) = op
+        && ga
             .attribute_reference
             .as_ref()
             .is_none_or(std::vec::Vec::is_empty)
-        {
-            use v21types::{AttributeReference, Tag};
-            let mut refs: Vec<AttributeReference> = Vec::new();
-            for tag in Tag::iter() {
-                if tag != Tag::Tag {
-                    refs.push(AttributeReference::Standard(tag));
-                }
-            }
-            ga.attribute_reference = Some(refs);
-        }
-    }
-}
-
-fn enforce_max_response_size_for_query(
-    response_operation: &Result<Operation, KmsError>,
-    remaining_max_response_size: Option<i32>,
-) -> KResult<Option<(ResultStatusEnumeration, ErrorReason, String)>> {
-    // For QueryResponse, enforce MaximumResponseSize from header if set.
-    // Use serialized JSON payload length as a pragmatic proxy for response size.
-    if let Ok(Operation::QueryResponse(resp)) = response_operation {
-        if let Some(max_total) = remaining_max_response_size {
-            if let Ok(payload_json) = serde_json::to_string(resp) {
-                let payload_len = i32::try_from(payload_json.len())?;
-                let approx_total = payload_len.saturating_add(128);
-                if approx_total > max_total {
-                    return Ok(Some((
-                        ResultStatusEnumeration::OperationFailed,
-                        ErrorReason::Response_Too_Large,
-                        "TOO_LARGE".to_owned(),
-                    )));
-                }
+    {
+        use v21types::{AttributeReference, Tag};
+        let mut refs: Vec<AttributeReference> = Vec::new();
+        for tag in Tag::iter() {
+            if tag != Tag::Tag {
+                refs.push(AttributeReference::Standard(tag));
             }
         }
+        ga.attribute_reference = Some(refs);
     }
-    Ok(None)
 }
 
 fn shape_kmip1_get_attributes_response(
@@ -761,67 +1372,1833 @@ fn shape_kmip1_get_attributes_response(
     }
 }
 
-fn update_id_placeholder_from_response(
-    id_placeholder: &mut Option<v21types::UniqueIdentifier>,
-    item: &V21ResponseMessageBatchItem,
+/// Clear the seven KMIP 2.1-only rotation attributes (§4.48–§4.54) from a response
+/// `Attributes` struct so KMIP 2.0 clients only receive KMIP 2.0 attributes.
+pub(super) fn clear_kmip2_1_only_attributes(attributes: &mut Attributes) {
+    attributes.rotate_automatic = None;
+    attributes.rotate_date = None;
+    attributes.rotate_generation = None;
+    attributes.rotate_interval = None;
+    attributes.rotate_latest = None;
+    attributes.rotate_name = None;
+    attributes.rotate_offset = None;
+}
+
+pub(super) fn clear_object_kv_kmip2_1_only_attributes(object: &mut Object) {
+    if let Ok(key_block) = object.key_block_mut()
+        && let Some(KeyValue::Structure {
+            attributes: Some(attrs),
+            ..
+        }) = key_block.key_value.as_mut()
+    {
+        clear_kmip2_1_only_attributes(attrs);
+    }
+}
+
+/// Strip KMIP 2.1-only rotation attributes from successful KMIP 2.0 responses (`GetAttributes`,
+/// `Get`, and `Export`; `GetAttributeList` is filtered directly by protocol version).
+fn shape_kmip2_0_response(
+    protocol_version: ProtocolVersion,
+    item: &mut V21ResponseMessageBatchItem,
 ) {
-    match &item.response_payload {
-        // Create returns a single UniqueIdentifier
-        Some(Operation::CreateResponse(cr)) => {
-            *id_placeholder = Some(cr.unique_identifier.clone());
+    if protocol_version.protocol_version_major != 2
+        || protocol_version.protocol_version_minor != 0
+        || item.result_status != ResultStatusEnumeration::Success
+    {
+        return;
+    }
+    match item.response_payload.as_mut() {
+        Some(Operation::GetAttributesResponse(gar)) => {
+            clear_kmip2_1_only_attributes(&mut gar.attributes);
         }
-        // Register returns a single UniqueIdentifier
-        Some(Operation::RegisterResponse(rr)) => {
-            *id_placeholder = Some(rr.unique_identifier.clone());
+        Some(Operation::GetResponse(gr)) => {
+            clear_object_kv_kmip2_1_only_attributes(&mut gr.object);
         }
-        // CreateKeyPair returns public+private UIDs; prefer the private key as placeholder
-        Some(Operation::CreateKeyPairResponse(ckpr)) => {
-            *id_placeholder = Some(ckpr.private_key_unique_identifier.clone());
-        }
-        // CreateSplitKey returns a list of split key part UIDs; per KMIP spec the ID
-        // Placeholder SHALL be set to the Unique Identifier of the split whose Key Part
-        // Identifier is 1 (i.e., the first entry in the list).
-        Some(Operation::CreateSplitKeyResponse(cskr)) => {
-            *id_placeholder = cskr.unique_identifier.first().cloned();
-        }
-        // Locate may return a list of UIDs; per KMIP ID Placeholder semantics we only
-        // set the placeholder when exactly one UID is located. Otherwise, clear it.
-        Some(Operation::LocateResponse(lr)) => {
-            if let Some(list) = &lr.unique_identifier {
-                if let Some(first) = list.first() {
-                    *id_placeholder = Some(first.clone());
-                } else {
-                    *id_placeholder = None;
-                }
-            } else {
-                *id_placeholder = None;
-            }
+        Some(Operation::ExportResponse(er)) => {
+            clear_kmip2_1_only_attributes(&mut er.attributes);
+            clear_object_kv_kmip2_1_only_attributes(&mut er.object);
         }
         _ => {}
     }
 }
 
-fn mark_successes_undone(
-    response_items: &mut [ResponseMessageBatchItemVersioned],
-    success_indices: &[usize],
+fn update_id_placeholder_from_response(
+    id_placeholder: &mut Option<v21types::UniqueIdentifier>,
+    item: &V21ResponseMessageBatchItem,
+) {
+    match &item.response_payload {
+        Some(Operation::CertifyResponse(response)) => {
+            *id_placeholder = Some(response.unique_identifier.clone());
+        }
+        Some(Operation::CreateResponse(response)) => {
+            *id_placeholder = Some(response.unique_identifier.clone());
+        }
+        Some(Operation::CreateKeyPairResponse(response)) => {
+            *id_placeholder = Some(response.private_key_unique_identifier.clone());
+        }
+        Some(Operation::CreateSplitKeyResponse(response)) => {
+            *id_placeholder = response.unique_identifier.first().cloned();
+        }
+        Some(Operation::DeriveKeyResponse(response)) => {
+            *id_placeholder = Some(response.unique_identifier.clone());
+        }
+        Some(Operation::ExportResponse(response)) => {
+            *id_placeholder = Some(response.unique_identifier.clone());
+        }
+        Some(Operation::ImportResponse(response)) => {
+            *id_placeholder = Some(response.unique_identifier.clone());
+        }
+        Some(Operation::JoinSplitKeyResponse(response)) => {
+            *id_placeholder = Some(response.unique_identifier.clone());
+        }
+        Some(Operation::LocateResponse(response)) => {
+            *id_placeholder = match response.unique_identifier.as_deref() {
+                Some([unique_identifier]) => Some(unique_identifier.clone()),
+                _ => None,
+            };
+        }
+        Some(Operation::ReCertifyResponse(response)) => {
+            *id_placeholder = Some(response.unique_identifier.clone());
+        }
+        Some(Operation::ReKeyResponse(response)) => {
+            *id_placeholder = Some(response.unique_identifier.clone());
+        }
+        Some(Operation::ReKeyKeyPairResponse(response)) => {
+            *id_placeholder = Some(response.private_key_unique_identifier.clone());
+        }
+        Some(Operation::RegisterResponse(response)) => {
+            *id_placeholder = Some(response.unique_identifier.clone());
+        }
+        _ => {}
+    }
+}
+
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+    kmip_attributes::Attribute, kmip_types::LinkedObjectIdentifier,
+};
+
+/// Unique Identifiers returned by an item, in response order, each with the Unique Identifier
+/// Enumeration value designating it (KMIP 2.1 batch-relative identifiers).
+type ReturnedIds = Vec<(
+    Option<UniqueIdentifierEnumeration>,
+    v21types::UniqueIdentifier,
+)>;
+
+fn returned_unique_identifiers(item: &V21ResponseMessageBatchItem) -> ReturnedIds {
+    use UniqueIdentifierEnumeration as E;
+    let one = |designator, uid: &v21types::UniqueIdentifier| vec![(Some(designator), uid.clone())];
+    // The enumeration designates the first identifier only
+    let first_designated = |designator, uids: &[v21types::UniqueIdentifier]| -> ReturnedIds {
+        uids.iter()
+            .enumerate()
+            .map(|(i, uid)| ((i == 0).then_some(designator), uid.clone()))
+            .collect()
+    };
+    match &item.response_payload {
+        Some(Operation::CertifyResponse(r)) => one(E::Certify, &r.unique_identifier),
+        Some(Operation::CreateResponse(r)) => one(E::Create, &r.unique_identifier),
+        Some(Operation::CreateKeyPairResponse(r)) => vec![
+            (
+                Some(E::CreateKeyPairPrivateKey),
+                r.private_key_unique_identifier.clone(),
+            ),
+            (
+                Some(E::CreateKeyPairPublicKey),
+                r.public_key_unique_identifier.clone(),
+            ),
+        ],
+        Some(Operation::CreateSplitKeyResponse(r)) => {
+            first_designated(E::CreateSplitKey, &r.unique_identifier)
+        }
+        Some(Operation::DeriveKeyResponse(r)) => one(E::DeriveKey, &r.unique_identifier),
+        Some(Operation::ExportResponse(r)) => vec![(None, r.unique_identifier.clone())],
+        Some(Operation::ImportResponse(r)) => one(E::Import, &r.unique_identifier),
+        Some(Operation::JoinSplitKeyResponse(r)) => one(E::JoinSplitKey, &r.unique_identifier),
+        Some(Operation::LocateResponse(r)) => first_designated(
+            E::Locate,
+            r.unique_identifier.as_deref().unwrap_or_default(),
+        ),
+        Some(Operation::ReCertifyResponse(r)) => one(E::Recertify, &r.unique_identifier),
+        Some(Operation::ReKeyResponse(r)) => one(E::Rekey, &r.unique_identifier),
+        Some(Operation::ReKeyKeyPairResponse(r)) => vec![
+            (
+                Some(E::RekeyKeyPairPrivateKey),
+                r.private_key_unique_identifier.clone(),
+            ),
+            (
+                Some(E::RekeyKeyPairPublicKey),
+                r.public_key_unique_identifier.clone(),
+            ),
+        ],
+        Some(Operation::RegisterResponse(r)) => one(E::Register, &r.unique_identifier),
+        _ => Vec::new(),
+    }
+}
+
+fn attributes_links(
+    attributes: &mut Attributes,
+) -> impl Iterator<Item = &mut LinkedObjectIdentifier> {
+    attributes
+        .link
+        .iter_mut()
+        .flatten()
+        .map(|link| &mut link.linked_object_identifier)
+}
+
+fn optional_attributes_links(
+    attributes: &mut Option<Attributes>,
+) -> impl Iterator<Item = &mut LinkedObjectIdentifier> {
+    attributes.iter_mut().flat_map(attributes_links)
+}
+
+const fn attribute_link(attribute: &mut Attribute) -> Option<&mut LinkedObjectIdentifier> {
+    match attribute {
+        Attribute::Link(link) => Some(&mut link.linked_object_identifier),
+        _ => None,
+    }
+}
+
+/// Replace the Enumeration and Integer Linked Object Identifiers of `operation` by the
+/// Unique Identifier they designate among `returned` (earlier successful items).
+/// They only mean something inside a Request Message: stored links are always Text Strings.
+fn resolve_batch_relative_links(
+    operation: &mut Operation,
+    returned: &ReturnedIds,
+    id_placeholder: &Option<v21types::UniqueIdentifier>,
 ) -> KResult<()> {
-    for &idx in success_indices {
-        let item = response_items
-            .get_mut(idx)
-            .ok_or(KmsError::UnsupportedPlaceholder)?;
-        if let ResponseMessageBatchItemVersioned::V21(bi) = item {
-            if bi.result_status == ResultStatusEnumeration::Success {
-                bi.result_status = ResultStatusEnumeration::OperationUndone;
-                bi.result_reason = None;
-                bi.result_message = None;
-            }
-        } else if let ResponseMessageBatchItemVersioned::V14(bi) = item {
-            if bi.result_status == ResultStatusEnumeration::Success {
-                bi.result_status = ResultStatusEnumeration::OperationUndone;
-                bi.result_reason = None;
-                bi.result_message = None;
+    let mut links: Vec<&mut LinkedObjectIdentifier> = Vec::new();
+    match operation {
+        Operation::Create(r) => links.extend(attributes_links(&mut r.attributes)),
+        Operation::CreateKeyPair(r) => {
+            links.extend(optional_attributes_links(&mut r.common_attributes));
+            links.extend(optional_attributes_links(&mut r.private_key_attributes));
+            links.extend(optional_attributes_links(&mut r.public_key_attributes));
+        }
+        Operation::Register(r) => links.extend(attributes_links(&mut r.attributes)),
+        Operation::Import(r) => links.extend(attributes_links(&mut r.attributes)),
+        Operation::Certify(r) => links.extend(optional_attributes_links(&mut r.attributes)),
+        Operation::DeriveKey(r) => links.extend(attributes_links(&mut r.attributes)),
+        Operation::ReKey(r) => links.extend(optional_attributes_links(&mut r.attributes)),
+        Operation::ReCertify(r) => links.extend(optional_attributes_links(&mut r.attributes)),
+        Operation::ReKeyKeyPair(r) => {
+            links.extend(optional_attributes_links(&mut r.common_attributes));
+            links.extend(optional_attributes_links(&mut r.private_key_attributes));
+            links.extend(optional_attributes_links(&mut r.public_key_attributes));
+        }
+        Operation::CreateSplitKey(r) => links.extend(optional_attributes_links(&mut r.attributes)),
+        Operation::JoinSplitKey(r) => links.extend(optional_attributes_links(&mut r.attributes)),
+        Operation::Locate(r) => links.extend(attributes_links(&mut r.attributes)),
+        Operation::AddAttribute(r) => links.extend(attribute_link(&mut r.new_attribute)),
+        Operation::SetAttribute(r) => links.extend(attribute_link(&mut r.new_attribute)),
+        Operation::ModifyAttribute(r) => {
+            links.extend(r.current_attribute.iter_mut().filter_map(attribute_link));
+            links.extend(attribute_link(&mut r.new_attribute));
+        }
+        Operation::DeleteAttribute(r) => {
+            links.extend(r.current_attribute.iter_mut().filter_map(attribute_link));
+        }
+        _ => {}
+    }
+    links
+        .into_iter()
+        .try_for_each(|link| resolve_batch_relative_link(link, returned, id_placeholder))
+}
+
+fn resolve_batch_relative_link(
+    link: &mut LinkedObjectIdentifier,
+    returned: &ReturnedIds,
+    id_placeholder: &Option<v21types::UniqueIdentifier>,
+) -> KResult<()> {
+    use UniqueIdentifierEnumeration as E;
+    let designated = match &*link {
+        LinkedObjectIdentifier::TextString(_) => return Ok(()),
+        LinkedObjectIdentifier::Enumeration(E::IDPlaceholder) => id_placeholder.as_ref(),
+        LinkedObjectIdentifier::Enumeration(designator) => {
+            // A key pair is designated by its private key, as the ID Placeholder is
+            let wanted = match designator {
+                E::CreateKeyPair => E::CreateKeyPairPrivateKey,
+                E::RekeyKeyPair => E::RekeyKeyPairPrivateKey,
+                other => *other,
+            };
+            returned
+                .iter()
+                .rev()
+                .find(|(designator, _)| *designator == Some(wanted))
+                .map(|(_, uid)| uid)
+        }
+        // Zero-based from the first returned identifier; negative counts back from this item
+        LinkedObjectIdentifier::Index(n) => {
+            let index = if *n >= 0 {
+                usize::try_from(*n).ok()
+            } else {
+                usize::try_from(n.unsigned_abs())
+                    .ok()
+                    .and_then(|back| returned.len().checked_sub(back))
+            };
+            index
+                .and_then(|index| returned.get(index))
+                .map(|(_, uid)| uid)
+        }
+    };
+    let resolved = designated
+        .and_then(v21types::UniqueIdentifier::as_str)
+        .ok_or_else(|| {
+            KmsError::Kmip21Error(
+                ErrorReason::Invalid_Field,
+                format!(
+                    "Linked Object Identifier {link} does not designate an object returned \
+                     earlier in this batch"
+                ),
+            )
+        })?
+        .to_owned();
+    *link = LinkedObjectIdentifier::TextString(resolved);
+    Ok(())
+}
+
+/// Marks a successful item as `Operation Undone` once its effects were reverted. The payload
+/// is kept, as in the OASIS test case BL-M-2-21.
+fn mark_undone(item: &mut ResponseMessageBatchItemVersioned) {
+    match item {
+        ResponseMessageBatchItemVersioned::V21(batch_item)
+            if batch_item.result_status == ResultStatusEnumeration::Success =>
+        {
+            batch_item.result_status = ResultStatusEnumeration::OperationUndone;
+        }
+        ResponseMessageBatchItemVersioned::V14(batch_item)
+            if batch_item.result_status == ResultStatusEnumeration::Success =>
+        {
+            batch_item.result_status = ResultStatusEnumeration::OperationUndone;
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kms_bail;
+
+    #[test]
+    fn marks_only_successes_undone() {
+        let item = |result_status| {
+            ResponseMessageBatchItemVersioned::V21(Box::new(ResponseMessageBatchItem {
+                operation: None,
+                unique_batch_item_id: None,
+                result_status,
+                result_reason: None,
+                result_message: None,
+                asynchronous_correlation_value: None,
+                response_payload: None,
+                message_extension: None,
+            }))
+        };
+        let mut success = item(ResultStatusEnumeration::Success);
+        let mut failed = item(ResultStatusEnumeration::OperationFailed);
+
+        mark_undone(&mut success);
+        mark_undone(&mut failed);
+
+        assert_eq!(
+            status_of(&success),
+            ResultStatusEnumeration::OperationUndone
+        );
+        assert_eq!(status_of(&failed), ResultStatusEnumeration::OperationFailed);
+    }
+
+    #[test]
+    fn maps_transport_visible_errors_to_exact_reasons() {
+        assert_eq!(
+            kmip_error_response_fields(&KmsError::RouteNotFound("unknown".to_owned())).0,
+            ErrorReason::Operation_Not_Supported
+        );
+        assert_eq!(
+            kmip_error_response_fields(&KmsError::ConversionError("invalid TTLV".to_owned())).0,
+            ErrorReason::Codec_Error
+        );
+        assert_eq!(
+            kmip_error_response_fields(&KmsError::ServerError("serialization failed".to_owned())).0,
+            ErrorReason::General_Failure
+        );
+        assert_eq!(
+            kmip_error_response_fields(&KmsError::Kmip21Error(
+                ErrorReason::Unknown_Message_Extension,
+                "unknown critical extension".to_owned(),
+            ))
+            .0,
+            ErrorReason::Unknown_Message_Extension
+        );
+        assert_eq!(
+            kmip_error_response_fields(&KmsError::UnsupportedPlaceholder).0,
+            ErrorReason::Invalid_Message
+        );
+    }
+
+    #[test]
+    fn kmip_2_0_attribute_operations_report_permission_denied() {
+        let version = |minor| ProtocolVersion {
+            protocol_version_major: 2,
+            protocol_version_minor: minor,
+        };
+        let wkls = ErrorReason::Wrong_Key_Lifecycle_State;
+        assert_eq!(
+            result_reason_for_version(wkls, OperationEnumeration::ModifyAttribute, version(0)),
+            ErrorReason::Permission_Denied
+        );
+        assert_eq!(
+            result_reason_for_version(wkls, OperationEnumeration::ModifyAttribute, version(1)),
+            wkls
+        );
+        // KMIP 2.0 Destroy Errors list Wrong Key Lifecycle State
+        assert_eq!(
+            result_reason_for_version(wkls, OperationEnumeration::Destroy, version(0)),
+            wkls
+        );
+    }
+
+    #[test]
+    fn kmip_2_0_does_not_receive_kmip_2_1_only_result_reasons() {
+        let version = |minor| ProtocolVersion {
+            protocol_version_major: 2,
+            protocol_version_minor: minor,
+        };
+        assert_eq!(
+            result_reason_for_version(
+                ErrorReason::Constraint_Violation,
+                OperationEnumeration::Create,
+                version(0)
+            ),
+            ErrorReason::Invalid_Field
+        );
+        assert_eq!(
+            result_reason_for_version(
+                ErrorReason::Constraint_Violation,
+                OperationEnumeration::Create,
+                version(1)
+            ),
+            ErrorReason::Constraint_Violation
+        );
+        assert_eq!(
+            result_reason_for_version(
+                ErrorReason::Unknown_Object_Group,
+                OperationEnumeration::Locate,
+                version(0)
+            ),
+            ErrorReason::Item_Not_Found
+        );
+    }
+
+    #[cfg(not(feature = "interop"))]
+    #[test]
+    fn interop_is_explicitly_unsupported_without_feature() {
+        assert!(matches!(
+            process_interop_operation(),
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Operation_Not_Supported,
+                message
+            )) if message == "Interop is disabled"
+        ));
+    }
+
+    #[test]
+    fn join_split_key_response_updates_placeholder() {
+        let joined = UniqueIdentifier::TextString("joined-key".to_owned());
+        let item = ResponseMessageBatchItem {
+            operation: None,
+            unique_batch_item_id: None,
+            result_status: ResultStatusEnumeration::Success,
+            result_reason: None,
+            result_message: None,
+            asynchronous_correlation_value: None,
+            response_payload: Some(Operation::JoinSplitKeyResponse(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::JoinSplitKeyResponse {
+                    unique_identifier: joined.clone(),
+                },
+            )),
+            message_extension: None,
+        };
+        let mut placeholder = None;
+
+        update_id_placeholder_from_response(&mut placeholder, &item);
+
+        assert_eq!(placeholder, Some(joined));
+    }
+
+    /// The header size plus the item sizes equal the size of the encoded Response Message,
+    /// so Maximum Response Size bounds the bytes actually sent, in both protocol flavors.
+    #[test]
+    fn response_size_counts_the_whole_response() -> KResult<()> {
+        for (flavor, major, minor) in [(KmipFlavor::Kmip1, 1, 4), (KmipFlavor::Kmip2, 2, 1)] {
+            let item = to_versioned(
+                ResponseMessageBatchItem {
+                    operation: Some(OperationEnumeration::RNGRetrieve),
+                    unique_batch_item_id: Some(vec![1, 2, 3]),
+                    result_status: ResultStatusEnumeration::Success,
+                    result_reason: None,
+                    result_message: None,
+                    asynchronous_correlation_value: None,
+                    response_payload: Some(Operation::RNGRetrieveResponse(
+                        cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::RNGRetrieveResponse {
+                            data: vec![0; 32],
+                        },
+                    )),
+                    message_extension: None,
+                },
+                flavor,
+            )?;
+            let mut header = response_header(&RequestMessageHeader {
+                protocol_version: ProtocolVersion {
+                    protocol_version_major: major,
+                    protocol_version_minor: minor,
+                },
+                batch_count: 1,
+                ..Default::default()
+            })?;
+            header.batch_count = 1;
+            let header_size = encoded_size(Some(&header), None, flavor);
+            let item_size = encoded_size(None, Some(&item), flavor);
+            let message = to_ttlv(&ResponseMessage {
+                response_header: header,
+                batch_item: vec![item],
+            })?
+            .to_bytes(flavor)?;
+            let expected = header_size.zip(item_size).map(|(h, i)| h + i);
+            if expected != Some(message.len()) {
+                kms_bail!(
+                    "{flavor:?}: header + item sizes {expected:?} != message size {}",
+                    message.len()
+                );
             }
         }
+        Ok(())
     }
-    Ok(())
+
+    /// An operation the server does not implement fails its own item; the next item decodes.
+    #[test]
+    fn unsupported_operation_fails_its_item_only() -> KResult<()> {
+        let ttlv = |operation: &str| {
+            TTLV {
+            tag: "BatchItem".into(),
+            value: TTLValue::Structure(vec![
+                TTLV {
+                    tag: "Operation".into(),
+                    value: TTLValue::Enumeration(
+                        cosmian_kms_server_database::reexport::cosmian_kmip::ttlv::KmipEnumerationVariant {
+                            value: 0,
+                            name: operation.to_owned().into(),
+                        },
+                    ),
+                },
+                TTLV {
+                    tag: "UniqueBatchItemID".into(),
+                    value: TTLValue::ByteString(vec![7]),
+                },
+                TTLV {
+                    tag: "RequestPayload".into(),
+                    value: TTLValue::Structure(vec![]),
+                },
+            ]),
+        }
+        };
+        let mut header = to_ttlv(&RequestMessageHeader {
+            batch_count: 2,
+            ..Default::default()
+        })?;
+        header.tag = "RequestHeader".into();
+        let request = TTLV {
+            tag: "RequestMessage".into(),
+            value: TTLValue::Structure(vec![header, ttlv("Poll"), ttlv("Query")]),
+        };
+        let decoded = decode_request_message(&request)?;
+        let [
+            BatchItemInput::Unsupported {
+                operation: OperationEnumeration::Poll,
+                unique_batch_item_id: Some(id),
+                ..
+            },
+            BatchItemInput::Item(item),
+        ] = decoded.batch_item.as_slice()
+        else {
+            kms_bail!("unexpected decoded batch items");
+        };
+        if id != &vec![7] || !matches!(**item, RequestMessageBatchItemVersioned::V21(_)) {
+            kms_bail!("unexpected decoded batch items");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a panic is the failure signal"
+)]
+mod batch_tests {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::{
+            kmip_messages::{
+                RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+                ResponseMessageBatchItemVersioned,
+            },
+            kmip_types::{
+                AsynchronousIndicator, Authentication, BatchErrorContinuationOption, Credential,
+                CredentialType, CredentialValue, CryptographicUsageMask, ErrorReason,
+                ProtocolVersion, ResultStatusEnumeration, Ticket, TicketType,
+            },
+        },
+        kmip_1_4,
+        kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_attributes::{Attribute, Attributes},
+            kmip_data_structures::KeyValue,
+            kmip_messages::RequestMessageBatchItem,
+            kmip_objects::ObjectType,
+            kmip_operations::{
+                AddAttribute, Certify, Create, CreateKeyPair, Export, Get, GetAttributeList,
+                GetAttributes, Locate, Log, Login, Operation, Query, RNGRetrieve, ReKey, Register,
+                SetAttribute,
+            },
+            kmip_types::{
+                AttributeReference, CertificateAttributes, CryptographicAlgorithm, Link, LinkType,
+                LinkedObjectIdentifier, NistKeyType, OperationEnumeration, RecommendedCurve,
+                RotateName, Tag, UniqueIdentifier, UniqueIdentifierEnumeration,
+            },
+            requests::{EcKeyUsage, create_ec_key_pair_request},
+        },
+        time_normalize,
+    };
+    use openssl::{
+        ec::{EcGroup, EcKey},
+        hash::MessageDigest,
+        nid::Nid,
+        pkey::PKey,
+        x509::{X509NameBuilder, X509Req},
+    };
+
+    use super::message;
+    use crate::{
+        core::KMS, error::KmsError, middlewares::UserId, result::KResult,
+        tests::test_utils::test_kms,
+    };
+
+    const OWNER: &str = "id_placeholder_owner";
+
+    fn batch(
+        major: i32,
+        minor: i32,
+        batch_item: Vec<RequestMessageBatchItemVersioned>,
+    ) -> KResult<RequestMessage> {
+        Ok(RequestMessage {
+            request_header: RequestMessageHeader {
+                protocol_version: ProtocolVersion {
+                    protocol_version_major: major,
+                    protocol_version_minor: minor,
+                },
+                batch_count: i32::try_from(batch_item.len())?,
+                ..Default::default()
+            },
+            batch_item,
+        })
+    }
+
+    fn subject(cn: &str) -> KResult<Attributes> {
+        Ok(Attributes {
+            certificate_attributes: Some(CertificateAttributes::parse_subject_line(cn)?),
+            ..Attributes::default()
+        })
+    }
+
+    /// An Active (able to sign) EC P-256 key pair: `(private key, public key)` UIDs.
+    async fn key_pair(kms: &KMS, owner: &UserId) -> KResult<(UniqueIdentifier, UniqueIdentifier)> {
+        let mut request = create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            EMPTY_TAGS,
+            RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
+            false,
+            None,
+        )?;
+        request
+            .common_attributes
+            .get_or_insert_default()
+            .activation_date = Some(time_normalize()?);
+        let response = kms.create_key_pair(request, owner).await?;
+        Ok((
+            response.private_key_unique_identifier,
+            response.public_key_unique_identifier,
+        ))
+    }
+
+    /// KMIP 2.1 §6.1.6: `Certify` without a Unique Identifier certifies the ID Placeholder
+    /// public key, and the new certificate becomes the ID Placeholder.
+    #[tokio::test]
+    async fn certify_uses_and_sets_id_placeholder_2_1() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let (sk_uid, pk_uid) = key_pair(&kms, &owner).await?;
+        let public_key = kms
+            .get(
+                Get {
+                    unique_identifier: Some(pk_uid),
+                    ..Get::default()
+                },
+                &owner,
+            )
+            .await?
+            .object;
+        let mut attributes = Attributes::default();
+        attributes.set_link(
+            LinkType::PrivateKeyLink,
+            LinkedObjectIdentifier::TextString(sk_uid.to_string()),
+        );
+        let items = [
+            Operation::Register(Box::new(Register {
+                object_type: ObjectType::PublicKey,
+                attributes,
+                object: public_key,
+                protection_storage_masks: None,
+            })),
+            Operation::Certify(Box::new(Certify {
+                attributes: Some(subject("CN=id-placeholder")?),
+                ..Certify::default()
+            })),
+            Operation::Get(Get::default()),
+        ]
+        .map(|op| {
+            RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(op)))
+        });
+
+        let response = message(&kms, batch(2, 1, items.into())?, &owner).await?;
+        let [
+            ResponseMessageBatchItemVersioned::V21(register),
+            ResponseMessageBatchItemVersioned::V21(certify),
+            ResponseMessageBatchItemVersioned::V21(get),
+        ] = response.batch_item.as_slice()
+        else {
+            return Err(KmsError::ServerError(format!(
+                "unexpected response: {response}"
+            )));
+        };
+        for item in [register, certify, get] {
+            assert_eq!(
+                item.result_status,
+                ResultStatusEnumeration::Success,
+                "{:?}",
+                item.result_message
+            );
+        }
+        let (
+            Some(Operation::RegisterResponse(register)),
+            Some(Operation::CertifyResponse(certify)),
+            Some(Operation::GetResponse(get)),
+        ) = (
+            &register.response_payload,
+            &certify.response_payload,
+            &get.response_payload,
+        )
+        else {
+            return Err(KmsError::ServerError(format!(
+                "unexpected payloads: {response}"
+            )));
+        };
+        assert_eq!(get.object_type, ObjectType::Certificate);
+        assert_eq!(get.unique_identifier, certify.unique_identifier);
+        // The certificate is for the registered public key, not for a generated one.
+        let certificate_attributes = kms
+            .get_attributes(
+                GetAttributes {
+                    unique_identifier: Some(certify.unique_identifier.clone()),
+                    attribute_reference: None,
+                },
+                &owner,
+            )
+            .await?
+            .attributes;
+        assert_eq!(
+            certificate_attributes.get_link(LinkType::PublicKeyLink),
+            Some(LinkedObjectIdentifier::TextString(
+                register.unique_identifier.to_string()
+            ))
+        );
+        Ok(())
+    }
+
+    /// After `CreateKeyPair` the ID Placeholder is the private key; a following `Certify`
+    /// without a Unique Identifier certifies the public key of that pair.
+    #[tokio::test]
+    async fn certify_after_create_key_pair_certifies_its_public_key() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let mut create_key_pair = create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            EMPTY_TAGS,
+            RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
+            false,
+            None,
+        )?;
+        create_key_pair
+            .common_attributes
+            .get_or_insert_default()
+            .activation_date = Some(time_normalize()?);
+        let items = [
+            Operation::CreateKeyPair(Box::new(create_key_pair)),
+            Operation::Certify(Box::new(Certify {
+                attributes: Some(subject("CN=id-placeholder-key-pair")?),
+                ..Certify::default()
+            })),
+            Operation::Get(Get::default()),
+        ]
+        .map(|op| {
+            RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(op)))
+        });
+
+        let response = message(&kms, batch(2, 1, items.into())?, &owner).await?;
+        let [
+            ResponseMessageBatchItemVersioned::V21(create_key_pair),
+            ResponseMessageBatchItemVersioned::V21(certify),
+            ResponseMessageBatchItemVersioned::V21(get),
+        ] = response.batch_item.as_slice()
+        else {
+            return Err(KmsError::ServerError(format!(
+                "unexpected response: {response}"
+            )));
+        };
+        for item in [create_key_pair, certify, get] {
+            assert_eq!(
+                item.result_status,
+                ResultStatusEnumeration::Success,
+                "{:?}",
+                item.result_message
+            );
+        }
+        let (
+            Some(Operation::CreateKeyPairResponse(create_key_pair)),
+            Some(Operation::CertifyResponse(certify)),
+            Some(Operation::GetResponse(get)),
+        ) = (
+            &create_key_pair.response_payload,
+            &certify.response_payload,
+            &get.response_payload,
+        )
+        else {
+            return Err(KmsError::ServerError(format!(
+                "unexpected payloads: {response}"
+            )));
+        };
+        assert_eq!(get.object_type, ObjectType::Certificate);
+        assert_eq!(get.unique_identifier, certify.unique_identifier);
+        let certificate_attributes = kms
+            .get_attributes(
+                GetAttributes {
+                    unique_identifier: Some(certify.unique_identifier.clone()),
+                    attribute_reference: None,
+                },
+                &owner,
+            )
+            .await?
+            .attributes;
+        assert_eq!(
+            certificate_attributes.get_link(LinkType::PublicKeyLink),
+            Some(LinkedObjectIdentifier::TextString(
+                create_key_pair.public_key_unique_identifier.to_string()
+            ))
+        );
+        Ok(())
+    }
+
+    /// KMIP 1.4 §4.7: the certificate returned by `Certify` replaces the ID Placeholder, so a
+    /// following `Get` without a Unique Identifier returns it. A KMIP 1.4 `Certify` cannot
+    /// name the subject of a bare public key, hence the PKCS#10 request.
+    #[tokio::test]
+    async fn certify_sets_id_placeholder_1_4() -> KResult<()> {
+        use kmip_1_4::{
+            kmip_attributes::Attribute,
+            kmip_data_structures::TemplateAttribute,
+            kmip_messages::RequestMessageBatchItem as Item14,
+            kmip_operations::{Certify as Certify14, Create, Get as Get14, Operation as Op14},
+            kmip_types::{
+                CertificateRequestType, CryptographicAlgorithm, Link, LinkType as LinkType14,
+                ObjectType as ObjectType14, OperationEnumeration as OpEnum14,
+            },
+        };
+
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let (sk_uid, pk_uid) = key_pair(&kms, &owner).await?;
+        let issuer_certificate = kms
+            .certify(
+                Certify {
+                    unique_identifier: Some(pk_uid),
+                    attributes: Some(subject("CN=id-placeholder-issuer")?),
+                    ..Certify::default()
+                },
+                &owner,
+            )
+            .await?
+            .unique_identifier;
+
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
+        let csr_key = PKey::from_ec_key(EcKey::generate(&group)?)?;
+        let mut name = X509NameBuilder::new()?;
+        name.append_entry_by_text("CN", "id-placeholder-leaf")?;
+        let mut csr = X509Req::builder()?;
+        csr.set_subject_name(&name.build())?;
+        csr.set_pubkey(&csr_key)?;
+        csr.sign(&csr_key, MessageDigest::sha256())?;
+
+        let item = |operation, request_payload| {
+            RequestMessageBatchItemVersioned::V14(Box::new(Item14 {
+                operation,
+                ephemeral: None,
+                unique_batch_item_id: None,
+                request_payload,
+                message_extension: None,
+            }))
+        };
+        let items = vec![
+            // Sets the ID Placeholder to a symmetric key.
+            item(
+                OpEnum14::Create,
+                Op14::Create(Create {
+                    object_type: ObjectType14::SymmetricKey,
+                    template_attribute: TemplateAttribute {
+                        attribute: Some(vec![
+                            Attribute::CryptographicAlgorithm(CryptographicAlgorithm::AES),
+                            Attribute::CryptographicLength(256),
+                            Attribute::CryptographicUsageMask(CryptographicUsageMask::Encrypt),
+                        ]),
+                    },
+                }),
+            ),
+            item(
+                OpEnum14::Certify,
+                Op14::Certify(Certify14 {
+                    unique_identifier: None,
+                    certificate_request_type: Some(CertificateRequestType::PKCS10),
+                    certificate_request: Some(csr.build().to_der()?),
+                    template_attribute: Some(TemplateAttribute {
+                        attribute: Some(vec![
+                            Attribute::Link(Link {
+                                link_type: LinkType14::PrivateKeyLink,
+                                linked_object_identifier: sk_uid.to_string(),
+                            }),
+                            Attribute::Link(Link {
+                                link_type: LinkType14::CertificateLink,
+                                linked_object_identifier: issuer_certificate.to_string(),
+                            }),
+                        ]),
+                    }),
+                }),
+            ),
+            item(
+                OpEnum14::Get,
+                Op14::Get(Get14 {
+                    unique_identifier: None,
+                    key_format_type: None,
+                    key_compression_type: None,
+                    key_wrap_type: None,
+                    key_wrapping_specification: None,
+                }),
+            ),
+        ];
+
+        let response = message(&kms, batch(1, 4, items)?, &owner).await?;
+        let [
+            ResponseMessageBatchItemVersioned::V14(create),
+            ResponseMessageBatchItemVersioned::V14(certify),
+            ResponseMessageBatchItemVersioned::V14(get),
+        ] = response.batch_item.as_slice()
+        else {
+            return Err(KmsError::ServerError(format!(
+                "unexpected response: {response}"
+            )));
+        };
+        for item in [create, certify, get] {
+            assert_eq!(
+                item.result_status,
+                ResultStatusEnumeration::Success,
+                "{:?}",
+                item.result_message
+            );
+        }
+        let (Some(Op14::CertifyResponse(certify)), Some(Op14::GetResponse(get))) =
+            (&certify.response_payload, &get.response_payload)
+        else {
+            return Err(KmsError::ServerError(format!(
+                "unexpected payloads: {response}"
+            )));
+        };
+        assert_eq!(get.object_type, ObjectType14::Certificate);
+        assert_eq!(get.unique_identifier, certify.unique_identifier);
+        Ok(())
+    }
+
+    /// Runs `operations` as one KMIP 2.1 message that goes on after a failed item, and returns the
+    /// `(status, reason)` of every response item.
+    async fn run_continuing(
+        operations: Vec<Operation>,
+    ) -> KResult<Vec<(ResultStatusEnumeration, Option<ErrorReason>)>> {
+        let kms = test_kms().await?;
+        let mut request = batch(2, 1, operations.into_iter().map(versioned).collect())?;
+        request.request_header.batch_error_continuation_option =
+            Some(BatchErrorContinuationOption::Continue);
+        let response = message(&kms, request, &UserId::from(OWNER)).await?;
+        response
+            .batch_item
+            .iter()
+            .map(|item| match item {
+                ResponseMessageBatchItemVersioned::V21(item) => {
+                    Ok((item.result_status, item.result_reason))
+                }
+                ResponseMessageBatchItemVersioned::V14(_) => {
+                    Err(KmsError::ServerError("unexpected KMIP 1.x item".to_owned()))
+                }
+            })
+            .collect()
+    }
+
+    /// An unsupported RSA modulus is refused at once and costs nothing: it must not use up the
+    /// CPU budget of the message and make the following (valid) items fail as "too costly".
+    #[tokio::test]
+    async fn refused_rsa_sizes_do_not_spend_the_cpu_budget() -> KResult<()> {
+        let oversized_rsa = || {
+            Operation::CreateKeyPair(Box::new(CreateKeyPair {
+                common_attributes: Some(Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                    cryptographic_length: Some(16_385),
+                    ..Attributes::default()
+                }),
+                ..CreateKeyPair::default()
+            }))
+        };
+        let results = run_continuing(vec![oversized_rsa(), oversized_rsa()]).await?;
+        let refused = (
+            ResultStatusEnumeration::OperationFailed,
+            Some(ErrorReason::Cryptographic_Failure),
+        );
+        assert_eq!(results, vec![refused, refused]);
+        Ok(())
+    }
+
+    /// A multi-item batch whose responses exceed the server cap (2 MiB in tests, 64 MiB otherwise)
+    /// is cut off even though the client set no Maximum Response Size.
+    #[tokio::test]
+    async fn multi_item_response_over_the_cap_is_cut_off() -> KResult<()> {
+        let rng = || {
+            Operation::RNGRetrieve(RNGRetrieve {
+                data_length: 64 * 1024,
+            })
+        };
+        // the final Create is small but must not run once the cap is reached
+        let mut operations: Vec<Operation> = (0..40).map(|_| rng()).collect();
+        operations.push(create_aes());
+        let results = run_continuing(operations).await?;
+        let last = results
+            .last()
+            .ok_or_else(|| KmsError::ServerError("no item".to_owned()))?;
+        assert_eq!(
+            *last,
+            (
+                ResultStatusEnumeration::OperationFailed,
+                Some(ErrorReason::Response_Too_Large)
+            )
+        );
+        assert!(
+            results
+                .iter()
+                .filter(|(status, _)| *status == ResultStatusEnumeration::Success)
+                .count()
+                >= 30,
+            "the first 2 MiB of responses must be delivered"
+        );
+        Ok(())
+    }
+
+    /// A Locate over 32 tags is refused, 32 are accepted.
+    #[tokio::test]
+    async fn locate_with_more_than_32_tags_is_refused() -> KResult<()> {
+        let locate = |tag_count: usize| -> KResult<Operation> {
+            let mut attributes = Attributes::default();
+            attributes.set_tags(VENDOR_ID_COSMIAN, (0..tag_count).map(|i| format!("tag{i}")))?;
+            Ok(Operation::Locate(Box::new(Locate {
+                attributes,
+                ..Locate::default()
+            })))
+        };
+        let results = run_continuing(vec![locate(32)?, locate(33)?]).await?;
+        assert_eq!(
+            results,
+            vec![
+                (ResultStatusEnumeration::Success, None),
+                (
+                    ResultStatusEnumeration::OperationFailed,
+                    Some(ErrorReason::Server_Limit_Exceeded)
+                ),
+            ]
+        );
+        Ok(())
+    }
+
+    /// A Log message over 64 KiB is refused, 64 KiB is accepted.
+    #[tokio::test]
+    async fn log_message_over_64_kib_is_refused() -> KResult<()> {
+        let log = |len: usize| {
+            Operation::Log(Log {
+                log_message: Some("x".repeat(len)),
+            })
+        };
+        let results = run_continuing(vec![log(64 * 1024), log(64 * 1024 + 1)]).await?;
+        assert_eq!(
+            results,
+            vec![
+                (ResultStatusEnumeration::Success, None),
+                (
+                    ResultStatusEnumeration::OperationFailed,
+                    Some(ErrorReason::Server_Limit_Exceeded)
+                ),
+            ]
+        );
+        Ok(())
+    }
+
+    fn versioned(operation: Operation) -> RequestMessageBatchItemVersioned {
+        RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(operation)))
+    }
+
+    fn create_aes() -> Operation {
+        Operation::Create(Box::new(Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes: Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                ..Attributes::default()
+            },
+            protection_storage_masks: None,
+        }))
+    }
+
+    /// Adds a link to the object designated by the ID Placeholder (the last one created).
+    fn link_placeholder(link_type: LinkType, target: LinkedObjectIdentifier) -> Operation {
+        Operation::AddAttribute(AddAttribute {
+            unique_identifier: UniqueIdentifier::Enumeration(
+                UniqueIdentifierEnumeration::IDPlaceholder,
+            ),
+            new_attribute: Attribute::Link(Link {
+                link_type,
+                linked_object_identifier: target,
+            }),
+        })
+    }
+
+    /// KMIP 2.1 Unique Identifier encodings: Enumeration and Integer Linked Object Identifiers
+    /// designate earlier items of the batch, and are stored as the Unique Identifier they resolve to.
+    #[tokio::test]
+    async fn batch_relative_links_resolve_2_1() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let items = vec![
+            create_aes(),
+            create_aes(),
+            create_aes(),
+            // returned: [A, B, C]; -3 counts back from this item to A
+            link_placeholder(LinkType::ParentLink, LinkedObjectIdentifier::Index(-3)),
+            link_placeholder(LinkType::ChildLink, LinkedObjectIdentifier::Index(1)),
+            link_placeholder(
+                LinkType::ReplacementObjectLink,
+                LinkedObjectIdentifier::Enumeration(UniqueIdentifierEnumeration::Create),
+            ),
+        ]
+        .into_iter()
+        .map(versioned)
+        .collect();
+
+        let response = message(&kms, batch(2, 1, items)?, &owner).await?;
+        let mut created = Vec::new();
+        for item in &response.batch_item {
+            let ResponseMessageBatchItemVersioned::V21(item) = item else {
+                return Err(KmsError::ServerError(format!(
+                    "unexpected item: {response}"
+                )));
+            };
+            assert_eq!(
+                item.result_status,
+                ResultStatusEnumeration::Success,
+                "{:?}",
+                item.result_message
+            );
+            if let Some(Operation::CreateResponse(create)) = &item.response_payload {
+                created.push(create.unique_identifier.clone());
+            }
+        }
+        let [a, b, c] = created.as_slice() else {
+            return Err(KmsError::ServerError(format!(
+                "expected 3 keys: {response}"
+            )));
+        };
+        let attributes = kms
+            .get_attributes(
+                GetAttributes {
+                    unique_identifier: Some(c.clone()),
+                    attribute_reference: None,
+                },
+                &owner,
+            )
+            .await?
+            .attributes;
+        for (link_type, expected) in [
+            (LinkType::ParentLink, a),
+            (LinkType::ChildLink, b),
+            (LinkType::ReplacementObjectLink, c),
+        ] {
+            assert_eq!(
+                attributes.get_link(link_type),
+                Some(LinkedObjectIdentifier::TextString(expected.to_string())),
+                "{link_type:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A batch-relative identifier that designates nothing fails its item with Invalid Field.
+    #[tokio::test]
+    async fn unresolvable_batch_relative_link_fails_with_invalid_field() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let items = vec![
+            create_aes(),
+            link_placeholder(
+                LinkType::ParentLink,
+                LinkedObjectIdentifier::Enumeration(UniqueIdentifierEnumeration::Certify),
+            ),
+            link_placeholder(LinkType::ParentLink, LinkedObjectIdentifier::Index(5)),
+        ]
+        .into_iter()
+        .map(versioned)
+        .collect();
+        let mut request = batch(2, 1, items)?;
+        request.request_header.batch_error_continuation_option =
+            Some(BatchErrorContinuationOption::Continue);
+
+        let response = message(&kms, request, &owner).await?;
+        let [
+            _,
+            ResponseMessageBatchItemVersioned::V21(by_enumeration),
+            ResponseMessageBatchItemVersioned::V21(by_index),
+        ] = response.batch_item.as_slice()
+        else {
+            return Err(KmsError::ServerError(format!(
+                "unexpected response: {response}"
+            )));
+        };
+        for item in [by_enumeration, by_index] {
+            assert_eq!(item.result_status, ResultStatusEnumeration::OperationFailed);
+            assert_eq!(item.result_reason, Some(ErrorReason::Invalid_Field));
+        }
+        Ok(())
+    }
+
+    fn assert_no_rotate_attributes(attributes: &Attributes, context: &str) {
+        assert!(
+            attributes.rotate_automatic.is_none(),
+            "{context}: RotateAutomatic leaked: {:?}",
+            attributes.rotate_automatic
+        );
+        assert!(
+            attributes.rotate_date.is_none(),
+            "{context}: RotateDate leaked: {:?}",
+            attributes.rotate_date
+        );
+        assert!(
+            attributes.rotate_generation.is_none(),
+            "{context}: RotateGeneration leaked: {:?}",
+            attributes.rotate_generation
+        );
+        assert!(
+            attributes.rotate_interval.is_none(),
+            "{context}: RotateInterval leaked: {:?}",
+            attributes.rotate_interval
+        );
+        assert!(
+            attributes.rotate_latest.is_none(),
+            "{context}: RotateLatest leaked: {:?}",
+            attributes.rotate_latest
+        );
+        assert!(
+            attributes.rotate_name.is_none(),
+            "{context}: RotateName leaked: {:?}",
+            attributes.rotate_name
+        );
+        assert!(
+            attributes.rotate_offset.is_none(),
+            "{context}: RotateOffset leaked: {:?}",
+            attributes.rotate_offset
+        );
+    }
+
+    fn assert_has_rotate_attributes(attributes: &Attributes, context: &str) {
+        assert_eq!(attributes.rotate_automatic, Some(true), "{context}");
+        assert_eq!(attributes.rotate_generation, Some(1), "{context}");
+        assert_eq!(attributes.rotate_interval, Some(3600), "{context}");
+        assert_eq!(attributes.rotate_latest, Some(true), "{context}");
+        assert!(attributes.rotate_name.is_some(), "{context}");
+        assert_eq!(attributes.rotate_offset, Some(60), "{context}");
+        assert!(attributes.rotate_date.is_some(), "{context}");
+    }
+
+    async fn create_keyset_aes_key(kms: &KMS, owner: &UserId, keyset_uid: &str) -> KResult<String> {
+        let mut create = Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes: Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+                ),
+                nist_key_type: Some(NistKeyType::SymmetricDataEncryptionKey),
+                protection_period: Some(86_400),
+                unique_identifier: Some(UniqueIdentifier::TextString(keyset_uid.to_owned())),
+                rotate_name: Some(RotateName::text(keyset_uid)),
+                ..Attributes::default()
+            },
+            protection_storage_masks: None,
+        };
+        create.attributes.activation_date = Some(time_normalize()?);
+        kms.create(create, owner).await?;
+        let rekeyed = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(keyset_uid.to_owned())),
+                    ..Default::default()
+                },
+                owner,
+            )
+            .await?;
+        let rekeyed_uid = rekeyed.unique_identifier.to_string();
+        for attr in [
+            Attribute::RotateInterval(3600),
+            Attribute::RotateOffset(60),
+            Attribute::RotateAutomatic(true),
+        ] {
+            kms.set_attribute(
+                SetAttribute {
+                    unique_identifier: Some(UniqueIdentifier::TextString(rekeyed_uid.clone())),
+                    new_attribute: attr,
+                },
+                owner,
+            )
+            .await?;
+        }
+        Ok(rekeyed_uid)
+    }
+
+    #[tokio::test]
+    async fn kmip_2_0_strips_rotate_attributes_while_2_1_keeps_them() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("kmip20-rotate-filter@example.com");
+        let keyset_uid = format!("keyset-20-{}", uuid::Uuid::new_v4().simple());
+        let uid = create_keyset_aes_key(&kms, &owner, &keyset_uid).await?;
+        let id = UniqueIdentifier::TextString(uid.clone());
+
+        let reqs = || {
+            vec![
+                versioned(Operation::GetAttributes(GetAttributes {
+                    unique_identifier: Some(id.clone()),
+                    attribute_reference: None,
+                })),
+                versioned(Operation::GetAttributes(GetAttributes {
+                    unique_identifier: Some(id.clone()),
+                    attribute_reference: Some(vec![
+                        AttributeReference::Standard(Tag::RotateName),
+                        AttributeReference::Standard(Tag::RotateGeneration),
+                        AttributeReference::Standard(Tag::NISTKeyType),
+                    ]),
+                })),
+                versioned(Operation::GetAttributeList(GetAttributeList {
+                    unique_identifier: Some(id.clone()),
+                })),
+                versioned(Operation::Get(Get {
+                    unique_identifier: Some(id.clone()),
+                    ..Default::default()
+                })),
+                versioned(Operation::Export(Export {
+                    unique_identifier: Some(id.clone()),
+                    ..Default::default()
+                })),
+            ]
+        };
+
+        let resp_2_0 = message(&kms, batch(2, 0, reqs())?, &owner).await?;
+        assert_eq!(
+            resp_2_0
+                .response_header
+                .protocol_version
+                .protocol_version_minor,
+            0
+        );
+        let [
+            ResponseMessageBatchItemVersioned::V21(ga_default_20),
+            ResponseMessageBatchItemVersioned::V21(ga_explicit_20),
+            ResponseMessageBatchItemVersioned::V21(gal_20),
+            ResponseMessageBatchItemVersioned::V21(get_20),
+            ResponseMessageBatchItemVersioned::V21(export_20),
+        ] = resp_2_0.batch_item.as_slice()
+        else {
+            return Err(KmsError::ServerError("unexpected 2.0 response".to_owned()));
+        };
+        let Some(Operation::GetAttributesResponse(ga_default_20)) = &ga_default_20.response_payload
+        else {
+            return Err(KmsError::ServerError(
+                "missing GetAttributesResponse".to_owned(),
+            ));
+        };
+        assert_no_rotate_attributes(&ga_default_20.attributes, "2.0 default GetAttributes");
+        assert_eq!(
+            ga_default_20.attributes.nist_key_type,
+            Some(NistKeyType::SymmetricDataEncryptionKey)
+        );
+        assert_eq!(ga_default_20.attributes.protection_period, Some(86_400));
+        assert!(ga_default_20.attributes.short_unique_identifier.is_some());
+
+        let Some(Operation::GetAttributesResponse(ga_explicit_20)) =
+            &ga_explicit_20.response_payload
+        else {
+            return Err(KmsError::ServerError(
+                "missing explicit GetAttributesResponse".to_owned(),
+            ));
+        };
+        assert_no_rotate_attributes(&ga_explicit_20.attributes, "2.0 explicit GetAttributes");
+        assert_eq!(
+            ga_explicit_20.attributes.nist_key_type,
+            Some(NistKeyType::SymmetricDataEncryptionKey)
+        );
+
+        let Some(Operation::GetAttributeListResponse(gal_20)) = &gal_20.response_payload else {
+            return Err(KmsError::ServerError(
+                "missing GetAttributeListResponse".to_owned(),
+            ));
+        };
+        let refs_20 = gal_20
+            .attribute_references
+            .as_deref()
+            .ok_or_else(|| KmsError::ServerError("missing refs".to_owned()))?;
+        for rotate_tag in [
+            Tag::RotateAutomatic,
+            Tag::RotateDate,
+            Tag::RotateGeneration,
+            Tag::RotateInterval,
+            Tag::RotateLatest,
+            Tag::RotateName,
+            Tag::RotateOffset,
+        ] {
+            assert!(
+                !refs_20.contains(&AttributeReference::Standard(rotate_tag)),
+                "2.0 GetAttributeList leaked {rotate_tag:?}"
+            );
+        }
+        assert!(refs_20.contains(&AttributeReference::Standard(Tag::NISTKeyType)));
+        assert!(refs_20.contains(&AttributeReference::Standard(Tag::ShortUniqueIdentifier)));
+
+        let Some(Operation::GetResponse(get_20)) = &get_20.response_payload else {
+            return Err(KmsError::ServerError("missing GetResponse".to_owned()));
+        };
+        if let Some(KeyValue::Structure {
+            attributes: Some(kv_attrs),
+            ..
+        }) = &get_20.object.key_block()?.key_value
+        {
+            assert_no_rotate_attributes(kv_attrs, "2.0 Get KeyValue");
+        }
+
+        let Some(Operation::ExportResponse(export_20)) = &export_20.response_payload else {
+            return Err(KmsError::ServerError("missing ExportResponse".to_owned()));
+        };
+        assert_no_rotate_attributes(&export_20.attributes, "2.0 Export top-level");
+        assert_eq!(
+            export_20.attributes.nist_key_type,
+            Some(NistKeyType::SymmetricDataEncryptionKey)
+        );
+        if let Some(KeyValue::Structure {
+            attributes: Some(kv_attrs),
+            ..
+        }) = &export_20.object.key_block()?.key_value
+        {
+            assert_no_rotate_attributes(kv_attrs, "2.0 Export KeyValue");
+        }
+
+        // Control: KMIP 2.1 keeps all Rotate* attributes across all four operations.
+        let resp_2_1 = message(&kms, batch(2, 1, reqs())?, &owner).await?;
+        let [
+            ResponseMessageBatchItemVersioned::V21(ga_default_21),
+            ResponseMessageBatchItemVersioned::V21(ga_explicit_21),
+            ResponseMessageBatchItemVersioned::V21(gal_21),
+            ResponseMessageBatchItemVersioned::V21(get_21),
+            ResponseMessageBatchItemVersioned::V21(export_21),
+        ] = resp_2_1.batch_item.as_slice()
+        else {
+            return Err(KmsError::ServerError("unexpected 2.1 response".to_owned()));
+        };
+        let Some(Operation::GetAttributesResponse(ga_default_21)) = &ga_default_21.response_payload
+        else {
+            return Err(KmsError::ServerError(
+                "missing 2.1 GetAttributesResponse".to_owned(),
+            ));
+        };
+        assert_has_rotate_attributes(&ga_default_21.attributes, "2.1 default GetAttributes");
+        let Some(Operation::GetAttributesResponse(ga_explicit_21)) =
+            &ga_explicit_21.response_payload
+        else {
+            return Err(KmsError::ServerError(
+                "missing 2.1 explicit GetAttributesResponse".to_owned(),
+            ));
+        };
+        assert_eq!(
+            ga_explicit_21.attributes.rotate_name,
+            Some(RotateName::text(&keyset_uid))
+        );
+        let Some(Operation::GetAttributeListResponse(gal_21)) = &gal_21.response_payload else {
+            return Err(KmsError::ServerError(
+                "missing 2.1 GetAttributeListResponse".to_owned(),
+            ));
+        };
+        let refs_21 = gal_21
+            .attribute_references
+            .as_deref()
+            .ok_or_else(|| KmsError::ServerError("missing 2.1 refs".to_owned()))?;
+        assert!(refs_21.contains(&AttributeReference::Standard(Tag::RotateName)));
+        let Some(Operation::GetResponse(get_21)) = &get_21.response_payload else {
+            return Err(KmsError::ServerError("missing 2.1 GetResponse".to_owned()));
+        };
+        let Some(KeyValue::Structure {
+            attributes: Some(kv_attrs),
+            ..
+        }) = &get_21.object.key_block()?.key_value
+        else {
+            return Err(KmsError::ServerError(
+                "missing 2.1 Get KeyValue attrs".to_owned(),
+            ));
+        };
+        assert!(kv_attrs.rotate_name.is_some());
+        let Some(Operation::ExportResponse(export_21)) = &export_21.response_payload else {
+            return Err(KmsError::ServerError(
+                "missing 2.1 ExportResponse".to_owned(),
+            ));
+        };
+        assert_has_rotate_attributes(&export_21.attributes, "2.1 Export top-level");
+
+        // Regression: the first unwrapped KMIP 2.0 Get on a fresh key persists `Fresh = false`
+        // without erasing stored Rotate* metadata in the database.
+        let fresh_uid = format!("fresh-20-{}", uuid::Uuid::new_v4().simple());
+        kms.create(
+            Create {
+                object_type: ObjectType::SymmetricKey,
+                attributes: Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(256),
+                    cryptographic_usage_mask: Some(
+                        CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+                    ),
+                    activation_date: Some(time_normalize()?),
+                    fresh: Some(true),
+                    unique_identifier: Some(UniqueIdentifier::TextString(fresh_uid.clone())),
+                    rotate_name: Some(RotateName::text(&fresh_uid)),
+                    ..Attributes::default()
+                },
+                protection_storage_masks: None,
+            },
+            &owner,
+        )
+        .await?;
+        let fresh_id = UniqueIdentifier::TextString(fresh_uid.clone());
+        let fresh_get_20 = message(
+            &kms,
+            batch(
+                2,
+                0,
+                vec![versioned(Operation::Get(Get {
+                    unique_identifier: Some(fresh_id.clone()),
+                    ..Default::default()
+                }))],
+            )?,
+            &owner,
+        )
+        .await?;
+        let ResponseMessageBatchItemVersioned::V21(fresh_item) = &fresh_get_20.batch_item[0] else {
+            return Err(KmsError::ServerError("unexpected 2.0 fresh Get".to_owned()));
+        };
+        assert_eq!(fresh_item.result_status, ResultStatusEnumeration::Success);
+        let stored_after_20 = kms
+            .get_attributes(GetAttributes::from(fresh_uid.as_str()), &owner)
+            .await?
+            .attributes;
+        assert_eq!(stored_after_20.fresh, Some(false));
+        assert_eq!(
+            stored_after_20.rotate_name,
+            Some(RotateName::text(&fresh_uid))
+        );
+        assert_eq!(stored_after_20.rotate_generation, Some(0));
+        assert_eq!(stored_after_20.rotate_latest, Some(true));
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mandatory_async_is_refused_without_executing_or_burning_tickets() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("async-mandatory@example.com");
+
+        // Issue a 1-use Login ticket so we can verify Mandatory async does not consume it.
+        let login = super::super::login::login(
+            &kms,
+            &Login {
+                lease_time: Some(
+                    cosmian_kms_server_database::reexport::cosmian_kmip::ttlv::Interval(3600),
+                ),
+                request_count: Some(1),
+                ..Default::default()
+            },
+            &owner,
+        )?;
+        let ticket = Ticket {
+            ticket_type: TicketType::Login,
+            ticket_value: login.ticket.ticket_value,
+        };
+
+        for minor in [0, 1] {
+            let uid = format!("should-not-exist-2-{minor}");
+            let mut create = create_aes();
+            if let Operation::Create(ref mut req) = create {
+                req.attributes.unique_identifier = Some(UniqueIdentifier::TextString(uid.clone()));
+            }
+            let mut item1 = RequestMessageBatchItem::new(create);
+            item1.unique_batch_item_id = Some(vec![1]);
+            let mut item2 = RequestMessageBatchItem::new(Operation::Query(Query::default()));
+            item2.unique_batch_item_id = Some(vec![2]);
+
+            let mut req = batch(
+                2,
+                minor,
+                vec![
+                    RequestMessageBatchItemVersioned::V21(Box::new(item1)),
+                    RequestMessageBatchItemVersioned::V21(Box::new(item2)),
+                ],
+            )?;
+            req.request_header.asynchronous_indicator = Some(AsynchronousIndicator::Mandatory);
+            req.request_header.client_correlation_value = Some("corr-async".to_owned());
+            req.request_header.batch_error_continuation_option =
+                Some(BatchErrorContinuationOption::Stop);
+            req.request_header.authentication = Some(Authentication {
+                credential: vec![Credential {
+                    credential_type: CredentialType::Ticket,
+                    credential_value: CredentialValue::Ticket {
+                        ticket: ticket.clone(),
+                    },
+                }],
+            });
+
+            let response = message(&kms, req, &owner).await?;
+            assert_eq!(
+                response.response_header.protocol_version,
+                ProtocolVersion {
+                    protocol_version_major: 2,
+                    protocol_version_minor: minor,
+                }
+            );
+            assert_eq!(response.response_header.batch_count, 2);
+            assert_eq!(
+                response.response_header.client_correlation_value.as_deref(),
+                Some("corr-async")
+            );
+            assert_eq!(response.batch_item.len(), 2);
+            for (idx, expected_op) in [
+                (0, OperationEnumeration::Create),
+                (1, OperationEnumeration::Query),
+            ] {
+                let ResponseMessageBatchItemVersioned::V21(item) = &response.batch_item[idx] else {
+                    return Err(KmsError::ServerError("expected V21 batch item".to_owned()));
+                };
+                assert_eq!(item.operation, Some(expected_op));
+                assert_eq!(
+                    item.unique_batch_item_id.as_deref(),
+                    Some([u8::try_from(idx + 1)?].as_slice())
+                );
+                assert_eq!(item.result_status, ResultStatusEnumeration::OperationFailed);
+                assert_eq!(item.result_reason, Some(ErrorReason::Feature_Not_Supported));
+                assert!(item.asynchronous_correlation_value.is_none());
+                assert!(item.response_payload.is_none());
+            }
+            assert!(kms.database.retrieve_object(&uid).await?.is_none());
+        }
+
+        // Ticket still has its single allowed request: Optional runs synchronously and uses it.
+        let mut ok_req = batch(2, 1, vec![versioned(create_aes())])?;
+        ok_req.request_header.asynchronous_indicator = Some(AsynchronousIndicator::Optional);
+        ok_req.request_header.authentication = Some(Authentication {
+            credential: vec![Credential {
+                credential_type: CredentialType::Ticket,
+                credential_value: CredentialValue::Ticket {
+                    ticket: ticket.clone(),
+                },
+            }],
+        });
+        let ok_resp = message(&kms, ok_req, &owner).await?;
+        let ResponseMessageBatchItemVersioned::V21(first) = &ok_resp.batch_item[0] else {
+            return Err(KmsError::ServerError("expected V21 batch item".to_owned()));
+        };
+        assert_eq!(first.result_status, ResultStatusEnumeration::Success);
+        assert!(first.asynchronous_correlation_value.is_none());
+
+        // Prohibited also runs synchronously (next request without exhausted ticket).
+        let mut prohibited_req = batch(2, 1, vec![versioned(create_aes())])?;
+        prohibited_req.request_header.asynchronous_indicator =
+            Some(AsynchronousIndicator::Prohibited);
+        let prohibited_resp = message(&kms, prohibited_req, &owner).await?;
+        let ResponseMessageBatchItemVersioned::V21(first) = &prohibited_resp.batch_item[0] else {
+            return Err(KmsError::ServerError("expected V21 batch item".to_owned()));
+        };
+        assert_eq!(first.result_status, ResultStatusEnumeration::Success);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn kmip_2_0_wrapped_get_and_export_strip_rotate_attributes() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::{
+            cosmian_kmip::{
+                kmip_0::kmip_types::BlockCipherMode,
+                kmip_2_1::{
+                    kmip_data_structures::KeyWrappingSpecification,
+                    kmip_types::{
+                        CryptographicParameters, EncodingOption, EncryptionKeyInformation,
+                        WrappingMethod,
+                    },
+                },
+            },
+            cosmian_kms_crypto::crypto::wrap::unwrap_key_block,
+        };
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("kmip20-wrapped-rotate@example.com");
+        let keyset_uid = format!("wrapped-keyset-20-{}", uuid::Uuid::new_v4().simple());
+        let target_uid = create_keyset_aes_key(&kms, &owner, &keyset_uid).await?;
+
+        let wrap_uid = format!("wrap-kek-{}", uuid::Uuid::new_v4().simple());
+        let kek_create = Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes: Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::WrapKey | CryptographicUsageMask::UnwrapKey,
+                ),
+                activation_date: Some(time_normalize()?),
+                unique_identifier: Some(UniqueIdentifier::TextString(wrap_uid.clone())),
+                ..Attributes::default()
+            },
+            protection_storage_masks: None,
+        };
+        kms.create(kek_create, &owner).await?;
+        let kek_object = kms.get(Get::from(wrap_uid.as_str()), &owner).await?.object;
+
+        let kws = KeyWrappingSpecification {
+            wrapping_method: WrappingMethod::Encrypt,
+            encryption_key_information: Some(EncryptionKeyInformation {
+                unique_identifier: UniqueIdentifier::TextString(wrap_uid),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    block_cipher_mode: Some(BlockCipherMode::AESKeyWrapPadding),
+                    ..Default::default()
+                }),
+            }),
+            mac_or_signature_key_information: None,
+            attribute_name: None,
+            encoding_option: Some(EncodingOption::TTLVEncoding),
+        };
+
+        let make_reqs = || {
+            vec![
+                versioned(Operation::Get(Get {
+                    unique_identifier: Some(UniqueIdentifier::TextString(target_uid.clone())),
+                    key_wrapping_specification: Some(kws.clone()),
+                    ..Default::default()
+                })),
+                versioned(Operation::Export(Export {
+                    unique_identifier: Some(UniqueIdentifier::TextString(target_uid.clone())),
+                    key_wrapping_specification: Some(kws.clone()),
+                    ..Default::default()
+                })),
+            ]
+        };
+
+        let resp_2_0 = message(&kms, batch(2, 0, make_reqs())?, &owner).await?;
+        let [
+            ResponseMessageBatchItemVersioned::V21(get_20),
+            ResponseMessageBatchItemVersioned::V21(export_20),
+        ] = resp_2_0.batch_item.as_slice()
+        else {
+            return Err(KmsError::ServerError(
+                "unexpected 2.0 wrapped response".to_owned(),
+            ));
+        };
+        let Some(Operation::GetResponse(get_20)) = &get_20.response_payload else {
+            return Err(KmsError::ServerError("missing GetResponse".to_owned()));
+        };
+        let mut get_20_obj = get_20.object.clone();
+        unwrap_key_block(get_20_obj.key_block_mut()?, &kek_object)?;
+        if let Some(KeyValue::Structure {
+            attributes: Some(attrs),
+            ..
+        }) = &get_20_obj.key_block()?.key_value
+        {
+            assert_no_rotate_attributes(attrs, "2.0 wrapped Get inner KeyValue");
+        } else {
+            return Err(KmsError::ServerError(
+                "missing unwrapped KeyValue attributes".to_owned(),
+            ));
+        }
+
+        let Some(Operation::ExportResponse(export_20)) = &export_20.response_payload else {
+            return Err(KmsError::ServerError("missing ExportResponse".to_owned()));
+        };
+        assert_no_rotate_attributes(&export_20.attributes, "2.0 wrapped Export top-level");
+        let mut export_20_obj = export_20.object.clone();
+        unwrap_key_block(export_20_obj.key_block_mut()?, &kek_object)?;
+        if let Some(KeyValue::Structure {
+            attributes: Some(attrs),
+            ..
+        }) = &export_20_obj.key_block()?.key_value
+        {
+            assert_no_rotate_attributes(attrs, "2.0 wrapped Export inner KeyValue");
+        } else {
+            return Err(KmsError::ServerError(
+                "missing unwrapped Export KeyValue attributes".to_owned(),
+            ));
+        }
+
+        // Control: KMIP 2.1 wrapped Get still preserves Rotate* attributes inside KeyValue.
+        let resp_2_1 = message(&kms, batch(2, 1, make_reqs())?, &owner).await?;
+        let ResponseMessageBatchItemVersioned::V21(get_21) = &resp_2_1.batch_item[0] else {
+            return Err(KmsError::ServerError(
+                "unexpected 2.1 wrapped response".to_owned(),
+            ));
+        };
+        let Some(Operation::GetResponse(get_21)) = &get_21.response_payload else {
+            return Err(KmsError::ServerError("missing 2.1 GetResponse".to_owned()));
+        };
+        let mut get_21_obj = get_21.object.clone();
+        unwrap_key_block(get_21_obj.key_block_mut()?, &kek_object)?;
+        let Some(KeyValue::Structure {
+            attributes: Some(attrs_21),
+            ..
+        }) = &get_21_obj.key_block()?.key_value
+        else {
+            return Err(KmsError::ServerError(
+                "missing 2.1 unwrapped KeyValue attributes".to_owned(),
+            ));
+        };
+        assert_has_rotate_attributes(attrs_21, "2.1 wrapped Get inner KeyValue");
+
+        Ok(())
+    }
 }

@@ -20,6 +20,7 @@ use crate::{
             offset_date_time_deserializer::OffsetDateTimeDeserializer, peek_structure_child,
             untagged_enum_walker::UntaggedEnumWalker,
         },
+        normalize_locate_date_ranges,
         tags::BYTE_LIKE_TAGS,
     },
 };
@@ -31,12 +32,13 @@ use crate::{
 /// case, the tag is the name of the variant.
 ///
 /// #see `Object::post_fix()`
-pub fn from_ttlv<'a, T>(s: TTLV) -> Result<T>
+pub fn from_ttlv<'a, T>(s: &TTLV) -> Result<T>
 where
     T: Deserialize<'a>,
 {
     trace!("from_ttlv: {s:?}");
-    let mut deserializer = TtlvDeserializer::from_ttlv(s);
+    let s = normalize_locate_date_ranges(s)?;
+    let mut deserializer = TtlvDeserializer::from_ttlv(&s);
     T::deserialize(&mut deserializer)
 }
 
@@ -51,9 +53,9 @@ pub(super) enum MapAccessState {
 }
 
 #[derive(Debug)]
-pub struct TtlvDeserializer {
+pub struct TtlvDeserializer<'a> {
     /// The current TTLV being deserialized
-    pub(super) current: TTLV,
+    pub(super) current: &'a TTLV,
     /// The current child index in a structure being deserialized.
     /// Arrays in TTLV are represented as structures with children holding the array values
     /// The child index is also used in Enums deserialization to differentiate between the tag and the variant
@@ -71,9 +73,9 @@ pub struct TtlvDeserializer {
     pub(super) at_root: RwLock<bool>,
 }
 
-impl TtlvDeserializer {
+impl<'a> TtlvDeserializer<'a> {
     #[must_use]
-    pub const fn from_ttlv(root: TTLV) -> Self {
+    pub const fn from_ttlv(root: &'a TTLV) -> Self {
         Self {
             current: root,
             child_index: 0,
@@ -83,13 +85,14 @@ impl TtlvDeserializer {
     }
 
     /// Peek the element that will be fetched next
-    pub(super) fn peek_element(&self) -> Result<&TTLV> {
+    pub(super) fn peek_element(&self) -> Result<&'a TTLV> {
+        let current = self.current;
         // if we are at root, we want to look at the current value
         if *self.at_root.read().context("Failed to lock at_root")? {
-            return Ok(&self.current);
+            return Ok(current);
         }
         // unwrap the structure if within a structure and get the child
-        match &self.current.value {
+        match &current.value {
             TTLValue::Structure(children) => {
                 // get the child at the child index
                 let child = children.get(self.child_index).ok_or_else(|| {
@@ -100,13 +103,13 @@ impl TtlvDeserializer {
                 })?;
                 Ok(child)
             }
-            _ => Ok(&self.current),
+            _ => Ok(current),
         }
     }
 
     /// Fetch the element that will be deserialized next
     /// Updates the `at_root` status if the deserializer is at the root
-    fn fetch_element(&self) -> Result<&TTLV> {
+    fn fetch_element(&self) -> Result<&'a TTLV> {
         let element = self.peek_element()?;
         // When we have fetched the value of en element at root,
         // we need to set the at_root status to false
@@ -122,8 +125,17 @@ impl TtlvDeserializer {
     }
 }
 
-impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
+impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
     type Error = TtlvError;
+
+    // TTLV is a binary, non-human-readable format.
+    // Returning false ensures that types like `time::OffsetDateTime` use their
+    // binary serde path (`deserialize_tuple`) rather than the human-readable
+    // path (`deserialize_any` → `visit_i64`), regardless of which `time`
+    // features are enabled workspace-wide.
+    fn is_human_readable(&self) -> bool {
+        false
+    }
 
     // Look at the input data to decide what Serde data model type to
     // deserialize as. Not all data formats are able to support this operation.
@@ -140,7 +152,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
             "deserialize_any: map access state: {:?}, index: {}, child: {:?}",
             self.map_state,
             self.child_index,
-            peek_structure_child(&self.current, self.child_index)
+            peek_structure_child(self.current, self.child_index)
         );
         // fetch the element
         // If the deserializer is at the root, the current TTLV is the root TTLV
@@ -163,7 +175,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                 // if the TTLV value is a BigInt, the deserializer is attempting to deserialize the value
                 // by converting the BigInt to u32
                 trace!("deserialize_any value of BigInt: {:?}", bi);
-                let seq_access = KmipBigIntDeserializer::instantiate(bi)?;
+                let seq_access = KmipBigIntDeserializer::instantiate(bi);
                 visitor.visit_seq(seq_access)
             }
             TTLValue::Structure(child_array) => {
@@ -171,11 +183,32 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                 // if the TTLV value is a Structure, we will deserialize it using the StructureWalker
                 // which will iterate over the children of the structure as it were a map of properties to values
                 visitor.visit_map(StructureWalker::new(&mut TtlvDeserializer {
-                    current: element.clone(),
+                    current: element,
                     child_index: 0,
                     map_state: MapAccessState::None,
                     at_root: RwLock::new(false),
                 }))
+            }
+            // A Linked Object Identifier is a Text String, an Enumeration or an Integer (KMIP 2.1
+            // Unique Identifier encodings). The untagged enum cannot tell them apart from what
+            // `deserialize_any` offers: an Integer is an index (possibly negative), never an
+            // enumeration code, and a named Enumeration is not a Text String.
+            TTLValue::Integer(v) if element.tag == "LinkedObjectIdentifier" => {
+                visitor.visit_i32(*v)
+            }
+            TTLValue::Enumeration(e)
+                if element.tag == "LinkedObjectIdentifier" && !e.name.is_empty() =>
+            {
+                use std::str::FromStr;
+                type Designator = kmip_2_1::kmip_types::UniqueIdentifierEnumeration;
+                // The enumeration code of the name, found without an `as` cast (denied here).
+                let code = Designator::from_str(&e.name).ok().and_then(|designator| {
+                    (0..=u32::from(u8::MAX)).find(|n| Designator::from_repr(*n) == Some(designator))
+                });
+                match code {
+                    Some(code) => visitor.visit_u32(code),
+                    None => visitor.visit_str(&e.name),
+                }
             }
             TTLValue::Integer(v) => u32::try_from(*v).map_or_else(
                 |_| {
@@ -200,7 +233,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
             }
             TTLValue::ByteString(b) => {
                 // if the TTLV value is a ByteString, the deserializer is attempting to deserialize the value
-                visitor.visit_seq(&mut ByteStringDeserializer::new(&self.current.tag, b))
+                visitor.visit_seq(&mut ByteStringDeserializer::new(b))
             }
             TTLValue::DateTime(dt) => {
                 // if the TTLV value is a DateTime, the deserializer is attempting to deserialize the value
@@ -363,12 +396,12 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
         trace!(
             "deserialize_u32: state: {}: {:?}",
             self.child_index,
-            peek_structure_child(&self.current, self.child_index)
+            peek_structure_child(self.current, self.child_index)
         );
         match &self.fetch_element()?.value {
             TTLValue::BigInteger(bi) => {
                 // Deserialize digits of a BigInteger as a sequence of u32 values
-                bi.to_u32_digits()?
+                bi.to_u32_digits()
                     .1
                     .get(self.child_index)
                     .ok_or_else(|| TtlvError::from("BigInt conversion error"))
@@ -447,7 +480,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
         trace!(
             "deserialize_u64: state:  {}: {:?}",
             self.child_index,
-            peek_structure_child(&self.current, self.child_index)
+            peek_structure_child(self.current, self.child_index)
         );
         if let TTLValue::LongInteger(i) = &self.fetch_element()?.value {
             if *i < 0 {
@@ -504,7 +537,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
         V: Visitor<'de>,
     {
         trace!("deserialize_char: state:  {:?}", self.current);
-        unimplemented!("deserialize_char");
+        Err(TtlvError::from("char is not supported in KMIP"))
     }
 
     // Refer to the "Understanding deserializer lifetimes" page for information
@@ -525,7 +558,8 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
             return visitor.visit_str(&element.tag);
         }
         if let TTLValue::TextString(s) = &element.value {
-            trace!("... text string: value: {}", s);
+            // never log the value: it can be a credential password (see `SECRET_LEAF_TAGS`)
+            trace!("... text string: value of {} chars", s.len());
             visitor.visit_str(s)
         } else if let TTLValue::ByteString(bytes) = &element.value {
             // Some KMIP 2.1 interop vectors encode ShortUniqueIdentifier as a ByteString even though
@@ -560,7 +594,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                     "... coerced {} Enumeration(name={}) -> string",
                     element.tag, e.name
                 );
-                return visitor.visit_string(e.name.clone());
+                return visitor.visit_str(&e.name);
             }
             let actual = if e.name.is_empty() {
                 "Enumeration(code)"
@@ -571,6 +605,14 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                 "deserialize_str: expected a TextString value in TTLV; tag='{}' actual={}",
                 element.tag, actual
             )))
+        } else if let (TTLValue::DateTime(date), "ValidityTime" | "ValidityDate") =
+            (&element.value, &*element.tag)
+        {
+            // The Validity fields are modelled as ASN.1 time strings: read a Date-Time as RFC 3339.
+            let formatted = date
+                .format(&time::format_description::well_known::Rfc3339)
+                .map_err(|e| TtlvError::from(e.to_string()))?;
+            visitor.visit_string(formatted)
         } else if let TTLValue::Integer(i) = &element.value {
             // KMIP 2.1 allows Unique Identifier (and Linked Object Identifier) to be Integer.
             // If the target expects a string, coerce by rendering the integer.
@@ -636,13 +678,13 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
         visitor.visit_bytes(bytes)
     }
 
-    #[instrument(level = "trace", skip(self, _visitor))]
-    fn deserialize_byte_buf<V>(self, _visitor: V) -> Result<V::Value>
+    #[instrument(level = "trace", skip(self, visitor))]
+    fn deserialize_byte_buf<V>(self, visitor: V) -> Result<V::Value>
     where
         V: Visitor<'de>,
     {
         trace!("deserialize_bytes_buff: state:  {:?}", self.current);
-        unimplemented!("deserialize_byte_buf");
+        self.deserialize_bytes(visitor)
     }
 
     #[instrument(level = "trace", skip(self, visitor))]
@@ -707,17 +749,20 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
         trace!(
             "deserialize_seq: child index: {}: {:?}",
             self.child_index,
-            peek_structure_child(&self.current, self.child_index)
+            peek_structure_child(self.current, self.child_index)
         );
-        let element = self.fetch_element()?.clone();
+        let element = self.fetch_element()?;
         if let TTLValue::BigInteger(bi) = &element.value {
-            trace!("   ... assuming deserialization of BigInteger: {:?}", bi);
-            let seq_access = KmipBigIntDeserializer::instantiate(bi)?;
+            trace!("   ... assuming deserialization of BigInteger: {bi:?}");
+            let seq_access = KmipBigIntDeserializer::instantiate(bi);
             return visitor.visit_seq(seq_access);
         }
         if let TTLValue::ByteString(bs) = &element.value {
-            trace!("   ... assuming deserialization of ByteString: {:?}", bs);
-            let deserializer = ByteStringDeserializer::new(&element.tag, bs);
+            trace!(
+                "   ... assuming deserialization of ByteString: <{} bytes>",
+                bs.len()
+            );
+            let deserializer = ByteStringDeserializer::new(bs);
             return visitor.visit_seq(deserializer);
         }
 
@@ -744,7 +789,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                     _ => false,
                 }
             }
-            if BYTE_LIKE_TAGS.contains(&element.tag.as_str()) {
+            if BYTE_LIKE_TAGS.contains(&&*element.tag) {
                 let mut buf: Vec<u8> = Vec::new();
                 let all_byte_like = children.iter().all(|ch| collect_bytes(ch, &mut buf));
                 if all_byte_like {
@@ -753,14 +798,15 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                         buf.len(),
                         element.tag
                     );
-                    let deserializer = ByteStringDeserializer::new(&element.tag, &buf);
+                    let deserializer = ByteStringDeserializer::new(&buf);
                     return visitor.visit_seq(deserializer);
                 }
             }
         }
 
         // Default: array deserialization using the parent structure context
-        match self.current.value.clone() {
+        let current = self.current;
+        match &current.value {
             TTLValue::Structure(children) => {
                 let tag = &children
                     .get(self.child_index)
@@ -772,7 +818,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                     })?
                     .tag;
                 trace!("   ... deserializing transparent seq with tag: {tag}");
-                let seq_access = ArrayDeserializer::new(self, tag, &children);
+                let seq_access = ArrayDeserializer::new(self, tag, children);
                 visitor.visit_seq(seq_access)
             }
             x => Err(TtlvError::from(format!("unexpected {x:?} value in TTLV"))),
@@ -789,22 +835,17 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
             "deserialize_tuple: child index: {}, current :  {:?}",
             self.child_index, self.current
         );
-        // The only reason this is called is to deserialize BigInt
         match &self.fetch_element()?.value {
-            // if the TTLV value is a BigInt, the deserializer is attempting to deserialize the value
-            // by converting the BigInt to u32
+            // BigInt: represent as a sequence of (sign, magnitude) u32 chunks
             TTLValue::BigInteger(bi) => {
-                let seq_access = KmipBigIntDeserializer::instantiate(bi)?;
+                let seq_access = KmipBigIntDeserializer::instantiate(bi);
                 visitor.visit_seq(seq_access)
             }
+            // DateTime: `OffsetDateTime::deserialize` calls `deserialize_tuple(9, …)`
+            // because `is_human_readable()` returns `false` on this deserializer.
+            // The visitor expects `visit_seq` with the 9 components in order:
+            // (year, ordinal, hour, minute, second, nanosecond, offset_h, offset_m, offset_s).
             TTLValue::DateTime(dt) => {
-                // if human_readable is not on the deserializer and the `time` crate (feature serde-human-readable),
-                // `deserialize_tuple` will be called on the deserializer
-                // see <https://github.com/time-rs/time/blob/main/time/src/serde/mod.rs#L320>
-                // The `OffsetDateTime` visitor expects calls to `visit_seq` passing all the elements
-                // og the tuple in order (year, day of year, hour, etc..)
-                // see <https://github.com/time-rs/time/blob/main/time/src/serde/visitor.rs#L80>
-
                 let seq_access = OffsetDateTimeDeserializer::new(&self.current.tag, *dt);
                 visitor.visit_seq(seq_access)
             }
@@ -827,7 +868,9 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
             "deserialize_tuple_struct: name: {name}, len: {len},  state:  {:?}",
             self.current
         );
-        unimplemented!("deserialize_tuple_struct");
+        Err(TtlvError::from(format!(
+            "tuple struct {name} is not supported in KMIP"
+        )))
     }
 
     /// There is no such thing as the concept of a Map in KMIP.
@@ -892,7 +935,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
             element
         );
         visitor.visit_map(UntaggedEnumWalker::new(&mut TtlvDeserializer {
-            current: element.clone(),
+            current: element,
             child_index: 0,
             map_state: MapAccessState::None,
             at_root: RwLock::new(true),
@@ -933,19 +976,14 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
             // being deserialized.
             // The deserializer will skip these fields and deserialize the rest of the structure
             trace!("... deserializing an adjacently tagged structure");
-            return visitor.visit_map(AdjacentlyTaggedStructure::new(&TtlvDeserializer {
-                current: element.clone(),
-                child_index: 0,
-                map_state: MapAccessState::None,
-                at_root: RwLock::new(false),
-            }));
+            return visitor.visit_map(AdjacentlyTaggedStructure::new(element));
         }
 
         if let TTLValue::Structure(_) = &element.value {
             // if the TTLV value is a Structure, we will deserialize it using the StructureWalker
             // which will iterate over the children of the structure as it were a map of properties to values
             visitor.visit_map(StructureWalker::new(&mut TtlvDeserializer {
-                current: element.clone(),
+                current: element,
                 child_index: 0,
                 map_state: MapAccessState::None,
                 at_root: RwLock::new(false),
@@ -1002,11 +1040,11 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                         tag: element.tag.clone(),
                         value: TTLValue::Enumeration(KmipEnumerationVariant {
                             value: n,
-                            name: String::new(),
+                            name: "".into(),
                         }),
                     };
                     visitor.visit_enum(EnumWalker::new(&mut TtlvDeserializer {
-                        current: enum_ttlv,
+                        current: &enum_ttlv,
                         child_index: 0,
                         map_state: MapAccessState::None,
                         at_root: RwLock::new(true),
@@ -1025,7 +1063,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                         let mut has_attr_name = false;
                         let mut has_attr_value = false;
                         for c in children {
-                            match c.tag.as_str() {
+                            match &*c.tag {
                                 "VendorIdentification" => has_vendor_id = true,
                                 "AttributeName" => has_attr_name = true,
                                 "AttributeValue" => has_attr_value = true,
@@ -1037,7 +1075,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                                 "... detected VendorAttribute triple children; deserializing element itself as enum variant"
                             );
                             return visitor.visit_enum(EnumWalker::new(&mut TtlvDeserializer {
-                                current: element.clone(),
+                                current: element,
                                 child_index: 0,
                                 map_state: MapAccessState::None,
                                 at_root: RwLock::new(true),
@@ -1050,11 +1088,11 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                         // and may include an optional AttributeIndex.
                         // Prefer AttributeValue if present; otherwise fall back to the single
                         // non-AttributeName child.
-                        let mut attribute_value_child: Option<TTLV> = None;
-                        let mut non_name_candidate: Option<TTLV> = None;
+                        let mut attribute_value_child: Option<&TTLV> = None;
+                        let mut non_name_candidate: Option<&TTLV> = None;
                         for c in children {
                             if c.tag == "AttributeValue" {
-                                attribute_value_child = Some(c.clone());
+                                attribute_value_child = Some(c);
                             } else if c.tag != "AttributeName" {
                                 if non_name_candidate.is_some() && attribute_value_child.is_none() {
                                     return Err(TtlvError::from(format!(
@@ -1062,7 +1100,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                                         element.tag
                                     )));
                                 }
-                                non_name_candidate = Some(c.clone());
+                                non_name_candidate = Some(c);
                             }
                         }
                         let selected = attribute_value_child
@@ -1081,15 +1119,12 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                         }));
                     }
                     visitor.visit_enum(EnumWalker::new(&mut TtlvDeserializer {
-                        current: children
-                            .first()
-                            .ok_or_else(|| {
-                                TtlvError::from(format!(
-                                    "Deserializing an enum of tag: {}: expected a child structure",
-                                    element.tag
-                                ))
-                            })?
-                            .clone(),
+                        current: children.first().ok_or_else(|| {
+                            TtlvError::from(format!(
+                                "Deserializing an enum of tag: {}: expected a child structure",
+                                element.tag
+                            ))
+                        })?,
                         child_index: 0,
                         map_state: MapAccessState::None,
                         at_root: RwLock::new(true),
@@ -1129,9 +1164,12 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
 
         if self.map_state == MapAccessState::Key {
             // if the deserializer is deserializing the key of a map, the tag is the key
-            // except for the corner case of Objects inside another structure, where the key is always "Object"
-            if kmip_2_1::kmip_objects::Object::VARIANTS.contains(&element.tag.as_str())
-                || kmip_1_4::kmip_objects::Object::VARIANTS.contains(&element.tag.as_str())
+            // except for the corner case of Objects inside another structure, where the key is always "Object".
+            // An Object is always a Structure: a scalar value under a tag that is also an Object
+            // name (KMIP 1.x `CertificateRequest`, tag 0x420018) is a regular field.
+            if matches!(element.value, TTLValue::Structure(_))
+                && (kmip_2_1::kmip_objects::Object::VARIANTS.contains(&&*element.tag)
+                    || kmip_1_4::kmip_objects::Object::VARIANTS.contains(&&*element.tag))
             {
                 trace!("... => This is an Object => identifier: key: Object");
                 return visitor.visit_str("Object");
@@ -1157,11 +1195,11 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer {
                 // if the current item is a structure, it may be a KMIP Object
                 // KMIP objects are always present in KMIP structures with "Object" as the property name.
                 // So the deserializer is expecting "Object" as the identifier, not the tag/Object Name
-                if kmip_2_1::kmip_objects::Object::VARIANTS.contains(&element.tag.as_str()) {
+                if kmip_2_1::kmip_objects::Object::VARIANTS.contains(&&*element.tag) {
                     trace!("... structure: 2.1 Object");
                     return visitor.visit_str("Object");
                 }
-                if kmip_1_4::kmip_objects::Object::VARIANTS.contains(&element.tag.as_str()) {
+                if kmip_1_4::kmip_objects::Object::VARIANTS.contains(&&*element.tag) {
                     trace!("... structure: 1.4 Object");
                     return visitor.visit_str("Object");
                 }

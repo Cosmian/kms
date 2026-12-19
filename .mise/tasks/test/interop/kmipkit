@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+#MISE description="KMIPKit verification battery (kmipkit-verify) against the local KMS: TTLV/TLS, TTLV/HTTPS, JSON/HTTPS, KMIP 2.0+2.1"
+#USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="non-fips" {
+#USAGE   choices "fips" "non-fips"
+#USAGE }
+#USAGE flag "-l --link <link>" env="LINK" help="Linkage type" default="static" {
+#USAGE   choices "static" "dynamic"
+#USAGE }
+
+# Runs the external KMIPKit verification battery (`kmipkit-verify`) against a locally-built KMS over
+# binary TTLV on a mutual-TLS socket, TTLV over HTTPS and JSON over HTTPS, for KMIP 2.0 and 2.1.
+# The battery exits 0 whatever the server supports: the task fails only when the run cannot complete
+# or leaves objects on the server. Compare the report with the 5.30.0 baseline by hand.
+
+set -euo pipefail
+
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/kms_build.sh"
+
+kms_init_env "${usage_variant:-non-fips}" "${usage_link:-static}"
+setup_test_logging
+REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"
+[ "$VARIANT" = non-fips ] || skip_test "non-fips only"
+
+KMIPKIT_URL="https://github.com/garaguv/KMIPKit.git"
+# tag rust-v0.4.0; to bump, move the pin to a newer rust-v* tag SHA
+KMIPKIT_SHA="afeb4ed0e5ad36b7aee945f6ab2b6a2f61c8cacb"
+
+require_cmd git
+require_cmd cargo
+require_cmd openssl
+
+_TMP_DIR=""
+cleanup() {
+  kms_stop
+  [ -n "${_TMP_DIR}" ] && rm -rf "${_TMP_DIR}" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+_TMP_DIR=$(mktemp -d /tmp/kmipkit-XXXXXX)
+KMIPKIT_DIR="${_TMP_DIR}/kmipkit"
+CERTS_DIR="${_TMP_DIR}/certs"
+mkdir -p "${KMIPKIT_DIR}" "${CERTS_DIR}"
+
+print_status "Fetching KMIPKit ${KMIPKIT_SHA}..."
+git -C "${KMIPKIT_DIR}" init -q
+git -C "${KMIPKIT_DIR}" remote add origin "${KMIPKIT_URL}"
+# The pinned revision comes from a repository we do not own. An unreachable source is an
+# environment fault, not a defect of the KMS: skip, loudly.
+if ! git -C "${KMIPKIT_DIR}" fetch -q --depth 1 origin "${KMIPKIT_SHA}"; then
+  skip_test "KMIPKit ${KMIPKIT_SHA} is not fetchable from ${KMIPKIT_URL}"
+fi
+git -C "${KMIPKIT_DIR}" checkout -q FETCH_HEAD
+
+print_status "Generating mTLS PKI with KMIPKit's generator..."
+sh "${KMIPKIT_DIR}/verifications/cosmian/certs.sh" "${CERTS_DIR}"
+
+print_status "Building KMS server (${VARIANT})..."
+kms_build_server "${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"}"
+
+HTTP_PORT=$(kms_pick_free_port)
+KMIP_PORT=$(kms_pick_free_port)
+KMS_CONF="${_TMP_DIR}/kms.toml"
+KMS_LOG_FILE="${_TMP_DIR}/kms.log"
+cat >"${KMS_CONF}" <<TOML
+default_username = "admin"
+
+[db]
+database_type  = "sqlite"
+sqlite_path    = "${_TMP_DIR}/db"
+clear_database = true
+
+[http]
+hostname = "127.0.0.1"
+port     = ${HTTP_PORT}
+
+[tls]
+tls_cert_file        = "${CERTS_DIR}/server.crt"
+tls_key_file         = "${CERTS_DIR}/server.key"
+clients_ca_cert_file = "${CERTS_DIR}/ca.crt"
+
+[roles]
+crypto_officer_users            = ["kmipkit"]
+crypto_officer_require_ceremony = false
+
+[socket_server]
+socket_server_start    = true
+socket_server_port     = ${KMIP_PORT}
+socket_server_hostname = "127.0.0.1"
+
+[logging]
+rust_log    = "warn,cosmian_kms_server=info"
+ansi_colors = false
+TOML
+
+print_status "Starting KMS (binary KMIP + mTLS on port ${KMIP_PORT}, HTTPS on ${HTTP_PORT})..."
+"$(get_kms_bin)" --config "${KMS_CONF}" >"${KMS_LOG_FILE}" 2>&1 &
+# shellcheck disable=SC2034 # read by kms_stop in .mise/lib/kms_server.sh
+KMS_PID=$!
+for _port in "${KMIP_PORT}" "${HTTP_PORT}"; do
+  if ! wait_for_port 127.0.0.1 "${_port}" 120; then
+    tail -n 100 "${KMS_LOG_FILE}" || true
+    print_error "KMS did not open port ${_port}"
+  fi
+done
+
+REPORT_DIR="$(get_cargo_target_dir)/kmipkit-report"
+rm -rf "${REPORT_DIR}"
+mkdir -p "${REPORT_DIR}"
+
+print_status "Running kmipkit-verify..."
+if ! (cd "${KMIPKIT_DIR}" &&
+  RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "${REPO_ROOT}/rust-toolchain.toml")" \
+  CARGO_TARGET_DIR="$(get_cargo_target_dir)/kmipkit" \
+    cargo run --locked --release -p kmipkit-verify -- \
+    --host 127.0.0.1 --server-name localhost --tls-port "${KMIP_PORT}" --https-port "${HTTP_PORT}" \
+    --ca "${CERTS_DIR}/ca.crt" --cert "${CERTS_DIR}/client.crt" --key "${CERTS_DIR}/client.key" \
+    --transports ttlv-tls,ttlv-https,json-https --versions 2.0,2.1 --vendor cosmian \
+    --claims verifications/claims/cosmian-kms-5.30.0.claims \
+    --name cosmian-kms-local --output "${REPORT_DIR}"); then
+  tail -n 100 "${KMS_LOG_FILE}" || true
+  print_error "kmipkit-verify failed"
+fi
+sed -n '/^| Configuration |/,/^| \*\*Total/p' "${REPORT_DIR}/cosmian-kms-local-results.md"
+print_success "KMIPKit verification report: ${REPORT_DIR}/cosmian-kms-local-results.md"

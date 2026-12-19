@@ -26,7 +26,7 @@ use crate::crypto::rsa::ckm_rsa_pkcs::ckm_rsa_pkcs_key_wrap;
 use crate::{
     CryptoResultHelper,
     crypto::{
-        FIPS_MIN_SALT_SIZE,
+        FIPS_MIN_SALT_SIZE, KmsRng,
         password_derivation::derive_key_from_password,
         rsa::{
             ckm_rsa_aes_key_wrap::ckm_rsa_aes_key_wrap,
@@ -35,7 +35,7 @@ use crate::{
         symmetric::{
             rfc3394::rfc3394_wrap,
             rfc5649::rfc5649_wrap,
-            symmetric_ciphers::{SymCipher, encrypt, random_nonce},
+            symmetric_ciphers::{SymCipher, aes_gcm_encrypt_generated_iv},
         },
         wrap::common::rsa_parameters,
     },
@@ -73,14 +73,11 @@ fn check_block_cipher_mode_in_encryption_key_information(
     } else if let Some(encryption_key_information) = key_wrapping_specification
         .encryption_key_information
         .as_ref()
-    {
-        if let Some(cryptographic_parameters) =
+        && let Some(cryptographic_parameters) =
             encryption_key_information.cryptographic_parameters.as_ref()
-        {
-            if cryptographic_parameters.block_cipher_mode.is_some() {
-                crypto_bail!("BlockCipherMode is only used for a SymmetricKey object")
-            }
-        }
+        && cryptographic_parameters.block_cipher_mode.is_some()
+    {
+        crypto_bail!("BlockCipherMode is only used for a SymmetricKey object")
     }
     Ok(())
 }
@@ -93,12 +90,14 @@ fn check_block_cipher_mode_in_encryption_key_information(
 /// * `object` - the  object to wrap
 /// * `wrapping_key` - the wrapping key
 /// * `key_wrapping_specification` - the key wrapping specification
+/// * `rng` - the KMS random number generator used for nonces and ephemeral keys
 /// # Returns
 /// * `KResult<()>` - the result of the operation
 pub fn wrap_object_with_key(
     object: &mut Object,
     wrapping_key: &Object,
     key_wrapping_specification: &KeyWrappingSpecification,
+    rng: &KmsRng,
 ) -> Result<(), CryptoError> {
     // extract data to wrap
     let data_to_wrap = key_data_to_wrap(object, key_wrapping_specification)?;
@@ -114,11 +113,14 @@ pub fn wrap_object_with_key(
         wrapping_key,
         &key_wrapping_specification.get_key_wrapping_data(),
         &data_to_wrap,
+        rng,
     )?;
 
     // update the key block with the wrapped key
     let object_key_block = object.key_block_mut()?;
-    object_key_block.key_value = Some(KeyValue::ByteString(Zeroizing::new(wrapped_key)));
+    object_key_block.key_value = Some(KeyValue::ByteString(cosmian_kmip::SensitiveBytes::from(
+        wrapped_key,
+    )));
     let mut kwd = key_wrapping_specification.get_key_wrapping_data();
     // For symmetric wrapping keys, store the resolved block_cipher_mode in the
     // KeyWrappingData so the unwrap path knows which algorithm was actually used.
@@ -132,18 +134,18 @@ pub fn wrap_object_with_key(
     //
     // NISTKeyWrap is also the KMIP spec default when no BlockCipherMode is specified
     // (see KMIP 2.1 §4.26).
-    if matches!(wrapping_key, Object::SymmetricKey { .. }) {
-        if let Some(ref mut eki) = kwd.encryption_key_information {
-            let current_mode = eki
+    if matches!(wrapping_key, Object::SymmetricKey { .. })
+        && let Some(ref mut eki) = kwd.encryption_key_information
+    {
+        let current_mode = eki
+            .cryptographic_parameters
+            .as_ref()
+            .and_then(|p| p.block_cipher_mode);
+        if current_mode.is_none() {
+            let cp = eki
                 .cryptographic_parameters
-                .as_ref()
-                .and_then(|p| p.block_cipher_mode);
-            if current_mode.is_none() {
-                let cp = eki
-                    .cryptographic_parameters
-                    .get_or_insert_with(CryptographicParameters::default);
-                cp.block_cipher_mode = Some(BlockCipherMode::NISTKeyWrap);
-            }
+                .get_or_insert_with(CryptographicParameters::default);
+            cp.block_cipher_mode = Some(BlockCipherMode::NISTKeyWrap);
         }
     }
     object_key_block.key_wrapping_data = Some(kwd);
@@ -207,6 +209,31 @@ pub fn key_data_to_wrap(
             Object::SecretData(SecretData { key_block, .. }) => key_block
                 .key_bytes()
                 .context("cannot recover secret data bytes ")?,
+            Object::SplitKey(SplitKey { key_block, .. }) => key_block
+                .key_bytes()
+                .context("cannot recover split key bytes ")?,
+            Object::PrivateKey(PrivateKey { key_block })
+            | Object::PublicKey(PublicKey { key_block })
+                if matches!(
+                    key_block.key_format_type,
+                    KeyFormatType::Raw
+                        | KeyFormatType::ConfigurableKEMSecretKey
+                        | KeyFormatType::ConfigurableKEMPublicKey
+                        | KeyFormatType::CoverCryptSecretKey
+                        | KeyFormatType::CoverCryptPublicKey
+                ) =>
+            {
+                // No OpenSSL representation for these formats: wrap the stored bytes as-is
+                key_block
+                    .key_bytes()
+                    .context("cannot recover asymmetric key bytes ")?
+            }
+            Object::PGPKey(PGPKey { key_block, .. }) => {
+                // OpenPGP key material is an opaque packet sequence: wrap the stored bytes
+                key_block
+                    .key_bytes()
+                    .context("cannot recover OpenPGP key bytes ")?
+            }
             Object::PrivateKey(..) => {
                 let pkey = kmip_private_key_to_openssl(object)?;
                 Zeroizing::new(pkey.private_key_to_pkcs8()?)
@@ -227,6 +254,7 @@ pub(super) fn wrap(
     wrapping_key: &Object,
     key_wrapping_data: &KeyWrappingData,
     key_to_wrap: &[u8],
+    rng: &KmsRng,
 ) -> Result<Vec<u8>, CryptoError> {
     trace!("with object type: {:?}", wrapping_key.object_type());
     match wrapping_key {
@@ -240,7 +268,7 @@ pub(super) fn wrap(
                     "invalid certificate public key: error: {e:?}"
                 ))
             })?;
-            wrap_with_public_key(&public_key, key_wrapping_data, key_to_wrap)
+            wrap_with_public_key(&public_key, key_wrapping_data, key_to_wrap, rng)
         }
         Object::PGPKey(PGPKey { key_block, .. })
         | Object::SecretData(SecretData { key_block, .. })
@@ -328,16 +356,9 @@ pub(super) fn wrap(
                             key_bytes.len(),
                         )?;
 
-                        let nonce = random_nonce(aead)?;
-
-                        let (ct, authenticated_encryption_tag) = encrypt(
-                            aead,
-                            &key_bytes,
-                            &nonce,
-                            &[],
-                            key_to_wrap,
-                            Some(padding_method),
-                        )?;
+                        // the IV is drawn inside the OpenSSL provider (SP 800-38D §8.2.2)
+                        let (nonce, ct, authenticated_encryption_tag) =
+                            aes_gcm_encrypt_generated_iv(aead, &key_bytes, &[], key_to_wrap)?;
                         let mut ciphertext = Vec::with_capacity(
                             nonce.len() + ct.len() + authenticated_encryption_tag.len(),
                         );
@@ -366,12 +387,12 @@ pub(super) fn wrap(
                     // convert to transparent key and wrap
                     // note: when moving to full openssl this double conversion will be unnecessary
                     let p_key = kmip_public_key_to_openssl(wrapping_key)?;
-                    wrap_with_public_key(&p_key, key_wrapping_data, key_to_wrap)
+                    wrap_with_public_key(&p_key, key_wrapping_data, key_to_wrap, rng)
                 }
                 // this really is SPKI
                 KeyFormatType::PKCS8 => {
                     let p_key = PKey::public_key_from_der(&key_block.pkcs_der_bytes()?)?;
-                    wrap_with_public_key(&p_key, key_wrapping_data, key_to_wrap)
+                    wrap_with_public_key(&p_key, key_wrapping_data, key_to_wrap, rng)
                 }
                 x => {
                     crypto_bail!(
@@ -393,11 +414,12 @@ fn wrap_with_public_key(
     public_key: &PKey<Public>,
     key_wrapping_data: &KeyWrappingData,
     key_to_wrap: &[u8],
+    rng: &KmsRng,
 ) -> Result<Vec<u8>, CryptoError> {
     match public_key.id() {
-        Id::RSA => wrap_with_rsa(public_key, key_wrapping_data, key_to_wrap),
+        Id::RSA => wrap_with_rsa(public_key, key_wrapping_data, key_to_wrap, rng),
         #[cfg(feature = "non-fips")]
-        Id::EC | Id::X25519 | Id::ED25519 => ecies_encrypt(public_key, key_to_wrap),
+        Id::EC | Id::X25519 | Id::ED25519 => ecies_encrypt(rng, public_key, key_to_wrap),
         other => Err(crypto_error!(
             "Unable to wrap key: wrapping public key type not supported: {other:?}"
         )),
@@ -408,13 +430,14 @@ fn wrap_with_rsa(
     public_key: &PKey<Public>,
     key_wrapping_data: &KeyWrappingData,
     key_to_wrap: &[u8],
+    rng: &KmsRng,
 ) -> Result<Vec<u8>, CryptoError> {
     let (algorithm, padding, hashing_fn) = rsa_parameters(key_wrapping_data);
     match algorithm {
         CryptographicAlgorithm::RSA => match padding {
             PaddingMethod::None => {
                 debug!("wrapping with CKM_RSA_AES_KEY_WRAP and hashing function: {hashing_fn}");
-                ckm_rsa_aes_key_wrap(public_key, hashing_fn, key_to_wrap)
+                ckm_rsa_aes_key_wrap(rng, public_key, hashing_fn, key_to_wrap)
             }
             PaddingMethod::OAEP => {
                 debug!("wrapping with CKM_RSA_OAEP and hashing function: {hashing_fn}");

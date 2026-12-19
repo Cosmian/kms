@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="448" viewBox="0 0 820 448" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMIP operations exercised by the kmip-go tests, by group</title>
+  <desc id="d">Operations are grouped as key lifecycle (Create, Activate, Revoke, Destroy in order), attributes (GetAttributes, GetAttributeList, AddAttribute, ModifyAttribute, DeleteAttribute), discovery (DiscoverVersions, Query), object access (Get, Locate, CreateKeyPair), cryptographic (Encrypt, Decrypt, Sign, SignatureVerify) and batch (multi-op).</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="520" height="90" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="28" y="36" fill="#f14611">KEY LIFECYCLE</text>
+    <rect class="zone" x="552" y="16" width="252" height="90" rx="14" fill="#ffffff" stroke="#8c959f"/>
+    <text class="zl" x="564" y="36" fill="#8c959f">BATCH</text>
+    <rect class="zone" x="16" y="122" width="788" height="90" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="28" y="142" fill="#1565c0">ATTRIBUTES</text>
+    <rect class="zone" x="16" y="228" width="300" height="90" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="28" y="248" fill="#6e7781">DISCOVERY</text>
+    <rect class="zone" x="332" y="228" width="472" height="90" rx="14" fill="#e6f3f5" stroke="#2b8a94"/>
+    <text class="zl" x="344" y="248" fill="#2b8a94">OBJECT ACCESS</text>
+    <rect class="zone" x="16" y="334" width="788" height="90" rx="14" fill="#eceff1" stroke="#37474f"/>
+    <text class="zl" x="28" y="354" fill="#37474f">CRYPTOGRAPHIC</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M134 70L162 70" marker-end="url(#ah)"/>
+    <path class="edge" d="M262 70L290 70" marker-end="url(#ah)"/>
+    <path class="edge" d="M390 70L418 70" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="34" y="50" width="100" height="40" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="84" y="75" text-anchor="middle">Create</text>
+    <rect x="162" y="50" width="100" height="40" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="212" y="75" text-anchor="middle">Activate</text>
+    <rect x="290" y="50" width="100" height="40" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="340" y="75" text-anchor="middle">Revoke</text>
+    <rect x="418" y="50" width="100" height="40" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="468" y="75" text-anchor="middle">Destroy</text>
+    <rect x="600" y="50" width="156" height="40" rx="10" fill="#ffffff" stroke="#8c959f" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="678" y="75" text-anchor="middle">Batch — multi-op</text>
+    <rect x="24" y="156" width="148" height="40" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="98" y="181" text-anchor="middle">GetAttributes</text>
+    <rect x="180" y="156" width="148" height="40" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="254" y="181" text-anchor="middle">GetAttributeList</text>
+    <rect x="336" y="156" width="148" height="40" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="410" y="181" text-anchor="middle">AddAttribute</text>
+    <rect x="492" y="156" width="148" height="40" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="566" y="181" text-anchor="middle">ModifyAttribute</text>
+    <rect x="648" y="156" width="148" height="40" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="722" y="181" text-anchor="middle">DeleteAttribute</text>
+    <rect x="34" y="262" width="148" height="40" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="108" y="287" text-anchor="middle">DiscoverVersions</text>
+    <rect x="194" y="262" width="108" height="40" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="248" y="287" text-anchor="middle">Query</text>
+    <rect x="350" y="262" width="80" height="40" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="390" y="287" text-anchor="middle">Get</text>
+    <rect x="442" y="262" width="100" height="40" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="492" y="287" text-anchor="middle">Locate</text>
+    <rect x="554" y="262" width="148" height="40" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="628" y="287" text-anchor="middle">CreateKeyPair</text>
+    <rect x="34" y="368" width="120" height="40" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="94" y="393" text-anchor="middle">Encrypt</text>
+    <rect x="166" y="368" width="120" height="40" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="226" y="393" text-anchor="middle">Decrypt</text>
+    <rect x="298" y="368" width="120" height="40" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="358" y="393" text-anchor="middle">Sign</text>
+    <rect x="430" y="368" width="180" height="40" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="520" y="393" text-anchor="middle">SignatureVerify</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

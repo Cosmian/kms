@@ -7,8 +7,8 @@
 #
 # Provides:
 #   kms_build_server       — cargo build the KMS server binary
-#   kms_build_cli          — cargo build the ckms CLI binary
-#   kms_build_all          — build server + CLI (+ pkcs11 in non-fips mode)
+#   kms_build_cli          — cargo build the ckms CLI binary (sets CKMS_BIN)
+#   kms_build_all          — build server + CLI (+ pkcs11 in non-fips mode; sets CKMS_BIN)
 #   get_kms_bin            — echo the path to the compiled KMS server binary
 #   get_ckms_bin           — echo the path to the compiled ckms binary
 #   get_cargo_target_dir   — echo the resolved cargo target directory
@@ -59,7 +59,7 @@ kms_build_server() {
     return 0
   fi
   require_cmd cargo "Cargo is required to build the KMS server."
-  cargo build -p cosmian_kms_server "${FEATURES_FLAG[@]}" "$@"
+  cargo build -p cosmian_kms_server ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} "$@"
 }
 
 # Build the ckms CLI binary.
@@ -67,12 +67,14 @@ kms_build_server() {
 # Requires: FEATURES_FLAG[] from kms_init_env
 # Set KMS_SKIP_BUILD=1 to skip (useful when a batch runner already built everything).
 kms_build_cli() {
+  CKMS_BIN="$(get_ckms_bin)"
+  export CKMS_BIN
   if [ "${KMS_SKIP_BUILD:-}" = "1" ]; then
     echo "Skipping build (KMS_SKIP_BUILD=1)"
     return 0
   fi
   require_cmd cargo "Cargo is required to build the ckms CLI."
-  cargo build -p ckms "${FEATURES_FLAG[@]}" "$@"
+  cargo build -p ckms ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} "$@"
 }
 
 # Build server + CLI + (optionally) PKCS#11 library.
@@ -81,6 +83,8 @@ kms_build_cli() {
 # Requires: FEATURES_FLAG[], VARIANT from kms_init_env
 # Set KMS_SKIP_BUILD=1 to skip (useful when a batch runner already built everything).
 kms_build_all() {
+  CKMS_BIN="$(get_ckms_bin)"
+  export CKMS_BIN
   if [ "${KMS_SKIP_BUILD:-}" = "1" ]; then
     echo "Skipping build (KMS_SKIP_BUILD=1)"
     return 0
@@ -90,5 +94,5 @@ kms_build_all() {
   if [ "${VARIANT:-fips}" = "non-fips" ]; then
     packages+=(-p cosmian_pkcs11)
   fi
-  cargo build "${packages[@]}" "${FEATURES_FLAG[@]}" "$@"
+  cargo build "${packages[@]}" ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} "$@"
 }

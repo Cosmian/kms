@@ -102,7 +102,7 @@ sequenceDiagram
             R->>R: Capture output variables
         else assert_success = false
             R->>R: Assert failure (HTTP error or ResultStatus != Success)
-            R->>R: Optionally check assert_error_reason
+            R->>R: Assert exact assert_error_reason
             R->>R: Optionally check assert_error_contains
         end
     end
@@ -418,7 +418,7 @@ version acceptance behavior:
 |--------------|-------------------|----------------|-----------------|
 | 1.0 | 2 (FortiGate, MongoDB) | 84 (OASIS conformance) | 3 in `ttlv_tests/` |
 | 1.1 | 2 (MySQL, VMware vCenter) | — | 2 in `ttlv_tests/` |
-| 1.2 | 3 (Synology DSM, VAST Data, PyKMIP) | — | — |
+| 1.2 | 5 (Synology DSM, VAST Data, PyKMIP, Dell Data Domain, Dell SAN KTP) | — | — |
 | 1.3 | 2 (kmip_1_3_symmetric, kmip_1_3_asymmetric) | — | — |
 | 1.4 | 2 (Veeam, Percona) | 75 (OASIS conformance) | 11 in `ttlv_tests/` |
 | 2.1 | — (185+ operation vectors) | 93 (OASIS conformance) | 8 in `ttlv_tests/` |

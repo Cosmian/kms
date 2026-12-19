@@ -1,5 +1,6 @@
 pub mod access;
 pub mod attributes;
+pub mod audit;
 pub mod aws;
 pub mod azure;
 pub mod bench;
@@ -14,16 +15,18 @@ pub mod fpe;
 pub mod google;
 pub mod hash;
 pub mod kms_actions;
+pub mod kv;
 pub(crate) mod labels;
 pub mod login;
 pub mod mac;
 pub mod opaque_object;
 pub mod pkcs11;
-pub(crate) mod pkcs11_verify;
 pub mod rng;
 pub mod rsa;
 pub mod secret_data;
 pub mod shared;
+pub mod ssh;
+pub mod support_bundle;
 pub mod symmetric;
 pub mod vault;
 pub mod version;
@@ -31,6 +34,7 @@ pub mod version;
 #[cfg(feature = "non-fips")]
 pub mod cover_crypt;
 #[cfg(feature = "non-fips")]
+pub mod pgp;
 pub mod pqc;
 #[cfg(feature = "non-fips")]
 pub mod tokenize;

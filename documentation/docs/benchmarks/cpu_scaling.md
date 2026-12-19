@@ -3,6 +3,8 @@
 This page documents the multi-CPU scaling characteristics of the Eviden KMS and explains how to
 reproduce the results and generate flamegraphs yourself.
 
+![CPU scaling benchmark: Criterion bench, in-process KMS, perf flamegraphs](diagrams/cpu_scaling_overview.svg)
+
 ## Why this matters
 
 A KMS deployed in production must handle concurrent cryptographic requests from many clients at the
@@ -18,13 +20,13 @@ global mutexes or single-threaded database queues), we measure:
 
 ### Server worker count
 
-The KMS exposes a `--server-workers N` / `KMS_SERVER_WORKERS` configuration option that pins
+The KMS exposes a `--http-workers N` / `KMS_HTTP_WORKERS` configuration option that pins
 the number of actix-web OS threads. Setting it explicitly makes the bench deterministic regardless
 of the host's logical CPU count.
 
 ```toml
 # kms.toml  – leave unset to default to one thread per logical CPU
-# server_workers = 8
+# http_workers = 8
 ```
 
 ### Benchmark design
@@ -40,11 +42,13 @@ The `http_throughput` Criterion bench (located at
 
 For each worker count in `{1, 2, 4, 8}`:
 
-1. A fresh in-process KMS is started with `server_workers = N` and SQLite on `/dev/shm` (tmpfs).
+1. A fresh in-process KMS is started with `http_workers = N` and SQLite on `/dev/shm` (tmpfs).
 2. Cryptographic keys are pre-created (not timed).
 3. **16 concurrent** `reqwest` HTTP tasks are dispatched per Criterion iteration via
    `iter_custom + join_all`, so the server is always saturated.
 4. Criterion reports wall-clock throughput in **elements/s** (= concurrent requests per second).
+
+![CPU scaling benchmark: one Criterion measurement per worker count](diagrams/cpu_scaling_measurement.svg)
 
 ### Flamegraph generation
 
@@ -134,7 +138,7 @@ and is a regression signal worth investigating.
 
 ## CI integration
 
-The `flamegraph.yml` GitHub Actions workflow runs:
+The `perf-flamegraph.yml` GitHub Actions workflow runs:
 
 - **On demand** via `workflow_dispatch` (configurable worker counts and profile time).
 - **Weekly** (Monday 03:00 UTC) against the default branch.

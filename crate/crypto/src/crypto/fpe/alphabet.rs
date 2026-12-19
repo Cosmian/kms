@@ -1,6 +1,4 @@
-use std::{collections::HashMap, fmt::Display};
-
-use itertools::Itertools;
+use std::{collections::HashMap, fmt::Display, str::FromStr};
 
 use super::{
     FPEError, KEY_LENGTH,
@@ -26,10 +24,11 @@ pub(crate) const fn min_plaintext_length(alphabet_len: usize) -> usize {
 /// Built-in alphabet presets for AES-256 FF1 Format-Preserving Encryption.
 ///
 /// Each variant corresponds to a predefined character set. To build a custom
-/// alphabet use [`Alphabet::try_from`] or [`Alphabet::from_preset_or_custom`].
-// DEV NOTE (not shown in docs): When adding or renaming a preset, keep
-// PRESET_NAMES array below (canonical name used by the CLI) in sync.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// alphabet use [`str::parse::<Alphabet>`] or [`Alphabet::from_preset_or_custom`].
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::IntoStaticStr, strum::EnumString,
+)]
+#[strum(serialize_all = "snake_case")]
 pub enum AlphabetPreset {
     /// Digits 0–9
     Numeric,
@@ -46,8 +45,10 @@ pub enum AlphabetPreset {
     /// CJK Unified Ideographs (U+4E00–U+9FFF)
     Chinese,
     /// Latin-1 and Latin-1 Supplement printable characters (supports French)
+    #[strum(serialize = "latin1sup")]
     Latin1Sup,
     /// Latin-1 Supplement alphanumeric characters only (supports French)
+    #[strum(serialize = "latin1sup_alphanum")]
     Latin1SupAlphanum,
     /// First ~65 000 Unicode code points
     Utf,
@@ -59,65 +60,16 @@ pub enum AlphabetPreset {
 }
 
 impl AlphabetPreset {
-    /// All preset names, in definition order.
-    pub const PRESET_NAMES: &'static [&'static str] = &[
-        "numeric",
-        "hexadecimal",
-        "alpha_lower",
-        "alpha_upper",
-        "alpha",
-        "alpha_numeric",
-        "chinese",
-        "latin1sup",
-        "latin1sup_alphanum",
-        "utf",
-        "ascii_printable",
-        "base64",
-    ];
-
     /// Canonical name used in the HTTP API and on the command line.
     #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Numeric => "numeric",
-            Self::Hexadecimal => "hexadecimal",
-            Self::AlphaLower => "alpha_lower",
-            Self::AlphaUpper => "alpha_upper",
-            Self::Alpha => "alpha",
-            Self::AlphaNumeric => "alpha_numeric",
-            Self::Chinese => "chinese",
-            Self::Latin1Sup => "latin1sup",
-            Self::Latin1SupAlphanum => "latin1sup_alphanum",
-            Self::Utf => "utf",
-            Self::AsciiPrintable => "ascii_printable",
-            Self::Base64 => "base64",
-        }
+    pub fn name(self) -> &'static str {
+        self.into()
     }
 
     /// Returns the preset matching `s`, or `None` if `s` is not a known preset name.
     #[must_use]
     pub fn from_name(s: &str) -> Option<Self> {
-        match s {
-            "numeric" => Some(Self::Numeric),
-            "hexadecimal" => Some(Self::Hexadecimal),
-            "alpha_lower" => Some(Self::AlphaLower),
-            "alpha_upper" => Some(Self::AlphaUpper),
-            "alpha" => Some(Self::Alpha),
-            "alpha_numeric" => Some(Self::AlphaNumeric),
-            "chinese" => Some(Self::Chinese),
-            "latin1sup" => Some(Self::Latin1Sup),
-            "latin1sup_alphanum" => Some(Self::Latin1SupAlphanum),
-            "utf" => Some(Self::Utf),
-            "ascii_printable" => Some(Self::AsciiPrintable),
-            "base64" => Some(Self::Base64),
-            _ => None,
-        }
-    }
-}
-
-impl Display for AlphabetPreset {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
+        s.parse().ok()
     }
 }
 
@@ -130,8 +82,8 @@ impl Display for AlphabetPreset {
 ///
 /// Pre-defined alphabets are available via [`AlphabetPreset`]; convert a preset
 /// with [`Alphabet::from`] or use the convenience constructors such as
-/// [`Alphabet::numeric`]. To build a custom alphabet use [`Alphabet::try_from`],
-/// e.g. `Alphabet::try_from("0123456789abcdef").unwrap()`.
+/// [`Alphabet::numeric`]. To build a custom alphabet parse a string,
+/// e.g. `"0123456789abcdef".parse::<Alphabet>().unwrap()`.
 ///
 /// See the `encrypt()` and `decrypt()` methods for usage
 #[derive(Debug, Clone)]
@@ -140,12 +92,14 @@ pub struct Alphabet {
     pub(crate) min_text_length: usize,
 }
 
-impl TryFrom<&str> for Alphabet {
-    type Error = FPEError;
+impl FromStr for Alphabet {
+    type Err = FPEError;
 
     /// Returns an error if the alphabet contains fewer than 2 or 2^16 or more characters.
-    fn try_from(alphabet: &str) -> Result<Self, Self::Error> {
-        let chars = alphabet.chars().sorted().unique().collect_vec();
+    fn from_str(alphabet: &str) -> Result<Self, Self::Err> {
+        let mut chars: Vec<char> = alphabet.chars().collect();
+        chars.sort_unstable();
+        chars.dedup();
         if chars.len() < 2 || chars.len() >= 1 << 16 {
             return Err(FPEError::AlphabetError(format!(
                 "Alphabet must contain between 2 and 2^16 characters. This alphabet contains {} \
@@ -160,17 +114,9 @@ impl TryFrom<&str> for Alphabet {
     }
 }
 
-impl TryFrom<&String> for Alphabet {
-    type Error = FPEError;
-
-    fn try_from(value: &String) -> Result<Self, Self::Error> {
-        Self::try_from(value.as_str())
-    }
-}
-
 impl Alphabet {
     pub fn instantiate(alphabet: &str) -> Result<Self, FPEError> {
-        Self::try_from(alphabet)
+        alphabet.parse()
     }
 
     /// Resolves `s` as a preset name first, then falls back to treating `s` as
@@ -181,19 +127,13 @@ impl Alphabet {
     /// Returns an error if `s` is neither a known preset name nor a valid
     /// character set (fewer than 2 or 2^16 or more unique characters).
     pub fn from_preset_or_custom(s: &str) -> Result<Self, FPEError> {
-        AlphabetPreset::from_name(s)
-            .map_or_else(|| Self::try_from(s), |preset| Ok(Self::from(preset)))
+        AlphabetPreset::from_name(s).map_or_else(|| s.parse(), |preset| Ok(Self::from(preset)))
     }
 
     fn extend_(&mut self, additional_characters: Vec<char>) {
         self.chars.extend(additional_characters);
-        self.chars = self
-            .chars
-            .iter()
-            .sorted()
-            .unique()
-            .copied()
-            .collect::<Vec<_>>();
+        self.chars.sort_unstable();
+        self.chars.dedup();
         self.min_text_length = min_plaintext_length(self.chars.len());
     }
 
@@ -279,7 +219,7 @@ impl Alphabet {
     /// ```
     /// use cosmian_kms_crypto::crypto::fpe::Alphabet;
     ///
-    /// let alphabet = Alphabet::try_from("abcdefghijklmnopqrstuvwxyz").unwrap();
+    /// let alphabet: Alphabet = "abcdefghijklmnopqrstuvwxyz".parse().unwrap();
     /// let alphabet = Alphabet::alpha_lower(); //same as above
     /// let key = [0_u8; 32];
     /// let tweak = b"unique tweak";
@@ -309,12 +249,8 @@ impl Alphabet {
             return Err(FPEError::KeySize(key.len(), KEY_LENGTH));
         }
 
-        let fpe_ff = FF1h::new(
-            key,
-            u32::try_from(self.alphabet_len())
-                .map_err(|e| FPEError::ConversionError(e.to_string()))?,
-        )
-        .map_err(|e| FPEError::OperationFailed(format!("failed instantiating FF1: {e}")))?;
+        let fpe_ff = FF1h::new(key, u32::try_from(self.alphabet_len())?)
+            .map_err(|e| FPEError::OperationFailed(format!("failed instantiating FF1: {e}")))?;
         let ciphertext_ns = fpe_ff
             .encrypt(tweak, &FlexibleNumeralString::from(stripped_input))
             .map_err(|e| FPEError::OperationFailed(format!("FF1 encryption failed: {e}")))?;
@@ -332,7 +268,7 @@ impl Alphabet {
     /// ```
     /// use cosmian_kms_crypto::crypto::fpe::Alphabet;
     ///
-    /// let alphabet = Alphabet::try_from("abcdefghijklmnopqrstuvwxyz").unwrap();
+    /// let alphabet: Alphabet = "abcdefghijklmnopqrstuvwxyz".parse().unwrap();
     /// let alphabet = Alphabet::alpha_lower(); //same as above
     /// let key = [0_u8; 32];
     /// let tweak = b"unique tweak";
@@ -351,12 +287,8 @@ impl Alphabet {
         }
         let (stripped_input, non_alphabet_chars) = self.rebase(ciphertext);
 
-        let fpe_ff = FF1h::new(
-            key,
-            u32::try_from(self.alphabet_len())
-                .map_err(|e| FPEError::ConversionError(e.to_string()))?,
-        )
-        .map_err(|e| FPEError::OperationFailed(format!("failed instantiating FF1: {e}")))?;
+        let fpe_ff = FF1h::new(key, u32::try_from(self.alphabet_len())?)
+            .map_err(|e| FPEError::OperationFailed(format!("failed instantiating FF1: {e}")))?;
         let plaintext_ns = fpe_ff
             .decrypt(tweak, &FlexibleNumeralString::from(stripped_input))
             .map_err(|e| FPEError::OperationFailed(format!("FF1 decryption failed: {e}")))?;
@@ -376,7 +308,9 @@ impl Display for Alphabet {
 /// Builds an `Alphabet` from a preset character string.
 /// Preset strings are guaranteed to produce a valid alphabet (2 ≤ chars < 2^16).
 fn build_from_chars(s: &str) -> Alphabet {
-    let chars = s.chars().sorted().unique().collect_vec();
+    let mut chars: Vec<char> = s.chars().collect();
+    chars.sort_unstable();
+    chars.dedup();
     Alphabet {
         min_text_length: min_plaintext_length(chars.len()),
         chars,
@@ -512,5 +446,46 @@ impl Alphabet {
     #[must_use]
     pub fn base64() -> Self {
         Self::from(AlphabetPreset::Base64)
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::{Alphabet, AlphabetPreset};
+
+    #[test]
+    fn preset_names_round_trip() {
+        let table = [
+            (AlphabetPreset::Numeric, "numeric"),
+            (AlphabetPreset::Hexadecimal, "hexadecimal"),
+            (AlphabetPreset::AlphaLower, "alpha_lower"),
+            (AlphabetPreset::AlphaUpper, "alpha_upper"),
+            (AlphabetPreset::Alpha, "alpha"),
+            (AlphabetPreset::AlphaNumeric, "alpha_numeric"),
+            (AlphabetPreset::Chinese, "chinese"),
+            (AlphabetPreset::Latin1Sup, "latin1sup"),
+            (AlphabetPreset::Latin1SupAlphanum, "latin1sup_alphanum"),
+            (AlphabetPreset::Utf, "utf"),
+            (AlphabetPreset::AsciiPrintable, "ascii_printable"),
+            (AlphabetPreset::Base64, "base64"),
+        ];
+        for (preset, name) in table {
+            assert_eq!(preset.name(), name);
+            assert_eq!(preset.to_string(), name);
+            assert_eq!(AlphabetPreset::from_name(name), Some(preset));
+        }
+    }
+
+    #[test]
+    fn preset_lookup_is_case_sensitive() {
+        assert_eq!(AlphabetPreset::from_name("Numeric"), None);
+    }
+
+    #[test]
+    fn preset_name_selects_the_preset_alphabet() {
+        assert_eq!(
+            Alphabet::from_preset_or_custom("numeric").unwrap().chars,
+            Alphabet::numeric().chars
+        );
     }
 }

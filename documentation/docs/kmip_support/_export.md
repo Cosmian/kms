@@ -1,5 +1,7 @@
 # Export
 
+![Export: object lookup, permission check and formatted response](diagrams/export_overview.svg)
+
 ## Specification
 
 This operation requests that the server returns a Managed Object specified by its Unique Identifier, together with its
@@ -15,17 +17,21 @@ The server SHALL copy the Unique Identifier returned by this operations into the
 
 The Export operation - contrarily to the `Get`operation - allows exporting objects which have been revoked or
 destroyed.
-When an object is destroyed, the key material cannot be exported anymore; only the attributes are returned.
+Export of a destroyed object succeeds with an empty Key Material and Key Format Type `Opaque`.
+The response Attributes hold every attribute as Get Attributes reports them, tags included.
+
+An object registered without its Key Value (Key Value Present false) is returned as registered.
+Requesting a Key Format Type or key wrapping for it fails with `Key_Value_Not_Present`.
 
 To be able to export an Object the user must have the `export` permission on the object or be the object owner.
 
-Key wrapping and unwrapping on export is supported for all keys. Please check the
+Key wrapping and unwrapping on export is supported for all keys, except OpenPGP (`PGPKey`) keys, which can be exported wrapped at rest but not unwrapped on export. A `KeyWrappingSpecification` is refused (`Key_Wrap_Type_Not_Supported`) for objects the export path cannot wrap — OpenPGP keys, Opaque Objects and Split Keys — and such an object marked `Sensitive` cannot be exported at all (`Sensitive`). Please check the
 [algorithms page](../certifications_and_compliance/cryptographic_algorithms/algorithms.md)
 for more details, including how to invoke
 [CKM_RSA_AES_KEY_WRAP](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#ckm_rsa_aes_key_wrap)
 using `CryptographicAlgorithm::RSA` + `PaddingMethod::None`.
 
-For the list of supported key formats, please check the [formats page](./formats.md).
+For the list of supported key formats, please check the [formats page](./formats.md). OpenPGP keys (`PGPKey`) can be exported in their stored format (secret key armor) or projected to public key armor using `KeyFormatType::OpenPgpPublicKey`.
 
 ## Examples -  Check `Get`
 
@@ -163,3 +169,6 @@ ckms sym keys export -t "MySymmetricKey" /tmp/sym_key.json  --allow-revoked
       ]
     }
     ```
+
+!!! note "Example abridged"
+    The real response also carries an `Attributes` structure between `UniqueIdentifier` and `Object`.

@@ -1,6 +1,8 @@
+use std::{collections::HashSet, sync::Arc};
+
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::ErrorReason,
+        kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             KmipOperation,
             kmip_attributes::Attribute,
@@ -8,15 +10,20 @@ use cosmian_kms_server_database::reexport::{
             kmip_operations::{SetAttribute, SetAttributeResponse},
             kmip_types::UniqueIdentifier,
         },
+        time_normalize,
     },
-    cosmian_kms_interfaces::{ObjectWithMetadata, SECS_PER_DAY},
+    cosmian_kms_interfaces::SECS_PER_DAY,
 };
 use cosmian_logger::{debug, trace};
-use time::OffsetDateTime;
 
 /// `SECS_PER_DAY - 1`, used for ceiling integer division of seconds into whole days.
 const SECS_PER_DAY_MINUS_ONE: i64 = SECS_PER_DAY - 1;
 
+use super::policy::{
+    apply_hsm_validity_date, apply_kmip_tag_edit, check_deactivation_date_state, check_grant,
+    check_read_only, check_rotation_attribute, check_sql_rotate_name, check_vendor_attribute,
+    parse_kmip_user_tags, read_only_error, validity_date_attribute,
+};
 use crate::{
     core::{
         KMS,
@@ -53,186 +60,177 @@ fn hsm_base_uid(uid: &str) -> Option<String> {
 
 pub(crate) async fn set_attribute(
     kms: &KMS,
-    request: SetAttribute,
+    mut request: SetAttribute,
     user: &UserId,
 ) -> KResult<SetAttributeResponse> {
-    debug!("{request}");
+    debug!("SetAttribute request");
 
     // there must be an identifier
     let object_handle = from_request(request.unique_identifier.as_ref(), "Set Attribute")?;
 
     // Read-only guard — must be checked before the DB round-trip.
-    match &request.new_attribute {
-        Attribute::AlwaysSensitive(_)
-        | Attribute::State(_)
-        | Attribute::RotateGeneration(_)
-        | Attribute::RotateDate(_)
-        | Attribute::RotateLatest(_) => {
-            return Err(KmsError::Kmip21Error(
-                ErrorReason::Attribute_Read_Only,
-                "DENIED: this attribute is server-managed and cannot be set by the user".to_owned(),
-            ));
-        }
-        Attribute::RotateName(name) if name.contains('@') => {
-            return Err(KmsError::InvalidRequest(
-                "SetAttribute: rotate_name must not contain '@' (reserved for keyset versioning)"
-                    .to_owned(),
-            ));
-        }
-        _ => {}
+    check_read_only(request.new_attribute.tag(), KmipOperation::SetAttribute)?;
+    check_rotation_attribute(&request.new_attribute, "SetAttribute")?;
+    check_vendor_attribute(
+        kms.vendor_id(),
+        &request.new_attribute,
+        KmipOperation::SetAttribute,
+    )?;
+    let kmip_user_tags = parse_kmip_user_tags(
+        kms.vendor_id(),
+        &request.new_attribute,
+        KmipOperation::SetAttribute,
+    )?;
+    // KMIP 2.1 §4.59: clients set Total and Unit only; the server owns the Count.
+    if let Attribute::UsageLimits(limits) = &mut request.new_attribute {
+        limits.reset_count();
     }
 
-    let mut owm: ObjectWithMetadata = Box::pin(retrieve_object_for_operation(
+    let owm = Box::pin(retrieve_object_for_operation(
         object_handle,
         KmipOperation::SetAttribute,
         kms,
         user,
     ))
     .await?;
+    let owm = Arc::unwrap_or_clone(owm);
     trace!("Set Attribute: Retrieved target object");
 
-    // For SQL objects (non-HSM): rotate_name must equal the object's UID.
-    // This enforces the gen-0 UID = keyset name invariant for deterministic @N addressing.
-    if !ObjectHandle::from(owm.id()).is_hsm() {
-        if let Attribute::RotateName(name) = &request.new_attribute {
-            let object_uid = owm.id();
-            if name.as_str() != object_uid {
-                return Err(KmsError::InvalidRequest(format!(
-                    "SetAttribute: rotate_name ('{name}') must equal the object's UID \
-                     ('{object_uid}') — create the object with the keyset name as its ID"
-                )));
+    if let Some(new_user_tags) = kmip_user_tags {
+        apply_kmip_tag_edit(kms, &owm, user, KmipOperation::SetAttribute, |tags| {
+            let mut next: HashSet<String> = tags
+                .iter()
+                .filter(|t| t.starts_with('_'))
+                .cloned()
+                .collect();
+            next.extend(new_user_tags.iter().cloned());
+            if next == *tags {
+                Ok(false)
+            } else {
+                *tags = next;
+                Ok(true)
             }
-        }
+        })
+        .await?;
+        return Ok(SetAttributeResponse {
+            unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+        });
     }
+
+    check_sql_rotate_name(owm.id(), &request.new_attribute, "SetAttribute", "object")?;
 
     // For HSM keys: rotate_name must be the key's full base UID (hsm::slot::key_id without
     // any @N suffix).  The slot ID in the UID guarantees uniqueness across HSM slots,
     // preventing keyset name collisions when multiple slots host keys with the same name.
-    if ObjectHandle::from(owm.id()).is_hsm() {
-        if let Attribute::RotateName(name) = &request.new_attribute {
-            let expected = hsm_base_uid(owm.id()).ok_or_else(|| {
-                KmsError::InvalidRequest(format!(
-                    "SetAttribute: cannot derive base UID from HSM key '{}'",
-                    owm.id()
-                ))
-            })?;
-            if name.as_str() != expected {
-                return Err(KmsError::InvalidRequest(format!(
-                    "SetAttribute: for HSM keys, rotate_name must be the key's base UID \
+    if ObjectHandle::from(owm.id()).is_hsm()
+        && let Attribute::RotateName(name) = &request.new_attribute
+    {
+        let expected = hsm_base_uid(owm.id()).ok_or_else(|| {
+            KmsError::InvalidRequest(format!(
+                "SetAttribute: cannot derive base UID from HSM key '{}'",
+                owm.id()
+            ))
+        })?;
+        if name.value() != Some(expected.as_str()) {
+            return Err(KmsError::InvalidRequest(format!(
+                "SetAttribute: for HSM keys, rotate_name must be the key's base UID \
                      ('{expected}'), not '{name}'"
-                )));
-            }
+            )));
         }
     }
 
-    // Capture HSM-rotation values before the `match_set_attribute!` macro may
-    // partially move `request.new_attribute`.  We do this here — after object
-    // retrieval — so we can inspect `owm.id()` to confirm it is an HSM key.
-    let (hsm_rotate_name, hsm_rotate_interval_secs) = if ObjectHandle::from(owm.id()).is_hsm() {
+    // Capture rotation values before the `match_set_attribute!` macro may
+    // partially move `request.new_attribute`.
+    let is_sql = !ObjectHandle::from(owm.id()).is_hsm();
+    let is_setting_rotate_name_on_sql =
+        is_sql && matches!(&request.new_attribute, Attribute::RotateName(_));
+    let is_setting_positive_rotate_interval_on_sql =
+        is_sql && matches!(&request.new_attribute, Attribute::RotateInterval(n) if *n > 0);
+
+    let (hsm_rotate_name, hsm_rotate_interval_secs) = if is_sql {
+        (None, None)
+    } else {
         match &request.new_attribute {
             Attribute::RotateOffset(_) => {
                 return Err(KmsError::NotSupported(
                     "SetAttribute: rotate_offset is not supported for HSM keys".to_owned(),
                 ));
             }
-            Attribute::RotateName(n) => (Some(n.clone()), None::<i64>),
+            // The HSM cannot store the flag: the schedule written by RotateInterval in the
+            // label is the only scheduling signal.
+            Attribute::RotateAutomatic(_) => {
+                return Err(KmsError::NotSupported(
+                    "SetAttribute: rotate_automatic is not supported for HSM keys; set \
+                     RotateInterval > 0 to arm auto-rotation and RotateInterval 0 to disarm it"
+                        .to_owned(),
+                ));
+            }
+            Attribute::RotateName(n) => (n.rotate_name_value.clone(), None::<i64>),
+            Attribute::RotateInterval(n)
+                if *n > 0 && owm.object().object_type() == ObjectType::PublicKey =>
+            {
+                return Err(KmsError::InvalidRequest(format!(
+                    "SetAttribute: set RotateInterval on the private key of HSM key pair '{}', \
+                     not on its public key",
+                    owm.id()
+                )));
+            }
             Attribute::RotateInterval(n) => (None::<String>, Some(*n)),
             _ => (None, None),
         }
-    } else {
-        (None, None)
     };
+    check_grant(
+        kms,
+        &owm,
+        user,
+        KmipOperation::SetAttribute,
+        request.new_attribute.tag(),
+    )
+    .await?;
 
-    let mut attributes = owm.attributes_mut().clone();
+    // KMIP 2.1 §4.1: Activation Date is client-settable only while Pre-Active.
+    if matches!(&request.new_attribute, Attribute::ActivationDate(_))
+        && owm.state() != State::PreActive
+    {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!(
+                "SetAttribute: ActivationDate can only be set on a Pre-Active object (current \
+                 state: {:?})",
+                owm.state()
+            ),
+        ));
+    }
 
-    // Capture before the macro runs (which may partially move request.new_attribute).
-    let is_setting_rotate_name_on_sql = matches!(&request.new_attribute, Attribute::RotateName(_))
-        && !ObjectHandle::from(owm.id()).is_hsm();
-    // Detect a positive RotateInterval being set on a SQL (non-HSM) key.  Used below to
-    // implicitly enable `rotate_automatic` so the scheduler's `find_due_for_rotation` query
-    // picks up keys where the client only set the schedule (interval/offset) but not the flag.
-    let is_setting_positive_rotate_interval_on_sql = matches!(&request.new_attribute, Attribute::RotateInterval(v) if *v > 0)
-        && !ObjectHandle::from(owm.id()).is_hsm();
+    check_deactivation_date_state("SetAttribute", &request.new_attribute, owm.state())?;
 
+    let validity_attribute = validity_date_attribute(&request.new_attribute);
+    let (id, mut object, mut attributes) = owm.into_parts();
     // Check if the attribute is allowed to be set
-    match_set_attribute! {
-        "SetAttribute", request.new_attribute, attributes,
+    with_common_simple_attributes! {
+        match_set_attribute! { "SetAttribute", request.new_attribute, attributes, }
         simple {
             ActivationDate => activation_date,
-            CryptographicAlgorithm => cryptographic_algorithm,
             CryptographicLength => cryptographic_length,
-            CryptographicParameters => cryptographic_parameters,
-            CryptographicDomainParameters => cryptographic_domain_parameters,
-            CryptographicUsageMask => cryptographic_usage_mask,
-            Digest => digest,
-            DeactivationDate => deactivation_date,
-            ObjectGroup => object_group,
-            ContactInformation => contact_information,
-            ObjectType => object_type,
-            UniqueIdentifier => unique_identifier,
-            X509CertificateSubject => x_509_certificate_subject,
-            X509CertificateIssuer => x_509_certificate_issuer,
-            AlternativeName => alternative_name,
-            ApplicationSpecificInformation => application_specific_information,
-            ArchiveDate => archive_date,
-            AttributeIndex => attribute_index,
-            CertificateAttributes => certificate_attributes,
-            CertificateType => certificate_type,
-            CertificateLength => certificate_length,
-            Comment => comment,
-            CompromiseDate => compromise_date,
-            CompromiseOccurrenceDate => compromise_occurrence_date,
-            Critical => critical,
             Description => description,
-            DestroyDate => destroy_date,
-            DigitalSignatureAlgorithm => digital_signature_algorithm,
-            Extractable => extractable,
-            Fresh => fresh,
-            InitialDate => initial_date,
-            KeyFormatType => key_format_type,
-            KeyValueLocation => key_value_location,
-            KeyValuePresent => key_value_present,
-            LastChangeDate => last_change_date,
-            LeaseTime => lease_time,
-            NeverExtractable => never_extractable,
-            NistKeyType => nist_key_type,
-            ObjectGroupMember => object_group_member,
-            OpaqueDataType => opaque_data_type,
-            OriginalCreationDate => original_creation_date,
-            Pkcs12FriendlyName => pkcs_12_friendly_name,
-            ProcessStartDate => process_start_date,
-            ProtectStopDate => protect_stop_date,
-            ProtectionLevel => protection_level,
-            ProtectionPeriod => protection_period,
-            ProtectionStorageMasks => protection_storage_masks,
-            QuantumSafe => quantum_safe,
-            RandomNumberGenerator => random_number_generator,
-            RevocationReason => revocation_reason,
-            RotateAutomatic => rotate_automatic,
-            RotateDate => rotate_date,
-            RotateGeneration => rotate_generation,
-            RotateInterval => rotate_interval,
-            RotateLatest => rotate_latest,
-            RotateName => rotate_name,
-            RotateOffset => rotate_offset,
-            ShortUniqueIdentifier => short_unique_identifier,
-            UsageLimits => usage_limits,
-            X509CertificateIdentifier => x_509_certificate_identifier,
         }
         custom {
-            Attribute::AlwaysSensitive(_) => {
-                // Defensive: rejected earlier by the read-only guard (KMIP 2.1 §4.3).
-                return Err(KmsError::Kmip21Error(
-                    ErrorReason::Attribute_Read_Only,
-                    "DENIED: AlwaysSensitive is server-managed and cannot be set by the user"
-                        .to_owned(),
-                ));
+            Attribute::AlwaysSensitive(_)
+            | Attribute::NeverExtractable(_)
+            | Attribute::State(_)
+            | Attribute::Digest(_) => {
+                // Defensive: already refused by `check_read_only`.
+                return Err(read_only_error(KmipOperation::SetAttribute));
             }
             Attribute::Sensitive(sensitive) => {
                 // Setting Sensitive also (re)computes the server-managed
                 // AlwaysSensitive attribute (KMIP 2.1 §4.3).
                 trace!("Set Attribute: Sensitive: {:?}", sensitive);
                 attributes.apply_sensitive(sensitive);
+            }
+            Attribute::Extractable(extractable) => {
+                trace!("Set Attribute: Extractable: {:?}", extractable);
+                attributes.apply_extractable(extractable);
             }
             Attribute::Link(link) => {
                 trace!("Set Attribute: Link: {}", link.linked_object_identifier);
@@ -249,21 +247,27 @@ pub(crate) async fn set_attribute(
             Attribute::Name(name) => {
                 trace!("Set Attribute: Name: {}", name);
                 let names = attributes.name.get_or_insert(vec![]);
-                if !names.iter().any(|n| n == &name) {
-                    names.push(name);
+                match names.len() {
+                    0 => names.push(name),
+                    1 => {
+                        if let Some(first) = names.first_mut() {
+                            *first = name;
+                        }
+                    }
+                    _ => {
+                        return Err(KmsError::Kmip21Error(
+                            ErrorReason::Multi_Valued_Attribute,
+                            "SetAttribute: Name has several instances; use ModifyAttribute with a \
+                             Current Attribute or DeleteAttribute"
+                                .to_owned(),
+                        ));
+                    }
                 }
-            }
-            Attribute::State(_state) => {
-                return Err(KmsError::InvalidRequest(
-                    "Set Attribute: State is server-managed and cannot be set directly. Use \
-                     Revoke and Destroy to change the object state"
-                        .to_owned(),
-                ));
             }
         }
     }
 
-    let tags = kms.database.retrieve_tags(owm.id()).await?;
+    attributes.last_change_date = Some(time_normalize()?);
 
     // For SQL keys: initialise keyset metadata when rotate_name is first set.
     // rotate_generation and rotate_latest are server-managed (read-only guard above),
@@ -284,75 +288,65 @@ pub(crate) async fn set_attribute(
     // An explicit `rotate_automatic = Some(false)` is respected and not overridden.
     if is_setting_positive_rotate_interval_on_sql && attributes.rotate_automatic.is_none() {
         debug!(
-            "SetAttribute: implicitly enabling rotate_automatic for key '{}' (RotateInterval > 0 with no explicit RotateAutomatic)",
-            owm.id()
+            "SetAttribute: implicitly enabling rotate_automatic for key '{id}' (RotateInterval > 0 with no explicit RotateAutomatic)"
         );
         attributes.rotate_automatic = Some(true);
     }
     // `HsmStore::update_object` is a no-op for attributes (the HSM has no
-    // generic KV attribute storage), so we must explicitly write CKA_LABEL and
-    // CKA_START_DATE / CKA_END_DATE when the caller sets rotation metadata.
+    // generic KV attribute storage), so we must explicitly write the CKA_LABEL (keyset
+    // membership and rotation schedule) when the caller sets rotation metadata.
     if let Some(rotate_name) = hsm_rotate_name {
         // Register key in a keyset by writing CKA_LABEL at generation 0.
-        let key_id = extract_hsm_key_id(owm.id()).ok_or_else(|| {
+        let key_id = extract_hsm_key_id(&id).ok_or_else(|| {
             KmsError::InvalidRequest(format!(
-                "SetAttribute: cannot parse key_id from HSM UID '{}'",
-                owm.id()
+                "SetAttribute: cannot parse key_id from HSM UID '{id}'"
             ))
         })?;
         let label = format!("{rotate_name}::0::{key_id}@latest");
-        trace!(
-            "SetAttribute: writing CKA_LABEL '{}' on HSM key '{}'",
-            label,
-            owm.id()
-        );
-        kms.database.set_key_label(owm.id(), &label).await?;
+        trace!("SetAttribute: writing CKA_LABEL '{label}' on HSM key '{id}'");
+        kms.database.set_key_label(&id, &label).await?;
+        kms.database.invalidate_rotate_name_cache(&rotate_name);
     } else if let Some(interval_secs) = hsm_rotate_interval_secs {
-        // CKA_START_DATE / CKA_END_DATE are PKCS#11 CK_DATE fields (year/month/day only —
-        // no sub-day precision).  These dates ARE the scheduling signal used by
-        // HsmStore::find_due_for_rotation to determine when to auto-rotate the key;
-        // HsmStore::update_object is a no-op for KMIP attributes, so there is no other
-        // persistent store for rotate_interval on HSM keys.
+        // The schedule lives in the tagged CKA_LABEL (day granularity), which every HSM
+        // supports; it is what HsmStore::find_due_for_rotation reads. CKA_START_DATE /
+        // CKA_END_DATE hold the KMIP validity period instead.
         if interval_secs == 0 {
-            // RotateInterval = 0 disables auto-rotation: clear the PKCS#11 dates so
-            // HsmStore::find_due_for_rotation no longer considers this key overdue.
-            trace!(
-                "SetAttribute: clearing CKA_START_DATE / CKA_END_DATE on HSM key '{}' (rotation disabled)",
-                owm.id()
-            );
-            kms.database
-                .set_key_rotation_dates(owm.id(), None, None)
-                .await?;
+            // RotateInterval = 0 disables auto-rotation.
+            trace!("SetAttribute: disabling rotation schedule on HSM key '{id}'");
+            kms.database.set_key_rotation_schedule(&id, 0).await?;
         } else if interval_secs < SECS_PER_DAY {
-            // PKCS#11 CK_DATE only stores year/month/day.  A sub-day interval would map
-            // to end_date = today (0 whole days), causing the key to be immediately due
-            // for rotation on every scheduler tick.  Reject it explicitly so callers get
-            // a clear error instead of unexpected behaviour.
+            // The schedule has day granularity only. A sub-day interval would map to 0 whole
+            // days, causing the key to be immediately due for rotation on every scheduler
+            // tick. Reject it explicitly so callers get a clear error instead.
             return Err(KmsError::InvalidRequest(format!(
-                "SetAttribute: RotateInterval for HSM key '{}' must be at least 86400 seconds \
-                 (1 day) because PKCS#11 CK_DATE has day granularity only. Got {interval_secs} s.",
-                owm.id()
+                "SetAttribute: RotateInterval for HSM key '{id}' must be at least 86400 seconds \
+                 (1 day) because the HSM rotation schedule has day granularity only. Got \
+                 {interval_secs} s."
             )));
         } else {
-            let today = OffsetDateTime::now_utc().date();
             // Ceiling-divide so that an interval that is not an exact multiple of
-            // SECS_PER_DAY (86 400) does not map to end_date = today (which would
-            // trigger immediate rotation).
-            let days = (interval_secs + SECS_PER_DAY_MINUS_ONE) / SECS_PER_DAY;
-            let end_date = today + time::Duration::days(days);
-            trace!(
-                "SetAttribute: writing CKA_START_DATE={} CKA_END_DATE={} on HSM key '{}'",
-                today,
-                end_date,
-                owm.id()
-            );
-            kms.database
-                .set_key_rotation_dates(owm.id(), Some(today), Some(end_date))
-                .await?;
+            // SECS_PER_DAY (86 400) does not round down to a shorter schedule.
+            let days = u32::try_from((interval_secs + SECS_PER_DAY_MINUS_ONE) / SECS_PER_DAY)
+                .map_err(|_overflow| {
+                    KmsError::InvalidRequest(format!(
+                        "SetAttribute: RotateInterval for HSM key '{id}' is too large"
+                    ))
+                })?;
+            trace!("SetAttribute: writing a {days}-day rotation schedule on HSM key '{id}'");
+            kms.database.set_key_rotation_schedule(&id, days).await?;
+            // The schedule alone can belong to a key that is not KMS-managed. Mark this
+            // explicit scheduling request as KMS-managed, after the schedule was written.
+            if attributes.rotate_name.is_none() {
+                let parsed = ObjectHandle::from(id.as_str()).hsm_parts()?;
+                let name = parsed.full_base_uid();
+                let label = format!("{name}::{}::{}@latest", parsed.generation, parsed.base_id);
+                kms.database.set_key_label(&id, &label).await?;
+                kms.database.invalidate_rotate_name_cache(&name);
+            }
         }
     }
 
-    match owm.object().object_type() {
+    match object.object_type() {
         ObjectType::PublicKey
         | ObjectType::PrivateKey
         | ObjectType::SplitKey
@@ -363,25 +357,28 @@ pub(crate) async fn set_attribute(
             // block holds a ByteString (ciphertext), not a Structure. In that case,
             // skip the embedded key-block update; the attribute is persisted in the
             // metadata column by `update_object` below.
-            if let Ok(object_attributes) = owm.object_mut().attributes_mut() {
-                *object_attributes = attributes.clone();
-                debug!("Set Object Attribute: {}", object_attributes);
+            if let Ok(object_attributes) = object.attributes_mut() {
+                object_attributes.clone_from(&attributes);
+                debug!("Synchronized embedded object attributes");
             }
         }
         _ => {
             trace!(
                 "Set Attribute: Object type {:?} does not have attributes (nor key block)",
-                owm.object().object_type()
+                object.object_type()
             );
         }
     }
 
-    debug!("Set Attribute: {}", attributes);
+    if let Some(attribute) = &validity_attribute {
+        apply_hsm_validity_date(kms, &id, attribute, "SetAttribute").await?;
+    }
+    debug!("Set object attribute");
     kms.database
-        .update_object(owm.id(), owm.object(), &attributes, Some(&tags))
+        .update_object(&id, &object, &attributes, None)
         .await?;
 
     Ok(SetAttributeResponse {
-        unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+        unique_identifier: UniqueIdentifier::TextString(id),
     })
 }

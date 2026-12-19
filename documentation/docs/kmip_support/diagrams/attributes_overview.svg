@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="404" viewBox="0 0 820 404" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Attribute extensions: Covercrypt values added to KMIP 2.1 attributes</title>
+  <desc id="d">The KMIP 2.1 specification defines 63 attributes and allows extensions with the 0x8880 prefix. The Eviden KMS extends the Key Format Type and Cryptographic Algorithm enumerations for Covercrypt and carries Covercrypt policies in vendor attributes.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="350" y="80" width="430" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="350" y="176" width="430" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="350" y="256" width="430" height="104" rx="10"/>
+    </clipPath>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="20" y="40" width="270" height="344" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="32" y="60" fill="#6e7781">KMIP 2.1 SPECIFICATION</text>
+    <rect class="zone" x="330" y="40" width="470" height="344" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="342" y="60" fill="#f14611">EVIDEN KMS EXTENSIONS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M274 108L350 108" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M274 108H298Q306 108 306 116V196Q306 204 314 204H350" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M274 108H298Q306 108 306 116V276Q306 284 314 284H350" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="36" y="80" width="238" height="104" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="50" y="88" width="20" height="20"/>
+    <text class="t" x="78" y="104">Chapter 4: 63 attributes</text>
+    <text class="s" x="78" y="122">enums and data structures</text>
+    <text class="s" x="78" y="138">extensible with new values</text>
+    <text class="s" x="78" y="154">extension prefix: 0x8880</text>
+    <rect x="350" y="80" width="430" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="350" y="80" width="430" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-key" x="364" y="88" width="20" height="20"/>
+    <text class="t" x="392" y="104">Key Format Type</text>
+    <text class="s" x="392" y="122">CoverCryptSecretKey = 0x8880_000C</text>
+    <text class="s" x="392" y="138">CoverCryptPublicKey = 0x8880_000D</text>
+    <rect x="350" y="176" width="430" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="350" y="176" width="430" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-gear" x="364" y="184" width="20" height="20"/>
+    <text class="t" x="392" y="200">Cryptographic Algorithm</text>
+    <text class="s" x="392" y="218">CoverCrypt = 0x8880_0004</text>
+    <rect x="350" y="256" width="430" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="350" y="256" width="430" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-lock" x="364" y="264" width="20" height="20"/>
+    <text class="t" x="392" y="280">Vendor Attributes</text>
+    <text class="s" x="392" y="298">Vendor Identification (default cosmian), name, value</text>
+    <text class="s" x="392" y="314">cover_crypt_policy: policy of the master keys</text>
+    <text class="s" x="392" y="330">cover_crypt_access_policy: access policy of a user key</text>
+    <text class="s" x="392" y="346">cover_crypt_attributes: used in Locate requests</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

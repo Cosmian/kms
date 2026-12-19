@@ -45,34 +45,29 @@ Crate path: `crate/server`
 | `error` | `Socket server failed to get local address for stop signal` | `src/socket_server.rs` | - | Network/IPC failure. Check connectivity and port availability. |
 | `error` | `Socket server failed to write stop request` | `src/socket_server.rs` | - | Network/IPC failure. Check connectivity and port availability. |
 | `error` | `Socket server stop signal contained error: {}` | `src/socket_server.rs` | - | Stop channel returned an error. Inspect the formatted error value. |
-| `error` | `Windows service failed: {e}` | `src/windows_service.rs` | `e`: caught error | Fatal Windows service error. Check Windows Event Log for the full stack trace. |
+| `error` | `Windows service failed: {e}` | `src/windows_service.rs` | `e`: caught error | Fatal Windows service error, logged to the rolling log file when logging had started. The service stops with service-specific exit code 1 (`sc query CosmianKMS`; System event log). Run the service command line from an elevated console to see errors raised before logging starts. |
 | `error` | `{:?} {} 401 unauthorized: Client and server authentication tokens mismatch` | `src/middlewares/api_token/api_token_auth.rs` | - | API token mismatch - rotate the `kms_api_token_id` / `kms_api_token` config values. |
 | `error` | `{status_code} - {message}` | `src/routes/mod.rs` | `status_code`: HTTP status code<br>`message`: human-readable message text | Unhandled HTTP error response emitted to the client. |
 | `error` | `{}` | `src/start_kms_server.rs` | - | Catch-all error log. Inspect the formatted value for the actual error. |
 | `warn` | `Activate: object {} is already Active, rejecting` | `src/core/operations/activate.rs` | - | - |
 | `warn` | `AWS XKS create: key {uid} already exists (ignoring creation).` | `src/routes/aws_xks/key_metadata.rs` | `uid`: KMIP object UID | - |
-| `warn` | `Azure EKM client authentication is disabled, this should only be done in tests, and won't work for production environments.` | `src/start_kms_server.rs` | - | - |
-| `warn` | `Could not insert: certificate: AKI: {}, SKI: {}` | `src/core/operations/validate.rs` | - | - |
-| `warn` | `Failed to persist auto-activation of object {}: {}` | `src/core/retrieve_object_utils.rs` | - | - |
+| `warn` | `Azure EKM client authentication is disabled, this should only be done in tests, and won't work for production environments.` | `src/routes/azure_ekm/mod.rs` | - | - |
 | `warn` | `Fetch JWKS: {e}` | `src/middlewares/jwt/jwks.rs` | `e`: caught error | - |
-| `warn` | `SigV4 failure: {signature_error}` | `src/routes/aws_xks/sigv4_middleware.rs` | `signature_error`: SigV4 signature validation error | - |
 | `warn` | `Socket server: connection failed: {e}` | `src/socket_server.rs` | `e`: caught error | - |
 | `warn` | `UI folder invalid or Linux default detected, falling back to: {fallback:#?}` | `src/config/params/server_params.rs` | `fallback`: fallback UI folder path | - |
-| `warn` | `{:?} {} 401 unauthorized, no email in JWT` | `src/middlewares/jwt/jwt_token_auth.rs` | - | - |
 | `warn` | `{:?} {} 401 unauthorized: bad JWT` | `src/middlewares/jwt/jwt_token_auth.rs` | - | - |
-| `warn` | `{error:?}` | `src/middlewares/jwt/jwt_token_auth.rs` | `error`: error detail | - |
+| `warn` | `{error:?}` | `src/middlewares/jwt/jwt_token_auth.rs` | `error`: error detail | ×2 in this file |
 | `warn` | `{status_code} - {message}` | `src/routes/mod.rs` | `status_code`: HTTP status code<br>`message`: human-readable message text | - |
 | `warn` | `{status} - {}` | `src/routes/jose/error.rs` | `status`: HTTP response status | - |
 | `info` | `AUTHENTICATION token: {:?}` | `src/routes/google_cse/jwt.rs` | - | - |
 | `info` | `AUTHORIZATION token headers: {:?}` | `src/routes/google_cse/jwt.rs` | - | - |
 | `info` | `AUTHORIZATION token: {:?}` | `src/routes/google_cse/jwt.rs` | - | - |
-| `info` | `azure EKM API enabled at {}` | `src/start_kms_server.rs` | - | - |
-| `info` | `Command line / file config: {clap_config:#?}` | `src/main.rs` | `clap_config`: parsed CLI configuration | - |
+| `info` | `azure EKM API enabled at {}` | `src/routes/azure_ekm/mod.rs` | - | - |
+| `info` | `Command line / file config: {clap_config:#?}` | `src/startup.rs` | `clap_config`: parsed CLI configuration | - |
 | `info` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
 | `info` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
 | `info` | `Creating key pair for certification - private key: {sk_uid}, public key: {pk_uid}` | `src/core/operations/certify/resolve_subject.rs` | `sk_uid`: private key UID<br>`pk_uid`: public key UID | - |
 | `info` | `Destroyed object` | `src/core/operations/destroy.rs` | - | - |
-| `info` | `Encrypted Data : {encrypted_data:?}` | `src/routes/ms_dke/mod.rs` | `encrypted_data`: encrypted data payload | - |
 | `info` | `Exported object of type: {}` | `src/core/operations/export_get.rs` | - | - |
 | `info` | `Extracted IDP Configs: {:#?}` | `src/config/command_line/idp_auth_config.rs` | - | - |
 | `info` | `Feature Test enabled` | `src/main.rs` | - | - |
@@ -96,7 +91,7 @@ Crate path: `crate/server`
 | `info` | `Load FIPS provider` | `src/openssl_providers.rs` | - | - |
 | `info` | `Load legacy provider` | `src/openssl_providers.rs` | - | - |
 | `info` | `No migration key found, creating new RSA keypair.` | `src/start_kms_server.rs` | - | - |
-| `info` | `OpenSSL version: {ossl_version}, in {ossl_dir}, number: {ossl_number:x}` | `src/main.rs` | `ossl_version`: OpenSSL version string<br>`ossl_dir`: OpenSSL modules directory<br>`ossl_number`: OpenSSL version number (hex) | - |
+| `info` | `OpenSSL version: {ossl_version}, in {ossl_dir}, number: {ossl_number:x}` | `src/startup.rs` | `ossl_version`: OpenSSL version string<br>`ossl_dir`: OpenSSL modules directory<br>`ossl_number`: OpenSSL version number (hex) | - |
 | `info` | `POST /access/grant` | `src/routes/access.rs` | - | - |
 | `info` | `POST /access/revoke` | `src/routes/access.rs` | - | - |
 | `info` | `POST /aws/kms/xks/v1/health - request id {} - operation {}` | `src/routes/aws_xks/health_status.rs` | - | - |
@@ -111,7 +106,7 @@ Crate path: `crate/server`
 | `info` | `POST /kms/xks/v1/keys/{key_id}/encrypt - operation: {} - id: {} - user: {}` | `src/routes/aws_xks/encrypt_decrypt/encrypt_.rs` | `key_id`: XKS key identifier | - |
 | `info` | `POST /kms/xks/v1/keys/{key_id}/metadata - operation: {} - id: {} - user: {}` | `src/routes/aws_xks/key_metadata.rs` | `key_id`: XKS key identifier | - |
 | `info` | `Refreshing JWKS` | `src/middlewares/jwt/jwks.rs` | - | - |
-| `info` | `Response TTLV: {ttlv:?}` | `src/routes/kmip.rs` | `ttlv`: TTLV-encoded response | - |
+| `info` | `Response TTLV: {ttlv:?}` | `src/routes/kmip/handlers.rs` | `ttlv`: TTLV-encoded response | - |
 | `info` | `Revoked object type: {}` | `src/core/operations/revoke.rs` | - | - |
 | `info` | `RSA Keypair for Google CSE already exists (detected by UNIQUE constraint). Continuing without error.` | `src/start_kms_server.rs` | - | - |
 | `info` | `RSA Keypair for Google CSE already exists (pre-check).` | `src/start_kms_server.rs` | - | - |
@@ -126,9 +121,7 @@ Crate path: `crate/server`
 | `info` | `Starting the HTTPS KMS server...` | `src/start_kms_server.rs` | - | - |
 | `info` | `Windows service received Stop signal, shutting down...` | `src/windows_service.rs` | - | - |
 | `info` | `Windows service reporting Running to SCM` | `src/windows_service.rs` | - | - |
-| `info` | `XKS Decrypt internal error: {:?}` | `src/routes/aws_xks/encrypt_decrypt/decrypt_.rs` | - | - |
-| `info` | `XKS Encrypt internal error: {:?}` | `src/routes/aws_xks/encrypt_decrypt/encrypt_.rs` | - | - |
-| `info` | `{}` | `src/main.rs` | - | - |
+| `info` | `{}` | `src/startup.rs` | - | - |
 | `debug` | `<== encrypted {} ciphertexts` | `src/core/operations/encrypt.rs` | - | - |
 | `debug` | `==> encrypting {} clear texts` | `src/core/operations/encrypt.rs` | - | - |
 | `debug` | `[metrics-cron] Failed to build runtime: {}` | `src/cron.rs` | - | - |
@@ -140,9 +133,7 @@ Crate path: `crate/server`
 | `debug` | `Access granted on {}` | `src/routes/access.rs` | - | - |
 | `debug` | `Access revoke for {}` | `src/routes/access.rs` | - | - |
 | `debug` | `Activate: object {} current state = {:?}` | `src/core/operations/activate.rs` | - | - |
-| `debug` | `Add Attribute: {}` | `src/core/operations/attributes/add.rs` | - | - |
 | `debug` | `AES-GCM decryption failed (expected for implicit rejection): {e}` | `src/routes/jose/aes_gcm.rs` | `e`: caught error | - |
-| `debug` | `after getting CRL: url: {url}` | `src/core/operations/validate.rs` | `url`: URL | - |
 | `debug` | `algorithm: {ca:?}, ciphertext length: {}` | `src/core/operations/encrypt.rs` | `ca`: cryptographic algorithm | - |
 | `debug` | `allocation_size: {allocation_size}` | `src/routes/google_cse/operations.rs` | `allocation_size`: allocated buffer size | ×2 in this file |
 | `debug` | `API token authentication failed: {e:?}` | `src/middlewares/api_token/api_token_middleware.rs` | `e`: caught error | - |
@@ -152,30 +143,20 @@ Crate path: `crate/server`
 | `debug` | `Client certificate authentication failed: {e:?}` | `src/middlewares/tls_auth.rs` | `e`: caught error | - |
 | `debug` | `computing resource_key_hash` | `src/routes/google_cse/operations.rs` | - | - |
 | `debug` | `Configuration TOML: {conf_str}` | `src/config/command_line/clap_config.rs` | `conf_str`: configuration TOML string | ×2 in this file |
-| `debug` | `Create key pair: {request}` | `src/core/operations/create_key_pair.rs` | `request`: KMIP request (debug display) | - |
 | `debug` | `create_user_decryption_key_: Access Policy: {access_policy:?}` | `src/core/cover_crypt/create_user_decryption_key.rs` | `access_policy`: Covercrypt access policy expression | - |
-| `debug` | `Created secret data with attributes: {}` | `src/core/kms/other_kms_methods.rs` | - | - |
-| `debug` | `Created symmetric key with attributes: {}` | `src/core/kms/other_kms_methods.rs` | - | - |
-| `debug` | `Creating SecretData object` | `src/core/operations/derive_key.rs` | - | - |
-| `debug` | `CRL list already contains key: {path}` | `src/core/operations/validate.rs` | `path`: filesystem path | - |
-| `debug` | `CRL list already contains key: {url}` | `src/core/operations/validate.rs` | `url`: URL | - |
 | `debug` | `CSE Error: {:?}` | `src/routes/google_cse/mod.rs` | - | - |
 | `debug` | `decode encrypted_dek` | `src/routes/google_cse/operations.rs` | - | - |
 | `debug` | `decrypt private key` | `src/routes/google_cse/operations.rs` | - | - |
-| `debug` | `decrypt request: {:?}` | `src/routes/aws_xks/encrypt_decrypt/decrypt_.rs` | - | - |
 | `debug` | `decrypt_bulk: ==> decrypted {} plaintexts` | `src/core/operations/decrypt.rs` | - | - |
 | `debug` | `decrypt_bulk: ==> decrypting {} ciphertexts` | `src/core/operations/decrypt.rs` | - | - |
 | `debug` | `Decryption Oracle for prefix: {prefix}, total ciphertext is {} bytes long` | `src/core/operations/decrypt.rs` | `prefix`: decryption oracle prefix bytes | - |
 | `debug` | `DeriveKey operation completed successfully` | `src/core/operations/derive_key.rs` | - | - |
 | `debug` | `DeriveKey operation starting` | `src/core/operations/derive_key.rs` | - | - |
-| `debug` | `DeriveKey: activation_date={:?} <= now, setting state to Active` | `src/core/operations/derive_key.rs` | - | - |
-| `debug` | `DeriveKey: no activation_date or future date, setting state to PreActive` | `src/core/operations/derive_key.rs` | - | - |
 | `debug` | `DeriveKey: No derivation data (info) provided for HKDF` | `src/core/operations/derive_key.rs` | - | - |
 | `debug` | `DeriveKey: No iteration count provided for PBKDF2, using default` | `src/core/operations/derive_key.rs` | - | - |
 | `debug` | `EKM Error: {:?}` | `src/routes/azure_ekm/error.rs` | - | - |
 | `debug` | `Enable Google CSE JWT Authorization: {enable_google_cse_authentication}` | `src/start_kms_server.rs` | `enable_google_cse_authentication`: whether Google CSE JWT auth is on | - |
 | `debug` | `encode base64 wrapped_dek` | `src/routes/google_cse/operations.rs` | - | - |
-| `debug` | `encrypt request: {:?}` | `src/routes/aws_xks/encrypt_decrypt/encrypt_.rs` | - | - |
 | `debug` | `encrypting with RSA {algorithm:?} {padding:?} hashing_fn:{hashing_fn:?} mgf1:{mgf1_hash_fn:?} label_len:{}` | `src/core/operations/encrypt.rs` | `algorithm`: cryptographic algorithm<br>`padding`: asymmetric padding scheme<br>`hashing_fn`: hash function<br>`mgf1_hash_fn`: MGF1 hash function | - |
 | `debug` | `entering` | `src/routes/google_cse/jwt.rs` | - | - |
 | `debug` | `entering` | `src/routes/google_cse/operations.rs` | - | ×9 in this file |
@@ -185,42 +166,32 @@ Crate path: `crate/server`
 | `debug` | `exporting private key with format: {:?}` | `src/core/operations/export_get.rs` | - | - |
 | `debug` | `fetching {jwks_uri}` | `src/middlewares/jwt/jwks.rs` | `jwks_uri`: JWKS endpoint URL | - |
 | `debug` | `from_rsa` | `src/routes/google_cse/operations.rs` | - | - |
-| `debug` | `Generated JWT for original KACLS: {jwt:?}` | `src/routes/google_cse/operations.rs` | `jwt`: JWT token (debug display) | - |
 | `debug` | `Get Attributes: available vendor attributes: [{}]` | `src/core/operations/attributes/get.rs` | - | - |
 | `debug` | `Get Attributes: fallback vendor attribute match {}:{} from object attributes` | `src/core/operations/attributes/get.rs` | - | - |
 | `debug` | `Get Attributes: no vendor attributes present on object` | `src/core/operations/attributes/get.rs` | - | - |
 | `debug` | `Get Attributes: requested vendor attribute not found {}:{}` | `src/core/operations/attributes/get.rs` | - | - |
 | `debug` | `Get Attributes: returning vendor attribute match {}:{}` | `src/core/operations/attributes/get.rs` | - | - |
 | `debug` | `Get input certificates as bytes` | `src/core/operations/validate.rs` | - | - |
-| `debug` | `get metadata request: {:?}` | `src/routes/aws_xks/key_metadata.rs` | - | - |
 | `debug` | `get rsa public key on {current_kacls_url}` | `src/routes/google_cse/operations.rs` | `current_kacls_url`: current KACLS server URL | - |
 | `debug` | `get_crl_bytes: exiting in success with {} CRLs` | `src/core/operations/validate.rs` | - | - |
 | `debug` | `get_status` | `src/routes/google_cse/operations.rs` | - | - |
 | `debug` | `Google CSE request authorized for user {authentication_email}` | `src/routes/google_cse/jwt.rs` | `authentication_email`: email from the authentication token | - |
-| `debug` | `Import: activation_date={:?} <= now, setting state to Active` | `src/core/operations/import.rs` | - | - |
-| `debug` | `Import: no activation_date or future date, setting state to PreActive` | `src/core/operations/import.rs` | - | - |
 | `debug` | `Imported object with uid: {}` | `src/core/operations/import.rs` | - | - |
 | `debug` | `Importing leaf certificate with attributes: {}` | `src/core/operations/import.rs` | - | - |
 | `debug` | `Importing PKCS12: private_key_id={:?}, leaf_certificate_id={:?}, chain={:?}` | `src/core/operations/import.rs` | - | - |
-| `debug` | `JWT Access granted to {email}!` | `src/middlewares/jwt/jwt_token_auth.rs` | `email`: user email address | - |
 | `debug` | `JWT authentication failed: {e:?}` | `src/middlewares/jwt/jwt_middleware.rs` | `e`: caught error | - |
 | `debug` | `Key successfully unwrapped with wrapping key: {}` | `src/core/wrapping/unwrap.rs` | - | - |
 | `debug` | `Key wrap type: {:?}` | `src/core/operations/export_get.rs` | - | - |
 | `debug` | `Key wrapped successfully by key {}` | `src/core/wrapping/wrap.rs` | - | - |
-| `debug` | `ModifyAttribute: persisting attributes for {}` | `src/core/operations/attributes/modify.rs` | - | - |
 | `debug` | `no token validation` | `src/routes/google_cse/operations.rs` | - | - |
 | `debug` | `Number of certificates in chain: {certificates_number}` | `src/core/operations/validate.rs` | `certificates_number`: number of certificates in chain | - |
 | `debug` | `object is not wrapped, no need to unwrap` | `src/core/wrapping/unwrap.rs` | - | - |
 | `debug` | `Object type: {}, with unique identifier: {}, destroyed by user {}` | `src/core/operations/destroy.rs` | - | - |
-| `debug` | `Object with unique identifier: {} revoked` | `src/core/operations/revoke.rs` | - | - |
 | `debug` | `Object with unique identifier: {} revoked by user {}` | `src/core/operations/revoke.rs` | - | - |
 | `debug` | `OpenSSL Extensions: {}` | `src/core/operations/certify/build_certificate.rs` | - | - |
 | `debug` | `Parent CRL verification: revocation status: {res:?}` | `src/core/operations/validate.rs` | `res`: result (debug display) | - |
 | `debug` | `proxy_config: {config:#?}` | `src/config/params/proxy_params.rs` | `config`: configuration (debug display) | - |
 | `debug` | `re-wrapping key with current KMS` | `src/routes/google_cse/operations.rs` | - | - |
-| `debug` | `reading full bytes of CRL: url: {url}` | `src/core/operations/validate.rs` | `url`: URL | - |
-| `debug` | `Register: activation_date={:?} <= now, setting state to Active` | `src/core/operations/register.rs` | - | - |
-| `debug` | `Register: no activation_date or future date, setting state to PreActive` | `src/core/operations/register.rs` | - | - |
 | `debug` | `Registered object with uid: {}` | `src/core/operations/register.rs` | - | - |
 | `debug` | `Request already authenticated, skipping Ensure Auth middleware` | `src/middlewares/ensure_auth.rs` | - | - |
 | `debug` | `request.encrypted_data_encryption_key: {}` | `src/routes/google_cse/operations.rs` | - | - |
@@ -230,20 +201,13 @@ Crate path: `crate/server`
 | `debug` | `RSA key pair generation: size in bits: {key_size_in_bits}` | `src/core/operations/create_key_pair.rs` | `key_size_in_bits`: RSA key size in bits | - |
 | `debug` | `RSA-OAEP encrypt: wrapped CEK ({} bytes) with {} ({} bit key)` | `src/routes/jose/encrypt.rs` | - | - |
 | `debug` | `RSA-OAEP unwrap failed or CEK size mismatch — using implicit rejection` | `src/routes/jose/decrypt.rs` | - | - |
-| `debug` | `Set Attribute: {}` | `src/core/operations/attributes/set.rs` | - | - |
-| `debug` | `Set Object Attribute: {}` | `src/core/operations/attributes/add.rs` | - | - |
-| `debug` | `Set Object Attribute: {}` | `src/core/operations/attributes/set.rs` | - | - |
 | `debug` | `Setting key_wrap_type to NotWrapped due to default_unwrap_types` | `src/core/operations/export_get.rs` | - | - |
-| `debug` | `Signature verification result: {validity_indicator:?}` | `src/core/operations/signature_verify.rs` | `validity_indicator`: signature validity result | - |
 | `debug` | `signature_verify: effective CP => alg={:?} pad={:?} hash={:?} dsa={:?} mgf1_hash={:?}` | `src/core/operations/signature_verify.rs` | - | - |
 | `debug` | `Sigv4 Middleware - Adding missing HOST header: {}` | `src/routes/aws_xks/sigv4_middleware.rs` | - | - |
-| `debug` | `Skipping non-HTTP CRL URI: {url}` | `src/core/operations/validate.rs` | `url`: URL | - |
 | `debug` | `Socket server received stop signal: {result:?}` | `src/socket_server.rs` | `result`: operation result | - |
 | `debug` | `socket server: client connected from {}` | `src/socket_server.rs` | - | - |
 | `debug` | `socket server: client {} disconnected` | `src/socket_server.rs` | - | - |
-| `debug` | `socket server: received request: {}` | `src/socket_server.rs` | - | - |
 | `debug` | `success` | `src/routes/google_cse/operations.rs` | - | - |
-| `debug` | `The wrapping key {wrapping_key_uid} is itself wrapped, unwrapping it first` | `src/core/wrapping/wrap.rs` | `wrapping_key_uid`: UID of the wrapping key | - |
 | `debug` | `tls_config: {config:#?}` | `src/config/params/tls_params.rs` | `config`: configuration (debug display) | - |
 | `debug` | `Token authentication successful` | `src/middlewares/api_token/api_token_auth.rs` | - | - |
 | `debug` | `unwrap key` | `src/routes/google_cse/operations.rs` | - | ×2 in this file |
@@ -255,8 +219,6 @@ Crate path: `crate/server`
 | `debug` | `Xks Error: {:?}` | `src/routes/aws_xks/error.rs` | - | - |
 | `debug` | `XKS Proxy - Path not found: {}` | `src/routes/aws_xks/error.rs` | - | - |
 | `debug` | `{conf:#?}` | `src/config/params/server_params.rs` | `conf`: configuration (debug display) | - |
-| `debug` | `{request}` | `src/core/operations/attributes/modify.rs` | `request`: KMIP request (debug display) | - |
-| `debug` | `{request}` | `src/core/operations/attributes/set.rs` | `request`: KMIP request (debug display) | - |
 | `debug` | `{res:#?}` | `src/config/params/server_params.rs` | `res`: result (debug display) | - |
 | `debug` | `{ui_index_html_folder:#?}` | `src/config/params/server_params.rs` | `ui_index_html_folder`: configured UI folder path | ×2 in this file |
 | `debug` | `{wrap_request:?}` | `src/routes/google_cse/jwt.rs` | `wrap_request`: CSE wrap request (debug display) | - |
@@ -265,32 +227,22 @@ Crate path: `crate/server`
 | `trace` | `: {:?}` | `src/core/operations/attributes/dispatch_macros.rs` | — | — |
 | `trace` | `[api_token_auth] Authorization header received (length: {} chars)` | `src/middlewares/api_token/api_token_auth.rs` | — | — |
 | `trace` | `[api_token_auth] comparing client token ({} chars) with server token` | `src/middlewares/api_token/api_token_auth.rs` | — | — |
-| `trace` | `[destroy] DENY revoke-before-destroy (explicitly activated) uid={} type={:?} state={:?} activation_date={:?} initial_date={:?}` | `src/core/operations/destroy.rs` | — | — |
 | `trace` | `[destroy] Failed to destroy linked private key {}: {:?}. Continuing with public key destruction.` | `src/core/operations/destroy.rs` | — | — |
-| `trace` | `[destroy] policy-eval uid={} type={:?} db_state={:?} attr_state={:?} effective_state={:?} activation_date={:?} policy_state={:?} remove={}` | `src/core/operations/destroy.rs` | — | — |
-| `trace` | `[revoke] proceed-destroyed uid={uid} state={:?}` | `src/core/operations/revoke.rs` | `uid` — … | — |
-| `trace` | `[revoke] skip uid={uid} reason=state-not-revocable state={:?}` | `src/core/operations/revoke.rs` | `uid` — … | — |
 | `trace` | `algorithm: {:?}, padding: {:?}, hashing_fn: {:?}` | `src/core/operations/decrypt.rs` | — | — |
 | `trace` | `algorithm={:?}, data_len={}` | `src/core/operations/hash.rs` | — | — |
 | `trace` | `All certificates have been sorted` | `src/core/operations/validate.rs` | — | ×2 in this file |
 | `trace` | `Already an unwrapped key` | `src/core/kms/other_kms_methods.rs` | — | — |
 | `trace` | `Attribute: Object type {:?} does not have attributes (nor key block)` | `src/core/operations/attributes/add.rs` | — | — |
-| `trace` | `authentication token validated for {authentication_email}` | `src/routes/google_cse/jwt.rs` | `authentication_email` — … | — |
 | `trace` | `authorization token validated successfully` | `src/routes/google_cse/jwt.rs` | — | — |
-| `trace` | `Auto-activating object {} (activation_date {} <= now {})` | `src/core/retrieve_object_utils.rs` | — | — |
 | `trace` | `build_pkcs12_for_private_key: {} with format: {:?}` | `src/core/operations/export_get.rs` | — | — |
 | `trace` | `building chain from leaf certificate:  {}` | `src/core/operations/export_get.rs` | — | — |
 | `trace` | `building the PKCS12` | `src/core/operations/export_get.rs` | — | — |
 | `trace` | `Certificate attribute link: {}` | `src/core/operations/certify/certify_op.rs` | — | — |
 | `trace` | `Certificate attributes links: None` | `src/core/operations/certify/certify_op.rs` | — | — |
-| `trace` | `certificate parent id is:  {}` | `src/core/operations/export_get.rs` | — | — |
-| `trace` | `Certificate parent id is: {parent_id}` | `src/core/operations/export_get.rs` | `parent_id` — … | — |
-| `trace` | `Certify KeypairAndSubjectName:{unique_identifier} : keypair data: {keypair_data}` | `src/core/operations/certify/certify_op.rs` | `unique_identifier` — …<br>`keypair_data` — … | — |
 | `trace` | `Certify X509Req or Certificate:{unique_identifier}` | `src/core/operations/certify/certify_op.rs` | `unique_identifier` — … | — |
 | `trace` | `Checking key with ID: {}` | `src/core/retrieve_object_utils.rs` | — | — |
 | `trace` | `Checking permissions to wrap with key {wrapping_key_uid}` | `src/core/wrapping/wrap.rs` | `wrapping_key_uid` — … | — |
 | `trace` | `Checking usage mask for wrapping key {wrapping_key_uid}` | `src/core/wrapping/wrap.rs` | `wrapping_key_uid` — … | — |
-| `trace` | `ciphertext (ECB): {ciphertext:?}, aad: {aad:?}, padding_method: {padding_method:?}` | `src/core/operations/decrypt.rs` | `ciphertext` — …<br>`aad` — …<br>`padding_method` — … | — |
 | `trace` | `Client certificate common name: {}` | `src/middlewares/tls_auth.rs` | — | — |
 | `trace` | `configure_cipher_suites: Enable default cipher suites (mozilla_intermediate_v5)` | `src/tls_config.rs` | — | — |
 | `trace` | `configure_cipher_suites: Setting custom cipher string: {suites}` | `src/tls_config.rs` | `suites` — … | — |
@@ -303,19 +255,15 @@ Crate path: `crate/server`
 | `trace` | `CRL deserialized OK: {crl_path}` | `src/core/operations/validate.rs` | `crl_path` — … | ×2 in this file |
 | `trace` | `cryptographic_algorithm: {cryptographic_algorithm}` | `src/core/operations/create_key_pair.rs` | `cryptographic_algorithm` — … | — |
 | `trace` | `curve: {curve}` | `src/core/operations/create_key_pair.rs` | `curve` — … | — |
-| `trace` | `Decrypt: uid={:?}, data_len={}` | `src/core/operations/decrypt.rs` | — | — |
 | `trace` | `DELETE /v1/crypto/keys/{kid}` | `src/routes/jose/keys.rs` | `kid` — … | — |
 | `trace` | `Description: {:?}` | `src/core/operations/attributes/add.rs` | — | — |
-| `trace` | `Discover versions: {}` | `src/core/operations/discover_versions.rs` | — | — |
 | `trace` | `ECB encrypt result: ciphertext_len={}` | `src/core/operations/encrypt.rs` | — | — |
 | `trace` | `ECB encrypt: plaintext_len={}, padding_method={padding_method:?}` | `src/core/operations/encrypt.rs` | `padding_method` — … | — |
 | `trace` | `effective RSA CP -> padding={:?} hashing={:?} mgf1={:?} label_len={}` | `src/core/operations/decrypt.rs` | — | — |
 | `trace` | `encrypt result: ciphertext_len={}, tag_len={}` | `src/core/operations/encrypt.rs` | — | — |
-| `trace` | `entering` | `src/routes/google_cse/jwt.rs` | — | — |
+| `trace` | `entering` | `src/routes/google_cse/jwt.rs` | — | ×2 in this file |
 | `trace` | `Entering get_key_and_cipher` | `src/core/operations/encrypt.rs` | — | — |
 | `trace` | `Entering import KMIP operation: uid={}, object_type={}` | `src/core/operations/import.rs` | — | — |
-| `trace` | `Entering message KMIP operation: {request}` | `src/core/operations/message.rs` | `request` — … | — |
-| `trace` | `entering. owm: {}` | `src/core/operations/encrypt.rs` | — | — |
 | `trace` | `export_get_private_key: {} for operation: {}` | `src/core/operations/export_get.rs` | — | — |
 | `trace` | `Extracting key block for decryption to identify key format type...` | `src/core/operations/decrypt.rs` | — | — |
 | `trace` | `Fetching public key: {public_key_name} and attempting to extract RSA modulus and public exponent from key material` | `src/routes/utils.rs` | `public_key_name` — … | — |
@@ -324,13 +272,8 @@ Crate path: `crate/server`
 | `trace` | `found link to public key: {}. Will get certificate link from there` | `src/core/certificate/find.rs` | — | — |
 | `trace` | `Found uid: {}, attributes: {}` | `src/core/operations/locate.rs` | — | — |
 | `trace` | `function={:?}` | `src/core/operations/pkcs11.rs` | — | — |
-| `trace` | `Get Attributes: Attributes: {}` | `src/core/operations/attributes/get.rs` | — | — |
 | `trace` | `Get Attributes: computing LinkType set` | `src/core/operations/attributes/get.rs` | — | — |
-| `trace` | `Get Attributes: Requested attributes: {req_attributes:?}` | `src/core/operations/attributes/get.rs` | `req_attributes` — … | — |
-| `trace` | `Get Attributes: Response: {}` | `src/core/operations/attributes/get.rs` | — | — |
-| `trace` | `Get Attributes: Retrieved object for get attributes: {}` | `src/core/operations/attributes/get.rs` | — | — |
 | `trace` | `GET KEY /{} {:?}` | `src/routes/ms_dke/mod.rs` | — | — |
-| `trace` | `Get: {}` | `src/core/operations/get.rs` | — | — |
 | `trace` | `get_crl_bytes: entering: uri_list: {uri_list:?}` | `src/core/operations/validate.rs` | `uri_list` — … | — |
 | `trace` | `got key bytes of length: {}, aead: {:?}. Proceeding to get the nonce...` | `src/core/operations/decrypt.rs` | — | — |
 | `trace` | `HMAC computed: {} bytes` | `src/core/operations/mac.rs` | — | — |
@@ -351,11 +294,8 @@ Crate path: `crate/server`
 | `trace` | `key_material key format: {:?}` | `src/core/operations/digest.rs` | — | — |
 | `trace` | `Leaf certificate extracted from PKCS12` | `src/core/operations/import.rs` | — | — |
 | `trace` | `Link: {}` | `src/core/operations/attributes/add.rs` | — | — |
-| `trace` | `Locate: filtering out HSM key {uid_str} — user {user} has no grants` | `src/core/operations/locate.rs` | `uid_str` — …<br>`user` — … | — |
 | `trace` | `Mac: algorithm: {algorithm:?}` | `src/core/operations/mac.rs` | `algorithm` — … | — |
-| `trace` | `Mac: data len: {}` | `src/core/operations/mac.rs` | — | — |
 | `trace` | `matching on key format type: {:?}` | `src/core/operations/encrypt.rs` | — | — |
-| `trace` | `matching on key format type: {:?}` | `src/core/operations/sign.rs` | — | — |
 | `trace` | `matching on public key format type: {:?}` | `src/core/operations/decrypt.rs` | — | — |
 | `trace` | `ModifyAttribute: ActivationDate: {:?}` | `src/core/operations/attributes/modify.rs` | — | — |
 | `trace` | `ModifyAttribute: Link: {}` | `src/core/operations/attributes/modify.rs` | — | — |
@@ -368,11 +308,8 @@ Crate path: `crate/server`
 | `trace` | `No issuer private key id provided` | `src/core/operations/certify/resolve_issuer.rs` | — | — |
 | `trace` | `No UI folder containing index.html found at {}` | `src/start_kms_server.rs` | — | — |
 | `trace` | `Non revocable keys detected: won't be revoked {non_revocable_key_id:?}` | `src/core/operations/revoke.rs` | `non_revocable_key_id` — … | — |
-| `trace` | `Not using Client Certificate Authentication with OpenSSL` | `src/start_kms_server.rs` | — | — |
 | `trace` | `OpenSSL Private Key instantiated before signing` | `src/core/operations/sign.rs` | — | — |
 | `trace` | `OpenSSL Public Key instantiated before encryption` | `src/core/operations/encrypt.rs` | — | — |
-| `trace` | `Operation processed successfully: {op}` | `src/core/operations/message.rs` | `op` — … | — |
-| `trace` | `Operation processing failed: {e}` | `src/core/operations/message.rs` | `e` — … | — |
 | `trace` | `params: {server_params:?}` | `src/core/kms/mod.rs` | `server_params` — … | — |
 | `trace` | `PKCS12 parsed successfully` | `src/core/operations/import.rs` | — | — |
 | `trace` | `plaintext length: {} bytes` | `src/core/operations/decrypt.rs` | — | — |
@@ -384,33 +321,20 @@ Crate path: `crate/server`
 | `trace` | `POST /v1/crypto/mac kid={}` | `src/routes/jose/mac.rs` | — | — |
 | `trace` | `POST /v1/crypto/sign kid={}` | `src/routes/jose/sign.rs` | — | — |
 | `trace` | `POST /v1/crypto/verify` | `src/routes/jose/verify.rs` | — | — |
-| `trace` | `POST /{key_name}/{key_id}/Decrypt {encrypted_data:?}` | `src/routes/ms_dke/mod.rs` | `key_name` — …<br>`key_id` — …<br>`encrypted_data` — … | — |
 | `trace` | `post_process_private_key: operation type: {operation_type:?}` | `src/core/operations/export_get.rs` | `operation_type` — … | — |
-| `trace` | `Private key attributes after lifecycle update: {}` | `src/core/operations/create_key_pair.rs` | — | — |
 | `trace` | `Private key extracted from PKCS12` | `src/core/operations/import.rs` | — | — |
 | `trace` | `Private key linked to leaf certificate` | `src/core/operations/import.rs` | — | — |
 | `trace` | `Private key operation created` | `src/core/operations/import.rs` | — | — |
 | `trace` | `Private key wrapped and cached` | `src/core/operations/import.rs` | — | — |
-| `trace` | `process_secret_data: object_with_metadata: {}` | `src/core/operations/export_get.rs` | — | — |
-| `trace` | `process_symmetric_key: object_with_metadata: {}` | `src/core/operations/export_get.rs` | — | — |
 | `trace` | `processing key_value` | `src/core/operations/digest.rs` | — | — |
 | `trace` | `Processing KMIP operation: {operation_name} with user: {user:?}` | `src/core/operations/message.rs` | `operation_name` — …<br>`user` — … | — |
 | `trace` | `Processing PKCS12 import` | `src/core/operations/import.rs` | — | — |
-| `trace` | `Public key attributes after lifecycle update: {}` | `src/core/operations/create_key_pair.rs` | — | — |
 | `trace` | `Public key extracted from PKCS12` | `src/core/operations/import.rs` | — | — |
-| `trace` | `ReKey: {}` | `src/core/operations/rekey/symmetric/mod.rs` | — | — |
-| `trace` | `ReKeyKeyPair: {}` | `src/core/operations/rekey/keypair/mod.rs` | — | — |
-| `trace` | `Request: {:?}` | `src/routes/azure_ekm/mod.rs` | — | ×4 in this file |
-| `trace` | `request: {username} {}` | `src/start_kms_server.rs` | `username` — … | — |
-| `trace` | `Response message: {response_message}` | `src/core/operations/message.rs` | `response_message` — … | — |
+| `trace` | `Request: {:?}` | `src/routes/azure_ekm/mod.rs` | — | ×2 in this file |
 | `trace` | `Response sent to {}` | `src/socket_server.rs` | — | — |
 | `trace` | `Retrieved certificate: {} for private key: {}` | `src/core/certificate/find.rs` | — | — |
-| `trace` | `Retrieved object for: {}` | `src/core/operations/activate.rs` | — | — |
-| `trace` | `Retrieved object for: {}` | `src/core/operations/attributes/add.rs` | — | — |
-| `trace` | `Retrieved object for: {}` | `src/core/operations/attributes/delete.rs` | — | — |
 | `trace` | `Retrieving certificate for private key: {}` | `src/core/certificate/find.rs` | — | — |
 | `trace` | `Retrieving issuer private key and certificate: private_key_id: {:?}, certificate_id: {:?}` | `src/core/certificate/find.rs` | — | — |
-| `trace` | `RNGRetrieve: {}` | `src/core/operations/rng_retrieve.rs` | — | — |
 | `trace` | `Root and possibly leaf removed from initial certificate list. Left: {}` | `src/core/operations/validate.rs` | — | — |
 | `trace` | `Sensitive: {:?}` | `src/core/operations/attributes/add.rs` | — | — |
 | `trace` | `Set Attribute: Link: {}` | `src/core/operations/attributes/set.rs` | — | — |
@@ -427,7 +351,7 @@ Crate path: `crate/server`
 | `trace` | `Token authentication using this API token ID: {api_token_id}` | `src/middlewares/api_token/api_token_auth.rs` | `api_token_id` — … | — |
 | `trace` | `token decoded with {app_name} jwt config` | `src/routes/google_cse/jwt.rs` | `app_name` — … | — |
 | `trace` | `Try to validate token from issuer: {issuer_uri:?}` | `src/routes/google_cse/jwt.rs` | `issuer_uri` — … | — |
-| `trace` | `UID: {:?}, State: {:?}, Attributes: {}` | `src/core/operations/locate.rs` | — | ×2 in this file |
+| `trace` | `UID: {:?}, State: {:?}, Attributes: {}` | `src/core/operations/locate.rs` | — | - |
 | `trace` | `uid={:?}` | `src/core/operations/mac.rs` | — | — |
 | `trace` | `uid={:?}, data_len={}` | `src/core/operations/encrypt.rs` | — | — |
 | `trace` | `uid={}` | `src/core/operations/mac.rs` | — | — |
@@ -436,11 +360,8 @@ Crate path: `crate/server`
 | `trace` | `updated_master_secret_key_bytes len: {}` | `src/core/cover_crypt/create_user_decryption_key.rs` | — | — |
 | `trace` | `User {user} does not have permission for operation {operation_type:?} on object {}` | `src/core/retrieve_object_utils.rs` | `user` — …<br>`operation_type` — … | — |
 | `trace` | `User {user} has permission for operation {operation_type:?} on object {}` | `src/core/retrieve_object_utils.rs` | `user` — …<br>`operation_type` — … | — |
-| `trace` | `Using Client Certificate Authentication with OpenSSL` | `src/start_kms_server.rs` | — | — |
-| `trace` | `valid_jwt headers: {:?}` | `src/routes/google_cse/jwt.rs` | — | — |
 | `trace` | `valid_jwt user claims: {:?}` | `src/routes/google_cse/jwt.rs` | — | — |
 | `trace` | `validate token: KACLS URL {google_cse_kacls_url}` | `src/routes/google_cse/jwt.rs` | `google_cse_kacls_url` — … | — |
-| `trace` | `Validate: {}` | `src/core/operations/validate.rs` | — | — |
 | `trace` | `validate_cse_authorization_token: KACLS URL {google_cse_kacls_url}` | `src/routes/google_cse/jwt.rs` | `google_cse_kacls_url` — … | — |
 | `trace` | `validating authentication token, expected JWT issuer: {}` | `src/middlewares/jwt/jwt_config.rs` | — | — |
 | `trace` | `validating CSE authorization token, expected issuer : {}` | `src/routes/google_cse/jwt.rs` | — | — |
@@ -454,58 +375,26 @@ Crate path: `crate/server`
 | `trace` | `{debug_msg}. Certificate: subject: {:?}, AKI: {:?}, SKI: {:?}` | `src/core/operations/validate.rs` | `debug_msg` — … | — |
 | `trace` | `{info_msg} request received` | `src/routes/google_cse/mod.rs` | `info_msg` — … | — |
 | `trace` | `{jwt_authorization_config:#?}` | `src/routes/google_cse/jwt.rs` | `jwt_authorization_config` — … | — |
-| `trace` | `{request}` | `src/core/operations/attributes/get.rs` | `request` — … | — |
-| `trace` | `{request}` | `src/core/operations/check.rs` | `request` — … | — |
-| `trace` | `{request}` | `src/core/operations/create.rs` | `request` — … | — |
-| `trace` | `{request}` | `src/core/operations/destroy.rs` | `request` — … | — |
-| `trace` | `{request}` | `src/core/operations/export.rs` | `request` — … | — |
-| `trace` | `{request}` | `src/core/operations/query.rs` | `request` — … | — |
-| `trace` | `{request}` | `src/core/operations/register.rs` | `request` — … | — |
-| `trace` | `{request}` | `src/core/operations/revoke.rs` | `request` — … | — |
-| `trace` | `{request}` | `src/core/operations/rng_seed.rs` | `request` — … | — |
-| `trace` | `{request}` | `src/core/operations/sign.rs` | `request` — … | — |
-| `trace` | `{request}` | `src/core/operations/signature_verify.rs` | `request` — … | — |
-| `trace` | `{}` | `src/core/operations/activate.rs` | — | — |
-| `trace` | `{}` | `src/core/operations/attributes/add.rs` | — | — |
-| `trace` | `{}` | `src/core/operations/attributes/delete.rs` | — | — |
-| `trace` | `{}` | `src/core/operations/certify/certify_op.rs` | — | — |
-| `trace` | `{}` | `src/core/operations/locate.rs` | — | — |
-| `error` | `Failed to convert response message to TTLV: {}` | `src/routes/kmip.rs` | — | ×2 in this file |
-| `error` | `Failed to find KMIP version` | `src/routes/kmip.rs` | — | — |
-| `error` | `Failed to parse RequestMessage: {}` | `src/routes/kmip.rs` | — | — |
-| `error` | `Failed to process request: {}` | `src/routes/kmip.rs` | — | ×2 in this file |
-| `error` | `OpenSSL does not appear to be available (version number is 0).              Please verify that OpenSSL is correctly installed and accessible.` | `src/main.rs` | — | — |
-| `warn` | `An Edwards Keypair on curve 25519 should not be requested to perform                              ECDH. Creating anyway.` | `src/core/operations/create_key_pair.rs` | — | — |
-| `warn` | `An Edwards Keypair on curve 448 should not be requested to perform                              ECDH. Creating anyway.` | `src/core/operations/create_key_pair.rs` | — | — |
-| `warn` | `CRL signature could not be verified against chain issuers; issuer: {:?}.                          Continuing with status checks.` | `src/core/operations/validate.rs` | — | — |
+| `error` | `Failed to convert response message to TTLV: {}` | `src/routes/kmip/handlers.rs` | — | ×2 in this file |
+| `error` | `OpenSSL does not appear to be available (version number is 0).              Please verify that OpenSSL is correctly installed and accessible.` | `src/startup.rs` | — | — |
 | `warn` | `Import: CRL check could not be completed ({e}),                              proceeding with {desired_state:?} state` | `src/core/operations/import.rs` | `e`, `desired_state` | — |
 | `warn` | `The UI index HTML folder does not contain an index.html file:                  {ui_index_html_folder:#?}` | `src/config/params/server_params.rs` | `ui_index_html_folder` | — |
-| `warn` | `Unsupported Block Cipher Mode for AES: {x:?}. The Authenticated                                  Encryption Tag will NOT be extracted.` | `src/routes/kmip.rs` | `x` | — |
+| `warn` | `Unsupported Block Cipher Mode for AES: {x:?}. The Authenticated                                  Encryption Tag will NOT be extracted.` | `src/routes/kmip/handlers.rs` | `x` | — |
 | `warn` | `User-supplied keyUsage in extension config overrides the RFC-mandated PQC keyUsage              extension (RFC 9881/9909/9935)` | `src/core/operations/certify/build_certificate.rs` | — | — |
 | `debug` | `...unwrapping the key block with key uid: {unwrapping_key_uid} using an encryption              oracle, user: {user}` | `src/core/wrapping/unwrap.rs` | `unwrapping_key_uid`, `user` | — |
 | `debug` | `...unwrapping the key block with key uid: {unwrapping_key_uid} using the KMS, user:              {user}` | `src/core/wrapping/unwrap.rs` | `unwrapping_key_uid`, `user` | — |
 | `debug` | `...wrapping the key block with key uid: {wrapping_key_uid} using an encryption              oracle, user: {user}` | `src/core/wrapping/wrap.rs` | `wrapping_key_uid`, `user` | — |
 | `debug` | `...wrapping the key block with key uid: {wrapping_key_uid} using the KMS, user:              {user}` | `src/core/wrapping/wrap.rs` | `wrapping_key_uid`, `user` | — |
-| `debug` | `[kms-init] Failed to seed kms.keys.active.count: {e}` | `src/core/kms/mod.rs` | `e` | — |
 | `debug` | `[kms-init] Failed to seed kms.objects.total: {e}` | `src/core/kms/mod.rs` | `e` | — |
-| `debug` | `[metrics-cron] Failed to sync kms.keys.active.count: {}` | `src/cron.rs` | — | — |
 | `debug` | `[metrics-cron] Failed to sync kms.objects.total: {}` | `src/cron.rs` | — | — |
-| `debug` | `[metrics-cron] kms.keys.active.count synced to {}` | `src/cron.rs` | — | — |
 | `debug` | `[metrics-cron] kms.objects.total synced to {}` | `src/cron.rs` | — | — |
 | `debug` | `[metrics-cron] reconcile_all_object_counts failed: {}` | `src/cron.rs` | — | — |
 | `debug` | `API Token Middleware: An authenticated user was found; there is no need to                      authenticate twice...` | `src/middlewares/api_token/api_token_middleware.rs` | — | — |
 | `debug` | `DeriveKey: No derivation data provided - this may be acceptable if a Secret Data              object identifier is provided` | `src/core/operations/derive_key.rs` | — | — |
 | `debug` | `Import: certificate is revoked per CRL check,                              setting state to Compromised` | `src/core/operations/import.rs` | — | — |
 | `debug` | `JWT: An authenticated user was found; there is no need to authenticate                      twice...` | `src/middlewares/jwt/jwt_middleware.rs` | — | — |
-| `debug` | `Request bytes: {}` | `src/routes/kmip.rs` | — | — |
-| `debug` | `Request TTLV: {ttlv:#?}` | `src/routes/kmip.rs` | `ttlv` | — |
-| `debug` | `Response Message Bytes: {}` | `src/routes/kmip.rs` | — | — |
-| `debug` | `Response Message TTLV: {response_ttlv:#?}` | `src/routes/kmip.rs` | `response_ttlv` | — |
 | `debug` | `The user: {user}, is authorized to wrap with the key {wrapping_key_uid}. Encoding: {:?},          format: {}` | `src/core/wrapping/wrap.rs` | `user`, `wrapping_key_uid` | — |
-| `debug` | `This is a {major}.{minor} Decrypt message. Extracting                                      Authenticated Encryption Tag of length {len} from Data field` | `src/routes/kmip.rs` | `major`, `minor`, `len` | — |
-| `trace` | `Certify PublicKeyAndSubjectName:{unique_identifier}: public key:                  {from_public_key}` | `src/core/operations/certify/certify_op.rs` | `unique_identifier`, `from_public_key` | — |
-| `trace` | `ciphertext: {ciphertext:?}, nonce: {nonce:?}, aad: {aad:?}, tag: {tag:?},              padding_method: {padding_method:?}` | `src/core/operations/decrypt.rs` | `ciphertext`, `nonce`, `aad`, `tag`, `padding_method` | — |
-| `trace` | `enter export_get op={:?} req={}` | `src/core/operations/export_get.rs` | — | ×2 in this file |
+| `debug` | `This is a {major}.{minor} Decrypt message. Extracting                                      Authenticated Encryption Tag of length {len} from Data field` | `src/routes/kmip/handlers.rs` | `major`, `minor`, `len` | — |
 | `trace` | `post-process symmetric key uid={} final_format={:?}` | `src/core/operations/export_get.rs` | — | — |
 | `trace` | `process_symmetric_key enter uid={} requested_format={:?} wrap_type={:?}` | `src/core/operations/export_get.rs` | — | — |
 | `trace` | `process_symmetric_key exit uid={} final_format={:?}` | `src/core/operations/export_get.rs` | — | — |
@@ -514,15 +403,10 @@ Crate path: `crate/server`
 | `trace` | `process_symmetric_key set Raw uid={}` | `src/core/operations/export_get.rs` | — | — |
 | `trace` | `process_symmetric_key set TransparentSymmetricKey uid={}` | `src/core/operations/export_get.rs` | — | — |
 | `trace` | `processing symmetric key uid={} state={:?} requested_format={:?}` | `src/core/operations/export_get.rs` | — | — |
-| `trace` | `Request Message: {request_message}` | `src/routes/kmip.rs` | `request_message` | — |
-| `trace` | `Response Message: {response_message}` | `src/routes/kmip.rs` | `response_message` | — |
 | `trace` | `retrieved object uid={} type={:?} state={:?} key_fmt={:?}` | `src/core/operations/export_get.rs` | — | — |
-| `error` | `Failed to convert Response TTLV to bytes: {}: TTLV:\n{:#?}` | `src/routes/kmip.rs` | — | — |
-| `warn` | `Failed to process request:\n{response_message}` | `src/routes/kmip.rs` | `response_message` | — |
-| `info` | `\n{:?}` | `src/routes/kmip.rs` | — | — |
+| `info` | `\n{:?}` | `src/routes/kmip/handlers.rs` | — | — |
 | `trace` | `JWK has been found:\n{jwk:?}` | `src/middlewares/jwt/jwt_config.rs` | `jwk` | — |
 | `trace` | `JWK has been found:\n{jwk:?}` | `src/routes/google_cse/jwt.rs` | `jwk` | — |
-| `warn` | `Failed to persist auto-deactivation of object {}: {}` | `src/core/retrieve_object_utils.rs` | - | ×2 in this file |
 | `warn` | `failed to re-wrap dependant {dep_uid} with new key: {e}, skipping` | `src/core/operations/rekey/common.rs` | `dep_uid`, `e` | - |
 | `warn` | `failed to unwrap dependant {dep_uid}: {e}, skipping` | `src/core/operations/rekey/common.rs` | `dep_uid`, `e` | - |
 | `warn` | `skipping re-wrap of dependant {dep_uid}: owned by '{}', not by '{owner}'` | `src/core/operations/rekey/common.rs` | `dep_uid`, `owner` | - |
@@ -532,47 +416,16 @@ Crate path: `crate/server`
 | `debug` | `[auto-rotate-cron] Failed to build runtime: {}` | `src/cron.rs` | - | - |
 | `debug` | `[auto-rotate-cron] Running scheduled key auto-rotation check` | `src/cron.rs` | - | - |
 | `debug` | `[auto-rotate-cron] Shutdown signal received; stopping cron thread` | `src/cron.rs` | - | - |
-| `trace` | `Auto-deactivating object {} (deactivation_date {} <= now {})` | `src/core/retrieve_object_utils.rs` | - | ×2 in this file |
 | `trace` | `execute_keyset_try_each: key {} failed for {}: {}` | `src/core/operations/key_ops/crypto_op.rs` | - | - |
-| `trace` | `HSM ReKey: old={uid} → new={new_uid} (slot={slot_id}, gen={new_gen}), user={user}` | `src/core/operations/rekey/symmetric/hsm.rs` | `uid`, `new_uid`, `slot_id`, `new_gen`, `user` | - |
-| `trace` | `ReCertify: {}` | `src/core/operations/recertify.rs` | - | - |
+| `trace` | `HSM ReKey: old={uid} → new={new_uid} (slot={slot_id}, gen={new_gen}), user={user}` | `src/core/operations/rekey/hsm.rs` | `uid`, `new_uid`, `slot_id`, `new_gen`, `user` | - |
 | `trace` | `ReKey: resolved keyset ref '{}' → '{}'` | `src/core/operations/rekey/symmetric/mod.rs` | - | - |
-| `trace` | `SetAttribute: clearing CKA_START_DATE / CKA_END_DATE on HSM key '{}' (rotation disabled)` | `src/core/operations/attributes/set.rs` | - | - |
-| `trace` | `SetAttribute: writing CKA_LABEL '{}' on HSM key '{}'` | `src/core/operations/attributes/set.rs` | - | - |
-| `trace` | `SetAttribute: writing CKA_START_DATE={} CKA_END_DATE={} on HSM key '{}'` | `src/core/operations/attributes/set.rs` | - | - |
 | `trace` | `walk_keyset_chain: keyset '{}' has {} keys in chain` | `src/core/uid_utils.rs` | - | - |
-| `warn` | `` ui_session_salt is not configured — using a randomly generated ephemeral              session key. Sessions will be invalidated on server restart and are not              portable across instances. For persistent sessions and load-balanced              deployments, set `ui_session_salt` (or KMS_UI_SESSION_SALT) to a strong              random secret value. `` | `src/start_kms_server.rs` | - | Emitted at session-key derivation time when `ui_session_salt` is absent. The ephemeral key means all browser sessions are lost on restart. Set `ui_session_salt` (or env `KMS_UI_SESSION_SALT`) to a stable 32-byte+ secret for production. |
 | `trace` | `` Found valid JWK in JWKS at `{jwks_uri}`: {jwk:#?} `` | `src/middlewares/jwt/jwks.rs` | `jwks_uri`, `jwk` | - |
 | `trace` | `` Ignoring invalid JWK in JWKS at `{jwks_uri}`: {e}: {v:#?} `` | `src/middlewares/jwt/jwks.rs` | `jwks_uri`, `e`, `v` | - |
-| `trace` | `` PKCS#11 `C_CloseSession` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_Decrypt` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_DecryptFinal` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_DecryptInit` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_DecryptUpdate` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_DestroyObject` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_Encrypt` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_EncryptFinal` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_EncryptInit` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_EncryptUpdate` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
 | `trace` | `` PKCS#11 `C_Finalize` failed: {e} `` | `src/core/operations/pkcs11.rs` | `e` | - |
-| `trace` | `` PKCS#11 `C_FindObjects` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_FindObjectsFinal` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_FindObjectsInit` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_GenerateKey` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_GenerateKeyPair` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_GenerateRandom` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_GetAttributeValue` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
 | `trace` | `` PKCS#11 `C_GetInfo` failed: {e} `` | `src/core/operations/pkcs11.rs` | `e` | - |
-| `trace` | `` PKCS#11 `C_GetMechanismInfo` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_GetMechanismList` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
 | `trace` | `` PKCS#11 `C_Initialize` called on already initialized library - treating as success `` | `src/core/operations/pkcs11.rs` | - | - |
 | `trace` | `` PKCS#11 `C_Initialize` failed: {e} `` | `src/core/operations/pkcs11.rs` | `e` | - |
-| `trace` | `` PKCS#11 `C_Login` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_Logout` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_OpenSession` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_SeedRandom` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_UnwrapKey` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
-| `trace` | `` PKCS#11 `C_WrapKey` not yet implemented `` | `src/core/operations/pkcs11.rs` | - | - |
 | `trace` | `ReKeyKeyPair: resolved keyset ref '{}' → '{}'` | `src/core/operations/rekey/keypair/mod.rs` | - | - |
 | `warn` | `find_wrapped_by({old_uid}) failed — skipping re-wrap of dependants: {e}` | `src/core/operations/rekey/common.rs` | `old_uid`, `e` | - |
 | `warn` | `[auto-rotate] Failed to query keys due for rotation: {e}` | `src/core/operations/auto_rotate.rs` | `e` | - |
@@ -586,10 +439,8 @@ Crate path: `crate/server`
 | `debug` | `[auto-rotate] Failed to query keys for renewal warnings: {e}` | `src/core/operations/auto_rotate.rs` | `e` | - |
 | `debug` | `[auto-rotate] No keys due for rotation at {now}` | `src/core/operations/auto_rotate.rs` | `now` | - |
 | `debug` | `[auto-rotate] rotate_one_key returned: {e}` | `src/core/operations/auto_rotate.rs` | `e` | - |
-| `debug` | `[auto-rotate] Skipping HSM key {uid}` | `src/core/operations/auto_rotate.rs` | `uid` | - |
 | `debug` | `[auto-rotate] Skipping {uid}: object type {other:?} has no auto-rotation support` | `src/core/operations/auto_rotate.rs` | `uid`, `other` | - |
 | `debug` | `[auto-rotate] Skipping {uid}: PublicKey is rotated as part of its paired                  PrivateKey rotation` | `src/core/operations/auto_rotate.rs` | `uid` | - |
-| `debug` | `SetAttribute: implicitly enabling rotate_automatic for key '{}' (RotateInterval > 0 with no explicit RotateAutomatic)` | `src/core/operations/attributes/set.rs` | - | - |
 | `warn` | `Azure EKM JSON deserialization error: {err}` | `src/routes/azure_ekm/mod.rs` | `err` | - |
 | `warn` | `` JWKS endpoint enabled — all active public keys with the "jwks" tag will be publicly exposed (unauthenticated) at                  `{kms_public_url}/.well-known/jwks.json`. Up to {} keys will be served.                  Ensure this is intentional. Configure via the `[jwks_endpoint]` section in the server configuration file. `` | `src/start_kms_server.rs` | `kms_public_url` | - |
 | `warn` | `JWKS response truncated: more than {} eligible public keys found` | `src/routes/jwks.rs` | - | - |
@@ -602,25 +453,24 @@ Crate path: `crate/server`
 | `trace` | `POST /v1/crypto/keys/{kid}/tags` | `src/routes/jose/tags.rs` | `kid` | - |
 | `warn` | `CRYPTO_OFFICER_ACCESS: crypto officer {user} bypassed normal permission check on {id} for {operation_type:?}` | `src/core/retrieve_object_utils.rs` | `user`, `id`, `operation_type` | - |
 | `info` | `GET /access/crypto_officer/status {user}` | `src/routes/access.rs` | `user` | - |
-| `trace` | `{request}` | `src/core/operations/create_split_key.rs` | `request` | - |
-| `error` | `Failed to serialize response to JSON: {e}` | `src/routes/kmip.rs` | `e` | - |
+| `error` | `Failed to serialize response to JSON: {e}` | `src/routes/kmip/handlers.rs` | `e` | - |
+| `info` | `http_workers not configured; defaulting to total core count ({total})` | `src/start_kms_server.rs` | `total` | - |
+| `info` | `KMS HTTP server configured with {http_workers} worker thread(s)` | `src/start_kms_server.rs` | `http_workers` | - |
+| `debug` | `POST /kmip {}.{} Binary. Request: {:?} {}` | `src/routes/kmip/handlers.rs` | - | - |
+| `debug` | `POST /kmip {}.{} JSON. Request: {:?} {}` | `src/routes/kmip/handlers.rs` | - | - |
+| `debug` | `POST /kmip/2_1. Request: {:?} {}` | `src/routes/kmip/handlers.rs` | - | - |
 | `warn` | `JOSE CEK cache insert error for {uid}: {e}` | `src/routes/jose/cek_cache.rs` | `uid`, `e` | - |
 | `warn` | `JOSE CEK cache peek error for {uid}: {e}` | `src/routes/jose/cek_cache.rs` | `uid`, `e` | - |
 | `warn` | `JOSE CEK cache: failed to construct KMIP SymmetricKey: {e}` | `src/routes/jose/cek_cache.rs` | `e` | - |
 | `warn` | `JOSE CEK cache: unexpected CEK length {other} bytes — not an AES-128/192/256 key` | `src/routes/jose/cek_cache.rs` | `other` | - |
 | `warn` | `JOSE CEK cache: unexpected object type for {uid}` | `src/routes/jose/cek_cache.rs` | `uid` | - |
-| `info` | `http_workers not configured; defaulting to total core count ({total})` | `src/start_kms_server.rs` | `total` | - |
-| `info` | `KMS HTTP server configured with {http_workers} worker thread(s)` | `src/start_kms_server.rs` | `http_workers` | - |
 | `debug` | `JOSE CEK cache hit for {uid}` | `src/routes/jose/cek_cache.rs` | `uid` | - |
 | `debug` | `JOSE CEK cached for {uid}` | `src/routes/jose/cek_cache.rs` | `uid` | - |
 | `debug` | `TLS: an authenticated user was already present; skipping certificate check` | `src/middlewares/tls_auth.rs` | - | - |
-| `trace` | `get_attribute_list uid={uid} refs=[{}]` | `src/core/operations/attributes/get_list.rs` | `uid` | - |
 | `debug` | `Object with unique identifier: {handle} destroyed` | `src/core/operations/destroy.rs` | `handle` | - |
 | `trace` | `[destroy-core] certificate zeroization uid={handle}` | `src/core/operations/destroy.rs` | `handle` | - |
 | `trace` | `[destroy-core] opaque object zeroization uid={handle} len={}` | `src/core/operations/destroy.rs` | `handle` | - |
-| `trace` | `[destroy-core] uid={handle} type={:?} pre-state={:?} object={object}` | `src/core/operations/destroy.rs` | `handle`, `object` | - |
 | `trace` | `HSM get_key_type probe for '{handle}' failed: {e}; proceeding with destroy` | `src/core/operations/destroy.rs` | `handle`, `e` | - |
-| `trace` | `object_handle: {object_handle}, user: {user},          operation_type: {operation_type:?}` | `src/core/retrieve_object_utils.rs` | `object_handle`, `user`, `operation_type` | - |
 | `trace` | `Retrieving private key for certificate: certificate_handle: {:?}` | `src/core/certificate/find.rs` | - | - |
 | `error` | `SECURITY: KMS compiled with 'insecure' feature — ALL JWT and Auth Verifier signature              validation is DISABLED. Any syntactically valid token is accepted without signature              verification. This binary MUST NOT be used in production.` | `src/start_kms_server.rs` | - | - |
 | `warn` | `OIDC: discovery document at {discovery_url} is missing required fields` | `src/start_kms_server.rs` | `discovery_url` | - |
@@ -631,7 +481,6 @@ Crate path: `crate/server`
 | `warn` | `SECURITY: auth_verifier_accept_invalid_certs is TRUE — TLS certificate verification              is DISABLED for Auth Verifier JWKS fetches. Only use in dev/test environments.` | `src/start_kms_server.rs` | - | - |
 | `warn` | `SECURITY: vault_api_enabled is true but rate_limit_per_second is not set. The              unauthenticated auth proxy at /v1/auth/* can be used as a DoS amplifier. Set              rate_limit_per_second in the server config for production deployments.` | `src/start_kms_server.rs` | - | - |
 | `warn` | `SECURITY: vault_auth_verifier_accept_invalid_certs is TRUE — TLS certificate              verification is DISABLED for Vault auth-verifier connections. Only use in dev/test.` | `src/start_kms_server.rs` | - | - |
-| `warn` | `Session: failed to read user_id from session: {e:?}` | `src/middlewares/session_auth.rs` | `e` | - |
 | `warn` | `SPIRE API internal error: {m}` | `src/routes/spire/error.rs` | `m` | - |
 | `warn` | `SPIRE auth proxy: rejected path traversal attempt: {path}` | `src/routes/spire/auth_proxy.rs` | `path` | - |
 | `warn` | `UI is enabled but ui_session_salt is not set. A random salt will be generated                  per process, which invalidates existing sessions on restart. Set a persistent                  salt for production use.` | `src/start_kms_server.rs` | - | - |
@@ -647,7 +496,6 @@ Crate path: `crate/server`
 | `debug` | `OIDC: authorization_endpoint={authorization_endpoint}` | `src/start_kms_server.rs` | `authorization_endpoint` | - |
 | `debug` | `OIDC: jwks_uri={jwks_uri}` | `src/start_kms_server.rs` | `jwks_uri` | - |
 | `debug` | `OIDC: token_endpoint={token_endpoint}` | `src/start_kms_server.rs` | `token_endpoint` | - |
-| `debug` | `Session: authenticated user '{user_id}'` | `src/middlewares/session_auth.rs` | `user_id` | - |
 | `debug` | `Session: request already authenticated, skipping` | `src/middlewares/session_auth.rs` | - | - |
 | `debug` | `SPIRE auth proxy → {target}` | `src/routes/spire/auth_proxy.rs` | `target` | - |
 | `debug` | `vault pki sign-intermediate: requested_validity_days={days} (from ttl='{ttl_str}')` | `src/routes/spire/pki.rs` | `days`, `ttl_str` | - |
@@ -658,7 +506,6 @@ Crate path: `crate/server`
 | `debug` | `vault transit: created RSA key '{name}' bits={bits}` | `src/routes/spire/transit.rs` | `name`, `bits` | - |
 | `debug` | `vault transit: deleted key '{name}'` | `src/routes/spire/transit.rs` | `name` | - |
 | `debug` | `{log_prefix}: non-ASCII X-Vault-Token header; rejecting` | `src/middlewares/spire_token.rs` | `log_prefix` | - |
-| `debug` | `{log_prefix}: validated entity={}` | `src/middlewares/spire_token.rs` | `log_prefix` | - |
 | `trace` | `force_refresh: cooldown active, skipping` | `src/middlewares/jwt/jwks.rs` | - | - |
 | `trace` | `POST vault transit keys/{}/config (no-op)` | `src/routes/spire/transit.rs` | - | - |
 | `trace` | `POST/PUT vault pki root/sign-intermediate` | `src/routes/spire/pki.rs` | - | - |
@@ -668,24 +515,21 @@ Crate path: `crate/server`
 | `trace` | `{log_prefix}: no X-Vault-Token; deferring to native auth` | `src/middlewares/spire_token.rs` | `log_prefix` | - |
 | `trace` | `{} vault transit keys/{name} type={}` | `src/routes/spire/transit.rs` | `name` | - |
 | `trace` | `{} vault transit sign/{name}/{hash_alg_path}` | `src/routes/spire/transit.rs` | `name`, `hash_alg_path` | - |
-| `info` | `Starting Cosmian KMS server version {}` | `src/main.rs` | - | - |
+| `info` | `Starting Cosmian KMS server version {}` | `src/startup.rs` | - | - |
 | `trace` | `ModifyAttribute: Extractable: {:?}` | `src/core/operations/attributes/modify.rs` | - | - |
 | `trace` | `ModifyAttribute: Sensitive: {:?}` | `src/core/operations/attributes/modify.rs` | - | - |
 | `trace` | `Set Attribute: Sensitive: {:?}` | `src/core/operations/attributes/set.rs` | - | - |
-| `warn` | `` `privileged_users` is deprecated; please migrate to                              `[roles] crypto_officer_users` in kms.toml `` | `src/config/params/server_params.rs` | - | - |
-| `warn` | `ceremony check DB error for user {user}: {e};                      falling back to Operator role` | `src/core/operations/dispatch.rs` | `user`, `e` | - |
-| `warn` | `ceremony_secret loaded — ensure the KMS_CEREMONY_SECRET environment                              variable is used in production to avoid persisting the secret to disk.                              If loaded from a config file, ensure it has restrictive permissions                              (0600) and is not committed to version control.` | `src/config/params/server_params.rs` | - | - |
-| `debug` | `POST /kmip {}.{} Binary. Request: {:?} {}` | `src/routes/kmip.rs` | - | - |
-| `debug` | `POST /kmip {}.{} JSON. Request: {:?} {}` | `src/routes/kmip.rs` | - | - |
-| `debug` | `POST /kmip/2_1. Request: {:?} {}` | `src/routes/kmip.rs` | - | - |
-| `warn` | `CreateSplitKey: partial failure — {} share(s) already stored                          but remaining shares could not be created. Manual cleanup required.` | `src/core/operations/create_split_key.rs` | - | - |
-| `trace` | `CreateSplitKey: overriding total_parts from {total_parts} to {n_co_i32}                  (matches crypto_officer_users count)` | `src/core/operations/create_split_key.rs` | `total_parts`, `n_co_i32` | - |
-| `warn` | `CreateSplitKey: ceremony source key could not be destroyed after split                      — key material may still be accessible. Manual destruction required.` | `src/core/operations/create_split_key.rs` | - | - |
+| `warn` | `` `privileged_users` is deprecated; please migrate to `[roles] crypto_officer_users` in kms.toml `` | `src/config/params/server_params.rs` | - | - |
+| `warn` | `ceremony check DB error for user {user}: {e}; falling back to Operator role` | `src/core/operations/dispatch.rs` | `user`, `e` | - |
+| `warn` | `ceremony_secret loaded — ensure the KMS_CEREMONY_SECRET environment variable is used in production to avoid persisting the secret to disk. If loaded from a config file, ensure it has restrictive permissions (0600) and is not committed to version control.` | `src/config/params/server_params.rs` | - | - |
+| `warn` | `CreateSplitKey: partial failure — {} share(s) already stored but remaining shares could not be created. Manual cleanup required.` | `src/core/operations/create_split_key.rs` | - | - |
+| `trace` | `CreateSplitKey: overriding total_parts from {total_parts} to {n_co_i32} (matches crypto_officer_users count)` | `src/core/operations/create_split_key.rs` | `total_parts`, `n_co_i32` | - |
+| `warn` | `CreateSplitKey: ceremony source key could not be destroyed after split — key material may still be accessible. Manual destruction required.` | `src/core/operations/create_split_key.rs` | - | - |
 | `error` | `CRYPTO_OFFICER_ACCESS: crypto officer bypassed ownership check` | `src/core/kms/permissions.rs` | - | - |
 | `error` | `CRYPTO_OFFICER_CEREMONY_ACTIVATED: Crypto Officer ceremony completed` | `src/core/operations/join_split_key.rs` | - | - |
 | `error` | `CRYPTO_OFFICER_DISABLED: Crypto Officer ceremony activation revoked` | `src/core/kms/permissions.rs` | - | - |
-| `warn` | `` SECURITY: Crypto Officer is active in config-only mode                          (require_ceremony = false). Any user listed in                          `crypto_officer_users` is a permanent super-admin with no                          runtime activation gate. Consider enabling                          `crypto_officer_require_ceremony = true` in production                          deployments. `` | `src/config/params/server_params.rs` | - | - |
-| `warn` | `SECURITY: Crypto Officer is configured but rate_limit_per_second is not set.              The ceremony activation endpoint performs crypto operations on every request.              Set rate_limit_per_second in the server config to protect against abuse in              production deployments.` | `src/start_kms_server.rs` | - | - |
+| `warn` | `` SECURITY: Crypto Officer is active in config-only mode (require_ceremony = false). Any user listed in `crypto_officer_users` is a permanent super-admin with no runtime activation gate. Consider enabling `crypto_officer_require_ceremony = true` in production deployments. `` | `src/config/params/server_params.rs` | - | - |
+| `warn` | `SECURITY: Crypto Officer is configured but rate_limit_per_second is not set. The ceremony activation endpoint performs crypto operations on every request. Set rate_limit_per_second in the server config to protect against abuse in production deployments.` | `src/start_kms_server.rs` | - | - |
 | `debug` | `CreateSplitKey: resolved ceremony parameters` | `src/core/operations/create_split_key.rs` | - | - |
 | `info` | `POST /access/crypto_officer/disable` | `src/routes/access.rs` | - | - |
 | `info` | `JoinSplitKey: CO ceremony auto-activated via reconstructed key` | `src/core/operations/join_split_key.rs` | - | - |
@@ -694,10 +538,334 @@ Crate path: `crate/server`
 | `error` | `CreateSplitKey: ceremony source key destroyed after successful split` | `src/core/operations/create_split_key.rs` | `uid` (source key UID), `user`, `session_id` | Audit — ceremony source key destroyed; split shares are now the only copies |
 | `error` | `CreateSplitKey: split-key share stored` | `src/core/operations/create_split_key.rs` | `uid` (share UID), `part`, `total`, `source` (source key UID), `owner`, `user`, `session_id` | Audit — ceremony share created; `session_id` correlates all shares from one CreateSplitKey call |
 | `error` | `JoinSplitKey: reconstructed key stored` | `src/core/operations/join_split_key.rs` | `uid` (reconstructed key UID), `shares` (count), `user`, `session_id` | Audit — key reconstructed from split-key shares |
-| `error` | `JoinSplitKey: CO ceremony activation failed — rolling back                      reconstructed key from DB` | `src/core/operations/join_split_key.rs` | `uid` (reconstructed key UID), `user`, `session_id`, `error` (activation error) | Audit — compensating delete triggered; activation failure made the ceremony invalid; key is being removed |
-| `error` | `JoinSplitKey: CRITICAL — reconstructed key rollback failed;                          orphaned key remains in DB, manual cleanup required` | `src/core/operations/join_split_key.rs` | `uid` (orphaned key UID), `user`, `session_id`, `rollback_error` (delete error) | CRITICAL audit — DB is in inconsistent state; manual deletion of the `uid` object is required; alert SIEM |
-| `warn` | `` `force_default_username = true` combined with `privileged_users` is                      deprecated and will become an error in a future release. All requests run                      under the same identity, making Crypto Officer dual-control meaningless.                      Please migrate to `[roles] crypto_officer_users` and remove                      `force_default_username`. `` | `src/config/params/server_params.rs` | - | - |
+| `error` | `JoinSplitKey: CO ceremony activation failed — rolling back reconstructed key from DB` | `src/core/operations/join_split_key.rs` | `uid` (reconstructed key UID), `user`, `session_id`, `error` (activation error) | Audit — compensating delete triggered; activation failure made the ceremony invalid; key is being removed |
+| `error` | `JoinSplitKey: CRITICAL — reconstructed key rollback failed; orphaned key remains in DB, manual cleanup required` | `src/core/operations/join_split_key.rs` | `uid` (orphaned key UID), `user`, `session_id`, `rollback_error` (delete error) | CRITICAL audit — DB is in inconsistent state; manual deletion of the `uid` object is required; alert SIEM |
+| `warn` | `` `force_default_username = true` combined with `privileged_users` is deprecated and will become an error in a future release. All requests run under the same identity, making Crypto Officer dual-control meaningless. Please migrate to `[roles] crypto_officer_users` and remove `force_default_username`. `` | `src/config/params/server_params.rs` | - | - |
 | `info` | `ceremony sealing key loaded from object store` | `src/core/kms/mod.rs` | - | - |
+| `warn` | `SigV4 failure: {sigv4_err}` | `src/routes/aws_xks/sigv4_middleware.rs` | `sigv4_err`: SigV4 validation error detail (signature mismatch, expired timestamp, bad credentials, etc.) | Authentication failure — check client SigV4 credentials, clock skew (±5 min), and signed headers. |
+| `info` | `` AWS XKS: granted usage on {migrated} pre-existing key(s) to the reserved service identity `{AWS_XKS_SERVICE_USER}` `` | `src/start_kms_server.rs` | `migrated`, `AWS_XKS_SERVICE_USER` | - |
+| `warn` | `[{idx}] CRL distribution point unreachable for '{:?}', skipping                          revocation check: {e}` | `src/core/operations/validate.rs` | `idx`, `e` | - |
+| `warn` | `CRL signature could not be verified against chain issuers;                          issuer: {crl_issuer:?}, path: {crl_path}.                          Continuing (trusted local delivery).` | `src/core/operations/validate.rs` | `crl_issuer`, `crl_path` | - |
+| `info` | `GET /certificates/{}/crl` | `src/routes/crl.rs` | - | - |
+| `info` | `GET /public/certificates/{}/crl (unauthenticated)` | `src/routes/crl.rs` | - | - |
+| `debug` | `Auto-injecting CRL Distribution Point: {crl_url}` | `src/core/operations/certify/build_certificate.rs` | `crl_url` | - |
+| `debug` | `CRL cache hit: {uri}` | `src/core/operations/validate.rs` | `uri` | - |
+| `debug` | `CRL fetched: uri={uri} size={}` | `src/core/operations/validate.rs` | `uri` | - |
+| `debug` | `CRL generated successfully for issuer '{}': {} entries, validity {} days` | `src/core/operations/generate_crl.rs` | - | - |
+| `debug` | `CRL response received: uri={uri} status={}` | `src/core/operations/validate.rs` | `uri` | - |
+| `debug` | `Generating CRL for issuer certificate: {}` | `src/core/operations/generate_crl.rs` | - | - |
+| `error` (audit) | `CRYPTO_OFFICER_ACCESS: crypto officer generating CRL (find_all bypass)` | `src/core/operations/generate_crl.rs` | `user`, `issuer_id` | Emitted every time a CO generates a CRL; always visible regardless of `RUST_LOG`. |
+| `info` | `Auto-CRL: triggered CRL regeneration for issuer '{issuer_id}' after certificate revocation` | `src/core/operations/revoke.rs` | `issuer_id`, `user` | Emitted on every successful auto-regen trigger. |
+| `warn` | `Auto-CRL: CRL regeneration failed for issuer '{issuer_id}': {e}` | `src/core/operations/revoke.rs` | `issuer_id`, `e` | Signing or DB error during auto-regen; Revoke still succeeds. |
+| `trace` | `Found {} revoked certificate(s) for issuer '{}'` | `src/core/operations/generate_crl.rs` | - | - |
+| `warn` | `Failed to load CRL from database for issuer '{issuer_id}': {e}` | `src/core/operations/generate_crl.rs` | `issuer_id`, `e` | - |
+| `warn` | `Failed to persist CRL to database for issuer '{issuer_certificate_id}': {e}` | `src/core/operations/generate_crl.rs` | `issuer_certificate_id`, `e` | - |
+| `warn` | `[crl-refresh-cron] CRL refresh failed for '{issuer_id}': {e}` | `src/cron.rs` | `issuer_id`, `e` | - |
+| `warn` | `[crl-refresh-cron] Failed to build runtime: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[crl-refresh-cron] Failed to list CRL issuers from DB: {e}` | `src/cron.rs` | `e` | - |
+| `debug` | `[crl-refresh-cron] Running scheduled CRL refresh check` | `src/cron.rs` | - | - |
+| `debug` | `[crl-refresh-cron] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
+| `debug` | `[kms-init] Failed to read max CRL number from DB: {e};                          using unix timestamp as CRL counter seed` | `src/core/kms/mod.rs` | `e` | - |
+| `info` | `GET /ocsp/ ({} bytes)` | `src/routes/ocsp/handler.rs` | - | - |
+| `info` | `POST /ocsp/ ({} bytes)` | `src/routes/ocsp/handler.rs` | - | - |
+| `debug` | `OCSP cache HIT` | `src/routes/ocsp/handler.rs` | - | - |
+| `debug` | `OCSP GET request path exceeds MAX_OCSP_GET_ENCODED_LEN` | `src/routes/ocsp/handler.rs` | - | - |
+| `warn` | `` AWS XKS: skipping migration for key `{uid}` because its owner could not be                      determined (object missing) `` | `src/start_kms_server.rs` | `uid` | - |
+| `error` | `AWS XKS: failed to spawn key access migration thread: {error}` | `src/start_kms_server.rs` | `error` | - |
+| `error` | `AWS XKS: failed to start key access migration runtime: {error}` | `src/start_kms_server.rs` | `error` | - |
+| `error` | `AWS XKS: pre-existing key access migration failed: {error}` | `src/start_kms_server.rs` | `error` | - |
+| `error` | `AuditFileStore: channel full, dropping audit event` | `src/core/audit/store.rs` | - | Channel at capacity; event dropped, accounted for by an eviction sentinel on next successful write |
+| `error` | `AuditFileStore: final sync failed: {e}` | `src/core/audit/writer.rs` | `e` | `fsync` failure during graceful shutdown |
+| `error` | `AuditFileStore: id counter overflow at i64::MAX —                      audit logging stopped. Rotate the log file and restart.` | `src/core/audit/writer.rs` | - | id space exhausted; audit logging halts until the log file is rotated |
+| `error` | `AuditFileStore: writer task has stopped, audit event dropped` | `src/core/audit/store.rs` | - | Channel closed; `enqueue` silently drops the event |
+| `debug` | `AuditFileStore: resuming at id={next_id}, prev_hash={}` | `src/core/audit/recovery.rs` | `next_id`, `prev_hash` | `prev_hash` is truncated to its first 8 bytes (hex) |
+| `debug` | `AuditFileStore: writer loop exited (channel closed)` | `src/core/audit/writer.rs` | - | Graceful shutdown complete |
+| `error` | `AuditFileStore: audit log lock {} held by another instance ({e}) —                          buffering events until it is released` | `src/core/audit/file_sink.rs` | `e`: lock acquisition error | Normal in HA deployments: another KMS instance holds the audit log lock. Events buffered (up to channel capacity) and file open will retry periodically. |
+| `error` | `AuditFileStore: sealed corrupted audit log as {} (reason={}, sha256={sha256_hex},          size={size}, claimed_last_id={claimed_last_id:?}, failure_offset={failure_offset}) —          starting a fresh chain` | `src/core/audit/recovery.rs` | `sha256_hex`: SHA256 of sealed file<br>`size`: file size in bytes<br>`claimed_last_id`: last event ID if readable<br>`failure_offset`: byte offset where corruption detected | **Security:** Corrupted log sealed as forensic evidence with RFC3339 timestamp. New chain started at id=0 (`audit:reanchor` event). Offline verification: run `ckms audit verify` on the live log (or its containing directory) — it cross-checks the sealed file's SHA-256 through the live log's reanchor event; running it directly on the sealed file fails chain verification instead, since the sealed file is an intentionally broken chain. |
+| `error` | `AuditFileStore: torn write recovered — discarded {bytes_discarded} byte(s) at offset          {discard_offset} (process likely killed mid-write); resuming chain at id={next_id}` | `src/core/audit/recovery.rs` | `bytes_discarded`: incomplete bytes dropped<br>`discard_offset`: offset in file<br>`next_id`: resuming event ID | Process killed mid-write (crash/SIGKILL). Incomplete event discarded; hash chain preserved. |
+| `debug` | `AuditFileStore: still waiting on audit log lock {} ({e})` | `src/core/audit/file_sink.rs` | `e`: lock acquisition error | Debug: subsequent retry attempt (not the first). Implies a preceding "audit log lock held by another instance" error. |
+| `error` | `AuditFileStore: audit log {} stopped at its configured max_size_bytes cap              ({len} bytes, cap {cap}) — audit writing is blocked until the log is safely              remediated and the KMS is restarted` | `src/core/audit/file_sink.rs` | `len`: actual file length in bytes<br>`cap`: configured `max_size_bytes` | First transition into the capped state only (logged once). A final `audit:size-cap-reached` event replaces the event that would reach the cap; later events are dropped according to `--audit-failure-mode` until the log is remediated and the KMS restarted. |
+| `error` | `AuditFileStore: recovery task failed to run ({join_err}) — retrying` | `src/core/audit/file_sink.rs` | `join_err`: task join error (tokio thread panic or cancellation) | Audit recovery background task crashed; will retry after backoff interval. Monitor frequency to detect systemic issues. |
+| `error` | `AuditFileStore: cannot acquire audit log lock {} ({e}) — retrying` | `src/core/audit/file_sink.rs` | `e`: lock acquisition error other than contention (EACCES, EROFS, directory-creation failure) | Deployment fault distinct from the benign "held by another instance" case; retried on the same interval. |
+| `trace` | `Extractable: {:?}` | `src/core/operations/attributes/add.rs` | - | - |
+| `trace` | `Set Attribute: Extractable: {:?}` | `src/core/operations/attributes/set.rs` | - | - |
+| `debug` | `[crl-refresh-cron] Skipping background CRL refresh on follower region` | `src/cron.rs` | - | - |
+| `warn` | `no email in JWT` | `src/middlewares/jwt/jwt_token_auth.rs` | - | Emitted when a validated JWT has no email claim and `--jwt-svid-auth` is not enabled or sub is not a valid SPIFFE ID |
+| `debug` | `JWT-SVID access granted to {sub}!` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub`: SPIFFE ID (URI) from JWT sub claim | Workload authenticated via SPIFFE JWT-SVID with full URI mapped to KMS UserId |
+| `debug` | `DeriveKey asymmetric operation completed successfully` | `src/core/operations/derive_key.rs` | - | Emitted after a non-FIPS X25519 ECDH `DeriveKey` request has validated both referenced keys, derived the shared secret, and persisted the resulting `SecretData` object. |
+| `warn` | `JWK serialization failed uid={uid}: {e}` | `src/routes/jwks.rs` | `uid`: unique identifier of the key object being published in the JWKS; `e`: the `serde_json` serialization error | Emitted when a typed `Jwk` fails to serialize to JSON; the affected key is skipped and omitted from the JWKS `keys` array rather than emitting an invalid `null` entry. |
+| `warn` | `JWKS refresh failed while validating a JWT-SVID: {error:?}` | `src/middlewares/jwt/jwt_token_auth.rs` | `error`: error detail | JWKS endpoint unreachable |
+| `warn` | `JWT-SVID for {sub} rejected: missing or empty 'aud' claim` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub`: SPIFFE ID of the rejected SVID | Possible cross-service SVID replay attempt |
+| `warn` | `{:?} {} 401 unauthorized: {error}` | `src/middlewares/jwt/jwt_token_auth.rs` | `error` | - |
+| `debug` | `CRL cache entry stale, refetching: {uri}` | `src/core/operations/validate.rs` | `uri` | - |
+| `debug` | `vault transit: key '{name}' already exists, not re-creating` | `src/routes/spire/transit.rs` | `name` | ×2 in this file |
+| `trace` | `import pgp_key: uid={}` | `src/core/operations/import.rs` | - | - |
+| `error` | `AuditFileStore: audit sink failed to resume ({e}) — audit logging is disabled for this process` | `src/core/audit/store.rs` | `e` | Only reachable if the recovered log file's metadata cannot be `stat`'d at all (lock acquisition and recovery/open faults retry indefinitely and never reach here). The writer task exits and audit logging stays off for the rest of the process lifetime — it is not retried. |
+| `error` | `AuditFileStore: failed to write recovery sentinel id={}: {e} — event dropped` | `src/core/audit/file_sink.rs` | `id`: sentinel event ID<br>`e`: I/O error | A torn-write-recovered or reanchor sentinel written during recovery (before the writer task exists) failed to persist; the chain does not advance past this `id` and the sentinel is dropped. |
+| `debug` | `AuditFileStore: sink '{}' is at capacity — event dropped` | `src/core/audit/writer.rs` | sink name (`AuditSink::name()`) | Throttled to at most once every 500ms while blocked events keep arriving after the sink reports `is_write_capacity_exceeded() == true`. |
+| `error` | `AuditFileStore: cannot open or stat audit log {} ({e}) — retrying` | `src/core/audit/file_sink.rs` | `e` | - |
+| `error` | `AuditFileStore: recovery sentinel id counter overflow at i64::MAX` | `src/core/audit/file_sink.rs` | - | - |
+| `error` | `AuditFileStore: exhausted resync attempts at id={id} — event dropped` | `src/core/audit/writer.rs` | `id` | - |
+| `error` | `AuditFileStore: failed to write event id={id}: {e} — event dropped` | `src/core/audit/writer.rs` | `id`, `e` | - |
+| `error` | `AuditFileStore: sink rejected size-cap sentinel at id={id}` | `src/core/audit/writer.rs` | `id` | - |
+| `warn` | `Connected to the PostgreSQL audit backend; ignoring --audit-file-path ({}) since both were set` | `src/core/kms/mod.rs` | - | - |
+| `warn` | `PostgreSQL audit backend unavailable ({e}); --audit-file-path ({}) is set but is NOT used as a runtime fallback — startup aborts` | `src/core/kms/mod.rs` | `e` | - |
+| `warn` | `Logout: failed to revoke the Auth Verifier session: {e}` | `src/routes/ui_auth.rs` | `e`: network, TLS or HTTP status error returned while calling `DELETE /sessions` on the Auth Verifier | UI logout still succeeds and the `_ea_` cookie is expired, but the Auth Verifier session stays valid until it expires. Check that `auth_verifier_url` is reachable from the KMS. |
+| `debug` | `Auth Verifier session cookie rejected: {e}` | `src/routes/ui_auth.rs` | `e`: reason the `_ea_` cookie was rejected (invalid signature, expired, wrong realm, empty or reserved subject) | Expected after the SAML session expires. Repeated wrong-realm rejections indicate a cookie issued for another Auth Verifier realm. |
+| `warn` | `EST simplereenroll rejected: {e}` | `src/routes/est/enroll.rs` | `e` | - |
+| `warn` | `SCEP request {} rejected (failInfo={}): {}` | `src/routes/scep/pki_operation.rs` | - | - |
+| `info` | `GET /.well-known/est/cacerts` | `src/routes/est/cacerts.rs` | - | - |
+| `info` | `GET /.well-known/est/csrattrs` | `src/routes/est/csrattrs.rs` | - | - |
+| `warn` | `Legacy OpenSSL provider unavailable ({e}); old PKCS#12/RC2 formats are unsupported on this build. All other algorithms (including PQC and Covercrypt) are unaffected.` | `src/openssl_providers.rs` | `e` | - |
+| `warn` | `Legacy OpenSSL provider unavailable ({e}); old PKCS#12/RC2 formats are unsupported in this test run. All other algorithms are unaffected.` | `src/openssl_providers.rs` | `e` | - |
+| `debug` | `decrypt request: {}` | `src/routes/aws_xks/encrypt_decrypt/decrypt_.rs` | - | - |
+| `debug` | `encrypt request: {}` | `src/routes/aws_xks/encrypt_decrypt/encrypt_.rs` | - | - |
+| `debug` | `get metadata request: {}` | `src/routes/aws_xks/key_metadata.rs` | - | - |
+| `debug` | `vault transit: 'exportable: true' requested for key '{name}' is ignored, transit keys are always created non-exportable` | `src/routes/spire/transit.rs` | `name` | - |
+| `debug` | `{log_prefix}: validated entity={} policies={:?}` | `src/middlewares/spire_token.rs` | `log_prefix` | - |
+| `trace` | `ignoring embedded key material in JWT headers (x5u: {:?}, x5c: {} cert(s), x5t: {:?}); the key is taken from the configured JWKS` | `src/middlewares/jwt/jwt_config.rs` | - | - |
+| `trace` | `valid_jwt headers: typ={:?} alg={:?} kid={:?}` | `src/middlewares/jwt/jwt_config.rs` | - | - |
+| `warn` | `[kv-ttl-cron] Failed to build runtime: {e}` | `src/cron.rs` | `e` | - |
+| `info` | `[kv-ttl-cron] destroyed {destroyed} expired KV secret version(s)` | `src/cron.rs` | `destroyed` | - |
+| `debug` | `[kv-ttl-cron] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
+| `debug` | `ModifyAttribute: persisting attributes for {id}` | `src/core/operations/attributes/modify.rs` | `id` | - |
+| `debug` | `Object with unique identifier: {id} revoked` | `src/core/operations/revoke.rs` | `id` | - |
+| `debug` | `SetAttribute: implicitly enabling rotate_automatic for key '{id}' (RotateInterval > 0 with no explicit RotateAutomatic)` | `src/core/operations/attributes/set.rs` | `id` | - |
+| `trace` | `Locate: filtering out HSM key {uid} — user {user} has no grants` | `src/core/operations/locate.rs` | `uid`, `user` | - |
+| `trace` | `SetAttribute: writing CKA_LABEL '{label}' on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `label`, `id` | - |
+| `warn` | `SECURITY: no authentication method is configured: every request is served as the default user '{}'. Configure mTLS, JWT/OIDC, an API token or the Auth Verifier for production deployments.` | `src/start_kms_server.rs` | - | - |
+| `warn` | `SECURITY: rate_limit_per_second is not set: request rate limiting is disabled.` | `src/start_kms_server.rs` | - | - |
+| `warn` | `Socket server: {MAX_SOCKET_CONNECTIONS} connections already active, dropping new connection` | `src/socket_server.rs` | `MAX_SOCKET_CONNECTIONS` | - |
+| `debug` | `Generated JWT for original KACLS` | `src/routes/google_cse/operations.rs` | - | - |
+| `warn` | `Session: rejecting reserved service identity from stored session user_id: {error}` | `src/middlewares/session_auth.rs` | `error` | - |
+| `warn` | `{log_prefix}: rejecting reserved service identity in SPIRE auth: {error}` | `src/middlewares/spire_token.rs` | `log_prefix`, `error` | - |
+| `error` | `enrollment audit: {operation} event could not be queued` | `src/routes/enrollment.rs` | `operation` | Audit event lost; check the audit backend. |
+| `error` | `enrollment: deactivating non-conforming certificate {uid}: {e}` | `src/routes/enrollment.rs` | `uid`, `e` | Issued certificate failed the end-entity check and was deactivated; investigate the CA/template. |
+| `warn` | `` enrollment audit: {operation} refused for `{principal}` from {client}: {} `` | `src/routes/enrollment.rs` | `operation`, `principal`, `client` | - |
+| `warn` | `enrollment: CA certificate not found: {uid}` | `src/routes/enrollment.rs` | `uid` | - |
+| `warn` | `EST simpleenroll refused: {client} is locked out` | `src/routes/est/enroll.rs` | `client` | 10 failures lock the address out, 30 s doubling up to 1 h. |
+| `warn` | `EST simpleenroll rejected: the client certificate was enrolled elsewhere` | `src/routes/est/enroll.rs` | - | - |
+| `warn` | `EST simpleenroll rejected: {e}` | `src/routes/est/enroll.rs` | `e` | - |
+| `warn` | `SCEP PKIOperation refused: {client} is locked out` | `src/routes/scep/pki_operation.rs` | `client` | 10 failures lock the address out, 30 s doubling up to 1 h. |
+| `warn` | `SCEP: refusing a pkiMessage from {client} with an invalid transactionID ({})` | `src/routes/scep/pki_operation.rs` | `client` | - |
+| `warn` | `SCEP: unreadable pkiMessage from {client}: {e}` | `src/routes/scep/pki_operation.rs` | `client`, `e` | - |
+| `warn` | `SECURITY: EST/SCEP is enabled but rate_limit_per_second is not set. The enrollment endpoints are reachable before authentication; set rate_limit_per_second in the server configuration for production deployments (failed authentications are also locked out per client address).` | `src/config/params/server_params.rs` | - | Set `rate_limit_per_second` in production. |
+| `warn` | `SECURITY: SCEP is enabled without TLS. A network attacker can substitute the CA certificate returned by GetCACert and observe or replay requests. Enable TLS, or have devices verify the CA fingerprint out of band.` | `src/config/params/server_params.rs` | - | Enable TLS or have devices pin the CA fingerprint. |
+| `info` | `` enrollment audit: {operation} succeeded for `{principal}` from {client}: certificate {uid} `` | `src/routes/enrollment.rs` | `operation`, `principal`, `client`, `uid` | - |
+| `info` | `POST /.well-known/est/simpleenroll from {client}` | `src/routes/est/enroll.rs` | `client` | - |
+| `info` | `POST /.well-known/est/simplereenroll from {client}` | `src/routes/est/enroll.rs` | `client` | - |
+| `info` | `SCEP PKIOperation from {client}: messageType={} transactionID={}` | `src/routes/scep/pki_operation.rs` | `client` | - |
+| `debug` | `enrollment: issued certificate {uid} (serial {serial_hex}) from CA {ca_uid}` | `src/routes/enrollment.rs` | `uid`, `serial_hex`, `ca_uid` | - |
+| `trace` | `RNGSeed: {} bytes` | `src/core/operations/rng_seed.rs` | - | - |
+| `warn` | `` enrollment: CA `{ca_uid}` could not be used by `{ENROLLMENT_SERVICE_USER}`: {error}. The CA owner must grant it `certify` on the CA certificate and private key (and `decrypt` on the wrapping key if the CA key is wrapped, and `create` when Crypto Officers are configured). `` | `src/routes/enrollment.rs` | `ca_uid`, `ENROLLMENT_SERVICE_USER`, `error` | - |
+| `error` | `` SCEP: the enrollment CA `{ca_uid}` cannot be used: {e} `` | `src/routes/scep/pki_operation.rs` | `ca_uid`, `e` | Server-side detail only: the client gets a fixed HTTP 500 without CA identifiers. |
+| `warn` | `enrollment: CA certificate not found: {ca_uid}` | `src/routes/enrollment.rs` | `ca_uid` | - |
+| `warn` | `enrollment: the CA private key {} is not Active` | `src/routes/enrollment.rs` | key uid | Logged only; the enrollment error carries no UID. |
+| `warn` | `SCEP request {} from {client} rejected: {reason} (messageType={message_type})` | `src/routes/scep/pki_operation.rs` | `client`, `reason`, `message_type` | Counts toward the enrollment lockout. |
+| `warn` | `enrollment: refused by the KMIP algorithm policy: {e}` | `src/routes/enrollment.rs` | `e` | - |
+| `warn` | `enrollment: the CA private key {} is refused by the KMIP algorithm policy: {e}` | `src/routes/enrollment.rs` | `e` | - |
+| `debug` | `RSA-OAEP HSM unwrap failed: {e}` | `src/routes/jose/decrypt.rs` | `e` | - |
+| `info` | `POST /certificates/csr` | `src/routes/csr.rs` | - | Request to generate a PKCS#10 CSR; the HSM signs it for non-extractable keys. |
+| `trace` | `found certificate {certificate_id} linked to HSM private key {}` | `src/core/certificate/find.rs` | `certificate_id` | - |
+| `warn` | `could not restore CKA_WRAP/CKA_UNWRAP on HSM key {kek}: {e4}` | `src/core/wrapping/wrap.rs` | `kek`, `e4` | - |
+| `warn` | `unwrap: declared {requested:?} failed for key wrapped by {unwrapping_key_uid} ({e}); retrying with the HSM default for objects wrapped before HSM wrapping honoured the requested mode` | `src/core/wrapping/unwrap.rs` | `requested`, `unwrapping_key_uid`, `e` | - |
+| `info` | `Enabled CKA_WRAP/CKA_UNWRAP on HSM key encryption key {kek} for {alg:?}` | `src/core/wrapping/wrap.rs` | `kek`, `alg` | - |
+| `warn` | `EST simpleenroll rejected: {reason}` | `src/routes/est/enroll.rs` | `reason` | - |
+| `warn` | `EST simplereenroll rejected: {reason}` | `src/routes/est/enroll.rs` | `reason` | - |
+| `debug` | `The unwrapping key {} is itself wrapped, unwrapping it first` | `src/core/wrapping/unwrap.rs` | - | - |
+| `info` | `XKS {operation} internal error: {:?}` | `src/routes/aws_xks/error.rs` | `operation`: XKS operation (`Encrypt` or `Decrypt`) | - |
+| `debug` | `{operation}: activation_date={:?} <= now, setting state to Active` | `src/core/operations/import.rs` | `operation`: KMIP operation (`Import` or `Register`) | - |
+| `debug` | `{operation}: no activation_date or future date, setting state to PreActive` | `src/core/operations/import.rs` | `operation`: KMIP operation (`Import` or `Register`) | - |
+| `trace` | `ignoring certificate '{uid}': not issued by the CA '{}'` | `src/core/certificate/find.rs` | `uid` | - |
+| `trace` | `skipping certificate '{uid}': cannot parse DER` | `src/core/certificate/find.rs` | `uid` | - |
+| `error` | `Failed to process request: {error_message}` | `src/routes/kmip/handlers.rs` | `error_message` | ×2 in this file |
+| `warn` | `Failed to process KMIP request: {error_message}` | `src/routes/kmip/handlers.rs` | `error_message` | - |
+| `error` | `Failed to convert Response TTLV to bytes: {e}` | `src/routes/kmip/handlers.rs` | `e` | - |
+| `error` | `Operation processing failed: {error}` | `src/core/operations/message.rs` | `error` | - |
+| `error` | `Undo of batch item {} failed, it keeps its Success status: {e}` | `src/core/operations/batch_undo.rs` | `e` | - |
+| `error` | `Undo: cannot read object {uid} after batch item {item_index}: {e}` | `src/core/operations/batch_undo.rs` | `uid`, `item_index`, `e` | - |
+| `error` | `Undo: cannot snapshot the batch item: {e}` | `src/core/operations/batch_undo.rs` | `e` | - |
+| `warn` | `Certificate chain is invalid: {reason}` | `src/core/operations/validate.rs` | `reason` | - |
+| `warn` | `ReCertify: not relinking key '{key_uid}': '{user}' cannot certify with it` | `src/core/operations/recertify.rs` | `key_uid`, `user` | - |
+| `warn` | `Undo: object {uid} changed after batch item {}; the item keeps its Success status` | `src/core/operations/batch_undo.rs` | `uid` | - |
+| `warn` | `Undo: snapshot budget of the batch exhausted; the item cannot be undone` | `src/core/operations/batch_undo.rs` | - | - |
+| `info` | `KMIP Log operation from user {user:?}: {message:?}` | `src/core/operations/message.rs` | `user`, `message` | - |
+| `info` | `KMIP Login: ticket issued to user {user:?}` | `src/core/operations/login.rs` | `user` | - |
+| `info` | `KMIP Logout: ticket of user {user:?} invalidated` | `src/core/operations/login.rs` | `user` | - |
+| `info` | `KMIP Set Constraints from user {user:?}: {} constraint(s)` | `src/core/operations/constraints.rs` | `user` | - |
+| `info` | `Undo: batch item {} reverted, created object {uid} deleted` | `src/core/operations/batch_undo.rs` | `uid` | - |
+| `info` | `Undo: batch item {} reverted, object {} restored to state {}` | `src/core/operations/batch_undo.rs` | - | - |
+| `debug` | `Added object attribute` | `src/core/operations/attributes/add.rs` | - | - |
+| `debug` | `Azure EKM unwrap, correlation id {}` | `src/routes/azure_ekm/handlers.rs` | - | - |
+| `debug` | `Azure EKM wrap, correlation id {}` | `src/routes/azure_ekm/handlers.rs` | - | - |
+| `debug` | `Created secret data` | `src/core/kms/other_kms_methods.rs` | - | - |
+| `debug` | `Created symmetric key` | `src/core/kms/other_kms_methods.rs` | - | - |
+| `debug` | `CreateKeyPair request` | `src/core/operations/create_key_pair.rs` | - | - |
+| `debug` | `ModifyAttribute request` | `src/core/operations/attributes/modify.rs` | - | - |
+| `debug` | `Set object attribute` | `src/core/operations/attributes/set.rs` | - | - |
+| `debug` | `SetAttribute request` | `src/core/operations/attributes/set.rs` | - | - |
+| `debug` | `Signature verification with key {}: {validity_indicator:?}` | `src/core/operations/signature_verify.rs` | `validity_indicator` | - |
+| `debug` | `socket server: received request ({} bytes)` | `src/socket_server.rs` | - | - |
+| `debug` | `Synchronized embedded object attributes` | `src/core/operations/attributes/add.rs` | - | - |
+| `debug` | `Synchronized embedded object attributes` | `src/core/operations/attributes/set.rs` | - | - |
+| `trace` | `[destroy-core] uid={handle} type={:?} pre-state={:?}` | `src/core/operations/destroy.rs` | `handle` | - |
+| `trace` | `[destroy] uid={} type={:?} state={:?} remove={}` | `src/core/operations/destroy.rs` | - | - |
+| `trace` | `[revoke] cascade skipped: {msg}` | `src/core/operations/revoke.rs` | `msg` | - |
+| `trace` | `Activate request` | `src/core/operations/activate.rs` | - | - |
+| `trace` | `AddAttribute request` | `src/core/operations/attributes/add.rs` | - | - |
+| `trace` | `certificate parent id is: {parent_id}` | `src/core/operations/export_get.rs` | `parent_id` | - |
+| `trace` | `Certify key-pair subject {unique_identifier}` | `src/core/operations/certify/certify_op.rs` | `unique_identifier` | - |
+| `trace` | `Certify public-key subject {unique_identifier}` | `src/core/operations/certify/certify_op.rs` | `unique_identifier` | - |
+| `trace` | `Check request` | `src/core/operations/check.rs` | - | - |
+| `trace` | `Create request` | `src/core/operations/create.rs` | - | - |
+| `trace` | `CreateSplitKey request` | `src/core/operations/create_split_key.rs` | - | - |
+| `trace` | `DeleteAttribute request` | `src/core/operations/attributes/delete.rs` | - | - |
+| `trace` | `Destroy request` | `src/core/operations/destroy.rs` | - | - |
+| `trace` | `DiscoverVersions request` | `src/core/operations/discover_versions.rs` | - | - |
+| `trace` | `Encrypting with symmetric key` | `src/core/operations/encrypt.rs` | - | - |
+| `trace` | `Export request` | `src/core/operations/export.rs` | - | - |
+| `trace` | `Get request` | `src/core/operations/get.rs` | - | - |
+| `trace` | `get_attribute_list uid={} refs=[{}]` | `src/core/operations/attributes/get_list.rs` | - | - |
+| `trace` | `GetAttributes request` | `src/core/operations/attributes/get.rs` | - | - |
+| `trace` | `Locate request` | `src/core/operations/locate.rs` | - | - |
+| `trace` | `Mac: part: {part:?}, data len: {}` | `src/core/operations/mac.rs` | `part` | - |
+| `trace` | `` PKCS#11 `{func:?}` not implemented `` | `src/core/operations/pkcs11.rs` | `func` | - |
+| `trace` | `Private key lifecycle attributes initialized` | `src/core/operations/create_key_pair.rs` | - | - |
+| `trace` | `Processing requested attribute references` | `src/core/operations/attributes/get.rs` | - | - |
+| `trace` | `Public key lifecycle attributes initialized` | `src/core/operations/create_key_pair.rs` | - | - |
+| `trace` | `Query request` | `src/core/operations/query.rs` | - | - |
+| `trace` | `ReCertify request` | `src/core/operations/recertify.rs` | - | - |
+| `trace` | `Register request` | `src/core/operations/register.rs` | - | - |
+| `trace` | `ReKey request` | `src/core/operations/rekey/symmetric/mod.rs` | - | - |
+| `trace` | `ReKeyKeyPair request` | `src/core/operations/rekey/keypair/mod.rs` | - | - |
+| `trace` | `request: {username} ({} bytes)` | `src/start_kms_server.rs` | `username` | - |
+| `trace` | `Retrieved object attributes` | `src/core/operations/attributes/get.rs` | - | - |
+| `trace` | `Retrieved object for activation` | `src/core/operations/activate.rs` | - | - |
+| `trace` | `Retrieved object for AddAttribute` | `src/core/operations/attributes/add.rs` | - | - |
+| `trace` | `Retrieved object for DeleteAttribute` | `src/core/operations/attributes/delete.rs` | - | - |
+| `trace` | `Retrieved object for GetAttributes` | `src/core/operations/attributes/get.rs` | - | - |
+| `trace` | `Returning object attributes` | `src/core/operations/attributes/get.rs` | - | - |
+| `trace` | `Revoke request` | `src/core/operations/revoke.rs` | - | - |
+| `trace` | `RNGRetrieve request` | `src/core/operations/rng_retrieve.rs` | - | - |
+| `trace` | `Sign request` | `src/core/operations/sign.rs` | - | - |
+| `trace` | `SignatureVerify request` | `src/core/operations/signature_verify.rs` | - | - |
+| `trace` | `Validate request` | `src/core/operations/validate.rs` | - | - |
+| `warn` | `Failed to persist automatic transition of object {} to {target}: {e}` | `src/core/retrieve_object_utils.rs` | `target`, `e` | - |
+| `info` | `[auto-rotate] Key {uid} was modified concurrently ({msg}); skipped until the next check` | `src/core/operations/auto_rotate.rs` | `uid`, `msg` | - |
+| `trace` | `Auto-transitioning object {} from {effective_state} to {target}` | `src/core/retrieve_object_utils.rs` | `effective_state`, `target` | - |
+| `error` | `KV API internal error: {detail}` | `src/routes/kv/error.rs` | `detail` | - |
+| `error` | `SSH_CERTIFICATE_ISSUED: SSH certificate signed by the KMS CA` | `src/routes/ssh/mod.rs` | - | - |
+| `warn` | `[kv-ttl-cron] cannot expire KV version object {uid}: {error}` | `src/routes/kv/metadata.rs` | `uid`, `error` | - |
+| `warn` | `[kv-ttl-cron] sweep failed: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `Session: refusing a cookie-authenticated {} without a JSON Content-Type` | `src/middlewares/session_auth.rs` | - | - |
+| `debug` | `KMIP request [{}] protocol_version={major}.{minor} unique_identifier={} cryptographic_algorithm={} block_cipher_mode={}` | `src/routes/kmip/audit.rs` | `major`, `minor` | - |
+| `trace` | `Mac: AES {mode:?}` | `src/core/operations/mac.rs` | `mode` | - |
+| `warn` | `[cluster-heartbeat] Failed to build runtime: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[cluster-heartbeat] Failed to list live nodes: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[cluster-heartbeat] Failed to list nodes before heartbeat: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[cluster-heartbeat] Failed to list nodes during election: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[cluster-heartbeat] Failed to persist node heartbeat: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[cluster-heartbeat] Failed to publish leader status: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[cluster-heartbeat] Leader election failed: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[{lock_name}] Failed to acquire or release cluster lock: {e}` | `src/cron.rs` | `lock_name`, `e` | - |
+| `warn` | `health check: {what}: {detail}` | `src/routes/health.rs` | `what`, `detail` | - |
+| `info` | `GET /cluster/status {}` | `src/routes/cluster.rs` | - | - |
+| `debug` | `[auto-rotate-cron] Skipping auto-rotation on follower region` | `src/cron.rs` | - | - |
+| `debug` | `[cluster-heartbeat] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
+| `debug` | `[{lock_name}] Skipping scheduled work; another node holds the lock` | `src/cron.rs` | `lock_name` | - |
+| `info` | `Encrypted Data: alg={:?} value_len={}` | `src/routes/ms_dke/mod.rs` | - | - |
+| `trace` | `ciphertext (ECB): {} bytes, aad: {} bytes, padding_method: {padding_method:?}` | `src/core/operations/decrypt.rs` | `padding_method` | - |
+| `trace` | `ciphertext: {} bytes, nonce: {} bytes, aad: {} bytes, tag: {} bytes, padding_method: {padding_method:?}` | `src/core/operations/decrypt.rs` | `padding_method` | - |
+| `trace` | `object_handle: <{} chars>, user: {user}, operation_type: {operation_type:?}` | `src/core/retrieve_object_utils.rs` | `user`, `operation_type` | - |
+| `trace` | `POST /{key_name}/{key_id}/Decrypt` | `src/routes/ms_dke/mod.rs` | `key_name`, `key_id` | - |
+| `trace` | `Request: request_context={:?} alg={:?} value_len={}` | `src/routes/azure_ekm/mod.rs` | - | ×2 in this file |
+| `trace` | `Certify: unique_identifier={:?}, request type={:?}, request value: {}` | `src/core/operations/certify/certify_op.rs` | - | - |
+| `trace` | `Decrypt: uid={:?}, data: {}` | `src/core/operations/decrypt.rs` | - | - |
+| `warn` | `[crl-refresh-cron] Failed to load CRL for '{issuer_id}': {e}` | `src/cron.rs` | `issuer_id` (CA certificate UID), `e` (database error) | The revoked-certificates check is skipped for this issuer until the next run. |
+| `warn` | `[crl-refresh-cron] Revocation check failed for '{issuer_id}': {e}` | `src/cron.rs` | `issuer_id` (CA certificate UID), `e` (error) | Comparing the stored CRL with the revoked certificates failed; retried at the next run. |
+| `info` | `[crl-refresh-cron] Regenerating CRL for issuer '{issuer_id}' ({refresh_reason})` | `src/cron.rs` | `issuer_id` (CA certificate UID), `refresh_reason` (`expires within <N>h` or `revoked certificates changed`) | Leader region only. |
+| `debug` | `Session: authenticated user '{username}'` | `src/middlewares/session_auth.rs` | `username` | - |
+| `debug` | `UI session cookie rejected: {reason}` | `src/middlewares/ui_session.rs` | `reason` | - |
+| `warn` | `` AWS XKS is enabled but `crypto_officer.users` is empty: no Crypto Officer is configured to monitor, rotate, revoke, or destroy XKS keys. AWS never triggers these operations on your behalf — configure a Crypto Officer and use the API token to manage XKS keys as `default_username`. External TLS/JWT identities must differ from `default_username`. See crate/server/src/routes/aws_xks/README.md. `` | `src/start_kms_server.rs` | - | - |
+| `warn` | `External identity collides with the KMS default_username` | `src/middlewares/ensure_auth.rs` | - | - |
+| `debug` | `vault transit: created {AES256_GCM96} key '{name}' version {version}` | `src/routes/spire/transit_encryption.rs` | `AES256_GCM96`, `name`, `version` | - |
+| `debug` | `vault transit: decryption failed: {reason}` | `src/routes/spire/transit_encryption.rs` | `reason` | - |
+| `trace` | `{} vault transit decrypt/{name}` | `src/routes/spire/transit_encryption.rs` | `name` | - |
+| `trace` | `{} vault transit encrypt/{name}` | `src/routes/spire/transit_encryption.rs` | `name` | - |
+| `trace` | `{} vault transit keys/{name}/rotate` | `src/routes/spire/transit_encryption.rs` | `name` | - |
+| `warn` | `[metrics] Failed to sync kms.keys.active.count: {e}` | `src/core/otel_metrics.rs` | `e` | - |
+| `warn` | `[metrics] Failed to sync kms.keys.expiring_soon.count: {e}` | `src/core/otel_metrics.rs` | `e` | - |
+| `debug` | `[metrics] kms.keys.active.count synced: {} bucket(s)` | `src/core/otel_metrics.rs` | - | - |
+| `warn` | `login_as: too many attempts from {client_ip}` | `src/routes/ui_auth.rs` | `client_ip` (peer, or the client reported by a trusted proxy) | The per-IP or per-username `login_as` quota is exhausted; the request is answered `429` and not relayed. |
+| `warn` | `UI session cookie refresh failed: {e}` | `src/middlewares/ui_session.rs` | `e` (error) | The refreshed cookie could not be sealed; the previous cookie stays valid until it expires. |
+| `warn` | `UI session revocation failed: {e}` | `src/middlewares/ui_session.rs` | `e` (error) | Logout could not record the revocation in the database; the browser cookie is dropped, but a copy of it stays valid until it expires. |
+| `warn` | `UI session revocation lookup failed, refusing the session: {e}` | `src/middlewares/ui_session.rs` | `e` (error) | The database could not be read; the logged-in session is refused (fail closed). |
+| `warn` | `` ui_session_salt is not configured — using a randomly generated ephemeral session key. Sessions will be invalidated on server restart and are not portable across instances. For persistent sessions and load-balanced deployments, set `ui_session_salt` (or KMS_SESSION_SALT) to a strong random secret value. `` | `src/start_kms_server.rs` | - | Each instance seals its cookies with its own random key, so behind a load balancer users are logged out whenever a request reaches another instance. |
+| `debug` | `UI session cookie rejected: revoked` | `src/middlewares/ui_session.rs` | - | The session id was revoked by a logout on this or another instance. |
+| `error` | `OCSP certificate status lookup failed: {e}` | `src/routes/ocsp/handler.rs` | `e` | - |
+| `debug` | `Serving UI feature flags` | `src/routes/ui_auth.rs` | - | - |
+| `trace` | `GET /ui/config` | `src/routes/ui_auth.rs` | - | - |
+| `warn` | `[{idx}] CRL not obtainable for '{:?}', skipping revocation check: {e}` | `src/core/operations/validate.rs` | `idx`, `e` | - |
+| `error` | `cannot bind stored object {uid} to its row: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `e` | - |
+| `warn` | `failed to bind dependant {dep_uid} to its row: {e}, skipping` | `src/core/operations/rekey/common.rs` | `dep_uid`, `e` | - |
+| `warn` | `SECURITY: no key_encryption_key is configured: objects are stored without server-side KEK wrapping and are not bound to their database row. Configure a KEK for production deployments.` | `src/start_kms_server.rs` | - | - |
+| `warn` | `SECURITY: audit logging is disabled: KMIP (HTTP and socket) and provider requests are not recorded. Enable it with --audit-enable (KMS_AUDIT_ENABLE) for production deployments.` | `src/start_kms_server.rs` | - | Enable audit logging for production deployments, see [Audit logging](./audit-logs.md). |
+| `debug` | `KACLS migration token validation skipped: {e}` | `src/routes/google_cse/jwt.rs` | `e` | - |
+| `trace` | `authentication token validated for {email}` | `src/routes/google_cse/jwt.rs` | `email` | - |
+| `warn` | `HSM instance '{}': hsm_admin "*" grants HSM administration to every authenticated user` | `src/core/kms/mod.rs` | - | - |
+| `warn` | `secret passed on the command line via {flag}: it is visible in the process list; use the KMS_* environment variable or the config file` | `src/startup.rs` | `flag` | - |
+| `warn` | `log_to_syslog is ignored on Windows: logs go to stdout and the rolling log files` | `src/startup.rs` | - | - |
+| `error` | `[audit-checkpoint] cannot write the checkpoint at id={}: {e}` | `src/core/audit/checkpoint.rs` | `e` | - |
+| `error` | `[audit-checkpoint] timestamp authority failure: {e}` | `src/core/audit/checkpoint.rs` | `e` | - |
+| `error` | `audit: event not recorded — rejecting response` | `src/middlewares/audit/mod.rs` | - | - |
+| `error` | `audit: event(s) not recorded — rejecting response` | `src/middlewares/audit/mod.rs` | - | - |
+| `error` | `audit: intent record not persisted — refusing request (fail-closed)` | `src/middlewares/audit/mod.rs` | - | - |
+| `error` | `audit: intent record not persisted — refusing request (fail-closed)` | `src/routes/kmip/handlers.rs` | - | - |
+| `error` | `AuditFileStore: channel full, audit record refused (fail-closed)` | `src/core/audit/store.rs` | - | - |
+| `error` | `AuditFileStore: writer task has stopped, audit record refused (fail-closed)` | `src/core/audit/store.rs` | - | - |
+| `debug` | `[audit-checkpoint] shutdown signal received` | `src/core/audit/checkpoint.rs` | - | - |
+| `error` | `[audit-checkpoint] Failed to build runtime, audit checkpoints are NOT written: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `stored object {uid} is bound to row {bound_uid}: left untouched` | `src/core/wrapping/wrap.rs` | `uid`, `bound_uid` | - |
+| `info` | `bound {bound} stored objects to their row ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
+| `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
+| `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
+| `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
+| `error` | `cannot re-wrap stored object {uid} from the previous key encryption key {kek}: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `kek`, `e` | `uid`: row that kept its old wrapping; `kek`: previous key encryption key; `e`: cause. Startup fails after the scan and the next start retries; keep the previous KEK available |
+| `error` | `cannot re-wrap stored object {uid} with rsa-aes-key-wrap: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `e` | - |
+| `warn` | `Skipping key uid={uid} from JWKS (unwrap failed): {e}` | `src/routes/jwks.rs` | `uid`, `e` | - |
+| `info` | `Get of {} refused for {user}: the object is Deactivated; use Export (ckms --allow-revoked) or target the Active version` | `src/core/operations/export_get.rs` | `user` | - |
+| `info` | `key_encryption_key {kek} no longer uses rsa-aes-key-wrap: the re-wrap marker is cleared` | `src/core/wrapping/wrap.rs` | `kek` | - |
+| `info` | `migrating stored objects from the previous key encryption key {previous}{} to {kek}` | `src/core/wrapping/wrap.rs` | `previous`: previous key encryption key UID; `kek`: current `key_encryption_key` | Start of the one-time migration (`previous_key_encryption_key` or `kek_row_bound`) |
+| `info` | `re-wrapped {bound} stored objects from the previous key encryption key {kek} ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`: rows re-wrapped under the new KEK; `kek`: previous KEK; `failed`: rows left wrapped by it | Any `failed` > 0 fails startup |
+| `info` | `re-wrapped {bound} stored objects with rsa-aes-key-wrap ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
+| `info` | `stored objects already migrated from the previous key encryption key {previous}: skipping the scan` | `src/core/wrapping/wrap.rs` | `previous`: previous key encryption key UID | `kek_migrated_from` marker matches: no scan |
+| `info` | `stored objects already re-wrapped with rsa-aes-key-wrap for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
+| `info` | `waiting for another server instance holding '{lock_name}'` | `src/core/wrapping/wrap.rs` | `lock_name` | - |
+| `debug` | `{uid}: not extractable, the operation runs in the HSM` | `src/core/wrapping/hsm_transport_key.rs` | `uid` | - |
+| `debug` | `{uid}: {e}, the previous transport key generation may stand in` | `src/core/wrapping/hsm_transport_key.rs` | `uid`, `e` | - |
+| `warn` | `HSM ReKey: failed to set the Activation Date of '{new}': {e}` | `src/core/operations/rekey/hsm.rs` | `new`, `e` | - |
+| `warn` | `HSM ReKey: failed to set the Deactivation Date of '{old}': {e}` | `src/core/operations/rekey/hsm.rs` | `old`, `e` | - |
+| `trace` | `create_base_openssl_acceptor: setting TLS groups for {server_type}: {groups}` | `src/tls_config.rs` | `server_type`, `groups` | - |
+| `trace` | `SetAttribute: disabling rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `id` | - |
+| `trace` | `SetAttribute: writing a {days}-day rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `days`, `id` | - |
+| `warn` | `Locate: failed to persist transition of object {uid} to {target}: {e}` | `src/core/operations/locate.rs` | `uid`, `target`, `e` | - |
+| `warn` | `Azure EKM: failed to stamp {AZURE_EKM_SYSTEM_TAG} on '{key_name}': {e}` | `src/routes/azure_ekm/mod.rs` | `AZURE_EKM_SYSTEM_TAG`, `key_name`, `e` | - |
+| `debug` | `DeriveKey NIST800-108-C stored {uid}` | `src/core/operations/derive_key_hsm.rs` | `uid`: stored wrapped derived key | Logs no key material: the key is stored wrapped under the distribution KEK |
+| `debug` | `Imported the wrapped key into the HSM as {uid}` | `src/core/operations/import_hsm.rs` | `uid`: `hsm::` identifier of the new token key | Logs no key material: the unwrap ran inside the HSM |
+| `warn` | `[expiry-alert-cron] Failed to build runtime: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[expiry-alert] Cannot parse certificate {uid}: {e}` | `src/cron.rs` | `uid`, `e` | - |
+| `warn` | `[expiry-alert] Failed to list objects: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[expiry-alert] Failed to load certificate {uid}: {e}` | `src/cron.rs` | `uid`, `e` | - |
+| `warn` | `[expiry-alert] {} {} expires in {days_left} day(s) at {expires_at} ({})` | `src/cron.rs` | `days_left`, `expires_at` | - |
+| `info` | `expiry_check` | `src/cron.rs` | - | - |
+| `debug` | `[expiry-alert-cron] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
+| `debug` | `[expiry-alert] Skipping expiry check on follower region` | `src/cron.rs` | - | - |
+| `warn` | `[expiry-alert] Failed to write {n} expiry event(s) to the audit trail` | `src/cron.rs` | `n` | - |
+| `warn` | `cannot delete the old log file {old}: {e}` | `src/startup.rs` | `old`, `e` | - |
+| `warn` | `cannot prune the rolling log files in {}: {e}` | `src/startup.rs` | `e` | - |
+| `warn` | `` JWT provider `{issuer}` has no audience: any token it issued for another application is accepted. Append the expected audience to `jwt_auth_provider` (`issuer,jwks_uri,audience`). `` | `src/config/params/server_params.rs` | `issuer` | - |
+| `warn` | `rolling log retention is not running: {e}` | `src/startup.rs` | `e` | - |
+| `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -706,8 +874,6 @@ Crate path: `crate/server_database`
 
 | Level | Message | File | Variables | Notes |
 |---|---|---|---|---|
-| `debug` | `Empty Redis database detected. Initializing a new database instance.` | `src/stores/redis/redis_with_findex.rs` | - | - |
-| `debug` | `Existing Redis database detected (version {version}). Using current database.` | `src/stores/redis/redis_with_findex.rs` | `version`: version | - |
 | `debug` | `Listed {} rows` | `src/stores/sql/mysql.rs` | - | ×2 in this file |
 | `debug` | `Owner = {}` | `src/stores/sql/mysql.rs` | - | - |
 | `debug` | `PG find query: {}` | `src/stores/sql/pgsql.rs` | - | - |
@@ -717,10 +883,8 @@ Crate path: `crate/server_database`
 | `trace` | `find: tags: {tags:?}` | `src/stores/redis/redis_with_findex.rs` | `tags` — … | — |
 | `trace` | `find: uids before permissions: {:?}` | `src/stores/redis/redis_with_findex.rs` | — | — |
 | `trace` | `find: user must be owner` | `src/stores/redis/redis_with_findex.rs` | — | — |
-| `trace` | `find_: {:?}` | `src/stores/sql/mysql.rs` | — | — |
 | `trace` | `Insert read access right in DB: {uid} / {userid}` | `src/stores/sql/mysql.rs` | `uid` — …<br>`userid` — … | — |
 | `trace` | `Invalidating the cache for {}` | `src/core/unwrapped_cache.rs` | — | — |
-| `trace` | `Redis DB size: {count}` | `src/stores/redis/redis_with_findex.rs` | `count` — … | — |
 | `trace` | `Updated in DB: {uid}` | `src/stores/sql/mysql.rs` | `uid` — … | ×2 in this file |
 | `trace` | `Upserted in DB: {uid}` | `src/stores/sql/mysql.rs` | `uid` — … | — |
 | `debug` | `[redis-bootstrap] skipping key {key}: {e}` | `src/stores/redis/objects_db.rs` | `key`, `e` | ×2 in this file |
@@ -735,11 +899,58 @@ Crate path: `crate/server_database`
 | `warn` | `PostgreSQL transaction body failed — retrying` | `src/stores/sql/pgsql.rs` | `attempt`, `delay_ms`, `error` | - |
 | `debug` | `[redis-scan-all] skipping key {key}: {e}` | `src/stores/redis/objects_db.rs` | `key`, `e` | - |
 | `debug` | `PG find_all query: {}` | `src/stores/sql/pgsql.rs` | - | - |
-| `trace` | `find_all_: {:?}` | `src/stores/sql/mysql.rs` | - | - |
 | `warn` | `wrapping_key_id backfill: skipping object that failed to                                      deserialize` | `src/stores/sql/sqlite.rs` | - | - |
 | `warn` | `wrapping_key_id backfill: skipping object that failed to deserialize` | `src/stores/sql/pgsql.rs` | - | - |
 | `warn` | `wrapping_key_id backfill: skipping object {id} that failed to                          deserialize: {e}` | `src/stores/sql/mysql.rs` | `id`, `e` | - |
 | `debug` | `[redis-scan-wrapped] skipping key {key}: {e}` | `src/stores/redis/objects_db.rs` | `key`, `e` | - |
+| `debug` | `PostgreSQL error` | `src/error/db_error.rs` | `code`: SQLSTATE code<br>`message`: raw driver error message | Internal only — never surfaced via `SqlError` (which carries just the code) to avoid leaking table/constraint names to clients. |
+| `debug` | `SQLite transient lock encountered, retrying in {backoff:?}: {e}` | `src/stores/sql/sqlite.rs` | `backoff`: delay before the next retry attempt<br>`e`: the underlying "database is locked" error | Emitted while retrying a transient SQLite lock contention error; not an operator-actionable warning by itself, only relevant if retries are repeatedly exhausted. |
+| `trace` | `find: {:?}` | `src/stores/sql/mysql.rs` | - | - |
+| `trace` | `find_all: {:?}` | `src/stores/sql/mysql.rs` | - | - |
+| `error` | `audit: dedicated advisory-lock session ended unexpectedly: {e}` | `src/stores/audit/pgsql.rs` | `e` | - |
+| `error` | `audit: instance_id={} sealed generation {sealed_generation} (reason={}, first_failure_id={}, evidence={evidence}) — starting generation {new_generation}` | `src/stores/audit/pgsql.rs` | `sealed_generation`, `evidence`, `new_generation` | - |
+| `error` | `audit: advisory lock for instance_id={instance_id} held by another writer — waiting up to {timeout:?} (e.g. a rolling update's outgoing instance)` | `src/stores/audit/pgsql.rs` | `instance_id`, `timeout` | - |
+| `warn` | `RotateNameCache: predicate invalidation failed ({e}); clearing cache` | `src/core/rotate_name_cache.rs` | `e` | - |
+| `warn` | `audit: PostgreSQL server certificate is not verified; use sslmode=verify-full&sslrootcert=<ca.pem> in --audit-postgres-url` | `src/stores/audit/pgsql.rs` | - | - |
+| `error` | `atomic: objects {uids:?} were committed but the Findex index could not be updated after {INDEX_WRITE_ATTEMPTS} attempts (index needs repair): {e}` | `src/stores/redis/redis_with_findex.rs` | `uids`, `INDEX_WRITE_ATTEMPTS`, `e` | - |
+| `warn` | `atomic: active-key counter not updated for {uids:?} (reconcile will fix): {e}` | `src/stores/redis/redis_with_findex.rs` | `uids`, `e` | - |
+| `warn` | `atomic: live-object counter not updated for {uids:?} (reconcile will fix): {e}` | `src/stores/redis/redis_with_findex.rs` | `uids`, `e` | - |
+| `warn` | `serial tag backfill: skipping object that failed to deserialize` | `src/stores/sql/sqlite.rs` | `uid` (object uid), `error` (deserialization error) | One-time startup backfill of `_serial=` tags; the certificate stays untagged. |
+| `warn` | `serial tag backfill: skipping object that failed to deserialize` | `src/stores/sql/pgsql.rs` | `uid` (object uid), `error` (deserialization error) | One-time startup backfill of `_serial=` tags; the certificate stays untagged. |
+| `warn` | `serial tag backfill: skipping object {id} that failed to deserialize: {e}` | `src/stores/sql/mysql.rs` | `id` (object uid), `e` (deserialization error) | One-time startup backfill of `_serial=` tags; the certificate stays untagged. |
+| `warn` | `serial tag backfill: skipping object {uid} that failed to decrypt or deserialize: {e}` | `src/stores/redis/redis_with_findex.rs` | `uid` (object uid), `e` (error) | One-time startup backfill of `_serial=` tags; the certificate stays untagged. |
+| `info` | `GET_LOCK refused (Galera/PXC strict mode): using committed leases in kms_cron_leases` | `src/stores/sql/mysql.rs` | - | Galera (Percona XtraDB Cluster, MariaDB Galera); logged once per process. |
+| `error` | `cron lock '{lock_name}' renewal failed, the job keeps running: {e}` | `src/core/mod.rs` | `lock_name`, `e` | The lease in `kms_cron_leases` was lost or could not be renewed; another node may run the same job. |
+| `warn` | `Failed to release database migration lock` | `src/stores/migrate.rs` | - | - |
+| `warn` | `Failed to release Redis migration lock on drop` | `src/stores/redis/migrations/mod.rs` | - | - |
+| `warn` | `Interrupted database migration detected; resuming` | `src/stores/migrate.rs` | - | - |
+| `warn` | `Redis migration lock was already expired or replaced before release` | `src/stores/redis/migrations/mod.rs` | - | - |
+| `warn` | `serial tag backfill: skipping object with unparsable certificate DER or non-certificate payload` | `src/stores/migrate.rs` | - | - |
+| `info` | `Applying database migration step` | `src/stores/migrate.rs` | - | - |
+| `info` | `Database migration completed` | `src/stores/migrate.rs` | - | - |
+| `info` | `Unversioned database with data; assuming the migration baseline` | `src/stores/migrate.rs` | - | - |
+| `error` | `ceremony record verification failed (tampered record, or ceremony_keys mismatch across regions); treating as inactive` | `src/core/database_permissions.rs` | `role`, `user`, `error` | Security: audit event on every check of the user. Tampered record, or `ceremony_secret`/`ceremony_key_id` differing between regions. |
+| `debug` | `[metrics] skipping unparsable DeactivationDate {json}: {e}` | `src/stores/sql/mod.rs` | `json`, `e` | - |
+| `warn` | `Failed to purge expired UI session revocations: {e}` | `src/stores/sql/mysql.rs` | `e` (error) | Housekeeping after a logout failed; the revocation itself was recorded. Expired rows are purged by the next logout. |
+| `warn` | `Failed to purge expired UI session revocations: {e}` | `src/stores/sql/pgsql.rs` | `e` (error) | Housekeeping after a logout failed; the revocation itself was recorded. Expired rows are purged by the next logout. |
+| `warn` | `find: object store '{prefix}' failed: {e}` | `src/core/database_objects.rs` | `prefix`, `e` | ×2 in this file |
+| `error` | `ceremony record was sealed for another user (record moved between rows); treating as inactive` | `src/core/database_permissions.rs` | - | - |
+| `warn` | `state sync: skipping object that failed to parse` | `src/stores/migrate.rs` | `uid` (object uid), `error` (JSON parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
+| `warn` | `state sync: skipping object with an invalid state column` | `src/stores/migrate.rs` | `uid` (object uid), `error` (state parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
+| `warn` | `state sync: skipping object with unparsable attributes` | `src/stores/sql/sqlite.rs` | `uid` (object uid) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
+| `info` | `Database written by a newer compatible KMS: leaving its schema untouched` | `src/stores/migrate.rs` | - | - |
+| `warn` | `attribute index: object '{uid_for_log}' not indexed: {e}` | `src/stores/sql/sqlite.rs` | `uid_for_log`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
+| `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/mysql.rs` | `uid`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
+| `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/pgsql.rs` | `uid`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
+| `warn` | `attribute index: skipping object '{uid}': {e}` | `src/stores/sql/mysql.rs` | `uid`, `e` | Object skipped by the startup reconciliation (unreadable record); it is not findable by attribute filters. |
+| `warn` | `attribute index: skipping object '{uid}': {e}` | `src/stores/sql/pgsql.rs` | `uid`, `e` | Object skipped by the startup reconciliation (unreadable record); it is not findable by attribute filters. |
+| `warn` | `attribute index: skipping object '{uid}': {e}` | `src/stores/sql/sqlite.rs` | `uid`, `e` | Object skipped by the startup reconciliation (unreadable record); it is not findable by attribute filters. |
+| `info` | `attribute index: reconciled {total} objects in {:?}` | `src/stores/sql/mysql.rs` | `total` | Startup reconciliation of the attribute index finished. |
+| `info` | `attribute index: reconciled {total} objects in {:?}` | `src/stores/sql/pgsql.rs` | `total` | Startup reconciliation of the attribute index finished. |
+| `info` | `attribute index: reconciled {total} objects in {:?}` | `src/stores/sql/sqlite.rs` | `total` | Startup reconciliation of the attribute index finished. |
+| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
+| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
+| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 
 ### `cosmian_kms_crypto`
 
@@ -748,9 +959,6 @@ Crate path: `crate/crypto`
 
 | Level   | Message                                                                                                                                                                                                                                | File                                                | Variables                                                                         | Notes           |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------- | --------------- |
-| `error` | `Error verifying ({:?}) signature: {:?}, data: {:?}, error: {err:?}`                                                                                                                                                                   | `src/crypto/rsa/verify.rs`                          | `err`: error detail                                                               | -               |
-| `error` | `Error verifying digest ({:?}) signature: {:?}, data: {:?}, error: {err:?}`                                                                                                                                                            | `src/crypto/rsa/verify.rs`                          | `err`: error detail                                                               | ×2 in this file |
-| `error` | `Error verifying raw ({:?}) signature: {:?}, data: {:?}, error: {err:?}`                                                                                                                                                               | `src/crypto/rsa/verify.rs`                          | `err`: error detail                                                               | -               |
 | `warn`  | `test_openssl_cli_compat: openssl CLI call failed, skipping test: {output:#?}`                                                                                                                                                         | `src/crypto/rsa/ckm_rsa_aes_key_wrap.rs`            | `output`: output                                                                  | -               |
 | `warn`  | `test_openssl_cli_compat: openssl CLI not found, skipping test`                                                                                                                                                                        | `src/crypto/rsa/ckm_rsa_aes_key_wrap.rs`            | -                                                                                 | -               |
 | `warn`  | `test_openssl_cli_compat: openssl CLI output is not valid UTF-8`                                                                                                                                                                       | `src/crypto/rsa/ckm_rsa_aes_key_wrap.rs`            | -                                                                                 | -               |
@@ -763,7 +971,6 @@ Crate path: `crate/crypto`
 | `debug` | `create_dk_object: key len: {}, attributes: {attributes}`                                                                                                                                                                              | `src/crypto/kem.rs`                                 | `attributes`: KMIP attribute (debug display)s                                     | -               |
 | `debug` | `create_msk_object: key len: {}, attributes: {attributes}`                                                                                                                                                                             | `src/crypto/cover_crypt/master_keys.rs`             | `attributes`: KMIP attribute (debug display)s                                     | -               |
 | `debug` | `Decrypted data with user key {} of len (Plain/Enc): {}/{}`                                                                                                                                                                            | `src/crypto/cover_crypt/decryption.rs`              | -                                                                                 | -               |
-| `debug` | `Encrypted data with auth data {:?} of len (Plain/Enc): {}/{}`                                                                                                                                                                         | `src/crypto/cover_crypt/encryption.rs`              | -                                                                                 | -               |
 | `debug` | `RSA key pair generated: private key id: {private_key_uid}`                                                                                                                                                                            | `src/crypto/rsa/operation.rs`                       | `private_key_uid`: private key uid                                                | -               |
 | `debug` | `RSA key pair generation: size in bits: {key_size_in_bits}`                                                                                                                                                                            | `src/crypto/rsa/operation.rs`                       | `key_size_in_bits`: RSA key size in bits                                          | -               |
 | `debug` | `server: access_structure: {access_structure:?}`                                                                                                                                                                                       | `src/crypto/cover_crypt/master_keys.rs`             | `access_structure`: Covercrypt access structure                                   | -               |
@@ -772,12 +979,9 @@ Crate path: `crate/crypto`
 | `debug` | `wrapping with CKM_RSA_AES_KEY_WRAP and hashing function: {hashing_fn}`                                                                                                                                                                | `src/crypto/wrap/wrap_key.rs`                       | `hashing_fn`: hash function                                                       | -               |
 | `debug` | `wrapping with CKM_RSA_OAEP and hashing function: {hashing_fn}`                                                                                                                                                                        | `src/crypto/wrap/wrap_key.rs`                       | `hashing_fn`: hash function                                                       | -               |
 | `trace` | `Access Policy: {access_policy:?}`                                                                                                                                                                                                     | `src/crypto/cover_crypt/user_key.rs`                | `access_policy` — …                                                               | —               |
-| `trace` | `authenticated_encryption_additional_data: {ad:?}`                                                                                                                                                                                     | `src/crypto/cover_crypt/encryption.rs`              | `ad` — …                                                                          | —               |
-| `trace` | `bytes len: {:?}, bits: {}`                                                                                                                                                                                                            | `src/crypto/elliptic_curves/operation.rs`           | —                                                                                 | ×2 in this file |
 | `trace` | `bytes len: {}, bits: {}`                                                                                                                                                                                                              | `src/crypto/rsa/operation.rs`                       | —                                                                                 | ×2 in this file |
 | `trace` | `ChaCha20 (pure) encryption: key_len={}, nonce_len={}, pt_len={}`                                                                                                                                                                      | `src/crypto/symmetric/symmetric_ciphers.rs`         | —                                                                                 | —               |
 | `trace` | `Created user decryption key with access policy: {access_policy:?}`                                                                                                                                                                    | `src/crypto/cover_crypt/user_key.rs`                | `access_policy` — …                                                               | —               |
-| `trace` | `decrypt: ad: {ad:?}`                                                                                                                                                                                                                  | `src/crypto/cover_crypt/decryption.rs`              | `ad` — …                                                                          | —               |
 | `trace` | `Ed25519`                                                                                                                                                                                                                              | `src/crypto/elliptic_curves/ecies/salsa_sealbox.rs` | —                                                                                 | —               |
 | `trace` | `encrypted_bytes len: {}`                                                                                                                                                                                                              | `src/crypto/cover_crypt/decryption.rs`              | —                                                                                 | —               |
 | `trace` | `encrypted_header parsed`                                                                                                                                                                                                              | `src/crypto/cover_crypt/decryption.rs`              | —                                                                                 | —               |
@@ -792,7 +996,6 @@ Crate path: `crate/crypto`
 | `trace` | `output object: {output}`                                                                                                                                                                                                              | `src/crypto/rsa/operation.rs`                       | `output` — …                                                                      | —               |
 | `trace` | `private key converted OK`                                                                                                                                                                                                             | `src/crypto/elliptic_curves/operation.rs`           | —                                                                                 | —               |
 | `trace` | `public key converted OK`                                                                                                                                                                                                              | `src/crypto/elliptic_curves/operation.rs`           | —                                                                                 | —               |
-| `trace` | `Refreshed user decryption key {usk:?}`                                                                                                                                                                                                | `src/crypto/cover_crypt/user_key.rs`                | `usk` — …                                                                         | —               |
 | `trace` | `using RFC-3394 (AES Key Wrap, no padding)`                                                                                                                                                                                            | `src/crypto/wrap/wrap_key.rs`                       | —                                                                                 | —               |
 | `trace` | `using RFC-5649 (AES Key Wrap with Padding)`                                                                                                                                                                                           | `src/crypto/wrap/wrap_key.rs`                       | —                                                                                 | —               |
 | `trace` | `with object type: {:?}`                                                                                                                                                                                                               | `src/crypto/wrap/wrap_key.rs`                       | —                                                                                 | —               |
@@ -807,6 +1010,15 @@ Crate path: `crate/crypto`
 | `trace` | `encrypt: sym_cipher: {sym_cipher:?}, key length: {}, nonce length: {}, aad length: {},          plaintext length: {}, padding_method: {padding_method:?}`                                                                             | `src/crypto/symmetric/symmetric_ciphers.rs`         | `sym_cipher`, `padding_method`                                                    | —               |
 | `warn` | `` ignored `basicConstraints` extension's value: {value} `` | `src/openssl/x509_extensions.rs` | `value` | - |
 | `info` | `` RFC 3394 is deprecated in favor of RFC 5649 and is supported only for legacy compatibility. Please consider using `BlockCipherMode::AESKeyWrapPadding` (RFC 5649) for new applications instead of `BlockCipherMode::NISTKeyWrap `. `` | `src/crypto/symmetric/symmetric_ciphers.rs` | - | ×2 in this file |
+| `warn` | `` Delegated OCSP responder certificate does not carry the `id-pkix-ocsp-nocheck`              extension (OID 1.3.6.1.5.5.7.48.1.5, RFC 6960 §4.2.2.2.1). Relying parties may              attempt to recursively check this certificate's own revocation status via CDP,              AIA, or local policy instead. `` | `src/openssl/ocsp.rs` | - | - |
+| `trace` | `bytes len: {}, bits: {}, curve_bits: {:?}` | `src/crypto/elliptic_curves/operation.rs` | - | ×2 in this file |
+| `trace` | `Refreshed user decryption key` | `src/crypto/cover_crypt/user_key.rs` | - | - |
+| `debug` | `Encrypted data with auth data {}, len (Plain/Enc): {}/{}` | `src/crypto/cover_crypt/encryption.rs` | - | - |
+| `trace` | `authenticated_encryption_additional_data: {}` | `src/crypto/cover_crypt/encryption.rs` | - | - |
+| `trace` | `decrypt: ad: {}` | `src/crypto/cover_crypt/decryption.rs` | - | - |
+| `error` | `Error verifying ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | - |
+| `error` | `Error verifying digest ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | ×2 in this file |
+| `error` | `Error verifying raw ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | - |
 
 ### `cosmian_kmip`
 
@@ -817,14 +1029,11 @@ Crate path: `crate/kmip`
 | ------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------- | --------------- |
 | `warn`  | `Custom attribute name does not start with 'x-' or 'y-': {}`                                                              | `src/kmip_1_4/kmip_attributes.rs`                                  | -                                                  | -               |
 | `warn`  | `Failed to deserialize KMIP 2.1 attribute: {}`                                                                            | `src/kmip_1_4/kmip_attributes.rs`                                  | -                                                  | -               |
-| `warn`  | `KMIP 2.1 does not support the KMIP 1 attribute {attribute:?}`                                                            | `src/kmip_1_4/kmip_attributes.rs`                                  | `attribute`: KMIP attribute (debug display)        | ×9 in this file |
+| `warn`  | `KMIP 2.1 does not support the KMIP 1 attribute {attribute:?}`                                                            | `src/kmip_1_4/kmip_attributes.rs`                                  | `attribute`: KMIP attribute (debug display)        | ×8 in this file |
 | `warn`  | `Unexpected value type for y-unsupported-2_1-attribute: {:?}`                                                             | `src/kmip_1_4/kmip_attributes.rs`                                  | -                                                  | -               |
 | `debug` | `[serialize] writing tag: {}`                                                                                             | `src/ttlv/wire/ttlv_bytes_serializer.rs`                           | -                                                  | -               |
 | `debug` | `Converting KMIP 2.1 QueryResponse to KMIP 1.4: {value}`                                                                  | `src/kmip_1_4/kmip_operations.rs`                                  | `value`: value                                     | -               |
 | `trace` | `... => This is an Object => identifier: key: Object`                                                                     | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
-| `trace` | `... added a struct field: {key}, the parent struct is now: {:?}`                                                         | `src/ttlv/kmip_ttlv_serializer.rs`                                 | `key` — …                                          | —               |
-| `trace` | `... assuming deserialization of BigInteger: {:?}`                                                                        | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
-| `trace` | `... assuming deserialization of ByteString: {:?}`                                                                        | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `... coerced ShortUniqueIdentifier ByteString -> hex string: {}`                                                          | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `... coerced {} Enumeration(code={}) -> string`                                                                           | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `... coerced {} Enumeration(name={}) -> string`                                                                           | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
@@ -837,14 +1046,12 @@ Crate path: `crate/kmip`
 | `trace` | `... enum: index: {:#x}`                                                                                                  | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `... enum: name: {}`                                                                                                      | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `... identifier: key: {}`                                                                                                 | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
-| `trace` | `... Seq element added, the current parent value is: {:?}`                                                                | `src/ttlv/kmip_ttlv_serializer.rs`                                 | —                                                  | —               |
 | `trace` | `... str: key: {}`                                                                                                        | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `... structure recognized as byte-like; concatenated len={} for tag {}`                                                   | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `... structure: 1.4 Object`                                                                                               | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `... structure: 2.1 Object`                                                                                               | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `... structure: tag: {}`                                                                                                  | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `... tag: {}`                                                                                                             | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
-| `trace` | `... text string: value: {}`                                                                                              | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `===> KeyMaterial: Deserializing Bytes String for key format type: {:?}`                                                  | `src/kmip_2_1/kmip_data_structures.rs`                             | —                                                  | ×2 in this file |
 | `trace` | `===> KeyMaterial: Deserializing key format type: {f:?} as struct`                                                        | `src/kmip_1_4/kmip_data_structures.rs`                             | `f` — …                                            | —               |
 | `trace` | `===> KeyMaterial: Deserializing Structure for key format type: {f:?}`                                                    | `src/kmip_2_1/kmip_data_structures.rs`                             | `f` — …                                            | —               |
@@ -902,7 +1109,6 @@ Crate path: `crate/kmip`
 | `trace` | `deserialize_u8: state:  {:?}`                                                                                            | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `deserialize_unit: state:  {:?}`                                                                                          | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | —                                                  | —               |
 | `trace` | `deserialize_unit_struct with name: {name}, state:  {:?}`                                                                 | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs`                  | `name` — …                                         | —               |
-| `trace` | `deserializing bytes string at tag: {}, of len: {}`                                                                       | `src/ttlv/kmip_ttlv_deserializer/byte_string_deserializer.rs`      | —                                                  | —               |
 | `trace` | `deserializing OffsetDateTime at tag: {}, value: {}, index: {}`                                                           | `src/ttlv/kmip_ttlv_deserializer/offset_date_time_deserializer.rs` | —                                                  | —               |
 | `trace` | `element:  {:?}`                                                                                                          | `src/ttlv/kmip_ttlv_deserializer/enum_walker.rs`                   | —                                                  | —               |
 | `trace` | `element: {:?}`                                                                                                           | `src/ttlv/kmip_ttlv_deserializer/structure_walker.rs`              | —                                                  | —               |
@@ -946,13 +1152,19 @@ Crate path: `crate/kmip`
 | `trace` | `visit_f64: {}`                                                                                                           | `src/ttlv/deserialize.rs`                                          | —                                                  | —               |
 | `trace` | `visit_i64: {}`                                                                                                           | `src/ttlv/deserialize.rs`                                          | —                                                  | —               |
 | `trace` | `visit_map: Enumeration`                                                                                                  | `src/ttlv/deserialize.rs`                                          | —                                                  | —               |
-| `trace` | `visit_str: {}`                                                                                                           | `src/ttlv/deserialize.rs`                                          | —                                                  | —               |
 | `trace` | `visit_u64: {}`                                                                                                           | `src/ttlv/deserialize.rs`                                          | —                                                  | —               |
 | `trace` | `... replacing  "Object" with: {name}`                                                                                    | `src/ttlv/kmip_ttlv_serializer.rs`                                 | `name`                                             |                 |
 | `trace` | `serialize_seq, no parent found. This is a direct vec![] serialization. Creating                  a new one with tag: {}` | `src/ttlv/kmip_ttlv_serializer.rs`                                 | —                                                  | —               |
 | `trace` | `serialize_struct_variant {name}::{variant} (variant index: {variant_index}) of len              {len}. Current: {:?}`    | `src/ttlv/kmip_ttlv_serializer.rs`                                 | `name`, `variant`, `variant_index`, `len`          | —               |
 | `trace` | `serialize_tuple_variant {name}::{variant} (variant index: {variant_index}) of len              {len}. Current: {:?}`     | `src/ttlv/kmip_ttlv_serializer.rs`                                 | `name`, `variant`, `variant_index`, `len`          | —               |
 | `trace` | `Untagged Enum map: next_key_seed: completed?: {}, at root: {}, index: {}, current              tag: {:?}`                | `src/ttlv/kmip_ttlv_deserializer/untagged_enum_walker.rs`          | —                                                  | —               |
+| `warn` | `KMIP 2.1 does not support the KMIP 1 attribute Storage Status Mask {v:?}` | `src/kmip_1_4/kmip_attributes.rs` | `v` | - |
+| `trace` | `... assuming deserialization of BigInteger: {bi:?}` | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs` | `bi` | - |
+| `trace` | `... assuming deserialization of ByteString: <{} bytes>` | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs` | - | - |
+| `trace` | `... added a struct field: {key}, the parent struct now has {} children` | `src/ttlv/kmip_ttlv_serializer.rs` | `key` | - |
+| `trace` | `... Seq element added, the current parent now has {} children` | `src/ttlv/kmip_ttlv_serializer.rs` | - | - |
+| `trace` | `... text string: value of {} chars` | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs` | - | - |
+| `trace` | `visit_str: {} chars` | `src/ttlv/deserialize.rs` | - | - |
 
 ### `cosmian_kms_interfaces`
 
@@ -963,7 +1175,6 @@ Crate path: `crate/interfaces`
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `error` | `Failed to decode object_id {}`                                                                                                                                         | `src/hsm/hsm_store.rs`        | -                                                              | Malformed object ID in PKCS#11 session. Key may have been created by a different client. |
 | `debug` | `Created HSM AES Key of length {key_length} with id {uid}`                                                                                                              | `src/hsm/hsm_store.rs`        | `key_length`: key length<br>`uid`: KMIP object UID             | -                                                                                        |
-| `debug` | `Creating RSA keypair with uid: {uid}`                                                                                                                                  | `src/hsm/hsm_store.rs`        | `uid`: KMIP object UID                                         | -                                                                                        |
 | `debug` | `HSM find: incompatible filter, skipping HSM search: {e}`                                                                                                               | `src/hsm/hsm_store.rs`        | `e`: caught error                                              | -                                                                                        |
 | `debug` | `Is {owner} an HSM admin? {}`                                                                                                                                           | `src/hsm/hsm_store.rs`        | `owner`: object owner identity                                 | -                                                                                        |
 | `debug` | `No researched_attributes provided. Defaulting to empty filter attributes`                                                                                              | `src/hsm/hsm_store.rs`        | -                                                              | -                                                                                        |
@@ -981,6 +1192,17 @@ Crate path: `crate/interfaces`
 | `debug` | `encrypt: an RSA private key {uid} was specified. Trying to use                              public key {pk_uid} for encryption`                                        | `src/hsm/hsm_store.rs`        | `uid`, `pk_uid`                                                | —                                                                                        |
 | `debug` | `HSM count_non_destroyed_keys: slot {slot_id} query failed: {e}`                                                                                                        | `src/hsm/hsm_store.rs`        | `slot_id`, `e`                                                 | —                                                                                        |
 | `debug` | `HSM key {uid} export failed ({e}); falling back to metadata-only stub for                      attribute operations`                                                   | `src/hsm/hsm_store.rs`        | `uid`, `e`                                                     | —                                                                                        |
+| `debug` | `Creating {algorithm:?} keypair with uid: {uid}` | `src/hsm/hsm_store.rs` | `algorithm`: KMIP `CryptographicAlgorithm` requested for the keypair (RSA, ECDSA, Ed25519, ...); `uid`: HSM-resident unique identifier the keypair will be stored under | Logged before delegating `CreateKeyPair` to the HSM; generalized from an RSA-only message to cover the EC/Ed25519 keypair creation support added in this change |
+| `debug` | `signature_verify: using algorithm {algorithm:?} for key {uid}` | `src/hsm/hsm_store.rs` | `algorithm`, `uid` | - |
+| `debug` | `mac: using algorithm {algorithm:?} for key {uid}` | `src/hsm/hsm_store.rs` | `algorithm`, `uid` | - |
+| `debug` | `mac_verify: using algorithm {algorithm:?} for key {uid}` | `src/hsm/hsm_store.rs` | `algorithm`, `uid` | - |
+| `warn` | `HSM key_inventory: failed to list slots: {e}` | `src/hsm/hsm_store.rs` | `e` | - |
+| `warn` | `HSM key_inventory: slot {slot_id} typed query failed, slot skipped: {e}` | `src/hsm/hsm_store.rs` | `slot_id`, `e` | - |
+| `warn` | `key_deactivation_dates not implemented for this ObjectsStore backend — kms.keys.expiring_soon.count will not include its keys` | `src/stores/objects_store.rs` | - | - |
+| `warn` | `key_inventory not implemented for this ObjectsStore backend — kms.keys.active.count will not include its keys` | `src/stores/objects_store.rs` | - | - |
+| `debug` | `HSM key_inventory: slot {slot_id} query failed: {e}` | `src/hsm/hsm_store.rs` | `slot_id`, `e` | - |
+| `warn` | `Failed deleting HSM key {key_id} after its validity dates could not be written: {delete_error}` | `src/hsm/hsm_store.rs` | `key_id`, `delete_error` | - |
+| `debug` | `Unsupported attribute for HSMs: date ranges` | `src/hsm/hsm_store.rs` | - | An HSM cannot filter on dates, so a Locate with a date range returns nothing from the HSM. |
 
 ### `cosmian_kms_access`
 
@@ -1012,6 +1234,16 @@ Crate path: `crate/hsm/base_hsm`
 | `trace` | `Doing round with {round_length} bytes. {processed_length} of {total_length} done` | `src/session/session_impl.rs` | `round_length` — …<br>`processed_length` — …<br>`total_length` — … | ×2 in this file |
 | `trace` | `Found {object_count} objects` | `src/session/session_impl.rs` | `object_count` — … | — |
 | `debug` | `OAEP hash {hash} not supported: {e}` | `src/session/session_impl.rs` | `hash`, `e` | - |
+| `debug` | `Could not terminate the decryption operation after an error: {e}` | `src/session/session_impl.rs` | `e` | - |
+| `debug` | `Could not terminate the encryption operation after an error: {e}` | `src/session/session_impl.rs` | `e` | - |
+| `warn` | `{} failed: {rv:#010x} ({}); context dropped` | `src/session/message_context.rs` | `rv` | - |
+| `debug` | `PKCS#11 message-based {0} unsupported for mechanism {mechanism_type:#x} ({1}); using C_{2}Init` | `src/session/message_context.rs` | `0`, `mechanism_type`, `1`, `2` | - |
+| `debug` | `PKCS#11 v3 message AES-GCM decrypt unsupported; using classic: {reason}` | `src/session/session_impl.rs` | `reason` | - |
+| `debug` | `PKCS#11 v3 message AES-GCM failed; trying classic AES-GCM: {message_error}` | `src/session/session_impl.rs` | `message_error` | - |
+| `debug` | `PKCS#11 v3 message AES-GCM unsupported; using classic AES-GCM: {reason}` | `src/session/session_impl.rs` | `reason` | - |
+| `warn` | `could not hide OPENSSL_CONF from msvcrt-based PKCS#11 libraries: {e}` | `src/hsm_lib.rs` | `e` | - |
+| `warn` | `{e}` | `src/slots.rs` | `e` | - |
+| `warn` | `Failed to destroy a temporary HSM session object: {e}` | `src/session/sp800_108.rs` | `e`: PKCS#11 error | The derived session object may stay on the HSM until the session closes |
 
 ---
 
@@ -1040,8 +1272,6 @@ Crate path: `crate/clients/clap`
 | `trace` | `{self}`                                                                       | `src/actions/attributes/get.rs`                   | `self` — full get-attributes action configuration (debug display)                                   | —               |
 | `trace` | `{self}`                                                                       | `src/actions/attributes/modify.rs`                | `self` — full modify action configuration (debug display)                                           | —               |
 | `trace` | `{self}`                                                                       | `src/actions/attributes/set.rs`                   | `self` — full set-attributes action configuration (debug display)                                   | —               |
-| `trace` | `{self}`                                                                       | `src/actions/certificates/export_certificate.rs`  | `self` — full export action configuration (debug display)                                           | —               |
-| `trace` | `{self}`                                                                       | `src/actions/certificates/import_certificate.rs`  | `self` — full import action configuration (debug display)                                           | —               |
 | `trace` | `{id}`                                                                         | `src/actions/shared/get_key_uid.rs`               | `id` — resolved KMIP object UID                                                                     | —               |
 | `trace` | `data_encryption_algorithm: {data_encryption_algorithm}`                       | `src/actions/symmetric/encrypt.rs`                | `data_encryption_algorithm` — selected symmetric encryption algorithm                               | —               |
 | `trace` | `Determine the certificate to use - either existing or newly created`          | `src/actions/google/key_pairs/create.rs`          | —                                                                                                   | —               |
@@ -1051,7 +1281,6 @@ Crate path: `crate/clients/clap`
 | `info`  | `[{email}] - Generating new leaf certificate with extensions file: {:?}`       | `src/actions/google/key_pairs/create.rs`          | `email`                                                                                             | —               |
 | `debug` | `GetAttributes response for {unique_identifier}: {}`                           | `src/actions/attributes/get.rs`                   | `unique_identifier`                                                                                 | —               |
 | `debug` | `MoveFileExW(DELAY_UNTIL_REBOOT) failed for '{}'; leftover file is harmless.`  | `src/actions/cng.rs`                              | —                                                                                                   | —               |
-| `trace` | `dek (len={}): {dek:?}`                                                        | `src/actions/symmetric/encrypt.rs`                | `dek`                                                                                               | —               |
 | `trace` | `dek length {}`                                                                | `src/actions/symmetric/decrypt.rs`                | —                                                                                                   | ×2 in this file |
 | `trace` | `encapsulation length {}`                                                      | `src/actions/symmetric/decrypt.rs`                | —                                                                                                   | —               |
 | `trace` | `encryption algorithm {:?}, key id {:?}, ciphertext (len={}): {:?}`            | `src/actions/symmetric/decrypt.rs`                | —                                                                                                   | —               |
@@ -1059,6 +1288,9 @@ Crate path: `crate/clients/clap`
 | `trace` | `pkcs7_object: {:?}`                                                           | `src/actions/google/key_pairs/create.rs`          | —                                                                                                   | —               |
 | `trace` | `response for {unique_identifier}: {}`                                         | `src/actions/attributes/delete.rs`                | `unique_identifier`                                                                                 | —               |
 | `trace` | `wrapped_key_bytes: {:?}`                                                      | `src/actions/google/key_pairs/create.rs`          | —                                                                                                   | —               |
+| `trace` | `certificate_file: {:?}, certificate_id: {:?}, input_format: {:?}, private_key_id: {:?}, public_key_id: {:?}, issuer_certificate_id: {:?}, replace_existing: {}, tags: {:?}, key_usage: {:?}` | `src/actions/certificates/import_certificate.rs` | - | - |
+| `trace` | `certificate_file: {:?}, certificate_id: {:?}, tags: {:?}, output_format: {:?}, allow_revoked: {}` | `src/actions/certificates/export_certificate.rs` | - | - |
+| `trace` | `dek (len={})` | `src/actions/symmetric/encrypt.rs` | - | - |
 
 ---
 
@@ -1088,17 +1320,16 @@ Crate path: `crate/clients/client`
 | `info` | `The decrypted file is available at {output_file}` | `src/file_utils.rs` | `output_file`: path to the decrypted output file | ×2 in this file |
 | `info` | `The encrypted file is available at {output_file}` | `src/file_utils.rs` | `output_file`: path to the encrypted output file | ×2 in this file |
 | `info` | `Using server URL: {}` | `src/http_client/client.rs` | — | — |
-| `trace` | `<==\n{}` | `src/kms_rest_client.rs` | — | ×2 in this file |
-| `trace` | `==>\n{}` | `src/kms_rest_client.rs` | — | ×2 in this file |
+| `trace` | `<==\n{}` | `src/kms_rest_client.rs` | — | - |
+| `trace` | `==>\n{}` | `src/kms_rest_client.rs` | — | - |
 | `warn` | `Failed to set TLS 1.2 cipher list '{}' (using defaults): {}` | `src/http_client/tls.rs` | — | — |
 | `warn` | `Failed to set TLS 1.3 ciphersuites '{}' (using defaults): {}` | `src/http_client/tls.rs` | — | — |
 | `warn` | `Unknown TLS 1.2 IANA cipher suite '{}' (skipping)` | `src/http_client/tls.rs` | — | — |
 | `info` | `Using proxy: {:?}` | `src/http_client/client.rs` | — | — |
-| `debug` | `CONNECT tunnel established: {target_host}:{target_port}` | `src/http_client/proxy.rs` | `target_host`, `target_port` | — |
-| `debug` | `CONNECT tunnel: {proxy_addr} → {target_host}:{target_port}` | `src/http_client/proxy.rs` | `proxy_addr`, `target_host`, `target_port` | — |
-| `trace` | `Error response on {endpoint}: status={status}, body={text}` | `src/kms_rest_client.rs` | `endpoint`, `status`, `text` | — |
 | `warn` | `` ckms config: `{}` is deprecated — rename it to `{}` in your                          ckms.toml to silence this warning. `` | `src/http_client/client.rs` | - | - |
 | `debug` | `Connection error, retrying with backoff (is_connect): {e}` | `src/http_client/client.rs` | `e` | - |
+| `warn` | `Failed to load system CA bundle {bundle}: {e}` | `src/http_client/tls.rs` | `bundle`, `e` | - |
+| `debug` | `OAuth2 callback connection error: {e}` | `src/http_client/login.rs` | `e`: hyper error on a connection to the local OAuth2 redirect listener | Harmless noise from browsers that open and drop speculative connections |
 
 ---
 
@@ -1122,22 +1353,18 @@ Crate path: `crate/clients/pkcs11/provider`
 
 | Level   | Message                                                                                                                                                                                                                                                                    | File                        | Variables                                                                                             | Notes                                                                                           |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `error` | `C_GetFunctionList: failed to instantiate base KMS client: {}`                                                                                                                                                                                                             | `src/lib.rs`                | -                                                                                                     | PKCS#11 module failed to create the KMS client on load. Check server URL and auth in ckms.toml. |
 | `error` | `Failed to parse EC P256 public key: {:?}`                                                                                                                                                                                                                                 | `src/pkcs11_public_key.rs`  | -                                                                                                     | HSM returned a malformed EC P256 key. Verify key generation parameters.                         |
 | `error` | `Failed to parse RSA private key: {:?}`                                                                                                                                                                                                                                    | `src/pkcs11_private_key.rs` | -                                                                                                     | -                                                                                               |
 | `error` | `Failed to parse RSA public key: {:?}`                                                                                                                                                                                                                                     | `src/pkcs11_public_key.rs`  | -                                                                                                     | -                                                                                               |
-| `error` | `Public key is not an EC P256 key`                                                                                                                                                                                                                                         | `src/pkcs11_private_key.rs` | -                                                                                                     | -                                                                                               |
-| `error` | `Public key is not an EC P256 key`                                                                                                                                                                                                                                         | `src/pkcs11_public_key.rs`  | -                                                                                                     | -                                                                                               |
+| `error` | `Public key is not an EC P256 key`                                                                                                                                                                                                                                         | `src/pkcs11_public_key.rs` | -                                                                                                     | -                                                                                               |
 | `error` | `Public key is not an RSA key`                                                                                                                                                                                                                                             | `src/pkcs11_public_key.rs`  | -                                                                                                     | -                                                                                               |
 | `error` | `remote_sign failed for Pkcs11PrivateKey with remote_id {}: {e}`                                                                                                                                                                                                           | `src/pkcs11_private_key.rs` | `e`: caught error                                                                                     | Remote signing via PKCS#11 failed. Check KMS connectivity and key permissions.                  |
 | `error` | `Unsupported cryptographic algorithm: {:?}`                                                                                                                                                                                                                                | `src/kms_object.rs`         | -                                                                                                     | -                                                                                               |
 | `error` | `Unsupported key algorithm: {:?}`                                                                                                                                                                                                                                          | `src/kms_object.rs`         | -                                                                                                     | -                                                                                               |
-| `error` | `verify not implemented for Pkcs11PublicKey`                                                                                                                                                                                                                               | `src/pkcs11_public_key.rs`  | -                                                                                                     | -                                                                                               |
 | `warn`  | `create_private_key_from_id: {id} has type {:?} (expected PrivateKey), skipping`                                                                                                                                                                                           | `src/backend.rs`            | `id`: object ID                                                                                       | -                                                                                               |
 | `warn`  | `create_symmetric_key_from_id: {id} has type {:?} (expected SymmetricKey), skipping`                                                                                                                                                                                       | `src/backend.rs`            | `id`: object ID                                                                                       | -                                                                                               |
 | `debug` | `decrypt: decrypt_ctx: {ctx:?}`                                                                                                                                                                                                                                            | `src/backend.rs`            | `ctx`: ctx                                                                                            | -                                                                                               |
 | `debug` | `encrypt: ctx: {ctx:?}`                                                                                                                                                                                                                                                    | `src/backend.rs`            | `ctx`: ctx                                                                                            | -                                                                                               |
-| `debug` | `kms_encrypt_async: ciphertext: {}`                                                                                                                                                                                                                                        | `src/kms_object.rs`         | -                                                                                                     | -                                                                                               |
 | `debug` | `kms_import_object_async: label: {label}, data (length): {}`                                                                                                                                                                                                               | `src/kms_object.rs`         | `label`: label                                                                                        | -                                                                                               |
 | `debug` | `Locate response: ids: {:?}`                                                                                                                                                                                                                                               | `src/kms_object.rs`         | -                                                                                                     | -                                                                                               |
 | `debug` | `Located objects: tags: {tags:?}, type: {object_type:?} => {uniques_identifiers:?}`                                                                                                                                                                                        | `src/kms_object.rs`         | `tags`: KMIP tag set<br>`object_type`: KMIP object type<br>`uniques_identifiers`: uniques identifiers | -                                                                                               |
@@ -1157,30 +1384,41 @@ Crate path: `crate/clients/pkcs11/provider`
 | `trace` | `find_private_key: {:?}`                                                                                                                                                                                                                                                   | `src/backend.rs`            | —                                                                                                     | —                                                                                               |
 | `trace` | `find_public_key: {:?}`                                                                                                                                                                                                                                                    | `src/backend.rs`            | —                                                                                                     | —                                                                                               |
 | `trace` | `find_symmetric_key: {:?}`                                                                                                                                                                                                                                                 | `src/backend.rs`            | —                                                                                                     | —                                                                                               |
-| `trace` | `Found {} objects`                                                                                                                                                                                                                                                         | `src/kms_object.rs`         | —                                                                                                     | —                                                                                               |
-| `trace` | `generate_key: {algorithm:?}-{key_length}, {label:?}`                                                                                                                                                                                                                      | `src/backend.rs`            | `algorithm` — …<br>`key_length` — …<br>`label` — …                                                    | —                                                                                               |
 | `trace` | `get_kms_certificate_objects_async: found {} Certificate objects`                                                                                                                                                                                                          | `src/kms_object.rs`         | —                                                                                                     | —                                                                                               |
 | `trace` | `get_kms_certificate_objects_async: no Certificate objects found for tags: {:?}`                                                                                                                                                                                           | `src/kms_object.rs`         | —                                                                                                     | —                                                                                               |
-| `trace` | `get_kms_objects_async: no objects found for tags: {:?}`                                                                                                                                                                                                                   | `src/kms_object.rs`         | —                                                                                                     | —                                                                                               |
 | `trace` | `get_kms_secret_data_objects_async: found {} SecretData objects`                                                                                                                                                                                                           | `src/kms_object.rs`         | —                                                                                                     | —                                                                                               |
 | `trace` | `get_kms_secret_data_objects_async: no SecretData objects found for tags: {:?}`                                                                                                                                                                                            | `src/kms_object.rs`         | —                                                                                                     | —                                                                                               |
-| `error` | `C_GetFunctionList: failed to instantiate KMS client: {}.                      Check that ckms.toml exists alongside the DLL                      (C:\opt\oracle\extapi\64\pkcs11\ckms.toml),                      at ~/.cosmian/ckms.toml, or set CKMS_CONF to its path.` | `src/lib.rs`                | —                                                                                                     |                                                                                                 |
-| `error` | `C_GetFunctionList: failed to load ckms.toml: {}.                  Check that ckms.toml exists alongside the DLL                  (C:\opt\oracle\extapi\64\pkcs11\ckms.toml),                  at ~/.cosmian/ckms.toml, or set CKMS_CONF to its path.`                     | `src/lib.rs`                | —                                                                                                     |                                                                                                 |
 | `warn`  | `create_object_from_attributes: unsupported object type: {other}, skipping                      {id}`                                                                                                                                                                      | `src/backend.rs`            | `other`, `id`                                                                                         | —                                                                                               |
 | `warn`  | `create_private_key_from_id: unsupported key/algorithm for PrivateKey {id}:                      {e}, skipping`                                                                                                                                                            | `src/backend.rs`            | `id`, `e`                                                                                             | —                                                                                               |
 | `warn`  | `create_private_key_object: unsupported key/algorithm for PrivateKey {id}:                      {e}, skipping`                                                                                                                                                             | `src/backend.rs`            | `id`, `e`                                                                                             | —                                                                                               |
 | `warn`  | `create_public_key_object: unsupported key/algorithm for PublicKey {id}: {e},                      skipping`                                                                                                                                                               | `src/backend.rs`            | `id`, `e`                                                                                             | —                                                                                               |
 | `warn`  | `create_symmetric_key_from_id: unsupported key/algorithm for SymmetricKey                      {id}: {e}, skipping`                                                                                                                                                        | `src/backend.rs`            | `id`, `e`                                                                                             | —                                                                                               |
 | `warn`  | `create_symmetric_key_object: unsupported key/algorithm for SymmetricKey                      {id}: {e}, skipping`                                                                                                                                                         | `src/backend.rs`            | `id`, `e`                                                                                             | —                                                                                               |
-| `warn`  | `find_all_public_keys: failed to build Pkcs11PublicKey for {id}: {e},                      skipping`                                                                                                                                                                       | `src/backend.rs`            | `id`, `e`                                                                                             | —                                                                                               |
-| `warn`  | `find_all_public_keys: failed to export public key {id}: {e},                              skipping`                                                                                                                                                                       | `src/backend.rs`            | `id`, `e`                                                                                             | —                                                                                               |
 | `warn`  | `find_all_data_objects: failed to build DataObject for disk-encryption                          key: {e}, skipping`                                                                                                                                                        | `src/backend.rs`            | `e`                                                                                                   | —                                                                                               |
-| `warn`  | `find_all_data_objects: failed to fetch disk-encryption data objects: {e},                  returning empty list`                                                                                                                                                          | `src/backend.rs`            | `e`                                                                                                   | —                                                                                               |
 | `warn`  | `find_all_objects: failed to build DataObject for disk-encryption key:                          {e}, skipping`                                                                                                                                                             | `src/backend.rs`            | `e`                                                                                                   | —                                                                                               |
-| `warn`  | `find_all_objects: failed to fetch disk-encryption data objects: {e},                  returning empty list`                                                                                                                                                               | `src/backend.rs`            | `e`                                                                                                   | —                                                                                               |
 | `trace` | `find_all_objects: total {} objects (including disk-encryption DataObjects)`                                                                                                                                                                                               | `src/backend.rs`            | —                                                                                                     | —                                                                                               |
 | `trace` | `get_kms_disk_encryption_data_objects_async: found {} SymmetricKey objects`                                                                                                                                                                                                | `src/kms_object.rs`         | —                                                                                                     | —                                                                                               |
 | `trace` | `get_kms_disk_encryption_data_objects_async: no SymmetricKey objects found for tag:              {disk_encryption_tag}`                                                                                                                                                    | `src/kms_object.rs`         | `disk_encryption_tag`                                                                                 | —                                                                                               |
+| `error` | `ensure_backend_registered: failed to instantiate base KMS client: {}` | `src/lib.rs` | `{}`: caught error building the low-level KMS HTTP client | Renamed from `C_GetFunctionList: failed to instantiate base KMS client: {}`. PKCS#11 provider failed to create the KMS client while (re)registering the backend. Check server URL and auth in ckms.toml. |
+| `error` | `ensure_backend_registered: failed to instantiate KMS client: {}.                      Check that ckms.toml exists alongside the DLL                      (C:\opt\oracle\extapi\64\pkcs11\ckms.toml),                      at ~/.cosmian/ckms.toml, or set CKMS_CONF to its path.` | `src/lib.rs` | `{}`: caught error building the KMS client | Renamed from `C_GetFunctionList: failed to instantiate KMS client: {}...`. Same failure mode, now also reported from `C_GetInterface`'s backend-registration path, not only `C_GetFunctionList`. |
+| `error` | `ensure_backend_registered: failed to load ckms.toml: {}.                  Check that ckms.toml exists alongside the DLL                  (C:\opt\oracle\extapi\64\pkcs11\ckms.toml),                  at ~/.cosmian/ckms.toml, or set CKMS_CONF to its path.` | `src/lib.rs` | `{}`: caught error reading/parsing ckms.toml | Renamed from `C_GetFunctionList: failed to load ckms.toml: {}...`. Configuration file missing or invalid; verify the search paths listed in the message. |
+| `error` | `remote_verify failed for Pkcs11PublicKey with remote_id {}: {e}` | `src/pkcs11_public_key.rs` | `e` | - |
+| `debug` | `remote_verify: remote_id: {remote_id}, algorithm: {algorithm:?}` | `src/backend.rs` | `remote_id`, `algorithm` | - |
+| `warn` | `find_all_objects: failed to build Certificate object: {e}, skipping` | `src/backend.rs` | `e` | - |
+| `warn` | `find_all_objects: failed to fetch Certificate objects: {e}, skipping certificates` | `src/backend.rs` | `e` | - |
+| `warn` | `create_public_key_from_id: failed to build Pkcs11PublicKey for {id}: {e}, skipping` | `src/backend.rs` | `id`, `e` | - |
+| `warn` | `create_public_key_from_id: failed to export public key {id}: {e}, skipping` | `src/backend.rs` | `id`, `e` | - |
+| `debug` | `encrypt_message: ctx: {ctx:?}` | `src/backend.rs` | `ctx` | - |
+| `debug` | `kms_encrypt_async: ciphertext_len: {}` | `src/kms_object.rs` | - | - |
+| `warn` | `batch export denied ({batch_error}); retrying object by object` | `src/kms_object.rs` | `batch_error` | - |
+| `warn` | `skipping object {id}: {error}` | `src/kms_object.rs` | `id`, `error` | - |
+| `debug` | `mac: remote_id: {remote_id}, algorithm: {algorithm:?}` | `src/backend.rs` | `remote_id`, `algorithm` | - |
+| `debug` | `mac_verify: remote_id: {remote_id}, algorithm: {algorithm:?}` | `src/backend.rs` | `remote_id`, `algorithm` | - |
+| `trace` | `generate_key: {algorithm:?}-{key_length}, {label:?}, {mac_usage:?}` | `src/backend.rs` | `algorithm`, `key_length`, `label`, `mac_usage` | - |
+| `error` | `failed to initialize PKCS#11 runtime: {error}` | `src/lib.rs` | `error` | - |
+| `error` | `C_Login: Auth Verifier login failed for user '{user}': {e}` | `src/lib.rs` | `user` = user name taken from the `<user>:<password>` PIN; `e` = login error returned by the Auth Verifier | Wrong credentials or Auth Verifier unreachable. The password is never logged. |
+| `error` | `C_Login: Auth Verifier requires TOTP, not supported for PKCS#11 login` | `src/lib.rs` | - | The account has a second factor enabled; use an account without TOTP or log in with a bearer token as PIN. |
+| `error` | `C_Login: PIN has the form <user>:<password> but [http_config.cosmian_conf] is not set in ckms.toml` | `src/lib.rs` | - | Add `[http_config.cosmian_conf]` to `ckms.toml`, or pass a bearer token as PIN. |
 
 ### `cosmian_pkcs11_module`
 
@@ -1202,7 +1440,6 @@ Crate path: `crate/clients/pkcs11/module`
 | `error` | `Unsupported hashAlg: {}` | `src/core/mechanism.rs` | - | PKCS#11 hash algorithm not supported. Use SHA-256 or SHA-384. |
 | `error` | `Unsupported mgf: {}` | `src/core/mechanism.rs` | - | PKCS#11 MGF algorithm not supported. Use MGF1 with a supported hash. |
 | `error` | `{}: {}` | `src/pkcs11.rs` | - | Generic two-part error - inspect both values for the error type and detail. |
-| `warn` | `load_find_context: id {label} not found in store` | `src/sessions.rs` | `label`: label | - |
 | `info` | `C_CloseAllSessions: slot: {:?}` | `src/pkcs11.rs` | - | - |
 | `info` | `C_CloseSession: session: {:?}` | `src/pkcs11.rs` | - | - |
 | `info` | `C_FindObjects: session: {:?}, no more objects to return` | `src/pkcs11.rs` | - | - |
@@ -1210,7 +1447,6 @@ Crate path: `crate/clients/pkcs11/module`
 | `info` | `C_GetAttributeValue: session: {:?}, object: {:?} [handle: {}], type: {:?}` | `src/pkcs11.rs` | - | - |
 | `info` | `C_OpenSession: slot={slotID:?} flags={flags:?} session handle written` | `src/pkcs11.rs` | `slotID`: slotID<br>`flags`: flags | - |
 | `debug` | `C_DestroyObject: session: {hSession:?}, hObject: {hObject}` | `src/pkcs11.rs` | `hSession`: hSession<br>`hObject`: hObject | - |
-| `debug` | `CKO_DATA match: remote_id={}, handle={}` | `src/sessions.rs` | - | - |
 | `debug` | `CKO_DATA search: label_filter={:?}, store has {} DataObjects` | `src/sessions.rs` | - | - |
 | `debug` | `create_object: attributes: {attributes:?}` | `src/sessions.rs` | `attributes`: KMIP attribute (debug display)s | - |
 | `debug` | `create_object: created object with handle: {handle}` | `src/sessions.rs` | `handle`: PKCS#11 object handle | - |
@@ -1218,12 +1454,9 @@ Crate path: `crate/clients/pkcs11/module`
 | `debug` | `generate_key: generated key with handle: {handle}` | `src/sessions.rs` | `handle`: PKCS#11 object handle | - |
 | `debug` | `generate_key: generating key with mechanism: {:?} and attributes: {:?}` | `src/sessions.rs` | - | - |
 | `debug` | `load_find_context: display current store: {find_ctx}` | `src/sessions.rs` | `find_ctx`: find ctx | - |
-| `debug` | `load_find_context: loading for label: {label:?} and attributes: {attributes:?}` | `src/sessions.rs` | `label`: label<br>`attributes`: KMIP attribute (debug display)s | - |
-| `debug` | `load_find_context: search by id: {label} -> handle: {} -> object: {}: {}` | `src/sessions.rs` | `label`: label | - |
 | `debug` | `load_find_context_by_class: added {} objects with handles: {:?}` | `src/sessions.rs` | - | - |
 | `debug` | `map_oracle_tde_security_to_mk: processing label: {label}` | `src/sessions.rs` | `label`: label | - |
 | `debug` | `Object: {}, attribute: {:?} => {:?}` | `src/core/object.rs` | - | - |
-| `debug` | `parse_mechanism: iv: {iv:?}` | `src/core/mechanism.rs` | `iv`: iv | - |
 | `debug` | `parse_mechanism: {mechanism:?}` | `src/core/mechanism.rs` | `mechanism`: PKCS#11 mechanism | - |
 | `debug` | `session: {h} found` | `src/sessions.rs` | `h`: h | - |
 | `debug` | `STORE: inserting new object with remote id: {id} and handle: {handle}` | `src/objects_store.rs` | `id`: object ID<br>`handle`: PKCS#11 object handle | - |
@@ -1231,30 +1464,46 @@ Crate path: `crate/clients/pkcs11/module`
 | `trace` | `Attribute::try_from: attribute parsed: {:?} => {:?}` | `src/core/attribute.rs` | — | — |
 | `trace` | `Attribute::try_from: parsing attribute: {:?}` | `src/core/attribute.rs` | — | — |
 | `trace` | `Attribute::try_from: type: {attr_type:?}` | `src/core/attribute.rs` | `attr_type` — … | — |
-| `trace` | `Attribute::try_from: value: {val:?}` | `src/core/attribute.rs` | `val` — … | — |
 | `trace` | `Attributes::try_from: parsing single attribute: {attr:?}` | `src/core/attribute.rs` | `attr` — … | — |
 | `trace` | `C_FindObjects: session: {:?}, objects available: {:?}` | `src/pkcs11.rs` | — | — |
 | `trace` | `C_GetAttributeValue: session: {:?}, object: {:?}` | `src/pkcs11.rs` | — | — |
 | `trace` | `C_GetSessionInfo: session: {:?}, slot: {:?}, state: {:?}, flags: {:?}` | `src/pkcs11.rs` | — | — |
 | `trace` | `create_object: class: {class:?}` | `src/sessions.rs` | `class` — … | — |
 | `trace` | `create_object: Object not supported: {o}` | `src/sessions.rs` | `o` — … | — |
-| `trace` | `Generated random: {}` | `src/pkcs11.rs` | — | — |
 | `trace` | `load_find_context succeeded` | `src/sessions.rs` | — | — |
 | `info` | `C_FindObjectsInit: session: {hSession:?}, load Objects Store context for                  attributes: {attributes:?}` | `src/pkcs11.rs` | `hSession`, `attributes` | — |
 | `debug` | `C_CreateObject: session: {hSession:?}, pTemplate: {pTemplate:?}, ulCount:              {ulCount:?}, phObject: {phObject:?}` | `src/pkcs11.rs` | `hSession`, `pTemplate`, `ulCount`, `phObject` | — |
 | `debug` | `C_Decrypt: pEncryptedData: {pEncryptedData:?}, ulEncryptedDataLen:              {ulEncryptedDataLen:?}, pData: {pData:?}, pulDataLen: {pulDataLen:?}` | `src/pkcs11.rs` | `pEncryptedData`, `ulEncryptedDataLen`, `pData`, `pulDataLen` | — |
-| `debug` | `C_Decrypt: session: {:?}, encrypted_data_len: {:?}, cleartext_len: {:?},                      ciphertext: {:?}` | `src/pkcs11.rs` | — | — |
 | `debug` | `C_DecryptInit: session: {hSession:?}, hKey: {hKey:?}, mechanism: {mechanism:?},                  object: {object:?}` | `src/pkcs11.rs` | `hSession`, `hKey`, `mechanism`, `object` | — |
 | `debug` | `C_Encrypt: pData: {pData:?}, ulDataLen: {ulDataLen:?}, pEncryptedData:              {pEncryptedData:?}, pulEncryptedDataLen: {pulEncryptedDataLen:?}` | `src/pkcs11.rs` | `pData`, `ulDataLen`, `pEncryptedData`, `pulEncryptedDataLen` | — |
-| `debug` | `C_Encrypt: session: {:?}, plain_data_len: {:?}, ciphertext_len: {:?},                      cleartext: {:?}` | `src/pkcs11.rs` | — | — |
 | `debug` | `C_EncryptInit: session: {hSession:?}, hKey: {hKey:?}, mechanism: {mechanism:?},                  object: {object:?}` | `src/pkcs11.rs` | `hSession`, `hKey`, `mechanism`, `object` | — |
 | `debug` | `C_GenerateKey: session: {hSession:?}, pMechanism: {pMechanism:?}, pTemplate:              {pTemplate:?}, ulCount: {ulCount:?}, phKey: {phKey:?}` | `src/pkcs11.rs` | `hSession`, `pMechanism`, `pTemplate`, `ulCount`, `phKey` | — |
 | `debug` | `load_find_context_by_class: loading for class: {search_class:?} and options:              {search_options:?}, attributes: {attributes:?}` | `src/sessions.rs` | `search_class`, `search_options`, `attributes` | — |
 | `debug` | `load_find_context_by_class: search by id: {} -> handle:                                          {} -> certificate: {}:{}` | `src/sessions.rs` | — | — |
-| `warn` | `load_find_context_by_class: no {search_class:?} object found for id                              {id}` | `src/sessions.rs` | `search_class`, `id` | - |
+| `warn` | `load_find_context_by_class: no {search_class:?} object found for id                              {id}` | `src/sessions.rs` | `search_class`, `id` | ×2 in this file |
 | `debug` | `load_find_context_by_class: search by id: {} -> handle: {} ->                              object: {}:{}` | `src/sessions.rs` | - | - |
-| `warn` | `load_find_context_by_class: no {search_class:?} object found for                                  id {id}` | `src/sessions.rs` | `search_class`, `id` | - |
 | `debug` | `load_find_context_by_class: backend fallback — search by id: {}                                  -> handle: {} -> object: {}:{}` | `src/sessions.rs` | - | - |
+| `error` | `CKM_AES_GCM pParameter incorrect size: {} != {}` | `src/core/mechanism.rs` | actual size in bytes, expected `CK_GCM_PARAMS` size in bytes | Caller passed a mechanism parameter buffer of the wrong size for `CKM_AES_GCM`; request is rejected before any unaligned/OOB read. |
+| `error` | `CKM_AES_GCM: unsupported ulTagBits {} (only {} is supported)` | `src/core/mechanism.rs` | requested tag length in bits, only supported tag length in bits (128) | The module only implements the standard 128-bit GCM authentication tag; any other `ulTagBits` value is rejected. |
+| `debug` | `parse_mechanism: CKM_AES_GCM iv_len: {}, aad_len: {}` | `src/core/mechanism.rs` | IV length in bytes, AAD length in bytes | Diagnostic trace emitted after successfully parsing a `CK_GCM_PARAMS` mechanism parameter (read via `read_unaligned` for C-caller safety). No sensitive key material is logged. |
+| `warn` | `CKO_DATA search: failed to refresh {remote_id} from KMS: {e}, keeping cached stub` | `src/sessions.rs` | `remote_id`, `e` | - |
+| `warn` | `CKO_DATA search: full fetch for {remote_id} returned no object, keeping cached stub` | `src/sessions.rs` | `remote_id` | - |
+| `warn` | `load_find_context_by_class: failed to refresh public key {} with full key material: {e}, using cached (metadata-only) object` | `src/sessions.rs` | `e` | - |
+| `debug` | `CKO_DATA match: remote_id={remote_id}, handle={handle}` | `src/sessions.rs` | `remote_id`, `handle` | - |
+| `error` | `CKM_RSA_PKCS_OAEP pParameter incorrect size: {} != {}` | `src/core/mechanism.rs` | - | - |
+| `error` | `CKM_RSA_PKCS_OAEP: unsupported hashAlg/mgf combination {hash_alg}/{mgf} (only SHA-256/MGF1-SHA256 is supported)` | `src/core/mechanism.rs` | `hash_alg`, `mgf` | - |
+| `warn` | `load_find_context: id {label_or_id} not found in store` | `src/sessions.rs` | `label_or_id` | - |
+| `debug` | `load_find_context: loading for label/id: {label_or_id:?} and attributes: {attributes:?}` | `src/sessions.rs` | `label_or_id`, `attributes` | - |
+| `debug` | `load_find_context: search by id: {label_or_id} -> handle: {} -> object: {}: {}` | `src/sessions.rs` | `label_or_id` | - |
+| `trace` | `Generated {len} random bytes` | `src/pkcs11.rs` | `len` | - |
+| `debug` | `C_Decrypt: session: {:?}, encrypted_data_len: {:?}, cleartext_len: {:?}` | `src/pkcs11.rs` | - | - |
+| `debug` | `C_Encrypt: session: {:?}, plain_data_len: {:?}, ciphertext_len: {:?}` | `src/pkcs11.rs` | - | - |
+| `debug` | `destroy_object: revoke skipped: {e}` | `src/sessions.rs` | `e` | - |
+| `error` | `CKM_AES_GMAC pParameter incorrect size: {} != {}` | `src/core/mechanism.rs` | - | - |
+| `error` | `CKM_AES_GMAC: unsupported ulTagBits {tag_bits} (only {AES_GCM_TAG_BITS} is supported)` | `src/core/mechanism.rs` | `tag_bits`, `AES_GCM_TAG_BITS` | - |
+| `error` | `CKM_AES_CMAC takes no parameter but ulParameterLen is {parameter_len}` | `src/core/mechanism.rs` | `parameter_len` | - |
+| `debug` | `parse_mechanism: iv: {} bytes` | `src/core/mechanism.rs` | - | - |
+| `trace` | `Attribute::try_from: value: <{} bytes>` | `src/core/attribute.rs` | - | - |
 
 ---
 
@@ -1327,7 +1576,7 @@ Crate path: `ui/src/`
 | `error` | `Error creating FPE key:`                                | `actions/FPE/FpeKeysCreate.tsx`                   | —                                                             | —               |
 | `error` | `Error fetching create permission:`                      | `actions/Access/AccessObtained.tsx`               | —                                                             | —               |
 | `error` | `Error fetching CSE information:`                        | `actions/Keys/CseInfo.tsx`                        | —                                                             | —               |
-| `error` | `Error fetching Get for ${uid}:`                         | `components/common/Locate.tsx`                    | `uid`                                                         | ×4 in this file |
+| `error` | `Error fetching Get for ${uid}:`                         | `components/common/Locate.tsx`                    | `uid`                                                         | ×3 in this file |
 | `error` | `Error fetching HSM status:`                             | `actions/Objects/HsmStatus.tsx`                   | —                                                             | —               |
 | `error` | `Error fetching privileged access:`                      | `actions/Access/AccessGrant.tsx`                  | —                                                             | —               |
 | `error` | `Error fetching privileged access:`                      | `actions/Access/AccessRevoke.tsx`                 | —                                                             | —               |
@@ -1342,8 +1591,6 @@ Crate path: `ui/src/`
 | `error` | `Error parsing tags JSON:`                               | `actions/CloudProviders/AwsExportKeyMaterial.tsx` | —                                                             | —               |
 | `error` | `Error parsing tags JSON:`                               | `utils/azureByok.ts`                              | —                                                             | —               |
 | `error` | `Fallback Locate without KFT failed:`                    | `components/common/Locate.tsx`                    | —                                                             | —               |
-| `error` | `FPE decrypt error:`                                     | `actions/FPE/FpeDecrypt.tsx`                      | —                                                             | —               |
-| `error` | `FPE encrypt error:`                                     | `actions/FPE/FpeEncrypt.tsx`                      | —                                                             | —               |
 | `error` | `Hash tokenize error:`                                   | `actions/Tokenize/TokenizeHash.tsx`               | —                                                             | —               |
 | `error` | `Login error:`                                           | `contexts/AuthContext.tsx`                        | —                                                             | —               |
 | `error` | `Login error:`                                           | `pages/LoginPage.tsx`                             | —                                                             | —               |
@@ -1356,11 +1603,14 @@ Crate path: `ui/src/`
 | `warn`  | `[KMS] Could not query server vendor_id, using default:` | `App.tsx`                                         | —                                                             | —               |
 | `warn`  | `State+KFT fallback Locate without KFT failed:`          | `components/common/Locate.tsx`                    | —                                                             | —               |
 | `warn`  | `Symmetric google_cse key check failed:`                 | `actions/Keys/CseInfo.tsx`                        | —                                                             | —               |
-| `debug` | `ECSign: signature length`                               | `actions/EC/ECSign.tsx`                           | —                                                             | —               |
-| `debug` | `ECVerify: dataBuf len`                                  | `actions/EC/ECVerify.tsx`                         | —                                                             | —               |
-| `debug` | `RsaSign: signature length`                              | `actions/RSA/RsaSign.tsx`                         | —                                                             | —               |
-| `debug` | `RsaVerify: dataBuf len`                                 | `actions/RSA/RsaVerify.tsx`                       | —                                                             | —               |
 | `error` | `Auth Verifier login failed:` | `pages/LoginPage.tsx` | - | - |
+| `error` | `Error loading OpenPGP algorithms from WASM:` | `actions/Pgp/PgpKeysCreate.tsx` | - | - |
+| `error` | `Error fetching Get for ${row.object_id}:` | `components/common/Locate.tsx` | `row.object_id`: UID whose attributes could not be retrieved | The Locate row remains un-enriched and shows unavailable attributes. Check the browser network request and KMS response for this UID. |
+| `error` | `Error loading certificate algorithms from WASM:` | `actions/Certificates/CertificateGenerateCsr.tsx` | - | - |
+| `error` | `Error loading EC algorithms from WASM:` | `actions/Secrets/SshCa.tsx` | - | - |
+| `error` | `Error loading MAC options from WASM:` | `actions/MAC/macParams.ts` | - | - |
+| `warn` | `Could not load UI configuration; retaining existing menu behavior` | `utils/uiConfig.ts` | - | - |
+| `error` | `FPE ${mode} error:` | `actions/FPE/FpeCipherForm.tsx` | `mode`: `encrypt` or `decrypt` | The Web UI also reports the failure. Check the browser console for details. |
 
 ---
 

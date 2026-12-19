@@ -2,6 +2,8 @@
 
 Follow the [Google documentation](https://support.google.com/a/answer/13069736?hl=en&ref_topic=10742486) to enable S/MIME for client-side encryption in your organization and create a service account to interact with the Gmail API.
 
+![Generating Gmail S/MIME keys with ckms and the Eviden KMS](diagrams/configuring_gmail_cse_overview.svg)
+
 ## Configure KMS CLIent (CLI)
 
 The `cosmian` command line interface (CLI) simplifies the setup of S/MIME keys and certificates for users.
@@ -60,6 +62,8 @@ You'll use the ID of the issuer's private key (imported from the certificate cha
 Gmail uses `key-pairs` (an RSA private key wrapped with its associated certificate) and `identities` (the ID of an uploaded key-pair, associated with a user) to sign and encrypt emails using S/MIME.
 These objects are uploaded to Google via the Gmail API.
 
+![ckms creates a Gmail key pair and inserts the user identity](diagrams/configuring_gmail_cse_key-pair.svg)
+
 You can create a key-pair (RSA private key and user certificate chain) and upload it to the Gmail API using the following command:
 
 ```sh
@@ -103,7 +107,7 @@ ckms google identities insert \
     --user-id user@your_organization.com CREATED_KEYPAIR_ID
 ```
 
-You can manage key-pairs (get, list, enable, disable, obliterate) and identities (get, list, delete, patch) using the other available commands in the `ckms` [commands documentation](../../../kms_clients/cli/main_commands.md).
+You can manage key-pairs (get, list, enable, disable, obliterate) and identities (get, list, delete, patch) using the other available commands in the `ckms` [commands documentation](../../../kms_clients/usage.md).
 
 Note: It may take a few hours for Google to propagate the uploaded elements, after which users can begin using S/MIME for secure email exchanges.
 
@@ -115,6 +119,8 @@ Only users with CSE activated can encrypt and decrypt encrypted emails.
 To send a client-side encrypted email outside your organization, a user needs to send a message to the recipient with their digital signature, without CSE turned on.
 The recipient then needs to reply to the message with their digital signature.
 Then the sender can choose to add CSE to email sent to the external recipient.
+
+Gmail CSE works only in Google Chrome or Microsoft Edge (Chromium); see [supported browsers](getting_started/index.md#user-experience).
 
 Encrypted emails will be automatically decrypted from Gmail interface.
 

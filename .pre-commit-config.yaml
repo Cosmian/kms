@@ -8,7 +8,7 @@
 # See https://pre-commit.com for more information
 # See https://pre-commit.com/hooks.html for more hooks
 fail_fast: true
-exclude: documentation/pandoc|documentation/overrides|crate/server/src/tests/test_utils.rs|.pre-commit-config.yaml|crate/server/src/routes/google_cse/jwt.rs|crate/server/src/routes/google_cse/python/openssl|documentation/docs/google_cse|crate/pkcs11/sys|documentation/docs/drawings|test_data|documentation/docs/benchmarks.md|crate/hsm/proteccio/driver|crate/server/ui|kmip/|crate/server_database/src/tests/migrate/postgre-4.20.dump.sql|crate/kmip/src/ttlv/tests/pykmip/|crate/server/documentation/swagger-ui/swagger-ui-bundle.js|crate/server/documentation/swagger-ui/swagger-ui.css
+exclude: documentation/pandoc|documentation/overrides|crate/server/src/tests/test_utils.rs|.pre-commit-config.yaml|crate/server/src/routes/google_cse/jwt.rs|crate/server/src/routes/google_cse/python/openssl|documentation/docs/google_cse|crate/pkcs11/sys|documentation/docs/drawings|test_data|documentation/docs/benchmarks.md|crate/hsm/proteccio/driver|crate/server/ui|kmip/|crate/kmip/src/ttlv/tests/pykmip/|crate/server/documentation/swagger-ui/swagger-ui-bundle.js|crate/server/documentation/swagger-ui/swagger-ui.css
 repos:
   # ═══════════════════════════════════════════════════════════════════════
   # 1. Commit message
@@ -39,7 +39,7 @@ repos:
             # MD041 (first heading must be #) and MD025 (only one # per file) are intentionally enabled
           ]
         exclude: >-
-          documentation/docs/kms_clients/cli/main_commands.md|documentation/docs/certifications_and_compliance/audit/crypto_inventory\.md|documentation/presentation/|\.github/skills/|crate/|^CHANGELOG/|^\.cargo/|documentation/docs/SUMMARY\.md|documentation/docs/kms_clients/cli/main_commands\.md
+          documentation/docs/kms_clients/cli/main_commands.md|documentation/presentation/|\.github/skills/|crate/|^CHANGELOG/|^\.cargo/|documentation/docs/SUMMARY\.md|documentation/docs/kms_clients/cli/main_commands\.md|SECURITY.md
 
   # ── YAML ──────────────────────────────────────────────────────────────
   - repo: https://github.com/jumanjihouse/pre-commit-hook-yamlfmt
@@ -54,7 +54,7 @@ repos:
     rev: v1.31.1
     hooks:
       - id: typos
-        exclude: documentation/docs/images/google_cse.drawio.svg|crate/test_server/src/test_jwt.rs|crate/pkcs11/documentation/veracrypt_ckms.svg|crate/server/src/tests/google_cse/|documentation/docs/pkcs11/images|documentation/docs/kms_clients/pkcs11/images|crate/server/resources|documentation/docs/algorithms.md|crate/server/src/tests/certificates/chain/root/ca/|documentation/docs/pki/smime.md|documentation/docs/hsms/proteccio.md|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/ckms/src/tests/shared/export_import.rs|ui/src/Locate.tsx|kmip/|.mise/scripts/oracle/README_HSM.md|crate/pkcs11/documentation/veracrypt_ckms.svg|documentation/docs/pkcs11/images|nix/signing-keys/cosmian-kms-public.asc|sbom/|documentation/docs/certifications_and_compliance/cryptographic_algorithms/benchmarks/|crate/clients/clap/src/tests/shared/export_import.rs|crate/crypto/src/crypto/fpe/ff1.rs|documentation/docs/benchmarks/|.mise/scripts/bench/bench_run_flamegraph.sh|docs.instructions.md|crate/server/src/tests/jose/rfc_vectors.rs
+        exclude: ui/src/i18n/locales/fr/|ui/src/i18n/locales/zh-CN/|crate/test_server/src/test_jwt.rs|crate/pkcs11/documentation/veracrypt_ckms.svg|crate/server/src/tests/google_cse/|documentation/docs/pkcs11/images|documentation/docs/kms_clients/pkcs11/images|crate/server/resources|documentation/docs/algorithms.md|crate/server/src/tests/certificates/chain/root/ca/|documentation/docs/pki/smime.md|documentation/docs/hsms/proteccio.md|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/ckms/src/tests/shared/export_import.rs|ui/src/Locate.tsx|kmip/|.mise/scripts/oracle/README_HSM.md|crate/pkcs11/documentation/veracrypt_ckms.svg|documentation/docs/pkcs11/images|nix/signing-keys/cosmian-kms-public.asc|crate/server/src/upgrade/signing_key.asc|sbom/|documentation/docs/certifications_and_compliance/cryptographic_algorithms/benchmarks/|crate/clients/clap/src/tests/shared/export_import.rs|crate/crypto/src/crypto/fpe/ff1.rs|documentation/docs/benchmarks/|.mise/scripts/bench/bench_run_flamegraph.sh|docs.instructions.md|crate/server/src/tests/jose/rfc_vectors.rs|crate/clients/cng/src/key.rs
 
   # ── Whitespace / line-endings ─────────────────────────────────────────
   - repo: https://github.com/Lucas-C/pre-commit-hooks
@@ -63,18 +63,18 @@ repos:
       - id: remove-crlf
       - id: forbid-crlf
       - id: remove-tabs
-        exclude: ^.git/|crate/server/src/tests/certificates/chain/root/ca
+        exclude: ^.git/|crate/server/src/tests/certificates/chain/root/ca|(^|/)go\.mod$
       - id: forbid-tabs
-        exclude: ^.git/|crate/server/src/tests/certificates/chain/root/ca
+        exclude: ^.git/|crate/server/src/tests/certificates/chain/root/ca|(^|/)go\.mod$
 
   # ── Text hygiene ──────────────────────────────────────────────────────
   - repo: https://github.com/sirosen/texthooks
     rev: 0.6.8
     hooks:
       - id: fix-smartquotes
+        exclude: ^sbom/
       - id: fix-ligatures
       - id: fix-spaces
-        exclude: documentation/docs/images/google_cse.drawio.svg
       - id: forbid-bidi-controls
       - id: macro-expand
 
@@ -130,7 +130,6 @@ repos:
   - repo: https://github.com/Cosmian/git-hooks.git
     rev: v1.0.42
     hooks:
-      - id: cargo-format
       - id: nightly-cargo-format
 
   # ═══════════════════════════════════════════════════════════════════════
@@ -162,17 +161,20 @@ repos:
       - id: debug-statements
       - id: destroyed-symlinks
       - id: detect-private-key
-        exclude: test_data|documentation/docs|crate/clients/clap/src/tests/google_cmd/identities.rs|crate/clients/ckms/src/tests/google_cmd/identities.rs|crate/server/src/tests|crate/clients/clap/src/tests/shared/export_import.rs|crate/clients/ckms/src/tests/shared/export_import.rs|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/cng/src/key.rs
+        exclude: test_data|documentation/docs|crate/clients/clap/src/tests/google_cmd/identities.rs|crate/clients/ckms/src/tests/google_cmd/identities.rs|crate/server/src/tests|crate/clients/clap/src/tests/shared/export_import.rs|crate/clients/ckms/src/tests/shared/export_import.rs|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/cng/src/key.rs|crate/crypto/src/crypto/openpgp/mod.rs|crate/clients/client_utils/src/openpgp_format.rs|crate/test_kms_server/src/pgp_tests.rs|crate/clients/ckms/src/tests/pgp/|crate/crypto/src/crypto/elliptic_curves/sign.rs
       - id: double-quote-string-fixer
       - id: end-of-file-fixer
-        exclude: documentation/docs/cli/main_commands.md|documentation/docs
+        exclude: documentation/docs/cli/main_commands.md|documentation/docs|^sbom/
       - id: file-contents-sorter
       - id: fix-byte-order-marker
       - id: fix-encoding-pragma
       - id: mixed-line-ending
         args: [--fix=lf]
       - id: name-tests-test
+        args: [--pytest-test-first]
       - id: requirements-txt-fixer
+        # `.txt` files are pip-compile --generate-hashes lockfiles: never reorder them.
+        exclude: ^\.mise/scripts/(test(/[a-z0-9_-]+)?|docs)/requirements.*\.txt$
       - id: sort-simple-yaml
       - id: trailing-whitespace
         exclude: crate/crypto/src/openssl/x509_extensions.rs|documentation/docs/cli/main_commands.md|documentation/docs/configuration/server_cli.md
@@ -185,7 +187,7 @@ repos:
         entry: cargo deny check
         language: system
         pass_filenames: false
-        types: [rust]
+        files: (^|/)(Cargo\.toml|Cargo\.lock|deny\.toml)$
 
   - repo: https://github.com/Cosmian/git-hooks.git
     rev: v1.0.42
@@ -196,12 +198,119 @@ repos:
       - id: clippy-all-targets
         stages: [manual]
         types: [rust]
-      - id: cargo-format
+      - id: nightly-cargo-format
         name: cargo-format (post-clippy)
         types: [rust]
         stages: [pre-push]
       - id: cargo-machete
         types: [rust]
+
+  # ── Supply-chain protection ───────────────────────────────────────────
+  # See CONTRIBUTING.md "Supply-chain / dependency policy".
+  - repo: local
+    hooks:
+      - id: cargo-vet
+        name: cargo vet check (new/bumped crates need an exemption or audit)
+        entry: cargo vet check --locked
+        language: system
+        pass_filenames: false
+        files: ^(Cargo\.(lock|toml)|crate/.*/Cargo\.toml|supply-chain/.*)$
+
+      - id: github-actions-sha-pin
+        name: GitHub Actions must be pinned to a full commit SHA
+        description: 'Fails on any "uses: owner/repo@ref" whose ref is not a 40-hex commit SHA.'
+        language: pygrep
+        entry: 'uses:\s+(?!\./)[^\s@#]+@(?![0-9a-f]{40}(\s|$))\S+'
+        files: ^\.github/(workflows|actions)/.*\.ya?ml$
+
+      - id: docker-base-image-digest-pin
+        name: Docker base images must be pinned by digest
+        description: 'Fails on a "FROM image:tag" without "@sha256:<digest>" (scratch excepted).'
+        language: pygrep
+        entry: '(?i)^\s*FROM\s+(?:--\S+\s+)*(?!--)(?!scratch\b)(?![^\s@]*@sha256:[0-9a-f]{64})\S+'
+        files: ^\.mise/scripts/(docker|edb_tde|test/pkcs11/(strongswan|pam_pkcs11|kerberos_pkinit|release_signing))/.*Dockerfile[^/]*$
+        # TODO(#1265): Dockerfile.edb is still on a tag. Resolving its digest needs an
+        # EDB_SUBSCRIPTION_TOKEN (registry returns 401 anonymously). Remove this exclude
+        # once `FROM ...edb-postgres-advanced:17@sha256:<digest>` is committed.
+        exclude: ^\.mise/scripts/edb_tde/Dockerfile\.edb$
+
+      - id: no-curl-pipe-shell
+        name: No unverified `curl | sh` bootstrap
+        description: Download the script, verify its SHA-256, then run it.
+        language: pygrep
+        # --multiline (re.MULTILINE|re.DOTALL, so no `.`): also catch a pipe split across lines
+        # (`curl ... | \` then `sh` on the next line).
+        entry: '^(?![ \t]*#)[^\n]*\b(curl|wget)\b(?:[^\n|]|\\\n)*\|\s*(?:\\\n\s*)?(sudo\s+)?(ba|z)?sh\b'
+        args: [--multiline]
+        files: ^(\.github/(workflows|actions)/.*\.ya?ml|\.mise/.*|scripts/.*)$
+
+      - id: no-mise-tool-downloads
+        name: mise needs no tool downloaded at run time
+        description: 'mise parses #USAGE itself. A `usage bash` shebang or a [tools] table makes every CI job download a binary from GitHub releases, which fails intermittently (corrupt download, checksum mismatch).'
+        language: pygrep
+        entry: '^(#!/usr/bin/env -S usage\b|\[tools\])'
+        files: ^(mise\.toml|\.mise/tasks/.*)$
+
+      - id: no-direct-kms-instantiate
+        name: Tests reuse in-process KMS helpers
+        description: 'Use crate::tests::test_utils::{test_kms, test_kms_with_config}; see rust.instructions.md § Test KMS servers.'
+        language: pygrep
+        entry: '\bKMS::instantiate\('
+        files: ^crate/server/src/.*\.rs$
+        exclude: ^crate/server/src/(start_kms_server|core/kms/mod|tests/test_utils|tests/google_cse/server_setup)\.rs$
+
+      - id: no-committed-credentials
+        name: No committed provider credentials
+        description: 'Fails on well-known live-credential formats (AWS access key id, GitHub, Slack and Vault tokens). Use test_data fixtures or environment variables.'
+        language: pygrep
+        entry: '\b(AKIA(?!IOSFODNN7EXAMPLE\b)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}|xox[abprs]-[A-Za-z0-9-]{10,}|hv[sbr]\.[A-Za-z0-9_-]{24,})\b'
+        exclude: ^(test_data/|ui/pnpm-lock\.yaml|Cargo\.lock|documentation/book/|review-)
+
+      - id: pip-lockfile-python-312
+        name: Python lockfiles compiled with Python 3.12
+        description: 'Dependabot rejects a pip-compile header naming an unsupported Python (3.9). Recompile under Python 3.12.'
+        language: pygrep
+        entry: '^# This file is autogenerated by pip-compile with Python 3\.12$'
+        args: [--negate]
+        files: ^\.mise/scripts/(test(/[a-z0-9_-]+)?|docs)/requirements.*\.txt$
+
+      - id: pip-audit-lockfiles
+        name: pip-audit on hash-pinned Python requirements
+        entry: bash -c 'for f in "$@"; do pip-audit -r "$f" || exit 1; done' --
+        language: system
+        files: ^\.mise/scripts/(test(/[a-z0-9_-]+)?|docs)/requirements.*\.txt$
+        stages: [pre-push]
+
+      - id: govulncheck
+        name: govulncheck (kmip-go test module)
+        entry: bash -c 'cd .mise/scripts/kmip-go && govulncheck -test ./...'
+        language: system
+        pass_filenames: false
+        files: ^\.mise/scripts/kmip-go/(go\.(mod|sum)|.*\.go)$
+        stages: [pre-push]
+
+      - id: npm-policy
+        name: Web UI npm policy (no install scripts, 7-day cooldown, hash-pinned pnpm)
+        entry: python3 .mise/scripts/pre-commit/check_npm_policy.py
+        language: system
+        pass_filenames: false
+        files: ^(ui/(package\.json|\.npmrc)|\.mise/scripts/pre-commit/check_npm_policy\.py)$
+
+      - id: pnpm-frozen-lockfile
+        name: pnpm install must use --frozen-lockfile
+        description: Without it pnpm may re-resolve versions and bypass lockfile review.
+        language: pygrep
+        entry: '^(?!\s*#)(?!.*\becho\b).*\b(pnpm|run_pnpm)\s+(install|i)\b(?!.*--frozen-lockfile)'
+        files: ^(\.github/(workflows|actions)/.*\.ya?ml|\.mise/(tasks|lib|scripts)/.*)$
+        exclude: \.(md|py)$
+
+      - id: npm-audit
+        name: npm audit, OSV-Scanner and registry signatures (ui)
+        entry: mise run audit:npm --base origin/develop
+        language: system
+        pass_filenames: false
+        files: ^ui/(package\.json|pnpm-lock\.yaml|osv-scanner\.toml|\.npmrc|src/.*\.(ts|tsx))$
+        stages: [pre-push]
 
   # ═══════════════════════════════════════════════════════════════════════
   # 4. Testing (slow, conditional on changed crate)
@@ -272,7 +381,7 @@ repos:
       # ── Core server crates ────────────────────────────────────────────
       - id: test-cosmian_kms_server
         name: cargo test cosmian_kms_server
-        entry: cargo test -p cosmian_kms_server --lib --features non-fips --quiet
+        entry: cargo test -p cosmian_kms_server --lib --features non-fips,insecure --quiet
         language: system
         files: ^crate/server/
         pass_filenames: false
@@ -335,9 +444,14 @@ repos:
         require_serial: true
 
       # ── Client crates ─────────────────────────────────────────────────
+      # Same ulimit bump as test-workspace-non-fips (see comment there): the
+      # ckms crate itself is the fd-heavy PQC/TLS test suite responsible for
+      # that flakiness, so it needs the same headroom when run standalone.
       - id: test-ckms
         name: cargo test ckms
-        entry: cargo test -p ckms --lib --features non-fips --quiet
+        entry: >-
+          bash -c 'ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true;
+          cargo test -p ckms --lib --features non-fips --quiet'
         language: system
         files: ^crate/clients/ckms/
         pass_filenames: false
@@ -474,19 +588,39 @@ repos:
         pass_filenames: false
         require_serial: true
 
+      - id: test-aws_cloudhsm_pkcs11_loader
+        name: cargo test aws_cloudhsm_pkcs11_loader
+        entry: cargo test -p aws_cloudhsm_pkcs11_loader --lib --quiet
+        language: system
+        files: ^crate/hsm/aws_cloudhsm/
+        pass_filenames: false
+        require_serial: true
+
       # ── Workspace-wide fallback (Cargo.lock or root Cargo.toml changed) ─
+      # ulimit bump: the ckms integration test suite spins up many concurrent
+      # TLS-enabled actix-web test servers (PQC certificate tests, access-control
+      # tests, ...); under a low default `ulimit -n` (commonly 1024) this exhausts
+      # available file descriptors partway through the run ("Too many open files",
+      # os error 24), cascading into dozens of unrelated test failures. Raise it
+      # for this hook's process only; fall back to the hard limit if 65536 exceeds
+      # it, and never fail the hook just because ulimit itself could not be raised.
       - id: test-workspace-non-fips
         name: cargo test workspace (Cargo.lock / Cargo.toml changed)
-        entry: cargo test --lib --workspace --features non-fips --quiet
+        entry: >-
+          bash -c 'ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true;
+          cargo test --lib --workspace --features non-fips,cosmian_kms_server/insecure --quiet'
         language: system
         files: ^Cargo\.(lock|toml)$
         pass_filenames: false
         require_serial: true
 
       # ── FIPS (manual) ─────────────────────────────────────────────────
+      # Same ulimit bump as test-workspace-non-fips — see comment there.
       - id: cargo-test-fips
         name: cargo test workspace (fips, manual)
-        entry: cargo test --lib --workspace --quiet
+        entry: >-
+          bash -c 'ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true;
+          cargo test --lib --workspace --features cosmian_kms_server/insecure --quiet'
         language: system
         types: [rust]
         pass_filenames: false
@@ -496,7 +630,7 @@ repos:
       # ── Redis (manual) ────────────────────────────────────────────────
       - id: redis-cargo-test-non-fips
         name: Redis and cargo test (non-fips, manual)
-        entry: mise run test:redis -- --variant non-fips
+        entry: mise run test:db:redis -- --variant non-fips
         language: system
         types: [rust]
         pass_filenames: false
@@ -521,9 +655,17 @@ repos:
         pass_filenames: false
         types_or: [javascript, jsx, ts, tsx]
 
+      - id: ui-e2e-changed
+        name: UI end-to-end (specs touched by the change, dev server)
+        entry: bash .mise/scripts/pre-commit/ui-e2e-changed.sh
+        language: system
+        pass_filenames: false
+        types_or: [javascript, jsx, ts, tsx]
+        stages: [pre-push]
+
       - id: ui-wasm-react-unit-tests
         name: UI wasm + React tests (incl. integration if Docker)
-        entry: mise run test:wasm
+        entry: mise run test:ui:wasm
         language: system
         pass_filenames: false
         types_or: [javascript, jsx, ts, tsx]
@@ -545,13 +687,38 @@ repos:
       - id: sync-instructions
         name: Sync instruction files ↔ pre-commit hooks
         description: |
-          Validates that every instruction file's applyTo pattern has a
-          corresponding pre-commit hook, and vice versa. Run with --report
-          to see the full coverage map.
+          Validates that every pre-commit hook gated by files/types maps to an
+          instruction file. Run with --report to see the full coverage map.
         entry: bash .mise/scripts/pre-commit/sync-instructions.sh
         language: system
         pass_filenames: false
         files: ^\.github/instructions/.*\.instructions\.md$
+      - id: check-ai-docs
+        name: Check AI instruction files consistency (auto-fix tables)
+        entry: python3 .mise/scripts/docs/check_ai_docs.py --fix
+        language: system
+        pass_filenames: false
+        # Deleting a skill must re-check stale references; pre-commit never matches deleted files.
+        always_run: true
+      - id: sync-rules
+        name: Sync rules — companion files for staged changes (warn only; CI enforces)
+        entry: mise run dev:sync-rules --staged
+        language: system
+        pass_filenames: false
+        always_run: true
+        verbose: true
+      - id: check-svg-diagrams
+        name: Check mdBook SVG diagrams (no Mermaid, self-contained, accessible)
+        entry: python3 .mise/scripts/docs/check_svg_diagrams.py
+        language: system
+        pass_filenames: false
+        files: ^documentation/docs/
+      - id: check-svg-diagram-coverage
+        name: Check every mdBook page opens with an introduction SVG diagram
+        entry: python3 .mise/scripts/docs/check_svg_diagrams.py --coverage
+        language: system
+        pass_filenames: false
+        files: ^documentation/docs/.*\.md$
       - id: update-log-index
         name: Update log call-site index (smart — only on log macro changes)
         description: |
@@ -561,14 +728,14 @@ repos:
         entry: bash .mise/scripts/pre-commit/smart-log-index.sh
         language: system
         pass_filenames: false
-        files: \.(rs|ts|tsx)$
+        always_run: true
 
       - id: generate-docs
         name: Regenerate all documentation (smart — only on CLI/config changes)
         description: |
           Smart docs regeneration — only runs when CLI args or config options
           change (clap derive macros, config structs). Much faster than running
-          on every Rust change. Use `mise run docs:generate` for full regen.
+          on every Rust change. Use `mise run docs:sync-all` for full regen.
         entry: bash .mise/scripts/pre-commit/smart-docs-regen.sh
         language: system
         types: [rust]
@@ -580,7 +747,7 @@ repos:
           Syncs crate/test_kms_server/README.md with vector_runner.rs and
           test_data/vectors manifests. Exits 1 when the README is updated so
           the developer must re-stage the file before committing.
-        entry: mise docs:vector-readme
+        entry: mise docs:sync-vectors
         language: system
         pass_filenames: false
         files: crate/test_kms_server/src/vector_runner\.rs|\.mise/scripts/docs/gen_vector_readme\.py|\.mise/tasks/docs/vector-readme
@@ -590,6 +757,8 @@ repos:
     hooks:
       - id: lychee
         args: [--config, lychee.toml, 'documentation/docs/**/*.md']
+        pass_filenames: false
+        stages: [manual]
 
   # ═══════════════════════════════════════════════════════════════════════
   # 7. Nightly / manual cleanup (Rust)
@@ -633,15 +802,7 @@ repos:
 
       - id: release-update-readme-kmip
         name: Release - update README KMIP table
-        entry: python3 .mise/scripts/docs/update_readme_kmip.py
-        language: system
-        pass_filenames: false
-        always_run: true
-        stages: [manual]
-
-      - id: release-git-cliff
-        name: Release - update CHANGELOG with git cliff
-        entry: mise run release:changelog
+        entry: bash -c "pip install --quiet --require-hashes -r .mise/scripts/docs/requirements.txt && python3 .mise/scripts/docs/update_readme_kmip.py"
         language: system
         pass_filenames: false
         always_run: true

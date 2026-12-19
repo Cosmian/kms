@@ -5,37 +5,14 @@
 
 set -e
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
-
-print_header() {
-  echo -e "${BLUE}================================${NC}"
-  echo -e "${BLUE}  PyKMIP Setup for Cosmian KMS  ${NC}"
-  echo -e "${BLUE}================================${NC}"
-  echo
-}
-
-print_status() {
-  echo -e "${GREEN}[INFO]${NC} $1"
-}
-
-print_warning() {
-  echo -e "${YELLOW}[WARN]${NC} $1"
-}
-
-print_error() {
-  echo -e "${RED}[ERROR]${NC} $1"
-}
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=.mise/lib/common.sh
+source "${SCRIPT_DIR}/../../lib/common.sh"
 
 # Check if we're in the right directory
 check_directory() {
   if [[ ! -f "Cargo.toml" ]] || [[ ! -d "crate/server" ]]; then
     print_error "Please run this script from the root of the KMS project"
-    exit 1
   fi
 }
 
@@ -45,7 +22,6 @@ check_python() {
 
   if ! command -v python3 &>/dev/null; then
     print_error "Python 3 is not installed. Please install Python 3.8 or later."
-    exit 1
   fi
 
   python_version=$(python3 --version | cut -d' ' -f2)
@@ -54,7 +30,6 @@ check_python() {
   # Check if venv module is available
   if ! python3 -m venv --help &>/dev/null; then
     print_error "Python venv module is not available. Please install python3-venv package."
-    exit 1
   fi
 }
 
@@ -67,9 +42,25 @@ setup_venv_and_pykmip() {
     print_status "Removed existing virtual environment at .venv"
   fi
 
-  # Install pyenv
+  # Install pyenv (content-hash pinned; re-verify and update this hash
+  # deliberately when the installer needs to change — same pattern as
+  # nix/expected-hashes/)
   if [[ ! -d "$HOME/.pyenv" ]]; then
-    curl -fsSL https://pyenv.run | bash
+    local pyenv_installer expected_sha256 actual_sha256
+    pyenv_installer="$(mktemp)"
+    curl -fsSL https://pyenv.run -o "$pyenv_installer"
+    expected_sha256="1065197a9fff657e0e2941e4ca8c8b6e72833833466b777b9eddd0fff335ec41"
+    if command -v sha256sum >/dev/null 2>&1; then
+      actual_sha256="$(sha256sum "$pyenv_installer" | awk '{print $1}')"
+    else
+      actual_sha256="$(shasum -a 256 "$pyenv_installer" | awk '{print $1}')"
+    fi
+    if [[ "$actual_sha256" != "$expected_sha256" ]]; then
+      rm -f "$pyenv_installer"
+      print_error "pyenv installer checksum mismatch (expected $expected_sha256, got $actual_sha256) — aborting"
+    fi
+    bash "$pyenv_installer"
+    rm -f "$pyenv_installer"
   fi
   export PYENV_ROOT="$HOME/.pyenv"
   [[ -d $PYENV_ROOT/bin ]] && export PATH="$PYENV_ROOT/bin:$PATH"
@@ -81,7 +72,6 @@ setup_venv_and_pykmip() {
   if [[ ! -d "$(pyenv root)/versions/3.11.9" ]]; then
     if ! pyenv install 3.11.9; then
       print_error "Failed to install Python 3.11.9 using pyenv"
-      exit 1
     fi
   fi
   pyenv local 3.11.9
@@ -134,15 +124,14 @@ setup_venv_and_pykmip() {
           # Install dependencies separately
           python -m pip install 'cryptography>=2.5' 'requests>=2.20.0' 'six>=1.11.0' 'sqlalchemy>=1.3.0'
         else
-          print_error "Failed to install PyKMIP. Trying development version..."
+          print_warning "Failed to install PyKMIP. Trying development version..."
           # Try installing development version from GitHub
           if python -m pip install --no-compile git+https://github.com/OpenKMIP/PyKMIP.git; then
             print_status "PyKMIP development version installed successfully"
           else
-            print_error "All PyKMIP installation methods failed"
-            print_error "This might be due to compatibility issues with Python $python_version"
+            print_warning "This might be due to compatibility issues with Python $python_version"
             print_warning "Consider using Python 3.8 or earlier, or trying manual installation"
-            exit 1
+            print_error "All PyKMIP installation methods failed"
           fi
         fi
       fi
@@ -152,7 +141,6 @@ setup_venv_and_pykmip() {
         print_status "PyKMIP installed successfully"
       else
         print_error "Failed to install PyKMIP"
-        exit 1
       fi
     fi
 
@@ -161,9 +149,8 @@ setup_venv_and_pykmip() {
       pykmip_version=$(python -c "import kmip; print(getattr(kmip, '__version__', 'unknown'))" 2>/dev/null || echo "unknown")
       print_status "PyKMIP installation verified. Version: $pykmip_version"
     else
-      print_error "PyKMIP installation failed verification"
       print_warning "You may need to install PyKMIP manually or use a different Python version"
-      exit 1
+      print_error "PyKMIP installation failed verification"
     fi
   fi
 
@@ -208,7 +195,6 @@ test_setup() {
     fi
   else
     print_error "PyKMIP client script not found"
-    exit 1
   fi
 
   # Make test script executable
@@ -249,7 +235,7 @@ show_next_steps() {
 
 # Main setup function
 main() {
-  print_header
+  print_header "PyKMIP Setup for Cosmian KMS"
 
   check_directory
   check_python
@@ -286,8 +272,7 @@ case "${1:-setup}" in
     echo "  help     Show this help message"
     ;;
   *)
+    echo "Run '$0 help' for usage information" >&2
     print_error "Unknown command: $1"
-    echo "Run '$0 help' for usage information"
-    exit 1
     ;;
 esac

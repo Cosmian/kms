@@ -1,13 +1,15 @@
 use std::{
     collections::HashMap,
+    fmt::Write as _,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use cosmian_kms_client::{
     KmsClient, KmsClientConfig, KmsClientError,
     cosmian_kmip::{
         kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN,
-        ttlv::{KmipFlavor, TTLV, enum_lookup::lookup_enum_code},
+        ttlv::{KmipFlavor, TTLV, TTLValue, enum_lookup::lookup_enum_code},
     },
     reexport::cosmian_kms_access::access::Access,
 };
@@ -20,6 +22,9 @@ use crate::TestsContext;
 static ONCE_VECTOR_SQLITE: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `PostgreSQL` backend.
 static ONCE_VECTOR_POSTGRESQL: OnceCell<TestsContext> = OnceCell::const_new();
+/// Singleton server for the Set Constraints vector (`cert_constraints.toml`): the constraint set
+/// is server-wide, so it must not leak into other vectors.
+static ONCE_VECTOR_CERT_CONSTRAINTS: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `MySQL` backend.
 static ONCE_VECTOR_MYSQL: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `Redis-findex` backend.
@@ -109,6 +114,15 @@ pub struct TestManifest {
     /// Used for HSM tests that require `HSM_SLOT_ID` to be set by the CI script.
     #[serde(default)]
     pub requires_env: Vec<String>,
+    /// HSM models this vector applies to.
+    /// If non-empty and `HSM_MODEL` is set to a model not in this list, the vector is skipped.
+    #[serde(default)]
+    pub requires_hsm_models: Vec<String>,
+    /// HSM models that cannot run this vector in a FIPS build: it encrypts with AES-GCM and the
+    /// model does not generate the IV inside the HSM (FIPS 140-3 IG C.H), so the server refuses.
+    /// Ignored in a non-FIPS build.
+    #[serde(default)]
+    pub fips_excluded_hsm_models: Vec<String>,
     /// Database backends this vector should be tested against.
     ///
     /// Defaults to `["sqlite"]`. When `KMS_TEST_BACKENDS` env var is set
@@ -235,15 +249,18 @@ pub struct TestStep {
     /// contains exactly 2 `UniqueIdentifier` tags.
     #[serde(default)]
     pub assert_count: HashMap<String, usize>,
-    /// When `assert_success` is `false`, optionally assert that the error response
-    /// contains a specific `ResultReason` value (e.g. `"Item_Not_Found"`).
+    /// When `assert_success` is `false`, require the exact `ResultReason` value
+    /// expected from the error response (e.g. `"Item_Not_Found"`).
     pub assert_error_reason: Option<String>,
     /// When `assert_success` is `false`, optionally assert that `ResultMessage`
     /// contains this substring.
     pub assert_error_contains: Option<String>,
     /// Values to capture from the response for use in subsequent steps.
     /// Keys are capture variable names (used as `{{name}}` in later request files);
-    /// values are the TTLV tag name whose leaf value should be captured.
+    /// values are the TTLV tag name whose leaf value should be captured. A tag may be
+    /// suffixed with `:kem_shared_secret` or `:kem_encapsulation` to capture one part of the
+    /// packed `(shared secret, encapsulation)` `Data` of a KEM `Encrypt` response, e.g.
+    /// `ciphertext = "Data:kem_encapsulation"`.
     #[serde(default)]
     pub capture: HashMap<String, String>,
     /// When `true`, the request JSON file contains a complete `RequestMessage` envelope
@@ -286,6 +303,14 @@ pub struct TestStep {
     /// ```
     #[serde(default)]
     pub capture_nth: HashMap<String, CaptureNthEntry>,
+    /// The step passes only if the HTTP exchange fails at the transport level (TLS handshake
+    /// refused, connection closed): for vectors whose server rejects the client before HTTP.
+    /// Without it (or `allow_failure`), a transport error fails the step even when
+    /// `assert_success = false`, because a dropped connection may be a server crash.
+    #[serde(default)]
+    pub expect_transport_error: bool,
+    /// `RawHttp` only: required HTTP status code of the response.
+    pub assert_http_status: Option<u16>,
 }
 
 const fn default_true() -> bool {
@@ -362,6 +387,43 @@ fn wrap_in_request_message(
                 ]
             }
         ]
+    })
+}
+
+const VENDOR_EXTENSION_TAGS: &[&str] = &[
+    "Remove",
+    "Cascade",
+    "ExpectedObjectType",
+    "AttributeIndex",
+    "Critical",
+];
+
+fn strip_vendor_extension_fields(ttlv: &mut TTLV) {
+    if let TTLValue::Structure(children) = &mut ttlv.value {
+        children.retain(|child| !VENDOR_EXTENSION_TAGS.contains(&child.tag.as_ref()));
+        for child in children {
+            strip_vendor_extension_fields(child);
+        }
+    }
+}
+
+fn assert_binary_encodable(
+    json: &serde_json::Value,
+    flavor: KmipFlavor,
+    step: usize,
+    op: &str,
+) -> Result<(), KmsClientError> {
+    let mut ttlv = serde_json::from_value::<TTLV>(json.clone()).map_err(|e| {
+        KmsClientError::UnexpectedError(format!(
+            "Step {step} '{op}': not encodable as binary TTLV: {e}"
+        ))
+    })?;
+    ttlv.resolve_enumeration_values();
+    strip_vendor_extension_fields(&mut ttlv);
+    ttlv.to_bytes(flavor).map(|_| ()).map_err(|e| {
+        KmsClientError::UnexpectedError(format!(
+            "Step {step} '{op}': not encodable as binary TTLV: {e}"
+        ))
     })
 }
 
@@ -449,6 +511,166 @@ async fn send_binary_request(
     Ok(response_json)
 }
 
+/// Synthetic KMIP-style error body for HTTP responses that are not JSON.
+fn synthetic_error_response(text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "tag": "ErrorResponse",
+        "value": [
+            { "tag": "ResultStatus", "type": "Enumeration", "value": "OperationFailed" },
+            { "tag": "ResultMessage", "type": "TextString", "value": text }
+        ]
+    })
+}
+
+/// Parse a response body as JSON; non-JSON error bodies become a synthetic error response.
+fn parse_response_body(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).unwrap_or_else(|_| synthetic_error_response(text))
+}
+
+/// A transport-level failure (connection closed, TLS refused) is only acceptable when the step
+/// declares it: otherwise a request that crashes the server would pass as an "expected failure".
+const fn tolerates_transport_error(step: &TestStep) -> bool {
+    step.expect_transport_error || step.allow_failure
+}
+
+/// Accept a transport error if the step tolerates it, fail the step otherwise.
+fn accept_transport_error(
+    step: &TestStep,
+    i: usize,
+    e: &dyn std::fmt::Display,
+) -> Result<(), KmsClientError> {
+    if tolerates_transport_error(step) {
+        eprintln!(
+            "Step {i} '{}': transport error (expected): {e}",
+            step.operation
+        );
+        return Ok(());
+    }
+    Err(KmsClientError::UnexpectedError(format!(
+        "Step {i} '{}': HTTP request failed: {e}",
+        step.operation
+    )))
+}
+
+/// Fail a step that expected a transport error but received an HTTP response.
+fn reject_unexpected_response(step: &TestStep, i: usize, got: &str) -> Result<(), KmsClientError> {
+    if step.expect_transport_error {
+        return Err(KmsClientError::UnexpectedError(format!(
+            "Step {i} '{}': expected a transport error but got {got}",
+            step.operation
+        )));
+    }
+    Ok(())
+}
+
+/// Request file of a `RawHttp` step: an arbitrary HTTP body, endpoint and content type.
+#[derive(Debug, Deserialize)]
+struct RawHttpRequest {
+    /// Path appended to the server base URL, e.g. `/kmip/2_1` or `/kmip`.
+    path: String,
+    content_type: String,
+    /// Body = concatenation of the segments, each repeated `repeat` times.
+    body: Vec<RawSegment>,
+}
+
+/// One body segment: UTF-8 `text` or hex-decoded `hex` bytes, repeated `repeat` times.
+#[derive(Debug, Deserialize)]
+struct RawSegment {
+    text: Option<String>,
+    hex: Option<String>,
+    #[serde(default = "one")]
+    repeat: usize,
+}
+
+const fn one() -> usize {
+    1
+}
+
+/// Assemble the body of a `RawHttp` request, allocating it once.
+fn raw_http_body(segments: &[RawSegment]) -> Result<Vec<u8>, String> {
+    let mut units: Vec<std::borrow::Cow<'_, [u8]>> = Vec::with_capacity(segments.len());
+    let mut total: usize = 0;
+    for (k, segment) in segments.iter().enumerate() {
+        let unit = match (&segment.text, &segment.hex) {
+            (Some(text), None) => std::borrow::Cow::Borrowed(text.as_bytes()),
+            (None, Some(hex)) => std::borrow::Cow::Owned(
+                hex::decode(hex).map_err(|e| format!("segment {k}: invalid hex: {e}"))?,
+            ),
+            _ => return Err(format!("segment {k} needs exactly one of text/hex")),
+        };
+        total = unit
+            .len()
+            .checked_mul(segment.repeat)
+            .and_then(|n| total.checked_add(n))
+            .ok_or_else(|| format!("segment {k}: body length overflows"))?;
+        units.push(unit);
+    }
+    let mut body = Vec::with_capacity(total);
+    for (segment, unit) in segments.iter().zip(&units) {
+        for _ in 0..segment.repeat {
+            body.extend_from_slice(unit);
+        }
+    }
+    Ok(body)
+}
+
+/// Send a `RawHttp` step. Returns `None` when a tolerated transport error occurred.
+async fn send_raw_http(
+    client: &KmsClient,
+    base_url: &str,
+    request_json: &serde_json::Value,
+    kmip_version: [i32; 2],
+    i: usize,
+    step: &TestStep,
+) -> Result<Option<(bool, serde_json::Value, Option<u16>)>, KmsClientError> {
+    let err = |m: String| KmsClientError::UnexpectedError(format!("Step {i} 'RawHttp': {m}"));
+    let req: RawHttpRequest = serde_json::from_value(request_json.clone())
+        .map_err(|e| err(format!("invalid request file: {e}")))?;
+    let body = raw_http_body(&req.body).map_err(err)?;
+
+    let response = match client
+        .client
+        .post_bytes(&format!("{base_url}{}", req.path), body, &req.content_type)
+        .await
+    {
+        Ok(response) => response,
+        Err(e) => {
+            accept_transport_error(step, i, &e)?;
+            return Ok(None);
+        }
+    };
+    let status = response.status;
+    reject_unexpected_response(step, i, &format!("HTTP {status}"))?;
+
+    let is_ttlv = status.is_success()
+        && response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("application/octet-stream"));
+    let response_json = if is_ttlv {
+        let flavor = if kmip_version[0] == 1 {
+            KmipFlavor::Kmip1
+        } else {
+            KmipFlavor::Kmip2
+        };
+        let ttlv = TTLV::from_bytes(response.bytes(), flavor)
+            .map_err(|e| err(format!("failed to parse binary TTLV response: {e}")))?;
+        serde_json::to_value(&ttlv)
+            .map_err(|e| err(format!("failed to convert TTLV response to JSON: {e}")))?
+    } else {
+        let text = response
+            .text()
+            .map_err(|e| err(format!("cannot read response body: {e}")))?;
+        parse_response_body(&text)
+    };
+    Ok(Some((
+        status.is_success(),
+        response_json,
+        Some(status.as_u16()),
+    )))
+}
+
 /// Load a test vector manifest from a TOML file.
 pub fn load_manifest(manifest_path: &Path) -> Result<TestManifest, KmsClientError> {
     let content = std::fs::read_to_string(manifest_path).map_err(|e| {
@@ -504,9 +726,29 @@ fn load_request_json(
         );
     }
 
-    // Substitute all {{variable}} placeholders (captured values)
+    // Substitute {{hex:variable}} placeholders (hex-encode captured values)
     for (name, value) in captures {
-        content = content.replace(&format!("{{{{{name}}}}}"), value);
+        let hex_placeholder = format!("{{{{hex:{name}}}}}");
+        if content.contains(&hex_placeholder) {
+            let hex_value = hex::encode(value.as_bytes());
+            content = content.replace(&hex_placeholder, &hex_value);
+        }
+    }
+
+    // Substitute all {{variable}} placeholders (captured values).
+    // Values are embedded verbatim inside JSON string literals, so characters
+    // that are special in JSON (backslash, double-quote, and ASCII control
+    // characters) must be escaped.  This is critical on Windows where file
+    // paths contain backslashes (e.g. "C:\Users\…\kms_vector_0.pem") that
+    // would otherwise produce invalid JSON escape sequences.
+    for (name, value) in captures {
+        let json_escaped = value
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace('\t', "\\t");
+        content = content.replace(&format!("{{{{{name}}}}}"), &json_escaped);
     }
 
     serde_json::from_str(&content).map_err(|e| {
@@ -551,14 +793,14 @@ fn resolve_assertion_value(
         result = result.replace(&format!("{{{{{name}}}}}"), value);
     }
     // Fail loudly if any unresolved placeholder remains (typo in capture name)
-    if let Some(pos) = result.find("{{") {
-        if result[pos..].contains("}}") {
-            return Err(KmsClientError::UnexpectedError(format!(
-                "resolve_assertion_value: unresolved placeholder in assertion \
+    if let Some(pos) = result.find("{{")
+        && result[pos..].contains("}}")
+    {
+        return Err(KmsClientError::UnexpectedError(format!(
+            "resolve_assertion_value: unresolved placeholder in assertion \
                  template '{template}' — result after substitution: '{result}'. \
                  Check for typos in capture variable names."
-            )));
-        }
+        )));
     }
     Ok(result)
 }
@@ -573,20 +815,19 @@ fn find_all_fields_in_json(value: &serde_json::Value, tag: &str) -> Vec<String> 
 fn find_all_fields_impl(value: &serde_json::Value, tag: &str, out: &mut Vec<String>) {
     match value {
         serde_json::Value::Object(map) => {
-            if let Some(serde_json::Value::String(t)) = map.get("tag") {
-                if t == tag {
-                    if let Some(v) = map.get("value") {
-                        let s = match v {
-                            serde_json::Value::String(s) => Some(s.clone()),
-                            serde_json::Value::Number(n) => Some(n.to_string()),
-                            serde_json::Value::Bool(b) => Some(b.to_string()),
-                            serde_json::Value::Array(_) => None,
-                            _ => Some(v.to_string()),
-                        };
-                        if let Some(s) = s {
-                            out.push(s);
-                        }
-                    }
+            if let Some(serde_json::Value::String(t)) = map.get("tag")
+                && t == tag
+                && let Some(v) = map.get("value")
+            {
+                let s = match v {
+                    serde_json::Value::String(s) => Some(s.clone()),
+                    serde_json::Value::Number(n) => Some(n.to_string()),
+                    serde_json::Value::Bool(b) => Some(b.to_string()),
+                    serde_json::Value::Array(_) => None,
+                    _ => Some(v.to_string()),
+                };
+                if let Some(s) = s {
+                    out.push(s);
                 }
             }
             if let Some(serde_json::Value::Array(children)) = map.get("value") {
@@ -621,21 +862,22 @@ fn assert_response_fields(
                 "Step '{step_operation}': expected field '{tag}' not found in response"
             ))
         })?;
-        if actual != *expected {
-            // Binary TTLV responses encode enumerations as hex (e.g. "0x00000002").
-            // If the expected value is a known enum name, resolve it and compare
-            // against the hex form.
-            let matches_via_enum = actual.starts_with("0x")
-                && lookup_enum_code(expected)
-                    .is_some_and(|(code, _)| actual == format!("0x{code:08X}"));
-            if !matches_via_enum {
-                return Err(KmsClientError::UnexpectedError(format!(
-                    "Step '{step_operation}': field '{tag}' expected '{expected}', got '{actual}'"
-                )));
-            }
+        if !enum_value_matches(&actual, expected) {
+            return Err(KmsClientError::UnexpectedError(format!(
+                "Step '{step_operation}': field '{tag}' expected '{expected}', got '{actual}'"
+            )));
         }
     }
     Ok(())
+}
+
+/// Compare a response value with its expected text. Binary TTLV responses encode
+/// enumerations as hex (e.g. "0x00000002"), so a known enum name also matches its hex code.
+fn enum_value_matches(actual: &str, expected: &str) -> bool {
+    actual == expected
+        || (actual.starts_with("0x")
+            && lookup_enum_code(expected)
+                .is_some_and(|(code, _)| actual == format!("0x{code:08X}")))
 }
 
 /// Assert that the response indicates success.
@@ -658,7 +900,7 @@ fn assert_success(
             let msg = find_field_in_json(response, "ResultMessage")
                 .unwrap_or_else(|| "(no message)".to_owned());
             Err(KmsClientError::UnexpectedError(format!(
-                "Step '{step_operation}': expected success, got ResultStatus='{other}', \
+                "Step {step_operation}: expected success, got ResultStatus='{other}', \
                  ResultMessage='{msg}'"
             )))
         }
@@ -676,7 +918,7 @@ fn assert_all_success(
     {
         if status != "Success" && status != "0x00000000" {
             return Err(KmsClientError::UnexpectedError(format!(
-                "Step '{step_operation}': batch item {idx} expected success, \
+                "Step {step_operation}: batch item {idx} expected success, \
                  got ResultStatus='{status}'"
             )));
         }
@@ -691,16 +933,65 @@ fn capture_values(
     captures: &mut HashMap<String, String>,
     step_operation: &str,
 ) -> Result<(), KmsClientError> {
-    for (var_name, tag) in capture_rules {
-        let value = find_field_in_json(response, tag).ok_or_else(|| {
+    for (var_name, rule) in capture_rules {
+        let (tag, kem_part) = rule
+            .split_once(':')
+            .map_or((rule.as_str(), None), |(tag, part)| (tag, Some(part)));
+        let mut value = find_field_in_json(response, tag).ok_or_else(|| {
             KmsClientError::UnexpectedError(format!(
                 "Step '{step_operation}': cannot capture '{var_name}': \
                  tag '{tag}' not found in response"
             ))
         })?;
+        if let Some(part) = kem_part {
+            value = kem_packed_part(&value, part).ok_or_else(|| {
+                KmsClientError::UnexpectedError(format!(
+                    "Step '{step_operation}': cannot capture '{var_name}': '{tag}' is not a \
+                     packed (shared secret, encapsulation) tuple, or '{part}' is not \
+                     kem_shared_secret/kem_encapsulation"
+                ))
+            })?;
+        }
         captures.insert(var_name.clone(), value);
     }
     Ok(())
+}
+
+/// Read one LEB128 length-prefixed byte string; returns it and the remaining bytes.
+fn read_length_prefixed(data: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut len = 0_usize;
+    let mut used = 0_usize;
+    for shift in (0..35).step_by(7) {
+        let byte = *data.get(used)?;
+        used += 1;
+        len |= usize::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            let end = used.checked_add(len)?;
+            return Some((data.get(used..end)?, data.get(end..)?));
+        }
+    }
+    None
+}
+
+/// Split the hex `Data` of a KEM `Encrypt` response, a serialized `(shared secret,
+/// encapsulation)` tuple, and return the hex of the requested part in the same letter case.
+fn kem_packed_part(hex_data: &str, part: &str) -> Option<String> {
+    let bytes = hex::decode(hex_data).ok()?;
+    let (shared_secret, rest) = read_length_prefixed(&bytes)?;
+    let (encapsulation, rest) = read_length_prefixed(rest)?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let chosen = match part {
+        "kem_shared_secret" => shared_secret,
+        "kem_encapsulation" => encapsulation,
+        _ => return None,
+    };
+    Some(if hex_data.bytes().any(|b| b.is_ascii_lowercase()) {
+        hex::encode(chosen)
+    } else {
+        hex::encode_upper(chosen)
+    })
 }
 
 /// Resolve a path relative to the repository root (two levels up from `CARGO_MANIFEST_DIR`).
@@ -760,10 +1051,10 @@ fn backend_available(backend: &str) -> bool {
     {
         return true;
     }
-    if let Ok(v) = std::env::var("KMS_TEST_BACKENDS") {
-        if v.split(',').any(|b| b.trim() == backend) {
-            return true;
-        }
+    if let Ok(v) = std::env::var("KMS_TEST_BACKENDS")
+        && v.split(',').any(|b| b.trim() == backend)
+    {
+        return true;
     }
     // Fall back to checking the legacy per-backend connection env var.
     match backend {
@@ -789,7 +1080,7 @@ async fn get_or_init_vector_server(backend: &str) -> Result<&'static TestsContex
         other => other.to_owned(),
     });
     if effective_kms_db.as_deref() == Some(backend) {
-        return Ok(crate::start_default_test_kms_server().await);
+        return Ok(crate::test_server::start_plain_default_test_kms_server().await);
     }
 
     let root = repo_root()?;
@@ -829,6 +1120,19 @@ async fn get_or_init_vector_server(backend: &str) -> Result<&'static TestsContex
         .await
     })
     .await
+}
+
+/// The active HSM model if a FIPS build must skip a vector for it (`fips_excluded_hsm_models`).
+#[cfg(not(feature = "non-fips"))]
+fn fips_excluded_hsm_model(excluded: &[String]) -> Option<String> {
+    let active_model = std::env::var("HSM_MODEL").unwrap_or_else(|_| "softhsm2".to_owned());
+    excluded.contains(&active_model).then_some(active_model)
+}
+
+/// A non-FIPS build never skips a vector for its HSM model.
+#[cfg(feature = "non-fips")]
+const fn fips_excluded_hsm_model(_excluded: &[String]) -> Option<String> {
+    None
 }
 
 /// Run a test vector from a directory containing `manifest.toml` and step JSON files.
@@ -871,19 +1175,38 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
         }
     }
 
+    // Check required HSM models if specified
+    if !manifest.requires_hsm_models.is_empty() {
+        let active_model = std::env::var("HSM_MODEL").unwrap_or_else(|_| "softhsm2".to_owned());
+        if !manifest
+            .requires_hsm_models
+            .iter()
+            .any(|m| m == &active_model)
+        {
+            eprintln!(
+                "SKIP vector '{}': active HSM model '{active_model}' not in requires_hsm_models {:?}",
+                manifest.name, manifest.requires_hsm_models
+            );
+            return Ok(());
+        }
+    }
+    if let Some(active_model) = fips_excluded_hsm_model(&manifest.fips_excluded_hsm_models) {
+        eprintln!(
+            "SKIP vector '{}': HSM model '{active_model}' does not generate AES-GCM IVs, which a FIPS build requires",
+            manifest.name
+        );
+        return Ok(());
+    }
     // If server_type is set, use a dedicated server instead of the backend-driven ones
     if let Some(server_type) = &manifest.server_type {
         match server_type.as_str() {
             "hsm_kek" => {
+                let _hsm_guard = HSM_SLOT_MUTEX.lock().await;
                 let context = ONCE_VECTOR_HSM_KEK
                     .get_or_try_init(|| async {
-                        crate::start_default_test_kms_server_with_softhsm2_and_kek_for_vectors()
-                            .await
+                        crate::start_default_test_kms_server_with_hsm_and_kek_for_vectors().await
                     })
                     .await?;
-                // Serialise PKCS#11 access: SoftHSM2 state is not safe under concurrent
-                // access on the same slot (CKR_OBJECT_HANDLE_INVALID races).
-                let _hsm_guard = HSM_SLOT_MUTEX.lock().await;
                 eprintln!(
                     "▶ Running vector '{}' on server_type 'hsm_kek'",
                     manifest.name
@@ -891,13 +1214,13 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
                 return execute_steps(context, &manifest, &vector_path).await;
             }
             "hsm_kek_uncreated" => {
+                let _hsm_guard = HSM_SLOT_MUTEX.lock().await;
                 let context = ONCE_VECTOR_HSM_KEK_UNCREATED
                     .get_or_try_init(|| async {
-                        crate::start_default_test_kms_server_with_softhsm2_kek_uncreated_for_vectors()
+                        crate::start_default_test_kms_server_with_hsm_kek_uncreated_for_vectors()
                             .await
                     })
                     .await?;
-                let _hsm_guard = HSM_SLOT_MUTEX.lock().await;
                 eprintln!(
                     "▶ Running vector '{}' on server_type 'hsm_kek_uncreated'",
                     manifest.name
@@ -905,13 +1228,12 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
                 return execute_steps(context, &manifest, &vector_path).await;
             }
             "hsm" => {
+                let _hsm_guard = HSM_SLOT_MUTEX.lock().await;
                 let context = ONCE_VECTOR_HSM
                     .get_or_try_init(|| async {
-                        crate::start_default_test_kms_server_with_softhsm2_for_vectors().await
+                        crate::start_default_test_kms_server_with_hsm_for_vectors().await
                     })
                     .await?;
-                // Serialise PKCS#11 access: all HSM server types share the same slot.
-                let _hsm_guard = HSM_SLOT_MUTEX.lock().await;
                 // Purge stale `vec_*` objects from previous test runs exactly once,
                 // while the slot mutex is held (prevents deleting keys that an
                 // `hsm_kek` test just created on the shared slot).
@@ -987,6 +1309,11 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
                 }
                 "test_data/configs/server/auth/cert_roles.toml" => {
                     ONCE_VECTOR_CERT_AUTH_OPERATOR_CRYPTO_OFFICER
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_data/configs/server/auth/cert_constraints.toml" => {
+                    ONCE_VECTOR_CERT_CONSTRAINTS
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }
@@ -1076,6 +1403,195 @@ async fn execute_access_step(
     Ok(())
 }
 
+/// Counter for unique temp file paths in vector tests.
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Convert a filesystem path to a valid `file://` URI suitable for use in
+/// X.509 certificate extensions (`crlDistributionPoints`, etc.).
+///
+/// The standard form is `file:///absolute/path`. On Windows, the drive letter
+/// is preserved and backslashes are converted to forward slashes:
+/// `C:\foo\bar` → `file:///C:/foo/bar`.
+/// On Unix, `/foo/bar` → `file:///foo/bar` (the leading `/` provides the third
+/// slash after `file://`).
+pub(crate) fn path_to_file_uri(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        // Replace backslashes with forward slashes and prepend three slashes so
+        // the drive letter is part of the path component, not the authority.
+        format!("file:///{}", path.to_string_lossy().replace('\\', "/"))
+    }
+    #[cfg(not(windows))]
+    {
+        // On POSIX the path already starts with '/', giving the third slash.
+        format!("file://{}", path.to_string_lossy())
+    }
+}
+
+/// Execute an `AllocTempFile` pseudo-step.
+///
+/// The request JSON must have: `{ "capture_as": "variable_name", "extension": "pem" }`
+/// Optionally: `"additional_captures": { "name": "template with {{var}}" }`
+///
+/// This does not create the file — it just allocates a unique path and captures
+/// it so subsequent steps can reference it via `{{variable_name}}`.
+/// Additional captures allow deriving new variables from the allocated path.
+fn execute_alloc_temp_file_step(
+    request_json: &serde_json::Value,
+    step: &TestStep,
+    i: usize,
+    captures: &mut HashMap<String, String>,
+) -> Result<(), KmsClientError> {
+    let capture_as = request_json
+        .get("capture_as")
+        .and_then(|v| v.as_str())
+        .unwrap_or("temp_file_path");
+    let extension = request_json
+        .get("extension")
+        .and_then(|v| v.as_str())
+        .unwrap_or("tmp");
+
+    let counter = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!(
+        "kms_vector_{counter}_{}.{extension}",
+        std::process::id()
+    ));
+
+    captures.insert(capture_as.to_owned(), path.to_string_lossy().into_owned());
+    // Also expose a valid file:// URI form under "<capture_as>_url" so that
+    // manifest templates can use it directly in certificate extension strings
+    // (the raw Windows path "C:\..." is not a valid file:// URI).
+    captures.insert(format!("{capture_as}_url"), path_to_file_uri(&path));
+
+    // Resolve additional_captures templates against the current captures
+    if let Some(additional) = request_json
+        .get("additional_captures")
+        .and_then(|v| v.as_object())
+    {
+        for (name, template_val) in additional {
+            if let Some(template) = template_val.as_str() {
+                let mut resolved = template.to_owned();
+                for (var_name, var_value) in captures.iter() {
+                    resolved = resolved.replace(&format!("{{{{{var_name}}}}}"), var_value);
+                }
+                captures.insert(name.clone(), resolved);
+            }
+        }
+    }
+
+    if !step.assert_success && !step.allow_failure {
+        return Err(KmsClientError::UnexpectedError(format!(
+            "Step {} '{}': AllocTempFile always succeeds but assert_success=false",
+            i, step.operation
+        )));
+    }
+    Ok(())
+}
+
+/// Execute a `GenerateCrl` step via the Cosmian REST API.
+///
+/// The request JSON must have: `{ "issuer_id": "{{cert_id}}" }`
+/// Optionally: `"format": "pem"|"der"`, `"validity_days": N`, `"output_path": "{{var}}"`
+///
+/// If `output_path` is provided, the CRL is written there (supports variable
+/// substitution). Otherwise a unique temp file is allocated.
+/// The file path is always captured as `crl_file_path`.
+async fn execute_generate_crl_step(
+    client: &KmsClient,
+    request_json: &serde_json::Value,
+    step: &TestStep,
+    i: usize,
+    captures: &mut HashMap<String, String>,
+) -> Result<(), KmsClientError> {
+    let issuer_id = request_json
+        .get("issuer_id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            KmsClientError::UnexpectedError(format!(
+                "Step {} '{}': GenerateCrl request must have 'issuer_id' field",
+                i, step.operation
+            ))
+        })?;
+    let format = request_json
+        .get("format")
+        .and_then(|v| v.as_str())
+        .unwrap_or("pem");
+    let validity_days = request_json
+        .get("validity_days")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok());
+    let output_path = request_json
+        .get("output_path")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
+
+    let mut endpoint = format!("/certificates/{issuer_id}/crl?format={format}");
+    if let Some(days) = validity_days {
+        write!(endpoint, "&validity_days={days}").map_err(|e| {
+            KmsClientError::UnexpectedError(format!(
+                "Step {i} '{}': failed to format endpoint: {e}",
+                step.operation
+            ))
+        })?;
+    }
+
+    let result: Result<Vec<u8>, _> = client.get_bytes::<()>(&endpoint, None).await;
+
+    match result {
+        Ok(bytes) => {
+            if !step.assert_success && !step.allow_failure {
+                return Err(KmsClientError::UnexpectedError(format!(
+                    "Step {} '{}': expected failure but got success",
+                    i, step.operation
+                )));
+            }
+            // Determine output path
+            let crl_path = output_path.map_or_else(
+                || {
+                    let counter = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+                    std::env::temp_dir().join(format!(
+                        "kms_vector_crl_{counter}_{}.{format}",
+                        std::process::id()
+                    ))
+                },
+                PathBuf::from,
+            );
+            std::fs::write(&crl_path, &bytes).map_err(|e| {
+                KmsClientError::UnexpectedError(format!(
+                    "Step {} '{}': failed to write CRL to {}: {e}",
+                    i,
+                    step.operation,
+                    crl_path.display()
+                ))
+            })?;
+            // Capture the file path for use in subsequent steps
+            captures.insert(
+                "crl_file_path".to_owned(),
+                crl_path.to_string_lossy().into_owned(),
+            );
+        }
+        Err(e) => {
+            if step.allow_failure {
+                // Best-effort step — ignore the error
+            } else if step.assert_success {
+                return Err(KmsClientError::UnexpectedError(format!(
+                    "Step {} '{}': expected success, got error: {e}",
+                    i, step.operation
+                )));
+            } else if let Some(substr) = &step.assert_error_contains {
+                let msg = e.to_string();
+                if !msg.contains(substr.as_str()) {
+                    return Err(KmsClientError::UnexpectedError(format!(
+                        "Step {} '{}': expected error containing '{}', got: {e}",
+                        i, step.operation, substr
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Build one `KmsClient` per named identity declared in `manifest.identities`.
 ///
 /// Always uses PEM (`.crt` + `.key`) so the runner works in both FIPS and
@@ -1131,13 +1647,15 @@ async fn execute_steps(
     let binary_url = format!("{base_url}/kmip");
 
     let mut captures: HashMap<String, String> = HashMap::new();
+    // One owner client per vector: clones share the hyper connection pool, so steps reuse one connection.
+    let owner_client = context.get_owner_client();
 
     for (i, step) in manifest.steps.iter().enumerate() {
         // Resolve which client to use for this step
         let step_identity = step.identity.as_deref().unwrap_or("owner");
         let client = identity_clients
             .get(step_identity)
-            .map_or_else(|| context.get_owner_client(), Clone::clone);
+            .map_or_else(|| owner_client.clone(), Clone::clone);
 
         let request_path = vector_path.join(&step.request);
         let request_json = load_request_json(&request_path, &captures)?;
@@ -1148,12 +1666,34 @@ async fn execute_steps(
             continue;
         }
 
+        // GenerateCrl calls the REST endpoint and writes CRL to a temp file.
+        if step.operation == "GenerateCrl" {
+            execute_generate_crl_step(&client, &request_json, step, i, &mut captures).await?;
+            continue;
+        }
+
+        // AllocTempFile allocates a unique path and captures it as a variable.
+        if step.operation == "AllocTempFile" {
+            execute_alloc_temp_file_step(&request_json, step, i, &mut captures)?;
+            continue;
+        }
+
         // Send the request via JSON or binary wire format.
         // When `raw_request` is true, the JSON is already a complete RequestMessage;
         // otherwise, wrap the bare operation in a standard KMIP RequestMessage envelope.
-        let (http_success, response_json) = if is_binary {
+        let sent: Option<(bool, serde_json::Value, Option<u16>)> = if step.operation == "RawHttp" {
+            send_raw_http(
+                &client,
+                &base_url,
+                &request_json,
+                manifest.kmip_version,
+                i,
+                step,
+            )
+            .await?
+        } else if is_binary {
             // Binary: always HTTP 200; success/failure is in ResultStatus
-            let json = send_binary_request(
+            match send_binary_request(
                 &client,
                 &binary_url,
                 &request_json,
@@ -1162,8 +1702,21 @@ async fn execute_steps(
                 &step.operation,
                 step.raw_request,
             )
-            .await?;
-            (true, json)
+            .await
+            {
+                Ok(json) => {
+                    reject_unexpected_response(step, i, "HTTP 200")?;
+                    Some((true, json, None))
+                }
+                Err(e) if tolerates_transport_error(step) => {
+                    eprintln!(
+                        "Step {i} '{}': transport error (expected): {e}",
+                        step.operation
+                    );
+                    None
+                }
+                Err(e) => return Err(e),
+            }
         } else {
             // JSON wire format: wrap or use as-is depending on raw_request
             let request_message = if step.raw_request {
@@ -1175,53 +1728,55 @@ async fn execute_steps(
                     manifest.kmip_version[1],
                 )
             };
+            let kmip_flavor = if manifest.kmip_version[0] == 1 {
+                KmipFlavor::Kmip1
+            } else {
+                KmipFlavor::Kmip2
+            };
+            assert_binary_encodable(&request_message, kmip_flavor, i, &step.operation)?;
 
             // POST the wrapped JSON TTLV to the KMIP /kmip/2_1 endpoint
-            let send_result = client.client.post_json(&json_url, &request_message).await;
-
-            match send_result {
+            match client.client.post_json(&json_url, &request_message).await {
                 Ok(response) => {
                     let status = response.status;
+                    reject_unexpected_response(step, i, &format!("HTTP {status}"))?;
                     let response_text = response.text().map_err(|e| {
                         KmsClientError::UnexpectedError(format!(
                             "Step {i} '{}': cannot read response body: {e}",
                             step.operation
                         ))
                     })?;
-
-                    // Try to parse as JSON; for non-JSON error responses, create
-                    // a synthetic JSON
-                    let response_json: serde_json::Value =
-                        serde_json::from_str(&response_text).unwrap_or_else(|_| {
-                            serde_json::json!({
-                                "tag": "ErrorResponse",
-                                "value": [
-                                    { "tag": "ResultStatus", "type": "Enumeration", "value": "OperationFailed" },
-                                    { "tag": "ResultMessage", "type": "TextString", "value": response_text }
-                                ]
-                            })
-                        });
-
-                    (status.is_success(), response_json)
+                    let response_json = parse_response_body(&response_text);
+                    if status.is_success() {
+                        assert_binary_encodable(&response_json, kmip_flavor, i, &step.operation)?;
+                    }
+                    Some((status.is_success(), response_json, None))
                 }
                 Err(e) => {
-                    // Transport-level failure (server crash, connection reset,
-                    // etc.). When assert_success is false or allow_failure is set,
-                    // treat it as an expected failure and continue.
-                    if !step.assert_success || step.allow_failure {
-                        eprintln!(
-                            "Step {i} '{}': transport error (expected failure): {e}",
-                            step.operation
-                        );
-                        continue;
-                    }
-                    return Err(KmsClientError::UnexpectedError(format!(
-                        "Step {i} '{}': HTTP request failed: {e}",
-                        step.operation
-                    )));
+                    accept_transport_error(step, i, &e)?;
+                    None
                 }
             }
         };
+        let Some((http_success, response_json, http_status)) = sent else {
+            continue;
+        };
+
+        if let Some(expected) = step.assert_http_status {
+            if step.operation != "RawHttp" {
+                return Err(KmsClientError::UnexpectedError(format!(
+                    "Step {i} '{}': assert_http_status is only supported on RawHttp steps",
+                    step.operation
+                )));
+            }
+            if http_status != Some(expected) {
+                return Err(KmsClientError::UnexpectedError(format!(
+                    "Step {i} '{}': expected HTTP status {expected}, got {http_status:?}; body: {}",
+                    step.operation,
+                    serde_json::to_string(&response_json).unwrap_or_default()
+                )));
+            }
+        }
 
         // Optionally record the response for debugging / capture mode
         if std::env::var("RECORD_VECTORS").is_ok() {
@@ -1245,10 +1800,11 @@ async fn execute_steps(
                 )));
             }
             // For raw (batched) requests, verify ALL ResultStatus fields succeed
+            let step_label = format!("{i} '{}'", step.operation);
             if step.raw_request {
-                assert_all_success(&response_json, &step.operation)?;
+                assert_all_success(&response_json, &step_label)?;
             } else {
-                assert_success(&response_json, &step.operation)?;
+                assert_success(&response_json, &step_label)?;
             }
         } else {
             // Expect failure: HTTP non-2xx or ResultStatus != Success
@@ -1264,42 +1820,61 @@ async fn execute_steps(
                 }
             }
 
-            // Optionally check the specific error reason
-            if let Some(expected_reason) = &step.assert_error_reason {
+            if http_success {
+                // A KMIP response must carry an exact ResultReason for every expected failure.
+                let Some(expected_reason) = &step.assert_error_reason else {
+                    let actual_reason =
+                        find_field_in_json(&response_json, "ResultReason").unwrap_or_default();
+                    return Err(KmsClientError::UnexpectedError(format!(
+                        "Step {i} '{}': assert_success=false but 'assert_error_reason' is not set; \
+                         response ResultReason is '{actual_reason}'. \
+                         Add a ResultReason assertion to the manifest.",
+                        step.operation
+                    )));
+                };
                 let actual_reason =
                     find_field_in_json(&response_json, "ResultReason").unwrap_or_default();
-                if actual_reason != *expected_reason {
+                if !enum_value_matches(&actual_reason, expected_reason) {
                     return Err(KmsClientError::UnexpectedError(format!(
                         "Step {i} '{}': expected ResultReason='{expected_reason}', \
                          got '{actual_reason}'",
                         step.operation
                     )));
                 }
-            }
-
-            // Optionally check that the error message contains a substring
-            if let Some(expected_substr) = &step.assert_error_contains {
-                let actual_msg =
+                if let Some(expected_substr) = &step.assert_error_contains {
+                    let actual_message =
+                        find_field_in_json(&response_json, "ResultMessage").unwrap_or_default();
+                    if !actual_message.contains(expected_substr) {
+                        return Err(KmsClientError::UnexpectedError(format!(
+                            "Step {i} '{}': expected ResultMessage to contain \
+                             '{expected_substr}', got '{actual_message}'",
+                            step.operation
+                        )));
+                    }
+                }
+            } else {
+                // HTTP error responses are not KMIP ResponseMessage values, so accept either
+                // a declared ResultReason or a declared diagnostic substring.
+                let actual_reason =
+                    find_field_in_json(&response_json, "ResultReason").unwrap_or_default();
+                let actual_message =
                     find_field_in_json(&response_json, "ResultMessage").unwrap_or_default();
-                if !actual_msg.contains(expected_substr.as_str()) {
+                let matches_reason = step
+                    .assert_error_reason
+                    .as_ref()
+                    .is_some_and(|expected| actual_reason == *expected);
+                let matches_message = step
+                    .assert_error_contains
+                    .as_ref()
+                    .is_some_and(|expected| actual_message.contains(expected));
+                if !matches_reason && !matches_message && step.assert_http_status.is_none() {
                     return Err(KmsClientError::UnexpectedError(format!(
-                        "Step {i} '{}': expected ResultMessage to contain \
-                         '{expected_substr}', got '{actual_msg}'",
+                        "Step {i} '{}': HTTP error did not match assert_error_reason or \
+                         assert_error_contains; got ResultReason='{actual_reason}', \
+                         ResultMessage='{actual_message}'",
                         step.operation
                     )));
                 }
-            }
-
-            // Require at least one error assertion when assert_success=false.
-            // Without this guard, any failure would silently pass the test.
-            if step.assert_error_reason.is_none() && step.assert_error_contains.is_none() {
-                return Err(KmsClientError::UnexpectedError(format!(
-                    "Step {i} '{}': assert_success=false but neither \
-                     'assert_error_reason' nor 'assert_error_contains' is set — \
-                     refusing to accept any arbitrary error as expected. \
-                     Add an error assertion to the manifest.",
-                    step.operation
-                )));
             }
 
             // Expected failure — skip further assertions and captures
@@ -1398,19 +1973,70 @@ async fn execute_steps(
             })?;
             captures.insert(var_name.clone(), value.clone());
         }
+
+        // Capture the Nth occurrence of a repeated tag (e.g. share UIDs from CreateSplitKeyResponse)
+        for (var_name, rule) in &step.capture_nth {
+            let all = find_all_fields_in_json(&response_json, &rule.tag);
+            let value = all.get(rule.index).ok_or_else(|| {
+                KmsClientError::UnexpectedError(format!(
+                    "Step {} '{}': capture_nth '{var_name}': tag '{}' has only {} occurrence(s), \
+                     but index {} was requested",
+                    i,
+                    step.operation,
+                    rule.tag,
+                    all.len(),
+                    rule.index
+                ))
+            })?;
+            captures.insert(var_name.clone(), value.clone());
+        }
     }
 
     Ok(())
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    clippy::assertions_on_result_states
-)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_kem_packed_part() {
+        // 32-byte secret, then a 300-byte encapsulation with a two-byte LEB128 length (0xAC 0x02)
+        let mut packed = vec![32_u8];
+        packed.extend([0xAA; 32]);
+        packed.extend([0xAC, 0x02]);
+        packed.extend([0xBB; 300]);
+        let hex_data = hex::encode_upper(&packed);
+        assert_eq!(
+            kem_packed_part(&hex_data, "kem_shared_secret").unwrap(),
+            "AA".repeat(32)
+        );
+        assert_eq!(
+            kem_packed_part(&hex_data, "kem_encapsulation").unwrap(),
+            "BB".repeat(300)
+        );
+        assert_eq!(
+            kem_packed_part(&hex::encode(&packed), "kem_shared_secret").unwrap(),
+            "aa".repeat(32)
+        );
+        // unknown part, truncated and trailing data are refused
+        assert!(kem_packed_part(&hex_data, "other").is_none());
+        assert!(kem_packed_part(&hex_data[..hex_data.len() - 2], "kem_encapsulation").is_none());
+        assert!(kem_packed_part(&format!("{hex_data}00"), "kem_encapsulation").is_none());
+    }
+
+    #[test]
+    fn raw_http_body_concatenates_repeated_segments() {
+        let segment = |text: Option<&str>, hex: Option<&str>, repeat| RawSegment {
+            text: text.map(str::to_owned),
+            hex: hex.map(str::to_owned),
+            repeat,
+        };
+        let body = raw_http_body(&[segment(Some("ab"), None, 2), segment(None, Some("00ff"), 1)]);
+        assert_eq!(body.unwrap(), b"abab\x00\xff");
+        raw_http_body(&[segment(Some("ab"), Some("00"), 1)]).unwrap_err();
+        raw_http_body(&[segment(None, Some("zz"), 1)]).unwrap_err();
+    }
 
     #[test]
     fn test_find_field_in_json() {
@@ -1495,7 +2121,7 @@ mod tests {
                 ]
             }]
         });
-        assert!(assert_success(&response, "test_op").is_ok());
+        assert_success(&response, "test_op").unwrap();
     }
 
     #[test]
@@ -1866,6 +2492,20 @@ ObjectType = "SymmetricKey"
 
     #[cfg(feature = "non-fips")]
     #[tokio::test]
+    async fn test_vec_dell_data_domain() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/dell_data_domain").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_dell_san_ktp() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/dell_san_ktp").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
     async fn test_vec_veeam() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/integrations/veeam").await
@@ -2003,7 +2643,6 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/fips/asymmetric/rsa2048_pss_sha512_sign").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_eddsa_ed25519_sign() -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -2183,7 +2822,6 @@ ObjectType = "SymmetricKey"
 
     // ── Dynamic vectors: asymmetric ───────────────────────────────────────
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_eddsa_ed448_sign() -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -2226,126 +2864,122 @@ ObjectType = "SymmetricKey"
 
     // ── Dynamic vectors: PQC ──────────────────────────────────────────────
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_ml_dsa_44_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/ml_dsa_44_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_ml_dsa_65_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/ml_dsa_65_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_ml_dsa_87_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/ml_dsa_87_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_ml_kem_512_encap_decap() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/ml_kem_512_encap_decap").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_ml_kem_768_encap_decap() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/ml_kem_768_encap_decap").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_ml_kem_1024_encap_decap() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/ml_kem_1024_encap_decap").await
     }
 
-    #[cfg(feature = "non-fips")]
+    // ── PQC: Export as Raw ──────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn test_vec_ml_dsa_44_export_raw() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/asymmetric/ml_dsa_44_export_raw").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_ml_kem_768_export_raw() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/asymmetric/ml_kem_768_export_raw").await
+    }
+
     #[tokio::test]
     async fn test_vec_slh_dsa_sha2_128s_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/slh_dsa_sha2_128s_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_slh_dsa_sha2_128f_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/slh_dsa_sha2_128f_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_slh_dsa_sha2_192s_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/slh_dsa_sha2_192s_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_slh_dsa_sha2_192f_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/slh_dsa_sha2_192f_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_slh_dsa_sha2_256s_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/slh_dsa_sha2_256s_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_slh_dsa_sha2_256f_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/slh_dsa_sha2_256f_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_slh_dsa_shake_128s_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/slh_dsa_shake_128s_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_slh_dsa_shake_128f_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/slh_dsa_shake_128f_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_slh_dsa_shake_192s_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/slh_dsa_shake_192s_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_slh_dsa_shake_192f_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/slh_dsa_shake_192f_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_slh_dsa_shake_256s_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/slh_dsa_shake_256s_sign_verify").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_slh_dsa_shake_256f_sign_verify() -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -2454,16 +3088,32 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/kat/symmetric/aes256_cbc").await
     }
 
+    // The GCM KATs encrypt with a caller-chosen IV, which a FIPS build refuses (NIST SP 800-38D 9.1,
+    // FIPS 140-3 IG C.H): they run in non-FIPS builds; the `*_decrypt` vectors cover FIPS.
+    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_kat_sym_aes128_gcm() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/kat/symmetric/aes128_gcm").await
     }
 
+    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_kat_sym_aes256_gcm() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/kat/symmetric/aes256_gcm").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_sym_aes128_gcm_decrypt() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/symmetric/aes128_gcm_decrypt").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_sym_aes256_gcm_decrypt() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/symmetric/aes256_gcm_decrypt").await
     }
 
     #[cfg(feature = "non-fips")]
@@ -2502,10 +3152,19 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/kat/derive_key/hkdf_sha256").await
     }
 
+    // The 4-byte-salt PBKDF2 KATs are below the 128-bit salt minimum of NIST SP 800-132 5.1, which a
+    // FIPS build enforces: they run in non-FIPS builds; the `*_salt16` vectors cover FIPS.
+    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_kat_derive_key_pbkdf2_sha256() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/kat/derive_key/pbkdf2_sha256").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_derive_key_pbkdf2_sha256_salt16() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/derive_key/pbkdf2_sha256_salt16").await
     }
 
     // ── KAT vectors: MAC (new) ────────────────────────────────────────────
@@ -2530,10 +3189,17 @@ ObjectType = "SymmetricKey"
 
     // ── KAT vectors: symmetric (new) ─────────────────────────────────────
 
+    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_kat_sym_aes192_gcm() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/kat/symmetric/aes192_gcm").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_sym_aes192_gcm_decrypt() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/symmetric/aes192_gcm_decrypt").await
     }
 
     #[tokio::test]
@@ -2586,16 +3252,30 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/kat/derive_key/hkdf_sha512").await
     }
 
+    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_kat_derive_key_pbkdf2_sha384() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/kat/derive_key/pbkdf2_sha384").await
     }
 
+    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_kat_derive_key_pbkdf2_sha512() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/kat/derive_key/pbkdf2_sha512").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_derive_key_pbkdf2_sha384_salt16() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/derive_key/pbkdf2_sha384_salt16").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_derive_key_pbkdf2_sha512_salt16() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/derive_key/pbkdf2_sha512_salt16").await
     }
 
     // ── KAT vectors: asymmetric (new) ────────────────────────────────────
@@ -2632,6 +3312,18 @@ ObjectType = "SymmetricKey"
     async fn test_integration_mysql() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/integrations/mysql").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_sybase_ase() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/sybase_ase").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_db2_luw() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/db2_luw").await
     }
 
     #[tokio::test]
@@ -2696,9 +3388,33 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_integration_dell_data_domain() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/dell_data_domain").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_dell_san_ktp() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/dell_san_ktp").await
+    }
+
+    #[tokio::test]
     async fn test_integration_vast_data() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/integrations/vast_data").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_vast_data_5_6() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/vast_data_5_6").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_ibm_ts4300() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/ibm_ts4300").await
     }
 
     #[tokio::test]
@@ -2774,7 +3490,6 @@ ObjectType = "SymmetricKey"
 
     // ── KAT vectors: non-FIPS asymmetric ─────────────────────────────────
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_kat_asym_ed448_eddsa_sign() -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -3072,6 +3787,22 @@ ObjectType = "SymmetricKey"
             .await
     }
 
+    // A FIPS build generates AES-GCM IVs inside the module and seals with the full tag only.
+    #[cfg(not(feature = "non-fips"))]
+    #[tokio::test]
+    async fn test_neg_cp_encrypt_gcm_caller_iv_fips() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/crypto_params/encrypt_gcm_caller_iv_fips").await
+    }
+
+    #[cfg(not(feature = "non-fips"))]
+    #[tokio::test]
+    async fn test_neg_cp_encrypt_gcm_tag_length_12_fips() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/crypto_params/encrypt_gcm_tag_length_12_fips")
+            .await
+    }
+
     // MD5 is not FIPS-approved; this test documents that RSA-PSS/MD5 succeeds
     // only when the legacy OpenSSL provider is active (non-FIPS mode).
     #[cfg(feature = "non-fips")]
@@ -3131,6 +3862,12 @@ ObjectType = "SymmetricKey"
     async fn test_neg_decrypt_truncated_ciphertext() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/decrypt/decrypt_truncated_ciphertext").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_decrypt_hsm_bound_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/decrypt/decrypt_hsm_bound_key").await
     }
 
     #[tokio::test]
@@ -3208,9 +3945,87 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
-    async fn test_neg_hash_init_and_final_both_true() -> Result<(), KmsClientError> {
+    async fn test_kat_hash_sha256_init_and_final_single_part() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        run_test_vector("test_data/vectors/negative/hash/hash_init_and_final_both_true").await
+        run_test_vector("test_data/vectors/kat/hash/sha256_init_and_final_single_part").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_hash_unknown_correlation_value() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/hash/hash_unknown_correlation_value").await
+    }
+
+    // ── Multi-part (streaming) operations: KMIP 2.1 §6.1 ─────────────────
+
+    #[tokio::test]
+    async fn test_kat_hash_sha256_multi_part() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/hash/sha256_multi_part").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_mac_hmac_sha256_multi_part() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/mac/hmac_sha256_multi_part").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_mac_aes128_cmac() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/mac/aes128_cmac").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_mac_aes128_cmac_multi_part() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/mac/aes128_cmac_multi_part").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_mac_aes128_gmac_verify() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/mac/aes128_gmac_verify").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_mac_aes256_cmac() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/mac/aes256_cmac").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_mac_aes192_cmac() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/mac/aes192_cmac").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_mac_aes256_gmac_verify() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/mac/aes256_gmac_verify").await
+    }
+
+    // A caller-chosen GMAC IV is refused in a FIPS build (SP 800-38D 9.1, IG C.H).
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_kat_mac_aes128_gmac_caller_iv() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/mac/aes128_gmac_caller_iv").await
+    }
+
+    // 64-bit IV (OASIS CS-BC-M-GCM-3-21) and caller-chosen IV: non-FIPS only, like the single-part GCM KATs.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_kat_symmetric_aes128_gcm_multi_part() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/symmetric/aes128_gcm_multi_part").await
+    }
+
+    #[tokio::test]
+    async fn test_kat_symmetric_aes128_gcm_multi_part_decrypt() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/kat/symmetric/aes128_gcm_multi_part_decrypt").await
     }
 
     // ── Negative tests: derive key edge cases ───────────────────────────
@@ -3222,10 +4037,37 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_derive_key_nist800_108c_database_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/negative/derive_key/derive_key_nist800_108c_database_key",
+        )
+        .await
+    }
+
+    #[tokio::test]
     async fn test_neg_derive_key_negative_iterations() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/derive_key/derive_key_negative_iterations")
             .await
+    }
+
+    #[tokio::test]
+    async fn test_neg_derive_key_preactive_base() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/derive_key/derive_key_preactive_base").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_derive_key_no_usage_mask() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/derive_key/derive_key_no_usage_mask").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_derive_key_unsupported_method() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/derive_key/derive_key_unsupported_method").await
     }
 
     // ── Negative tests: lifecycle edge cases ────────────────────────────
@@ -3334,6 +4176,14 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/negative/certify/invalid_object_type").await
     }
 
+    // The vector creates an ECDH CA key pair without a FIPS-compatible usage mask, like `certify_chain`.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_neg_certify_policy_oid_two_arcs() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/certify/policy_oid_two_arcs").await
+    }
+
     #[tokio::test]
     async fn test_neg_spec_certify_item_not_found() -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -3359,21 +4209,15 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
-    async fn test_neg_spec_create_invalid_field() -> Result<(), KmsClientError> {
+    async fn test_neg_spec_create_feature_not_supported() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        run_test_vector("test_data/vectors/negative/create/invalid_field").await
+        run_test_vector("test_data/vectors/negative/create/feature_not_supported").await
     }
 
     #[tokio::test]
     async fn test_neg_spec_create_invalid_message() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/create/invalid_message").await
-    }
-
-    #[tokio::test]
-    async fn test_neg_spec_create_read_only_attribute() -> Result<(), KmsClientError> {
-        crate::init_test_logging();
-        run_test_vector("test_data/vectors/negative/create/read_only_attribute").await
     }
 
     #[tokio::test]
@@ -3389,9 +4233,9 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
-    async fn test_neg_spec_create_key_pair_invalid_message() -> Result<(), KmsClientError> {
+    async fn test_neg_spec_create_key_pair_invalid_field() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        run_test_vector("test_data/vectors/negative/create_key_pair/invalid_message").await
+        run_test_vector("test_data/vectors/negative/create_key_pair/invalid_field").await
     }
 
     #[tokio::test]
@@ -3513,6 +4357,18 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_spec_import_object_already_exists() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/import/object_already_exists").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_spec_import_invalid_field() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/import/invalid_field").await
+    }
+
+    #[tokio::test]
     async fn test_neg_spec_mac_item_not_found() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/mac/item_not_found").await
@@ -3582,6 +4438,12 @@ ObjectType = "SymmetricKey"
     async fn test_neg_spec_set_attribute_read_only_attribute() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/set_attribute/read_only_attribute").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_set_attribute_readonly_initial_date() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/set_attribute/readonly_initial_date").await
     }
 
     #[tokio::test]
@@ -3817,49 +4679,42 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/fips/kmip_operations/rekey_keypair_rsa4096").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_rekey_keypair_ml_kem_512() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/rekey_keypair_ml_kem_512").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_rekey_keypair_ml_kem_768() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/rekey_keypair_ml_kem_768").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_rekey_keypair_ml_kem_1024() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/rekey_keypair_ml_kem_1024").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_rekey_keypair_ml_dsa_44() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/rekey_keypair_ml_dsa_44").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_rekey_keypair_ml_dsa_65() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/rekey_keypair_ml_dsa_65").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_rekey_keypair_ml_dsa_87() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/rekey_keypair_ml_dsa_87").await
     }
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_rekey_keypair_slh_dsa_sha2_128f() -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -3933,7 +4788,6 @@ ObjectType = "SymmetricKey"
 
     // ── Non-FIPS ReKeyKeyPair vectors ───────────────────────────────────
 
-    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_rekey_keypair_ed25519() -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -3945,6 +4799,13 @@ ObjectType = "SymmetricKey"
     async fn test_vec_rekey_keypair_x25519() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/non-fips/rekey_keypair_x25519").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_derive_key_x25519() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/non-fips/derive_key_x25519").await
     }
 
     #[cfg(feature = "non-fips")]
@@ -3975,6 +4836,13 @@ ObjectType = "SymmetricKey"
     async fn test_vec_certify_revoke_validate() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/certify_revoke_validate").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_crl_validation_lifecycle() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/crl_validation_lifecycle").await
     }
 
     // ── KMIP operations: ReCertify ──────────────────────────────────────
@@ -4025,6 +4893,15 @@ ObjectType = "SymmetricKey"
     async fn test_vec_locate_by_tag() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/locate_by_tag").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_locate_custom_attributes_date_range() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/locate_custom_attributes_date_range",
+        )
+        .await
     }
 
     // ── Access control: owner/user certificate identities ───────────────
@@ -4135,7 +5012,6 @@ ObjectType = "SymmetricKey"
 
     #[cfg(feature = "non-fips")]
     #[tokio::test]
-    #[ignore = "test vector data not yet generated — run with RECORD_VECTORS=1"]
     async fn test_vec_create_split_key_xor() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/create_split_key_xor").await
@@ -4145,7 +5021,6 @@ ObjectType = "SymmetricKey"
 
     #[cfg(feature = "non-fips")]
     #[tokio::test]
-    #[ignore = "test vector data not yet generated — run with RECORD_VECTORS=1"]
     async fn test_vec_create_split_key_threshold_too_low() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/create_split_key_threshold_too_low").await
@@ -4153,11 +5028,45 @@ ObjectType = "SymmetricKey"
 
     #[cfg(feature = "non-fips")]
     #[tokio::test]
-    #[ignore = "test vector data not yet generated — run with RECORD_VECTORS=1"]
     async fn test_vec_create_split_key_parts_less_than_threshold() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/create_split_key_parts_less_than_threshold")
             .await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_create_split_key_item_not_found() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/create_split_key_item_not_found").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_create_split_key_no_unique_identifier() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/create_split_key_no_unique_identifier").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_create_split_key_object_type_mismatch() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/create_split_key_object_type_mismatch").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_join_split_key_not_a_split_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/join_split_key_not_a_split_key").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_join_split_key_too_few_shares() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/join_split_key_too_few_shares").await
     }
 
     // ── HSM + KEK vectors ─────────────────────────────────────────────────
@@ -4166,6 +5075,12 @@ ObjectType = "SymmetricKey"
     async fn test_vec_hsm_kek_encrypt_decrypt() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/hsm/kek_encrypt_decrypt").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_hsm_kek_import_ed25519() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/hsm/kek_import_ed25519").await
     }
 
     #[tokio::test]
@@ -4309,6 +5224,14 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/hsm/resident_keyset_no_kek_encrypt_gen_select").await
     }
 
+    // ── HSM Negative: validity dates ──────────────────────────────────────
+
+    #[tokio::test]
+    async fn test_vec_hsm_resident_validity_dates_rejected() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/hsm/resident_validity_dates_rejected").await
+    }
+
     // ── HSM Negative: Keyset name constraints ─────────────────────────────
 
     #[tokio::test]
@@ -4348,6 +5271,12 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_vec_hsm_resident_aes256_get_hsm_label() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/hsm/resident_aes256_get_hsm_label").await
+    }
+
+    #[tokio::test]
     async fn test_vec_hsm_resident_rsa4096_create_sign() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/hsm/resident_rsa4096_create_sign").await
@@ -4368,15 +5297,35 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    #[cfg(feature = "non-fips")]
     async fn test_vec_hsm_resident_rsa2048_encrypt_oaep_sha1() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/hsm/resident_rsa2048_encrypt_oaep_sha1").await
     }
 
+    /// Whether the HSM under test is the Idemia simulator in `SECURITY_LEVEL=FIPS`
+    /// (`test_hsm_idemia.ps1` exports `HSM_SECURITY_LEVEL`). Its FIPS profile offers neither raw
+    /// `CKM_RSA_PKCS` at use nor `CKM_SHA1_RSA_PKCS`, whatever the KMS build; the vectors that
+    /// need them run a counterpart asserting the HSM refusal instead.
+    #[cfg(feature = "non-fips")]
+    fn idemia_simulator_is_fips() -> bool {
+        std::env::var("HSM_MODEL").as_deref() == Ok("idemia_sphere")
+            && std::env::var("HSM_SECURITY_LEVEL").as_deref() == Ok("FIPS")
+    }
+
+    // SP 800-131A r2 Table 5: RSA PKCS#1 v1.5 encryption is disallowed, so a FIPS build refuses it.
+    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_hsm_resident_rsa2048_encrypt_pkcs1v15() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        run_test_vector("test_data/vectors/hsm/resident_rsa2048_encrypt_pkcs1v15").await
+        if idemia_simulator_is_fips() {
+            run_test_vector(
+                "test_data/vectors/hsm/resident_rsa2048_encrypt_pkcs1v15_fips_simulator",
+            )
+            .await
+        } else {
+            run_test_vector("test_data/vectors/hsm/resident_rsa2048_encrypt_pkcs1v15").await
+        }
     }
 
     // ── HSM Resident: Signing ────────────────────────────────────────────
@@ -4388,9 +5337,14 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    #[cfg(feature = "non-fips")]
     async fn test_vec_hsm_resident_rsa2048_sign_sha1() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        run_test_vector("test_data/vectors/hsm/resident_rsa2048_sign_sha1").await
+        if idemia_simulator_is_fips() {
+            run_test_vector("test_data/vectors/hsm/resident_rsa2048_sign_sha1_fips_simulator").await
+        } else {
+            run_test_vector("test_data/vectors/hsm/resident_rsa2048_sign_sha1").await
+        }
     }
 
     #[tokio::test]
@@ -4421,21 +5375,21 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
-    async fn test_vec_hsm_resident_ec_p256_rejected() -> Result<(), KmsClientError> {
+    async fn test_vec_hsm_resident_ec_p256_created() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        run_test_vector("test_data/vectors/hsm/resident_ec_p256_rejected").await
+        run_test_vector("test_data/vectors/hsm/resident_ec_p256_created").await
     }
 
     #[tokio::test]
-    async fn test_vec_hsm_resident_ec_p384_rejected() -> Result<(), KmsClientError> {
+    async fn test_vec_hsm_resident_ec_p384_created() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        run_test_vector("test_data/vectors/hsm/resident_ec_p384_rejected").await
+        run_test_vector("test_data/vectors/hsm/resident_ec_p384_created").await
     }
 
     #[tokio::test]
-    async fn test_vec_hsm_resident_ed25519_rejected() -> Result<(), KmsClientError> {
+    async fn test_vec_hsm_resident_ed25519_created() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        run_test_vector("test_data/vectors/hsm/resident_ed25519_rejected").await
+        run_test_vector("test_data/vectors/hsm/resident_ed25519_created").await
     }
 
     #[tokio::test]
@@ -4769,6 +5723,17 @@ ObjectType = "SymmetricKey"
             .await
     }
 
+    // ─── Keyset Locate by structured Rotate Name (binary TTLV, #1645) ────
+
+    #[tokio::test]
+    async fn test_vec_keyset_locate_structured_rotate_name() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/keyset_locate_structured_rotate_name",
+        )
+        .await
+    }
+
     // ─── ReCertify gaps ──────────────────────────────────────────────────
 
     // The CreateKeyPair step uses ECDH + mask in CommonAttributes, consistent
@@ -4781,6 +5746,353 @@ ObjectType = "SymmetricKey"
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/recertify_old_cert_stays_active")
             .await
+    }
+
+    // ── Negative tests: robustness (malformed input, resource bounds) ──
+
+    #[tokio::test]
+    async fn test_neg_robust_json_truncated() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/json_truncated").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_json_nesting_over_serde_limit() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/json_nesting_over_serde_limit").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_json_ttlv_nesting_55() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/json_ttlv_nesting_55").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_json_invalid_utf8() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/json_invalid_utf8").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_json_wrong_content_type() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/json_wrong_content_type").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_json_body_over_payload_limit() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/json_body_over_payload_limit").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_json_bytestring_not_hex() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/json_bytestring_not_hex").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_json_integer_overflow() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/json_integer_overflow").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_json_datetime_out_of_range() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/json_datetime_out_of_range").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_json_bigint_1mib() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/json_bigint_1mib").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_bin_truncated() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/bin_truncated").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_bin_length_overflow() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/bin_length_overflow").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_bin_depth_65() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/bin_depth_65").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_bin_item_count_over_limit() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/bin_item_count_over_limit").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_bin_bigint_length_7() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/bin_bigint_length_7").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_bin_unknown_item_type() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/bin_unknown_item_type").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_bin_boolean_value_2() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/bin_boolean_value_2").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_bin_integer_length_5() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/bin_integer_length_5").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_bin_textstring_invalid_utf8() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/bin_textstring_invalid_utf8").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_msg_batch_count_mismatch() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/msg_batch_count_mismatch").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_msg_batch_items_over_limit() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/msg_batch_items_over_limit").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_msg_undo_items_over_limit() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/msg_undo_items_over_limit").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_msg_max_response_size_negative() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/msg_max_response_size_negative")
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_msg_response_too_large() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/msg_response_too_large").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_msg_hashed_password_credential() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/msg_hashed_password_credential")
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_msg_critical_extension() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/msg_critical_extension").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_rng_retrieve_bounds() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/rng_retrieve_bounds").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_derive_key_pbkdf2_iterations_over_max() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/negative/robustness/derive_key_pbkdf2_iterations_over_max",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_create_aes_length_over_max() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/create_aes_length_over_max").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_create_rsa_modulus_over_max() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/create_rsa_modulus_over_max").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_register_rsa_modulus_oversized() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/register_rsa_modulus_oversized")
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_validate_chain_over_max() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/validate_chain_over_max").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_multipart_sign_over_budget() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/multipart_sign_over_budget").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_multipart_correlation_value_bad_length() -> Result<(), KmsClientError>
+    {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/negative/robustness/multipart_correlation_value_bad_length",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_neg_robust_import_garbage_pkcs8_4mib() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/robustness/import_garbage_pkcs8_4mib").await
+    }
+
+    // ── Negative tests: security (cross-tenant, export, tickets, roles) ──
+
+    #[tokio::test]
+    async fn test_neg_sec_sensitive_plaintext_get() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/sensitive_plaintext_get").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_sensitive_get_kmip_1_x() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/sensitive_get_kmip_1_x").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_not_extractable_get_export_wrap() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/not_extractable_get_export_wrap").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_delete_last_name() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/delete_last_name").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_get_x509_public_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/get_x509_public_key").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_system_tag_rejected() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/system_tag_rejected").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_deactivation_date_state_guard() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/deactivation_date_state_guard")
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_vec_validate_norevavail_with_crldp() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/validate_norevavail_with_crldp")
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_vec_create_split_key_sensitive() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/create_split_key_sensitive").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_import_replace_existing_foreign() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/import_replace_existing_foreign").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_locate_cross_tenant() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/locate_cross_tenant").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_foreign_key_operations_hidden() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/foreign_key_operations_hidden").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_tag_handle_cross_tenant() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/tag_handle_cross_tenant").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_ticket_bound_to_user() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/ticket_bound_to_user").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_ticket_forged() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/ticket_forged").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_ticket_request_count_exhausted() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/ticket_request_count_exhausted").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_constraints_enforced() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/constraints_enforced").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_operator_set_constraints_denied() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/operator_set_constraints_denied").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_multipart_correlation_value_theft() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/multipart_correlation_value_theft")
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_wrap_with_unusable_kek() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/wrap_with_unusable_kek").await
     }
 
     // ── Auto-discovered KMIP version-matrix vectors ─────────────────────────

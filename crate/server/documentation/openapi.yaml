@@ -17,6 +17,9 @@ info:
 
     Public endpoints (`/health`, `/version`, `/swagger`, `/openapi.yaml`) require no authentication.
 
+    Error responses that do not document another media type carry the reason as
+    `text/plain; charset=utf-8`, with `X-Content-Type-Options: nosniff`.
+
 servers:
   - url: /
     description: Current server
@@ -30,6 +33,17 @@ tags:
     description: Access-control and permission management for KMS objects
   - name: Server
     description: Server information and HSM status
+  - name: Certificates
+    description: X.509 certificate lifecycle — CRL generation, OCSP status (RFC 6960)
+  - name: SSH Certificates
+    description: Short-lived OpenSSH user certificates signed by a KMS-managed software or HSM key
+  - name: Secrets
+    description: Authenticated secret-generation utilities
+  - name: Enrollment
+    description: |
+      Automated certificate enrollment for IoT and MDM-managed devices — EST (RFC 7030) and
+      SCEP (RFC 8894). Enabled with `est_enabled` / `scep_enabled`; issuance is constrained by
+      the `[templates.<name>]` certificate templates.
   - name: REST Crypto API
     description: Simplified JWE/JWS/HMAC REST API built on top of KMIP keys
   - name: Google CSE
@@ -55,6 +69,12 @@ tags:
       Vault-compatible PKI secrets engine (intermediate CA certificate signing).
       Enabled only when `vault_api_enabled = true` in server config.
       All endpoints require a valid `X-Vault-Token` header.
+  - name: Vault KV
+    description: |
+      Vault KV v2-compatible secret store backed by KMIP `SecretData` objects.
+      Enabled when `kv_enabled = true`. The paths below use the default `kv` mount
+      (configurable with `kv_mount`) and are served both as `/kv/...` and as
+      `/v1/kv/...`: `vault` and `bao` always send the `/v1` prefix.
 
 components:
   securitySchemes:
@@ -66,6 +86,20 @@ components:
     mtls:
       type: mutualTLS
       description: Client certificate presented during TLS handshake
+    uiSession:
+      type: apiKey
+      in: cookie
+      name: auth_session
+      description: KMS browser session established by UI login
+    authVerifierSession:
+      type: apiKey
+      in: cookie
+      name: _ea_
+      description: Auth Verifier SAML browser session for the configured realm
+    basicAuth:
+      type: http
+      scheme: basic
+      description: HTTP Basic bootstrap credentials of EST `simpleenroll` (`est_require_client_cert = false`, TLS required)
     vaultToken:
       type: apiKey
       in: header
@@ -302,6 +336,9 @@ components:
         - dir
         - RSA-OAEP
         - RSA-OAEP-256
+        - ECDH-ES
+        - ECDH-ES+A128KW
+        - ECDH-ES+A256KW
         - RS256
         - RS384
         - RS512
@@ -344,6 +381,13 @@ components:
         aad:
           type: string
           description: Additional Authenticated Data encoded as base64url (optional)
+        cek_kid:
+          type: string
+          description: >
+            KMS UID of an AES key used as the CEK instead of a random one; RSA-OAEP /
+            RSA-OAEP-256 only. The key leaves the KMS wrapped under `kid`, as by a KMIP
+            Export: the wrapping key needs the WrapKey usage and the OAEP hashes must pass
+            the KMIP algorithm policy.
       example:
         kid: 550e8400-e29b-41d4-a716-446655440000
         alg: dir
@@ -377,7 +421,17 @@ components:
     DecryptRequest:
       type: object
       required: [protected, iv, ciphertext, tag]
-      description: JWE Flattened JSON Serialization (RFC 7516 §7.2.2) — the `kid` is read from the protected header
+      description: |
+        JWE Flattened JSON Serialization (RFC 7516 §7.2.2) — the `kid` is read from the
+        protected header.
+
+        For `alg: "ECDH-ES"` / `"ECDH-ES+A128KW"` / `"ECDH-ES+A256KW"` (RFC 7518 §4.6), the
+        protected header must additionally contain `epk` (the sender's ephemeral public key
+        JWK: `kty=EC` with `crv`/`x`/`y`, or non-FIPS `kty=OKP` with `crv=X25519`/`x`), and may
+        contain `apu`/`apv` (PartyUInfo/PartyVInfo, base64url). `kid` must reference an EC
+        (P-256/P-384/P-521, FIPS-available) or non-FIPS X25519 key authorized for
+        `KeyAgreement` usage. `encrypted_key` must be absent/empty for bare `ECDH-ES`, and
+        present/non-empty for the `+A128KW`/`+A256KW` variants.
       properties:
         protected:
           type: string
@@ -503,7 +557,15 @@ components:
     KeyCreateRequest:
       type: object
       required: [kty]
-      description: Generate a new key. Import is not yet supported (returns 400).
+      description: |
+        Generate a new key, or import an existing one by supplying its private
+        key material (e.g. `k`, `d`, or `p`/`q` depending on `kty`), or a public-only
+        RSA key (`n` and `e` without `d`, stored as a public key usable for encryption).
+
+        For ECDH-ES key agreement (RFC 7518 §4.6), set `alg` to `ECDH-ES`,
+        `ECDH-ES+A128KW`, or `ECDH-ES+A256KW`:
+        - `kty: EC` with `crv: P-256`, `P-384`, or `P-521` (FIPS-available).
+        - `kty: OKP` with `crv: X25519` (non-FIPS builds only).
       properties:
         kty:
           type: string
@@ -511,11 +573,13 @@ components:
           enum: [oct, EC, RSA, OKP]
         alg:
           type: string
-          description: JOSE algorithm this key will be used for (infers key_ops if omitted)
+          description: >
+            JOSE algorithm this key will be used for (infers key_ops if omitted).
+            For key-agreement keys, one of `ECDH-ES`, `ECDH-ES+A128KW`, `ECDH-ES+A256KW`.
         crv:
           type: string
           description: Elliptic curve or OKP curve name
-          enum: [P-256, P-384, P-521, Ed25519]
+          enum: [P-256, P-384, P-521, Ed25519, X25519]
         bits:
           type: integer
           description: RSA key size in bits (default 2048)
@@ -524,7 +588,13 @@ components:
           type: array
           items:
             type: string
-          description: JWK key_ops — inferred from `alg` if absent
+          description: >
+            JWK key_ops — inferred from `alg` if absent. For a public-only RSA import
+            (`n` and `e` without `d`) the permitted values are `encrypt`, `wrapKey` and
+            `verify` (default `encrypt` + `verify`).
+        kid:
+          type: string
+          description: Caller-chosen KMS unique identifier (import only)
       examples:
         symmetric_aes256:
           summary: AES-256 symmetric key for AES-GCM encryption
@@ -535,6 +605,12 @@ components:
         rsa_2048:
           summary: RSA-2048 key for RS256 signing
           value: {kty: RSA, bits: 2048, alg: RS256}
+        ec_p256_ecdh_es:
+          summary: EC P-256 key for ECDH-ES key agreement (FIPS-available)
+          value: {kty: EC, crv: P-256, alg: ECDH-ES}
+        okp_x25519_ecdh_es:
+          summary: OKP X25519 key for ECDH-ES+A256KW key agreement (non-FIPS only)
+          value: {kty: OKP, crv: X25519, alg: ECDH-ES+A256KW}
 
     KeyCreateResponse:
       type: object
@@ -1464,18 +1540,132 @@ components:
           type: string
           description: Human-readable error description
 
+    # ── Vault KV / Transit / PKI ──────────────────────────────────────────────
+
+    KvPutRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          additionalProperties: true
+          description: Secret key/value pairs.
+        options:
+          type: object
+          properties:
+            ttl:
+              type: string
+              description: Optional positive TTL such as `30s`, `5m`, `1h`, `2d` or bare seconds (`900`); zero or negative values are rejected. Expiry is
+                enforced on read even when the sweep is disabled.
+            cas:
+              type: integer
+              format: uint64
+              description: Check-and-set. `0` writes only if the path does not exist; `N` only if the current version is `N`. A mismatch returns `400`;
+                a lost race returns `409`.
+            expected_owner:
+              type: string
+              minLength: 1
+              description: Owner the caller expects the path to have. Required, with an `Import` grant, to write a path owned by another identity; on a
+                new path it must name the caller.
+
+    KvPutResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [version, created_time, deletion_time, destroyed]
+          properties:
+            version:
+              type: integer
+              format: uint64
+            created_time:
+              type: string
+              format: date-time
+            deletion_time:
+              type: string
+            destroyed:
+              type: boolean
+
+    KvSecretResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [data, metadata]
+          properties:
+            data:
+              type: object
+              additionalProperties: true
+            metadata:
+              $ref: '#/components/schemas/KvVersionMetadata'
+
+    KvVersionMetadata:
+      type: object
+      required: [version, created_time, deletion_time, destroyed]
+      properties:
+        version:
+          type: integer
+          format: uint64
+        created_time:
+          type: string
+          format: date-time
+        deletion_time:
+          type: string
+        destroyed:
+          type: boolean
+
+    KvMetadataResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [current_version, oldest_version, created_time, updated_time, versions]
+          properties:
+            current_version:
+              type: integer
+              format: uint64
+            oldest_version:
+              type: integer
+              format: uint64
+            created_time:
+              type: string
+              format: date-time
+            updated_time:
+              type: string
+              format: date-time
+            versions:
+              type: object
+              additionalProperties:
+                $ref: '#/components/schemas/KvVersionMetadata'
+
+    KvListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [keys]
+          properties:
+            keys:
+              type: array
+              items:
+                type: string
+
     # ── Vault Transit / PKI ───────────────────────────────────────────────────
 
     CreateTransitKeyRequest:
       type: object
-      required: [type]
       properties:
         type:
           type: string
+          default: aes256-gcm96
           description: |
             Key algorithm and size. Supported values:
-            `ecdsa-p256`, `ecdsa-p384`, `rsa-2048`, `rsa-4096`.
-            Non-FIPS only: `ed25519`, `ml-dsa-65`.
+            `aes256-gcm96` (encryption, default), `ecdsa-p256`, `ecdsa-p384`,
+            `rsa-2048`, `rsa-4096`. Non-FIPS only: `ed25519`, `ml-dsa-65`.
           example: ecdsa-p256
         exportable:
           type: boolean
@@ -1526,13 +1716,21 @@ components:
           example: true
         latest_version:
           type: integer
-          description: Current key version (always `1` — in-place rotation is not supported).
+          description: |
+            Current key version. Always `1` for asymmetric keys; incremented by
+            `POST /keys/{name}/rotate` for `aes256-gcm96` keys.
           example: 1
         keys:
           type: object
-          description: Map of version number string to key version metadata.
+          description: |
+            Map of version number string to key version metadata. Asymmetric keys map
+            to a `TransitKeyVersion`; `aes256-gcm96` keys map to the creation time as a
+            Unix timestamp (as in Vault).
           additionalProperties:
-            $ref: '#/components/schemas/TransitKeyVersion'
+            oneOf:
+              - $ref: '#/components/schemas/TransitKeyVersion'
+              - type: integer
+                format: int64
           example:
             '1':
               public_key: "-----BEGIN PUBLIC KEY-----\nMFkwE...\n-----END PUBLIC KEY-----\n"
@@ -1562,6 +1760,72 @@ components:
       properties:
         data:
           $ref: '#/components/schemas/TransitKeyListData'
+
+    EncryptTransitRequest:
+      type: object
+      required: [plaintext]
+      properties:
+        plaintext:
+          type: string
+          description: Base64-encoded plaintext.
+          example: c2VjcmV0
+        key_version:
+          type: integer
+          description: Key version to encrypt with. Defaults to the latest version.
+        associated_data:
+          type: string
+          description: Base64-encoded AEAD associated data; must be supplied again on decrypt.
+        context:
+          type: string
+          description: Not supported (derived keys); any non-empty value is rejected with `400`.
+        batch_input:
+          description: Not supported; any value is rejected with `400`.
+
+    EncryptTransitResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [ciphertext, key_version]
+          properties:
+            ciphertext:
+              type: string
+              description: '`vault:v{version}:` followed by base64(nonce (12 bytes) || ciphertext || tag (16 bytes)).'
+              example: vault:v1:8SDd3WHDOjf7mq69CyCqYjBXAiQQAVZRkFM13ok481zoCmHnSeDX9vyf7w==
+            key_version:
+              type: integer
+              example: 1
+
+    DecryptTransitRequest:
+      type: object
+      required: [ciphertext]
+      properties:
+        ciphertext:
+          type: string
+          description: Ciphertext returned by the encrypt endpoint.
+          example: vault:v1:8SDd3WHDOjf7mq69CyCqYjBXAiQQAVZRkFM13ok481zoCmHnSeDX9vyf7w==
+        associated_data:
+          type: string
+          description: Base64-encoded AEAD associated data used at encryption.
+        context:
+          type: string
+          description: Not supported (derived keys); any non-empty value is rejected with `400`.
+        batch_input:
+          description: Not supported; any value is rejected with `400`.
+
+    DecryptTransitResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [plaintext]
+          properties:
+            plaintext:
+              type: string
+              description: Base64-encoded plaintext.
+              example: c2VjcmV0
 
     SignTransitRequest:
       type: object
@@ -1727,9 +1991,23 @@ paths:
       tags: [Public]
       summary: Health check
       description: >
-        Returns the global UP/DOWN status and per-dependency (database) status.
+        Returns global UP/DEGRADED/DOWN status and per-dependency status and latency.
+        A failed database reports DOWN; a failed HSM, or a KMIP socket server that has stopped,
+        reports DEGRADED. The HSM check reflects the
+        PKCS#11 library's answer, and some libraries (e.g. Crypt2pay) do not report an unreachable device.
+        Each HSM slot is probed with a 2 second limit; a slot that does not answer in time is reported
+        DOWN, and at most one probe per slot runs at a time. The database check has the same 2 second limit.
+        A DEGRADED node answers HTTP 200, or HTTP 503 with `strict=true`.
         Used by load balancers and service dependency checks.
       operationId: getHealth
+      parameters:
+        - name: strict
+          in: query
+          required: false
+          description: Answer HTTP 503 for a DEGRADED node too, so that a load balancer removes it from its pool.
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
           description: Server and all dependencies are healthy
@@ -1740,7 +2018,7 @@ paths:
                 properties:
                   status:
                     type: string
-                    enum: [UP, DOWN]
+                    enum: [UP, DEGRADED, DOWN]
                   latency_ms:
                     type: integer
                   dependencies:
@@ -1754,15 +2032,59 @@ paths:
                           status:
                             type: string
                             enum: [UP, DOWN]
+                          latency_ms:
+                            type: integer
                           message:
                             type: string
+                            description: >
+                              Only when DOWN. A fixed text, never the detail of the error, which is written
+                              to the server log: `database check failed (details in the server log)` or
+                              `no answer within 2000 ms`.
+                      hsm:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            name:
+                              type: string
+                            status:
+                              type: string
+                              enum: [UP, DOWN]
+                            latency_ms:
+                              type: integer
+                            message:
+                              type: string
+                              description: >
+                                Only when DOWN. A fixed text prefixed with `slot <id>: `, never the detail of
+                                the error, which is written to the server log:
+                                `the HSM returned an error (details in the server log)`,
+                                `no answer within 2000 ms` or
+                                `the previous probe is still waiting for the HSM`.
+                      kmip:
+                        type: object
+                        description: Only present when the KMIP socket server is enabled.
+                        properties:
+                          name:
+                            type: string
+                          status:
+                            type: string
+                            enum: [UP, DOWN]
+                          latency_ms:
+                            type: integer
+                          message:
+                            type: string
+                            description: >
+                              Only when DOWN: `the KMIP socket server is not running (details in the server log)`.
               example:
                 status: UP
                 latency_ms: 3
                 dependencies:
-                  database: {name: sqlite, status: UP}
+                  database: {name: sqlite, status: UP, latency_ms: 1}
+                  hsm:
+                    - {name: hsm::utimaco, status: UP, latency_ms: 2}
+                  kmip: {name: kmip, status: UP, latency_ms: 0}
         '503':
-          description: One or more dependencies are DOWN
+          description: Database is DOWN, or the node is DEGRADED and `strict=true` was requested
 
   /version:
     get:
@@ -1777,7 +2099,7 @@ paths:
             application/json:
               schema:
                 type: string
-              example: '"5.x.y (OpenSSL 3.6.2 6 Apr 2025-FIPS)"'
+              example: '"5.x.y (OpenSSL 3.6.5 6 Apr 2025-FIPS)"'
 
   /openapi.yaml:
     get:
@@ -2253,7 +2575,941 @@ paths:
                 items:
                   type: object
 
+  /cluster/status:
+    get:
+      tags: [Server]
+      summary: Cluster status
+      description: Returns live nodes, their last heartbeat and version, and the elected leader.
+      operationId: getClusterStatus
+      security:
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: Cluster status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nodes, leader]
+                properties:
+                  nodes:
+                    type: array
+                    items:
+                      type: object
+                      required: [node_id, version, last_heartbeat, leader]
+                      properties:
+                        node_id:
+                          type: string
+                        version:
+                          type: string
+                        last_heartbeat:
+                          type: integer
+                          format: int64
+                        leader:
+                          type: boolean
+                  leader:
+                    type: [string, 'null']
+
+  /support/bundle:
+    get:
+      tags: [Server]
+      summary: Support bundle
+      description: |
+        Returns a gzip-compressed tar archive to send to Eviden support: manifest, redacted server
+        configuration, health, cluster and HSM status, and the newest rolling log files. Secrets are
+        removed; user identities, e-mail and IP addresses are pseudonymized. Requires an active Crypto Officer.
+      operationId: getSupportBundle
+      security:
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: Support bundle archive (.tar.gz)
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: The caller is not an active Crypto Officer
+
+  # ── Certificates ─────────────────────────────────────────────────────────────
+
+  /certificates/{issuer_id}/crl:
+    get:
+      tags: [Certificates]
+      summary: Generate a fresh CRL (signs with CA private key)
+      description: |
+        Signs a fresh X.509 v2 Certificate Revocation List (CRL) for the CA identified
+        by `issuer_id` and returns it immediately.
+
+        **Why authentication is required**: generating a CRL uses the CA private key to
+        produce a cryptographic signature.  The caller must be authenticated so the server
+        can verify they have read access to the CA key via the normal object-level ACL.
+        No special role (Crypto Officer or otherwise) is required — any authenticated user
+        with access to the CA certificate may request its CRL.
+
+        The generated CRL is also persisted to the database and served by the public
+        distribution endpoint `GET /public/certificates/{issuer_id}/crl`.
+
+        **CRL content is public information** (RFC 5280 §3): it lists revoked certificate
+        serial numbers and contains no private key material.  Authentication here protects
+        the CA private key from being used as a signing oracle by unauthenticated callers.
+
+        Supported output formats:
+        - **DER** (default, `application/pkix-crl`, RFC 2585 §3)
+        - **PEM** (`application/x-pem-file`)
+      operationId: getCrl
+      security:
+        - bearerAuth: []
+        - mtls: []
+      parameters:
+        - name: issuer_id
+          in: path
+          required: true
+          description: KMIP unique identifier of the issuer certificate object
+          schema:
+            type: string
+        - name: format
+          in: query
+          required: false
+          description: Output format — `der` (default, RFC 2585) or `pem`
+          schema:
+            type: string
+            enum: [der, pem]
+            default: der
+        - name: validity_days
+          in: query
+          required: false
+          description: 'CRL validity period in days, 1–365 (default: server-configured value, typically 7)'
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 365
+            default: 7
+      responses:
+        '200':
+          description: |
+            Fresh signed CRL in the requested format.
+            Content-Type is `application/pkix-crl` for DER or `application/x-pem-file` for PEM.
+          content:
+            application/pkix-crl:
+              schema:
+                type: string
+                format: binary
+            application/x-pem-file:
+              schema:
+                type: string
+                example: |
+                  -----BEGIN X509 CRL-----
+                  MIIBpDCBjQIBATANBgkqhkiG9w0BAQsFADARMQ8wDQYDVQQDDAZSb290Q0EX
+                  ...
+                  -----END X509 CRL-----
+        '401':
+          description: Unauthorized — missing or invalid credentials
+        '404':
+          description: Issuer certificate not found or caller lacks read access to the CA key
+        '422':
+          description: Invalid request — e.g. unsupported `format` value or `validity_days` above 365
+        '500':
+          description: Internal server error — CRL generation failed
+
+  /certificates/csr:
+    post:
+      tags: [Certificates]
+      summary: Generate a PKCS#10 CSR signed by a private key held by the KMS
+      description: |
+        Builds a PKCS#10 certificate signing request for the private key `private_key_id`
+        and signs it with that key. The private key never leaves the server: keys stored
+        in an HSM sign through the HSM and may be non-extractable (a non-sensitive HSM key
+        is refused). Typical use: create a subordinate CA key in the HSM, generate its CSR
+        here, then have it signed by a root CA on another (offline) KMS.
+
+        The caller needs the `Sign` permission on the private key (never `Get`). Subject
+        attributes keep their input order and may repeat; escape a comma in a value with `\,`.
+        No extension is requested: set CA extensions when the root CA signs the CSR.
+      operationId: generateCsr
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject_name]
+              description: |
+                Either `private_key_id` (an existing key) or `algorithm` (generate the key pair
+                first) is required.
+              properties:
+                private_key_id:
+                  type: string
+                  description: |
+                    KMIP unique identifier of the private key, e.g. `hsm::0::subca`. With
+                    `algorithm`, the identifier given to the new key pair (an `hsm::<slot>::<id>`
+                    identifier creates it in the HSM); generated when omitted.
+                subject_name:
+                  type: string
+                  example: C=FR, O=Acme, CN=Acme Sub CA
+                algorithm:
+                  type: string
+                  example: nist-p256
+                  description: |
+                    Generate a key pair of this algorithm first, with the same names as
+                    `ckms certificates certify --algorithm` (`rsa2048`, `nist-p384`, `ed25519`,
+                    `ml-dsa-65`, ...). Key encapsulation algorithms (ML-KEM) cannot sign and are refused.
+                sensitive:
+                  type: boolean
+                  default: false
+                  description: |
+                    Make the generated private key non-extractable. Mandatory for an HSM key;
+                    only valid with `algorithm`.
+      responses:
+        '200':
+          description: The signed CSR
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [csr_pem, private_key_id]
+                properties:
+                  csr_pem:
+                    type: string
+                    description: PEM-encoded PKCS#10 certificate signing request
+                  private_key_id:
+                    type: string
+                    description: The private key that signed the CSR
+                  public_key_id:
+                    type: string
+                    description: The public key of the generated pair (only when `algorithm` was set)
+        '401':
+          description: Unauthorized — missing or invalid credentials, or role not permitted
+        '422':
+          description: >-
+            Invalid request — private key not found or caller lacks the `Sign` permission on it,
+            key not Active, empty or malformed subject, not a private key, extractable HSM key,
+            or key refused by the server KMIP algorithm policy
+        '500':
+          description: Internal server error — signing failed
+
   # ── REST Crypto API ──────────────────────────────────────────────────────────
+
+  /public/certificates/{issuer_id}/crl:
+    get:
+      tags: [Certificates]
+      summary: Download CRL from the public distribution point (no authentication)
+      description: |
+        Returns the most recently generated CRL for the specified issuer.
+
+        This endpoint is intended for **CRL Distribution Point (CDP) URIs** embedded
+        in certificates. Standard PKI relying parties — browsers, TLS stacks, OCSP
+        clients — fetch CDP URIs without credentials, as required by RFC 5280 §3.
+
+        The CRL is served from the server's cache (no CA private key access at serve
+        time) and includes **all** revoked certificates issued by this CA regardless
+        of which user owns the corresponding DB record.
+
+        **Automatic refresh**: the CRL is regenerated automatically after every
+        certificate revocation and by a background scheduler before expiry.  The
+        server also loads the last signed CRL from the database on startup, so the
+        endpoint is immediately available without any manual call.
+
+        **Format**: always DER (`application/pkix-crl`).  Use the authenticated
+        `GET /certificates/{issuer_id}/crl?format=pem` endpoint for PEM output.
+
+        **HTTP caching**: responses include `Cache-Control: public, max-age=N` and
+        `Last-Modified` headers so that relying parties can cache the CRL and avoid
+        unnecessary round-trips.
+      operationId: getCrlPublic
+      security: []
+      parameters:
+        - name: issuer_id
+          in: path
+          required: true
+          description: KMIP unique identifier of the issuer certificate object
+          schema:
+            type: string
+      responses:
+        '200':
+          description: DER-encoded CRL (`application/pkix-crl`, RFC 2585 §3)
+          headers:
+            Last-Modified:
+              description: HTTP-date when the CRL was last generated
+              schema:
+                type: string
+            Cache-Control:
+              description: >-
+                HTTP caching directive, e.g. `public, max-age=86340, no-transform`.
+                The `max-age` is derived from the CRL's `nextUpdate` timestamp minus
+                a 60-second safety buffer.
+              schema:
+                type: string
+            Expires:
+              description: RFC 7231 date of the CRL's effective expiry (for HTTP/1.0 compatibility)
+              schema:
+                type: string
+          content:
+            application/pkix-crl:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: |
+            No CRL available for this issuer yet.
+            The CRL is generated automatically when a certificate is revoked.
+            If no certificate has been revoked yet, call `GET /certificates/{issuer_id}/crl`
+            (authenticated) to generate an initial CRL.
+
+  /ocsp/{encoded_request}:
+    get:
+      tags: [Certificates]
+      summary: OCSP status check via HTTP GET (no authentication)
+      description: |
+        Implements RFC 6960 Appendix A.1: submit a DER-encoded `OCSPRequest`,
+        base64url-encoded directly in the URL path, for small requests (the
+        encoded request SHOULD fit within typical URL length limits).
+
+        Returns a signed, DER-encoded `OCSPResponse` reporting `good`, `revoked`
+        (with `CRLReason` and `revocationTime`), or `unknown` for each certificate
+        serial number queried, based on the KMS's internal certificate lifecycle
+        state for the CA configured via `ocsp_ca_uid`.
+
+        This endpoint is **public and unauthenticated** per RFC 6960 §2 — OCSP
+        response content is public information; requiring authentication would
+        break standard relying-party tooling (`openssl ocsp`, TLS stacks, browsers).
+
+        Returns `404` when `ocsp_enabled = false` (the default).
+
+        See `POST /ocsp/` for the equivalent transport used for larger requests
+        (RFC 6960 Appendix A.2), and the "PKI Support → OCSP Responder"
+        documentation for the full configuration reference and CA-compromise
+        cascade behavior (RFC 6960 §2.7).
+      operationId: getOcsp
+      security: []
+      parameters:
+        - name: encoded_request
+          in: path
+          required: true
+          description: base64url encoding of the DER-encoded `OCSPRequest`
+          schema:
+            type: string
+      responses:
+        '200':
+          description: |
+            Signed, DER-encoded `OCSPResponse` (RFC 6960 §4.2). Also returned for
+            protocol-level rejections (`malformedRequest`, `unauthorized`, `tryLater` when the
+            certificate status cannot be looked up) per
+            RFC 6960 §2.3 — these are unsigned, minimal `OCSPResponse` bodies, not
+            HTTP error statuses, since standard OCSP clients cannot parse anything
+            other than a DER `OCSPResponse`.
+          headers:
+            Cache-Control:
+              description: >-
+                RFC 5019 §2.2.1 caching directive, e.g. `max-age=86400, public`.
+                Absent when the request carries a nonce that must be echoed.
+              schema:
+                type: string
+            Last-Modified:
+              schema:
+                type: string
+            Expires:
+              schema:
+                type: string
+            ETag:
+              description: Strong validator — SHA-256 hex digest of the response body
+              schema:
+                type: string
+          content:
+            application/ocsp-response:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: OCSP responder disabled (`ocsp_enabled = false`, the default)
+
+  /ocsp/:
+    post:
+      tags: [Certificates]
+      summary: OCSP status check via HTTP POST (no authentication)
+      description: |
+        Implements RFC 6960 Appendix A.2: submit a DER-encoded `OCSPRequest` as
+        the request body with `Content-Type: application/ocsp-request`. Use this
+        transport for requests too large to fit in a URL (e.g. batched queries),
+        subject to the responder's maximum accepted query count per request.
+
+        See `GET /ocsp/{encoded_request}` for the full response format,
+        authentication posture, and status-mapping documentation.
+      operationId: postOcsp
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/ocsp-request:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Signed, DER-encoded `OCSPResponse` — see `GET /ocsp/{encoded_request}` for details.
+          content:
+            application/ocsp-response:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: OCSP responder disabled (`ocsp_enabled = false`, the default)
+
+  /.well-known/est/cacerts:
+    get:
+      tags: [Enrollment]
+      summary: EST CA certificates distribution (RFC 7030 §4.1, no authentication)
+      description: |
+        Returns the CA certificate chain configured via `est_ca_uid` as a degenerate
+        (certs-only) CMS `SignedData`, base64-encoded (`Content-Transfer-Encoding: base64`).
+        Returns `404` when `est_enabled = false` (the default).
+      operationId: estCaCerts
+      security: []
+      responses:
+        '200':
+          description: Base64-encoded certs-only PKCS#7 / CMS structure
+          headers:
+            Content-Transfer-Encoding:
+              schema:
+                type: string
+                enum: [base64]
+          content:
+            application/pkcs7-mime:
+              schema:
+                type: string
+        '404':
+          description: EST disabled (`est_enabled = false`, the default)
+
+  /.well-known/est/csrattrs:
+    get:
+      tags: [Enrollment]
+      summary: EST CSR attributes (RFC 7030 §4.5, no authentication)
+      description: |
+        Returns the base64-encoded `CsrAttrs` the server would like to see in a CSR:
+        `id-pkcs9-at-extensionRequest`, then the key types `est_template` accepts as RFC 9908
+        key attributes (`rsaEncryption` with `SET { INTEGER min_rsa_key_bits }`,
+        `id-ecPublicKey` with the `allowed_ec_curves` OIDs); either key type is accepted.
+        Returns `404` when `est_enabled = false`.
+      operationId: estCsrAttrs
+      security: []
+      responses:
+        '200':
+          description: Base64-encoded DER `CsrAttrs`
+          content:
+            application/csrattrs:
+              schema:
+                type: string
+        '404':
+          description: EST disabled (`est_enabled = false`, the default)
+
+  /.well-known/est/simpleenroll:
+    post:
+      tags: [Enrollment]
+      summary: EST initial enrollment (RFC 7030 §4.2.1)
+      description: |
+        Submit a base64-encoded PKCS#10 request (`Content-Type: application/pkcs10`, RFC 5967).
+        The client is authenticated by its TLS client certificate or, when
+        `est_require_client_cert = false`, by HTTP Basic credentials matching
+        `est_bootstrap_username` / `est_bootstrap_password`. The CSR is validated against the
+        `est_template` certificate template (key type and size, EKU, Subject/SAN patterns,
+        validity) before the certificate is issued by the CA `est_ca_uid`.
+        The response contains only the issued certificate. A CSR `challengePassword` is the
+        RFC 7030 §3.5 tls-unique channel binding: it must equal the base64 tls-unique of the
+        TLS 1.2 connection, otherwise (or over TLS 1.3, where tls-unique is undefined) `400`.
+      operationId: estSimpleEnroll
+      security:
+        - mtls: []
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/pkcs10:
+            schema:
+              type: string
+      responses:
+        '200':
+          description: Base64-encoded certs-only PKCS#7 containing the issued certificate
+          headers:
+            Content-Transfer-Encoding:
+              schema:
+                type: string
+                enum: [base64]
+          content:
+            application/pkcs7-mime; smime-type=certs-only:
+              schema:
+                type: string
+        '400':
+          description: Unreadable request body, a CSR whose Subject/SubjectAltName differ from the EST-CA client certificate presenting it, or a CSR `challengePassword`
+            that is not this connection's tls-unique value
+        '401':
+          description: 'Client authentication required (`WWW-Authenticate: Basic` when Basic bootstrap is enabled)'
+        '404':
+          description: EST disabled (`est_enabled = false`, the default)
+        '403':
+          description: The client certificate cannot be used for enrollment (a fixed message; the reason is only logged)
+        '413':
+          description: Request body larger than 64 KiB
+        '422': &estPlainTextError
+          description: The CSR violates the certificate template or is malformed (the reason, as plain text)
+          headers:
+            X-Content-Type-Options:
+              schema:
+                type: string
+                enum: [nosniff]
+          content:
+            text/plain; charset=utf-8:
+              schema:
+                type: string
+        '429':
+          description: Too many wrong HTTP Basic credentials from this client address (a request with a TLS client certificate is not locked out); `Retry-After`
+            gives the delay in seconds
+        '503':
+          description: Too many enrollments in progress; retry after the `Retry-After` delay
+
+  /.well-known/est/simplereenroll:
+    post:
+      tags: [Enrollment]
+      summary: EST re-enrollment (RFC 7030 §4.2.2)
+      description: |
+        Renew or rekey a certificate. Always authenticated by the TLS client certificate being
+        renewed, which must have been issued by the EST CA and still be active. The CSR Subject
+        and SubjectAltName must be identical to those of that certificate. No challenge or
+        bootstrap credential is needed. A CSR `challengePassword` must be the base64 tls-unique
+        value of the TLS 1.2 connection (RFC 7030 §3.5).
+      operationId: estSimpleReenroll
+      security:
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/pkcs10:
+            schema:
+              type: string
+      responses:
+        '200':
+          description: Base64-encoded certs-only PKCS#7 containing the renewed certificate
+          headers:
+            Content-Transfer-Encoding:
+              schema:
+                type: string
+                enum: [base64]
+          content:
+            application/pkcs7-mime; smime-type=certs-only:
+              schema:
+                type: string
+        '400':
+          description: CSR Subject/SubjectAltName differ from the certificate being renewed, or a CSR `challengePassword` that is not this connection's
+            tls-unique value
+        '401':
+          description: No TLS client certificate presented
+        '403':
+          description: The client certificate cannot be used for enrollment (not issued by the EST CA, expired or not active; a fixed message, the reason
+            is only logged)
+        '404':
+          description: EST disabled (`est_enabled = false`, the default)
+        '413':
+          description: Request body larger than 64 KiB
+        '422': *estPlainTextError
+        '503':
+          description: Too many enrollments in progress; retry after the `Retry-After` delay
+
+  /scep:
+    get:
+      tags: [Enrollment]
+      summary: SCEP GetCACaps, GetCACert and PKIOperation over GET (RFC 8894)
+      description: |
+        Dispatches on the `operation` query parameter (RFC 8894 §4.1):
+
+        - `GetCACaps` — capabilities, `text/plain`: `POSTPKIOperation`, `SHA-256`, `AES`, and
+          `Renewal` only when `scep_allow_renewal_without_challenge = true`. `DES3` and `SHA-1`
+          are never advertised (not FIPS 140-3 approved).
+        - `GetCACert` — the CA certificate: raw DER (`application/x-x509-ca-cert`) for a root CA,
+          or a certs-only `SignedData` chain (`application/x-x509-ca-ra-cert`).
+        - `PKIOperation` — the base64 `message` parameter carries a signed `pkiMessage`.
+
+        Authentication happens inside the CMS `pkiMessage` (RFC 8894 §2.3). Returns `404`
+        when `scep_enabled = false` (the default).
+      operationId: scepGet
+      security: []
+      parameters:
+        - name: operation
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [GetCACaps, GetCACert, PKIOperation]
+        - name: message
+          in: query
+          required: false
+          description: Base64 (URL-escaped) `pkiMessage`, for `operation=PKIOperation`
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Operation result (binary DER bodies are not base64-encoded)
+          content:
+            text/plain:
+              schema:
+                type: string
+            application/x-x509-ca-cert:
+              schema:
+                type: string
+                format: binary
+            application/x-x509-ca-ra-cert:
+              schema:
+                type: string
+                format: binary
+            application/x-pki-message:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Missing or unsupported `operation`, unreadable `pkiMessage`, invalid `transactionID`, or a `messageType` the CA does not process
+            (counted as a failed attempt)
+        '404':
+          description: SCEP disabled (`scep_enabled = false`, the default)
+        '413':
+          description: The `pkiMessage` is larger than 64 KiB
+        '429':
+          description: Too many failed authentications from this client address; `Retry-After` gives the delay in seconds
+        '500':
+          description: The enrollment CA cannot be used (a fixed message; the reason is only logged)
+        '503':
+          description: Too many enrollments in progress; retry after the `Retry-After` delay
+    post:
+      tags: [Enrollment]
+      summary: SCEP PKIOperation over POST (RFC 8894 §4.3)
+      description: |
+        The body is a DER `pkiMessage` (`Content-Type: application/x-pki-message`) carrying a
+        `PKCSReq` (initial enrollment, `challengePassword` required) or a `RenewalReq` (signed
+        by a still-valid certificate of the SCEP CA, no challenge required). Any other
+        `messageType`, or a `RenewalReq` when `scep_allow_renewal_without_challenge = false`, is
+        refused with HTTP `400` before any CA operation and counts as a failed attempt. The
+        signer key must be RSA or EC (the response is encrypted to it). In the FIPS build the
+        envelope key transport must be RSAES-OAEP (PKCS#1 v1.5 is refused with `badRequest`) and
+        the response to an RSA signer uses RSAES-OAEP. The CSR is validated
+        against the `scep_template` certificate template. The answer is a signed `CertRep`;
+        failures are reported as `pkiStatus = FAILURE` with `failInfo = badRequest` for every
+        problem found after the request is parsed (undecryptable envelope, wrong challenge,
+        policy violation, replayed message), so that the `failInfo` is not a decryption oracle,
+        or `badCertId` when a renewal is signed by a certificate that is not valid. A client
+        that repeatedly fails to authenticate is locked out (`429`); only a successful `PKCSReq`
+        clears the count, a renewal does not.
+      operationId: scepPost
+      security: []
+      parameters:
+        - name: operation
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [PKIOperation]
+      requestBody:
+        required: true
+        content:
+          application/x-pki-message:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Signed `CertRep` `pkiMessage`
+          content:
+            application/x-pki-message:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Unsupported operation, unreadable `pkiMessage`, invalid `transactionID`, or a `messageType` the CA does not process (counted as a
+            failed attempt)
+        '404':
+          description: SCEP disabled (`scep_enabled = false`, the default)
+        '413':
+          description: The `pkiMessage` is larger than 64 KiB
+        '429':
+          description: Too many failed authentications from this client address; `Retry-After` gives the delay in seconds
+        '500':
+          description: The enrollment CA cannot be used (a fixed message; the reason is only logged)
+        '503':
+          description: Too many enrollments in progress; retry after the `Retry-After` delay
+
+  /scep/pkiclient.exe:
+    get:
+      tags: [Enrollment]
+      summary: Alias of `GET /scep` for the Windows MDM (NDES) SCEP client
+      description: |
+        Same behavior as `GET /scep`. The Windows SCEP client appends `/pkiclient.exe` to the
+        configured profile URL and also sends `message=default` for `GetCACaps` / `GetCACert`.
+      operationId: scepGetPkiclient
+      security: []
+      parameters:
+        - name: operation
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [GetCACaps, GetCACert, PKIOperation]
+        - name: message
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Operation result, see `GET /scep`
+        '400':
+          description: Missing or unsupported `operation`, unreadable `pkiMessage`, invalid `transactionID`, or a `messageType` the CA does not process
+            (counted as a failed attempt)
+        '404':
+          description: SCEP disabled (`scep_enabled = false`, the default)
+    post:
+      tags: [Enrollment]
+      summary: Alias of `POST /scep` for the Windows MDM (NDES) SCEP client
+      description: Same behavior as `POST /scep` (`PKIOperation`).
+      operationId: scepPostPkiclient
+      security: []
+      parameters:
+        - name: operation
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [PKIOperation]
+      requestBody:
+        required: true
+        content:
+          application/x-pki-message:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Signed `CertRep` `pkiMessage`
+          content:
+            application/x-pki-message:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Unsupported operation or unreadable `pkiMessage`
+        '404':
+          description: SCEP disabled (`scep_enabled = false`, the default)
+
+  /v1/ssh/config/ca:
+    put:
+      tags: [SSH Certificates]
+      summary: Configure the SSH certificate authority
+      description: Requires an active Crypto Officer who owns the key (or an HSM admin for an HSM key). The KMS grants `Sign` on the key to its internal
+        reserved SSH signing identity, so role users never need a raw `Sign` right on the CA key. HSM keys must be created sensitive (non-extractable).
+        The CA private key is never submitted or returned.
+      operationId: configureSshCa
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ca_key_uid]
+              properties:
+                ca_key_uid:
+                  type: string
+                  description: UID of the existing software-backed or HSM-backed private key.
+      responses:
+        '204':
+          description: SSH CA configured
+        '401':
+          description: Authentication required, the caller is not an active Crypto Officer, or the caller does not own the key (a missing key gives the
+            same answer)
+        '422':
+          description: The key is not an active, supported signing key, or an HSM key is extractable
+
+  /v1/ssh/public_key:
+    get:
+      tags: [SSH Certificates]
+      summary: Get the configured SSH CA public key
+      description: Public information; no authentication is required. The result is OpenSSH public-key text for configuring SSH hosts to trust this CA.
+      operationId: getSshCaPublicKey
+      security: []
+      responses:
+        '200':
+          description: Configured CA public key
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI...
+        '422':
+          description: SSH CA is not configured
+
+  /v1/ssh/roles/{name}:
+    put:
+      tags: [SSH Certificates]
+      summary: Create or replace an SSH signing role
+      description: Requires an active Crypto Officer. Principals are exact login names; wildcard principals are not accepted.
+      operationId: putSshRole
+      security:
+        - bearerAuth: []
+        - mtls: []
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[A-Za-z0-9_.-]{1,64}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [allowed_principals, default_ttl, max_ttl]
+              properties:
+                allowed_principals:
+                  type: array
+                  minItems: 1
+                  maxItems: 64
+                  uniqueItems: true
+                  items:
+                    type: string
+                    maxLength: 128
+                allowed_users:
+                  type: array
+                  maxItems: 256
+                  uniqueItems: true
+                  default: []
+                  description: Users allowed to request certificates with this role. Active Crypto Officers can always use every role; an empty list restricts
+                    the role to them. Wildcards are not accepted.
+                  items:
+                    type: string
+                    maxLength: 256
+                default_ttl:
+                  type: string
+                  description: Duration such as 15m or 1h; used when a request omits ttl.
+                max_ttl:
+                  type: string
+                  description: Maximum permitted certificate lifetime, such as 1h.
+      responses:
+        '204':
+          description: SSH role saved
+        '401':
+          description: Authentication required, or the caller is not an active Crypto Officer
+        '422':
+          description: Invalid principals, durations, or TTL relationship
+
+  /v1/ssh/sign/{role}:
+    post:
+      tags: [SSH Certificates]
+      summary: Issue a short-lived SSH user certificate
+      description: Requires an authenticated caller listed in the role's allowed_users (or an active Crypto Officer), and a role policy that allows every
+        requested principal. The KMS signs under its internal identity; the caller needs no right on the CA key. A missing role and a role the caller may
+        not use both return `401`. The Key ID of the certificate is `<requester>/<role>/<serial>`, and an `SSH_CERTIFICATE_ISSUED` audit event is written.
+        The subject public key must be RSA of at least 3072 bits, NIST ECDSA, or (non-FIPS only) Ed25519. HSM keys are signed through the HSM oracle without
+        export or software fallback.
+      operationId: signSshCertificate
+      security:
+        - bearerAuth: []
+        - mtls: []
+      parameters:
+        - name: role
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [public_key, valid_principals]
+              properties:
+                public_key:
+                  type: string
+                  description: OpenSSH public-key text; private-key material is never accepted.
+                valid_principals:
+                  type: array
+                  minItems: 1
+                  maxItems: 64
+                  uniqueItems: true
+                  items:
+                    type: string
+                    maxLength: 128
+                ttl:
+                  type: string
+                  description: Optional duration such as 15m; defaults to the role's default_ttl.
+      responses:
+        '200':
+          description: Signed OpenSSH user certificate
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [signed_key, serial_number]
+                    properties:
+                      signed_key:
+                        type: string
+                        description: OpenSSH certificate text.
+                      serial_number:
+                        type: string
+                        description: Unsigned decimal certificate serial number.
+        '401':
+          description: Authentication required, the role does not exist, the caller may not use it, or a requested principal is not allowed by the role
+        '422':
+          description: SSH CA is not configured or its key is no longer the configured active key, invalid public key or TTL, or TTL exceeds max_ttl
+
+  /v1/secrets/password:
+    post:
+      tags: [Secrets]
+      summary: Generate a random password
+      description: Requires the KMS Create permission. Returns a fresh 32-character alphanumeric value; it is not stored or logged by this endpoint.
+      operationId: generateSecretPassword
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Generated password
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [password]
+                    properties:
+                      password:
+                        type: string
+                        minLength: 32
+                        maxLength: 32
+                        pattern: ^[A-Za-z0-9]{32}$
+        '401':
+          description: Authentication required, or the caller lacks the KMS Create permission
 
   /v1/crypto/encrypt:
     post:
@@ -2685,7 +3941,11 @@ paths:
     post:
       tags: [Google CSE]
       summary: Privileged wrap (admin)
-      description: Wraps a DEK using privileged (admin/service-account) credentials. Bypasses end-user authorization check.
+      description: |
+        Wraps a DEK without an end-user authorization token. The authentication token must be an
+        identity-provider token whose `google_email`/`email` claim is listed in
+        `google_cse_privileged_users` (case insensitive); the DEK is wrapped as that user.
+        KACLS migration tokens are refused (no user identity). Any other caller gets 401.
       operationId: googleCsePrivilegedWrap
       requestBody:
         required: true
@@ -2705,7 +3965,13 @@ paths:
     post:
       tags: [Google CSE]
       summary: Privileged unwrap (admin)
-      description: Unwraps a DEK using privileged credentials. Used by admin workflows and data recovery.
+      description: |
+        Unwraps a DEK without checking the original document ACL. The authentication token must be
+        either a KACLS migration token (`aud` contains `kacls-migration`) signed by a KACLS listed
+        in `google_cse_incoming_url_whitelist`, whose `kacls_url` claim is this KACLS and whose
+        `resource_name` claim equals the request `resource_name`, or an identity-provider token
+        whose `google_email`/`email` claim is listed in `google_cse_privileged_users`. Any other
+        caller gets 401. The unwrap runs as the default user.
       operationId: googleCsePrivilegedUnwrap
       requestBody:
         required: true
@@ -2725,7 +3991,11 @@ paths:
     post:
       tags: [Google CSE]
       summary: Privileged private key decrypt (admin)
-      description: Decrypts a DEK using a wrapped private key under privileged credentials, with SPKI hash verification.
+      description: |
+        Decrypts a DEK using a wrapped private key, with SPKI hash verification. The authentication
+        token must be an identity-provider token whose `google_email`/`email` claim is listed in
+        `google_cse_privileged_users` (case insensitive); the key is unwrapped as that user.
+        KACLS migration tokens are refused (no user identity). Any other caller gets 401.
       operationId: googleCsePrivilegedPrivateKeyDecrypt
       requestBody:
         required: true
@@ -2845,6 +4115,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/XksErrorReply'
+        '413': &xksBodyTooLarge
+          description: Request body larger than 2 MiB, rejected before SigV4 verification (plain-text body)
 
   /aws/kms/xks/v1/keys/{key_id}/metadata:
     post:
@@ -2884,6 +4156,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/XksErrorReply'
+        '413': *xksBodyTooLarge
 
   /aws/kms/xks/v1/keys/{key_id}/encrypt:
     post:
@@ -2922,6 +4195,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/XksErrorReply'
+        '413': *xksBodyTooLarge
 
   /aws/kms/xks/v1/keys/{key_id}/decrypt:
     post:
@@ -2960,6 +4234,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/XksErrorReply'
+        '413': *xksBodyTooLarge
 
   # ── Azure EKM ────────────────────────────────────────────────────────────────
 
@@ -3301,14 +4576,85 @@ paths:
                   next_step:
                     type: string
                     enum: [Authenticated, TotpRequired]
+        '400':
+          description: Username longer than 256 bytes
         '401':
           description: Invalid credentials or TOTP code
         '403':
           description: Account requires a password change on the Cosmian authentication server
+        '429':
+          description: |
+            Too many login attempts (10 per minute per client IP, 5 per minute per username),
+            or the authentication server is rate-limiting. `Retry-After` carries the wait.
+          headers:
+            Retry-After:
+              schema:
+                type: string
+              description: Seconds (or HTTP date) to wait before retrying
         '500':
           description: Cosmian authentication server not configured for Web UI login
         '502':
           description: Cosmian authentication server unreachable or returned an unexpected response
+
+  /ui/login_saml:
+    get:
+      tags: [UI Auth]
+      summary: Start SAML single sign-on through the Auth Verifier
+      description: |
+        Redirects the browser to the Auth Verifier SAML login of the realm configured with
+        `auth_verifier_saml_realm`, at `/saml/{realm}/login` on the KMS public origin, with
+        `return_to` set to the Web UI. The Auth Verifier `/saml/` routes must be
+        reverse-proxied on that origin so the `_ea_` session cookie set after sign-in is sent
+        to the KMS, which then accepts it for that realm only. Any previous KMS UI session is
+        dropped.
+      operationId: uiLoginSaml
+      responses:
+        '302':
+          description: Redirect to the Auth Verifier SAML login
+        '500':
+          description: SAML single sign-on is not configured
+
+  /ui/login_svid:
+    post:
+      tags: [UI Auth]
+      summary: Establish a Web UI session from a SPIFFE JWT-SVID
+      description: |
+        Intended for a gateway / BFF in front of the Web UI. Validates the posted JWT-SVID
+        (signature, issuer, expiry and audience) against the JWT issuers configured with
+        `--jwt-auth-provider` when `--jwt-svid-auth` is enabled, then stores the SPIFFE ID
+        (the `sub` claim, which must start with `spiffe://`) in the session cookie. Tokens
+        without a `spiffe://` subject (for example ordinary OIDC tokens carrying only an
+        `email`) and tokens without an `aud` claim are rejected. If validation fails the JWKS
+        is refreshed once and the token re-validated, so a SPIRE signing-key rotation does
+        not require a restart.
+      operationId: uiLoginSvid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jwt_svid]
+              properties:
+                jwt_svid:
+                  type: string
+                  description: The raw JWT-SVID (no `Bearer ` prefix)
+      responses:
+        '200':
+          description: Session established
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [next_step]
+                properties:
+                  next_step:
+                    type: string
+                    enum: [Authenticated]
+        '401':
+          description: The JWT-SVID is invalid, expired, has the wrong audience or is not a SPIFFE JWT-SVID
+        '500':
+          description: '`--jwt-svid-auth` is not enabled, or the session could not be stored'
 
   /ui/callback:
     get:
@@ -3338,7 +4684,11 @@ paths:
     get:
       tags: [UI Auth]
       summary: Current session user
-      description: Returns the user ID of the currently authenticated UI session. Returns 401 if no valid session exists.
+      description: >-
+        Returns the user ID of the currently authenticated UI session. When SAML single
+        sign-on is configured, a valid Auth Verifier `_ea_` session cookie issued for
+        `auth_verifier_saml_realm` takes precedence over the KMS session. Returns 401 if no
+        valid session exists.
       operationId: uiWhoAmI
       responses:
         '200':
@@ -3356,11 +4706,61 @@ paths:
         '401':
           description: No active session
 
-  /ui/logout:
+  /ui/config:
     get:
       tags: [UI Auth]
+      summary: Optional sections available to the current UI user
+      description: >-
+        Available when KMS serves the Web UI. Accepts a KMS or Auth Verifier browser
+        session or an authenticated client certificate. If no authentication is
+        configured, the flags apply to the default user. The flags describe UI
+        visibility and do not grant permissions.
+      operationId: uiConfig
+      security:
+        - uiSession: []
+        - authVerifierSession: []
+        - mtls: []
+        - {}
+      responses:
+        '200':
+          description: UI visibility flags
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kv, hsm, google_cse, crypto_officer]
+                additionalProperties: false
+                properties:
+                  kv:
+                    type: boolean
+                  hsm:
+                    type: boolean
+                  google_cse:
+                    type: boolean
+                  crypto_officer:
+                    type: boolean
+                    description: Whether the caller is configured as a Crypto Officer
+        '401':
+          description: Authentication required or invalid
+        '403':
+          description: The authenticated credential is not accepted for UI configuration
+        '404':
+          description: UI configuration route is not mounted
+
+  /ui/logout:
+    post:
+      tags: [UI Auth]
       summary: Logout
-      description: Clears the session cookie and optionally redirects to the OIDC provider's logout endpoint.
+      description: >-
+        Clears the session cookie and optionally redirects to the OIDC provider's logout
+        endpoint. When SAML single sign-on is configured and the browser holds an Auth
+        Verifier `_ea_` session cookie, the session is also revoked on the Auth Verifier
+        (best effort) and the cookie is expired.
       operationId: uiLogout
       responses:
         '302':
@@ -3372,8 +4772,12 @@ paths:
       summary: Auth method configuration
       description: >-
         Returns the authentication methods configured for the web UI as an ordered
-        `auth_methods` array (priority first: OIDC/JWT, then auth-verifier
-        username/password, then client certificate). The singular `auth_method`
+        `auth_methods` array (priority first: OIDC/JWT, then SPIFFE, then auth-verifier
+        SAML single sign-on, then auth-verifier username/password, then client certificate).
+        `SPIFFE` is advertised when
+        `--jwt-svid-auth` is enabled; the session is established out of band through
+        `/ui/login_svid`. `AUTH_VERIFIER_SAML` is advertised when `auth_verifier_saml_realm`
+        is set; the login starts at `/ui/login_saml`. The singular `auth_method`
         field is the primary method (auth_methods[0]) or `None`, retained for
         backward compatibility.
       operationId: uiAuthMethod
@@ -3387,13 +4791,13 @@ paths:
                 properties:
                   auth_method:
                     type: string
-                    enum: [JWT, AUTH_VERIFIER, CERT, None]
+                    enum: [JWT, AUTH_VERIFIER_SAML, AUTH_VERIFIER, CERT, None]
                     description: Highest-priority configured method (auth_methods[0]), or None. Kept for backward compatibility.
                   auth_methods:
                     type: array
                     items:
                       type: string
-                      enum: [JWT, AUTH_VERIFIER, CERT]
+                      enum: [JWT, AUTH_VERIFIER_SAML, AUTH_VERIFIER, CERT]
                     description: Configured UI login methods, ordered by priority (primary first).
                   oidc_issuer:
                     type: string
@@ -3815,6 +5219,419 @@ paths:
         '500':
           description: Internal server error
 
+  # ── Vault KV ────────────────────────────────────────────────────────────────
+  # The default mount is /kv; configure kv_mount to use another prefix.
+
+  /{kv_mount}/data/{path}:
+    parameters:
+      - name: kv_mount
+        in: path
+        required: true
+        schema:
+          type: string
+          example: kv
+        description: Configured KV mount name; defaults to `kv`.
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 219
+        description: Secret path, up to 219 characters. Nested paths may contain `/`.
+    post:
+      tags: [Vault KV]
+      summary: Write a KV secret version
+      description: |
+        `PUT` is accepted with the same body and responses; it is the method `vault kv put`
+        and `bao kv put` send.
+      operationId: kvPutSecret
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KvPutRequest'
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: Secret version created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KvPutResponse'
+        '400':
+          description: Invalid secret path, body, or TTL.
+        '403':
+          description: The caller lacks the `Import` right on the path, or the path is owned by another identity and `expected_owner` does not name that
+            owner.
+        '409':
+          description: A concurrent write to the same path won; retry.
+    put:
+      tags: [Vault KV]
+      summary: Write a KV secret version
+      operationId: kvPutSecretPut
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KvPutRequest'
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: Secret version created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KvPutResponse'
+        '400':
+          description: Invalid secret path, body, or TTL.
+        '403':
+          description: The caller lacks the `Import` right on the path, or the path is owned by another identity and `expected_owner` does not name that
+            owner.
+        '409':
+          description: A concurrent write to the same path won; retry.
+    get:
+      tags: [Vault KV]
+      summary: Read a KV secret version
+      operationId: kvGetSecret
+      parameters:
+        - name: version
+          in: query
+          schema:
+            type: integer
+            format: uint64
+          description: Return this version instead of the latest version.
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: Secret data and version metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KvSecretResponse'
+        '400':
+          description: Secret path exceeds the supported length.
+        '403':
+          description: The caller lacks the `Get` right on the path, or the path does not exist (both answer the same).
+        '404':
+          description: The requested version was destroyed, expired or never existed.
+    delete:
+      tags: [Vault KV]
+      summary: Soft-delete the latest KV secret version
+      operationId: kvDeleteSecret
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '204':
+          description: Latest version marked as deleted.
+        '400':
+          description: Secret path exceeds the supported length.
+        '403':
+          description: The caller lacks the `Destroy` right on the path, or the path does not exist (both answer the same).
+
+  /{kv_mount}/metadata/{path}:
+    parameters:
+      - name: kv_mount
+        in: path
+        required: true
+        schema:
+          type: string
+          example: kv
+        description: Configured KV mount name; defaults to `kv`.
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 219
+        description: Secret path or listing prefix, up to 219 characters. Nested paths may contain `/`.
+    get:
+      tags: [Vault KV]
+      summary: Read KV metadata or list child paths
+      operationId: kvReadMetadata
+      parameters:
+        - name: list
+          in: query
+          schema:
+            type: string
+            enum: ['true']
+          description: Set to `true` to list immediate child keys under the prefix. The Vault `LIST` HTTP verb on the same path is equivalent (OpenAPI 3.0
+            cannot describe custom methods).
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: KV metadata or child key names.
+          content:
+            application/json:
+              oneOf:
+                - $ref: '#/components/schemas/KvMetadataResponse'
+                - $ref: '#/components/schemas/KvListResponse'
+        '400':
+          description: Secret path or listing prefix exceeds the supported length.
+        '403':
+          description: The caller lacks the `Locate` (or `Get`) right on the path, or the path does not exist (both answer the same).
+        '404':
+          description: A listing (`?list=true` or `LIST`) has no key under the prefix.
+    delete:
+      tags: [Vault KV]
+      summary: Destroy all versions of a KV path
+      operationId: kvDestroyPath
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '204':
+          description: All versions destroyed (secret bytes wiped) and metadata marked as destroyed.
+        '400':
+          description: Secret path exceeds the supported length.
+        '403':
+          description: The caller lacks the `Destroy` right on the path, or the path does not exist (both answer the same).
+
+  /v1/{kv_mount}/data/{path}:
+    parameters:
+      - name: kv_mount
+        in: path
+        required: true
+        schema:
+          type: string
+          example: kv
+        description: Configured KV mount name; defaults to `kv`.
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 219
+        description: Secret path, up to 219 characters. Nested paths may contain `/`.
+    post:
+      tags: [Vault KV]
+      summary: Write a KV secret version
+      description: '`POST` creates a new version; `PUT` is also accepted by the KMS.'
+      operationId: kvV1PostSecret
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KvPutRequest'
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: Secret version created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KvPutResponse'
+        '400':
+          description: Invalid secret path, body, or TTL.
+        '403':
+          description: The caller lacks the `Import` right on the path, or the path is owned by another identity and `expected_owner` does not name that
+            owner.
+        '409':
+          description: A concurrent write to the same path won; retry.
+    put:
+      tags: [Vault KV]
+      summary: Write a KV secret version
+      operationId: kvV1PutSecret
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KvPutRequest'
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: Secret version created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KvPutResponse'
+        '400':
+          description: Invalid secret path, body, or TTL.
+        '403':
+          description: The caller lacks the `Import` right on the path, or the path is owned by another identity and `expected_owner` does not name that
+            owner.
+        '409':
+          description: A concurrent write to the same path won; retry.
+    get:
+      tags: [Vault KV]
+      summary: Read a KV secret version
+      operationId: kvV1GetSecret
+      parameters:
+        - name: version
+          in: query
+          schema:
+            type: integer
+            format: uint64
+          description: Return this version instead of the latest version.
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: Secret data and version metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KvSecretResponse'
+        '400':
+          description: Secret path exceeds the supported length.
+        '403':
+          description: The caller lacks the `Get` right on the path, or the path does not exist (both answer the same).
+        '404':
+          description: The requested version was destroyed, expired or never existed.
+    delete:
+      tags: [Vault KV]
+      summary: Soft-delete the latest KV secret version
+      operationId: kvV1DeleteSecret
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '204':
+          description: Latest version marked as deleted.
+        '400':
+          description: Secret path exceeds the supported length.
+        '403':
+          description: The caller lacks the `Destroy` right on the path, or the path does not exist (both answer the same).
+
+  /v1/{kv_mount}/metadata/{path}:
+    parameters:
+      - name: kv_mount
+        in: path
+        required: true
+        schema:
+          type: string
+          example: kv
+        description: Configured KV mount name; defaults to `kv`.
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 219
+        description: Secret path or listing prefix, up to 219 characters. Nested paths may contain `/`.
+    get:
+      tags: [Vault KV]
+      summary: Read KV metadata or list child paths
+      operationId: kvV1ReadMetadata
+      parameters:
+        - name: list
+          in: query
+          schema:
+            type: string
+            enum: ['true']
+          description: Set to `true` to list immediate child keys under the prefix. The Vault `LIST` HTTP verb on the same path is equivalent (OpenAPI 3.0
+            cannot describe custom methods).
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: KV metadata or child key names.
+          content:
+            application/json:
+              oneOf:
+                - $ref: '#/components/schemas/KvMetadataResponse'
+                - $ref: '#/components/schemas/KvListResponse'
+        '400':
+          description: Secret path or listing prefix exceeds the supported length.
+        '403':
+          description: The caller lacks the `Locate` (or `Get`) right on the path, or the path does not exist (both answer the same).
+        '404':
+          description: A listing (`?list=true` or `LIST`) has no key under the prefix.
+    delete:
+      tags: [Vault KV]
+      summary: Destroy all versions of a KV path
+      operationId: kvV1DestroyPath
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '204':
+          description: All versions destroyed (secret bytes wiped) and metadata marked as destroyed.
+        '400':
+          description: Secret path exceeds the supported length.
+        '403':
+          description: The caller lacks the `Destroy` right on the path, or the path does not exist (both answer the same).
+
+  /v1/sys/internal/ui/mounts/{path}:
+    get:
+      tags: [Vault KV]
+      summary: Detect the KV v2 mount (CLI pre-flight)
+      description: |
+        The request `vault kv` and `bao kv` send before every command to choose between KV v1
+        and v2. Answers only for paths under the KV mount; any other path is a `404`, which
+        the CLI reads as KV v1.
+      operationId: kvMountPreflight
+      parameters:
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+          description: A path below the mount, e.g. `kv/myapp/config`.
+      security:
+        - vaultToken: []
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: The KV v2 mount.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [path, type, options]
+                    properties:
+                      path:
+                        type: string
+                        example: kv/
+                      type:
+                        type: string
+                        example: kv
+                      description:
+                        type: string
+                      options:
+                        type: object
+                        properties:
+                          version:
+                            type: string
+                            example: '2'
+        '404':
+          description: The path is not under the KV mount.
+
   # ── Vault Transit ──────────────────────────────────────────────────────────
   # Enabled only when vault_api_enabled = true in server config.
   # The {transit_mount} defaults to "transit" but is configurable.
@@ -3825,9 +5642,11 @@ paths:
       tags: [Vault Transit]
       summary: Create a transit key
       description: |
-        Create a new asymmetric transit key pair stored in the KMS under the tag
-        `vault_transit:{name}`. Supported types: `ecdsa-p256`, `ecdsa-p384`,
-        `rsa-2048`, `rsa-4096`. Non-FIPS only: `ed25519`, `ml-dsa-65`.
+        Create a transit key stored in the KMS under the tag `vault_transit:{name}`.
+        Supported types: `aes256-gcm96` (default, symmetric encryption key used by
+        the encrypt/decrypt endpoints), `ecdsa-p256`, `ecdsa-p384`, `rsa-2048`,
+        `rsa-4096`. Non-FIPS only: `ed25519`, `ml-dsa-65`. Creating an existing key
+        is a no-op. The same operation is also accepted with `PUT`.
       operationId: vaultTransitCreateKey
       parameters:
         - name: name
@@ -4030,6 +5849,112 @@ paths:
           description: Key not found.
         '500':
           description: Signing failed.
+
+  /v1/transit/keys/{name}/rotate:
+    post:
+      tags: [Vault Transit]
+      summary: Rotate an encryption transit key
+      description: |
+        Add a new version to an `aes256-gcm96` transit key. New encryptions use the
+        new version; ciphertexts of older versions stay decryptable. Asymmetric
+        signing keys cannot be rotated (`400`). Also accepted with `PUT`.
+      operationId: vaultTransitRotateKey
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+          example: autounseal
+      security:
+        - vaultToken: []
+      responses:
+        '200':
+          description: Key rotated. Returns the updated key metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransitKeyInfoWrapper'
+        '400':
+          description: The key is an asymmetric signing key.
+        '404':
+          description: Key not found.
+
+  /v1/transit/encrypt/{name}:
+    post:
+      tags: [Vault Transit]
+      summary: Encrypt with a transit key
+      description: |
+        Encrypt base64 plaintext with AES-256-GCM under the latest (or requested)
+        version of an `aes256-gcm96` transit key. The cryptographic operation runs
+        inside the KMS; the key never leaves it. Used by the HashiCorp Vault
+        `seal "transit"` auto-unseal. Also accepted with `PUT` (Vault Go client).
+      operationId: vaultTransitEncrypt
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+          example: autounseal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EncryptTransitRequest'
+      security:
+        - vaultToken: []
+      responses:
+        '200':
+          description: Vault-formatted ciphertext.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EncryptTransitResponse'
+        '400':
+          description: Invalid request (missing `plaintext`, bad base64, unknown key version, unsupported option).
+        '404':
+          description: No `aes256-gcm96` key with this name is owned by the caller.
+
+  /v1/transit/decrypt/{name}:
+    post:
+      tags: [Vault Transit]
+      summary: Decrypt with a transit key
+      description: |
+        Decrypt a `vault:vN:` ciphertext with version N of an `aes256-gcm96`
+        transit key. Also accepted with `PUT` (Vault Go client).
+      operationId: vaultTransitDecrypt
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+          example: autounseal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecryptTransitRequest'
+      security:
+        - vaultToken: []
+      responses:
+        '200':
+          description: Base64 plaintext.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecryptTransitResponse'
+        '400':
+          description: |
+            Malformed ciphertext, unknown key version, or authentication failure. All three
+            return the same message (`cipher: message authentication failed`) so they cannot
+            be told apart. Missing `ciphertext` and unsupported options (`context`,
+            `batch_input`) get their own message.
+        '404':
+          description: No `aes256-gcm96` key with this name is owned by the caller.
 
   # ── Vault PKI ──────────────────────────────────────────────────────────────
 

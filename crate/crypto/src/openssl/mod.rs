@@ -1,7 +1,16 @@
 mod certificate;
+pub(crate) mod cms_ffi;
+pub mod crl;
+pub mod csr_attrs;
 mod hashing;
+pub mod ocsp;
+pub(crate) mod ocsp_ffi;
+pub mod oid;
 mod private_key;
 mod public_key;
+pub mod scep_cms;
+pub mod tsa;
+pub(crate) mod tsa_ffi;
 pub mod x509_extensions;
 
 pub use certificate::{
@@ -9,6 +18,8 @@ pub use certificate::{
     openssl_certificate_extensions, openssl_certificate_to_kmip,
     openssl_x509_to_certificate_attributes,
 };
-pub use hashing::{hashing_algorithm_to_openssl, hashing_algorithm_to_openssl_ref};
+pub use hashing::{
+    hashing_algorithm_to_openssl, hashing_algorithm_to_openssl_ref, x509_signing_digest,
+};
 pub use private_key::{kmip_private_key_to_openssl, openssl_private_key_to_kmip};
 pub use public_key::{kmip_public_key_to_openssl, openssl_public_key_to_kmip};

@@ -8,6 +8,8 @@ This API follows the **JOSE** (JSON Object Signing and Encryption) conventions f
 
 Key material **never leaves the KMS**. Only ciphertext, signatures, and MACs travel over the network.
 
+![REST Native Crypto API: clients call /v1/crypto on Eviden KMS](diagrams/jose_api_overview.svg)
+
 ---
 
 ## Table of Contents
@@ -67,7 +69,7 @@ conventions — specify `kty` (key type) and `alg` (algorithm) at minimum.
 | `k` | import oct | Base64url-encoded symmetric key material |
 | `d` | import EC/RSA/OKP | Base64url-encoded private key scalar (EC/OKP) or private exponent (RSA) |
 | `n` | import RSA | Base64url-encoded RSA modulus |
-| `e` | import RSA | Base64url-encoded RSA public exponent |
+| `e` | import RSA | Base64url-encoded RSA public exponent (odd, < 2^256) |
 | `p` | import RSA | Base64url-encoded first prime factor |
 | `q` | import RSA | Base64url-encoded second prime factor |
 | `dp` | import RSA | Base64url-encoded d mod (p-1) |
@@ -83,8 +85,20 @@ conventions — specify `kty` (key type) and `alg` (algorithm) at minimum.
 }
 ```
 
-> **Note**: Imported asymmetric keys return `kid_public: null` because only the private key
-> is stored. The KMS derives the public key internally when needed for verification or encryption.
+> **Note**: Imported private asymmetric keys return `kid_public` too: the public key is derived
+> and stored next to the private one (`<kid>_pk`). A public-only RSA import (`n` + `e`, no `d`)
+> stores a standalone public key and returns `kid_public: null`.
+
+**RSA usage masks.** The public-key usage depends on `alg`: `RSA-OAEP`/`RSA-OAEP-256` →
+`Encrypt | WrapKey`; signature algorithms (`RS*`, `PS*`) or no `alg` → `Verify`. Generated
+pairs get a matching private mask (`Decrypt | UnwrapKey`, resp. `Sign`); private-key imports
+use `Encrypt | Decrypt`, resp. `Sign | Verify`.
+
+**Public-only RSA import.** Send `kty`, `n`, `e` (no `d`), optionally `kid` (caller-chosen UID,
+import only) and `key_ops` (`encrypt`, `wrapKey`, `verify`; default `encrypt` + `verify`).
+`e` must be odd and below 2^256.
+
+When `key_ops` is omitted, the key is imported with `["encrypt", "verify"]`. Duplicate values in a supplied `key_ops` are removed from the echoed array, order preserved ([RFC 7517 §4.3](https://www.rfc-editor.org/rfc/rfc7517#section-4.3) forbids duplicates). An empty array or any other value is refused with HTTP 400.
 
 #### Examples
 
@@ -158,18 +172,7 @@ using `POST /v1/crypto/decrypt` with `alg=dir`.
 
 #### Flow — Unwrap CEK then decrypt
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    Note over Client,KMS: Prerequisite: RSA key pair exists in KMS
-    Client->>KMS: POST /v1/crypto/keys/unwrap<br/>{protected: {alg,enc,kid}, encrypted_key}
-    Note over KMS: RSA-OAEP decrypt → CEK<br/>Import CEK as Active symmetric key
-    KMS-->>Client: {"kid":"<cek-uuid>","kty":"oct","alg":"A256GCM","key_ops":[...]}
-    Client->>KMS: POST /v1/crypto/decrypt<br/>{protected: {alg:"dir",enc,kid:"<cek-uuid>"},<br/>iv, ciphertext, tag}
-    Note over KMS: AES-GCM decrypt with persisted CEK
-    KMS-->>Client: {"kid":"<cek-uuid>","data":"..."}
-```
+![JOSE API: unwrap an RSA-wrapped CEK, then decrypt](diagrams/jose_api_unwrap-decrypt.svg)
 
 #### Request body
 
@@ -262,39 +265,11 @@ Encrypt plaintext using either:
 
 #### Flow — Direct (`dir`)
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    Client->>KMS: POST /v1/crypto/keys {"kty":"oct","alg":"A256GCM"}
-    KMS-->>Client: {"kid":"<uuid>"}
-    Client->>KMS: POST /v1/crypto/encrypt {"kid":"<uuid>","alg":"dir","enc":"A256GCM","data":"..."}
-    Note over KMS: AES-GCM encrypt with symmetric key
-    KMS-->>Client: {"protected":"...","encrypted_key":"","iv":"...","ciphertext":"...","tag":"..."}
-    Client->>KMS: POST /v1/crypto/decrypt {"protected":"...","iv":"...","ciphertext":"...","tag":"..."}
-    Note over KMS: AES-GCM decrypt with symmetric key
-    KMS-->>Client: {"kid":"<uuid>","data":"..."}
-    Client->>KMS: DELETE /v1/crypto/keys/<uuid>
-    KMS-->>Client: 204 No Content
-```
+![JOSE API: symmetric key lifecycle with encrypt and decrypt](diagrams/jose_api_symmetric-lifecycle.svg)
 
 #### Flow — RSA-OAEP
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    Client->>KMS: POST /v1/crypto/keys {"kty":"RSA","bits":2048}
-    KMS-->>Client: {"kid":"<priv-uuid>","kid_public":"<pub-uuid>"}
-    Client->>KMS: POST /v1/crypto/encrypt {"kid":"<pub-uuid>","alg":"RSA-OAEP-256","enc":"A256GCM","data":"..."}
-    Note over KMS: Generate ephemeral CEK<br/>Wrap CEK with RSA-OAEP-256<br/>AES-GCM encrypt data<br/>Wipe CEK from memory
-    KMS-->>Client: {"protected":"...","encrypted_key":"<wrapped-CEK>","iv":"...","ciphertext":"...","tag":"..."}
-    Client->>KMS: POST /v1/crypto/decrypt {"protected":"...","encrypted_key":"<wrapped-CEK>","iv":"...","ciphertext":"...","tag":"..."}
-    Note over KMS: RSA-OAEP unwrap → CEK<br/>AES-GCM decrypt<br/>(implicit rejection on OAEP failure)
-    KMS-->>Client: {"kid":"<priv-uuid>","data":"..."}
-    Client->>KMS: DELETE /v1/crypto/keys/<priv-uuid>
-    KMS-->>Client: 204 No Content (cascades to public key)
-```
+![JOSE API: RSA key lifecycle with RSA-OAEP-256 encrypt and decrypt](diagrams/jose_api_rsa-lifecycle.svg)
 
 #### Request body
 
@@ -315,6 +290,11 @@ sequenceDiagram
 | `enc` | ✓ | Content encryption algorithm: `A128GCM`, `A192GCM`, `A256GCM` |
 | `data` | ✓ | Base64url-encoded plaintext |
 | `aad` | | Optional additional authenticated data (base64url) |
+| `cek_kid` | | RSA-OAEP only: UID of a KMS AES key to use as the CEK instead of a random one (its size must match `enc`). Requires `Export` permission on that key; the key must be active, extractable and not in an HSM. The CEK is never returned: it leaves the KMS only wrapped under `kid`, under the rules of a KMIP `Export` with that wrapping: the key used to wrap (the public key of `kid`) must have the `WrapKey` usage (`key_ops` `wrapKey` on a public key import, set by `alg` `RSA-OAEP`/`RSA-OAEP-256` on a generated pair), and the OAEP hashes must pass the KMIP algorithm policy (`RSA-OAEP`, SHA-1, is refused when the configured policy excludes it, e.g. `DEFAULT`; with no policy, or an allowlist that includes SHA-1, it is accepted) |
+
+`kid` can be a public key imported with `POST /v1/crypto/keys` (see above), e.g. a third party's
+encryption key. The JWE protected header carries the linked private key UID when there is one,
+otherwise `kid` itself; for such a public-only key nothing is cached for `/decrypt`.
 
 #### Response body (Flattened JWE)
 
@@ -457,21 +437,7 @@ in the response).
 
 #### Flow — Sign and verify
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    Client->>KMS: POST /v1/crypto/keys {"kty":"RSA","alg":"PS256"}
-    KMS-->>Client: {"kid":"<priv-uuid>","kid_public":"<pub-uuid>"}
-    Client->>KMS: POST /v1/crypto/sign {"kid":"<priv-uuid>","alg":"PS256","data":"<b64>"}
-    Note over KMS: RSA-PSS sign with private key
-    KMS-->>Client: {"protected":"<b64-header>","signature":"<b64>"}
-    Client->>KMS: POST /v1/crypto/verify {"protected":"<b64-header>","data":"<b64>","signature":"<b64>"}
-    Note over KMS: Decode protected header → kid<br/>Fetch public key<br/>RSA-PSS verify
-    KMS-->>Client: {"kid":"<pub-uuid>","valid":true}
-    Client->>KMS: DELETE /v1/crypto/keys/<priv-uuid>
-    KMS-->>Client: 204 No Content (cascades to public key)
-```
+![JOSE API: RSA-PSS sign and verify with key lifecycle](diagrams/jose_api_sign-verify.svg)
 
 #### Request body
 
@@ -562,21 +528,7 @@ Compute or verify a MAC (Message Authentication Code).
 
 #### Flow — MAC compute and verify
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    Client->>KMS: POST /v1/crypto/keys {"kty":"oct","alg":"HS256"}
-    KMS-->>Client: {"kid":"<uuid>"}
-    Client->>KMS: POST /v1/crypto/mac {"kid":"<uuid>","alg":"HS256","data":"<b64>"}
-    Note over KMS: HMAC-SHA256 compute
-    KMS-->>Client: {"kid":"<uuid>","mac":"<b64>"}
-    Client->>KMS: POST /v1/crypto/mac {"kid":"<uuid>","alg":"HS256","data":"<b64>","mac":"<b64>"}
-    Note over KMS: HMAC-SHA256 verify
-    KMS-->>Client: {"kid":"<uuid>","valid":true}
-    Client->>KMS: DELETE /v1/crypto/keys/<uuid>
-    KMS-->>Client: 204 No Content
-```
+![JOSE API: HMAC compute and verify with key lifecycle](diagrams/jose_api_mac-lifecycle.svg)
 
 #### Request body
 
@@ -665,6 +617,9 @@ enable key discovery (for example the JWKS endpoint returns only keys tagged
 
 Add one or more user tags to a key.  Existing tags are preserved.
 
+Requires the `add_attribute` access right on the key (or ownership / `get`), the
+same as the KMIP `AddAttribute` operation.
+
 #### Request body
 
 ```json
@@ -708,6 +663,9 @@ curl -s -X POST "https://kms.example.com/v1/crypto/keys/${KID}/tags" \
 
 Remove one or more user tags from a key.  Tags not present on the key are
 silently ignored.
+
+Requires the `delete_attribute` access right on the key (or ownership / `get`), the
+same as the KMIP `DeleteAttribute` operation.
 
 #### Request body
 

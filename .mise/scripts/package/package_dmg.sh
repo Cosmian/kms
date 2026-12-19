@@ -8,6 +8,8 @@ REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
 cd "$REPO_ROOT"
 # Source unified PIN_URL and helpers
 source "${REPO_ROOT}/.mise/scripts/common.sh"
+# shellcheck source=.mise/lib/openssl.sh
+source "${REPO_ROOT}/.mise/lib/openssl.sh"
 
 # Determine variant and link mode from CLI arguments
 VARIANT="fips"
@@ -25,20 +27,7 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-case "$VARIANT" in
-  fips | non-fips) : ;;
-  *)
-    echo "Error: --variant must be 'fips' or 'non-fips'" >&2
-    exit 1
-    ;;
-esac
-case "$LINK" in
-  static | dynamic) : ;;
-  *)
-    echo "Error: --link must be 'static' or 'dynamic'" >&2
-    exit 1
-    ;;
-esac
+require_variant_link "$VARIANT" "$LINK"
 
 # Get version from Cargo.toml
 VERSION_STR=$("$REPO_ROOT/.mise/scripts/release/get_version.sh")
@@ -99,7 +88,7 @@ REAL_CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 # Preserve the real RUSTUP_HOME (installed toolchains) before overriding HOME.
 # rustup defaults RUSTUP_HOME to $HOME/.rustup; once HOME is redirected to a temp
 # dir, rustup can no longer find the pinned toolchain and reports errors such as
-# "'cargo' is not installed for the toolchain '1.97.0-...'" when the temp
+# "'cargo' is not installed for the toolchain '1.99.1-...'" when the temp
 # .rustup is empty or only holds a minimal profile without cargo.
 REAL_RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 
@@ -192,8 +181,8 @@ RES_DIR="$APP_BUNDLE/Contents/Resources/usr/local/cosmian/lib"
 mkdir -p "$RES_DIR/ossl-modules" "$RES_DIR/ssl"
 
 if [ "$VARIANT" = "fips" ]; then
-  # FIPS variant: embed FIPS provider and configs from OpenSSL 3.1.2
-  OPENSSL_STORE=$(find /nix/store -maxdepth 1 -type d -name '*-openssl-3.1.2' 2>/dev/null | head -n1 || true)
+  # FIPS variant: embed FIPS provider and configs from the FIPS provider's OpenSSL
+  OPENSSL_STORE=$(find /nix/store -maxdepth 1 -type d -name "*-openssl-$(openssl_version fips)" 2>/dev/null | head -n1 || true)
   if [ -n "$OPENSSL_STORE" ]; then
     SRC_MOD="$OPENSSL_STORE/usr/local/cosmian/lib/ossl-modules/fips.dylib"
     SRC_CONF="$OPENSSL_STORE/usr/local/cosmian/lib/ssl/openssl.cnf"
@@ -289,23 +278,15 @@ else
   echo "Warning: smoke test script not found: $SMOKE_TEST_SCRIPT" >&2
 fi
 
-# Source sign_packages from package_common.sh via tmpfile (process substitution
-# source <(...) is unreliable on macOS bash; tmpfile is portable and explicit).
-COMMON_LIB="$SCRIPT_DIR/package_common.sh"
-if [ -f "$COMMON_LIB" ]; then
-  _sign_tmp=$(mktemp)
-  sed -n '/^sign_packages()/,/^}/p' "$COMMON_LIB" >"$_sign_tmp"
-  # shellcheck disable=SC1090
-  source "$_sign_tmp"
-  rm -f "$_sign_tmp"
-  # Only sign packages when executing inside GitHub Actions (GITHUB_ACTION is
-  # provided by the runner). Avoid attempting signing on developer machines
-  # where the signing key/material isn't available.
-  if [ -n "${GITHUB_ACTION:-}" ]; then
-    sign_packages "$RESULT_DIR/$DMG_NAME"
-  else
-    echo "Skipping package signing (not running in GitHub Actions)."
-  fi
+# shellcheck source=.mise/lib/package_signing.sh
+source "${REPO_ROOT}/.mise/lib/package_signing.sh"
+# Only sign packages when executing inside GitHub Actions (GITHUB_ACTION is
+# provided by the runner). Avoid attempting signing on developer machines
+# where the signing key/material isn't available.
+if [ -n "${GITHUB_ACTION:-}" ]; then
+  sign_packages "$RESULT_DIR/$DMG_NAME"
+else
+  echo "Skipping package signing (not running in GitHub Actions)."
 fi
 
 # Copy public key to result directory if it exists
@@ -451,10 +432,8 @@ echo "$CLI_DMG_SHA256  $CLI_DMG_NAME" >"$CLI_CHECKSUM_FILE"
 echo "Wrote checksum: $CLI_CHECKSUM_FILE ($CLI_DMG_SHA256)"
 
 # GPG sign the ckms DMG (same pattern as server DMG above)
-if [ -f "$COMMON_LIB" ]; then
-  if [ -n "${GITHUB_ACTION:-}" ]; then
-    sign_packages "$RESULT_DIR/$CLI_DMG_NAME"
-  else
-    echo "Skipping ckms DMG signing (not running in GitHub Actions)."
-  fi
+if [ -n "${GITHUB_ACTION:-}" ]; then
+  sign_packages "$RESULT_DIR/$CLI_DMG_NAME"
+else
+  echo "Skipping ckms DMG signing (not running in GitHub Actions)."
 fi

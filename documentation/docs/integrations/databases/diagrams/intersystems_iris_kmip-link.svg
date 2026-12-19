@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="240" viewBox="0 0 820 240" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">InterSystems IRIS KMIP client connecting to the Eviden KMS socket server</title>
+  <desc id="d">Inside InterSystems IRIS, the database encryption engine uses a KMIP 2.0 client (^SECURITY / ^EncryptionKey). That client connects with mutual TLS using KMIP 2.0 to the KMIP socket server of Eviden KMS (non-FIPS) on port 5696, which stores keys in its key store.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="496" y="56" width="284" height="56" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="332" height="208" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="28" y="36" fill="#1565c0">INTERSYSTEMS IRIS</text>
+    <rect class="zone" x="472" y="16" width="332" height="208" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="484" y="36" fill="#f14611">EVIDEN KMS (NON-FIPS)</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M182 112L182 152" marker-end="url(#ah)"/>
+    <path class="edge" d="M638 112L638 152" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M324 180L402 180Q410 180 410 172L410 92Q410 84 418 84L496 84" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="40" y="56" width="284" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-gear" x="69" y="74" width="20" height="20"/>
+    <text class="t" x="97" y="89">Database encryption engine</text>
+    <rect x="40" y="152" width="284" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="76" y="170" width="20" height="20"/>
+    <text class="t" x="104" y="177">KMIP 2.0 client</text>
+    <text class="s" x="104" y="193">(^SECURITY / ^EncryptionKey)</text>
+    <rect x="496" y="56" width="284" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="496" y="56" width="284" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="556" y="76" width="20" height="20"/>
+    <text class="t" x="584" y="83">KMIP socket server</text>
+    <text class="s" x="584" y="99">port 5696 (TLS)</text>
+    <rect x="496" y="152" width="284" height="56" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="590" y="170" width="20" height="20"/>
+    <text class="t" x="618" y="185">Key store</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="374" y="113" width="71" height="38" rx="9"/>
+    <text class="lbl" x="410" y="129" text-anchor="middle" fill="#1a1a1a">mTLS —</text>
+    <text class="lbl" x="410" y="145" text-anchor="middle" fill="#1a1a1a">KMIP 2.0</text>
+  </g>
+</svg>

@@ -6,7 +6,6 @@ use std::{
 use cosmian_logger::{debug, trace};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use zeroize::Zeroizing;
 
 use super::{
     kmip_data_structures::{
@@ -23,7 +22,7 @@ use super::{
     },
 };
 use crate::{
-    KmipError, KmipResultHelper,
+    KmipError, KmipResultHelper, SensitiveBytes,
     kmip_0::{
         kmip_data_structures::ValidationInformation,
         kmip_operations::{DiscoverVersions, DiscoverVersionsResponse},
@@ -34,6 +33,7 @@ use crate::{
     },
     kmip_1_4::kmip_attributes::Attribute,
     kmip_2_1::{self, kmip_attributes::Attributes},
+    len_display::LenDisplay,
 };
 
 /// Implements `Debug` by delegating to `Display`.
@@ -62,6 +62,64 @@ debug_from_display!(
     SignatureVerifyResponse,
     MACVerifyResponse,
     RNGSeedResponse,
+);
+
+/// Implements `TryFrom<kmip_2_1::kmip_operations::$t> for $t` for responses that only carry the
+/// unique identifier; every field listed in `{ .. }` is set to `None`. A trailing `=> trace`
+/// also logs the incoming KMIP 2.1 response at trace level.
+macro_rules! impl_try_from_uid_response {
+    ($($t:ident $({ $($none:ident),* })? $(=> $log:ident)?),+ $(,)?) => {
+        $(
+            impl TryFrom<kmip_2_1::kmip_operations::$t> for $t {
+                type Error = KmipError;
+
+                fn try_from(value: kmip_2_1::kmip_operations::$t) -> Result<Self, Self::Error> {
+                    $($log!("Converting KMIP 2.1 {} to KMIP 1.4: {value}", stringify!($t));)?
+                    Ok(Self {
+                        unique_identifier: value.unique_identifier.to_string(),
+                        $($($none: None,)*)?
+                    })
+                }
+            }
+        )+
+    };
+}
+
+impl_try_from_uid_response!(
+    RegisterResponse { template_attribute } => trace,
+    ReKeyResponse { template_attribute },
+    DeriveKeyResponse { template_attribute },
+    CertifyResponse { template_attribute },
+    ReCertifyResponse { template_attribute },
+    JoinSplitKeyResponse { template_attribute },
+    ActivateResponse,
+    RevokeResponse,
+    DestroyResponse => trace,
+    ImportResponse => trace,
+);
+
+/// Implements `Display` as `"<Type> { unique_identifier: <id> }"`.
+macro_rules! display_unique_identifier {
+    ($($t:ident),+ $(,)?) => {
+        $(
+            impl Display for $t {
+                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    write!(
+                        f,
+                        concat!(stringify!($t), " {{ unique_identifier: {} }}"),
+                        self.unique_identifier
+                    )
+                }
+            }
+        )+
+    };
+}
+
+display_unique_identifier!(
+    RegisterResponse,
+    GetAttributesResponse,
+    ActivateResponse,
+    DestroyResponse,
 );
 
 /// 4.1 Create
@@ -213,12 +271,12 @@ impl Display for CreateKeyPairResponse {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Register {
-    // Determines the type of object being registered
+    /// Determines the type of object being registered
     pub object_type: ObjectType,
-    /// The object being registered
-    pub object: Object,
     /// Template attributes for the object
     pub template_attribute: TemplateAttribute,
+    /// The object being registered
+    pub object: Object,
 }
 
 impl From<Register> for kmip_2_1::kmip_operations::Register {
@@ -243,38 +301,19 @@ pub struct RegisterResponse {
     pub template_attribute: Option<TemplateAttribute>,
 }
 
-impl TryFrom<kmip_2_1::kmip_operations::RegisterResponse> for RegisterResponse {
-    type Error = KmipError;
-
-    fn try_from(value: kmip_2_1::kmip_operations::RegisterResponse) -> Result<Self, Self::Error> {
-        trace!("Converting KMIP 2.1 RegisterResponse to KMIP 1.4: {value}");
-
-        Ok(Self {
-            unique_identifier: value.unique_identifier.to_string(),
-            template_attribute: None,
-        })
-    }
-}
-
-impl Display for RegisterResponse {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "RegisterResponse {{ unique_identifier: {} }}",
-            self.unique_identifier
-        )
-    }
-}
-
 /// 4.4 Re-key
 /// This operation requests the server to generate a replacement key for an existing symmetric key.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct ReKey {
-    /// Unique identifier of the symmetric key to be rekeyed
-    pub unique_identifier: String,
-    /// Offset from the initialization date of the new key
+    /// Unique identifier of the symmetric key to be rekeyed; the ID Placeholder when omitted
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
+    /// Offset from the initialization date of the new key
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::ttlv::interval::serialize_option_secs"
+    )]
     pub offset: Option<i64>,
     /// Template attributes for the new key
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -284,7 +323,7 @@ pub struct ReKey {
 impl From<ReKey> for kmip_2_1::kmip_operations::ReKey {
     fn from(rekey: ReKey) -> Self {
         Self {
-            unique_identifier: Some(rekey.unique_identifier.into()),
+            unique_identifier: rekey.unique_identifier.map(Into::into),
             offset: rekey.offset,
             attributes: rekey.template_attribute.map(Into::into),
             protection_storage_masks: None,
@@ -303,26 +342,19 @@ pub struct ReKeyResponse {
     pub template_attribute: Option<TemplateAttribute>,
 }
 
-impl TryFrom<kmip_2_1::kmip_operations::ReKeyResponse> for ReKeyResponse {
-    type Error = KmipError;
-
-    fn try_from(value: kmip_2_1::kmip_operations::ReKeyResponse) -> Result<Self, Self::Error> {
-        Ok(Self {
-            unique_identifier: value.unique_identifier.to_string(),
-            template_attribute: None,
-        })
-    }
-}
-
 /// 4.5 Re-key Key Pair
 /// This operation requests the server to generate a replacement key pair for an existing public/private key pair.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct ReKeyKeyPair {
-    /// Unique identifier of private key to be rekeyed
-    pub private_key_unique_identifier: String,
-    /// Offset from the initialization date of the new key pair
+    /// Unique identifier of private key to be rekeyed; the ID Placeholder when omitted
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub private_key_unique_identifier: Option<String>,
+    /// Offset from the initialization date of the new key pair
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::ttlv::interval::serialize_option_secs"
+    )]
     pub offset: Option<i64>,
     /// Common template attributes for both public and private key
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -354,7 +386,7 @@ pub struct ReKeyKeyPairResponse {
 impl From<ReKeyKeyPair> for kmip_2_1::kmip_operations::ReKeyKeyPair {
     fn from(rekey: ReKeyKeyPair) -> Self {
         Self {
-            private_key_unique_identifier: Some(rekey.private_key_unique_identifier.into()),
+            private_key_unique_identifier: rekey.private_key_unique_identifier.map(Into::into),
             offset: rekey.offset,
             common_attributes: rekey.common_template_attribute.map(Into::into),
             private_key_attributes: rekey.private_key_template_attribute.map(Into::into),
@@ -387,8 +419,11 @@ impl TryFrom<kmip_2_1::kmip_operations::ReKeyKeyPairResponse> for ReKeyKeyPairRe
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct DeriveKey {
-    /// Unique identifier of the object to derive from
-    pub unique_identifier: String,
+    /// Type of the object to derive (Symmetric Key or Secret Data), 1.4 Table 180.
+    pub object_type: ObjectType,
+    /// Unique identifiers of the object or objects to derive from.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub unique_identifier: Vec<String>,
     /// Information for the derivation process
     pub derivation_method: DerivationMethod,
     /// Parameters for derivation
@@ -399,38 +434,66 @@ pub struct DeriveKey {
     pub template_attribute: Option<TemplateAttribute>,
 }
 
-impl From<DeriveKey> for kmip_2_1::kmip_operations::DeriveKey {
-    fn from(derive: DeriveKey) -> Self {
-        // KMIP 1.4 does not include ObjectType in the request; default to SymmetricKey
-        // per the spec which says DeriveKey creates "a symmetric key or secret data".
-        let object_type = derive
-            .template_attribute
-            .as_ref()
-            .and_then(|ta| ta.attribute.as_ref())
-            .and_then(|attrs| {
-                attrs.iter().find_map(|a| {
-                    if let Attribute::ObjectType(ot) = a {
-                        Some((*ot).into())
-                    } else {
-                        None
-                    }
-                })
-            })
-            .unwrap_or(kmip_2_1::kmip_objects::ObjectType::SymmetricKey);
+impl DeriveKey {
+    /// Build a KMIP 1.4 `DeriveKey` request from a single base object identifier.
+    #[must_use]
+    pub fn new_single_base(
+        object_type: ObjectType,
+        unique_identifier: impl Into<String>,
+        derivation_method: DerivationMethod,
+        derivation_parameters: Option<DerivationParameters>,
+        template_attribute: Option<TemplateAttribute>,
+    ) -> Self {
         Self {
             object_type,
-            object_unique_identifier: kmip_2_1::kmip_types::UniqueIdentifier::TextString(
-                derive.unique_identifier,
-            ),
-            derivation_method: derive.derivation_method.into(),
-            derivation_parameters: derive
-                .derivation_parameters
-                .map(Into::into)
-                .unwrap_or_default(),
-            attributes: derive
-                .template_attribute
-                .map(Into::into)
-                .unwrap_or_default(),
+            unique_identifier: vec![unique_identifier.into()],
+            derivation_method,
+            derivation_parameters,
+            template_attribute,
+        }
+    }
+
+    /// Build a KMIP 1.4 asymmetric `DeriveKey` request using two identifiers.
+    #[must_use]
+    pub fn new_asymmetric(
+        object_type: ObjectType,
+        private_key_identifier: impl Into<String>,
+        peer_public_key_identifier: impl Into<String>,
+        derivation_parameters: Option<DerivationParameters>,
+        template_attribute: Option<TemplateAttribute>,
+    ) -> Self {
+        Self {
+            object_type,
+            unique_identifier: vec![
+                private_key_identifier.into(),
+                peer_public_key_identifier.into(),
+            ],
+            derivation_method: DerivationMethod::ASYMMETRIC_KEY,
+            derivation_parameters,
+            template_attribute,
+        }
+    }
+}
+
+impl From<DeriveKey> for kmip_2_1::kmip_operations::DeriveKey {
+    fn from(derive: DeriveKey) -> Self {
+        let DeriveKey {
+            object_type,
+            unique_identifier,
+            derivation_method,
+            derivation_parameters,
+            template_attribute,
+        } = derive;
+
+        Self {
+            object_type: object_type.into(),
+            object_unique_identifier: unique_identifier
+                .into_iter()
+                .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString)
+                .collect(),
+            derivation_method: derivation_method.into(),
+            derivation_parameters: derivation_parameters.map(Into::into).unwrap_or_default(),
+            attributes: template_attribute.map(Into::into).unwrap_or_default(),
         }
     }
 }
@@ -446,25 +509,24 @@ pub struct DeriveKeyResponse {
     pub template_attribute: Option<TemplateAttribute>,
 }
 
-impl TryFrom<kmip_2_1::kmip_operations::DeriveKeyResponse> for DeriveKeyResponse {
-    type Error = KmipError;
-
-    fn try_from(value: kmip_2_1::kmip_operations::DeriveKeyResponse) -> Result<Self, Self::Error> {
-        Ok(Self {
-            unique_identifier: value.unique_identifier.to_string(),
-            template_attribute: None,
-        })
-    }
-}
-
 /// 4.7 Certify
 /// This operation requests the server to generate a Certificate object for a public key.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Certify {
-    pub unique_identifier: String,
-    pub certificate_request_type: CertificateRequestType,
-    pub certificate_request_value: Vec<u8>,
+    /// The Unique Identifier of the Public Key being certified. If omitted (and no
+    /// Certificate Request is sent), the server uses the ID Placeholder value (§4.7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
+    /// REQUIRED if the Certificate Request is present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub certificate_request_type: Option<CertificateRequestType>,
+    /// Tag 0x420018 `CertificateRequest` (KMIP 1.4 name).
+    #[serde(
+        alias = "CertificateRequestValue",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_request: Option<Vec<u8>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template_attribute: Option<TemplateAttribute>,
 }
@@ -476,6 +538,23 @@ pub struct CertifyResponse {
     pub unique_identifier: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template_attribute: Option<TemplateAttribute>,
+}
+
+impl From<Certify> for kmip_2_1::kmip_operations::Certify {
+    fn from(certify: Certify) -> Self {
+        let cert_req_type = certify.certificate_request_type.map(|t| match t {
+            CertificateRequestType::CRMF => kmip_2_1::kmip_types::CertificateRequestType::CRMF,
+            CertificateRequestType::PKCS10 => kmip_2_1::kmip_types::CertificateRequestType::PKCS10,
+            CertificateRequestType::PEM => kmip_2_1::kmip_types::CertificateRequestType::PEM,
+        });
+        Self {
+            unique_identifier: certify.unique_identifier.map(Into::into),
+            certificate_request_type: cert_req_type,
+            certificate_request_value: certify.certificate_request,
+            attributes: certify.template_attribute.map(Into::into),
+            protection_storage_masks: None,
+        }
+    }
 }
 
 /// 4.8 Re-certify
@@ -491,8 +570,16 @@ pub struct ReCertify {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub certificate_request_type: Option<CertificateRequestType>,
     /// A Byte String object with the certificate request.
+    #[serde(rename = "CertificateRequest", alias = "CertificateRequestValue")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub certificate_request_value: Option<Vec<u8>>,
+    /// Interval between the Initial Date and the Activation Date of the new certificate
+    /// (KMIP 1.4 §4.8).
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::ttlv::interval::serialize_option_secs"
+    )]
+    pub offset: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template_attribute: Option<TemplateAttribute>,
 }
@@ -515,23 +602,13 @@ impl From<ReCertify> for kmip_2_1::kmip_operations::ReCertify {
         });
         Self {
             unique_identifier: recertify.unique_identifier.map(Into::into),
+            certificate_request_unique_identifier: None,
             certificate_request_type: cert_req_type,
             certificate_request_value: recertify.certificate_request_value,
-            offset: None,
+            offset: recertify.offset,
             attributes: recertify.template_attribute.map(Into::into),
             protection_storage_masks: None,
         }
-    }
-}
-
-impl TryFrom<kmip_2_1::kmip_operations::ReCertifyResponse> for ReCertifyResponse {
-    type Error = KmipError;
-
-    fn try_from(value: kmip_2_1::kmip_operations::ReCertifyResponse) -> Result<Self, Self::Error> {
-        Ok(Self {
-            unique_identifier: value.unique_identifier.to_string(),
-            template_attribute: None,
-        })
     }
 }
 
@@ -548,8 +625,8 @@ impl From<kmip_2_1::kmip_operations::ReCertify> for ReCertify {
             unique_identifier: recertify.unique_identifier.map(|u| u.to_string()),
             certificate_request_type: cert_req_type,
             certificate_request_value: recertify.certificate_request_value,
+            offset: recertify.offset,
             template_attribute: None,
-            // KMIP 1.4 does not support offset; it is dropped during downgrade.
         }
     }
 }
@@ -562,6 +639,10 @@ pub struct Locate {
     /// An Integer object that indicates the maximum number of object identifiers the server MAY return.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub maximum_items: Option<i32>,
+
+    /// An Integer object that indicates the number of matching object identifiers to skip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset_items: Option<i32>,
 
     /// An Integer object (used as a bit mask) that indicates whether only on-line objects, only archived objects,
     /// or both on-line and archived objects are to be searched. If omitted, then on-line only is assumed.
@@ -599,18 +680,50 @@ impl From<Locate> for kmip_2_1::kmip_operations::Locate {
             .into_iter()
             .map(Into::into)
             .collect();
-        if let Some(ta) = locate.template_attribute {
-            if let Some(ta_attrs) = ta.attribute {
-                all_attrs.extend(ta_attrs.into_iter().map(Into::into));
+        if let Some(ta) = locate.template_attribute
+            && let Some(ta_attrs) = ta.attribute
+        {
+            all_attrs.extend(ta_attrs.into_iter().map(Into::into));
+        }
+        // KMIP 1.4 §4.9: two instances of one Date attribute are an inclusive range. A third
+        // instance is ignored: the conversion cannot fail.
+        let mut date_ranges: Vec<kmip_2_1::kmip_operations::LocateDateRange> = Vec::new();
+        let mut seen: Vec<(&'static str, OffsetDateTime)> = Vec::new();
+        for attr in &all_attrs {
+            let Some((name, date)) = attr.as_date() else {
+                continue;
+            };
+            if let Some(&(_, first)) = seen.iter().find(|(n, _)| *n == name) {
+                if !date_ranges.iter().any(|r| r.attribute_name == name) {
+                    date_ranges.push(kmip_2_1::kmip_operations::LocateDateRange {
+                        attribute_name: name.to_owned(),
+                        start: first,
+                        end: date,
+                    });
+                }
+            } else {
+                seen.push((name, date));
             }
         }
+        all_attrs.retain(|attr| {
+            attr.as_date()
+                .is_none_or(|(name, _)| !date_ranges.iter().any(|r| r.attribute_name == name))
+        });
         let attributes: Attributes = all_attrs.into();
         Self {
+            date_ranges,
             maximum_items: locate.maximum_items,
-            storage_status_mask: None,
-            object_group_member: None,
+            offset_items: locate.offset_items,
+            storage_status_mask: locate.storage_status_mask,
+            object_group_member: locate.object_group_member.map(|member| match member {
+                ObjectGroupMember::GroupMemberFresh => {
+                    kmip_2_1::kmip_types::ObjectGroupMember::Group_Member_Fresh
+                }
+                ObjectGroupMember::GroupMemberDefault => {
+                    kmip_2_1::kmip_types::ObjectGroupMember::Group_Member_Default
+                }
+            }),
             attributes,
-            offset_items: None,
         }
     }
 }
@@ -619,6 +732,9 @@ impl From<Locate> for kmip_2_1::kmip_operations::Locate {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct LocateResponse {
+    /// Number of objects matching the request, regardless of Offset/Maximum Items (KMIP 1.3+)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub located_items: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none", rename = "UniqueIdentifier")]
     pub unique_identifier: Option<Vec<String>>,
 }
@@ -630,6 +746,7 @@ impl TryFrom<kmip_2_1::kmip_operations::LocateResponse> for LocateResponse {
         trace!("Converting KMIP 2.1 LocateResponse to KMIP 1.4: {value}");
 
         Ok(Self {
+            located_items: value.located_items,
             unique_identifier: value
                 .unique_identifier
                 .map(|ids| ids.iter().map(ToString::to_string).collect()),
@@ -655,7 +772,9 @@ impl Display for LocateResponse {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Check {
-    pub unique_identifier: String,
+    /// The ID Placeholder when omitted
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage_limits_count: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -701,9 +820,9 @@ impl Display for CheckResponse {
 impl From<Check> for kmip_2_1::kmip_operations::Check {
     fn from(check: Check) -> Self {
         Self {
-            unique_identifier: Some(kmip_2_1::kmip_types::UniqueIdentifier::TextString(
-                check.unique_identifier,
-            )),
+            unique_identifier: check
+                .unique_identifier
+                .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
             usage_limits_count: check.usage_limits_count,
             cryptographic_usage_mask: check
                 .cryptographic_usage_mask
@@ -743,6 +862,9 @@ pub struct Get {
     pub unique_identifier: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_format_type: Option<KeyFormatType>,
+    /// `NotWrapped` or `AsRegistered`: how the returned key is wrapped (KMIP 1.4 §4.11).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_wrap_type: Option<KeyWrapType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_compression_type: Option<KeyCompressionType>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -758,7 +880,7 @@ impl From<Get> for kmip_2_1::kmip_operations::Get {
             key_format_type: get.key_format_type.map(Into::into),
             key_compression_type: get.key_compression_type.map(Into::into),
             key_wrapping_specification: get.key_wrapping_specification.map(Into::into),
-            key_wrap_type: None,
+            key_wrap_type: get.key_wrap_type,
         }
     }
 }
@@ -884,16 +1006,6 @@ impl TryFrom<kmip_2_1::kmip_operations::GetAttributesResponse> for GetAttributes
     }
 }
 
-impl Display for GetAttributesResponse {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "GetAttributesResponse {{ unique_identifier: {} }}",
-            self.unique_identifier
-        )
-    }
-}
-
 /// 4.13 Get Attribute List
 /// This operation requests a list of the attribute names associated with a Managed Object.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -985,15 +1097,18 @@ fn attribute_name_from_tag(tag: kmip_2_1::kmip_types::Tag) -> String {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct AddAttribute {
-    pub unique_identifier: String,
+    /// If omitted, then the ID Placeholder value is used by the server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
     pub attribute: Attribute,
 }
 
 impl From<AddAttribute> for kmip_2_1::kmip_operations::AddAttribute {
     fn from(add_attribute: AddAttribute) -> Self {
         Self {
-            unique_identifier: kmip_2_1::kmip_types::UniqueIdentifier::TextString(
-                add_attribute.unique_identifier,
+            unique_identifier: add_attribute.unique_identifier.map_or_else(
+                kmip_2_1::kmip_types::UniqueIdentifier::id_placeholder,
+                kmip_2_1::kmip_types::UniqueIdentifier::TextString,
             ),
             new_attribute: add_attribute.attribute.into(),
         }
@@ -1022,9 +1137,14 @@ impl From<kmip_2_1::kmip_operations::AddAttributeResponse> for AddAttributeRespo
     fn from(add_attribute_response: kmip_2_1::kmip_operations::AddAttributeResponse) -> Self {
         Self {
             unique_identifier: add_attribute_response.unique_identifier.to_string(),
-            attribute: Attribute::Comment(
-                "KMIP 2 does not send the attribute value on the response".to_owned(),
-            ),
+            attribute: add_attribute_response
+                .echoed_attribute
+                .and_then(|a| Attribute::try_from(a).ok())
+                .unwrap_or_else(|| {
+                    Attribute::Comment(
+                        "KMIP 2 does not send the attribute value on the response".to_owned(),
+                    )
+                }),
         }
     }
 }
@@ -1045,6 +1165,7 @@ impl From<ModifyAttribute> for kmip_2_1::kmip_operations::ModifyAttribute {
             unique_identifier: v
                 .unique_identifier
                 .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
+            current_attribute: None,
             new_attribute: v.attribute.into(),
         }
     }
@@ -1096,7 +1217,9 @@ impl TryFrom<kmip_2_1::kmip_operations::ModifyAttributeResponse> for ModifyAttri
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct DeleteAttribute {
-    pub unique_identifier: String,
+    /// The ID Placeholder when omitted
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
     pub attribute_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attribute_index: Option<i32>,
@@ -1110,7 +1233,7 @@ impl From<DeleteAttribute> for kmip_2_1::kmip_operations::DeleteAttribute {
 
         let name = v.attribute_name.trim();
         let cleaned = name.replace(' ', "");
-        let aref = Tag::from_str(&cleaned).map_or_else(
+        let a_ref = Tag::from_str(&cleaned).map_or_else(
             |_| {
                 // Custom attributes must be referenced exactly as `Attribute::CustomAttribute`
                 // stores them (see the `CustomAttribute` -> `VendorAttribute` conversion in
@@ -1137,9 +1260,9 @@ impl From<DeleteAttribute> for kmip_2_1::kmip_operations::DeleteAttribute {
             AttributeReference::Standard,
         );
         Self {
-            unique_identifier: Some(UniqueIdentifier::TextString(v.unique_identifier)),
+            unique_identifier: v.unique_identifier.map(UniqueIdentifier::TextString),
             current_attribute: None,
-            attribute_references: Some(vec![aref]),
+            attribute_references: Some(vec![a_ref]),
         }
     }
 }
@@ -1215,14 +1338,17 @@ pub struct GetUsageAllocationResponse {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Activate {
-    pub unique_identifier: String,
+    /// If omitted, then the ID Placeholder value is used by the server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
 }
 
 impl From<Activate> for kmip_2_1::kmip_operations::Activate {
     fn from(activate: Activate) -> Self {
         Self {
-            unique_identifier: kmip_2_1::kmip_types::UniqueIdentifier::TextString(
-                activate.unique_identifier,
+            unique_identifier: activate.unique_identifier.map_or_else(
+                kmip_2_1::kmip_types::UniqueIdentifier::id_placeholder,
+                kmip_2_1::kmip_types::UniqueIdentifier::TextString,
             ),
         }
     }
@@ -1233,26 +1359,6 @@ impl From<Activate> for kmip_2_1::kmip_operations::Activate {
 #[serde(rename_all = "PascalCase")]
 pub struct ActivateResponse {
     pub unique_identifier: String,
-}
-
-impl TryFrom<kmip_2_1::kmip_operations::ActivateResponse> for ActivateResponse {
-    type Error = KmipError;
-
-    fn try_from(value: kmip_2_1::kmip_operations::ActivateResponse) -> Result<Self, Self::Error> {
-        Ok(Self {
-            unique_identifier: value.unique_identifier.to_string(),
-        })
-    }
-}
-
-impl Display for ActivateResponse {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "ActivateResponse {{ unique_identifier: {} }}",
-            self.unique_identifier
-        )
-    }
 }
 
 /// 4.20 Revoke
@@ -1286,29 +1392,21 @@ pub struct RevokeResponse {
     pub unique_identifier: String,
 }
 
-impl TryFrom<kmip_2_1::kmip_operations::RevokeResponse> for RevokeResponse {
-    type Error = KmipError;
-
-    fn try_from(value: kmip_2_1::kmip_operations::RevokeResponse) -> Result<Self, Self::Error> {
-        Ok(Self {
-            unique_identifier: value.unique_identifier.to_string(),
-        })
-    }
-}
-
 /// 4.21 Destroy
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Destroy {
-    pub unique_identifier: String,
+    /// The ID Placeholder when omitted
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
 }
 
 impl From<Destroy> for kmip_2_1::kmip_operations::Destroy {
     fn from(destroy: Destroy) -> Self {
         Self {
-            unique_identifier: Some(kmip_2_1::kmip_types::UniqueIdentifier::TextString(
-                destroy.unique_identifier,
-            )),
+            unique_identifier: destroy
+                .unique_identifier
+                .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
             remove: false,
             cascade: false,
             expected_object_type: None,
@@ -1321,28 +1419,6 @@ impl From<Destroy> for kmip_2_1::kmip_operations::Destroy {
 #[serde(rename_all = "PascalCase")]
 pub struct DestroyResponse {
     pub unique_identifier: String,
-}
-
-impl TryFrom<kmip_2_1::kmip_operations::DestroyResponse> for DestroyResponse {
-    type Error = KmipError;
-
-    fn try_from(value: kmip_2_1::kmip_operations::DestroyResponse) -> Result<Self, Self::Error> {
-        trace!("Converting KMIP 2.1 DestroyResponse to KMIP 1.4: {value}");
-
-        Ok(Self {
-            unique_identifier: value.unique_identifier.to_string(),
-        })
-    }
-}
-
-impl Display for DestroyResponse {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "DestroyResponse {{ unique_identifier: {} }}",
-            self.unique_identifier
-        )
-    }
 }
 
 /// 4.22 Archive
@@ -1378,7 +1454,9 @@ pub struct RecoverResponse {
 #[serde(rename_all = "PascalCase")]
 pub struct Validate {
     /// One or more Certificates.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    // The TTLV deserializer reports a `Certificate` structure inside a structure under the
+    // key `Object` (it is a KMIP Object variant), hence the alias.
+    #[serde(alias = "Object", skip_serializing_if = "Option::is_none")]
     pub certificate: Option<Vec<Certificate>>,
     /// One or more Unique Identifiers of Certificate Objects.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1394,11 +1472,13 @@ impl From<Validate> for kmip_2_1::kmip_operations::Validate {
         Self {
             certificate: validate
                 .certificate
-                .map(|certs| certs.into_iter().map(|c| c.certificate_value).collect()),
+                .map(|certs| certs.into_iter().map(Into::into).collect()),
             unique_identifier: validate
                 .unique_identifier
                 .map(|uids| uids.into_iter().map(Into::into).collect()),
-            validity_time: validate.validity_time.map(|t| t.to_string()),
+            validity_time: validate
+                .validity_time
+                .map(crate::ttlv::asn1_date_time::format),
         }
     }
 }
@@ -1420,6 +1500,17 @@ impl From<ValidateResponse> for kmip_2_1::kmip_operations::ValidateResponse {
     }
 }
 
+impl From<kmip_2_1::kmip_operations::ValidateResponse> for ValidateResponse {
+    fn from(response: kmip_2_1::kmip_operations::ValidateResponse) -> Self {
+        let validity_indicator = match response.validity_indicator {
+            kmip_2_1::kmip_types::ValidityIndicator::Valid => ValidityIndicator::Valid,
+            kmip_2_1::kmip_types::ValidityIndicator::Invalid => ValidityIndicator::Invalid,
+            kmip_2_1::kmip_types::ValidityIndicator::Unknown => ValidityIndicator::Unknown,
+        };
+        Self { validity_indicator }
+    }
+}
+
 /// 4.25 Query
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
@@ -1435,12 +1526,13 @@ impl From<Query> for kmip_2_1::kmip_operations::Query {
                     .map(Into::into)
                     .collect::<Vec<kmip_2_1::kmip_types::QueryFunction>>()
             }),
+            object_groups: None,
         }
     }
 }
 
 /// Response to a Query request
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Default)]
 #[serde(rename_all = "PascalCase")]
 pub struct QueryResponse {
     /// List of operations supported by the server.
@@ -1464,15 +1556,18 @@ pub struct QueryResponse {
     pub extension_information: Option<Vec<ExtensionInformation>>,
 
     /// List of attestation types supported by the server.
+    #[serde(rename = "AttestationType", alias = "AttestationTypes")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attestation_types: Option<Vec<AttestationType>>,
 
     /// The RNG Parameters base object is a structure that contains a mandatory RNG Algorithm
     /// and a set of OPTIONAL fields that describe a Random Number Generator
+    #[serde(rename = "RNGParameters", alias = "RngParameters")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rng_parameters: Option<Vec<RNGParameters>>,
 
     /// List of profiles supported by the server.
+    #[serde(rename = "ProfileInformation", alias = "ProfilesInformation")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profiles_information: Option<Vec<ProfileInformation>>,
 
@@ -1535,8 +1630,7 @@ impl TryFrom<kmip_2_1::kmip_operations::QueryResponse> for QueryResponse {
             operation,
             object_type,
             vendor_identification: value.vendor_identification,
-            // TODO: what is expected as server_information in KMIP 1 is not clear
-            server_information: None,
+            server_information: value.server_information.map(Into::into),
             extension_information,
             attestation_types: value.attestation_types,
             rng_parameters,
@@ -1583,7 +1677,9 @@ pub struct PollResponse {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Encrypt {
-    pub unique_identifier: String,
+    /// If omitted, then the ID Placeholder value SHALL be used by the server (KMIP 1.4 Table 229).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
 
     /// The Cryptographic Parameters (Block
     /// Cipher Mode, Padding Method,
@@ -1601,12 +1697,12 @@ pub struct Encrypt {
 
     /// The data to be encrypted.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Vec<u8>>,
+    pub data: Option<SensitiveBytes>,
 
     /// The initialization vector, counter or
     /// nonce to be used (where appropriate).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub i_v_counter_nonce: Option<Vec<u8>>,
+    pub i_v_counter_nonce: Option<SensitiveBytes>,
 
     /// Specifies the existing stream or by-
     /// parts cryptographic operation (as
@@ -1627,17 +1723,17 @@ pub struct Encrypt {
     /// Tag. If supplied in multi-part encryption,
     /// this data MUST be supplied on the initial Encrypt request
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authenticated_encryption_additional_data: Option<Vec<u8>>,
+    pub authenticated_encryption_additional_data: Option<SensitiveBytes>,
 }
 
 impl From<Encrypt> for kmip_2_1::kmip_operations::Encrypt {
     fn from(value: Encrypt) -> Self {
         Self {
-            unique_identifier: Some(kmip_2_1::kmip_types::UniqueIdentifier::TextString(
-                value.unique_identifier,
-            )),
+            unique_identifier: value
+                .unique_identifier
+                .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
             cryptographic_parameters: value.cryptographic_parameters.map(Into::into),
-            data: value.data.map(Zeroizing::new),
+            data: value.data,
             i_v_counter_nonce: value.i_v_counter_nonce,
             correlation_value: value.correlation_value,
             init_indicator: value.init_indicator,
@@ -1655,12 +1751,12 @@ pub struct EncryptResponse {
     pub unique_identifier: String,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Vec<u8>>,
+    pub data: Option<SensitiveBytes>,
 
     /// The initialization vector, counter or
     /// nonce to be used (where appropriate).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub i_v_counter_nonce: Option<Vec<u8>>,
+    pub i_v_counter_nonce: Option<SensitiveBytes>,
 
     /// Specifies the existing stream or by-
     /// parts cryptographic operation (as
@@ -1673,7 +1769,7 @@ pub struct EncryptResponse {
     /// Only returned on completion of the encryption of the last of the plaintext
     /// by an authenticated encryption cipher.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authenticated_encryption_tag: Option<Vec<u8>>,
+    pub authenticated_encryption_tag: Option<SensitiveBytes>,
 }
 
 impl TryFrom<kmip_2_1::kmip_operations::EncryptResponse> for EncryptResponse {
@@ -1696,7 +1792,9 @@ impl TryFrom<kmip_2_1::kmip_operations::EncryptResponse> for EncryptResponse {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Decrypt {
-    pub unique_identifier: String,
+    /// If omitted, then the ID Placeholder value SHALL be used by the server (KMIP 1.4 Table 231).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
 
     /// The Cryptographic Parameters (Block Cipher Mode, Padding Method) corresponding
     /// to the particular decryption method requested.
@@ -1716,7 +1814,7 @@ pub struct Decrypt {
     /// The initialization vector, counter or
     /// nonce to be used (where appropriate).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub i_v_counter_nonce: Option<Vec<u8>>,
+    pub i_v_counter_nonce: Option<SensitiveBytes>,
 
     /// Specifies the existing stream or by-
     /// parts cryptographic operation (as
@@ -1737,21 +1835,21 @@ pub struct Decrypt {
     /// Tag. If supplied in multipart encryption,
     /// this data MUST be supplied on the initial Decrypt request
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authenticated_encryption_additional_data: Option<Vec<u8>>,
+    pub authenticated_encryption_additional_data: Option<SensitiveBytes>,
 
     /// Specifies the tag that will be needed to authenticate the decrypted data.
     /// If supplied in multipart decryption, this data MUST be supplied on the initial
     /// Decrypt request
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authenticated_encryption_tag: Option<Vec<u8>>,
+    pub authenticated_encryption_tag: Option<SensitiveBytes>,
 }
 
 impl From<Decrypt> for kmip_2_1::kmip_operations::Decrypt {
     fn from(value: Decrypt) -> Self {
         Self {
-            unique_identifier: Some(kmip_2_1::kmip_types::UniqueIdentifier::TextString(
-                value.unique_identifier,
-            )),
+            unique_identifier: value
+                .unique_identifier
+                .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
             cryptographic_parameters: value.cryptographic_parameters.map(Into::into),
             data: value.data,
             i_v_counter_nonce: value.i_v_counter_nonce,
@@ -1772,7 +1870,7 @@ pub struct DecryptResponse {
     pub unique_identifier: String,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Vec<u8>>,
+    pub data: Option<SensitiveBytes>,
 
     /// Specifies the existing stream or by-
     /// parts cryptographic operation (as
@@ -1790,7 +1888,7 @@ impl TryFrom<kmip_2_1::kmip_operations::DecryptResponse> for DecryptResponse {
 
         Ok(Self {
             unique_identifier: value.unique_identifier.to_string(),
-            data: value.data.map(|d| d.to_vec()),
+            data: value.data,
             correlation_value: value.correlation_value,
         })
     }
@@ -1822,7 +1920,7 @@ pub struct Sign {
 
     /// The data to be signed
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Zeroizing<Vec<u8>>>,
+    pub data: Option<SensitiveBytes>,
 
     /// The digest of the data to be signed.
     /// Provided when the data has been pre-hashed.
@@ -1852,7 +1950,7 @@ impl From<Sign> for kmip_2_1::kmip_operations::Sign {
                 .unique_identifier
                 .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
             cryptographic_parameters: value.cryptographic_parameters.map(Into::into),
-            data: value.data.map(|d| Zeroizing::new(d.to_vec())),
+            data: value.data,
             digested_data: value.digested_data,
             correlation_value: value.correlation_value,
             init_indicator: value.init_indicator,
@@ -1866,7 +1964,11 @@ impl From<Sign> for kmip_2_1::kmip_operations::Sign {
 #[serde(rename_all = "PascalCase")]
 pub struct SignResponse {
     pub unique_identifier: String,
-    pub signature_data: Vec<u8>,
+    /// Required for single-part, absent on non-final parts of a multi-part Sign (Table 234).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature_data: Option<Vec<u8>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub correlation_value: Option<Vec<u8>>,
 }
 
 impl TryFrom<kmip_2_1::kmip_operations::SignResponse> for SignResponse {
@@ -1876,7 +1978,8 @@ impl TryFrom<kmip_2_1::kmip_operations::SignResponse> for SignResponse {
         trace!("Converting KMIP 2.1 SignResponse to KMIP 1.4: {value}");
         Ok(Self {
             unique_identifier: value.unique_identifier.to_string(),
-            signature_data: value.signature_data.unwrap_or_default(),
+            signature_data: value.signature_data,
+            correlation_value: value.correlation_value,
         })
     }
 }
@@ -1885,9 +1988,11 @@ impl Display for SignResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "SignResponse {{ unique_identifier: {}, signature_data_len: {} }}",
+            "SignResponse {{ unique_identifier: {}, signature_data: {}, correlation_value: \
+             {} }}",
             self.unique_identifier,
-            self.signature_data.len()
+            self.signature_data.len_display(),
+            self.correlation_value.is_some()
         )
     }
 }
@@ -1944,7 +2049,15 @@ impl From<SignatureVerify> for kmip_2_1::kmip_operations::SignatureVerify {
 #[serde(rename_all = "PascalCase")]
 pub struct SignatureVerifyResponse {
     pub unique_identifier: String,
+    /// Always present in KMIP 1.4 (Table 236): `Unknown` on non-final parts of a multi-part
+    /// verification.
     pub validity_indicator: ValidityIndicator,
+    /// The optional data recovered from the signature.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Vec<u8>>,
+    /// The stream value to provide in the next parts of a multi-part verification.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub correlation_value: Option<Vec<u8>>,
 }
 
 impl TryFrom<kmip_2_1::kmip_operations::SignatureVerifyResponse> for SignatureVerifyResponse {
@@ -1963,6 +2076,8 @@ impl TryFrom<kmip_2_1::kmip_operations::SignatureVerifyResponse> for SignatureVe
         Ok(Self {
             unique_identifier: value.unique_identifier.to_string(),
             validity_indicator: vi_1_4,
+            data: value.data,
+            correlation_value: value.correlation_value,
         })
     }
 }
@@ -1981,7 +2096,9 @@ impl Display for SignatureVerifyResponse {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct MAC {
-    pub unique_identifier: String,
+    /// If omitted, then the ID Placeholder value SHALL be used by the server (KMIP 1.4 Table 237).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cryptographic_parameters: Option<CryptographicParameters>,
     /// The data to be hashed.
@@ -2000,11 +2117,12 @@ pub struct MAC {
 impl From<MAC> for kmip_2_1::kmip_operations::MAC {
     fn from(value: MAC) -> Self {
         Self {
-            unique_identifier: Some(kmip_2_1::kmip_types::UniqueIdentifier::TextString(
-                value.unique_identifier,
-            )),
+            unique_identifier: value
+                .unique_identifier
+                .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
             cryptographic_parameters: value.cryptographic_parameters.map(Into::into),
             data: value.data,
+            i_v_counter_nonce: None,
             correlation_value: value.correlation_value,
             init_indicator: value.init_indicator,
             final_indicator: value.final_indicator,
@@ -2043,23 +2161,41 @@ impl TryFrom<kmip_2_1::kmip_operations::MACResponse> for MACResponse {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct MACVerify {
-    pub unique_identifier: String,
+    /// If omitted, then the ID Placeholder value is used by the server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cryptographic_parameters: Option<CryptographicParameters>,
+    /// The data the MAC was computed over (optional).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data: Vec<u8>,
-    #[serde(rename = "MACData")]
+    /// Required for single-part, optional for multi-part (Table 239).
+    #[serde(rename = "MACData", default, skip_serializing_if = "Vec::is_empty")]
     pub mac_data: Vec<u8>,
+    /// Specifies the existing stream or by-parts cryptographic operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub correlation_value: Option<Vec<u8>>,
+    /// Initial operation as Boolean
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub init_indicator: Option<bool>,
+    /// Final operation as Boolean
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_indicator: Option<bool>,
 }
 
 impl From<MACVerify> for kmip_2_1::kmip_operations::MACVerify {
     fn from(value: MACVerify) -> Self {
         Self {
-            unique_identifier: kmip_2_1::kmip_types::UniqueIdentifier::TextString(
-                value.unique_identifier,
+            unique_identifier: value.unique_identifier.map_or_else(
+                kmip_2_1::kmip_types::UniqueIdentifier::id_placeholder,
+                kmip_2_1::kmip_types::UniqueIdentifier::TextString,
             ),
             cryptographic_parameters: value.cryptographic_parameters.map(Into::into),
             data: value.data,
             mac_data: value.mac_data,
+            correlation_value: value.correlation_value,
+            init_indicator: value.init_indicator,
+            final_indicator: value.final_indicator,
         }
     }
 }
@@ -2069,7 +2205,12 @@ impl From<MACVerify> for kmip_2_1::kmip_operations::MACVerify {
 #[serde(rename_all = "PascalCase")]
 pub struct MACVerifyResponse {
     pub unique_identifier: String,
+    /// Always present in KMIP 1.4 (Table 240): `Unknown` on non-final parts of a multi-part
+    /// verification.
     pub validity_indicator: ValidityIndicator,
+    /// The stream value to provide in the next parts of a multi-part verification.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub correlation_value: Option<Vec<u8>>,
 }
 
 impl TryFrom<kmip_2_1::kmip_operations::MACVerifyResponse> for MACVerifyResponse {
@@ -2077,13 +2218,16 @@ impl TryFrom<kmip_2_1::kmip_operations::MACVerifyResponse> for MACVerifyResponse
 
     fn try_from(value: kmip_2_1::kmip_operations::MACVerifyResponse) -> Result<Self, Self::Error> {
         let vi_1_4 = match value.validity_indicator {
-            kmip_2_1::kmip_types::ValidityIndicator::Valid => ValidityIndicator::Valid,
-            kmip_2_1::kmip_types::ValidityIndicator::Invalid => ValidityIndicator::Invalid,
-            kmip_2_1::kmip_types::ValidityIndicator::Unknown => ValidityIndicator::Unknown,
+            Some(kmip_2_1::kmip_types::ValidityIndicator::Valid) => ValidityIndicator::Valid,
+            Some(kmip_2_1::kmip_types::ValidityIndicator::Invalid) => ValidityIndicator::Invalid,
+            Some(kmip_2_1::kmip_types::ValidityIndicator::Unknown) | None => {
+                ValidityIndicator::Unknown
+            }
         };
         Ok(Self {
             unique_identifier: value.unique_identifier.to_string(),
             validity_indicator: vi_1_4,
+            correlation_value: value.correlation_value,
         })
     }
 }
@@ -2141,9 +2285,9 @@ pub struct RNGSeed {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct RNGSeedResponse {
-    /// Number of bytes of seed data accepted by the RNG.
-    /// KMIP 1.4 optional vectors use <DataLength>; accept it as an alias.
-    #[serde(alias = "DataLength")]
+    /// KMIP 1.4 §4.36: the response field is `Data Length`.
+    /// `AmountOfSeedData` is still accepted from servers older than this fix.
+    #[serde(rename = "DataLength", alias = "AmountOfSeedData")]
     pub amount_of_seed_data: i32,
 }
 
@@ -2179,15 +2323,34 @@ impl TryFrom<kmip_2_1::kmip_operations::RNGSeedResponse> for RNGSeedResponse {
 pub struct Hash {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cryptographic_parameters: Option<CryptographicParameters>,
-    pub data: Vec<u8>,
+    /// Required for single-part, optional for multi-part (KMIP 1.4 Table 245).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Vec<u8>>,
+    /// Specifies the existing stream or by-parts cryptographic operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub correlation_value: Option<Vec<u8>>,
+    /// Initial operation as Boolean
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub init_indicator: Option<bool>,
+    /// Final operation as Boolean
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_indicator: Option<bool>,
 }
 
 /// Response to a Hash request
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct HashResponse {
-    #[serde(rename = "Data", alias = "HashData")]
-    pub hash_data: Vec<u8>,
+    /// Present for single-part and final parts (KMIP 1.4 Table 246).
+    #[serde(
+        rename = "Data",
+        alias = "HashData",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub hash_data: Option<Vec<u8>>,
+    /// The stream value to provide in the next parts of a multi-part hash.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub correlation_value: Option<Vec<u8>>,
 }
 
 impl From<Hash> for kmip_2_1::kmip_operations::Hash {
@@ -2197,10 +2360,10 @@ impl From<Hash> for kmip_2_1::kmip_operations::Hash {
                 .cryptographic_parameters
                 .map(Into::into)
                 .unwrap_or_default(),
-            data: Some(value.data),
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            data: value.data,
+            correlation_value: value.correlation_value,
+            init_indicator: value.init_indicator,
+            final_indicator: value.final_indicator,
         }
     }
 }
@@ -2210,7 +2373,8 @@ impl TryFrom<kmip_2_1::kmip_operations::HashResponse> for HashResponse {
 
     fn try_from(value: kmip_2_1::kmip_operations::HashResponse) -> Result<Self, Self::Error> {
         Ok(Self {
-            hash_data: value.data.unwrap_or_default(),
+            hash_data: value.data,
+            correlation_value: value.correlation_value,
         })
     }
 }
@@ -2362,18 +2526,6 @@ pub struct ImportResponse {
     pub unique_identifier: String,
 }
 
-impl TryFrom<kmip_2_1::kmip_operations::ImportResponse> for ImportResponse {
-    type Error = KmipError;
-
-    fn try_from(value: kmip_2_1::kmip_operations::ImportResponse) -> Result<Self, Self::Error> {
-        trace!("Converting KMIP 2.1 ImportResponse to KMIP 1.4: {value}");
-
-        Ok(Self {
-            unique_identifier: value.unique_identifier.to_string(),
-        })
-    }
-}
-
 // ──────────────────────────────────────────────────────────────────────────
 // KMIP 1.4 ↔ 2.1 conversions for CreateSplitKey and JoinSplitKey
 // ──────────────────────────────────────────────────────────────────────────
@@ -2389,6 +2541,7 @@ impl From<CreateSplitKey> for kmip_2_1::kmip_operations::CreateSplitKey {
             split_key_parts: req.split_key_parts,
             split_key_threshold: req.split_key_threshold,
             split_key_method: req.split_key_method.into(),
+            prime_field_size: None,
             attributes: req.template_attribute.map(Into::into),
             protection_storage_masks: None,
         }
@@ -2430,22 +2583,8 @@ impl From<JoinSplitKey> for kmip_2_1::kmip_operations::JoinSplitKey {
     }
 }
 
-/// Converts a KMIP 2.1 [`JoinSplitKeyResponse`] into the equivalent KMIP 1.4 response.
-impl TryFrom<kmip_2_1::kmip_operations::JoinSplitKeyResponse> for JoinSplitKeyResponse {
-    type Error = KmipError;
-
-    fn try_from(
-        resp: kmip_2_1::kmip_operations::JoinSplitKeyResponse,
-    ) -> Result<Self, Self::Error> {
-        Ok(Self {
-            unique_identifier: resp.unique_identifier.to_string(),
-            template_attribute: None,
-        })
-    }
-}
-
 /// The operation that processes a specific request
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, strum::IntoStaticStr)]
 #[serde(untagged)]
 pub enum Operation {
     Activate(Activate),
@@ -2668,96 +2807,7 @@ impl Operation {
 
 impl Display for Operation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Operation {{")?;
-        let name = match self {
-            Self::Activate(_) => "Activate",
-            Self::ActivateResponse(_) => "ActivateResponse",
-            Self::AddAttribute(_) => "AddAttribute",
-            Self::AddAttributeResponse(_) => "AddAttributeResponse",
-            Self::Archive(_) => "Archive",
-            Self::ArchiveResponse(_) => "ArchiveResponse",
-            Self::Cancel(_) => "Cancel",
-            Self::CancelResponse(_) => "CancelResponse",
-            Self::Certify(_) => "Certify",
-            Self::CertifyResponse(_) => "CertifyResponse",
-            Self::Check(_) => "Check",
-            Self::CheckResponse(_) => "CheckResponse",
-            Self::Create(_) => "Create",
-            Self::CreateKeyPair(_) => "CreateKeyPair",
-            Self::CreateKeyPairResponse(_) => "CreateKeyPairResponse",
-            Self::CreateResponse(_) => "CreateResponse",
-            Self::CreateSplitKey(_) => "CreateSplitKey",
-            Self::CreateSplitKeyResponse(_) => "CreateSplitKeyResponse",
-            Self::Decrypt(_) => "Decrypt",
-            Self::DecryptResponse(_) => "DecryptResponse",
-            Self::DeleteAttribute(_) => "DeleteAttribute",
-            Self::DeleteAttributeResponse(_) => "DeleteAttributeResponse",
-            Self::DeriveKey(_) => "DeriveKey",
-            Self::DeriveKeyResponse(_) => "DeriveKeyResponse",
-            Self::Destroy(_) => "Destroy",
-            Self::DestroyResponse(_) => "DestroyResponse",
-            Self::DiscoverVersions(_) => "DiscoverVersions",
-            Self::DiscoverVersionsResponse(_) => "DiscoverVersionsResponse",
-            Self::Encrypt(_) => "Encrypt",
-            Self::EncryptResponse(_) => "EncryptResponse",
-            Self::Export(_) => "Export",
-            Self::ExportResponse(_) => "ExportResponse",
-            Self::Get(_) => "Get",
-            Self::GetAttributes(_) => "GetAttributes",
-            Self::GetAttributesResponse(_) => "GetAttributesResponse",
-            Self::GetAttributeList(_) => "GetAttributeList",
-            Self::GetAttributeListResponse(_) => "GetAttributeListResponse",
-            Self::GetResponse(_) => "GetResponse",
-            Self::GetUsageAllocation(_) => "GetUsageAllocation",
-            Self::GetUsageAllocationResponse(_) => "GetUsageAllocationResponse",
-            Self::Hash(_) => "Hash",
-            Self::HashResponse(_) => "HashResponse",
-            Self::Import(_) => "Import",
-            Self::ImportResponse(_) => "ImportResponse",
-            Self::JoinSplitKey(_) => "JoinSplitKey",
-            Self::JoinSplitKeyResponse(_) => "JoinSplitKeyResponse",
-            Self::Locate(_) => "Locate",
-            Self::LocateResponse(_) => "LocateResponse",
-            Self::MAC(_) => "MAC",
-            Self::MACResponse(_) => "MACResponse",
-            Self::MACVerify(_) => "MACVerify",
-            Self::MACVerifyResponse(_) => "MACVerifyResponse",
-            Self::ModifyAttribute(_) => "ModifyAttribute",
-            Self::ModifyAttributeResponse(_) => "ModifyAttributeResponse",
-            Self::ObtainLease(_) => "ObtainLease",
-            Self::ObtainLeaseResponse(_) => "ObtainLeaseResponse",
-            Self::Poll(_) => "Poll",
-            Self::PollResponse(_) => "PollResponse",
-            Self::Query(_) => "Query",
-            Self::QueryResponse(_) => "QueryResponse",
-            Self::ReCertify(_) => "ReCertify",
-            Self::ReCertifyResponse(_) => "ReCertifyResponse",
-            Self::Recover(_) => "Recover",
-            Self::RecoverResponse(_) => "RecoverResponse",
-            Self::Register(_) => "Register",
-            Self::RegisterResponse(_) => "RegisterResponse",
-            Self::ReKey(_) => "ReKey",
-            Self::ReKeyKeyPair(_) => "ReKeyKeyPair",
-            Self::ReKeyKeyPairResponse(_) => "ReKeyKeyPairResponse",
-            Self::ReKeyResponse(_) => "ReKeyResponse",
-            Self::RNGRetrieve(_) => "RNGRetrieve",
-            Self::RNGRetrieveResponse(_) => "RNGRetrieveResponse",
-            Self::RNGSeed(_) => "RNGSeed",
-            Self::RNGSeedResponse(_) => "RNGSeedResponse",
-            Self::Revoke(_) => "Revoke",
-            Self::RevokeResponse(_) => "RevokeResponse",
-            Self::Sign(_) => "Sign",
-            Self::SignResponse(_) => "SignResponse",
-            Self::SignatureVerify(_) => "SignatureVerify",
-            Self::SignatureVerifyResponse(_) => "SignatureVerifyResponse",
-            Self::Validate(_) => "Validate",
-            Self::ValidateResponse(_) => "ValidateResponse",
-            Self::Notify(_) => "Notify",
-            Self::NotifyResponse(_) => "NotifyResponse",
-            Self::Put(_) => "Put",
-            Self::PutResponse(_) => "PutResponse",
-        };
-        write!(f, "{name}}}")
+        write!(f, "Operation {{{}}}", <&'static str>::from(self))
     }
 }
 
@@ -2776,29 +2826,22 @@ impl TryFrom<Operation> for kmip_2_1::kmip_operations::Operation {
         Ok(match value {
             Operation::Activate(activate) => Self::Activate(activate.into()),
             Operation::AddAttribute(add_attribute) => Self::AddAttribute(add_attribute.into()),
-            // Operation::Archive(archive) => {
-            //     Self::Archive(archive.into())
-            // }
-            // Operation::Cancel(cancel) => {
-            //     Self::Cancel(cancel.into())
-            // }
-            // Operation::Certify(certify) => {
-            //     Self::Certify(certify.into())
-            // }
+
+            Operation::Certify(certify) => Self::Certify(Box::new(certify.into())),
             // Operation::Check(check) => Self::Check(check.into()),
-            Operation::Create(create) => Self::Create(create.into()),
+            Operation::Create(create) => Self::Create(Box::new(create.into())),
             Operation::CreateKeyPair(create_key_pair) => {
                 Self::CreateKeyPair(Box::new(create_key_pair.into()))
             }
             Operation::Check(check) => Self::Check(check.into()),
             Operation::CreateSplitKey(create_split_key) => {
-                Self::CreateSplitKey(create_split_key.into())
+                Self::CreateSplitKey(Box::new(create_split_key.into()))
             }
             Operation::Decrypt(decrypt) => Self::Decrypt(Box::new((*decrypt).into())),
             Operation::DeleteAttribute(delete_attribute) => {
                 Self::DeleteAttribute(delete_attribute.into())
             }
-            Operation::DeriveKey(derive_key) => Self::DeriveKey(derive_key.into()),
+            Operation::DeriveKey(derive_key) => Self::DeriveKey(Box::new(derive_key.into())),
             Operation::Destroy(destroy) => Self::Destroy(destroy.into()),
             Operation::DiscoverVersions(discover_versions) => {
                 Self::DiscoverVersions(discover_versions)
@@ -2816,7 +2859,9 @@ impl TryFrom<Operation> for kmip_2_1::kmip_operations::Operation {
             //     Self::GetUsageAllocation(get_usage_allocation.into())
             // }
             Operation::Import(import) => Self::Import(Box::new((*import).into())),
-            Operation::JoinSplitKey(join_split_key) => Self::JoinSplitKey(join_split_key.into()),
+            Operation::JoinSplitKey(join_split_key) => {
+                Self::JoinSplitKey(Box::new(join_split_key.into()))
+            }
             Operation::Locate(locate) => Self::Locate(Box::new(locate.into())),
             Operation::MAC(mac) => Self::MAC(mac.into()),
             Operation::MACVerify(mac_verify) => Self::MACVerify(mac_verify.into()),
@@ -2833,7 +2878,7 @@ impl TryFrom<Operation> for kmip_2_1::kmip_operations::Operation {
             //     Self::Recover(recover.into())
             // }
             Operation::Register(register) => Self::Register(Box::new(register.into())),
-            Operation::ReKey(rekey) => Self::ReKey(rekey.into()),
+            Operation::ReKey(rekey) => Self::ReKey(Box::new(rekey.into())),
             Operation::ReKeyKeyPair(rekey_key_pair) => {
                 Self::ReKeyKeyPair(Box::new(rekey_key_pair.into()))
             }
@@ -2847,9 +2892,10 @@ impl TryFrom<Operation> for kmip_2_1::kmip_operations::Operation {
             Operation::Hash(hash) => Self::Hash(hash.into()),
             Operation::Validate(validate) => Self::Validate(validate.into()),
             op => {
-                return Err(KmipError::NotSupported(format!(
-                    "Conversion of KMIP 1.x operation to KMIP 2.1 is not supported for: {op}"
-                )));
+                return Err(KmipError::Kmip21(
+                    crate::kmip_0::kmip_types::ErrorReason::Operation_Not_Supported,
+                    format!("Operation not supported by this server: {op}"),
+                ));
             }
         })
     }
@@ -2866,15 +2912,10 @@ impl TryFrom<kmip_2_1::kmip_operations::Operation> for Operation {
             kmip_2_1::kmip_operations::Operation::AddAttributeResponse(add_attribute_response) => {
                 Self::AddAttributeResponse(add_attribute_response.into())
             }
-            // Operation::ArchiveResponse(archive_response) => {
-            //     Self::ArchiveResponse(archive_response.into())
-            // }
-            // Operation::CancelResponse(cancel_response) => {
-            //     Self::CancelResponse(cancel_response.into())
-            // }
-            // Operation::CertifyResponse(certify_response) => {
-            //     Self::CertifyResponse(certify_response.into())
-            // }
+
+            kmip_2_1::kmip_operations::Operation::CertifyResponse(certify_response) => {
+                Self::CertifyResponse(certify_response.try_into().context("CertifyResponse")?)
+            }
             kmip_2_1::kmip_operations::Operation::CheckResponse(check_response) => {
                 Self::CheckResponse(check_response.try_into().context("CheckResponse")?)
             }
@@ -2942,7 +2983,7 @@ impl TryFrom<kmip_2_1::kmip_operations::Operation> for Operation {
                     .context("GetAttributeListResponse")?,
             ),
             kmip_2_1::kmip_operations::Operation::GetResponse(get_response) => {
-                Self::GetResponse(get_response.try_into()?)
+                Self::GetResponse((*get_response).try_into()?)
             }
             // Operation::GetUsageAllocationResponse(get_usage_allocation_response) => {
             //     Self::GetUsageAllocationResponse(
@@ -3036,9 +3077,9 @@ impl TryFrom<kmip_2_1::kmip_operations::Operation> for Operation {
             kmip_2_1::kmip_operations::Operation::SignResponse(sign_response) => {
                 Self::SignResponse(sign_response.try_into().context("SignResponse")?)
             }
-            // Operation::ValidateResponse(validate_response) => {
-            //     Self::ValidateResponse(validate_response.into())
-            // }
+            kmip_2_1::kmip_operations::Operation::ValidateResponse(validate_response) => {
+                Self::ValidateResponse(validate_response.into())
+            }
             op => {
                 return Err(KmipError::NotSupported(format!(
                     "Conversion from KMIP 2.1 to KMIP 1.x is not supported for Response \
@@ -3093,4 +3134,103 @@ pub struct Put {
 #[serde(rename_all = "PascalCase")]
 pub struct PutResponse {
     pub unique_identifier: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn certify_conversion_is_supported() -> Result<(), KmipError> {
+        let operation = Operation::Certify(Certify {
+            unique_identifier: Some("public-key".to_owned()),
+            certificate_request_type: Some(CertificateRequestType::PKCS10),
+            certificate_request: Some(vec![1, 2, 3]),
+            template_attribute: None,
+        });
+        let converted: kmip_2_1::kmip_operations::Operation = operation.try_into()?;
+        if matches!(converted, kmip_2_1::kmip_operations::Operation::Certify(_)) {
+            Ok(())
+        } else {
+            Err(KmipError::Default(
+                "Certify converted to the wrong operation".to_owned(),
+            ))
+        }
+    }
+
+    #[test]
+    fn omitted_legacy_request_identifiers_use_id_placeholder() -> Result<(), String> {
+        let expected = kmip_2_1::kmip_types::UniqueIdentifier::id_placeholder();
+        let certify: Certify = serde_json::from_str("{}").map_err(|error| error.to_string())?;
+        let certify: kmip_2_1::kmip_operations::Certify = certify.into();
+        if certify.unique_identifier.is_some()
+            || certify.certificate_request_type.is_some()
+            || certify.certificate_request_value.is_some()
+        {
+            return Err("omitted Certify fields were not preserved".to_owned());
+        }
+
+        let activate: kmip_2_1::kmip_operations::Activate = Activate {
+            unique_identifier: None,
+        }
+        .into();
+        if activate.unique_identifier != expected {
+            return Err("omitted Activate identifier did not use ID Placeholder".to_owned());
+        }
+
+        let add_attribute: kmip_2_1::kmip_operations::AddAttribute = AddAttribute {
+            unique_identifier: None,
+            attribute: Attribute::ObjectType(ObjectType::SymmetricKey),
+        }
+        .into();
+        if add_attribute.unique_identifier != expected {
+            return Err("omitted AddAttribute identifier did not use ID Placeholder".to_owned());
+        }
+
+        let mac_verify: kmip_2_1::kmip_operations::MACVerify = MACVerify {
+            unique_identifier: None,
+            cryptographic_parameters: None,
+            data: Vec::new(),
+            mac_data: Vec::new(),
+            correlation_value: None,
+            init_indicator: None,
+            final_indicator: None,
+        }
+        .into();
+        if mac_verify.unique_identifier != expected {
+            return Err("omitted MACVerify identifier did not use ID Placeholder".to_owned());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn certify_and_validate_responses_convert_to_kmip_1_4() -> Result<(), KmipError> {
+        let certify = kmip_2_1::kmip_operations::Operation::CertifyResponse(
+            kmip_2_1::kmip_operations::CertifyResponse {
+                unique_identifier: kmip_2_1::kmip_types::UniqueIdentifier::TextString(
+                    "certificate".to_owned(),
+                ),
+            },
+        );
+        let certify: Operation = certify.try_into()?;
+        if !matches!(certify, Operation::CertifyResponse(_)) {
+            return Err(KmipError::Default(
+                "CertifyResponse converted to the wrong operation".to_owned(),
+            ));
+        }
+
+        let validate = kmip_2_1::kmip_operations::Operation::ValidateResponse(
+            kmip_2_1::kmip_operations::ValidateResponse {
+                validity_indicator: kmip_2_1::kmip_types::ValidityIndicator::Valid,
+            },
+        );
+        let validate: Operation = validate.try_into()?;
+        if matches!(validate, Operation::ValidateResponse(_)) {
+            Ok(())
+        } else {
+            Err(KmipError::Default(
+                "ValidateResponse converted to the wrong operation".to_owned(),
+            ))
+        }
+    }
 }

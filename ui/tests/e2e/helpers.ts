@@ -1,6 +1,6 @@
 /// <reference types="node" />
 
-import { Download, expect, Page } from "@playwright/test";
+import { Download, expect, Locator, Page } from "@playwright/test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,20 @@ const __dirname = path.dirname(__filename);
 /** Timeout (ms) used when waiting for the UI to finish loading WASM/React data. */
 export const UI_READY_TIMEOUT = 15_000;
 const UI_RESPONSE_TIMEOUT = 60_000;
+
+/** Type `value` in the tags-mode select `#id` and validate it with Enter. */
+export async function addTag(page: Page, id: string, value: string): Promise<void> {
+    await page.locator(id).click();
+    await page.keyboard.type(value);
+    await page.keyboard.press("Enter");
+}
+
+/** Extract the numeric count from a locate response string like "5 Object(s) located." */
+export function extractCount(text: string): number {
+    const countMatch = text.match(/(\d+)\s*object/i);
+    expect(countMatch).not.toBeNull();
+    return Number.parseInt(countMatch![1], 10);
+}
 
 /** Extract the first UUID (v4 / v1) from an arbitrary text string. */
 export function extractUuid(text: string): string | null {
@@ -39,13 +53,36 @@ export function extractAllUuids(text: string): string[] {
 }
 
 /**
- * Navigate to a page and wait for it to be fully idle (WASM, React effects,
- * Ant Design initialisation).  All async hooks that populate dropdowns from
- * WASM resolve during `networkidle`.
+ * Navigate after the document and application scripts are ready.
+ *
+ * The KMS UI may retain requests while React effects populate controls, so
+ * `networkidle` is not a valid readiness signal. Callers wait for the
+ * specific interactive element they need before acting.
  */
 export async function gotoAndWait(page: Page, path: string): Promise<void> {
-    await page.goto(path);
-    await page.waitForLoadState("networkidle", { timeout: 30_000 });
+    await page.goto(path, { waitUntil: "domcontentloaded" });
+}
+
+/**
+ * Navigate to `path` and wait for `ready` to become visible, reloading up to
+ * `attempts` times when it does not.
+ *
+ * The SPA shows no form when its bootstrap requests (`/ui/auth_method`,
+ * QueryServerInformation) fail transiently, which happens when several
+ * workers share a single KMS server. A fresh navigation recovers; waiting
+ * longer on the same page does not.
+ */
+async function gotoUntilVisible(page: Page, path: string, ready: Locator, attempts = 3): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+        await gotoAndWait(page, path);
+        try {
+            await ready.first().waitFor({ state: "visible", timeout: UI_READY_TIMEOUT });
+            return;
+        } catch (error) {
+            if (attempt >= attempts) throw error;
+            await page.waitForTimeout(1_000);
+        }
+    }
 }
 
 /**
@@ -54,10 +91,10 @@ export async function gotoAndWait(page: Page, path: string): Promise<void> {
  *
  * Returns the text content of the response panel.
  */
-export async function submitAndWaitForResponse(page: Page): Promise<string> {
+export async function submitAndWaitForResponse(page: Page, timeoutMs: number = UI_RESPONSE_TIMEOUT): Promise<string> {
     await page.click('[data-testid="submit-btn"]');
     const responseEl = page.locator('[data-testid="response-output"]');
-    await responseEl.waitFor({ state: "visible", timeout: UI_RESPONSE_TIMEOUT });
+    await responseEl.waitFor({ state: "visible", timeout: timeoutMs });
     return (await responseEl.textContent()) ?? "";
 }
 
@@ -66,13 +103,13 @@ export async function submitAndWaitForResponse(page: Page): Promise<string> {
  * download that operations such as Export / Encrypt trigger via a synthetic
  * `<a download>` click.
  */
-export async function submitAndWaitForDownload(page: Page): Promise<{ text: string; download: Download }> {
-    const [download] = await Promise.all([
-        page.waitForEvent("download", { timeout: UI_RESPONSE_TIMEOUT }),
-        page.click('[data-testid="submit-btn"]'),
-    ]);
+export async function submitAndWaitForDownload(
+    page: Page,
+    timeoutMs: number = UI_RESPONSE_TIMEOUT,
+): Promise<{ text: string; download: Download }> {
+    const [download] = await Promise.all([page.waitForEvent("download", { timeout: timeoutMs }), page.click('[data-testid="submit-btn"]')]);
     const responseEl = page.locator('[data-testid="response-output"]');
-    await responseEl.waitFor({ state: "visible", timeout: UI_RESPONSE_TIMEOUT });
+    await responseEl.waitFor({ state: "visible", timeout: timeoutMs });
     const text = (await responseEl.textContent()) ?? "";
     return { text, download };
 }
@@ -199,13 +236,12 @@ export async function selectOptionById(page: Page, cssSelector: string, optionTe
     // Use a regex anchored to start/end so "Active" does not accidentally match "PreActive".
     const escapedText = optionText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const exactTextRe = new RegExp(`^\\s*${escapedText}\\s*$`);
-    // In Ant Design v5, Form.Item sets the `id` on the inner <input> of the Select
-    // (the search combobox), not on the outer .ant-select wrapper. So the CSS path
-    // `#keyFormat .ant-select-selection-item` never matches because .ant-select-selection-item
-    // is a sibling of the input within .ant-select-selector, not a descendant of the input.
-    // Use :has() to find the .ant-select-selector that contains our trigger input, then
-    // locate .ant-select-selection-item within it.
-    const selectionItem = page.locator(`.ant-select-selector:has(${cssSelector}) .ant-select-selection-item`);
+    // Ant Design Form.Item places an `id` on the inner input, while `data-testid`
+    // is attached to the Select wrapper. Resolve the selected label from the
+    // matching wrapper for test IDs and from the input's selector for IDs.
+    const selectionItem = cssSelector.includes("[data-testid=")
+        ? trigger.locator(".ant-select-selection-item")
+        : page.locator(`.ant-select-selector:has(${cssSelector}) .ant-select-selection-item`);
 
     const overallDeadline = Date.now() + 30_000;
     while (Date.now() < overallDeadline) {
@@ -302,7 +338,7 @@ export async function selectMultipleOptions(page: Page, cssSelector: string, opt
  * need a key as a fixture, avoiding copy-pasted `createSymKey` functions.
  */
 export async function createSymKey(page: Page): Promise<string> {
-    await gotoAndWait(page, "/ui/sym/keys/create");
+    await gotoUntilVisible(page, "/ui/sym/keys/create", page.locator(".ant-select-selection-item"));
     // The algorithm Select is populated by WASM; wait until it shows a value.
     await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
     const text = await submitAndWaitForResponse(page);
@@ -319,12 +355,25 @@ export async function createSymKey(page: Page): Promise<string> {
  * human-readable keyset name must create the key with that name as its UID.
  */
 export async function createSymKeyWithId(page: Page, id: string): Promise<string> {
-    await gotoAndWait(page, "/ui/sym/keys/create");
+    await gotoUntilVisible(page, "/ui/sym/keys/create", page.locator(".ant-select-selection-item"));
     await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
     await page.fill('input[placeholder="Enter key ID"]', id);
     const text = await submitAndWaitForResponse(page);
     expect(text).toMatch(/has been created/i);
     return id;
+}
+
+/**
+ * Create a fresh Ed25519 OpenPGP key and return its UUID.
+ */
+export async function createPgpKey(page: Page): Promise<string> {
+    await gotoUntilVisible(page, "/ui/pgp/keys/create", page.locator(".ant-select-selection-item"));
+    await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
+    const text = await submitAndWaitForResponse(page);
+    expect(text).toMatch(/has been created/i);
+    const id = extractUuid(text);
+    expect(id).not.toBeNull();
+    return id!;
 }
 
 /**
@@ -360,11 +409,14 @@ export async function createRsaKeyPair(page: Page): Promise<{ privKeyId: string;
 }
 
 /**
- * Create a fresh EC key pair (NIST P-256) and return both key IDs.
+ * Create a fresh EC key pair and return both key IDs.
+ *
+ * @param page The Playwright page.
+ * @param curve Visible label in the curve dropdown, e.g. "NIST P-256 (legacy)" (default) or "X25519".
  */
-export async function createEcKeyPair(page: Page): Promise<{ privKeyId: string; pubKeyId: string }> {
-    const setup = async (p: Page) => selectOption(p, "ec-curve-select", "NIST P-256");
-    await gotoAndWait(page, "/ui/ec/keys/create");
+export async function createEcKeyPair(page: Page, curve = "NIST P-256 (legacy)"): Promise<{ privKeyId: string; pubKeyId: string }> {
+    const setup = async (p: Page) => selectOption(p, "ec-curve-select", curve);
+    await gotoUntilVisible(page, "/ui/ec/keys/create", page.locator('[data-testid="ec-curve-select"]'));
     await setup(page);
     const text = await submitWithFetchRetry(page, "/ui/ec/keys/create", setup);
     expect(text).toMatch(/Key pair has been created/i);
@@ -382,7 +434,7 @@ export async function createEcKeyPair(page: Page): Promise<{ privKeyId: string; 
  */
 export async function createPqcKeyPair(page: Page, algorithm: string): Promise<{ privKeyId: string; pubKeyId: string }> {
     const setup = async (p: Page) => selectOption(p, "pqc-algorithm-select", algorithm);
-    await gotoAndWait(page, "/ui/pqc/keys/create");
+    await gotoUntilVisible(page, "/ui/pqc/keys/create", page.locator('[data-testid="pqc-algorithm-select"]'));
     await setup(page);
     const text = await submitWithFetchRetry(page, "/ui/pqc/keys/create", setup);
     expect(text).toMatch(/Key pair has been created/i);
@@ -398,7 +450,7 @@ export async function createPqcKeyPair(page: Page, algorithm: string): Promise<{
  * Certificate Certify form (method 4: "Generate New Keypair").
  *
  * @param algorithm Visible algorithm label matching an entry in the Key Algorithm dropdown,
- *                  e.g. "RSA 4096", "NIST P-256", "ML-DSA-44 (PQC)".
+ *                  e.g. "RSA 4096", "NIST P-256 (legacy)", "ML-DSA-44 (PQC)".
  * @param subjectName X.509 subject name, e.g. "CN=E2E Test,O=Cosmian".
  * @returns The certificate ID from the success message.
  */
@@ -619,6 +671,8 @@ export async function createDerivableSymKey(): Promise<string> {
                     { tag: "CryptographicLength", type: "Integer", value: 256 },
                     // DeriveKey = 0x0000_0200 = 512
                     { tag: "CryptographicUsageMask", type: "Integer", value: 512 },
+                    // DeriveKey requires an Active base key
+                    { tag: "ActivationDate", type: "DateTime", value: "2024-01-01T00:00:00Z" },
                 ],
             },
         ],

@@ -10,6 +10,8 @@ Eviden KMS ships SBOMs for every release to support:
 - **License compliance**: audit open-source licenses across the full dependency tree.
 - **Regulatory requirements**: satisfy NTIA, CISA, and EU CRA SBOM mandates for critical software.
 
+![Nix build outputs become SBOM files; vulnxscan and dedup_cves.py add CVEs](diagrams/sbom_overview.svg)
+
 ## Artifacts
 
 SBOMs are generated from **Nix build outputs**, providing a complete and reproducible view of
@@ -19,8 +21,8 @@ runtime dependencies. They are available for all build variants:
 |----------|----------|----------|
 | KMS server | `fips` / `non-fips` × `static` / `dynamic` | `sbom/server/<variant>/<link>/` |
 | `ckms` CLI | `fips` / `non-fips` × `static` / `dynamic` | `sbom/ckms/<variant>/<link>/` |
-| OpenSSL 3.1.2 (FIPS derivation) | — | `sbom/openssl_3_1_2/` |
-| OpenSSL 3.6.0 (non-FIPS derivation) | — | `sbom/openssl_3_6_0/` |
+| OpenSSL FIPS provider derivation | — | `sbom/openssl/fips/` |
+| OpenSSL main (non-FIPS) derivation | — | `sbom/openssl/main/` |
 
 Each output directory contains:
 
@@ -59,8 +61,8 @@ mise run sbom:generate
 # Server only — one specific combination
 mise run sbom:generate --target server --variant fips --link static
 
-# OpenSSL 3.6.0 derivation only
-mise run sbom:generate --target openssl_3_6_0
+# Main OpenSSL derivation only
+mise run sbom:generate --target openssl_main
 ```
 
 See the [SBOM artifact directory](../../../sbom/server/fips/static/bom.cdx.json) for the full regeneration guide and usage

@@ -22,6 +22,12 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[package.metadata.cargo-machete]
+ignored = ["winresource"]
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = { workspace = true }
+
 [lib]
 # doc test linking as a separate binary is extremely slow
 # and is not needed for internal lib
@@ -34,28 +40,29 @@ non-fips = ["cosmian_kms_cli_actions/non-fips", "test_kms_server/non-fips"]
 base64 = { workspace = true }
 clap = { workspace = true, features = ["help", "env", "std", "usage", "error-context", "derive", "cargo"] }
 cosmian_config_utils = { workspace = true }
-cosmian_kms_cli_actions = { path = "../clap", version = "5.26.0" }
+cosmian_kms_cli_actions = { workspace = true }
+cosmian_kms_secret_backends = { workspace = true }
 cosmian_logger = { workspace = true }
-csv = "1.3"
-der = { workspace = true, features = ["pem"] }
-dialoguer = { version = "0.11", default-features = false, features = ["fuzzy-select", "password", "editor"] }
+dialoguer = { workspace = true, features = ["fuzzy-select", "password", "editor"] }
 hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 strum = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
+toml = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-assert_cmd = "2.0"
+assert_cmd = { workspace = true }
+libloading = { workspace = true }
 openssl = { workspace = true }
-predicates = "3.1"
+predicates = { workspace = true }
 regex = { workspace = true }
-serial_test = "3.0"
+serial_test = { workspace = true }
 tempfile = { workspace = true }
-test_kms_server = { path = "../../test_kms_server" }
+test_kms_server = { workspace = true }
 x509-parser = { workspace = true, features = ["verify"] }
 
 # ------------------------------------------------------------------------------
@@ -112,27 +119,27 @@ assets = [
     "555",
   ],
   [
-    "target/openssl-3.6.2-linux/lib/libssl.so.3",
+    "target/openssl-fips-linux/lib/libssl.so.3",
     "usr/local/cosmian/ckms/lib/libssl.so.3",
     "555",
   ],
   [
-    "target/openssl-3.6.2-linux/lib/libcrypto.so.3",
+    "target/openssl-fips-linux/lib/libcrypto.so.3",
     "usr/local/cosmian/ckms/lib/libcrypto.so.3",
     "555",
   ],
   [
-    "target/openssl-3.6.2-linux/lib/ossl-modules/fips.so",
+    "target/openssl-fips-linux/lib/ossl-modules/fips.so",
     "usr/local/cosmian/ckms/lib/ossl-modules/fips.so",
     "555",
   ],
   [
-    "target/openssl-3.6.2-linux/ssl/openssl.cnf",
+    "target/openssl-fips-linux/ssl/openssl.cnf",
     "usr/local/cosmian/ckms/lib/ssl/openssl.cnf",
     "644",
   ],
   [
-    "target/openssl-3.6.2-linux/ssl/fipsmodule.cnf",
+    "target/openssl-fips-linux/ssl/fipsmodule.cnf",
     "usr/local/cosmian/ckms/lib/ssl/fipsmodule.cnf",
     "644",
   ],
@@ -154,17 +161,17 @@ assets = [
     "555",
   ],
   [
-    "target/openssl-non-fips-3.6.2-linux/lib/libssl.so.3",
+    "target/openssl-non-fips-linux/lib/libssl.so.3",
     "usr/local/cosmian/ckms/lib/libssl.so.3",
     "555",
   ],
   [
-    "target/openssl-non-fips-3.6.2-linux/lib/libcrypto.so.3",
+    "target/openssl-non-fips-linux/lib/libcrypto.so.3",
     "usr/local/cosmian/ckms/lib/libcrypto.so.3",
     "555",
   ],
   [
-    "target/openssl-non-fips-3.6.2-linux/lib/ossl-modules/legacy.so",
+    "target/openssl-non-fips-linux/lib/ossl-modules/legacy.so",
     "usr/local/cosmian/ckms/lib/ossl-modules/legacy.so",
     "555",
   ],
@@ -201,11 +208,11 @@ license = "BUSL-1.1"
 assets = [
   { source = "target/release/ckms", dest = "/usr/local/bin/ckms", mode = "755" },
   { source = "target/release/libcosmian_pkcs11.so", dest = "/usr/local/lib/libcosmian_pkcs11.so", mode = "555" },
-  { source = "target/openssl-3.6.2-linux/lib/libssl.so.3", dest = "/usr/local/cosmian/ckms/lib/libssl.so.3", mode = "555" },
-  { source = "target/openssl-3.6.2-linux/lib/libcrypto.so.3", dest = "/usr/local/cosmian/ckms/lib/libcrypto.so.3", mode = "555" },
-  { source = "target/openssl-3.6.2-linux/lib/ossl-modules/fips.so", dest = "/usr/local/cosmian/ckms/lib/ossl-modules/fips.so", mode = "555" },
-  { source = "target/openssl-3.6.2-linux/ssl/openssl.cnf", dest = "/usr/local/cosmian/ckms/lib/ssl/openssl.cnf", mode = "644" },
-  { source = "target/openssl-3.6.2-linux/ssl/fipsmodule.cnf", dest = "/usr/local/cosmian/ckms/lib/ssl/fipsmodule.cnf", mode = "644" },
+  { source = "target/openssl-fips-linux/lib/libssl.so.3", dest = "/usr/local/cosmian/ckms/lib/libssl.so.3", mode = "555" },
+  { source = "target/openssl-fips-linux/lib/libcrypto.so.3", dest = "/usr/local/cosmian/ckms/lib/libcrypto.so.3", mode = "555" },
+  { source = "target/openssl-fips-linux/lib/ossl-modules/fips.so", dest = "/usr/local/cosmian/ckms/lib/ossl-modules/fips.so", mode = "555" },
+  { source = "target/openssl-fips-linux/ssl/openssl.cnf", dest = "/usr/local/cosmian/ckms/lib/ssl/openssl.cnf", mode = "644" },
+  { source = "target/openssl-fips-linux/ssl/fipsmodule.cnf", dest = "/usr/local/cosmian/ckms/lib/ssl/fipsmodule.cnf", mode = "644" },
 ]
 auto-req = "no"
 require-sh = true
@@ -217,9 +224,9 @@ license = "BUSL-1.1"
 assets = [
   { source = "target/release/ckms", dest = "/usr/local/bin/ckms", mode = "755" },
   { source = "target/release/libcosmian_pkcs11.so", dest = "/usr/local/lib/libcosmian_pkcs11.so", mode = "555" },
-  { source = "target/openssl-non-fips-3.6.2-linux/lib/libssl.so.3", dest = "/usr/local/cosmian/ckms/lib/libssl.so.3", mode = "555" },
-  { source = "target/openssl-non-fips-3.6.2-linux/lib/libcrypto.so.3", dest = "/usr/local/cosmian/ckms/lib/libcrypto.so.3", mode = "555" },
-  { source = "target/openssl-non-fips-3.6.2-linux/lib/ossl-modules/legacy.so", dest = "/usr/local/cosmian/ckms/lib/ossl-modules/legacy.so", mode = "555" },
+  { source = "target/openssl-non-fips-linux/lib/libssl.so.3", dest = "/usr/local/cosmian/ckms/lib/libssl.so.3", mode = "555" },
+  { source = "target/openssl-non-fips-linux/lib/libcrypto.so.3", dest = "/usr/local/cosmian/ckms/lib/libcrypto.so.3", mode = "555" },
+  { source = "target/openssl-non-fips-linux/lib/ossl-modules/legacy.so", dest = "/usr/local/cosmian/ckms/lib/ossl-modules/legacy.so", mode = "555" },
 ]
 auto-req = "no"
 require-sh = true
@@ -242,6 +249,15 @@ formats = ["nsis", "dmg"]
 [[package.metadata.packager.resources]]
 src = "../../../README.md"
 target = "README.md"
+
+# Windows uninstaller helper: remove the install dir from the user PATH without freezing %VAR% entries
+[[package.metadata.packager.resources]]
+src = "../../../pkg/windows/remove_path_entry.ps1"
+target = "remove_path_entry.ps1"
+
+[[package.metadata.packager.resources]]
+src = "../../../pkg/windows/add_path_entry.ps1"
+target = "add_path_entry.ps1"
 
 # PKCS#11 provider DLL (Windows only).
 # On macOS, cargo-packager only builds the DMG format; the dylib is embedded

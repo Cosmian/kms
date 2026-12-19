@@ -60,7 +60,7 @@ function Build-UI {
 {
   "name": "cosmian_kms_client_wasm",
   "type": "module",
-  "version": "5.26.0",
+  "version": "5.31.0",
   "main": "cosmian_kms_client_wasm.js",
   "types": "cosmian_kms_client_wasm.d.ts"
 }
@@ -125,31 +125,22 @@ function Build-UI {
             exit 1
         }
 
-        # Detect package manager (pnpm or npm)
-        $packageManager = "npm"
-        if (Test-Path "pnpm-lock.yaml") {
-            if (Get-Command pnpm -ErrorAction SilentlyContinue) {
-                $packageManager = "pnpm"
-                Write-Host "Using pnpm as package manager"
-            }
-            else {
-                Write-Host "Warning: pnpm-lock.yaml found but pnpm not installed. Using npm instead."
-            }
-        }
-
-        # Check if package manager is available
-        if (-not (Get-Command $packageManager -ErrorAction SilentlyContinue)) {
-            Write-Error "$packageManager is not installed. Please install Node.js and $packageManager first."
-            Write-Host "Download Node.js from: https://nodejs.org/"
-            if ($packageManager -eq "pnpm") {
-                Write-Host "Install pnpm with: npm install -g pnpm"
-            }
+        # pnpm only: npm would ignore pnpm-lock.yaml and the ui/.npmrc supply-chain policy.
+        if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
+            Write-Error "pnpm not found on PATH. Run 'corepack enable pnpm' (Node.js 22)."
             exit 1
         }
+        $packageManager = "pnpm"
 
         # Install dependencies
         Write-Host "Installing dependencies with $packageManager..."
-        & $packageManager install
+        # `copy`, not the default hardlinks: on a ReFS volume TypeScript's native realpath resolves a
+        # hardlinked node_modules file to its pnpm store path and `tsc -b` fails with TS6231.
+        & $packageManager install --frozen-lockfile --package-import-method=copy
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "$packageManager install failed with exit code $LASTEXITCODE"
+            exit $LASTEXITCODE
+        }
 
         # Build the UI (WASM already built above; only run the Vite/tsc step)
         Write-Host "Running $packageManager build:vite..."

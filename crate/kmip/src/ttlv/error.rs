@@ -4,7 +4,17 @@ use serde::{de, ser};
 
 use crate::error::KmipError;
 
-#[derive(Debug)]
+/// Text carried by the decoding error of a tag the KMIP version does not define.
+/// Servers map such errors to the `Unknown Tag` result reason.
+pub const UNKNOWN_TAG: &str = "Unknown tag value";
+
+/// Text carried by the decoding error of an enumeration value the KMIP enumeration does not
+/// define (emitted by `kmip_derive::KmipEnumDeserialize`). Servers map such errors to the
+/// `Unknown Enumeration` result reason.
+pub const UNKNOWN_ENUMERATION: &str = "Unknown enumeration value";
+
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
 pub struct TtlvError {
     pub error: String,
 }
@@ -17,14 +27,6 @@ impl TtlvError {
         }
     }
 }
-
-impl Display for TtlvError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.error)
-    }
-}
-
-impl std::error::Error for TtlvError {}
 
 impl ser::Error for TtlvError {
     fn custom<T>(msg: T) -> Self
@@ -99,5 +101,39 @@ impl From<std::string::FromUtf8Error> for TtlvError {
 impl From<std::num::TryFromIntError> for TtlvError {
     fn from(err: std::num::TryFromIntError) -> Self {
         Self::new(&err.to_string())
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use std::error::Error;
+
+    use super::TtlvError;
+
+    #[test]
+    fn display_is_the_bare_message() {
+        assert_eq!(TtlvError::new("some error").to_string(), "some error");
+    }
+
+    #[test]
+    fn has_no_source() {
+        assert!(TtlvError::new("x").source().is_none());
+    }
+
+    #[test]
+    fn serde_custom_formats_the_message() {
+        assert_eq!(
+            <TtlvError as serde::ser::Error>::custom(42).to_string(),
+            "42"
+        );
+        assert_eq!(
+            <TtlvError as serde::de::Error>::custom("boom").to_string(),
+            "boom"
+        );
+    }
+
+    #[test]
+    fn from_str_keeps_the_text() {
+        assert_eq!(TtlvError::from("abc").error, "abc");
     }
 }

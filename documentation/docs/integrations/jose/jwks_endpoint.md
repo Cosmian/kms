@@ -14,22 +14,16 @@ needed for the common case.
 To exclude a specific public key from the JWKS remove its `jwks` tag via the tag management
 endpoint.
 
+Only keys **owned** by the server's `default_username` are published. A `jwks`-tagged key
+owned by another user is never advertised, even if it is shared with `default_username`
+or with everyone (`*`): otherwise any user could place a key they control in the
+server's trusted key set.
+
+![Keys created through the REST API are published in the KMS JWKS document](diagrams/jwks_endpoint_overview.svg)
+
 ## How it works
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-
-    Client->>KMS: POST /v1/crypto/keys  {kty, alg}
-    KMS-->>Client: {kid, kid_public}
-
-    Note over Client,KMS: kid_public is auto-tagged "jwks" — no extra step
-
-    Client->>KMS: GET /.well-known/jwks.json
-    KMS-->>Client: {keys: [{kid, kty, alg, use, n, e, ...}]}
-
-```
+![JWKS endpoint: new public keys are published automatically](diagrams/jwks_endpoint_publication.svg)
 
 ## Quickstart
 
@@ -78,6 +72,21 @@ Expected output (abbreviated):
   ]
 }
 ```
+
+## RSA `use` and `alg`
+
+For RSA keys, `use`/`alg` come from the public key's KMIP usage mask:
+
+| Public-key mask | `use` | `alg` |
+|---|---|---|
+| `Verify` (no `Encrypt`/`WrapKey`) | `sig` | `RS256`/`RS384`/`RS512` for 2048/3072/4096 bits |
+| `Encrypt` and/or `WrapKey` (no `Verify`) | `enc` | omitted |
+| Both, or neither | omitted | omitted |
+
+Keys created with `POST /v1/crypto/keys` get the mask from the requested `alg`:
+`RSA-OAEP`/`RSA-OAEP-256` → `Encrypt | WrapKey`; `RS*`/`PS*` or no `alg` → `Verify`.
+Keys created through KMIP keep the mask of the request, so a pair left with the default
+(sign + encrypt) mask is published without `use`/`alg`.
 
 ## Opt a key out of JWKS
 

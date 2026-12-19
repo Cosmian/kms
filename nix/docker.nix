@@ -55,6 +55,28 @@ let
     else
       [ ];
 
+  # zlib 1.4 for the image runtime: Grype matches nixpkgs' zlib 1.3.2 against CVE-2026-85091
+  # (fixed upstream in 1.4) although nixpkgs patches it. Only libssh2 (via curl) and wget link
+  # zlib in the image, so only they are rebuilt; a nixpkgs overlay would rebuild stdenv.
+  # shortcut: drop once pkgsDocker (default.nix) ships zlib >= 1.4.
+  zlib = pkgs.zlib.overrideAttrs {
+    version = "1.4";
+    src = pkgs.fetchurl {
+      urls = [
+        "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz"
+        "https://www.zlib.net/fossils/zlib-1.4.tar.gz"
+      ];
+      hash = "sha256-At0Vl4NnenScBK290CtVuKK8x+BU9Rt2tUkZmpFq1YQ=";
+    };
+    # The 1.3.2 patches (export-variable, CVE-2026-85091) are upstream in 1.4; nixpkgs' 1.4 drops them.
+    patches = [ ];
+  };
+  curl = pkgs.curl.override {
+    inherit zlib;
+    libssh2 = pkgs.libssh2.override { inherit zlib; };
+  };
+  wget = pkgs.wget.override { inherit zlib; };
+
   # Create a minimal runtime environment
   # Include necessary libraries for the KMS server
   # pkcs11Contents items (if any) are added here so that buildEnv merges usr/
@@ -76,8 +98,8 @@ let
       # netcat-openbsd: nc -z TLS port probes (-z flag requires BSD/OpenBSD semantics)
       # These replace the previous busybox dependency which caused
       # "failed to register layer: openat dev/pts/ptmx" errors on older containerd versions.
-      pkgs.wget
-      pkgs.curl
+      wget
+      curl
       pkgs.netcat-openbsd
     ]
     ++ pkcs11Contents;
@@ -298,6 +320,12 @@ pkgs.dockerTools.buildLayeredImage {
     ensure_writable_dir usr/local/cosmian/lib
     ensure_writable_dir usr/local/cosmian/lib/ossl-modules
     ensure_writable_dir usr/local/cosmian/lib/ssl
+    # C++ runtime for vendor PKCS#11 libraries loaded at runtime (e.g. Thales Luna
+    # libCryptoki2_64.so), from the toolchain of the image glibc. The Nix loader only searches
+    # Nix store paths: it finds this directory through LD_LIBRARY_PATH (see config.Env).
+    ensure_writable_dir usr/local/cosmian/lib/hsm
+    cp -L ${pkgs.stdenv.cc.cc.lib}/lib/libstdc++.so.6 ${pkgs.stdenv.cc.cc.lib}/lib/libgcc_s.so.1 \
+      usr/local/cosmian/lib/hsm/
     if [ -n "${opensslDrvPath}" ] && [ -d ${opensslDrvPath}/usr/local/cosmian/lib/ossl-modules ]; then
       cp -L ${opensslDrvPath}/usr/local/cosmian/lib/ossl-modules/* usr/local/cosmian/lib/ossl-modules/ 2>/dev/null || true
     elif [ -d ${actualKmsServer}/usr/local/cosmian/lib/ossl-modules ]; then
@@ -395,6 +423,8 @@ pkgs.dockerTools.buildLayeredImage {
       "TZDIR=${pkgs.tzdata}/share/zoneinfo"
       "OPENSSL_CONF=/usr/local/cosmian/lib/ssl/openssl.cnf"
       "OPENSSL_MODULES=/usr/local/cosmian/lib/ossl-modules"
+      # C++ runtime for vendor PKCS#11 libraries (see fakeRootCommands)
+      "LD_LIBRARY_PATH=/usr/local/cosmian/lib/hsm"
       # Default CORS origins for the Web UI served from the container itself.
       # Covers IPv4 localhost (127.0.0.1, 0.0.0.0) and IPv6 equivalents (::1, [::]).
       # Users can override by setting KMS_CORS_ALLOWED_ORIGINS at runtime.

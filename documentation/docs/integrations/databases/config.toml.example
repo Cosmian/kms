@@ -14,3 +14,10 @@ accept_invalid_certs = false          # set true only for local dev
 username = "admin"
 client_cert = 'C:\ProgramData\Cosmian\EKM\admin.cert.pem'
 client_key  = 'C:\ProgramData\Cosmian\EKM\admin.key.pem'
+
+# A login without a [[kms.certificates]] entry signs in with its credential
+# IDENTITY / SECRET (Auth Verifier user and password); a login with a certificate
+# entry ignores SECRET.
+# [kms.auth_verifier]
+# server_url = "https://auth.example.com"   # https, except for localhost
+# realm = "kms"

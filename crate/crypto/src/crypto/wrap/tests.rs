@@ -1,16 +1,21 @@
+use base64::{Engine, engine::general_purpose};
 #[cfg(not(feature = "non-fips"))]
 use cosmian_kmip::kmip_2_1::extra::fips::FIPS_PUBLIC_RSA_MASK;
 #[cfg(feature = "non-fips")]
-use cosmian_kmip::kmip_2_1::{
-    kmip_data_structures::KeyWrappingData, kmip_objects::Object, kmip_types::EncodingOption,
-};
+use cosmian_kmip::kmip_2_1::kmip_types::{CryptographicDomainParameters, RecommendedCurve};
 use cosmian_kmip::{
-    kmip_0::kmip_types::CryptographicUsageMask,
+    kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask},
     kmip_2_1::{
         extra::tagging::VENDOR_ID_COSMIAN,
         kmip_attributes::Attributes,
-        kmip_data_structures::{KeyValue, KeyWrappingSpecification},
-        kmip_types::{CryptographicAlgorithm, KeyFormatType},
+        kmip_data_structures::{
+            KeyBlock, KeyMaterial, KeyValue, KeyWrappingData, KeyWrappingSpecification,
+        },
+        kmip_objects::{Object, PrivateKey, PublicKey},
+        kmip_types::{
+            CryptographicAlgorithm, CryptographicParameters, EncodingOption,
+            EncryptionKeyInformation, KeyFormatType, UniqueIdentifier,
+        },
         requests::create_symmetric_key_kmip_object,
     },
 };
@@ -23,16 +28,222 @@ use openssl::{
     ec::{EcGroup, EcKey},
     nid::Nid,
 };
-use openssl::{pkey::PKey, rand::rand_bytes, rsa::Rsa};
+use openssl::{pkey::PKey, rsa::Rsa};
+use zeroize::Zeroizing;
 
+use super::{unwrap_key::unwrap, wrap_key::wrap};
 #[cfg(feature = "non-fips")]
 use crate::crypto::elliptic_curves::operation::create_x25519_key_pair;
+#[cfg(feature = "non-fips")]
+use crate::crypto::kem::kem_keygen;
 use crate::{
-    crypto::wrap::{unwrap_key_block, wrap_object_with_key},
-    crypto_bail,
+    crypto::{
+        KeyPair, KeyPairIdentity, KmsRng,
+        pqc::hybrid_kem::create_hybrid_kem_key_pair,
+        wrap::{aes_gcm_decrypt, key_data_to_wrap, unwrap_key_block, wrap_object_with_key},
+    },
+    crypto_bail, crypto_ensure,
     error::{CryptoError, result::CryptoResult},
     openssl::{openssl_private_key_to_kmip, openssl_public_key_to_kmip},
 };
+
+fn gcm_wrapping_key(key_len: usize) -> CryptoResult<(Object, KeyWrappingData)> {
+    let key_bytes = KmsRng::new().random_vec(key_len)?;
+    let key = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &key_bytes,
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::WrapKey | CryptographicUsageMask::UnwrapKey,
+            ),
+            ..Default::default()
+        },
+    )?;
+    let wrapping_data = KeyWrappingData {
+        encoding_option: Some(EncodingOption::NoEncoding),
+        encryption_key_information: Some(EncryptionKeyInformation {
+            unique_identifier: UniqueIdentifier::TextString("gcm-kek".to_owned()),
+            cryptographic_parameters: Some(CryptographicParameters {
+                block_cipher_mode: Some(BlockCipherMode::GCM),
+                ..Default::default()
+            }),
+        }),
+        ..Default::default()
+    };
+    Ok((key, wrapping_data))
+}
+
+#[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a failed assertion is the failure signal"
+)]
+fn test_aes_gcm_wrapped_blob_boundaries() -> CryptoResult<()> {
+    for key_len in [16, 24, 32] {
+        let (key, wrapping_data) = gcm_wrapping_key(key_len)?;
+        let key_bytes = key.key_block()?.key_bytes()?;
+        for plaintext_len in [0, 1, 32] {
+            let plaintext = KmsRng::new().random_vec(plaintext_len)?;
+            let wrapped = wrap(&key, &wrapping_data, &plaintext, &KmsRng::new())?;
+            assert_eq!(wrapped.len(), 12 + plaintext_len + 16);
+            let decrypted =
+                aes_gcm_decrypt(&general_purpose::STANDARD.encode(&wrapped), &key_bytes)?;
+            assert!(openssl::memcmp::eq(&decrypted, &plaintext));
+            let KeyValue::Structure {
+                key_material: KeyMaterial::ByteString(unwrapped),
+                ..
+            } = unwrap(&key, &wrapping_data, &wrapped, KeyFormatType::Raw)?
+            else {
+                crypto_bail!("Expected unwrapped raw key bytes");
+            };
+            assert!(openssl::memcmp::eq(&unwrapped, &plaintext));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a failed assertion is the failure signal"
+)]
+fn test_aes_gcm_rejects_truncated_wrapped_blobs() -> CryptoResult<()> {
+    let (key, wrapping_data) = gcm_wrapping_key(32)?;
+    let key_bytes = key.key_block()?.key_bytes()?;
+    for len in 0..28 {
+        let wrapped = vec![0; len];
+        assert!(matches!(
+            aes_gcm_decrypt(&general_purpose::STANDARD.encode(&wrapped), &key_bytes),
+            Err(CryptoError::Default(message))
+                if message == "Invalid wrapped key - insufficient length."
+        ));
+        assert!(matches!(
+            unwrap(&key, &wrapping_data, &wrapped, KeyFormatType::Raw),
+            Err(CryptoError::Default(message))
+                if message == "Invalid wrapped key - insufficient length."
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a failed assertion is the failure signal"
+)]
+fn test_no_encoding_preserves_raw_asymmetric_key_bytes() -> CryptoResult<()> {
+    let bytes = KmsRng::new().random_vec(32)?;
+    let key_block = KeyBlock {
+        key_format_type: KeyFormatType::Raw,
+        key_value: Some(KeyValue::Structure {
+            key_material: KeyMaterial::ByteString(bytes.clone().into()),
+            attributes: None,
+        }),
+        key_compression_type: None,
+        cryptographic_algorithm: None,
+        cryptographic_length: None,
+        key_wrapping_data: None,
+    };
+    for object in [
+        Object::PrivateKey(PrivateKey {
+            key_block: key_block.clone(),
+        }),
+        Object::PublicKey(PublicKey { key_block }),
+    ] {
+        let data = key_data_to_wrap(
+            &object,
+            &KeyWrappingSpecification {
+                encoding_option: Some(EncodingOption::NoEncoding),
+                ..Default::default()
+            },
+        )?;
+        assert!(openssl::memcmp::eq(&data, &bytes));
+    }
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a failed assertion is the failure signal"
+)]
+fn test_no_encoding_serializes_transparent_rsa_keys() -> CryptoResult<()> {
+    let private_key = PKey::from_rsa(Rsa::generate(2048)?)?;
+    let public_key = PKey::public_key_from_der(&private_key.public_key_to_der()?)?;
+    let private_object = openssl_private_key_to_kmip(
+        &private_key,
+        KeyFormatType::TransparentRSAPrivateKey,
+        Some(CryptographicUsageMask::UnwrapKey),
+    )?;
+    let public_object = openssl_public_key_to_kmip(
+        &public_key,
+        KeyFormatType::TransparentRSAPublicKey,
+        Some(CryptographicUsageMask::WrapKey),
+    )?;
+    let specification = KeyWrappingSpecification {
+        encoding_option: Some(EncodingOption::NoEncoding),
+        ..Default::default()
+    };
+    let private_der = key_data_to_wrap(&private_object, &specification)?;
+    let expected_private_der = Zeroizing::new(private_key.private_key_to_pkcs8()?);
+    assert!(openssl::memcmp::eq(&private_der, &expected_private_der));
+    let public_der = key_data_to_wrap(&public_object, &specification)?;
+    assert_eq!(*public_der, public_key.public_key_to_der()?);
+    Ok(())
+}
+
+#[cfg(feature = "non-fips")]
+#[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a failed assertion is the failure signal"
+)]
+fn test_wrap_unwrap_rsa_pkcs1v15() -> CryptoResult<()> {
+    use cosmian_kmip::kmip_0::kmip_types::PaddingMethod;
+
+    let private_key = PKey::from_rsa(Rsa::generate(2048)?)?;
+    let public_key = PKey::public_key_from_der(&private_key.public_key_to_der()?)?;
+    let private_object = openssl_private_key_to_kmip(
+        &private_key,
+        KeyFormatType::TransparentRSAPrivateKey,
+        Some(CryptographicUsageMask::UnwrapKey),
+    )?;
+    let public_object = openssl_public_key_to_kmip(
+        &public_key,
+        KeyFormatType::TransparentRSAPublicKey,
+        Some(CryptographicUsageMask::WrapKey),
+    )?;
+    let wrapping_data = KeyWrappingData {
+        encoding_option: Some(EncodingOption::NoEncoding),
+        encryption_key_information: Some(EncryptionKeyInformation {
+            unique_identifier: UniqueIdentifier::TextString("rsa-kek".to_owned()),
+            cryptographic_parameters: Some(CryptographicParameters {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                padding_method: Some(PaddingMethod::PKCS1v15),
+                ..Default::default()
+            }),
+        }),
+        ..Default::default()
+    };
+    let plaintext = KmsRng::new().random_vec(32)?;
+    let ciphertext = wrap(&public_object, &wrapping_data, &plaintext, &KmsRng::new())?;
+    assert_eq!(ciphertext.len(), 256);
+    let KeyValue::Structure {
+        key_material: KeyMaterial::ByteString(unwrapped),
+        ..
+    } = unwrap(
+        &private_object,
+        &wrapping_data,
+        &ciphertext,
+        KeyFormatType::Raw,
+    )?
+    else {
+        crypto_bail!("Expected unwrapped raw key bytes");
+    };
+    assert!(openssl::memcmp::eq(&unwrapped, &plaintext));
+    Ok(())
+}
 
 #[cfg(feature = "non-fips")]
 #[test]
@@ -42,7 +253,7 @@ fn test_wrap_unwrap() -> Result<(), CryptoError> {
     log_init(option_env!("RUST_LOG"));
 
     let mut sym_wrapping_key_bytes = vec![0; 32];
-    rand_bytes(&mut sym_wrapping_key_bytes)?;
+    KmsRng::new().fill_bytes(&mut sym_wrapping_key_bytes)?;
     let sym_wrapping_key = create_symmetric_key_kmip_object(
         VENDOR_ID_COSMIAN,
         sym_wrapping_key_bytes.as_slice(),
@@ -54,7 +265,7 @@ fn test_wrap_unwrap() -> Result<(), CryptoError> {
 
     // the key to wrap
     let mut sym_key_to_wrap_bytes = vec![0; 32];
-    rand_bytes(&mut sym_key_to_wrap_bytes)?;
+    KmsRng::new().fill_bytes(&mut sym_key_to_wrap_bytes)?;
     let mut sym_key_to_wrap = create_symmetric_key_kmip_object(
         VENDOR_ID_COSMIAN,
         sym_key_to_wrap_bytes.as_slice(),
@@ -144,25 +355,29 @@ fn wrap_test(
                 encoding_option: None,
                 ..Default::default()
             },
+            &KmsRng::new(),
         )?;
-        assert_ne!(
-            key_to_wrap.key_block()?.wrapped_key_bytes()?,
-            key_to_wrap_bytes
+        crypto_ensure!(
+            key_to_wrap.key_block()?.wrapped_key_bytes()? != key_to_wrap_bytes,
+            "wrapped bytes equal plaintext"
         );
-        assert_eq!(
-            key_to_wrap.key_block()?.key_wrapping_data,
-            Some(KeyWrappingData::default())
+        crypto_ensure!(
+            key_to_wrap.key_block()?.key_wrapping_data == Some(KeyWrappingData::default()),
+            "unexpected key wrapping data"
         );
         // unwrap
         unwrap_key_block(key_to_wrap.key_block_mut()?, unwrapping_key)?;
-        assert_eq!(
+        crypto_ensure!(
             match key_to_wrap {
                 Object::SymmetricKey(_) => key_to_wrap.key_block()?.key_bytes()?,
                 _ => key_to_wrap.key_block()?.ec_raw_bytes()?,
-            },
-            key_to_wrap_bytes
+            } == key_to_wrap_bytes,
+            "unwrapped bytes mismatch"
         );
-        assert!(key_to_wrap.key_block()?.key_wrapping_data.is_none());
+        crypto_ensure!(
+            key_to_wrap.key_block()?.key_wrapping_data.is_none(),
+            "key still has wrapping data"
+        );
     };
 
     // TTLV encoding
@@ -175,28 +390,33 @@ fn wrap_test(
                 encoding_option: Some(EncodingOption::TTLVEncoding),
                 ..Default::default()
             },
+            &KmsRng::new(),
         )?;
-        assert_ne!(
-            key_to_wrap.key_block()?.wrapped_key_bytes()?,
-            key_to_wrap_bytes
+        crypto_ensure!(
+            key_to_wrap.key_block()?.wrapped_key_bytes()? != key_to_wrap_bytes,
+            "wrapped bytes equal plaintext"
         );
-        assert_eq!(
-            key_to_wrap.key_block()?.key_wrapping_data,
-            Some(KeyWrappingData {
-                encoding_option: Some(EncodingOption::TTLVEncoding),
-                ..Default::default()
-            })
+        crypto_ensure!(
+            key_to_wrap.key_block()?.key_wrapping_data
+                == Some(KeyWrappingData {
+                    encoding_option: Some(EncodingOption::TTLVEncoding),
+                    ..Default::default()
+                }),
+            "unexpected key wrapping data"
         );
         // unwrap
         unwrap_key_block(key_to_wrap.key_block_mut()?, unwrapping_key)?;
-        assert_eq!(
+        crypto_ensure!(
             match key_to_wrap {
                 Object::SymmetricKey(_) => key_to_wrap.key_block()?.key_bytes()?,
                 _ => key_to_wrap.key_block()?.ec_raw_bytes()?,
-            },
-            key_to_wrap_bytes
+            } == key_to_wrap_bytes,
+            "unwrapped bytes mismatch"
         );
-        assert!(key_to_wrap.key_block()?.key_wrapping_data.is_none());
+        crypto_ensure!(
+            key_to_wrap.key_block()?.key_wrapping_data.is_none(),
+            "key still has wrapping data"
+        );
     };
 
     Ok(())
@@ -210,7 +430,7 @@ fn test_encrypt_decrypt_rfc_5649() -> CryptoResult<()> {
         .map_err(|e| CryptoError::Default(format!("Failed to load FIPS provider: {e}")))?;
 
     let mut random_bytes = vec![0; 32];
-    rand_bytes(&mut random_bytes)?;
+    KmsRng::new().fill_bytes(&mut random_bytes)?;
 
     let key_encryption_key = create_symmetric_key_kmip_object(
         VENDOR_ID_COSMIAN,
@@ -221,7 +441,7 @@ fn test_encrypt_decrypt_rfc_5649() -> CryptoResult<()> {
         },
     )?;
 
-    rand_bytes(&mut random_bytes)?;
+    KmsRng::new().fill_bytes(&mut random_bytes)?;
     let mut data_encryption_key = create_symmetric_key_kmip_object(
         VENDOR_ID_COSMIAN,
         random_bytes.as_slice(),
@@ -236,6 +456,7 @@ fn test_encrypt_decrypt_rfc_5649() -> CryptoResult<()> {
         &mut data_encryption_key,
         &key_encryption_key,
         &KeyWrappingSpecification::default(),
+        &KmsRng::new(),
     )?;
     let Some(KeyValue::ByteString(_ciphertext)) = &data_encryption_key.key_block()?.key_value
     else {
@@ -243,7 +464,68 @@ fn test_encrypt_decrypt_rfc_5649() -> CryptoResult<()> {
     };
     unwrap_key_block(data_encryption_key.key_block_mut()?, &key_encryption_key)?;
 
-    assert_eq!(data_encryption_key.key_block()?, &original_key_block);
+    crypto_ensure!(
+        data_encryption_key.key_block()? == &original_key_block,
+        "unwrapped key block mismatch"
+    );
+    Ok(())
+}
+
+#[test]
+fn test_wrap_unwrap_aes_gcm_all_kek_sizes() -> CryptoResult<()> {
+    #[cfg(not(feature = "non-fips"))]
+    // Load FIPS provider module from OpenSSL.
+    openssl::provider::Provider::load(None, "fips")
+        .map_err(|e| CryptoError::Default(format!("Failed to load FIPS provider: {e}")))?;
+
+    for kek_len in [16, 24, 32] {
+        let mut kek_bytes = vec![0; kek_len];
+        KmsRng::new().fill_bytes(&mut kek_bytes)?;
+        let kek = create_symmetric_key_kmip_object(
+            VENDOR_ID_COSMIAN,
+            kek_bytes.as_slice(),
+            &Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                ..Default::default()
+            },
+        )?;
+        let mut dek_bytes = vec![0; 32];
+        KmsRng::new().fill_bytes(&mut dek_bytes)?;
+        let mut dek = create_symmetric_key_kmip_object(
+            VENDOR_ID_COSMIAN,
+            dek_bytes.as_slice(),
+            &Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                ..Default::default()
+            },
+        )?;
+        let original_key_block = dek.key_block()?.clone();
+
+        wrap_object_with_key(
+            &mut dek,
+            &kek,
+            &KeyWrappingSpecification {
+                encryption_key_information: Some(EncryptionKeyInformation {
+                    unique_identifier: UniqueIdentifier::TextString("kek".to_owned()),
+                    cryptographic_parameters: Some(CryptographicParameters {
+                        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                        block_cipher_mode: Some(BlockCipherMode::GCM),
+                        ..Default::default()
+                    }),
+                }),
+                ..Default::default()
+            },
+            &KmsRng::new(),
+        )?;
+        let Some(KeyValue::ByteString(_)) = &dek.key_block()?.key_value else {
+            crypto_bail!("Key value is not a byte string");
+        };
+        unwrap_key_block(dek.key_block_mut()?, &kek)?;
+        crypto_ensure!(
+            dek.key_block()? == &original_key_block,
+            "KEK of {kek_len} bytes"
+        );
+    }
     Ok(())
 }
 
@@ -271,7 +553,7 @@ fn test_encrypt_decrypt_rfc_ecies_x25519() -> CryptoResult<()> {
     )?;
 
     let mut random_bytes = vec![0; 32];
-    rand_bytes(&mut random_bytes)?;
+    KmsRng::new().fill_bytes(&mut random_bytes)?;
     let mut data_encryption_key = create_symmetric_key_kmip_object(
         VENDOR_ID_COSMIAN,
         random_bytes.as_slice(),
@@ -286,6 +568,7 @@ fn test_encrypt_decrypt_rfc_ecies_x25519() -> CryptoResult<()> {
         &mut data_encryption_key,
         wrap_key_pair.public_key(),
         &KeyWrappingSpecification::default(),
+        &KmsRng::new(),
     )?;
     let Some(KeyValue::ByteString(_ciphertext)) = &data_encryption_key.key_block()?.key_value
     else {
@@ -296,7 +579,10 @@ fn test_encrypt_decrypt_rfc_ecies_x25519() -> CryptoResult<()> {
         wrap_key_pair.private_key(),
     )?;
 
-    assert_eq!(data_encryption_key.key_block()?, &original_key_block);
+    crypto_ensure!(
+        data_encryption_key.key_block()? == &original_key_block,
+        "unwrapped key block mismatch"
+    );
     Ok(())
 }
 
@@ -335,7 +621,7 @@ fn test_encrypt_decrypt_rsa() -> CryptoResult<()> {
         .cryptographic_usage_mask = Some(CryptographicUsageMask::UnwrapKey);
 
     let mut random_bytes = vec![0; 32];
-    rand_bytes(&mut random_bytes)?;
+    KmsRng::new().fill_bytes(&mut random_bytes)?;
     let mut data_encryption_key = create_symmetric_key_kmip_object(
         VENDOR_ID_COSMIAN,
         random_bytes.as_slice(),
@@ -350,6 +636,7 @@ fn test_encrypt_decrypt_rsa() -> CryptoResult<()> {
         &mut data_encryption_key,
         &wrap_key_pair_pub,
         &KeyWrappingSpecification::default(),
+        &KmsRng::new(),
     )?;
     let Some(KeyValue::ByteString(_ciphertext)) = &data_encryption_key.key_block()?.key_value
     else {
@@ -357,7 +644,10 @@ fn test_encrypt_decrypt_rsa() -> CryptoResult<()> {
     };
     unwrap_key_block(data_encryption_key.key_block_mut()?, &wrap_key_pair_priv)?;
 
-    assert_eq!(data_encryption_key.key_block()?, &original_key_block);
+    crypto_ensure!(
+        data_encryption_key.key_block()? == &original_key_block,
+        "unwrapped key block mismatch"
+    );
     Ok(())
 }
 
@@ -382,7 +672,7 @@ fn test_encrypt_decrypt_ec_p192() -> CryptoResult<()> {
     )?;
 
     let mut random_bytes = vec![0; 32];
-    rand_bytes(&mut random_bytes)?;
+    KmsRng::new().fill_bytes(&mut random_bytes)?;
     let mut data_encryption_key = create_symmetric_key_kmip_object(
         VENDOR_ID_COSMIAN,
         random_bytes.as_slice(),
@@ -397,6 +687,7 @@ fn test_encrypt_decrypt_ec_p192() -> CryptoResult<()> {
         &mut data_encryption_key,
         &wrap_key_pair_pub,
         &KeyWrappingSpecification::default(),
+        &KmsRng::new(),
     )?;
     let Some(KeyValue::ByteString(_ciphertext)) = &data_encryption_key.key_block()?.key_value
     else {
@@ -404,7 +695,10 @@ fn test_encrypt_decrypt_ec_p192() -> CryptoResult<()> {
     };
     unwrap_key_block(data_encryption_key.key_block_mut()?, &wrap_key_pair_priv)?;
 
-    assert_eq!(data_encryption_key.key_block()?, &original_key_block);
+    crypto_ensure!(
+        data_encryption_key.key_block()? == &original_key_block,
+        "unwrapped key block mismatch"
+    );
     Ok(())
 }
 
@@ -429,7 +723,7 @@ fn test_encrypt_decrypt_ec_p384() -> CryptoResult<()> {
     )?;
 
     let mut random_bytes = vec![0; 32];
-    rand_bytes(&mut random_bytes)?;
+    KmsRng::new().fill_bytes(&mut random_bytes)?;
     let mut data_encryption_key = create_symmetric_key_kmip_object(
         VENDOR_ID_COSMIAN,
         random_bytes.as_slice(),
@@ -444,6 +738,7 @@ fn test_encrypt_decrypt_ec_p384() -> CryptoResult<()> {
         &mut data_encryption_key,
         &wrap_key_pair_pub,
         &KeyWrappingSpecification::default(),
+        &KmsRng::new(),
     )?;
     let Some(KeyValue::ByteString(_ciphertext)) = &data_encryption_key.key_block()?.key_value
     else {
@@ -451,6 +746,100 @@ fn test_encrypt_decrypt_ec_p384() -> CryptoResult<()> {
     };
     unwrap_key_block(data_encryption_key.key_block_mut()?, &wrap_key_pair_priv)?;
 
-    assert_eq!(data_encryption_key.key_block()?, &original_key_block);
+    crypto_ensure!(
+        data_encryption_key.key_block()? == &original_key_block,
+        "unwrapped key block mismatch"
+    );
     Ok(())
+}
+
+/// ByteString-only asymmetric keys (`ConfigurableKEM`, native hybrid KEM) have no OpenSSL
+/// representation: they must wrap/unwrap as raw bytes (`NoEncoding`) and as TTLV.
+fn wrap_unwrap_byte_string_pair(pair: &mut KeyPair) -> CryptoResult<()> {
+    let mut sym_wrapping_key_bytes = vec![0; 32];
+    KmsRng::new().fill_bytes(&mut sym_wrapping_key_bytes)?;
+    let sym_key = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        sym_wrapping_key_bytes.as_slice(),
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )?;
+
+    for encoding in [EncodingOption::NoEncoding, EncodingOption::TTLVEncoding] {
+        for i in 0..2 {
+            let obj = if i == 0 {
+                pair.private_key_mut()
+            } else {
+                pair.public_key_mut()
+            };
+            let bytes = obj.key_block()?.key_bytes()?;
+            let format = obj.key_block()?.key_format_type;
+            wrap_object_with_key(
+                obj,
+                &sym_key,
+                &KeyWrappingSpecification {
+                    encoding_option: Some(encoding),
+                    ..Default::default()
+                },
+                &KmsRng::new(),
+            )?;
+            crypto_ensure!(obj.is_wrapped(), "{encoding:?} #{i} not wrapped");
+            unwrap_key_block(obj.key_block_mut()?, &sym_key)?;
+            crypto_ensure!(obj.key_block()?.key_bytes()? == bytes, "{encoding:?} #{i}");
+            crypto_ensure!(
+                obj.key_block()?.key_format_type == format,
+                "{encoding:?} #{i} format"
+            );
+            crypto_ensure!(
+                obj.key_block()?.key_wrapping_data.is_none(),
+                "{encoding:?} #{i} still wrapped"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn test_wrap_unwrap_byte_string_hybrid_kem_keys() -> CryptoResult<()> {
+    let mut native = create_hybrid_kem_key_pair(
+        CryptographicAlgorithm::X25519MLKEM768,
+        KeyPairIdentity {
+            vendor_id: VENDOR_ID_COSMIAN,
+            private_key_uid: "sk",
+            public_key_uid: "pk",
+            common_attributes: Attributes::default(),
+            private_key_attributes: None,
+            public_key_attributes: None,
+        },
+        None,
+    )?;
+    wrap_unwrap_byte_string_pair(&mut native)
+}
+
+// ConfigurableKEM is a software KEM outside the validated module: non-FIPS only.
+#[cfg(feature = "non-fips")]
+#[test]
+fn test_wrap_unwrap_byte_string_configurable_kem_keys() -> CryptoResult<()> {
+    let common = Attributes {
+        cryptographic_domain_parameters: Some(CryptographicDomainParameters {
+            qlength: Some(256),
+            recommended_curve: Some(RecommendedCurve::P256),
+        }),
+        cryptographic_parameters: Some(CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::MLKEM_768),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut configurable = kem_keygen(
+        VENDOR_ID_COSMIAN,
+        "dk".to_owned(),
+        None,
+        "ek".to_owned(),
+        None,
+        &common,
+    )?;
+    wrap_unwrap_byte_string_pair(&mut configurable)
 }

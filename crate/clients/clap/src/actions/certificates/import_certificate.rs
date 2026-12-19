@@ -132,7 +132,21 @@ fn parse_x509_to_object(bytes: &[u8], format: &CertificateInputFormat) -> KmsCli
 
 impl ImportCertificateAction {
     pub async fn run(&self, kms_rest_client: KmsClient) -> KmsCliResult<Option<String>> {
-        trace!("{self:?}");
+        // never log `self`: it holds the PKCS#12 password
+        trace!(
+            "certificate_file: {:?}, certificate_id: {:?}, input_format: {:?}, \
+             private_key_id: {:?}, public_key_id: {:?}, issuer_certificate_id: {:?}, \
+             replace_existing: {}, tags: {:?}, key_usage: {:?}",
+            self.certificate_file,
+            self.certificate_id,
+            self.input_format,
+            self.private_key_id,
+            self.public_key_id,
+            self.issuer_certificate_id,
+            self.replace_existing,
+            self.tags,
+            self.key_usage
+        );
 
         // generate the leaf certificate attributes if links are specified
         let mut leaf_certificate_attributes = Some(Attributes {
@@ -206,7 +220,7 @@ impl ImportCertificateAction {
             }
             CertificateInputFormat::Pkcs12 => {
                 debug!("import certificate as PKCS12 file");
-                let private_key_id = self.import_pkcs12(kms_rest_client).await?;
+                let private_key_id = Box::pin(self.import_pkcs12(kms_rest_client)).await?;
                 (
                     "The certificate(s), public key, and private key were successfully imported! \
                      The private key has id:"
@@ -332,7 +346,7 @@ impl ImportCertificateAction {
                 let attributes = import_attributes.get_or_insert_with(Attributes::default);
                 attributes.set_link(
                     LinkType::CertificateLink,
-                    LinkedObjectIdentifier::TextString(id.clone()),
+                    LinkedObjectIdentifier::TextString(id),
                 );
             }
             // Set activation_date to now if activate flag is set
@@ -384,7 +398,6 @@ fn build_chain_from_stack(pem_chain: &[u8]) -> KmsCliResult<Vec<Object>> {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used)]
 mod tests {
     use crate::actions::certificates::import_certificate::build_chain_from_stack;
 

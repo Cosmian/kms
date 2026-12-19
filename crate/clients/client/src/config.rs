@@ -20,6 +20,9 @@ pub struct GmailApiConf {
     pub auth_provider_x509_cert_url: String,
     pub client_x509_cert_url: String,
     pub universe_domain: String,
+    /// Gmail API base URL (default: `https://gmail.googleapis.com/gmail/v1/users/`). Override only for testing or a private Google universe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gmail_api_base_url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Eq, PartialEq, Debug, Clone)]
@@ -65,6 +68,10 @@ impl Default for KmsClientConfig {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result-returning tests assert with assert!/assert_eq!"
+)]
 mod tests {
     use crate::{KmsClient, KmsClientConfig};
 
@@ -135,7 +142,6 @@ mod tests {
     /// Serialisation round-trip: `custom_headers` must survive TOML
     /// serialise → deserialise.
     #[test]
-    #[allow(clippy::panic_in_result_fn)]
     fn test_custom_headers_toml_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         let mut original = KmsClientConfig::default();
         original.http_config.custom_headers = Some(vec![

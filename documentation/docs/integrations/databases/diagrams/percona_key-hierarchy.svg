@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="540" viewBox="0 0 820 540" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">pg_tde key hierarchy: principal key, internal keys, encrypted data</title>
+  <desc id="d">The principal key is stored in Eviden KMS and wraps the internal keys (AES-128-GCM). The internal keys, stored locally in the PGDATA pg_tde directory, encrypt the user data with AES-128-CBC or CTR. The result is encrypted table and index pages and WAL data.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="180" y="16" width="460" height="132" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="180" y="212" width="460" height="132" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="180" y="408" width="460" height="116" rx="10"/>
+    </clipPath>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M410 148L410 212" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M410 344L410 408" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="180" y="16" width="460" height="132" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="180" y="16" width="460" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-key" x="400" y="31" width="20" height="20"/>
+    <text class="t" x="410" y="68" text-anchor="middle">PRINCIPAL KEY (Master Key)</text>
+    <text class="s" x="410" y="84" text-anchor="middle">Stored externally in Eviden KMS via KMIP · ONE per database</text>
+    <text class="s" x="410" y="100" text-anchor="middle">Encrypts Internal Keys (AES-128-GCM)</text>
+    <text class="s" x="410" y="116" text-anchor="middle">Accessible only via TLS KMIP connection</text>
+    <text class="s" x="410" y="132" text-anchor="middle">Created with pg_tde_create_key_using_global_key_provider()</text>
+    <rect x="180" y="212" width="460" height="132" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="180" y="212" width="460" height="4" fill="#2b8a94" clip-path="url(#c2)"/>
+    <use href="#i-key" x="400" y="235" width="20" height="20"/>
+    <text class="t" x="410" y="272" text-anchor="middle">INTERNAL KEYS (Data Encryption Keys / DEK)</text>
+    <text class="s" x="410" y="288" text-anchor="middle">Stored locally in $PGDATA/pg_tde/</text>
+    <text class="s" x="410" y="304" text-anchor="middle">Encrypted by Principal Key · ONE unique key per relation (OID)</text>
+    <text class="s" x="410" y="320" text-anchor="middle">Tables: AES-128-CBC · WAL: AES-128-CTR · Keys: AES-128-GCM</text>
+    <rect x="180" y="408" width="460" height="116" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="180" y="408" width="460" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-lock" x="400" y="423" width="20" height="20"/>
+    <text class="t" x="410" y="460" text-anchor="middle">ENCRYPTED DATA (User Data)</text>
+    <text class="s" x="410" y="476" text-anchor="middle">Table pages stored encrypted on disk</text>
+    <text class="s" x="410" y="492" text-anchor="middle">Index pages stored encrypted</text>
+    <text class="s" x="410" y="508" text-anchor="middle">WAL data encrypted (if pg_tde.wal_encrypt = on)</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="278" y="169" width="264" height="22" rx="9"/>
+    <text class="lbl" x="410" y="185" text-anchor="middle" fill="#1a1a1a">Encrypts via KMIP wrap (AES-128-GCM)</text>
+    <rect class="pill" x="309" y="365" width="202" height="22" rx="9"/>
+    <text class="lbl" x="410" y="381" text-anchor="middle" fill="#1a1a1a">Encrypt (AES-128-CBC / CTR)</text>
+  </g>
+</svg>

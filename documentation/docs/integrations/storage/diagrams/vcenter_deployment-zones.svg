@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="576" viewBox="0 0 820 576" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">vCenter deployment: management, KMS, compute and storage zones</title>
+  <desc id="d">In the isolated management network, vCenter Server (KMIP client) connects to Eviden KMS in the KMS secure zone using KMIP 1.1+ with mTLS on port 5696 and certificate authentication. The KMS (ports 5696 KMIP/TLS and 9998 HTTP API) uses a key store (SQLite, PostgreSQL or Redis-findex). vCenter pushes the KEK, encrypted and in memory, to ESXi hosts 1 to N of the compute cluster, which perform AES-256 XTS encrypted I/O to a SAN or NFS datastore holding encrypted VMDKs in the storage network.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="48" y="52" width="168" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="440" y="52" width="176" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="644" y="52" width="160" height="80" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="272" height="132" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="28" y="36" fill="#1565c0">MANAGEMENT NETWORK (ISOLATED)</text>
+    <rect class="zone" x="424" y="16" width="388" height="132" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="436" y="36" fill="#f14611">KMS DMZ / SECURE ZONE</text>
+    <rect class="zone" x="16" y="256" width="788" height="100" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="252" y="276" fill="#6e7781">COMPUTE CLUSTER</text>
+    <rect class="zone" x="252" y="420" width="316" height="140" rx="14" fill="#e6f3f5" stroke="#2b8a94"/>
+    <text class="zl" x="264" y="440" fill="#2b8a94">STORAGE NETWORK</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M216 92L440 92" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M616 92L644 92"/>
+    <path class="edge" d="M132 132L132 292" marker-end="url(#ah)"/>
+    <path class="edge" d="M132 132L132 160Q132 168 140 168L402 168Q410 168 410 176L410 292" marker-end="url(#ah)"/>
+    <path class="edge" d="M132 132L132 160Q132 168 140 168L680 168Q688 168 688 176L688 292" marker-end="url(#ah)"/>
+    <path class="edge" d="M132 340L132 480Q132 488 140 488L296 488" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 340L410 456" marker-end="url(#ah)"/>
+    <path class="edge" d="M688 340L688 480Q688 488 680 488L524 488" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="48" y="52" width="168" height="80" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="48" y="52" width="168" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-server" x="65" y="84" width="20" height="20"/>
+    <text class="t" x="93" y="91">vCenter Server</text>
+    <text class="s" x="93" y="107">(KMIP client)</text>
+    <rect x="440" y="52" width="176" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="440" y="52" width="176" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="448" y="84" width="20" height="20"/>
+    <text class="t" x="476" y="83">Eviden KMS</text>
+    <text class="s" x="476" y="99">port 5696 (KMIP/TLS)</text>
+    <text class="s" x="476" y="115">port 9998 (HTTP API)</text>
+    <rect x="644" y="52" width="160" height="80" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="644" y="52" width="160" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="647" y="84" width="20" height="20"/>
+    <text class="t" x="675" y="83">Key Store</text>
+    <text class="s" x="675" y="99">SQLite / PostgreSQL</text>
+    <text class="s" x="675" y="115">/ Redis-findex</text>
+    <rect x="40" y="292" width="184" height="48" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="76" y="306" width="20" height="20"/>
+    <text class="t" x="104" y="321">ESXi Host 1</text>
+    <rect x="318" y="292" width="184" height="48" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="354" y="306" width="20" height="20"/>
+    <text class="t" x="382" y="321">ESXi Host 2</text>
+    <rect x="596" y="292" width="184" height="48" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="632" y="306" width="20" height="20"/>
+    <text class="t" x="660" y="321">ESXi Host N</text>
+    <rect x="296" y="456" width="228" height="64" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="324" y="478" width="20" height="20"/>
+    <text class="t" x="352" y="485">SAN / NFS Datastore</text>
+    <text class="s" x="352" y="501">(encrypted VMDKs)</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="293" y="65" width="126" height="54" rx="9"/>
+    <text class="lbl" x="356" y="81" text-anchor="middle" fill="#1a1a1a">KMIP 1.1+</text>
+    <text class="lbl" x="356" y="97" text-anchor="middle" fill="#1a1a1a">mTLS (port 5696)</text>
+    <text class="lbl" x="356" y="113" text-anchor="middle" fill="#1a1a1a">Certificate Auth</text>
+    <rect class="pill" x="48" y="195" width="168" height="38" rx="9"/>
+    <text class="lbl" x="132" y="211" text-anchor="middle" fill="#1a1a1a">Push KEK</text>
+    <text class="lbl" x="132" y="227" text-anchor="middle" fill="#1a1a1a">(encrypted, in-memory)</text>
+    <rect class="pill" x="374" y="203" width="71" height="22" rx="9"/>
+    <text class="lbl" x="410" y="219" text-anchor="middle" fill="#1a1a1a">Push KEK</text>
+    <rect class="pill" x="652" y="203" width="71" height="22" rx="9"/>
+    <text class="lbl" x="688" y="219" text-anchor="middle" fill="#1a1a1a">Push KEK</text>
+    <rect class="pill" x="79" y="369" width="106" height="38" rx="9"/>
+    <text class="lbl" x="132" y="385" text-anchor="middle" fill="#1a1a1a">AES-256 XTS</text>
+    <text class="lbl" x="132" y="401" text-anchor="middle" fill="#1a1a1a">encrypted I/O</text>
+    <rect class="pill" x="357" y="369" width="106" height="38" rx="9"/>
+    <text class="lbl" x="410" y="385" text-anchor="middle" fill="#1a1a1a">AES-256 XTS</text>
+    <text class="lbl" x="410" y="401" text-anchor="middle" fill="#1a1a1a">encrypted I/O</text>
+    <rect class="pill" x="635" y="369" width="106" height="38" rx="9"/>
+    <text class="lbl" x="688" y="385" text-anchor="middle" fill="#1a1a1a">AES-256 XTS</text>
+    <text class="lbl" x="688" y="401" text-anchor="middle" fill="#1a1a1a">encrypted I/O</text>
+  </g>
+</svg>

@@ -11,7 +11,8 @@ materials.
 
 ## Checklist
 
-- [ ] `crate/crypto/build.rs` — version, download URL, SHA-256 hash updated
+- [ ] `crate/crypto/openssl_versions.json` — `main.version` (currently 3.6.5) and/or `fips.version` (currently 3.5.9) and their SHA-256 updated
+- [ ] `nix/common.nix` and `nix/openssl.nix` — Nix OpenSSL version/hashes kept in sync if applicable
 - [ ] `crate/server/src/openssl_providers.rs` — provider init verified compatible
 - [ ] `cbom/cbom.cdx.json` — Cryptographic Bill of Materials updated
 - [ ] `sbom/` — Software Bill of Materials updated

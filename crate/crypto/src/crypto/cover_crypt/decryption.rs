@@ -3,10 +3,13 @@ use cosmian_crypto_core::{
     Aes256Gcm, Dem, FixedSizeCBytes, Instantiable, Nonce, SymmetricKey,
     bytes_ser_de::{Deserializer, Serializable, Serializer},
 };
-use cosmian_kmip::kmip_2_1::{
-    kmip_objects::Object,
-    kmip_operations::{Decrypt, DecryptResponse},
-    kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
+use cosmian_kmip::{
+    LenDisplay,
+    kmip_2_1::{
+        kmip_objects::Object,
+        kmip_operations::{Decrypt, DecryptResponse},
+        kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
+    },
 };
 use cosmian_logger::{debug, trace};
 use zeroize::Zeroizing;
@@ -54,7 +57,7 @@ impl CovercryptDecryption {
         ad: Option<&[u8]>,
         usk: &UserSecretKey,
     ) -> CryptoResult<Zeroizing<Vec<u8>>> {
-        trace!("decrypt: ad: {ad:?}");
+        trace!("decrypt: ad: {}", ad.len_display());
 
         let mut de = Deserializer::new(encrypted_bytes);
 
@@ -126,12 +129,6 @@ impl CovercryptDecryption {
 
         for _ in 0..nb_chunks {
             let ctx = de.read_vec_as_ref()?;
-            // TODO: the encapsulation is opened each time here while its
-            // bulk-encrypt counterpart associates the same encapsulation to
-            // each DEM ciphertext. This incurs a significant performance
-            // penalty and must be addressed. However, since the Covercrypt bulk
-            // data system must be replaced by the generic one, I propose to
-            // deal with both issues at once in a later time.
             let ptx = self.single_decrypt(ctx, ad, usk)?;
             ser.write_vec(&ptx)?;
         }
@@ -159,20 +156,26 @@ impl DecryptionSystem for CovercryptDecryption {
         {
             self.bulk_decrypt(
                 ctx.as_slice(),
-                request.authenticated_encryption_additional_data.as_deref(),
+                request
+                    .authenticated_encryption_additional_data
+                    .as_deref()
+                    .map(Vec::as_slice),
                 &usk,
             )?
         } else {
             self.single_decrypt(
                 ctx.as_slice(),
-                request.authenticated_encryption_additional_data.as_deref(),
+                request
+                    .authenticated_encryption_additional_data
+                    .as_deref()
+                    .map(Vec::as_slice),
                 &usk,
             )?
         };
 
         Ok(DecryptResponse {
             unique_identifier: UniqueIdentifier::TextString(self.usk_uid.clone()),
-            data: Some(ptx),
+            data: Some(ptx.into()),
             correlation_value: None,
         })
     }
@@ -183,13 +186,48 @@ fn aead_decrypt(
     ctx: &[u8],
     ad: Option<&[u8]>,
 ) -> CryptoResult<Zeroizing<Vec<u8>>> {
-    #![allow(clippy::indexing_slicing)]
-    if ctx.len() < Aes256Gcm::NONCE_LENGTH {
-        return Err(CryptoError::Default("encrypted block too short".to_owned()));
-    }
-    let nonce = Nonce::try_from_slice(&ctx[..Aes256Gcm::NONCE_LENGTH])?;
+    let (nonce, ciphertext) = ctx
+        .split_at_checked(Aes256Gcm::NONCE_LENGTH)
+        .ok_or_else(|| CryptoError::Default("encrypted block too short".to_owned()))?;
+    let nonce = Nonce::try_from_slice(nonce)?;
     Aes256Gcm::new(key)
-        .decrypt(&nonce, &ctx[Aes256Gcm::NONCE_LENGTH..], ad)
+        .decrypt(&nonce, ciphertext, ad)
         .map(Zeroizing::new)
         .map_err(CryptoError::from)
+}
+#[cfg(test)]
+mod characterization_tests {
+    use cosmian_crypto_core::{Aes256Gcm, Dem, FixedSizeCBytes, Instantiable, Nonce, SymmetricKey};
+
+    use super::aead_decrypt;
+
+    #[test]
+    fn characterization_aead_decrypt_short_block_error() {
+        let key_bytes = [0x42_u8; 32];
+        let key = SymmetricKey::<32>::try_from_slice(&key_bytes).unwrap();
+        let short_ctx = [0x11_u8; 11]; // Aes256Gcm::NONCE_LENGTH is 12
+
+        let result = aead_decrypt(&key, &short_ctx, None);
+        let err = result.unwrap_err();
+        assert_eq!(err.to_string(), "encrypted block too short");
+    }
+
+    #[test]
+    fn characterization_aead_decrypt_valid_block() {
+        let key_bytes = [0x42_u8; 32];
+        let key = SymmetricKey::<32>::try_from_slice(&key_bytes).unwrap();
+        let nonce_bytes = [0x01_u8; 12];
+        let nonce = Nonce::try_from_slice(&nonce_bytes).unwrap();
+        let pt = b"characterization test for cover_crypt aead";
+
+        let ct = Aes256Gcm::new(&key)
+            .encrypt(&nonce, pt.as_slice(), None)
+            .unwrap();
+        let mut full_ctx = Vec::new();
+        full_ctx.extend_from_slice(&nonce_bytes);
+        full_ctx.extend_from_slice(&ct);
+
+        let decrypted = aead_decrypt(&key, &full_ctx, None).unwrap();
+        assert_eq!(decrypted.as_slice(), pt.as_slice());
+    }
 }

@@ -13,16 +13,18 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_2_1::kmip_objects::ObjectType,
 };
 use cosmian_logger::{debug, error, trace};
-use subtle::ConstantTimeEq;
 
-use crate::{core::KMS, error::KmsError, middlewares::extract_bearer_token, result::KResult};
+use crate::{
+    core::KMS, error::KmsError, middlewares::extract_bearer_token, result::KResult,
+    routes::enrollment::secrets_equal,
+};
 
 /// Fetch the API token (symmetric key) from the database, returned as a lowercase base64 string.
 async fn get_api_token(kms: &Arc<KMS>, api_token_id: &str) -> KResult<String> {
     // Retrieve the object from the database
     let owm = kms
         .database
-        .retrieve_object(api_token_id)
+        .retrieve_object_arc(api_token_id)
         .await?
         .ok_or_else(|| {
             KmsError::Kmip21Error(
@@ -47,13 +49,13 @@ async fn get_api_token(kms: &Arc<KMS>, api_token_id: &str) -> KResult<String> {
 
     // Get the API token bytes and encode as base64
     Ok(base64::engine::general_purpose::STANDARD
-        .encode(owm.object().key_block()?.key_bytes()?)
+        .encode(owm.object().key_block()?.key_bytes_ref()?)
         .to_lowercase())
 }
 
 /// Validate the `Bearer` token in the request against the configured API token.
 pub(super) async fn handle_api_token(kms_server: &Arc<KMS>, req: &ServiceRequest) -> KResult<()> {
-    let Some(api_token_id) = kms_server.params.api_token_id.clone() else {
+    let Some(api_token_id) = &kms_server.params.api_token_id else {
         return Err(KmsError::InvalidRequest(
             "API token authentication is not configured".to_owned(),
         ));
@@ -62,11 +64,12 @@ pub(super) async fn handle_api_token(kms_server: &Arc<KMS>, req: &ServiceRequest
     // Check if API token authentication is configured
     trace!("Token authentication using this API token ID: {api_token_id}");
 
-    // Get the stored API token
-    let api_token = get_api_token(kms_server, api_token_id.as_str()).await?;
-
-    // Extract the token from the Authorization header
+    // Parse the Authorization header first: a request without a Bearer token is rejected before
+    // any database read, so unauthenticated requests cannot trigger key lookups.
     let token_part = extract_bearer_token(req)?;
+
+    // Get the stored API token
+    let api_token = get_api_token(kms_server, api_token_id).await?;
 
     trace!(
         "[api_token_auth] Authorization header received (length: {} chars)",
@@ -83,7 +86,7 @@ pub(super) async fn handle_api_token(kms_server: &Arc<KMS>, req: &ServiceRequest
 
     // Compare the client token with the stored token using constant-time comparison
     // to prevent timing side-channel attacks.
-    let tokens_match = client_token.as_bytes().ct_eq(api_token.as_bytes()).into();
+    let tokens_match = secrets_equal(&client_token, &api_token);
     if tokens_match {
         debug!("Token authentication successful");
         Ok(())
@@ -96,5 +99,36 @@ pub(super) async fn handle_api_token(kms_server: &Arc<KMS>, req: &ServiceRequest
         Err(KmsError::Unauthorized(
             "Client and server authentication tokens mismatch".to_owned(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use actix_web::test::TestRequest;
+
+    use super::handle_api_token;
+    use crate::{
+        error::KmsError,
+        tests::test_utils::{https_clap_config, test_kms_with_config},
+    };
+
+    /// A request without a Bearer token is refused with 401 before the API token key is read:
+    /// with an `api_token_id` that matches no object, the error is still `Unauthorized`.
+    #[tokio::test]
+    async fn api_token_missing_header_skips_db() {
+        let mut config = https_clap_config();
+        config.http.api_token_id = Some("no-such-api-token-key".to_owned());
+        let kms = test_kms_with_config(config).await.unwrap();
+
+        let request = TestRequest::default().to_srv_request();
+        let err = handle_api_token(&kms, &request).await.unwrap_err();
+        assert!(matches!(err, KmsError::Unauthorized(_)), "{err:?}");
+
+        // With a Bearer token, the missing key is looked up and reported.
+        let request = TestRequest::default()
+            .insert_header(("Authorization", "Bearer abc"))
+            .to_srv_request();
+        let err = handle_api_token(&kms, &request).await.unwrap_err();
+        assert!(!matches!(err, KmsError::Unauthorized(_)), "{err:?}");
     }
 }

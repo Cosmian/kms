@@ -1,3 +1,5 @@
+#[cfg(feature = "non-fips")]
+use std::path::Path;
 use std::path::PathBuf;
 
 use clap::ValueEnum;
@@ -99,7 +101,7 @@ pub(crate) fn certify(cli_conf_path: &str, certify_op: CertifyOp) -> CosmianResu
             .to_possible_value()
             .expect("valid Algorithm")
             .get_name()
-            .to_string();
+            .to_owned();
         args.push(name);
     }
     if let Some(certificate_id) = certify_op.certificate_id {
@@ -135,8 +137,6 @@ pub(crate) fn certify(cli_conf_path: &str, certify_op: CertifyOp) -> CosmianResu
         std::str::from_utf8(&output.stderr)?.to_owned(),
     ))
 }
-
-#[allow(dead_code)]
 pub(crate) fn import_root_and_intermediate(
     owner_client_conf_path: &str,
 ) -> CosmianResult<(String, String, String)> {
@@ -159,8 +159,8 @@ pub(crate) fn import_root_and_intermediate(
         .map_err(|e| CosmianError::Default(e.to_string()))?;
 
     let intermediate_public_key_id = import_key(ImportKeyParams {
-        cli_conf_path: owner_client_conf_path.to_string(),
-        sub_command: "rsa".to_string(),
+        cli_conf_path: owner_client_conf_path.to_owned(),
+        sub_command: "rsa".to_owned(),
         key_file: intermediate_public_key_file.to_string_lossy().to_string(),
         key_format: Some(ImportKeyFormat::Pem),
         replace_existing: true,
@@ -168,9 +168,9 @@ pub(crate) fn import_root_and_intermediate(
     })?;
 
     let intermediate_private_key_id = import_key(ImportKeyParams {
-        cli_conf_path: owner_client_conf_path.to_string(),
-        sub_command: "rsa".to_string(),
-        key_file: "../../../test_data/certificates/csr/intermediate.key".to_string(),
+        cli_conf_path: owner_client_conf_path.to_owned(),
+        sub_command: "rsa".to_owned(),
+        key_file: "../../../test_data/certificates/csr/intermediate.key".to_owned(),
         key_format: Some(ImportKeyFormat::Pem),
         public_key_id: Some(intermediate_public_key_id.clone()),
         replace_existing: true,
@@ -242,6 +242,54 @@ pub(crate) fn import_root_and_intermediate(
     Ok((root_ca_id, intermediate_ca_id, intermediate_private_key_id))
 }
 
+/// Convert a filesystem path to a `file://` URI suitable for a
+/// `crlDistributionPoints` certificate extension.
+///
+/// On POSIX the path already starts with `/`, giving the required third slash:
+/// `/tmp/foo.pem` → `file:///tmp/foo.pem`. On Windows, backslashes are
+/// converted to forward slashes and the drive letter is preserved:
+/// `C:\foo\bar` → `file:///C:/foo/bar`.
+#[cfg(feature = "non-fips")]
+fn path_to_file_uri(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        format!("file:///{}", path.to_string_lossy().replace('\\', "/"))
+    }
+    #[cfg(not(windows))]
+    {
+        format!("file://{}", path.to_string_lossy())
+    }
+}
+
+/// Generate a CRL for a CA certificate via the KMS and write it to `output_file`
+/// in PEM format, so it can be referenced locally through a `file://` URI.
+#[cfg(feature = "non-fips")]
+fn generate_crl(
+    owner_client_conf_path: &str,
+    issuer_certificate_id: &str,
+    output_file: &Path,
+) -> CosmianResult<()> {
+    let mut cmd = ckms_bin();
+    cmd.env(CKMS_CONF_ENV, owner_client_conf_path);
+    cmd.arg("certificates")
+        .arg("generate-crl")
+        .arg("--certificate-id")
+        .arg(issuer_certificate_id)
+        .arg("--validity-days")
+        .arg("30")
+        .arg("--output-format")
+        .arg("pem")
+        .arg("--output-file")
+        .arg(output_file);
+    let output = recover_cmd_logs(&mut cmd);
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(CosmianError::Default(
+        std::str::from_utf8(&output.stderr)?.to_owned(),
+    ))
+}
+
 /// Fetch a certificate and return its Object, attributes and DER bytes
 fn fetch_certificate(
     owner_client_conf_path: &str,
@@ -290,7 +338,7 @@ fn fetch_certificate(
             .unwrap()
     );
     let ttlv: TTLV = read_from_json_file(&tmp_path.join("new_cert.attributes.json")).unwrap();
-    let cert_attributes: Attributes = from_ttlv(ttlv).unwrap();
+    let cert_attributes: Attributes = from_ttlv(&ttlv).unwrap();
     (cert, cert_attributes, cert_x509_der)
 }
 
@@ -322,7 +370,7 @@ fn check_certificate_chain(
     .unwrap();
     // check that the attributes contain a certificate link to the private key
     let ttlv: TTLV = read_from_json_file(&tmp_path.join("signer_cert.attributes.json")).unwrap();
-    let signer_attributes: Attributes = from_ttlv(ttlv).unwrap();
+    let signer_attributes: Attributes = from_ttlv(&ttlv).unwrap();
     let private_key_link = signer_attributes
         .get_link(LinkType::PrivateKeyLink)
         .unwrap();
@@ -331,7 +379,7 @@ fn check_certificate_chain(
 }
 
 #[cfg(feature = "non-fips")]
-fn check_certificate_added_extensions(cert_x509_der: &[u8]) {
+fn check_certificate_added_extensions(cert_x509_der: &[u8], expected_crl_dp: &str) {
     // check X509 extensions
     let (_, cert_x509) = X509Certificate::from_der(cert_x509_der).unwrap();
     let exts_with_x509_parser = cert_x509.extensions();
@@ -397,7 +445,7 @@ fn check_certificate_added_extensions(cert_x509_der: &[u8]) {
         &ParsedExtension::CRLDistributionPoints(CRLDistributionPoints {
             points: vec![CRLDistributionPoint {
                 distribution_point: Some(DistributionPointName::FullName(vec![GeneralName::URI(
-                    "https://package.cosmian.com/kms/crl_tests/intermediate.crl.pem"
+                    expected_crl_dp
                 )])),
                 reasons: None,
                 crl_issuer: None
@@ -421,10 +469,10 @@ fn check_certificate_and_public_key_linked(
     let tmp_path = tmp_dir.path();
     let tmp_exported_pubkey = tmp_path.join("exported_pubkey.json");
     export_key(ExportKeyParams {
-        cli_conf_path: owner_client_conf_path.to_string(),
+        cli_conf_path: owner_client_conf_path.to_owned(),
         sub_command: "rsa".to_owned(),
         key_id: public_key_link.to_string(),
-        key_file: tmp_exported_pubkey.to_str().unwrap().to_string(),
+        key_file: tmp_exported_pubkey.to_str().unwrap().to_owned(),
         ..Default::default()
     })
     .unwrap();
@@ -453,10 +501,10 @@ fn check_public_and_private_key_linked(
     let tmp_path = tmp_dir.path();
     let tmp_exported_privkey = tmp_path.join("exported_privkey.json");
     export_key(ExportKeyParams {
-        cli_conf_path: owner_client_conf_path.to_string(),
+        cli_conf_path: owner_client_conf_path.to_owned(),
         sub_command: "rsa".to_owned(),
         key_id: private_key_link.to_string(),
-        key_file: tmp_exported_privkey.to_str().unwrap().to_string(),
+        key_file: tmp_exported_privkey.to_str().unwrap().to_owned(),
         ..Default::default()
     })
     .unwrap();
@@ -523,6 +571,23 @@ async fn test_certify_a_csr_with_extensions() -> CosmianResult<()> {
     let (root_id, intermediate_id, issuer_private_key_id) =
         import_root_and_intermediate(&owner_client_conf_path)?;
 
+    // Generate a CRL for the intermediate CA and reference it through a local file,
+    // so validation does not depend on a remote (and possibly expired) CRL.
+    let tmp_dir = TempDir::new().map_err(|e| CosmianError::Default(e.to_string()))?;
+    let crl_file = tmp_dir.path().join("intermediate.crl.pem");
+    generate_crl(&owner_client_conf_path, &intermediate_id, &crl_file)?;
+    let crl_uri = path_to_file_uri(&crl_file);
+
+    // Build an extension config whose crlDistributionPoints points to the local CRL.
+    let ext_file = tmp_dir.path().join("ext.cnf");
+    std::fs::write(
+        &ext_file,
+        format!(
+            "[v3_ca]\nbasicConstraints=CA:FALSE,pathlen:0\nkeyUsage=keyCertSign,digitalSignature\nextendedKeyUsage=emailProtection\ncrlDistributionPoints=URI:{crl_uri}\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always,issuer\n"
+        ),
+    )
+    .map_err(|e| CosmianError::Default(e.to_string()))?;
+
     // Certify the CSR with the intermediate CA
     let certificate_id = certify(
         &owner_client_conf_path,
@@ -530,9 +595,7 @@ async fn test_certify_a_csr_with_extensions() -> CosmianResult<()> {
             csr_file: Some("../../../test_data/certificates/csr/leaf.csr".to_owned()),
             issuer_private_key_id: Some(issuer_private_key_id.clone()),
             tags: Some(vec!["certify_a_csr_test".to_owned()]),
-            certificate_extensions: Some(PathBuf::from(
-                "../../../test_data/certificates/openssl/ext.cnf",
-            )),
+            certificate_extensions: Some(ext_file),
             ..Default::default()
         },
     )?;
@@ -545,7 +608,7 @@ async fn test_certify_a_csr_with_extensions() -> CosmianResult<()> {
     );
 
     // check the added extensions
-    check_certificate_added_extensions(&cert_x509_der);
+    check_certificate_added_extensions(&cert_x509_der, &crl_uri);
 
     let validation = validate::validate_certificate(
         &owner_client_conf_path,
@@ -622,6 +685,23 @@ async fn test_certify_a_public_key_test_with_extensions() -> CosmianResult<()> {
     let (_private_key_id, public_key_id) =
         create_rsa_key_pair(&owner_client_conf_path, &RsaKeyPairOptions::default())?;
 
+    // Generate a CRL for the intermediate CA and reference it through a local file,
+    // so validation does not depend on a remote (and possibly expired) CRL.
+    let tmp_dir = TempDir::new().map_err(|e| CosmianError::Default(e.to_string()))?;
+    let crl_file = tmp_dir.path().join("intermediate.crl.pem");
+    generate_crl(&owner_client_conf_path, &intermediate_id, &crl_file)?;
+    let crl_uri = path_to_file_uri(&crl_file);
+
+    // Build an extension config whose crlDistributionPoints points to the local CRL.
+    let ext_file = tmp_dir.path().join("ext.cnf");
+    std::fs::write(
+        &ext_file,
+        format!(
+            "[v3_ca]\nbasicConstraints=CA:FALSE,pathlen:0\nkeyUsage=keyCertSign,digitalSignature\nextendedKeyUsage=emailProtection\ncrlDistributionPoints=URI:{crl_uri}\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always,issuer\n"
+        ),
+    )
+    .map_err(|e| CosmianError::Default(e.to_string()))?;
+
     // Certify the public key with the intermediate CA
     let certificate_id = certify(
         &owner_client_conf_path,
@@ -631,9 +711,7 @@ async fn test_certify_a_public_key_test_with_extensions() -> CosmianResult<()> {
             subject_name: Some(
                 "C = FR, ST = IdF, L = Paris, O = AcmeTest, CN = Test Leaf".to_owned(),
             ),
-            certificate_extensions: Some(PathBuf::from(
-                "../../../test_data/certificates/openssl/ext.cnf",
-            )),
+            certificate_extensions: Some(ext_file),
             ..Default::default()
         },
     )?;
@@ -646,7 +724,7 @@ async fn test_certify_a_public_key_test_with_extensions() -> CosmianResult<()> {
     );
 
     // check the added extensions
-    check_certificate_added_extensions(&cert_x509_der);
+    check_certificate_added_extensions(&cert_x509_der, &crl_uri);
 
     // check links to public key
     check_certificate_and_public_key_linked(&owner_client_conf_path, &certificate_id, &attributes);
@@ -926,7 +1004,7 @@ async fn test_certify_twice() -> CosmianResult<()> {
             generate_keypair: true,
             algorithm: Some(Algorithm::NistP256),
             subject_name: Some(
-                "C = FR, ST = IdF, L = Paris, O = AcmeTest, CN = Test Leaf".to_string(),
+                "C = FR, ST = IdF, L = Paris, O = AcmeTest, CN = Test Leaf".to_owned(),
             ),
             ..Default::default()
         },
@@ -944,7 +1022,7 @@ async fn test_certify_twice() -> CosmianResult<()> {
             generate_keypair: true,
             algorithm: Some(Algorithm::NistP256),
             subject_name: Some(
-                "C = FR, ST = IdF, L = Paris, O = AcmeTest, CN = Test Leaf".to_string(),
+                "C = FR, ST = IdF, L = Paris, O = AcmeTest, CN = Test Leaf".to_owned(),
             ),
             ..Default::default()
         },

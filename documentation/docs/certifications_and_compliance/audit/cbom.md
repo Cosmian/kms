@@ -14,6 +14,8 @@ designed to support:
 - **Supply chain security**: record implementing libraries (e.g. OpenSSL, RustCrypto) with their
   versions alongside the algorithms they provide.
 
+![generate_cbom.py builds the CycloneDX CBOM from Cargo.lock and the Rust sources](diagrams/cbom_overview.svg)
+
 ## CBOM artifact
 
 The Eviden KMS CBOM is generated from the actual source code and `Cargo.lock`, ensuring it
@@ -68,4 +70,4 @@ curl -X POST "https://dtrack.example.com/api/v1/bom" \
 
 - [CycloneDX CBOM specification](https://cyclonedx.org/capabilities/cbom/)
 - [NIST Post-Quantum Cryptography standards](https://csrc.nist.gov/projects/post-quantum-cryptography)
-- [CISA Post-Quantum Cryptography initiative](https://www.cisa.gov/quantum)
+- CISA Post-Quantum Cryptography initiative: `www.cisa.gov/quantum` (not hyperlinked: cisa.gov answers 403 to the automated link checker)

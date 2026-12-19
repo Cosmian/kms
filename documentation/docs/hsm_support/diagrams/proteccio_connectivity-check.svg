@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="476" viewBox="0 0 820 476" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Proteccio connectivity check with nethsmstatus and pkcs11-tool</title>
+  <desc id="d">The operator runs nethsmstatus, which reads /etc/proteccio/proteccio.rc through libnethsm.so and connects to the Proteccio HSM over TLS on TCP port 5552. The HSM reports its tokens, one per virtual HSM, and the tool prints the TLS state, the token state and the slot numbers. The pkcs11-tool login is run once because repeated failures can lock the virtual HSM.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="85" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="297.2" y="16" width="225.6" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="593.6" y="16" width="152.8" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="150" y1="68" x2="150" y2="456"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="456"/>
+    <line class="life" x1="670" y1="68" x2="670" y2="456"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M150 112H410" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 152L440 152Q446 152 446 158L446 166Q446 172 440 172L410 172" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 232H670" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M670 292H410" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M410 352H150" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="85" y="16" width="130" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="85" y="16" width="130" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="105.6" y="34" width="20" height="20"/>
+    <text class="t" x="133.6" y="48">Operator</text>
+    <rect x="297.2" y="16" width="225.6" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="297.2" y="16" width="225.6" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-terminal" x="310.2" y="34" width="20" height="20"/>
+    <text class="t" x="338.2" y="40">Proteccio client</text>
+    <text class="s" x="338.2" y="56">nethsmstatus, libnethsm.so</text>
+    <rect x="593.6" y="16" width="152.8" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="593.6" y="16" width="152.8" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="606.6" y="34" width="20" height="20"/>
+    <text class="t" x="634.6" y="48">Proteccio HSM</text>
+    <rect x="110" y="376" width="600" height="44" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="280.0" y="104" text-anchor="middle">nethsmstatus</text>
+    <circle cx="128" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="128" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="456" y="156" text-anchor="start">Read /etc/proteccio/</text>
+    <text class="lbl" x="456" y="172" text-anchor="start">proteccio.rc</text>
+    <circle cx="388" cy="152" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="156" text-anchor="middle">2</text>
+    <text class="lbl" x="540.0" y="208" text-anchor="middle">TLS connection</text>
+    <text class="lbl" x="540.0" y="224" text-anchor="middle">TCP port 5552</text>
+    <circle cx="388" cy="232" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="236" text-anchor="middle">3</text>
+    <text class="lbl" x="540.0" y="268" text-anchor="middle">One token per</text>
+    <text class="lbl" x="540.0" y="284" text-anchor="middle">virtual HSM</text>
+    <circle cx="692" cy="292" r="10" fill="#f14611"/>
+    <text class="num" x="692" y="296" text-anchor="middle">4</text>
+    <text class="lbl" x="280.0" y="328" text-anchor="middle">TLS is enabled, OPERATIONAL,</text>
+    <text class="lbl" x="280.0" y="344" text-anchor="middle">Token (Slot N) per virtual HSM</text>
+    <circle cx="432" cy="352" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="356" text-anchor="middle">5</text>
+    <text class="s" x="410" y="396" text-anchor="middle">Next: run the pkcs11-tool login once with --slot 0xN:</text>
+    <text class="s" x="410" y="412" text-anchor="middle">repeated failed logins can lock the virtual HSM.</text>
+  </g>
+</svg>

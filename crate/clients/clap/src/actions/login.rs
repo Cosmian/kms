@@ -1,9 +1,11 @@
+use std::io::Write as _;
+
 use clap::Parser;
 use cosmian_kms_client::{
     KmsClientConfig,
     reexport::cosmian_http_client::{
-        AuthVerifierLoginConfig, AuthVerifierLoginStep, LoginState, approle_login,
-        auth_verifier_login,
+        AuthVerifierLoginConfig, AuthVerifierLoginStep, LoginState, OAuthTokens, approle_login,
+        auth_verifier_login, refresh_login,
     },
 };
 use dialoguer::{Input, Password};
@@ -36,6 +38,9 @@ pub enum LoginCredential {
     /// A Vault-compatible token, stored in `http_config.vault_token` and sent
     /// as an `X-Vault-Token` header.
     VaultToken(String),
+    /// `OAuth2` tokens: the JWT is stored in `http_config.access_token`; a returned refresh token
+    /// replaces `http_config.oauth2_conf.refresh_token`.
+    OAuth(OAuthTokens),
 }
 
 /// Login to the KMS server identity provider.
@@ -46,6 +51,7 @@ pub enum LoginCredential {
 /// Requires an `oauth2_conf` section in the configuration file with fields:
 /// - `client_id`, `client_secret`, `authorize_url`, `token_url`, `scopes`.
 ///   The callback URL must be whitelisted with value `http://localhost:17899/token`.
+///   `--refresh` reuses the `refresh_token` saved by a previous browser login (scope `offline_access`) and opens no browser.
 ///
 /// **cosmian** — Auth Verifier server (HTTP Basic credentials).
 /// Requires a `cosmian_conf` section in the configuration file with fields:
@@ -59,6 +65,13 @@ pub enum LoginCredential {
 /// Vault-compatible token at `POST {server_url}/v1/auth/approle/login`, which
 /// the KMS proxies to the auth-verifier. The token is stored and sent as an
 /// `X-Vault-Token` header on subsequent requests.
+///
+/// **spire** — Fetch a SPIFFE JWT-SVID directly from the local SPIRE Agent's Workload
+/// API (via a Unix domain socket, using the standard `SPIFFE_ENDPOINT_SOCKET`
+/// environment variable unless `--socket-path` is given) and store it as the KMS
+/// access token. Requires `--audience`, which must match a `--jwt-auth-provider`
+/// audience configured on the KMS server (which must also be started with
+/// `--jwt-svid-auth`).
 #[derive(Parser, Debug)]
 #[clap(verbatim_doc_comment)]
 pub struct LoginAction {
@@ -69,7 +82,12 @@ pub struct LoginAction {
 #[derive(clap::Subcommand, Debug, Clone)]
 pub enum LoginSubcommand {
     /// Login using the `OAuth2` authorization code flow.
-    Oauth,
+    Oauth {
+        /// Skip the browser: exchange the `refresh_token` saved in `oauth2_conf` by a previous
+        /// `ckms login oauth` (the identity provider returns one when `offline_access` is in `scopes`).
+        #[clap(long)]
+        refresh: bool,
+    },
     /// Login using Auth Verifier server (HTTP Basic credentials).
     ///
     /// The configuration file must contain a `cosmian_conf` section with
@@ -103,6 +121,24 @@ pub enum LoginSubcommand {
         #[clap(long)]
         secret_id: Option<String>,
     },
+    /// Fetch a SPIFFE JWT-SVID from the local SPIRE Agent's Workload API and use it as
+    /// the KMS access token.
+    Spire {
+        /// The JWT audience value, forwarded to the Workload API's JWT-SVID fetch call.
+        /// Must match a `--jwt-auth-provider` audience configured on the KMS server.
+        #[clap(long)]
+        audience: String,
+        /// The SPIFFE ID of the JWT-SVID to request, when the local agent serves more
+        /// than one identity to this workload (optional — omit to accept whichever
+        /// identity the agent returns).
+        #[clap(long)]
+        spiffe_id: Option<String>,
+        /// Local SPIRE Agent Workload API endpoint: an absolute socket path (e.g.
+        /// `/tmp/spire-agent/public/api.sock`) or a `unix:///path` / `tcp://host:port`
+        /// URI. When omitted, the `SPIFFE_ENDPOINT_SOCKET` environment variable is used.
+        #[clap(long)]
+        socket_path: Option<String>,
+    },
 }
 
 impl LoginAction {
@@ -111,10 +147,9 @@ impl LoginAction {
     /// # Errors
     /// - If the required configuration section is missing or invalid
     /// - If the authentication request fails
-    #[expect(clippy::print_stdout)]
     pub async fn process(&self, config: KmsClientConfig) -> KmsCliResult<LoginCredential> {
         match &self.subcommand {
-            LoginSubcommand::Oauth => {
+            LoginSubcommand::Oauth { refresh } => {
                 let login_config = config.http_config.oauth2_conf.as_ref().ok_or_else(|| {
                     KmsCliError::Default(format!(
                         "The `login oauth` command (only used for JWT authentication) requires an Identity \
@@ -122,13 +157,27 @@ impl LoginAction {
                     ))
                 })?;
 
-                let state = LoginState::try_from(login_config.clone())?;
-                println!("Browse to: {}", state.auth_url);
-                let access_token = state.finalize().await?;
+                let tokens = if *refresh {
+                    let refresh_token = login_config.refresh_token.as_deref().ok_or_else(|| {
+                        KmsCliError::Default(
+                            "`ckms login oauth --refresh` needs `refresh_token` in oauth2_conf: add \
+                             `offline_access` to oauth2_conf.scopes and run `ckms login oauth` once"
+                                .to_owned(),
+                        )
+                    })?;
+                    refresh_login(login_config, refresh_token).await?
+                } else {
+                    let state = LoginState::try_from(login_config.clone())?;
+                    writeln!(std::io::stdout().lock(), "Browse to: {}", state.auth_url)?;
+                    state.finalize().await?
+                };
 
-                println!("\nSuccess! The access token was saved to the KMS client configuration.");
+                writeln!(
+                    std::io::stdout().lock(),
+                    "\nSuccess! The access token was saved to the KMS client configuration."
+                )?;
 
-                Ok(LoginCredential::AccessToken(access_token))
+                Ok(LoginCredential::OAuth(tokens))
             }
             LoginSubcommand::Cosmian { username, password } => {
                 let cosmian_conf: &AuthVerifierLoginConfig =
@@ -195,7 +244,10 @@ impl LoginAction {
                     }
                 };
 
-                println!("\nSuccess! The access token was saved to the KMS client configuration.");
+                writeln!(
+                    std::io::stdout().lock(),
+                    "\nSuccess! The access token was saved to the KMS client configuration."
+                )?;
 
                 Ok(LoginCredential::AccessToken(access_token))
             }
@@ -218,10 +270,94 @@ impl LoginAction {
                 let vault_token =
                     approle_login(&config.http_config, role_id, secret_id.as_deref()).await?;
 
-                println!("\nSuccess! The AppRole token was saved to the KMS client configuration.");
+                writeln!(
+                    std::io::stdout().lock(),
+                    "\nSuccess! The AppRole token was saved to the KMS client configuration."
+                )?;
 
                 Ok(LoginCredential::VaultToken(vault_token))
             }
+            LoginSubcommand::Spire {
+                audience,
+                spiffe_id,
+                socket_path,
+            } => {
+                let client = if let Some(path) = socket_path {
+                    spiffe::WorkloadApiClient::connect_to(workload_api_endpoint(path)?).await
+                } else {
+                    spiffe::WorkloadApiClient::connect_env().await
+                }
+                .map_err(|e| {
+                    KmsCliError::Default(format!(
+                        "failed to connect to the local SPIRE Agent Workload API: {e}"
+                    ))
+                })?;
+
+                let spiffe_id = spiffe_id
+                    .as_deref()
+                    .map(str::parse::<spiffe::SpiffeId>)
+                    .transpose()
+                    .map_err(|e| KmsCliError::Default(format!("invalid --spiffe-id: {e}")))?;
+
+                let jwt = client
+                    .fetch_jwt_token([audience.as_str()], spiffe_id.as_ref())
+                    .await
+                    .map_err(|e| {
+                        KmsCliError::Default(format!(
+                            "failed to fetch a JWT-SVID from the local SPIRE Agent: {e}"
+                        ))
+                    })?;
+
+                writeln!(
+                    std::io::stdout().lock(),
+                    "\nSuccess! The JWT-SVID was saved to the KMS client configuration."
+                )?;
+
+                Ok(LoginCredential::AccessToken(jwt))
+            }
+        }
+    }
+}
+
+/// Turn the `--socket-path` value into an endpoint URI understood by the SPIFFE Workload
+/// API client, which only accepts `unix:` / `tcp:` URIs: a `unix:` / `tcp:` URI is passed
+/// through unchanged and an absolute filesystem path gets the `unix://` scheme prepended.
+/// Relative paths are rejected: `unix://./api.sock` would parse `.` as the host.
+fn workload_api_endpoint(socket_path: &str) -> KmsCliResult<String> {
+    if socket_path.starts_with("unix:") || socket_path.starts_with("tcp:") {
+        Ok(socket_path.to_owned())
+    } else if socket_path.starts_with('/') {
+        Ok(format!("unix://{socket_path}"))
+    } else {
+        Err(KmsCliError::Default(format!(
+            "invalid --socket-path `{socket_path}`: expected an absolute path or a unix:/tcp: URI"
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::workload_api_endpoint;
+
+    #[test]
+    fn bare_socket_path_becomes_unix_uri() {
+        assert_eq!(
+            workload_api_endpoint("/tmp/spire-agent/public/api.sock").unwrap(),
+            "unix:///tmp/spire-agent/public/api.sock"
+        );
+    }
+
+    #[test]
+    fn uris_are_passed_through() {
+        for uri in ["unix:///run/spire/api.sock", "tcp://127.0.0.1:8081"] {
+            assert_eq!(workload_api_endpoint(uri).unwrap(), uri);
+        }
+    }
+
+    #[test]
+    fn relative_paths_are_rejected() {
+        for path in ["./api.sock", "api.sock", ""] {
+            assert!(workload_api_endpoint(path).is_err(), "{path}");
         }
     }
 }

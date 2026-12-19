@@ -10,12 +10,17 @@ The CLI looks for its configuration file in the following order:
 
 Run `ckms configure` to create or update the file interactively.
 
+![ckms configuration: file lookup, CLI flags, proxy and KMS](diagrams/configuration_overview.svg)
+
 ## Minimal example
 
 ```toml
 [http_config]
 server_url = "http://0.0.0.0:9998"
 ```
+
+Sensitive values (`access_token`, `tls_client_pkcs12_password`, …) can be kept out of the file with
+`secret://` references; see [Client configuration (ckms.toml)](../configuration/secret_backends.md#client-configuration-ckmstoml).
 
 ## TLS client authentication
 
@@ -186,6 +191,7 @@ scopes = ["openid", "email"]
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `http_config.cipher_suites` | string | (platform default) | Colon-separated list of TLS cipher suites, e.g. `"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256"`. |
+| `http_config.tls_groups` | string | (OpenSSL default) | Colon-separated TLS key-exchange groups, e.g. `"X25519MLKEM768:SecP256r1MLKEM768"`. An unknown group makes client creation fail. |
 | `print_json` | bool | `false` | Print the raw KMIP JSON request and response for every operation. |
 
 ```toml
@@ -195,6 +201,7 @@ print_json = true
 [http_config]
 server_url = "https://kms.example.com"
 cipher_suites = "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256"
+tls_groups = "X25519MLKEM768:SecP256r1MLKEM768"
 ```
 
 ## S/MIME Gmail service account configuration for KMS server

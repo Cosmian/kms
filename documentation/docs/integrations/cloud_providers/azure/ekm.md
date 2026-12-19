@@ -6,34 +6,9 @@ This integration allows organizations to maintain complete physical control over
 
 The Eviden KMS implementation follows and implements the Microsoft EKM Proxy API Specification for v0.1-preview.
 
+![Azure EKM: Azure Managed HSM reaches Eviden KMS through the EKM Proxy API](diagrams/ekm_overview.svg)
+
 ## High level architecture
-
-![High level architecture](high_level_arch.png)
-<!--
-Mermaid chart of high level architecture diagram
-
-%%{init: {'themeVariables': { 'edgeLabelBackground': '#fff9c4' } }}%%
-flowchart LR
-  subgraph AZ["Azure infrastructure"]
-    direction LR
-    A["Azure service with CMK"]
-    B["Managed HSM<br/>(External Key)"]
-    A <-> B
-  end
-
-  subgraph DC["Customer infrastructure"]
-    direction TB
-    P["Eviden KMS"]
-  end
-
-  B <->|"Proxy API<br>(mTLS)"| P
-
-  style AZ fill:#e3f2fd,stroke:#1976d2
-  style DC fill:#ffe0cc,stroke:#e34319
-  style P fill:#e34319,stroke:#b8330f,color:#fff
-  style A fill:#fff,stroke:#1976d2
-  style B fill:#fff,stroke:#1976d2
--->
 
 The customer's Azure services (configured with Customer Managed Keys) communicate with Azure Managed HSM to perform encryption/decryption operations. A full list of Azure services that support CMK [can be consulted on this page](https://learn.microsoft.com/en-us/azure/security/fundamentals/encryption-customer-managed-keys-support).
 
@@ -41,29 +16,7 @@ With this integration, your protected secrets remain under your complete control
 
 The following diagram illustrates a possible use case where Eviden KMS acts as the EKM Proxy :
 
-![Sequence diagram: Using an Azure Service with keys saved on customer's infrastructure](sequence.svg)
-
-<!--
-Mermaid chart of sequence diagram
-
-sequenceDiagram
-    participant Azure as Azure Service -<br/>(must support CMK)
-    participant MHSM as Azure Managed HSM
-    participant KMS as Eviden KMS
-
-    Note over Azure: Has encrypted data<br/>protected by DEK
-    Note over Azure: DEK needs to be<br/>wrapped/unwrapped
-
-    Azure->>MHSM: Encrypt/Decrypt data<br/>using External Key "mykey"
-
-    MHSM->>KMS: POST /mykey/wrapkey<br/>{"value": "DEK_plaintext"}
-    Note over KMS: KEK NEVER leaves here!<br/>Wrapping happens locally
-    KMS->>MHSM: {"value": "DEK_wrapped"}
-
-    MHSM->>Azure: Here's your wrapped DEK
-
-    Note over Azure: Stores wrapped DEK
--->
+![Sequence: Azure Service using keys saved on customer's infrastructure](diagrams/ekm_sequence.svg)
 
 ## Api specification
 
@@ -112,13 +65,49 @@ The parameters between brackets {} can be edited on the KMS configuration and mu
 
 ## Getting started
 
+![Connecting an Azure Managed HSM to the Eviden KMS EKM proxy](diagrams/ekm_connection-setup.svg)
+
+### Certificates overview
+
+mTLS between Azure Managed HSM and Eviden KMS involves two independent trust directions, each with its own CA file. The two files are not interchangeable.
+
+| Direction | Verified by | File | Obtained from | Configured in |
+| --------- | ----------- | ---- | ------------- | ------------- |
+| Managed HSM → KMS (client authentication) | Eviden KMS | `mhsm-root-ca.pem` | Azure, with `az keyvault ekm-connection certificate show` | `clients_ca_cert_file` in the KMS `[tls]` section |
+| KMS → Managed HSM (server authentication) | Azure Managed HSM | `kms-root-ca.pem` | The CA chain (intermediates and root) of the TLS certificate served by the KMS | `--server-ca-certificate` of `az keyvault ekm-connection create` |
+
+No client certificate has to be generated: Microsoft issues the Managed HSM client certificate and rotates it automatically.
+
 ### Azure Managed HSM Setup
 
 You must have an Azure Managed HSM Pool already created and activated in your Azure subscription. Refer to the [Azure Managed HSM documentation](https://learn.microsoft.com/en-us/azure/key-vault/managed-hsm/) for setup instructions.
 
 Once the configuration is done, you will need the root CA certificate that the Azure Managed HSM uses for client authentication. This certificate will be configured in Eviden KMS to validate incoming mTLS connections.
 
-Let's save the root CA as **`mhsm-root-ca.pem`** - We will need it in the next step.
+Retrieve it with [`az keyvault ekm-connection certificate show`](https://learn.microsoft.com/en-us/cli/azure/keyvault/ekm-connection/certificate):
+
+```bash
+az keyvault ekm-connection certificate show --hsm-name <hsm-name> -o json > mhsm-client-cert.json
+```
+
+The JSON contains `caCertificates`, an array of root CA certificates encoded as Base64 DER, and `subjectCommonName`, the identity of the Managed HSM (used in [Grant the Managed HSM identity access rights](#grant-the-managed-hsm-identity-access-rights-on-the-kms)).
+
+Convert every root CA to PEM and save them as **`mhsm-root-ca.pem`** - We will need it in the next step:
+
+```bash
+(
+  set -euo pipefail
+  trap 'rm -f mhsm-root-ca.pem.tmp' EXIT
+  jq -er '.caCertificates | select(length > 0) | .[]' mhsm-client-cert.json |
+    while read -r der_b64; do
+      printf '%s' "$der_b64" | base64 -d | openssl x509 -inform DER -outform PEM
+    done > mhsm-root-ca.pem.tmp
+  openssl x509 -in mhsm-root-ca.pem.tmp -noout
+  mv mhsm-root-ca.pem.tmp mhsm-root-ca.pem
+)
+```
+
+The command stops without touching an existing `mhsm-root-ca.pem` if the JSON has no `caCertificates` or a certificate cannot be decoded.
 
 ### Eviden KMS setup
 
@@ -152,10 +141,15 @@ clients_ca_cert_file = "/etc/cosmian/mhsm-root-ca.pem"
 openssl pkcs12 -export \
   -in server.crt \
   -inkey server.key \
+  -certfile ca-chain.pem \
   -out server-cert.p12 \
   -name "cosmian-kms-server" \
   -passout pass:your-secure-password
 ```
+
+`ca-chain.pem` holds the PEM certificates of the issuing CAs, intermediates first and the root last.
+If `server.crt` is already a `fullchain.pem` (server certificate followed by the intermediates, as issued by Let's Encrypt), pass it as `-in` and put only the missing root CA in `-certfile`.
+Everything in `-certfile` ends up in the PKCS#12 file and is later exported to `kms-root-ca.pem` (see [Connect Azure Managed HSM to the EKM proxy](#connect-azure-managed-hsm-to-the-ekm-proxy)).
 
 #### Azure EKM Configuration
 
@@ -174,6 +168,7 @@ azure_ekm_ekm_vendor = "Eviden"
 azure_ekm_ekm_product = "Eviden KMS"
 
 # WARNING: Only set to true for testing! Never in production.
+# A KMS built without the `insecure` feature refuses to start when this is true.
 azure_ekm_disable_client_auth = false
 ```
 
@@ -187,11 +182,11 @@ azure_ekm_disable_client_auth = false
 | `azure_ekm_proxy_name` | string | `"EKM Proxy Service"` | Proxy name and version reported in `/info` endpoint. Auto-inserts the KMS package version by default. |
 | `azure_ekm_ekm_vendor` | string | `"Eviden"` | EKMS vendor name reported in `/info` endpoint.|
 | `azure_ekm_ekm_product` | string | `"Eviden KMS v{CARGO_PKG_VERSION}"` | EKMS product name and version reported in `/info` endpoint. |
-| `azure_ekm_disable_client_auth` | boolean | `false` | ⚠️ Bypasses mTLS authentication. Only use for testing. |
+| `azure_ekm_disable_client_auth` | boolean | `false` | ⚠️ Bypasses mTLS authentication. Only use for testing: the server refuses to start with this option unless it is built with the `insecure` feature. |
 
 ### Grant the Managed HSM identity access rights on the KMS
 
-When Azure Managed HSM connects to the EKM proxy over mTLS, Eviden KMS authenticates it as a regular KMIP user, using the **Subject CN of the client certificate** as the username (see [TLS Client Certificate configuration](../../../configuration/configurations.md#tls-client-cert) and the [Authentication guide](../../../configuration/authentication.md)). This identity is generally of the form `<hsm-name>.managedhsmclient.azure.net` — check your own Managed HSM client certificate to confirm its exact Subject CN.
+When Azure Managed HSM connects to the EKM proxy over mTLS, Eviden KMS authenticates it as a regular KMIP user, using the **Subject CN of the client certificate** as the username (see [TLS Client Certificate configuration](../../../configuration/configurations.md#tls-client-cert) and the [Authentication guide](../../../configuration/authentication.md)). This identity is the `subjectCommonName` returned by `az keyvault ekm-connection certificate show` (see [Azure Managed HSM Setup](#azure-managed-hsm-setup)), generally of the form `<hsm-name>.managedhsmclient.azure.net`.
 
 Because the external key is owned by whichever KMS user created it, you must explicitly grant this Managed HSM identity the rights to read and use that key, using [`ckms access-rights grant`](../../../configuration/authorization.md):
 
@@ -212,7 +207,25 @@ az keyvault ekm-connection create \
   --hsm-name <hsm-name> \
   --host <kms-fqdn>:443 \
   --path-prefix /azureekm/<azure_ekm_path_prefix> \
-  --server-ca-certificate <path-to-kms-tls-ca-or-server-cert.pem>
+  --server-ca-certificate <path-to-kms-root-ca.pem>
+```
+
+> **⚠️ `--server-ca-certificate` takes the CA chain of the TLS certificate served by Eviden KMS** (`kms-root-ca.pem`: intermediate CAs and root CA, as PEM blocks in one file), **not** `mhsm-root-ca.pem`.
+> Azure uses it to verify the KMS server certificate; `mhsm-root-ca.pem` only belongs in `clients_ca_cert_file`.
+
+If the KMS certificate is the PKCS#12 file configured in `tls_p12_file`, export its certificates with:
+
+```bash
+openssl pkcs12 -in server-cert.p12 -out kms-root-ca.pem -nokeys
+```
+
+The output holds every certificate of the PKCS#12 file: the server certificate and the CAs given to `-certfile`.
+If the PKCS#12 file was built without the full chain, either rebuild it with `-certfile` as shown above, or append the missing CA certificates to `kms-root-ca.pem` (download the root from your certificate authority if you do not have it).
+
+Check that the server certificate verifies against the bundle before using it:
+
+```bash
+openssl verify -CAfile kms-root-ca.pem server.crt
 ```
 
 > **⚠️ Port 443 is required.** The `--host` argument's own help text states: *"EKM proxy host (FQDN or FQDN:port). If port is omitted, 443 is assumed."* In practice, the Managed HSM EKM proxy calls have been observed to require port 443 — make sure your Eviden KMS is reachable on port 443 (in addition to any other port you use for KMIP/administrative access), even if `[http] port` in your KMS configuration is set to a different value.
@@ -248,9 +261,20 @@ az keyvault role assignment create \
   --scope /keys/<azure-key-name>
 ```
 
+### Rotate the key
+
+After a KMIP `Re-Key` (or `Re-Key Key Pair`), keep using the `--external-key-id` registered in Azure: no new Azure key or role assignment is needed. The `/azureekm` routes follow the key's Replacement Object links, so `wrapkey` and `metadata` use the newest generation and `unwrapkey` still opens data wrapped by older generations. The grant on the registered key covers its rotation lineage on these routes only; the replacement keys themselves stay owned by the original key owner. For an RSA key, `metadata` returns the new public key after rotation.
+
+> **Deviation from the Managed HSM rotation model.** Microsoft documents the external key identifier as immutable and rotation as "a new key version with a new external key identifier" ([external key management architecture](https://learn.microsoft.com/en-us/azure/key-vault/managed-hsm/external-key-management-architecture#external-key), "External key" and "Key lifecycle"). The KMS keeps serving one registered identifier across `Re-Key` so that data wrapped by earlier generations stays readable, which means the same identifier designates different key material over time. For an RSA key, prefer registering the replacement as a new Azure key version with its own `--external-key-id` (see below) instead of relying on `metadata` returning a new public key under the old identifier: Azure answers key reads from the metadata it captured when the version was created.
+
+For a key bound to Azure, the KMS also:
+
+- gives the replacement key a UUID as its UID, which is valid as an external key identifier (`^[A-Za-z0-9-]{1,64}$`), whereas a `name@N` identifier is not. To reference the replacement key from a new Azure key version (`az keyvault key create --external-key-id <new-kms-key-uid>`), first grant the Managed HSM identity access to it, as in [Grant the Managed HSM identity access rights on the KMS](#grant-the-managed-hsm-identity-access-rights-on-the-kms): grants are not copied to the replacement key, and without them `az keyvault key create` fails with a `KeyNotFound`-type error;
+- refuses to destroy a bound key that was not explicitly revoked (`ckms sym keys revoke -k <old-kms-key-uid> "rotated"`), because data that Azure wrapped under it can no longer be unwrapped once it is destroyed.
+
 ## Testing the integration
 
-For testing purposes or for debugging, you can temporarily disable client authentication by commenting out the following configuration fields:
+For testing purposes or for debugging, you can temporarily disable client authentication by commenting out the following configuration fields. This requires a KMS built with the `insecure` feature (`cargo build -p cosmian_kms_server --features insecure`): the official release binaries and images refuse to start with `azure_ekm_disable_client_auth = true`.
 
 ```toml
 [tls]
@@ -299,6 +323,7 @@ Expected response (if you used the config above):
 | Symptom | Likely cause | Fix |
 | ------- | ------------ | --- |
 | `az keyvault ekm-connection create` succeeds, but Azure later fails to reach the proxy | KMS not reachable on port 443 | Expose the KMS on port 443, in addition to any other configured port — see the [port 443 note above](#connect-azure-managed-hsm-to-the-ekm-proxy). |
+| `az keyvault ekm-connection check` fails with a TLS or certificate error | `--server-ca-certificate` is not the CA chain of the KMS TLS certificate (for example `mhsm-root-ca.pem` was passed by mistake) | Update the connection with `az keyvault ekm-connection update --hsm-name <hsm-name> --server-ca-certificate kms-root-ca.pem` — see [above](#connect-azure-managed-hsm-to-the-ekm-proxy). |
 | Requests never reach the KMS logs, or Azure reports a connectivity/routing error | `--path-prefix` used in `az keyvault ekm-connection create` does not match `azure_ekm_path_prefix` in the KMS configuration | Make both values match exactly, including the `/azureekm/` prefix. |
 | `az keyvault key create --external-key-id ...` fails with a `KeyNotFound`-type error | The Managed HSM's mTLS identity has not been granted access rights on the KMS key | Grant `get`, `get_attributes`, `encrypt`, `decrypt` to the Managed HSM identity with `ckms access-rights grant` — see [above](#grant-the-managed-hsm-identity-access-rights-on-the-kms). |
 | Wrap/unwrap fails during a CMK-enabling operation (for example Azure Storage CMK) with a generic error on the Azure side | The client sent a wrapping algorithm not currently listed under [Supported algorithms](#supported-algorithms) | Check the KMS server logs for the exact `alg` value received, and confirm it is one of the algorithms in the table above. |

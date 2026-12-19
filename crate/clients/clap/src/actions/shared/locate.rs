@@ -6,9 +6,15 @@ use clap::{
 };
 use cosmian_kms_client::{
     KmsClient,
-    cosmian_kmip::kmip_2_1::kmip_types::{CryptographicAlgorithm, KeyFormatType},
+    cosmian_kmip::kmip_2_1::{
+        kmip_operations::LocateDateRange,
+        kmip_types::{CryptographicAlgorithm, KeyFormatType, VendorAttribute},
+    },
     kmip_2_1::{kmip_objects::ObjectType, kmip_types::UniqueIdentifier},
-    reexport::cosmian_kms_client_utils::locate_utils::build_locate_request,
+    reexport::cosmian_kms_client_utils::locate_utils::{
+        LocateCriteria, ObjectLinkIds, build_locate_request, parse_date_range,
+        parse_vendor_attribute,
+    },
 };
 use strum::IntoEnumIterator;
 
@@ -29,14 +35,14 @@ pub struct LocateObjectsAction {
     /// Cryptographic algorithm (case insensitive)
     ///
     /// The list of algorithms is the one specified by KMIP 2.1 in addition to "Covercrypt".
-    /// Possible values include "Covercrypt", "ECDH", "`ChaCha20Poly1305`", "AES", "Ed25519"
+    /// Possible values include "Covercrypt", "EC", "ECDSA", "ECDH", "`ChaCha20Poly1305`", "AES", "Ed25519"
     ///
     /// Running the locate sub-command with a wrong value will list all the possible values.
     /// e.g. `ckms locate --algorithm WRONG`
     #[clap(
         long = "algorithm",
         short = 'a',
-        value_parser = CryptographicAlgorithmParser,
+        value_parser = IterParser::<CryptographicAlgorithm>::new(),
         verbatim_doc_comment
     )]
     pub(crate) cryptographic_algorithm: Option<CryptographicAlgorithm>,
@@ -55,7 +61,7 @@ pub struct LocateObjectsAction {
     /// Running the locate sub-command with a wrong value will list all the possible values.
     /// e.g. `ckms locate --key-format-type WRONG`
     #[clap(long = "key-format-type", short = 'f',
-        value_parser = KeyFormatTypeParser,verbatim_doc_comment)]
+        value_parser = IterParser::<KeyFormatType>::new(),verbatim_doc_comment)]
     pub(crate) key_format_type: Option<KeyFormatType>,
 
     /// Object type (case insensitive)
@@ -72,7 +78,7 @@ pub struct LocateObjectsAction {
     /// * `PGPKey`
     /// * `CertificateRequest`
     #[clap(long, short = 'o',
-        value_parser = ObjectTypeParser,verbatim_doc_comment)]
+        value_parser = IterParser::<ObjectType>::new(),verbatim_doc_comment)]
     pub(crate) object_type: Option<ObjectType>,
 
     /// Locate an object which has a link to this public key id.
@@ -86,6 +92,34 @@ pub struct LocateObjectsAction {
     /// Locate an object which has a link to this certificate key id.
     #[clap(long = "certificate-id", short = 'c')]
     pub(crate) certificate_id: Option<String>,
+
+    /// Locate objects carrying this custom (vendor) attribute, as `VENDOR:NAME=[TYPE:]VALUE`.
+    /// `TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+    /// `date-time` (Unix seconds), `interval` or `date-time-extended`.
+    /// Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+    /// The type must be the stored one: an Integer attribute does not match as a long-integer.
+    /// To require several attributes, use the option multiple times:
+    /// every attribute must match.
+    #[clap(
+        long = "vendor-attribute",
+        value_name = "VENDOR:NAME=[TYPE:]VALUE",
+        value_parser = parse_vendor_attribute,
+        verbatim_doc_comment
+    )]
+    pub(crate) vendor_attributes: Vec<VendorAttribute>,
+
+    /// Locate objects whose Date attribute is in an inclusive range, as `NAME=START..END`
+    /// where the bounds are Unix timestamps in seconds.
+    /// `NAME` is a KMIP Date attribute, e.g. `ActivationDate`, `InitialDate`, `DeactivationDate`,
+    /// `LastChangeDate` or `RotateDate` (case insensitive).
+    /// To restrict several dates, use the option multiple times.
+    #[clap(
+        long = "date-range",
+        value_name = "NAME=START..END",
+        value_parser = parse_date_range,
+        verbatim_doc_comment
+    )]
+    pub(crate) date_ranges: Vec<LocateDateRange>,
 }
 
 impl LocateObjectsAction {
@@ -98,13 +132,19 @@ impl LocateObjectsAction {
         let request = build_locate_request(
             kms_rest_client.config.vendor_id.as_str(),
             self.tags.clone(),
-            self.cryptographic_algorithm,
-            self.cryptographic_length,
-            self.key_format_type,
-            self.object_type,
-            self.public_key_id.as_deref(),
-            self.private_key_id.as_deref(),
-            self.certificate_id.as_deref(),
+            &LocateCriteria {
+                cryptographic_algorithm: self.cryptographic_algorithm,
+                cryptographic_length: self.cryptographic_length,
+                key_format_type: self.key_format_type,
+                object_type: self.object_type,
+                vendor_attributes: self.vendor_attributes.clone(),
+                date_ranges: self.date_ranges.clone(),
+            },
+            &ObjectLinkIds {
+                certificate_id: self.certificate_id.clone(),
+                private_key_id: self.private_key_id.clone(),
+                public_key_id: self.public_key_id.clone(),
+            },
         )?;
 
         let response = kms_rest_client.locate(request).await?;
@@ -124,96 +164,27 @@ impl LocateObjectsAction {
     }
 }
 
-/// Parse a string entered by the user into a `CryptographicAlgorithm`
-#[derive(Clone)]
-struct CryptographicAlgorithmParser;
+/// Case-insensitive clap parser for any enum that is iterable and displayable;
+/// on failure the error lists every accepted value.
+struct IterParser<T>(std::marker::PhantomData<fn() -> T>);
 
-impl clap::builder::TypedValueParser for CryptographicAlgorithmParser {
-    type Value = CryptographicAlgorithm;
-
-    fn parse_ref(
-        &self,
-        cmd: &clap::Command,
-        arg: Option<&clap::Arg>,
-        value: &std::ffi::OsStr,
-    ) -> Result<Self::Value, clap::Error> {
-        CryptographicAlgorithm::iter()
-            .find(|algo| {
-                OsString::from(algo.to_string().to_lowercase()) == value.to_ascii_lowercase()
-            })
-            .ok_or_else(|| {
-                let mut err = clap::Error::new(ErrorKind::ValueValidation).with_cmd(cmd);
-                if let Some(arg) = arg {
-                    err.insert(
-                        ContextKind::InvalidArg,
-                        ContextValue::String(arg.to_string()),
-                    );
-                }
-                err.insert(
-                    ContextKind::InvalidValue,
-                    ContextValue::String(value.to_string_lossy().to_string()),
-                );
-                err.insert(
-                    ContextKind::SuggestedValue,
-                    ContextValue::Strings(
-                        CryptographicAlgorithm::iter()
-                            .map(|algo| algo.to_string())
-                            .collect::<Vec<String>>(),
-                    ),
-                );
-                err
-            })
+impl<T> IterParser<T> {
+    const fn new() -> Self {
+        Self(std::marker::PhantomData)
     }
 }
 
-/// Parse a string entered by the user into a `KeyFormatType`
-#[derive(Clone)]
-struct KeyFormatTypeParser;
-
-impl clap::builder::TypedValueParser for KeyFormatTypeParser {
-    type Value = KeyFormatType;
-
-    fn parse_ref(
-        &self,
-        cmd: &clap::Command,
-        arg: Option<&clap::Arg>,
-        value: &std::ffi::OsStr,
-    ) -> Result<Self::Value, clap::Error> {
-        KeyFormatType::iter()
-            .find(|algo| {
-                OsString::from(algo.to_string().to_lowercase()) == value.to_ascii_lowercase()
-            })
-            .ok_or_else(|| {
-                let mut err = clap::Error::new(ErrorKind::ValueValidation).with_cmd(cmd);
-                if let Some(arg) = arg {
-                    err.insert(
-                        ContextKind::InvalidArg,
-                        ContextValue::String(arg.to_string()),
-                    );
-                }
-                err.insert(
-                    ContextKind::InvalidValue,
-                    ContextValue::String(value.to_string_lossy().to_string()),
-                );
-                err.insert(
-                    ContextKind::SuggestedValue,
-                    ContextValue::Strings(
-                        KeyFormatType::iter()
-                            .map(|algo| algo.to_string())
-                            .collect::<Vec<String>>(),
-                    ),
-                );
-                err
-            })
+impl<T> Clone for IterParser<T> {
+    fn clone(&self) -> Self {
+        Self::new()
     }
 }
 
-/// Parse a string entered by the user into a `ObjectType`
-#[derive(Clone)]
-struct ObjectTypeParser;
-
-impl clap::builder::TypedValueParser for ObjectTypeParser {
-    type Value = ObjectType;
+impl<T> clap::builder::TypedValueParser for IterParser<T>
+where
+    T: IntoEnumIterator + std::fmt::Display + Clone + Send + Sync + 'static,
+{
+    type Value = T;
 
     fn parse_ref(
         &self,
@@ -221,9 +192,9 @@ impl clap::builder::TypedValueParser for ObjectTypeParser {
         arg: Option<&clap::Arg>,
         value: &std::ffi::OsStr,
     ) -> Result<Self::Value, clap::Error> {
-        ObjectType::iter()
-            .find(|object_type| {
-                OsString::from(object_type.to_string().to_lowercase()) == value.to_ascii_lowercase()
+        T::iter()
+            .find(|item| {
+                OsString::from(item.to_string().to_lowercase()) == value.to_ascii_lowercase()
             })
             .ok_or_else(|| {
                 let mut err = clap::Error::new(ErrorKind::ValueValidation).with_cmd(cmd);
@@ -239,11 +210,7 @@ impl clap::builder::TypedValueParser for ObjectTypeParser {
                 );
                 err.insert(
                     ContextKind::SuggestedValue,
-                    ContextValue::Strings(
-                        ObjectType::iter()
-                            .map(|object_type| object_type.to_string())
-                            .collect::<Vec<String>>(),
-                    ),
+                    ContextValue::Strings(T::iter().map(|item| item.to_string()).collect()),
                 );
                 err
             })

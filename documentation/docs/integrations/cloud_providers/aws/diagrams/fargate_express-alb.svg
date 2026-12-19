@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="112" viewBox="0 0 820 112" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">AWS Express ALB path: client, Express ALB, Fargate task, container</title>
+  <desc id="d">The CLI client reaches the Express ALB over HTTPS; the ALB forwards over HTTP to the Fargate task running KMS on port 9998, which runs the container.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="244" y="24" width="140" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="472" y="24" width="160" height="64" rx="10"/>
+    </clipPath>
+    <symbol id="i-k8s" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/>
+        <path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>
+      </g>
+    </symbol>
+    <symbol id="i-lb" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="9.5" width="5" height="5" rx="1"/>
+        <path d="M8 12h4M12 5.5v13M12 5.5h4M12 12h4M12 18.5h4"/>
+        <rect x="16" y="3.5" width="5" height="4" rx="1"/>
+        <rect x="16" y="10" width="5" height="4" rx="1"/>
+        <rect x="16" y="16.5" width="5" height="4" rx="1"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M156 56L244 56" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M384 56L472 56" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M632 56L688 56" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="24" width="136" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="28" y="46" width="20" height="20"/>
+    <text class="t" x="56" y="61">Client (CLI)</text>
+    <rect x="244" y="24" width="140" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="244" y="24" width="140" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-lb" x="258" y="48" width="20" height="20"/>
+    <text class="t" x="286" y="63">Express ALB</text>
+    <rect x="472" y="24" width="160" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="472" y="24" width="160" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-server" x="492" y="48" width="20" height="20"/>
+    <text class="t" x="520" y="55">Fargate Task</text>
+    <text class="s" x="520" y="71">(KMS:9998)</text>
+    <rect x="688" y="24" width="112" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-k8s" x="696" y="46" width="20" height="20"/>
+    <text class="t" x="724" y="61">Container</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="175" y="45" width="50" height="22" rx="9"/>
+    <text class="lbl" x="200" y="61" text-anchor="middle" fill="#1a1a1a">HTTPS</text>
+    <rect class="pill" x="406" y="45" width="44" height="22" rx="9"/>
+    <text class="lbl" x="428" y="61" text-anchor="middle" fill="#1a1a1a">HTTP</text>
+  </g>
+</svg>

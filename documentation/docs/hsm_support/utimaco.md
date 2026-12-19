@@ -2,6 +2,8 @@
 
 This solution works on Linux (x86_64) and has been validated against the Utimaco client library version 6.0.
 
+![Eviden KMS reaches a Utimaco HSM or simulator through libcs_pkcs11_R3.so](diagrams/utimaco_overview.svg)
+
 ## Utimaco library setup
 
 This solution works on Linux (x64_86) and has been validated against the Utimaco `libcs_pkcs11_R3.so` library version 6.0.
@@ -99,6 +101,8 @@ Follow these general steps to install the simulator on a Debian-based (e.g., Ubu
    the Security Officer PIN must be set **then changed** before the User PIN can be set,
    and **then changed** as well.
 
+    ![Utimaco simulator: SO PIN and User PIN initialization with p11tool2](diagrams/utimaco_simulator-init.svg)
+
     ```bash
     # Set the SO PIN to 11223344
     ./p11tool2 Slot=0 login=ADMIN,./key/ADMIN_SIM.key  InitToken=11223344
@@ -123,3 +127,16 @@ Follow these general steps to install the simulator on a Debian-based (e.g., Ubu
     ```bash
     ./p11tool2 Slot=0 LoginUser=12345678 ListObjects
     ```
+
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in slot 0, encrypt and decrypt a small file with it, then destroy it. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM admin](hsm_operations.md#hsm-admin)).
+
+```shell
+echo 'ckms HSM check' > verify.txt
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::0::verify
+ckms sym encrypt --key-id hsm::0::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::0::verify -o verify.out verify.enc
+diff verify.txt verify.out
+ckms sym keys destroy --key-id hsm::0::verify
+```

@@ -7,6 +7,14 @@ The Eviden Key Management Server is compatible with [Google Workspace client-sid
 
 Google has extensive documentation on how to enable CSE in Google Workspace. The [Use client-side encryption for users' data page](https://support.google.com/a/topic/10742486?hl=en) is a good starting point. It may be slightly overwhelming, and this documentation adds some details to help you get started.
 
+![Google Workspace CSE architecture: apps, Google, IdP and customer KMS](diagrams/index_cse-architecture.svg)
+
+## Architecture
+
+The diagram above summarizes the components described in this documentation and in Google's
+[CSE API reference](https://developers.google.com/workspace/cse/reference): the Eviden KMS plays the role of the
+Key Access Control List Service (KACLS) that Google calls the "external key service".
+
 ## Prerequisites
 
 !!! info
@@ -58,7 +66,7 @@ The Identity Provider (IdP) is either a third party IdP or Google identity.
     Using Google Identity is not recommended since Google as the authority could issue tokens to impersonate users and recover their keys.
     However, since configuring an Identity Provider is hard and Google Identity is the easiest to configure, we will use it in this tutorial.
 
-![Enable CSE](./images/url-of-well-known-file.png)
+![Enable CSE](../images/url-of-well-known-file.png)
 
 !!! important
     The initial page should look like this. What matters here is the link shown at the tip of the red-arrow.
@@ -125,7 +133,17 @@ For example, if you are using the docker image, you can run the following comman
     # Google CSE configuration
     [google_cse_config]
     google_cse_enable = true
+    # Optional: KACLS URLs allowed to migrate data from this server (privilegedunwrap)
+    # google_cse_incoming_url_whitelist = ["https://old-kacls.example.com/google_cse"]
+    # Optional: emails allowed to call privilegedwrap, privilegedunwrap and privilegedprivatekeydecrypt
+    # google_cse_privileged_users = ["admin@example.com"]
     ```
+
+The privileged endpoints skip the document access control, so they are refused by default: set
+`google_cse_privileged_users` (`--google-cse-privileged-users`) to the emails of the administrators allowed to call them.
+A KACLS migration token from a whitelisted KACLS is accepted on `privilegedunwrap` only.
+See [migrating Drive](../migrating_drive.md).
+
 ![external keys service](./images/configure_external_key_service.png)
 
 Then test the connection; it should show:
@@ -177,5 +195,12 @@ Eviden KMS supports this feature, and to enable it:
 - Ensure that external users can access the Google CSE symmetric key
 
 ## User experience
+
+!!! warning "Supported browsers"
+    Google restricts client-side encrypted content (Drive, Docs, Gmail S/MIME, Meet, Calendar) to
+    **Google Chrome** and **Microsoft Edge (Chromium)** — see Google's
+    [browser requirements](https://knowledge.workspace.google.com/admin/security/client-side-encryption-setup-overview).
+    On Safari, Google's CSE client stops after reading `.well-known/cse-configuration` and never calls
+    the KMS (`/google_cse/*`), so no KMS-side setting can make it work.
 
 Learn more [details about CSE user experience](https://support.google.com/a/answer/14311764?hl=en&ref_topic=10742486) over all supported applications.

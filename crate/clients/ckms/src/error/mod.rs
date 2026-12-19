@@ -41,12 +41,8 @@ pub enum CosmianError {
     CovercryptError(#[from] cosmian_cover_crypt::Error),
     #[error(transparent)]
     CryptoError(#[from] CryptoError),
-    #[error(transparent)]
-    CsvError(#[from] csv::Error),
     #[error("{0}")]
     Default(String),
-    #[error(transparent)]
-    DerError(#[from] der::Error),
     #[error(transparent)]
     FmtError(#[from] std::fmt::Error),
     #[error(transparent)]
@@ -101,6 +97,7 @@ impl From<GoogleApiError> for CosmianError {
             GoogleApiError::Jwt(e) => Self::GmailApiError(e.to_string()),
             GoogleApiError::Reqwest(e) => Self::GmailApiError(e.to_string()),
             GoogleApiError::Serde(e) => Self::GmailApiError(e.to_string()),
+            GoogleApiError::TokenEndpoint(msg) => Self::GmailApiError(msg),
         }
     }
 }
@@ -154,8 +151,6 @@ macro_rules! cli_bail {
         return ::core::result::Result::Err($crate::cli_error!($fmt, $($arg)*))
     };
 }
-
-#[allow(clippy::unwrap_used)]
 #[cfg(test)]
 mod tests {
 

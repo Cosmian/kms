@@ -17,8 +17,9 @@ use cosmian_pkcs11_module::{
     ModuleError, ModuleResult,
     core::object::Object,
     traits::{
-        Backend, Certificate, DataObject, DecryptContext, EncryptContext, KeyAlgorithm, PrivateKey,
-        PublicKey, SearchOptions, SignatureAlgorithm, SymmetricKey, Version,
+        Backend, Certificate, DataObject, DecryptContext, EncryptContext, KeyAlgorithm,
+        MacAlgorithm, MacUsage, MessageEncryptionOutput, PrivateKey, PublicKey, SearchOptions,
+        SignatureAlgorithm, SymmetricKey, Version,
     },
 };
 use zeroize::Zeroizing;
@@ -27,8 +28,9 @@ use crate::{
     kms_object::{
         get_kms_certificate_objects, get_kms_disk_encryption_data_objects, get_kms_object,
         get_kms_object_attributes, get_kms_secret_data_objects, key_algorithm_from_attributes,
-        kms_decrypt, kms_destroy_object, kms_encrypt, kms_import_object, kms_import_symmetric_key,
-        kms_revoke_object, kms_sign, locate_kms_objects,
+        key_protection_from_attributes, kms_decrypt, kms_destroy_object, kms_encrypt,
+        kms_encrypt_message, kms_generate_random, kms_import_object, kms_import_symmetric_key,
+        kms_mac, kms_mac_verify, kms_revoke_object, kms_sign, kms_verify, locate_kms_objects,
     },
     pkcs11_certificate::Pkcs11Certificate,
     pkcs11_data_object::Pkcs11DataObject,
@@ -40,16 +42,16 @@ use crate::{
 
 pub(crate) const COSMIAN_PKCS11_DISK_ENCRYPTION_TAG: &str = "disk-encryption";
 pub(crate) const COSMIAN_PKCS11_SSH_KEY_TAG: &str = "ssh-auth";
+pub(crate) const COSMIAN_PKCS11_GNUPG_KEY_TAG: &str = "gnupg-card";
 
 /// Extract the `Id` from a `SearchOptions`, returning an error if `All` was passed.
 /// Centralises the "find requires an ID" check shared by four `Backend` methods.
 fn require_id(query: SearchOptions, caller: &str) -> ModuleResult<String> {
     match query {
         SearchOptions::Id(id) => Ok(id),
-        SearchOptions::All => Err(ModuleError::Backend(Box::new(pkcs11_error!(
-            "{}: find must be made using an ID",
-            caller
-        )))),
+        SearchOptions::All | SearchOptions::ProfileId(_) => Err(ModuleError::Backend(Box::new(
+            pkcs11_error!("{}: find must be made using an ID", caller),
+        ))),
     }
 }
 
@@ -59,13 +61,15 @@ pub(crate) struct CliBackend {
 }
 
 impl CliBackend {
-    /// Instantiate a new `CliBackend` using the
-    pub(crate) fn instantiate(kms_rest_client: KmsClient) -> Self {
-        let vendor_id = crate::kms_object::query_vendor_id(&kms_rest_client);
-        Self {
+    /// Keeps the vendor fallback while propagating local runtime construction failure.
+    pub(crate) fn instantiate(
+        kms_rest_client: KmsClient,
+    ) -> crate::error::result::Pkcs11Result<Self> {
+        let vendor_id = crate::kms_object::query_vendor_id(&kms_rest_client)?;
+        Ok(Self {
             kms_rest_client,
             vendor_id,
-        }
+        })
     }
 
     fn get_key_size_and_algorithm(attributes: &Attributes) -> ModuleResult<(usize, KeyAlgorithm)> {
@@ -102,7 +106,27 @@ impl CliBackend {
             id.to_owned(),
             algorithm,
             key_size,
+            key_protection_from_attributes(&attributes),
         )))
+    }
+
+    fn create_public_key_from_id(&self, id: &str) -> Option<Arc<dyn PublicKey>> {
+        let kms_object = match get_kms_object(&self.kms_rest_client, id, KeyFormatType::PKCS8) {
+            Ok(o) => o,
+            Err(e) => {
+                warn!("create_public_key_from_id: failed to export public key {id}: {e}, skipping");
+                return None;
+            }
+        };
+        match Pkcs11PublicKey::try_from_kms_object(&kms_object) {
+            Ok(pk) => Some(Arc::new(pk)),
+            Err(e) => {
+                warn!(
+                    "create_public_key_from_id: failed to build Pkcs11PublicKey for {id}: {e}, skipping"
+                );
+                None
+            }
+        }
     }
 
     /// Helper function to create a symmetric key from an ID
@@ -131,6 +155,8 @@ impl CliBackend {
             id.to_owned(),
             algorithm,
             key_size,
+            attributes.cryptographic_usage_mask,
+            key_protection_from_attributes(&attributes),
         )))
     }
 
@@ -170,6 +196,8 @@ impl CliBackend {
             id.to_owned(),
             key_algorithm,
             key_size,
+            attributes.cryptographic_usage_mask,
+            key_protection_from_attributes(attributes),
         ))))
     }
 
@@ -189,6 +217,7 @@ impl CliBackend {
             id.to_owned(),
             key_algorithm,
             key_size,
+            key_protection_from_attributes(attributes),
         ))))
     }
 
@@ -224,12 +253,12 @@ impl Backend for CliBackend {
         *b"software        "
     }
 
-    #[expect(clippy::indexing_slicing)]
     fn token_serial_number(&self) -> [u8; 16] {
         let version = env!("CARGO_PKG_VERSION").as_bytes();
-        let len = version.len().min(16);
         let mut sn = [0x20; 16];
-        sn[0..len].copy_from_slice(&version[..len]);
+        for (dst, src) in sn.iter_mut().zip(version) {
+            *dst = *src;
+        }
         sn
     }
 
@@ -257,15 +286,24 @@ impl Backend for CliBackend {
         trace!("find_all_certificates");
         let disk_encryption_tag = std::env::var("COSMIAN_PKCS11_DISK_ENCRYPTION_TAG")
             .unwrap_or_else(|_| COSMIAN_PKCS11_DISK_ENCRYPTION_TAG.to_owned());
-        let kms_objects = get_kms_certificate_objects(
-            &self.kms_rest_client,
-            &self.vendor_id,
-            &[disk_encryption_tag, SYSTEM_TAG_CERTIFICATE.to_owned()],
-        )?;
-        let mut result = Vec::with_capacity(kms_objects.len());
-        for dao in kms_objects {
-            let data_object: Arc<dyn Certificate> = Arc::new(Pkcs11Certificate::try_from(dao)?);
-            result.push(data_object);
+        let gnupg_key_tag = std::env::var("COSMIAN_PKCS11_GNUPG_KEY_TAG")
+            .unwrap_or_else(|_| COSMIAN_PKCS11_GNUPG_KEY_TAG.to_owned());
+
+        let mut seen = std::collections::HashSet::new();
+        let mut result = vec![];
+        for tag in [disk_encryption_tag, gnupg_key_tag] {
+            let kms_objects = get_kms_certificate_objects(
+                &self.kms_rest_client,
+                &self.vendor_id,
+                &[tag, SYSTEM_TAG_CERTIFICATE.to_owned()],
+            )?;
+            for dao in kms_objects {
+                if seen.insert(dao.remote_id.clone()) {
+                    let certificate: Arc<dyn Certificate> =
+                        Arc::new(Pkcs11Certificate::try_from(dao)?);
+                    result.push(certificate);
+                }
+            }
         }
         Ok(result)
     }
@@ -273,12 +311,7 @@ impl Backend for CliBackend {
     fn find_private_key(&self, query: SearchOptions) -> ModuleResult<Arc<dyn PrivateKey>> {
         trace!("find_private_key: {:?}", query);
         let id = require_id(query, "find_private_key")?;
-        let kms_object = get_kms_object(
-            &self.kms_rest_client,
-            &self.vendor_id,
-            &id,
-            KeyFormatType::PKCS8,
-        )?;
+        let kms_object = get_kms_object(&self.kms_rest_client, &id, KeyFormatType::PKCS8)?;
         Ok(Arc::new(Pkcs11PrivateKey::try_from_kms_object(kms_object)?))
     }
 
@@ -299,10 +332,10 @@ impl Backend for CliBackend {
         )
         .unwrap_or_default();
         for id in disk_ids {
-            if seen.insert(id.clone()) {
-                if let Some(private_key) = self.create_private_key_from_id(&id) {
-                    private_keys.push(private_key);
-                }
+            if seen.insert(id.clone())
+                && let Some(private_key) = self.create_private_key_from_id(&id)
+            {
+                private_keys.push(private_key);
             }
         }
 
@@ -313,10 +346,26 @@ impl Backend for CliBackend {
         )
         .unwrap_or_default();
         for id in ssh_ids {
-            if seen.insert(id.clone()) {
-                if let Some(private_key) = self.create_private_key_from_id(&id) {
-                    private_keys.push(private_key);
-                }
+            if seen.insert(id.clone())
+                && let Some(private_key) = self.create_private_key_from_id(&id)
+            {
+                private_keys.push(private_key);
+            }
+        }
+
+        let gnupg_key_tag = std::env::var("COSMIAN_PKCS11_GNUPG_KEY_TAG")
+            .unwrap_or_else(|_| COSMIAN_PKCS11_GNUPG_KEY_TAG.to_owned());
+        let gnupg_ids = locate_kms_objects(
+            &self.kms_rest_client,
+            &self.vendor_id,
+            &[gnupg_key_tag, SYSTEM_TAG_PRIVATE_KEY.to_owned()],
+        )
+        .unwrap_or_default();
+        for id in gnupg_ids {
+            if seen.insert(id.clone())
+                && let Some(private_key) = self.create_private_key_from_id(&id)
+            {
+                private_keys.push(private_key);
             }
         }
 
@@ -326,12 +375,7 @@ impl Backend for CliBackend {
     fn find_public_key(&self, query: SearchOptions) -> ModuleResult<Arc<dyn PublicKey>> {
         trace!("find_public_key: {:?}", query);
         let id = require_id(query, "find_public_key")?;
-        let kms_object = get_kms_object(
-            &self.kms_rest_client,
-            &self.vendor_id,
-            &id,
-            KeyFormatType::PKCS8,
-        )?;
+        let kms_object = get_kms_object(&self.kms_rest_client, &id, KeyFormatType::PKCS8)?;
         Ok(Arc::new(Pkcs11PublicKey::try_from_kms_object(&kms_object)?))
     }
 
@@ -344,37 +388,11 @@ impl Backend for CliBackend {
             &self.kms_rest_client,
             &self.vendor_id,
             &[SYSTEM_TAG_PUBLIC_KEY.to_owned()],
-        )
-        .unwrap_or_default();
-        let mut public_keys = Vec::with_capacity(ids.len());
-        for id in ids {
-            let kms_object = match get_kms_object(
-                &self.kms_rest_client,
-                &self.vendor_id,
-                &id,
-                KeyFormatType::PKCS8,
-            ) {
-                Ok(o) => o,
-                Err(e) => {
-                    warn!(
-                        "find_all_public_keys: failed to export public key {id}: {e}, \
-                             skipping"
-                    );
-                    continue;
-                }
-            };
-            match Pkcs11PublicKey::try_from_kms_object(&kms_object) {
-                Ok(pk) => {
-                    let arc_pk: Arc<dyn PublicKey> = Arc::new(pk);
-                    public_keys.push(arc_pk);
-                }
-                Err(e) => warn!(
-                    "find_all_public_keys: failed to build Pkcs11PublicKey for {id}: {e}, \
-                     skipping"
-                ),
-            }
-        }
-        Ok(public_keys)
+        )?;
+        Ok(ids
+            .into_iter()
+            .filter_map(|id| self.create_public_key_from_id(&id))
+            .collect())
     }
 
     fn find_all_data_objects(&self) -> ModuleResult<Vec<Arc<dyn DataObject>>> {
@@ -403,14 +421,7 @@ impl Backend for CliBackend {
             &self.kms_rest_client,
             &self.vendor_id,
             &disk_encryption_tag,
-        )
-        .unwrap_or_else(|e| {
-            warn!(
-                "find_all_data_objects: failed to fetch disk-encryption data objects: {e}, \
-                 returning empty list"
-            );
-            vec![]
-        });
+        )?;
         for kms_obj in disk_enc_objects {
             match Pkcs11DataObject::try_from(kms_obj) {
                 Ok(data_object) => {
@@ -433,7 +444,6 @@ impl Backend for CliBackend {
         let id = require_id(query, "find_symmetric_key")?;
         let kms_object = get_kms_object(
             &self.kms_rest_client,
-            &self.vendor_id,
             &id,
             KeyFormatType::TransparentSymmetricKey,
         )?;
@@ -463,12 +473,7 @@ impl Backend for CliBackend {
     fn find_data_object(&self, query: SearchOptions) -> ModuleResult<Option<Arc<dyn DataObject>>> {
         trace!("find_data_object: {:?}", query);
         let id = require_id(query, "find_data_object")?;
-        match get_kms_object(
-            &self.kms_rest_client,
-            &self.vendor_id,
-            &id,
-            KeyFormatType::Raw,
-        ) {
+        match get_kms_object(&self.kms_rest_client, &id, KeyFormatType::Raw) {
             Ok(kms_object) => Ok(Some(Arc::new(Pkcs11DataObject::try_from_kms_object(
                 kms_object,
             )?))),
@@ -493,22 +498,54 @@ impl Backend for CliBackend {
             SYSTEM_TAG_SYMMETRIC_KEY,
             SYSTEM_TAG_PRIVATE_KEY,
             SYSTEM_TAG_PUBLIC_KEY,
-            SYSTEM_TAG_CERTIFICATE,
             SYSTEM_TAG_SECRET_DATA,
             SYSTEM_TAG_COVER_CRYPT_USER_KEY,
         ] {
             let kms_ids =
-                locate_kms_objects(&self.kms_rest_client, &self.vendor_id, &[tag.to_owned()])
-                    .unwrap_or_default();
+                locate_kms_objects(&self.kms_rest_client, &self.vendor_id, &[tag.to_owned()])?;
             for id in kms_ids {
-                if seen_ids.insert(id.clone()) {
-                    if let Ok(attributes) = get_kms_object_attributes(&self.kms_rest_client, &id) {
-                        if let Some(object) = Self::create_object_from_attributes(&id, &attributes)
-                        {
-                            objects.push(Arc::new(object));
+                if seen_ids.insert(id.clone())
+                    && let Ok(attributes) = get_kms_object_attributes(&self.kms_rest_client, &id)
+                    && let Some(object) = Self::create_object_from_attributes(&id, &attributes)
+                {
+                    objects.push(Arc::new(object));
+                }
+            }
+        }
+
+        // Certificates are not reconstructible from attributes alone
+        // (`Pkcs11Certificate::try_from` needs the actual X.509 DER plus the
+        // `PrivateKeyLink` attribute, not just a subset of KMIP attributes), so
+        // they are located and batch-exported separately, reusing the same
+        // `Get` + `GetAttributes` path as `find_all_certificates` (which correctly
+        // populates `PrivateKeyLink` in the returned `Attributes`).
+        match get_kms_certificate_objects(
+            &self.kms_rest_client,
+            &self.vendor_id,
+            &[SYSTEM_TAG_CERTIFICATE.to_owned()],
+        ) {
+            Ok(kms_objects) => {
+                for dao in kms_objects {
+                    if seen_ids.insert(dao.remote_id.clone()) {
+                        match Pkcs11Certificate::try_from(dao) {
+                            Ok(certificate) => {
+                                objects.push(Arc::new(Object::Certificate(Arc::new(certificate))));
+                            }
+                            Err(e) => {
+                                warn!(
+                                    "find_all_objects: failed to build Certificate object: {e}, \
+                                     skipping"
+                                );
+                            }
                         }
                     }
                 }
+            }
+            Err(e) => {
+                warn!(
+                    "find_all_objects: failed to fetch Certificate objects: {e}, skipping \
+                     certificates"
+                );
             }
         }
 
@@ -523,14 +560,7 @@ impl Backend for CliBackend {
             &self.kms_rest_client,
             &self.vendor_id,
             &disk_encryption_tag,
-        )
-        .unwrap_or_else(|e| {
-            warn!(
-                "find_all_objects: failed to fetch disk-encryption data objects: {e}, \
-                 returning empty list"
-            );
-            vec![]
-        });
+        )?;
         for kms_obj in disk_enc_data_objects {
             match Pkcs11DataObject::try_from(kms_obj) {
                 Ok(data_object) => {
@@ -559,7 +589,24 @@ impl Backend for CliBackend {
         sensitive: bool,
         label: Option<&str>,
     ) -> ModuleResult<Arc<dyn SymmetricKey>> {
-        trace!("generate_key: {algorithm:?}-{key_length}, {label:?}");
+        self.generate_key_with_mac_usage(
+            algorithm,
+            key_length,
+            sensitive,
+            label,
+            MacUsage::default(),
+        )
+    }
+
+    fn generate_key_with_mac_usage(
+        &self,
+        algorithm: KeyAlgorithm,
+        key_length: usize,
+        sensitive: bool,
+        label: Option<&str>,
+        mac_usage: MacUsage,
+    ) -> ModuleResult<Arc<dyn SymmetricKey>> {
+        trace!("generate_key: {algorithm:?}-{key_length}, {label:?}, {mac_usage:?}");
 
         if algorithm != KeyAlgorithm::Aes256 {
             return Err(ModuleError::Backend(Box::new(pkcs11_error!(
@@ -574,10 +621,15 @@ impl Backend for CliBackend {
             key_length,
             sensitive,
             label,
+            mac_usage,
         )?;
         Ok(Arc::new(Pkcs11SymmetricKey::try_from_kms_object(
             kms_object,
         )?))
+    }
+
+    fn generate_random(&self, buf: &mut [u8]) -> ModuleResult<()> {
+        Ok(kms_generate_random(&self.kms_rest_client, buf)?)
     }
 
     fn create_object(&self, label: &str, data: &[u8]) -> ModuleResult<Arc<dyn DataObject>> {
@@ -587,6 +639,9 @@ impl Backend for CliBackend {
     }
 
     fn revoke_object(&self, remote_id: &str) -> ModuleResult<()> {
+        if remote_id.starts_with("hsm::") {
+            return Ok(());
+        }
         Ok(kms_revoke_object(&self.kms_rest_client, remote_id)?)
     }
 
@@ -597,6 +652,15 @@ impl Backend for CliBackend {
     fn encrypt(&self, ctx: &EncryptContext, cleartext: Vec<u8>) -> ModuleResult<Vec<u8>> {
         debug!("encrypt: ctx: {ctx:?}");
         kms_encrypt(&self.kms_rest_client, ctx, cleartext).map_err(Into::into)
+    }
+
+    fn encrypt_message(
+        &self,
+        ctx: &EncryptContext,
+        cleartext: Vec<u8>,
+    ) -> ModuleResult<MessageEncryptionOutput> {
+        debug!("encrypt_message: ctx: {ctx:?}");
+        kms_encrypt_message(&self.kms_rest_client, ctx, cleartext).map_err(Into::into)
     }
 
     fn decrypt(
@@ -613,8 +677,85 @@ impl Backend for CliBackend {
         remote_id: &str,
         algorithm: &SignatureAlgorithm,
         data: &[u8],
+        key_algorithm: KeyAlgorithm,
     ) -> ModuleResult<Vec<u8>> {
         debug!("remote_sign: remote_id: {remote_id}, algorithm: {algorithm:?}");
-        kms_sign(&self.kms_rest_client, remote_id, algorithm, data).map_err(Into::into)
+        let remote_sign = cosmian_pkcs11_module::profiling::phase(
+            cosmian_pkcs11_module::profiling::SignPhase::BackendRemoteSign,
+        );
+        let result = kms_sign(
+            &self.kms_rest_client,
+            remote_id,
+            algorithm,
+            data,
+            key_algorithm,
+        )
+        .map_err(Into::into);
+        drop(remote_sign);
+        result
+    }
+
+    fn remote_verify(
+        &self,
+        remote_id: &str,
+        algorithm: &SignatureAlgorithm,
+        data: &[u8],
+        signature: &[u8],
+        key_algorithm: KeyAlgorithm,
+    ) -> ModuleResult<()> {
+        debug!("remote_verify: remote_id: {remote_id}, algorithm: {algorithm:?}");
+        kms_verify(
+            &self.kms_rest_client,
+            remote_id,
+            algorithm,
+            data,
+            signature,
+            key_algorithm,
+        )
+        .map_err(Into::into)
+    }
+
+    fn mac(&self, remote_id: &str, algorithm: MacAlgorithm, data: &[u8]) -> ModuleResult<Vec<u8>> {
+        debug!("mac: remote_id: {remote_id}, algorithm: {algorithm:?}");
+        kms_mac(&self.kms_rest_client, remote_id, algorithm, data).map_err(Into::into)
+    }
+
+    fn mac_verify(
+        &self,
+        remote_id: &str,
+        algorithm: MacAlgorithm,
+        data: &[u8],
+        mac: &[u8],
+    ) -> ModuleResult<()> {
+        debug!("mac_verify: remote_id: {remote_id}, algorithm: {algorithm:?}");
+        kms_mac_verify(&self.kms_rest_client, remote_id, algorithm, data, mac).map_err(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    //! Characterization tests for the `cosmian_pkcs11` backend serial number.
+
+    use cosmian_pkcs11_module::traits::Backend;
+
+    use super::CliBackend;
+
+    #[test]
+    fn characterization_token_serial_number_backend_direct_call() {
+        // Construct dummy client without network calls to instantiate CliBackend
+        let kms_rest_client =
+            ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kms_client::KmsClient::new()
+                .unwrap();
+        let backend = CliBackend {
+            kms_rest_client,
+            vendor_id: "cosmian".to_owned(),
+        };
+        let sn = backend.token_serial_number();
+
+        // The serial number is the package version, truncated to 16 bytes and padded with spaces.
+        let version = env!("CARGO_PKG_VERSION").as_bytes();
+        let len = version.len().min(16);
+        assert_eq!(&sn[..len], &version[..len]);
+        assert!(sn[len..].iter().all(|&byte| byte == b' '), "{sn:?}");
     }
 }

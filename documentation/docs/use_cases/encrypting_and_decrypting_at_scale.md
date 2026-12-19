@@ -3,6 +3,8 @@
 The Eviden KMS is architected specifically to deliver high-performance cryptography at scale for enterprise
 applications.
 
+![KMS instances next to applications, on premise and in the cloud, with an HSM](diagrams/encrypting_and_decrypting_at_scale_overview.svg)
+
 ## Scalability Design
 
 The KMS scales efficiently through:
@@ -32,9 +34,9 @@ This makes it practical to deploy KMS instances in multiple locations, including
 
 - Private data centers
 - Edge locations
-- Public cloud environments:
+- Public cloud environments
 
-![architecture](./drawings/encrypting_at_scale.png)
+![KMS instances deployed in private data centers, at the edge and in the cloud](diagrams/encrypting_and_decrypting_at_scale_locations.svg)
 
 ## Security Considerations
 
@@ -49,7 +51,7 @@ To maintain strong security while preserving performance, Eviden KMS can be back
 - HSM master keys wrap all application keys handled by the KMS
 - This protects keys at rest while only exposing the cleartext application keys in memory cache; the cache expiration
   delay is configurable
-- Supported HSMs include [Trustway Proteccio](../hsm_support/proteccio.md) and [Utimaco](../hsm_support/utimaco.md)
+- Supported HSMs include [Trustway Proteccio](../hsm_support/proteccio.md), [Crypt2Pay](../hsm_support/crypt2pay.md) and [Utimaco](../hsm_support/utimaco.md)
 
 For additional security details, see the [FIPS 140-3 compliance](../certifications_and_compliance/fips.md) and [zeroization](../certifications_and_compliance/zeroization.md)
 documentation.

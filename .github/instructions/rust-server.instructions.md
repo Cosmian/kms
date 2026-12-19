@@ -22,7 +22,7 @@ applyTo: 'crate/server/**/*.rs'
 
 ## KMS struct (`src/core/kms/mod.rs`)
 
-- Central state: `params`, `database`, `crypto_oracles`, `hsm`.
+- Look up fields on `KMS` in [src/core/kms/mod.rs](../../crate/server/src/core/kms/mod.rs).
 - Do not clone the KMS struct — pass `&self` references.
 
 ## Enterprise integrations
@@ -37,6 +37,7 @@ applyTo: 'crate/server/**/*.rs'
 - Server config lives in `src/config/`.
 - CLI flags map to `clap` derive structs.
 - Configuration templates in `resources/`.
+- State that another KMS instance or region must see (revocations, locks, counters, election) lives in the database, never in a `static` or a struct field: follow `database-replication.instructions.md` and run `/kms-db-compat`.
 
 ## Testing
 
@@ -46,3 +47,4 @@ cargo test -p cosmian_kms_server --features non-fips  # non-FIPS
 ```
 
 > For KMIP operation compliance, run `/kmip-compliance`. For new endpoints, run `/openapi-endpoint`.
+> Use `/threat-model` when a server change affects trust boundaries or security-relevant data flows; skip only in a confirmed incremental review when none are affected. `/security-review` is not skipped because a mechanical scan is clean.

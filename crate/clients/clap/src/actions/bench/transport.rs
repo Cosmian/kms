@@ -28,16 +28,44 @@ use cosmian_kms_client::{
         },
         ttlv::{KmipFlavor, to_ttlv},
     },
+    http_client::Bytes,
     kmip_2_1::{kmip_messages::RequestMessageBatchItem, kmip_operations::Operation},
 };
 use criterion::BenchmarkId;
 use tokio::runtime::Runtime;
+
+use super::types::BenchFilter;
+use crate::error::result::{KmsCliResult, KmsCliResultHelper as _};
 
 thread_local! {
     /// Maximum wall-clock time budget for a single benchmark group.
     static MAX_GROUP_TIME: Cell<Option<Duration>> = const { Cell::new(None) };
     /// Instant at which the current benchmark group started.
     static GROUP_START: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Name of the current benchmark group.
+    static CURRENT_GROUP_NAME: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// Active benchmark filter for algorithms and key sizes.
+    static BENCH_FILTER: std::cell::RefCell<Option<BenchFilter>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Set the active benchmark filter for algorithms and key sizes.
+pub(super) fn set_bench_filter(filter: Option<BenchFilter>) {
+    BENCH_FILTER.with(|f| *f.borrow_mut() = filter);
+}
+
+/// Check whether an algorithm and key size matches the active benchmark filter.
+pub(super) fn bench_filter_matches(algo_or_name: &str, key_size_or_curve: Option<&str>) -> bool {
+    BENCH_FILTER.with(|f| {
+        f.borrow().as_ref().is_none_or(|filter| {
+            // Combine with current group name if available to match algorithm category
+            let group = CURRENT_GROUP_NAME
+                .with(|g| g.borrow().clone())
+                .unwrap_or_default();
+            let full_label = format!("{group}/{algo_or_name}");
+            filter.matches(&full_label, key_size_or_curve)
+                || filter.matches(algo_or_name, key_size_or_curve)
+        })
+    })
 }
 
 /// Set the per-group wall-clock time budget (call once before running benchmarks).
@@ -54,8 +82,10 @@ pub(super) fn timed_group(
     c: &mut criterion::Criterion,
     name: impl Into<String>,
 ) -> criterion::BenchmarkGroup<'_, criterion::measurement::WallTime> {
+    let name_str = name.into();
+    CURRENT_GROUP_NAME.with(|g| *g.borrow_mut() = Some(name_str.clone()));
     GROUP_START.with(|s| s.set(Some(Instant::now())));
-    c.benchmark_group(name)
+    c.benchmark_group(name_str)
 }
 
 /// Returns `true` once the current group has exhausted its time budget.
@@ -103,13 +133,13 @@ impl Transport {
     }
 
     /// Serialize a `RequestMessage` to the wire body for this transport.
-    fn serialize(self, msg: &RequestMessage) -> Vec<u8> {
-        let ttlv = to_ttlv(msg).expect("TTLV serialization");
+    fn serialize(self, msg: &RequestMessage) -> KmsCliResult<Vec<u8>> {
+        let ttlv = to_ttlv(msg).context("TTLV serialization")?;
         match self {
-            Self::Json => serde_json::to_vec(&ttlv).expect("JSON serialization"),
+            Self::Json => serde_json::to_vec(&ttlv).context("JSON serialization"),
             Self::Bytes => ttlv
                 .to_bytes(KmipFlavor::Kmip2)
-                .expect("Binary TTLV serialization"),
+                .context("Binary TTLV serialization"),
         }
     }
 }
@@ -130,17 +160,17 @@ pub(super) fn make_wire_request(op: Operation) -> RequestMessage {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V21(
+        batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
             RequestMessageBatchItem::new(op),
-        )],
+        ))],
     }
 }
 
 /// Serialize a `RequestMessage` to binary TTLV bytes for the `/kmip` endpoint.
-pub(super) fn to_wire_bytes(msg: &RequestMessage) -> Vec<u8> {
-    let ttlv = to_ttlv(msg).expect("TTLV serialization");
+pub(super) fn to_wire_bytes(msg: &RequestMessage) -> KmsCliResult<Vec<u8>> {
+    let ttlv = to_ttlv(msg).context("TTLV serialization")?;
     ttlv.to_bytes(KmipFlavor::Kmip2)
-        .expect("Binary TTLV serialization")
+        .context("Binary TTLV serialization")
 }
 
 /// Check whether a binary TTLV response from `/kmip` (octet-stream) indicates success.
@@ -176,12 +206,12 @@ fn prepare_op(
     transport: Transport,
     client: &KmsClient,
     op: Operation,
-) -> (String, Vec<u8>, &'static str) {
-    (
+) -> KmsCliResult<(String, Bytes, &'static str)> {
+    Ok((
         transport.url(client),
-        transport.serialize(&make_wire_request(op)),
+        transport.serialize(&make_wire_request(op))?.into(),
         transport.content_type(),
-    )
+    ))
 }
 
 /// Serialize a pre-built `RequestMessage` into `(url, body, content_type)`.
@@ -189,18 +219,18 @@ fn prepare_message(
     transport: Transport,
     client: &KmsClient,
     msg: &RequestMessage,
-) -> (String, Vec<u8>, &'static str) {
-    (
+) -> KmsCliResult<(String, Bytes, &'static str)> {
+    Ok((
         transport.url(client),
-        transport.serialize(msg),
+        transport.serialize(msg)?.into(),
         transport.content_type(),
-    )
+    ))
 }
 
 /// Benchmark a single KMIP operation under a plain (unparameterized) label.
 ///
 /// The operation is serialized **once**; every criterion iteration then measures
-/// the cost of sending the identical body (cloned per iteration).
+/// the cost of sending the identical body (shared, refcount-cloned per iteration).
 pub(super) fn bench_op(
     group: &mut criterion::BenchmarkGroup<criterion::measurement::WallTime>,
     client: &KmsClient,
@@ -208,15 +238,17 @@ pub(super) fn bench_op(
     transport: Transport,
     name: impl Into<String>,
     op: Operation,
-) {
-    if group_over_budget() {
-        return;
+) -> KmsCliResult<()> {
+    let name_str = name.into();
+    if !bench_filter_matches(&name_str, None) || group_over_budget() {
+        return Ok(());
     }
-    let (url, body, content_type) = prepare_op(transport, client, op);
-    group.bench_function(name.into(), |b| {
+    let (url, body, content_type) = prepare_op(transport, client, op)?;
+    group.bench_function(name_str, |b| {
         b.to_async(rt)
             .iter(|| client.client.post_bytes(&url, body.clone(), content_type));
     });
+    Ok(())
 }
 
 /// Benchmark a single KMIP operation under a parameterized [`BenchmarkId`].
@@ -225,17 +257,20 @@ pub(super) fn bench_op_id(
     client: &KmsClient,
     rt: &Runtime,
     transport: Transport,
+    param_label: impl AsRef<str>,
     id: BenchmarkId,
     op: Operation,
-) {
-    if group_over_budget() {
-        return;
+) -> KmsCliResult<()> {
+    let param_str = param_label.as_ref();
+    if !bench_filter_matches(param_str, Some(param_str)) || group_over_budget() {
+        return Ok(());
     }
-    let (url, body, content_type) = prepare_op(transport, client, op);
+    let (url, body, content_type) = prepare_op(transport, client, op)?;
     group.bench_function(id, |b| {
         b.to_async(rt)
             .iter(|| client.client.post_bytes(&url, body.clone(), content_type));
     });
+    Ok(())
 }
 
 /// Benchmark a pre-built `RequestMessage` under a parameterized [`BenchmarkId`].
@@ -244,15 +279,18 @@ pub(super) fn bench_message_id(
     client: &KmsClient,
     rt: &Runtime,
     transport: Transport,
+    param_label: impl AsRef<str>,
     id: BenchmarkId,
     msg: &RequestMessage,
-) {
-    if group_over_budget() {
-        return;
+) -> KmsCliResult<()> {
+    let param_str = param_label.as_ref();
+    if !bench_filter_matches(param_str, Some(param_str)) || group_over_budget() {
+        return Ok(());
     }
-    let (url, body, content_type) = prepare_message(transport, client, msg);
+    let (url, body, content_type) = prepare_message(transport, client, msg)?;
     group.bench_function(id, |b| {
         b.to_async(rt)
             .iter(|| client.client.post_bytes(&url, body.clone(), content_type));
     });
+    Ok(())
 }

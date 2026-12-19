@@ -10,7 +10,7 @@ use crate::{
     KmipError,
     kmip_0::kmip_types::{
         AlternativeName, ApplicationSpecificInformation, CertificateType, CryptographicUsageMask,
-        ErrorReason, KeyValueLocationType, RevocationReason, State, X509CertificateIdentifier,
+        ErrorReason, KeyValueLocation, RevocationReason, State, X509CertificateIdentifier,
     },
     kmip_2_1::{
         kmip_objects::ObjectType,
@@ -18,11 +18,11 @@ use crate::{
             CertificateAttributes, CryptographicAlgorithm, CryptographicDomainParameters,
             CryptographicParameters, DigitalSignatureAlgorithm, KeyFormatType, Link, LinkType,
             LinkedObjectIdentifier, Name, NistKeyType, ObjectGroupMember, OpaqueDataType,
-            ProtectionLevel, ProtectionStorageMasks, RandomNumberGenerator, UniqueIdentifier,
-            VENDOR_ATTR_AAD, VendorAttribute,
+            ProtectionLevel, ProtectionStorageMasks, RandomNumberGenerator, RotateName, Tag,
+            UniqueIdentifier, VENDOR_ATTR_AAD, VendorAttribute,
         },
     },
-    time_utils::time_normalize,
+    time_utils::{creation_time, time_normalize},
     ttlv::Interval,
 };
 
@@ -48,7 +48,6 @@ use crate::{
 /// from a client until the object is destroyed. After an object is destroyed,
 /// the server MAY retain all, some or none of the object attributes,
 /// depending on the object type and server policy.
-// TODO: there are 56 attributes in the specs. Only a handful are implemented here
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Default, Debug)]
 #[serde(rename_all = "PascalCase")]
 pub struct Attributes {
@@ -195,8 +194,13 @@ pub struct Attributes {
     /// or secret data (i.e., digest of the Key Material),
     /// certificate (i.e., digest of the Certificate Value),
     /// or opaque object (i.e., digest of the Opaque Data Value)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub digest: Option<Digest>,
+    /// Multiple instances are permitted (one per hashing algorithm / key format type).
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "deserialize_digests"
+    )]
+    pub digest: Option<Vec<Digest>>,
 
     /// The Digital Signature Algorithm attribute specifies the digital signature algorithm
     /// that is used with the signing key.
@@ -232,10 +236,12 @@ pub struct Attributes {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_format_type: Option<KeyFormatType>,
 
-    // The Key Value Location attribute identifies whether the key value is stored
-    /// on the KMIP server or stored on an external repository.
+    /// The Key Value Location attribute indicates where the Key Value absent from the
+    /// Key Block of a registered object is held.
+    // shortcut: one instance kept although the spec permits several; upgrade to a Vec when a
+    // client needs more than one location.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub key_value_location: Option<KeyValueLocationType>,
+    pub key_value_location: Option<KeyValueLocation>,
 
     /// The Key Value Present attribute is a Boolean that indicates whether a key value
     /// is present in the key block.
@@ -293,6 +299,7 @@ pub struct Attributes {
 
     /// The NIST Key Type attribute is used to identify the key type used with the
     /// NIST SP 800-56 and SP 800-108 operations.
+    #[serde(rename = "NISTKeyType", alias = "NistKeyType")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nist_key_type: Option<NistKeyType>,
 
@@ -325,6 +332,7 @@ pub struct Attributes {
 
     /// The PKCS#12 Friendly Name attribute is a string used to identify the key
     /// material stored within a PKCS#12 object.
+    #[serde(rename = "PKCS12FriendlyName", alias = "Pkcs12FriendlyName")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pkcs_12_friendly_name: Option<String>,
 
@@ -347,11 +355,9 @@ pub struct Attributes {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub protection_period: Option<i64>,
 
-    /// The Protection Storage Masks attribute contains a list of masks that define
-    /// storage protections required for an object.
-    /// Accept both singular and plural XML tag forms.
+    /// The Protection Storage Mask attribute identifies a required storage protection.
+    #[serde(rename = "ProtectionStorageMask", alias = "ProtectionStorageMasks")]
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(alias = "ProtectionStorageMask")]
     pub protection_storage_masks: Option<ProtectionStorageMasks>,
 
     /// The Quantum Safe attribute is a Boolean that indicates whether the key is
@@ -397,11 +403,10 @@ pub struct Attributes {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotate_latest: Option<bool>,
 
-    /// The Rotate Name attribute specifies the name of the rotation. This attribute
-    /// SHALL be used to specify the algorithm and/or template to be used for the
-    /// rotation.
+    /// The Rotate Name attribute identifies a set of managed objects that have been
+    /// rotated ([KMIP 2.1], Section 4.53, "Rotate Name").
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rotate_name: Option<String>,
+    pub rotate_name: Option<RotateName>,
 
     /// The Rotate Offset attribute specifies the time offset between the Creation
     /// Date and the Rotation Date of a Managed Cryptographic Object, measured in
@@ -485,6 +490,30 @@ impl Attributes {
         self
     }
 
+    /// The server sets the Usage Limits Count to the Total when the attribute is created
+    /// (KMIP 2.1 §4.59: a client Count is ignored on object creation).
+    pub const fn reset_usage_limits_count(&mut self) -> &mut Self {
+        if let Some(limits) = self.usage_limits.as_mut() {
+            limits.reset_count();
+        }
+        self
+    }
+
+    /// Initialize the `NeverExtractable` attribute at object creation time
+    /// (KMIP 2.1 §4.33 / KMIP 1.4 §3.51).
+    ///
+    /// It is server-managed and set to `True` iff `Extractable` is `False` at
+    /// creation. When `Extractable` is `True` (the default), the value is left
+    /// unset (`None`) rather than `Some(false)`: `GetAttributes` reports `False`
+    /// for an unset value (see `get.rs`), but leaving it unset means the latch
+    /// established by [`Self::apply_extractable`] has not yet been engaged, so
+    /// the very first `ModifyAttribute`/`SetAttribute(Extractable=false)` call
+    /// after creation correctly flips `NeverExtractable` to `True`.
+    pub fn initialize_never_extractable(&mut self) -> &mut Self {
+        self.never_extractable = (self.extractable == Some(false)).then_some(true);
+        self
+    }
+
     /// Apply a change to the client-modifiable `Sensitive` attribute and
     /// recompute the server-managed `AlwaysSensitive` attribute accordingly
     /// (KMIP 2.1 §4.3).
@@ -505,20 +534,27 @@ impl Attributes {
 
     /// Apply a new `Extractable` value and update `NeverExtractable` accordingly.
     ///
-    /// `NeverExtractable` is the logical complement of `Extractable`, but with latch
-    /// semantics: once `NeverExtractable` becomes `False` (i.e., the key has been extractable),
-    /// it remains `False` even if `Extractable` is later set back to `False`.
+    /// `NeverExtractable` is the logical complement of `Extractable` the first time
+    /// this method is invoked, but with latch semantics thereafter: once `Extractable`
+    /// is explicitly set to `True` (via `ModifyAttribute`/`SetAttribute`), `NeverExtractable`
+    /// latches to `False` and stays `False` even if `Extractable` is later set back to
+    /// `False`. The initial creation-time value (see
+    /// [`Self::initialize_never_extractable`]) does not itself engage the latch.
     ///
-    /// This mirrors the KMIP 2.1 §4.33 / KMIP 1.4 §3.50 specification for the
+    /// This mirrors the KMIP 2.1 §4.33 / KMIP 1.4 §3.51 specification for the
     /// Never Extractable attribute.
     pub fn apply_extractable(&mut self, extractable: bool) -> &mut Self {
-        // Previous NeverExtractable value; if absent, seed it from the complement
-        // of the incoming Extractable value so a first assignment behaves like initialization.
-        let previous_never_extractable = self.never_extractable.unwrap_or(!extractable);
+        // Already latched to False by a prior explicit Extractable=True call.
+        let already_latched = self.never_extractable == Some(false);
         self.extractable = Some(extractable);
-        // NeverExtractable latches to False once Extractable has been True.
-        // It can only transition from True to False, never back to True.
-        self.never_extractable = Some(previous_never_extractable && !extractable);
+        self.never_extractable = Some(if extractable {
+            // Explicitly setting Extractable to True (re)establishes the latch.
+            false
+        } else {
+            // Extractable is being set to False: mirror the complement, unless
+            // the latch was already engaged by a previous Extractable=True call.
+            !already_latched
+        });
         self
     }
 
@@ -615,6 +651,21 @@ impl Attributes {
             .map(|l| l.linked_object_identifier.clone())
     }
 
+    /// Get all links of a given type.
+    #[must_use]
+    pub fn get_links(&self, link_type: LinkType) -> Vec<LinkedObjectIdentifier> {
+        self.link
+            .as_ref()
+            .map(|links| {
+                links
+                    .iter()
+                    .filter(|link| link.link_type == link_type)
+                    .map(|link| link.linked_object_identifier.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Remove the link from the attributes
     pub fn remove_link(&mut self, link_type: LinkType) {
         if let Some(links) = self.link.as_mut() {
@@ -640,6 +691,19 @@ impl Attributes {
         linked_object_identifier: LinkedObjectIdentifier,
     ) {
         self.remove_link(link_type);
+        let links = self.link.get_or_insert_with(Vec::new);
+        links.push(Link {
+            link_type,
+            linked_object_identifier,
+        });
+    }
+
+    /// Add a link to an object without removing existing links of the same type.
+    pub fn add_link(
+        &mut self,
+        link_type: LinkType,
+        linked_object_identifier: LinkedObjectIdentifier,
+    ) {
         let links = self.link.get_or_insert_with(Vec::new);
         links.push(Link {
             link_type,
@@ -685,8 +749,7 @@ impl Attributes {
         })?;
 
         // In non-FIPS mode, Unrestricted can be allowed.
-        #[cfg(feature = "non-fips")]
-        let flag = flag | CryptographicUsageMask::Unrestricted;
+        let flag = allow_unrestricted(flag);
 
         Ok((usage_mask & flag).bits() != 0)
     }
@@ -725,80 +788,220 @@ impl Attributes {
     /// If an attribute is present in both `self` and `other`, and *overwrite* is set,
     /// the value from `other` is used else the value from `self` is used.
     pub fn merge(&mut self, other: &Self, overwrite: bool) {
-        // Define a helper macro to merge Option<T> fields
-        macro_rules! merge_option_field {
-            ($field:ident) => {
-                if (overwrite && other.$field.is_some()) || self.$field.is_none() {
-                    if other.$field.is_some() {
-                        self.$field = other.$field.clone();
-                    }
-                }
-            };
+        /// Copy `src` into `dst` when `src` is set and either `overwrite` is set or `dst` is empty.
+        fn merge_option<T: Clone>(dst: &mut Option<T>, src: &Option<T>, overwrite: bool) {
+            if src.is_some() && (overwrite || dst.is_none()) {
+                dst.clone_from(src);
+            }
         }
 
-        // Apply the macro to each Option<T> field
-        merge_option_field!(activation_date);
-        merge_option_field!(alternative_name);
-        merge_option_field!(always_sensitive);
-        merge_option_field!(application_specific_information);
-        merge_option_field!(archive_date);
-        merge_option_field!(attribute_index);
-        merge_option_field!(certificate_attributes);
-        merge_option_field!(certificate_type);
-        merge_option_field!(certificate_length);
-        merge_option_field!(comment);
-        merge_option_field!(compromise_date);
-        merge_option_field!(compromise_occurrence_date);
-        merge_option_field!(contact_information);
-        merge_option_field!(critical);
-        merge_option_field!(cryptographic_algorithm);
-        merge_option_field!(cryptographic_domain_parameters);
-        merge_option_field!(cryptographic_length);
-        merge_option_field!(cryptographic_parameters);
-        merge_option_field!(cryptographic_usage_mask);
-        merge_option_field!(deactivation_date);
-        merge_option_field!(description);
-        merge_option_field!(destroy_date);
-        merge_option_field!(digest);
-        merge_option_field!(digital_signature_algorithm);
-        merge_option_field!(extractable);
-        merge_option_field!(fresh);
-        merge_option_field!(initial_date);
-        merge_option_field!(key_format_type);
-        merge_option_field!(key_value_location);
-        merge_option_field!(key_value_present);
-        merge_option_field!(last_change_date);
-        merge_option_field!(lease_time);
-        merge_option_field!(nist_key_type);
-        merge_option_field!(object_group);
-        merge_option_field!(object_group_member);
-        merge_option_field!(object_type);
-        merge_option_field!(opaque_data_type);
-        merge_option_field!(original_creation_date);
-        merge_option_field!(pkcs_12_friendly_name);
-        merge_option_field!(process_start_date);
-        merge_option_field!(protect_stop_date);
-        merge_option_field!(protection_level);
-        merge_option_field!(protection_period);
-        merge_option_field!(protection_storage_masks);
-        merge_option_field!(quantum_safe);
-        merge_option_field!(random_number_generator);
-        merge_option_field!(revocation_reason);
-        merge_option_field!(rotate_automatic);
-        merge_option_field!(rotate_date);
-        merge_option_field!(rotate_generation);
-        merge_option_field!(rotate_interval);
-        merge_option_field!(rotate_latest);
-        merge_option_field!(rotate_name);
-        merge_option_field!(rotate_offset);
-        merge_option_field!(sensitive);
-        merge_option_field!(short_unique_identifier);
-        merge_option_field!(state);
-        merge_option_field!(unique_identifier);
-        merge_option_field!(usage_limits);
-        merge_option_field!(x_509_certificate_identifier);
-        merge_option_field!(x_509_certificate_issuer);
-        merge_option_field!(x_509_certificate_subject);
+        // Merge the Option<T> fields
+        merge_option(&mut self.activation_date, &other.activation_date, overwrite);
+        merge_option(
+            &mut self.alternative_name,
+            &other.alternative_name,
+            overwrite,
+        );
+        merge_option(
+            &mut self.always_sensitive,
+            &other.always_sensitive,
+            overwrite,
+        );
+        merge_option(
+            &mut self.application_specific_information,
+            &other.application_specific_information,
+            overwrite,
+        );
+        merge_option(&mut self.archive_date, &other.archive_date, overwrite);
+        merge_option(&mut self.attribute_index, &other.attribute_index, overwrite);
+        merge_option(
+            &mut self.certificate_attributes,
+            &other.certificate_attributes,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_type,
+            &other.certificate_type,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_length,
+            &other.certificate_length,
+            overwrite,
+        );
+        merge_option(&mut self.comment, &other.comment, overwrite);
+        merge_option(&mut self.compromise_date, &other.compromise_date, overwrite);
+        merge_option(
+            &mut self.compromise_occurrence_date,
+            &other.compromise_occurrence_date,
+            overwrite,
+        );
+        merge_option(
+            &mut self.contact_information,
+            &other.contact_information,
+            overwrite,
+        );
+        merge_option(&mut self.critical, &other.critical, overwrite);
+        merge_option(
+            &mut self.cryptographic_algorithm,
+            &other.cryptographic_algorithm,
+            overwrite,
+        );
+        merge_option(
+            &mut self.cryptographic_domain_parameters,
+            &other.cryptographic_domain_parameters,
+            overwrite,
+        );
+        merge_option(
+            &mut self.cryptographic_length,
+            &other.cryptographic_length,
+            overwrite,
+        );
+        merge_option(
+            &mut self.cryptographic_parameters,
+            &other.cryptographic_parameters,
+            overwrite,
+        );
+        merge_option(
+            &mut self.cryptographic_usage_mask,
+            &other.cryptographic_usage_mask,
+            overwrite,
+        );
+        merge_option(
+            &mut self.deactivation_date,
+            &other.deactivation_date,
+            overwrite,
+        );
+        merge_option(&mut self.description, &other.description, overwrite);
+        merge_option(&mut self.destroy_date, &other.destroy_date, overwrite);
+        merge_option(&mut self.digest, &other.digest, overwrite);
+        merge_option(
+            &mut self.digital_signature_algorithm,
+            &other.digital_signature_algorithm,
+            overwrite,
+        );
+        merge_option(&mut self.extractable, &other.extractable, overwrite);
+        merge_option(&mut self.fresh, &other.fresh, overwrite);
+        merge_option(&mut self.initial_date, &other.initial_date, overwrite);
+        merge_option(&mut self.key_format_type, &other.key_format_type, overwrite);
+        merge_option(
+            &mut self.key_value_location,
+            &other.key_value_location,
+            overwrite,
+        );
+        merge_option(
+            &mut self.key_value_present,
+            &other.key_value_present,
+            overwrite,
+        );
+        merge_option(
+            &mut self.last_change_date,
+            &other.last_change_date,
+            overwrite,
+        );
+        merge_option(&mut self.lease_time, &other.lease_time, overwrite);
+        merge_option(&mut self.nist_key_type, &other.nist_key_type, overwrite);
+        merge_option(&mut self.object_group, &other.object_group, overwrite);
+        merge_option(
+            &mut self.object_group_member,
+            &other.object_group_member,
+            overwrite,
+        );
+        merge_option(&mut self.object_type, &other.object_type, overwrite);
+        merge_option(
+            &mut self.opaque_data_type,
+            &other.opaque_data_type,
+            overwrite,
+        );
+        merge_option(
+            &mut self.original_creation_date,
+            &other.original_creation_date,
+            overwrite,
+        );
+        merge_option(
+            &mut self.pkcs_12_friendly_name,
+            &other.pkcs_12_friendly_name,
+            overwrite,
+        );
+        merge_option(
+            &mut self.process_start_date,
+            &other.process_start_date,
+            overwrite,
+        );
+        merge_option(
+            &mut self.protect_stop_date,
+            &other.protect_stop_date,
+            overwrite,
+        );
+        merge_option(
+            &mut self.protection_level,
+            &other.protection_level,
+            overwrite,
+        );
+        merge_option(
+            &mut self.protection_period,
+            &other.protection_period,
+            overwrite,
+        );
+        merge_option(
+            &mut self.protection_storage_masks,
+            &other.protection_storage_masks,
+            overwrite,
+        );
+        merge_option(&mut self.quantum_safe, &other.quantum_safe, overwrite);
+        merge_option(
+            &mut self.random_number_generator,
+            &other.random_number_generator,
+            overwrite,
+        );
+        merge_option(
+            &mut self.revocation_reason,
+            &other.revocation_reason,
+            overwrite,
+        );
+        merge_option(
+            &mut self.rotate_automatic,
+            &other.rotate_automatic,
+            overwrite,
+        );
+        merge_option(&mut self.rotate_date, &other.rotate_date, overwrite);
+        merge_option(
+            &mut self.rotate_generation,
+            &other.rotate_generation,
+            overwrite,
+        );
+        merge_option(&mut self.rotate_interval, &other.rotate_interval, overwrite);
+        merge_option(&mut self.rotate_latest, &other.rotate_latest, overwrite);
+        merge_option(&mut self.rotate_name, &other.rotate_name, overwrite);
+        merge_option(&mut self.rotate_offset, &other.rotate_offset, overwrite);
+        merge_option(&mut self.sensitive, &other.sensitive, overwrite);
+        merge_option(
+            &mut self.short_unique_identifier,
+            &other.short_unique_identifier,
+            overwrite,
+        );
+        merge_option(&mut self.state, &other.state, overwrite);
+        merge_option(
+            &mut self.unique_identifier,
+            &other.unique_identifier,
+            overwrite,
+        );
+        merge_option(&mut self.usage_limits, &other.usage_limits, overwrite);
+        merge_option(
+            &mut self.x_509_certificate_identifier,
+            &other.x_509_certificate_identifier,
+            overwrite,
+        );
+        merge_option(
+            &mut self.x_509_certificate_issuer,
+            &other.x_509_certificate_issuer,
+            overwrite,
+        );
+        merge_option(
+            &mut self.x_509_certificate_subject,
+            &other.x_509_certificate_subject,
+            overwrite,
+        );
 
         // Handle Vec fields specially
         // For name
@@ -920,7 +1123,7 @@ impl Display for Attributes {
         if let Some(value) = &self.destroy_date {
             writeln!(f, "  Destroy Date: {value}")?;
         }
-        if let Some(value) = &self.digest {
+        for value in self.digest.iter().flatten() {
             writeln!(f, "  Digest: {value}")?;
         }
         if let Some(value) = &self.digital_signature_algorithm {
@@ -1065,7 +1268,6 @@ impl Display for Attributes {
 /// Structure used in various operations to provide the New Attribute value in the request.
 /// Each variant corresponds to a field in the Attributes struct.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, strum::VariantNames, Display, Debug)]
-#[expect(clippy::large_enum_variant)]
 pub enum Attribute {
     /// The Activation Date attribute contains the date and time when the
     /// Managed Object MAY begin to be used. This time corresponds to state
@@ -1103,7 +1305,7 @@ pub enum Attribute {
 
     /// The Certificate Attributes are the various items included in a certificate.
     /// The following list is based on RFC2253.
-    CertificateAttributes(CertificateAttributes),
+    CertificateAttributes(Box<CertificateAttributes>),
 
     /// The Certificate Type attribute is a type of certificate (e.g., X.509).
     /// The Certificate Type value SHALL be set by the server when the certificate
@@ -1207,9 +1409,9 @@ pub enum Attribute {
     /// Format Type MAY be requested by the client.
     KeyFormatType(KeyFormatType),
 
-    /// The Key Value Location attribute identifies whether the key value is stored
-    /// on the KMIP server or stored on an external repository.
-    KeyValueLocation(KeyValueLocationType),
+    /// The Key Value Location attribute indicates where the Key Value absent from the
+    /// Key Block of a registered object is held.
+    KeyValueLocation(KeyValueLocation),
 
     /// The Key Value Present attribute is a Boolean that indicates whether a key value
     /// is present in the key block.
@@ -1239,6 +1441,7 @@ pub enum Attribute {
 
     /// The NIST Key Type attribute is used to identify the key type used with the
     /// NIST SP 800-56 and SP 800-108 operations.
+    #[serde(rename = "NISTKeyType", alias = "NistKeyType")]
     NistKeyType(NistKeyType),
 
     /// The Object Group attribute is a Text String that MAY be used to identify a group
@@ -1265,6 +1468,7 @@ pub enum Attribute {
 
     /// The PKCS#12 Friendly Name attribute is a string used to identify the key
     /// material stored within a PKCS#12 object.
+    #[serde(rename = "PKCS12FriendlyName", alias = "Pkcs12FriendlyName")]
     Pkcs12FriendlyName(String),
 
     /// The Process Start Date attribute is the date and time that a managed object
@@ -1282,9 +1486,9 @@ pub enum Attribute {
     /// object MAY be protected.
     ProtectionPeriod(i64),
 
-    /// The Protection Storage Masks attribute contains a list of masks that define
-    /// storage protections required for an object.
-    ProtectionStorageMasks(ProtectionStorageMasks),
+    /// The Protection Storage Mask attribute identifies a required storage protection.
+    #[serde(alias = "ProtectionStorageMasks")]
+    ProtectionStorageMask(ProtectionStorageMasks),
 
     /// The Quantum Safe attribute is a Boolean that indicates whether the key is
     /// quantum safe or not.
@@ -1320,10 +1524,9 @@ pub enum Attribute {
     /// rotated Managed Objects (KMIP 2.1 §4.52). Set by the server; not modifiable by client.
     RotateLatest(bool),
 
-    /// The Rotate Name attribute specifies the name of the rotation. This attribute
-    /// SHALL be used to specify the algorithm and/or template to be used for the
-    /// rotation.
-    RotateName(String),
+    /// The Rotate Name attribute identifies a set of managed objects that have been
+    /// rotated ([KMIP 2.1], Section 4.53, "Rotate Name").
+    RotateName(RotateName),
 
     /// The Rotate Offset attribute specifies the time offset between the Creation
     /// Date and the Rotation Date of a Managed Cryptographic Object, measured in
@@ -1371,6 +1574,101 @@ pub enum Attribute {
     X509CertificateSubject(String),
 }
 
+impl Attribute {
+    /// The `Attributes` field name and value when this is one of the Date attributes a Locate
+    /// range can restrict (see `LOCATE_DATE_ATTRIBUTES`).
+    #[must_use]
+    pub const fn as_date(&self) -> Option<(&'static str, OffsetDateTime)> {
+        Some(match self {
+            Self::ActivationDate(d) => ("ActivationDate", *d),
+            Self::ArchiveDate(d) => ("ArchiveDate", *d),
+            Self::CompromiseDate(d) => ("CompromiseDate", *d),
+            Self::CompromiseOccurrenceDate(d) => ("CompromiseOccurrenceDate", *d),
+            Self::DeactivationDate(d) => ("DeactivationDate", *d),
+            Self::DestroyDate(d) => ("DestroyDate", *d),
+            Self::InitialDate(d) => ("InitialDate", *d),
+            Self::LastChangeDate(d) => ("LastChangeDate", *d),
+            Self::OriginalCreationDate(d) => ("OriginalCreationDate", *d),
+            Self::ProcessStartDate(d) => ("ProcessStartDate", *d),
+            Self::ProtectStopDate(d) => ("ProtectStopDate", *d),
+            Self::RotateDate(d) => ("RotateDate", *d),
+            _ => return None,
+        })
+    }
+
+    /// Existing KMIP 2.1 tag, or `None` for vendor attributes and legacy `AttributeIndex`.
+    #[must_use]
+    pub const fn tag(&self) -> Option<Tag> {
+        match self {
+            Self::ActivationDate(_) => Some(Tag::ActivationDate),
+            Self::AlternativeName(_) => Some(Tag::AlternativeName),
+            Self::AlwaysSensitive(_) => Some(Tag::AlwaysSensitive),
+            Self::ApplicationSpecificInformation(_) => Some(Tag::ApplicationSpecificInformation),
+            Self::ArchiveDate(_) => Some(Tag::ArchiveDate),
+            Self::CertificateAttributes(_) => Some(Tag::CertificateAttributes),
+            Self::CertificateType(_) => Some(Tag::CertificateType),
+            Self::CertificateLength(_) => Some(Tag::CertificateLength),
+            Self::Comment(_) => Some(Tag::Comment),
+            Self::CompromiseDate(_) => Some(Tag::CompromiseDate),
+            Self::CompromiseOccurrenceDate(_) => Some(Tag::CompromiseOccurrenceDate),
+            Self::ContactInformation(_) => Some(Tag::ContactInformation),
+            Self::Critical(_) => Some(Tag::CriticalityIndicator),
+            Self::CryptographicAlgorithm(_) => Some(Tag::CryptographicAlgorithm),
+            Self::CryptographicDomainParameters(_) => Some(Tag::CryptographicDomainParameters),
+            Self::CryptographicLength(_) => Some(Tag::CryptographicLength),
+            Self::CryptographicParameters(_) => Some(Tag::CryptographicParameters),
+            Self::CryptographicUsageMask(_) => Some(Tag::CryptographicUsageMask),
+            Self::DeactivationDate(_) => Some(Tag::DeactivationDate),
+            Self::Description(_) => Some(Tag::Description),
+            Self::DestroyDate(_) => Some(Tag::DestroyDate),
+            Self::Digest(_) => Some(Tag::Digest),
+            Self::DigitalSignatureAlgorithm(_) => Some(Tag::DigitalSignatureAlgorithm),
+            Self::Extractable(_) => Some(Tag::Extractable),
+            Self::Fresh(_) => Some(Tag::Fresh),
+            Self::InitialDate(_) => Some(Tag::InitialDate),
+            Self::KeyFormatType(_) => Some(Tag::KeyFormatType),
+            Self::KeyValueLocation(_) => Some(Tag::KeyValueLocation),
+            Self::KeyValuePresent(_) => Some(Tag::KeyValuePresent),
+            Self::LastChangeDate(_) => Some(Tag::LastChangeDate),
+            Self::LeaseTime(_) => Some(Tag::LeaseTime),
+            Self::Link(_) => Some(Tag::Link),
+            Self::Name(_) => Some(Tag::Name),
+            Self::NeverExtractable(_) => Some(Tag::NeverExtractable),
+            Self::NistKeyType(_) => Some(Tag::NISTKeyType),
+            Self::ObjectGroup(_) => Some(Tag::ObjectGroup),
+            Self::ObjectGroupMember(_) => Some(Tag::ObjectGroupMember),
+            Self::ObjectType(_) => Some(Tag::ObjectType),
+            Self::OpaqueDataType(_) => Some(Tag::OpaqueDataType),
+            Self::OriginalCreationDate(_) => Some(Tag::OriginalCreationDate),
+            Self::Pkcs12FriendlyName(_) => Some(Tag::PKCS12FriendlyName),
+            Self::ProcessStartDate(_) => Some(Tag::ProcessStartDate),
+            Self::ProtectStopDate(_) => Some(Tag::ProtectStopDate),
+            Self::ProtectionLevel(_) => Some(Tag::ProtectionLevel),
+            Self::ProtectionPeriod(_) => Some(Tag::ProtectionPeriod),
+            Self::ProtectionStorageMask(_) => Some(Tag::ProtectionStorageMask),
+            Self::QuantumSafe(_) => Some(Tag::QuantumSafe),
+            Self::RandomNumberGenerator(_) => Some(Tag::RandomNumberGenerator),
+            Self::RevocationReason(_) => Some(Tag::RevocationReason),
+            Self::RotateAutomatic(_) => Some(Tag::RotateAutomatic),
+            Self::RotateDate(_) => Some(Tag::RotateDate),
+            Self::RotateGeneration(_) => Some(Tag::RotateGeneration),
+            Self::RotateInterval(_) => Some(Tag::RotateInterval),
+            Self::RotateLatest(_) => Some(Tag::RotateLatest),
+            Self::RotateName(_) => Some(Tag::RotateName),
+            Self::RotateOffset(_) => Some(Tag::RotateOffset),
+            Self::Sensitive(_) => Some(Tag::Sensitive),
+            Self::ShortUniqueIdentifier(_) => Some(Tag::ShortUniqueIdentifier),
+            Self::State(_) => Some(Tag::State),
+            Self::UniqueIdentifier(_) => Some(Tag::UniqueIdentifier),
+            Self::UsageLimits(_) => Some(Tag::UsageLimits),
+            Self::AttributeIndex(_) | Self::VendorAttribute(_) => None,
+            Self::X509CertificateIdentifier(_) => Some(Tag::X509CertificateIdentifier),
+            Self::X509CertificateIssuer(_) => Some(Tag::X509CertificateIssuer),
+            Self::X509CertificateSubject(_) => Some(Tag::X509CertificateSubject),
+        }
+    }
+}
+
 impl From<Attributes> for Vec<Attribute> {
     fn from(attributes: Attributes) -> Self {
         let mut vec = Self::new();
@@ -1396,7 +1694,9 @@ impl From<Attributes> for Vec<Attribute> {
             vec.push(Attribute::AttributeIndex(attribute_index));
         }
         if let Some(certificate_attributes) = attributes.certificate_attributes {
-            vec.push(Attribute::CertificateAttributes(certificate_attributes));
+            vec.push(Attribute::CertificateAttributes(Box::new(
+                certificate_attributes,
+            )));
         }
         if let Some(certificate_type) = attributes.certificate_type {
             vec.push(Attribute::CertificateType(certificate_type));
@@ -1447,7 +1747,7 @@ impl From<Attributes> for Vec<Attribute> {
         if let Some(destroy_date) = attributes.destroy_date {
             vec.push(Attribute::DestroyDate(destroy_date));
         }
-        if let Some(digest) = attributes.digest {
+        for digest in attributes.digest.into_iter().flatten() {
             vec.push(Attribute::Digest(digest));
         }
         if let Some(digital_signature_algorithm) = attributes.digital_signature_algorithm {
@@ -1526,7 +1826,7 @@ impl From<Attributes> for Vec<Attribute> {
             vec.push(Attribute::ProtectionPeriod(protection_period));
         }
         if let Some(protection_storage_masks) = attributes.protection_storage_masks {
-            vec.push(Attribute::ProtectionStorageMasks(protection_storage_masks));
+            vec.push(Attribute::ProtectionStorageMask(protection_storage_masks));
         }
         if let Some(quantum_safe) = attributes.quantum_safe {
             vec.push(Attribute::QuantumSafe(quantum_safe));
@@ -1607,7 +1907,7 @@ impl From<Vec<Attribute>> for Attributes {
                 Attribute::ArchiveDate(value) => attrs.archive_date = Some(value),
                 Attribute::AttributeIndex(value) => attrs.attribute_index = Some(value),
                 Attribute::CertificateAttributes(value) => {
-                    attrs.certificate_attributes = Some(value);
+                    attrs.certificate_attributes = Some(*value);
                 }
                 Attribute::CertificateType(value) => attrs.certificate_type = Some(value),
                 Attribute::CertificateLength(value) => attrs.certificate_length = Some(value),
@@ -1634,7 +1934,7 @@ impl From<Vec<Attribute>> for Attributes {
                 Attribute::DeactivationDate(value) => attrs.deactivation_date = Some(value),
                 Attribute::Description(value) => attrs.description = Some(value),
                 Attribute::DestroyDate(value) => attrs.destroy_date = Some(value),
-                Attribute::Digest(value) => attrs.digest = Some(value),
+                Attribute::Digest(value) => attrs.digest.get_or_insert_with(Vec::new).push(value),
                 Attribute::DigitalSignatureAlgorithm(value) => {
                     attrs.digital_signature_algorithm = Some(value);
                 }
@@ -1665,7 +1965,7 @@ impl From<Vec<Attribute>> for Attributes {
                 Attribute::ProtectStopDate(value) => attrs.protect_stop_date = Some(value),
                 Attribute::ProtectionLevel(value) => attrs.protection_level = Some(value),
                 Attribute::ProtectionPeriod(value) => attrs.protection_period = Some(value),
-                Attribute::ProtectionStorageMasks(value) => {
+                Attribute::ProtectionStorageMask(value) => {
                     attrs.protection_storage_masks = Some(value);
                 }
                 Attribute::QuantumSafe(value) => attrs.quantum_safe = Some(value),
@@ -1760,14 +2060,22 @@ impl Attributes {
     /// - Sets `ReplacementObjectLink` → new key UID
     /// - Removes the Name attribute (transferred to the replacement)
     /// - Updates Last Change Date to now
-    pub fn retire_for_replacement(&mut self, new_uid: &str) -> Result<(), KmipError> {
+    /// - When `deactivate` is set (the object is Active), sets the Deactivation Date to
+    ///   now; KMIP 2.1 §4.18 forbids changing it in any other state.
+    pub fn retire_for_replacement(
+        &mut self,
+        new_uid: &str,
+        deactivate: bool,
+    ) -> Result<(), KmipError> {
         let now = time_normalize()?;
         self.set_link(
             LinkType::ReplacementObjectLink,
             LinkedObjectIdentifier::TextString(new_uid.to_owned()),
         );
         self.name = None;
-        self.deactivation_date = Some(now);
+        if deactivate {
+            self.deactivation_date = Some(now);
+        }
         self.last_change_date = Some(now);
         Ok(())
     }
@@ -1821,42 +2129,41 @@ impl Attributes {
         operation_name: &str,
     ) -> Result<(), KmipError> {
         for req_attrs in attrs_iter.into_iter().flatten() {
-            if let Some(algo) = req_attrs.cryptographic_algorithm {
-                if self.cryptographic_algorithm != Some(algo) {
-                    return Err(KmipError::InvalidKmip21Value(
-                        ErrorReason::Constraint_Violation,
-                        format!(
-                            "{operation_name}: changing the cryptographic algorithm is not \
+            if let Some(algo) = req_attrs.cryptographic_algorithm
+                && self.cryptographic_algorithm != Some(algo)
+            {
+                return Err(KmipError::InvalidKmip21Value(
+                    ErrorReason::Invalid_Field,
+                    format!(
+                        "{operation_name}: changing the cryptographic algorithm is not \
                              allowed. Use Create/CreateKeyPair for a different algorithm."
-                        ),
-                    ));
-                }
+                    ),
+                ));
             }
-            if let Some(ref cdp) = req_attrs.cryptographic_domain_parameters {
-                if let Some(ref existing_cdp) = self.cryptographic_domain_parameters {
-                    if cdp.recommended_curve.is_some()
-                        && cdp.recommended_curve != existing_cdp.recommended_curve
-                    {
-                        return Err(KmipError::InvalidKmip21Value(
-                            ErrorReason::Constraint_Violation,
-                            format!(
-                                "{operation_name}: changing the recommended curve is not allowed. \
+            if let Some(ref cdp) = req_attrs.cryptographic_domain_parameters
+                && let Some(ref existing_cdp) = self.cryptographic_domain_parameters
+                && cdp.recommended_curve.is_some()
+                && cdp.recommended_curve != existing_cdp.recommended_curve
+            {
+                return Err(KmipError::InvalidKmip21Value(
+                    ErrorReason::Invalid_Field,
+                    format!(
+                        "{operation_name}: changing the recommended curve is not allowed. \
                                  Use Create/CreateKeyPair for a different curve."
-                            ),
-                        ));
-                    }
-                }
+                    ),
+                ));
             }
-            if let Some(len) = req_attrs.cryptographic_length {
-                if self.cryptographic_length.is_some() && self.cryptographic_length != Some(len) {
-                    return Err(KmipError::InvalidKmip21Value(
-                        ErrorReason::Constraint_Violation,
-                        format!(
-                            "{operation_name}: changing the cryptographic length is not allowed. \
+            if let Some(len) = req_attrs.cryptographic_length
+                && self.cryptographic_length.is_some()
+                && self.cryptographic_length != Some(len)
+            {
+                return Err(KmipError::InvalidKmip21Value(
+                    ErrorReason::Invalid_Field,
+                    format!(
+                        "{operation_name}: changing the cryptographic length is not allowed. \
                              Use Create/CreateKeyPair for a different key size."
-                        ),
-                    ));
-                }
+                    ),
+                ));
             }
         }
         Ok(())
@@ -1864,24 +2171,18 @@ impl Attributes {
 
     /// Create replacement attributes for a new key based on these (old) attributes.
     ///
-    /// Per KMIP 1.4 §4.4 Table 173 / §4.5 Table 177 / §4.8 Table 187:
+    /// Per KMIP 2.1 Tables 298/303/304 (Re-certify / Re-key / Re-key Key Pair):
     /// - Copies attributes from the existing key
-    /// - Removes stale unique identifier and links
+    /// - Removes stale unique identifier, links, and the Destroy Date, Compromise Dates
+    ///   and Revocation Reason
     /// - Sets `ReplacedObjectLink` → old key UID
-    /// - Applies offset-based date computation
+    /// - Without `offset` (seconds), keeps the Activation, Process Start, Protect Stop and
+    ///   Deactivation Dates of the existing key; with `offset`, the Activation Date is
+    ///   `now + offset` and the other dates are shifted by the same amount as the
+    ///   Activation Date
+    /// - The Usage Limits Count is reset to the Usage Limits Total
     pub fn for_replacement(&self, old_uid: &str, offset: Option<i64>) -> Result<Self, KmipError> {
         let now = time_normalize()?;
-        let activation_date = Some(offset.map_or(now, |secs| now + Duration::seconds(secs)));
-        let deactivation_date = match (self.deactivation_date, self.activation_date) {
-            (Some(old_deactivation), Some(old_activation)) => {
-                activation_date.map(|new_activation| {
-                    let shift = new_activation - old_activation;
-                    old_deactivation + shift
-                })
-            }
-            _ => None,
-        };
-
         let mut new_attrs = self.clone();
 
         // Clear fields that must not be set on the replacement key
@@ -1889,6 +2190,7 @@ impl Attributes {
         new_attrs.destroy_date = None;
         new_attrs.compromise_date = None;
         new_attrs.compromise_occurrence_date = None;
+        new_attrs.revocation_reason = None;
 
         // Remove any existing replacement/replaced links (from a previous rekey)
         new_attrs.remove_link(LinkType::ReplacementObjectLink);
@@ -1900,14 +2202,321 @@ impl Attributes {
             LinkedObjectIdentifier::TextString(old_uid.to_owned()),
         );
 
-        // Set dates per spec
-        new_attrs.initial_date = Some(now);
+        new_attrs.initial_date = Some(creation_time()?);
         new_attrs.last_change_date = Some(now);
-        new_attrs.activation_date = activation_date;
-        if deactivation_date.is_some() {
-            new_attrs.deactivation_date = deactivation_date;
+        if let Some(secs) = offset {
+            // A stored Rotate Offset or a client Offset can leave the supported date range
+            let out_of_range = || {
+                KmipError::InvalidKmip21Value(
+                    ErrorReason::Invalid_Field,
+                    format!("Offset {secs}s moves a date out of the supported range"),
+                )
+            };
+            let shift_date = |date: OffsetDateTime, shift: Duration| {
+                date.checked_add(shift).ok_or_else(out_of_range)
+            };
+            let activation_date = shift_date(now, Duration::seconds(secs))?;
+            if let Some(old_activation) = self.activation_date {
+                let shift = activation_date - old_activation;
+                new_attrs.process_start_date = self
+                    .process_start_date
+                    .map(|d| shift_date(d, shift))
+                    .transpose()?;
+                new_attrs.protect_stop_date = self
+                    .protect_stop_date
+                    .map(|d| shift_date(d, shift))
+                    .transpose()?;
+                new_attrs.deactivation_date = self
+                    .deactivation_date
+                    .map(|d| shift_date(d, shift))
+                    .transpose()?;
+            }
+            new_attrs.activation_date = Some(activation_date);
         }
+        new_attrs.reset_usage_limits_count();
 
         Ok(new_attrs)
+    }
+}
+
+/// In non-FIPS mode a usage flag is also satisfied by the `Unrestricted` bit.
+#[cfg(feature = "non-fips")]
+fn allow_unrestricted(flag: CryptographicUsageMask) -> CryptographicUsageMask {
+    flag | CryptographicUsageMask::Unrestricted
+}
+
+/// FIPS mode has no `Unrestricted` usage.
+#[cfg(not(feature = "non-fips"))]
+const fn allow_unrestricted(flag: CryptographicUsageMask) -> CryptographicUsageMask {
+    flag
+}
+
+/// Deserializes the multi-instance `Digest` attribute.
+///
+/// TTLV (not human readable) carries repeated `Digest` elements. JSON also accepts the single
+/// `Digest` object that earlier releases persisted in the attributes column.
+fn deserialize_digests<'de, D>(deserializer: D) -> Result<Option<Vec<Digest>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        Many(Vec<Digest>),
+        One(Digest),
+    }
+    if !deserializer.is_human_readable() {
+        return Vec::<Digest>::deserialize(deserializer).map(Some);
+    }
+    Ok(
+        Option::<OneOrMany>::deserialize(deserializer)?.map(|digests| match digests {
+            OneOrMany::Many(digests) => digests,
+            OneOrMany::One(digest) => vec![digest],
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Attribute;
+    use crate::kmip_2_1::kmip_types::{ProtectionStorageMasks, Tag};
+
+    /// An Offset that leaves the supported date range is an error, not a panic.
+    #[test]
+    fn for_replacement_rejects_an_out_of_range_offset() {
+        let attributes = super::Attributes::default();
+        for secs in [i64::MAX, i64::MIN] {
+            assert!(
+                matches!(
+                    attributes.for_replacement("old", Some(secs)),
+                    Err(crate::error::KmipError::InvalidKmip21Value(..))
+                ),
+                "{secs}"
+            );
+        }
+        assert!(matches!(
+            attributes.for_replacement("old", Some(3600)),
+            Ok(replacement) if replacement.activation_date.is_some()
+        ));
+    }
+
+    #[test]
+    fn attribute_variants_use_spec_tag_names() {
+        let value = serde_json::to_value(Attribute::Pkcs12FriendlyName("n".to_owned())).ok();
+        assert!(value.is_some_and(|v| v.get("PKCS12FriendlyName").is_some()));
+        let old: Option<Attribute> =
+            serde_json::from_value(serde_json::json!({"Pkcs12FriendlyName": "n"})).ok();
+        assert_eq!(old, Some(Attribute::Pkcs12FriendlyName("n".to_owned())));
+    }
+
+    #[test]
+    fn protection_storage_mask_uses_singular_tag() {
+        let attribute = Attribute::ProtectionStorageMask(ProtectionStorageMasks::Software);
+        assert_eq!(attribute.tag(), Some(Tag::ProtectionStorageMask));
+    }
+
+    #[test]
+    fn protection_storage_mask_accepts_legacy_plural_variant_name() -> Result<(), String> {
+        let mask = ProtectionStorageMasks::Software;
+        let expected = Attribute::ProtectionStorageMask(mask);
+        let value = serde_json::to_value(&expected).map_err(|e| e.to_string())?;
+        let inner = value
+            .get("ProtectionStorageMask")
+            .ok_or("expected ProtectionStorageMask variant name")?
+            .clone();
+        let legacy = serde_json::json!({ "ProtectionStorageMasks": inner });
+        let decoded: Attribute = serde_json::from_value(legacy).map_err(|e| e.to_string())?;
+        if decoded == expected {
+            Ok(())
+        } else {
+            Err(format!("unexpected decode: {decoded:?}"))
+        }
+    }
+
+    /// Attributes persisted by earlier releases with the old NIST Key Type and Key Value
+    /// Location Type names still decode (to the variant with the same code where one exists).
+    #[test]
+    fn stored_attributes_with_legacy_enumeration_names_decode() -> Result<(), String> {
+        use super::Attributes;
+        use crate::{kmip_0::kmip_types::KeyValueLocationType, kmip_2_1::kmip_types::NistKeyType};
+
+        for (nist, expected_nist) in [
+            ("AESP1", NistKeyType::PrivateSignatureKey),
+            ("DESRW256", NistKeyType::PrivateKeyTransportKey),
+            ("HMACSHA384", NistKeyType::PublicStaticKeyAgreementKey),
+            ("HMACSHA512", NistKeyType::PrivateEphemeralKeyAgreementKey),
+        ] {
+            for (location, expected_location) in [
+                ("Unspecified", KeyValueLocationType::UninterpretedTextString),
+                ("OnPremise", KeyValueLocationType::URI),
+                ("OffPremise", KeyValueLocationType::UninterpretedTextString),
+                (
+                    "OnPremiseOffPremise",
+                    KeyValueLocationType::UninterpretedTextString,
+                ),
+            ] {
+                let stored =
+                    format!(r#"{{"NistKeyType":"{nist}","KeyValueLocation":"{location}"}}"#);
+                let decoded: Attributes =
+                    serde_json::from_str(&stored).map_err(|e| format!("{stored}: {e}"))?;
+                if decoded.nist_key_type != Some(expected_nist)
+                    || decoded.key_value_location.as_ref().map(|l| {
+                        (
+                            l.key_value_location_value.as_str(),
+                            l.key_value_location_type,
+                        )
+                    }) != Some(("", expected_location))
+                {
+                    return Err(format!("{stored}: unexpected decode {decoded:?}"));
+                }
+            }
+        }
+        // New values serialize under their spec names
+        let value =
+            serde_json::to_value(NistKeyType::PrivateSignatureKey).map_err(|e| e.to_string())?;
+        if value != serde_json::json!("PrivateSignatureKey") {
+            return Err(format!("unexpected spec name {value}"));
+        }
+        Ok(())
+    }
+
+    /// Key Value Location is a structure (KMIP 2.1 Table 82) in TTLV and in persisted JSON.
+    #[test]
+    fn key_value_location_is_a_structure() -> Result<(), String> {
+        use super::Attributes;
+        use crate::{
+            kmip_0::kmip_types::{KeyValueLocation, KeyValueLocationType},
+            ttlv::{from_ttlv, to_ttlv},
+        };
+
+        let attributes = Attributes {
+            key_value_location: Some(KeyValueLocation {
+                key_value_location_value: "HSM-13345".to_owned(),
+                key_value_location_type: KeyValueLocationType::URI,
+            }),
+            ..Attributes::default()
+        };
+        let ttlv = to_ttlv(&attributes).map_err(|e| e.to_string())?;
+        let decoded: Attributes = from_ttlv(&ttlv).map_err(|e| e.to_string())?;
+        let json = serde_json::to_string(&attributes).map_err(|e| e.to_string())?;
+        let from_json: Attributes = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        if decoded != attributes || from_json != attributes {
+            return Err(format!(
+                "round trip: {decoded:?} / {from_json:?} via {json}"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Several Digest attributes round-trip through TTLV and JSON; the single object
+    /// persisted by earlier releases still decodes.
+    #[test]
+    fn digest_is_multi_instance() -> Result<(), String> {
+        use super::Attributes;
+        use crate::{
+            kmip_0::kmip_types::HashingAlgorithm,
+            kmip_2_1::kmip_types::{Digest, KeyFormatType},
+            ttlv::{from_ttlv, to_ttlv},
+        };
+
+        let digest = |value: u8, kft| Digest {
+            hashing_algorithm: HashingAlgorithm::SHA256,
+            digest_value: Some(vec![value; 32]),
+            key_format_type: Some(kft),
+        };
+        let same = |decoded: &Attributes, expected: &Attributes, form: &str| {
+            if decoded == expected {
+                Ok(())
+            } else {
+                Err(format!("{form}: {decoded:?} != {expected:?}"))
+            }
+        };
+        let attributes = Attributes {
+            digest: Some(vec![
+                digest(1, KeyFormatType::TransparentRSAPrivateKey),
+                digest(2, KeyFormatType::PKCS1),
+            ]),
+            ..Attributes::default()
+        };
+        let ttlv = to_ttlv(&attributes).map_err(|e| e.to_string())?;
+        same(
+            &from_ttlv(&ttlv).map_err(|e| e.to_string())?,
+            &attributes,
+            "TTLV",
+        )?;
+        let json = serde_json::to_string(&attributes).map_err(|e| e.to_string())?;
+        same(
+            &serde_json::from_str(&json).map_err(|e| e.to_string())?,
+            &attributes,
+            "JSON",
+        )?;
+
+        let single = Attributes {
+            digest: Some(vec![digest(3, KeyFormatType::Raw)]),
+            ..Attributes::default()
+        };
+        let ttlv = to_ttlv(&single).map_err(|e| e.to_string())?;
+        same(
+            &from_ttlv(&ttlv).map_err(|e| e.to_string())?,
+            &single,
+            "TTLV single",
+        )?;
+        let legacy =
+            serde_json::to_value(digest(3, KeyFormatType::Raw)).map_err(|e| e.to_string())?;
+        let decoded = serde_json::from_value(serde_json::json!({ "Digest": legacy }))
+            .map_err(|e| e.to_string())?;
+        same(&decoded, &single, "legacy JSON object")
+    }
+
+    /// Certificate Attributes survive binary TTLV; JSON keeps the historical names
+    /// (`CertificateSubjectCn`) and also decodes the spec tag names (`CertificateSubjectCN`).
+    #[test]
+    fn certificate_attributes_round_trip_binary_ttlv() -> Result<(), String> {
+        use super::Attributes;
+        use crate::{
+            kmip_2_1::kmip_types::CertificateAttributes,
+            ttlv::{KmipFlavor, TTLV, from_ttlv, to_ttlv},
+        };
+
+        let attributes = Attributes {
+            certificate_attributes: Some(CertificateAttributes {
+                certificate_subject_cn: "CN".to_owned(),
+                certificate_subject_ou: "OU".to_owned(),
+                certificate_issuer_dn_qualifier: "Q".to_owned(),
+                ..CertificateAttributes::default()
+            }),
+            ..Attributes::default()
+        };
+        let bytes = to_ttlv(&attributes)
+            .and_then(|ttlv| ttlv.to_bytes(KmipFlavor::Kmip2))
+            .map_err(|e| e.to_string())?;
+        let ttlv = TTLV::from_bytes(&bytes, KmipFlavor::Kmip2).map_err(|e| e.to_string())?;
+        let decoded: Attributes = from_ttlv(&ttlv).map_err(|e| e.to_string())?;
+        if decoded != attributes {
+            return Err(format!("binary TTLV: {decoded:?}"));
+        }
+        let mut legacy = serde_json::to_value(&attributes).map_err(|e| e.to_string())?;
+        let cert = legacy
+            .get_mut("CertificateAttributes")
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or("no CertificateAttributes")?;
+        for (new, old) in [
+            ("CertificateSubjectCN", "CertificateSubjectCn"),
+            ("CertificateSubjectOU", "CertificateSubjectOu"),
+            (
+                "CertificateIssuerDNQualifier",
+                "CertificateIssuerDnQualifier",
+            ),
+        ] {
+            // JSON keeps the historical name; the KMIP tag name is accepted as an alias.
+            let value = cert.remove(old).ok_or(old)?;
+            cert.insert(new.to_owned(), value);
+        }
+        let decoded: Attributes = serde_json::from_value(legacy).map_err(|e| e.to_string())?;
+        if decoded == attributes {
+            Ok(())
+        } else {
+            Err(format!("legacy JSON: {decoded:?}"))
+        }
     }
 }

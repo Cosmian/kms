@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="668" viewBox="0 0 820 668" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Connecting an Azure Managed HSM to the Eviden KMS EKM proxy</title>
+  <desc id="d">The operator reads the Managed HSM client CA and identity, configures mTLS and the EKM endpoints on the KMS and grants the HSM identity access to the key. The EKM connection is then created and checked, the external key is registered and Azure RBAC is granted to the consuming service.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="16" width="136" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="338" y="16" width="144" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="672" y="16" width="136" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="80" y1="68" x2="80" y2="652"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="652"/>
+    <line class="life" x1="740" y1="68" x2="740" y2="652"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M80 92H409" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M410 152H81" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M80 212H739" marker-end="url(#ah)"/>
+    <path class="edge" d="M80 272H739" marker-end="url(#ah)"/>
+    <path class="edge" d="M80 332H409" marker-end="url(#ah)"/>
+    <path class="edge" d="M80 376H409" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 420H739" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M740 464H411" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M410 508H81" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M80 568H409" marker-end="url(#ah)"/>
+    <path class="edge" d="M80 628H409" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="16" width="136" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="16" width="136" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="36.6" y="33" width="20" height="20"/>
+    <text class="t" x="62.6" y="47">Operator</text>
+    <rect x="338" y="16" width="144" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="338" y="16" width="144" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-hsm" x="355.2" y="33" width="20" height="20"/>
+    <text class="t" x="381.2" y="47">Managed HSM</text>
+    <rect x="672" y="16" width="136" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="672" y="16" width="136" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="689" y="33" width="20" height="20"/>
+    <text class="t" x="715" y="47">Eviden KMS</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="245" y="84" text-anchor="middle">ekm-connection certificate show</text>
+    <circle cx="58" cy="92" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="96" text-anchor="middle">1</text>
+    <text class="lbl" x="245" y="128" text-anchor="middle">root CAs (mhsm-root-ca.pem),</text>
+    <text class="lbl" x="245" y="144" text-anchor="middle">subjectCommonName</text>
+    <circle cx="432" cy="152" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="156" text-anchor="middle">2</text>
+    <rect x="272.9" y="175" width="274.2" height="18" fill="#fff"/>
+    <text class="lbl" x="410" y="188" text-anchor="middle">clients_ca_cert_file, azure_ekm_config</text>
+    <rect x="366.1" y="191" width="87.9" height="18" fill="#fff"/>
+    <text class="lbl" x="410" y="204" text-anchor="middle">in kms.toml</text>
+    <circle cx="58" cy="212" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="216" text-anchor="middle">3</text>
+    <rect x="269.4" y="235" width="281.1" height="18" fill="#fff"/>
+    <text class="lbl" x="410" y="248" text-anchor="middle">access-rights grant &lt;subjectCommonName&gt;</text>
+    <rect x="276.4" y="251" width="267.3" height="18" fill="#fff"/>
+    <text class="lbl" x="410" y="264" text-anchor="middle">get, get_attributes, encrypt, decrypt</text>
+    <circle cx="58" cy="272" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="276" text-anchor="middle">4</text>
+    <text class="lbl" x="245" y="308" text-anchor="middle">ekm-connection create</text>
+    <text class="lbl" x="245" y="324" text-anchor="middle">--host, --path-prefix, --server-ca-certificate</text>
+    <circle cx="58" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="336" text-anchor="middle">5</text>
+    <text class="lbl" x="245" y="368" text-anchor="middle">ekm-connection check</text>
+    <circle cx="58" cy="376" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="380" text-anchor="middle">6</text>
+    <text class="lbl" x="575" y="412" text-anchor="middle">POST /azureekm/&lt;prefix&gt;/info (mTLS)</text>
+    <circle cx="388" cy="420" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="424" text-anchor="middle">7</text>
+    <text class="lbl" x="575" y="456" text-anchor="middle">/info payload</text>
+    <circle cx="762" cy="464" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="468" text-anchor="middle">8</text>
+    <text class="lbl" x="245" y="500" text-anchor="middle">connection check succeeds</text>
+    <circle cx="432" cy="508" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="512" text-anchor="middle">9</text>
+    <text class="lbl" x="245" y="544" text-anchor="middle">key create --external-key-id</text>
+    <text class="lbl" x="245" y="560" text-anchor="middle">&lt;kms-key-uid&gt;</text>
+    <circle cx="58" cy="568" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="572" text-anchor="middle">10</text>
+    <text class="lbl" x="245" y="604" text-anchor="middle">role assignment: Managed HSM Crypto</text>
+    <text class="lbl" x="245" y="620" text-anchor="middle">Service Encryption User</text>
+    <circle cx="58" cy="628" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="632" text-anchor="middle">11</text>
+  </g>
+</svg>

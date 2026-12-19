@@ -3,6 +3,8 @@ import {
     ApartmentOutlined,
     AuditOutlined,
     CloudOutlined,
+    CustomerServiceOutlined,
+    DatabaseOutlined,
     ExperimentOutlined,
     EyeInvisibleOutlined,
     ForkOutlined,
@@ -10,6 +12,7 @@ import {
     InboxOutlined,
     KeyOutlined,
     LockOutlined,
+    MedicineBoxOutlined,
     SafetyCertificateOutlined,
     SearchOutlined,
     SolutionOutlined,
@@ -18,6 +21,7 @@ import {
     UsbOutlined,
     WindowsOutlined,
 } from "@ant-design/icons";
+import type { UiFeature, UiFeatures } from "./utils/uiConfig";
 
 export interface MenuItem {
     key: string;
@@ -30,6 +34,7 @@ export interface MenuItem {
     disabled?: boolean;
     /** When true, `label` is displayed as-is (e.g. branding-provided) and never translated. */
     rawLabel?: boolean;
+    feature?: UiFeature;
 }
 
 // Covercrypt is conditionally shown based on branding.enableCovercrypt
@@ -56,6 +61,7 @@ const baseMenu: MenuItem[] = [
                     { key: "sym/keys/export", label: "Export" },
                     { key: "sym/keys/import", label: "Import" },
                     { key: "sym/keys/rekey", label: "Re-Key" },
+                    { key: "sym/keys/activate", label: "Activate" },
                     { key: "sym/keys/revoke", label: "Revoke" },
                     { key: "sym/keys/destroy", label: "Destroy" },
                 ],
@@ -87,6 +93,7 @@ const baseMenu: MenuItem[] = [
                     { key: "rsa/keys/export", label: "Export" },
                     { key: "rsa/keys/import", label: "Import" },
                     { key: "rsa/keys/rekey", label: "Re-Key" },
+                    { key: "rsa/keys/activate", label: "Activate" },
                     { key: "rsa/keys/revoke", label: "Revoke" },
                     { key: "rsa/keys/destroy", label: "Destroy" },
                 ],
@@ -119,6 +126,7 @@ const baseMenu: MenuItem[] = [
                     { key: "ec/keys/export", label: "Export" },
                     { key: "ec/keys/import", label: "Import" },
                     { key: "ec/keys/rekey", label: "Re-Key" },
+                    { key: "ec/keys/activate", label: "Activate" },
                     { key: "ec/keys/revoke", label: "Revoke" },
                     { key: "ec/keys/destroy", label: "Destroy" },
                 ],
@@ -152,6 +160,7 @@ const baseMenu: MenuItem[] = [
                     { key: "pqc/keys/export", label: "Export" },
                     { key: "pqc/keys/import", label: "Import" },
                     { key: "pqc/keys/rekey", label: "Re-Key" },
+                    { key: "pqc/keys/activate", label: "Activate" },
                     { key: "pqc/keys/revoke", label: "Revoke" },
                     { key: "pqc/keys/destroy", label: "Destroy" },
                 ],
@@ -168,6 +177,29 @@ const baseMenu: MenuItem[] = [
             { key: "pqc/decapsulate", label: "Decapsulate" },
             { key: "pqc/sign", label: "Sign" },
             { key: "pqc/verify", label: "Verify" },
+        ],
+    },
+    {
+        key: "pgp",
+        label: "OpenPGP",
+        icon: <KeyOutlined />,
+        collapsedlabel: "PGP",
+        children: [
+            {
+                key: "pgp/keys",
+                label: "Keys",
+                children: [
+                    { key: "pgp/keys/create", label: "Create" },
+                    { key: "pgp/keys/export", label: "Export" },
+                    { key: "pgp/keys/import", label: "Import" },
+                    { key: "pgp/keys/revoke", label: "Revoke" },
+                    { key: "pgp/keys/destroy", label: "Destroy" },
+                ],
+            },
+            { key: "pgp/encrypt", label: "Encrypt" },
+            { key: "pgp/decrypt", label: "Decrypt" },
+            { key: "pgp/sign", label: "Sign" },
+            { key: "pgp/verify", label: "Verify" },
         ],
     },
     {
@@ -193,6 +225,7 @@ const baseMenu: MenuItem[] = [
                     { key: "fpe/keys/create", label: "Create" },
                     { key: "fpe/keys/export", label: "Export" },
                     { key: "fpe/keys/import", label: "Import" },
+                    { key: "fpe/keys/activate", label: "Activate" },
                     { key: "fpe/keys/revoke", label: "Revoke" },
                     { key: "fpe/keys/destroy", label: "Destroy" },
                 ],
@@ -226,6 +259,7 @@ const baseMenu: MenuItem[] = [
             { key: "secret-data/create", label: "Create" },
             { key: "secret-data/export", label: "Export" },
             { key: "secret-data/import", label: "Import" },
+            { key: "secret-data/activate", label: "Activate" },
             { key: "secret-data/revoke", label: "Revoke" },
             { key: "secret-data/destroy", label: "Destroy" },
         ],
@@ -262,9 +296,12 @@ const baseMenu: MenuItem[] = [
                     { key: "certificates/certs/recertify", label: "ReCertify" },
                     { key: "certificates/certs/export", label: "Export" },
                     { key: "certificates/certs/import", label: "Import" },
+                    { key: "certificates/certs/activate", label: "Activate" },
                     { key: "certificates/certs/revoke", label: "Revoke" },
                     { key: "certificates/certs/destroy", label: "Destroy" },
                     { key: "certificates/certs/validate", label: "Validate" },
+                    { key: "certificates/certs/generate-crl", label: "Download CRL" },
+                    { key: "certificates/certs/generate-csr", label: "Generate CSR" },
                 ],
             },
             { key: "certificates/encrypt", label: "Encrypt" },
@@ -292,14 +329,50 @@ const baseMenu: MenuItem[] = [
             { key: "access-rights/list", label: "List" },
             { key: "access-rights/owned", label: "Owned" },
             { key: "access-rights/obtained", label: "Obtained" },
-            { key: "access-rights/crypto-officer", label: "Crypto Officer" },
+            { key: "access-rights/crypto-officer", label: "Crypto Officer", feature: "crypto_officer" },
         ],
     },
     {
         key: "hsm-status",
+        feature: "hsm",
         label: "HSM Status",
         icon: <UsbOutlined />,
         collapsedlabel: "HSM",
+    },
+    {
+        key: "server-health",
+        label: "Server Health",
+        icon: <MedicineBoxOutlined />,
+        collapsedlabel: "Health",
+    },
+    {
+        key: "support-bundle",
+        feature: "crypto_officer",
+        label: "Support Bundle",
+        icon: <CustomerServiceOutlined />,
+        collapsedlabel: "Support",
+    },
+    {
+        key: "kv-secrets",
+        feature: "kv",
+        label: "Secrets (KV)",
+        icon: <DatabaseOutlined />,
+        collapsedlabel: "KV",
+    },
+    {
+        key: "ssh",
+        label: "SSH",
+        icon: <SafetyCertificateOutlined />,
+        children: [
+            { key: "ssh/certificate", label: "Certificate" },
+            { key: "ssh/ca", label: "CA & Roles" },
+        ],
+    },
+    {
+        key: "generate-password",
+        label: "Generate Password",
+        icon: <LockOutlined />,
+        collapsedlabel: "PWD",
     },
     {
         key: "hyperscalers",
@@ -329,6 +402,7 @@ const baseMenu: MenuItem[] = [
             },
             {
                 key: "google-cse",
+                feature: "google_cse",
                 label: "Google CSE",
                 icon: <GoogleOutlined />,
                 collapsedlabel: "CSE",
@@ -351,16 +425,32 @@ const covercryptSection: MenuItem = {
                 { key: "cc/keys/create-user-key", label: "Create User Key" },
                 { key: "cc/keys/export", label: "Export" },
                 { key: "cc/keys/import", label: "Import" },
+                { key: "cc/keys/activate", label: "Activate" },
                 { key: "cc/keys/revoke", label: "Revoke" },
                 { key: "cc/keys/destroy", label: "Destroy" },
             ],
         },
         { key: "cc/encrypt", label: "Encrypt" },
         { key: "cc/decrypt", label: "Decrypt" },
+        { key: "cc/access-structure", label: "Access Structure" },
     ],
 };
 
-export function getMenuItems(options?: { enableCovercrypt?: boolean; pqcLabel?: string; isFips?: boolean }): MenuItem[] {
+function filterFeatures(menu: MenuItem[], features: UiFeatures | null | undefined): MenuItem[] {
+    return menu.flatMap((item) => {
+        if (item.feature && (features === null || features?.[item.feature] === false)) return [];
+        if (!item.children) return [item];
+        const children = filterFeatures(item.children, features);
+        return children.length > 0 ? [{ ...item, children }] : [];
+    });
+}
+
+export function getMenuItems(options?: {
+    enableCovercrypt?: boolean;
+    pqcLabel?: string;
+    isFips?: boolean;
+    features?: UiFeatures | null;
+}): MenuItem[] {
     const enableCc = options?.enableCovercrypt ?? true;
     const pqcLabel = options?.pqcLabel ?? "PQC";
     const isFips = options?.isFips ?? false;
@@ -372,10 +462,10 @@ export function getMenuItems(options?: { enableCovercrypt?: boolean; pqcLabel?: 
         return item;
     });
 
-    // Hide PQC, MAC, FPE, and Tokenize/Anonymize in FIPS mode (not approved / not available in FIPS build)
-    // Rotation Policy for PQC is removed automatically since it lives inside the PQC item.
+    // Hide OpenPGP, FPE, and Tokenize/Anonymize in FIPS mode (not available in the FIPS build).
+    // MAC (HMAC) and PQC (ML-KEM, ML-DSA, SLH-DSA, X25519MLKEM768) are available in FIPS mode and stay visible.
     if (isFips) {
-        menu = menu.filter((item) => item.key !== "pqc" && item.key !== "mac" && item.key !== "fpe" && item.key !== "tokenize");
+        menu = menu.filter((item) => item.key !== "pgp" && item.key !== "fpe" && item.key !== "tokenize");
     }
 
     // Insert Covercrypt immediately after PQC so Hyperscalers stays last
@@ -388,5 +478,5 @@ export function getMenuItems(options?: { enableCovercrypt?: boolean; pqcLabel?: 
         }
     }
 
-    return menu;
+    return filterFeatures(menu, options?.features);
 }

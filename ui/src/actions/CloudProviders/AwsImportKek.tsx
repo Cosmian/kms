@@ -3,7 +3,7 @@ import { Button, Card, Form, Input, Select, Space, Tabs, Upload } from "antd";
 import React, { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import ExternalLink from "../../components/common/ExternalLink";
-import { sendKmipRequest } from "../../utils/utils";
+import { docsUrl, sendKmipRequest } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 
@@ -69,19 +69,14 @@ const ImportAwsKekForm: React.FC = () => {
                 return t("awsImportKek.provideKek");
             }
 
-            const request = wasm.import_ttlv_request(
-                values.keyId || null, // Custom key ID
-                kekData, // Key bytes
-                kekFormat, // Format type
-                null, // Public key ID
-                null, // Private key ID
-                null, // Certificate ID
-                false, // Unwrap flag
-                true, // Replace existing
+            const request = wasm.import_ttlv_request(kekData, {
+                unique_identifier: values.keyId || null, // Custom key ID
+                key_format: kekFormat, // Format type
+                unwrap: false,
+                replace_existing: true,
                 tags,
-                keyUsage, // Key usage
-                null, // Wrapping key ID
-            );
+                key_usage: keyUsage,
+            });
 
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
@@ -110,7 +105,7 @@ const ImportAwsKekForm: React.FC = () => {
                     <div className="text-blue-800 dark:text-blue-300 text-sm space-y-2">
                         <p>
                             <Trans ns="actions" i18nKey="awsImportKek.byokScripts" components={{ strong: <strong /> }} />{" "}
-                            <ExternalLink href="https://docs.cosmian.com/key_management_system/aws/byok/#automated-byok-scripts">
+                            <ExternalLink href={docsUrl("integrations/cloud_providers/aws/byok", "automated-byok-scripts")}>
                                 {t("awsImportKek.learnMore")}
                             </ExternalLink>
                             .
@@ -138,15 +133,10 @@ const ImportAwsKekForm: React.FC = () => {
                                         >
                                             <Upload
                                                 beforeUpload={(file) => {
-                                                    const reader = new FileReader();
-                                                    reader.onload = (e) => {
-                                                        const content = e.target?.result;
-                                                        if (content instanceof ArrayBuffer) {
-                                                            const bytes = new Uint8Array(content);
-                                                            form.setFieldsValue({ kekFile: bytes });
-                                                        }
-                                                    };
-                                                    reader.readAsArrayBuffer(file);
+                                                    void file.arrayBuffer().then((content) => {
+                                                        const bytes = new Uint8Array(content);
+                                                        form.setFieldsValue({ kekFile: bytes });
+                                                    });
                                                     return false;
                                                 }}
                                                 maxCount={1}

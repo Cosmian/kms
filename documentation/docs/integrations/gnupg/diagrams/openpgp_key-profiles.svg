@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="340" viewBox="0 0 820 340" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">OpenPGP key profiles: Ed25519 (default) and RSA</title>
+  <desc id="d">Two profiles. Ed25519 profile (default): a primary Ed25519 key that certifies and signs, followed by a Curve25519 ECDH encryption subkey. RSA profile: a primary RSA 2048, 3072 or 4096 key that certifies and signs, followed by an RSA encryption subkey. The User ID packet from pgp-user-id attaches to each primary key.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="16" y="128" width="128" height="84" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="216" y="52" width="184" height="92" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="568" y="52" width="208" height="92" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="216" y="220" width="184" height="92" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="568" y="220" width="208" height="92" rx="10"/>
+    </clipPath>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="184" y="16" width="620" height="148" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="196" y="36" fill="#f14611">ED25519 PROFILE (DEFAULT)</text>
+    <rect class="zone" x="184" y="184" width="620" height="148" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="196" y="204" fill="#1565c0">RSA PROFILE</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M400 98L568 98" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M400 266L568 266" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M144 170L164 170Q172 170 172 162L172 106Q172 98 180 98L216 98" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M144 170L164 170Q172 170 172 178L172 258Q172 266 180 266L216 266" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="128" width="128" height="84" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="128" width="128" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-doc" x="70" y="143" width="20" height="20"/>
+    <text class="t" x="80" y="180" text-anchor="middle">User ID packet</text>
+    <text class="s" x="80" y="196" text-anchor="middle">from pgp-user-id</text>
+    <rect x="216" y="52" width="184" height="92" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="216" y="52" width="184" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-key" x="241" y="90" width="20" height="20"/>
+    <text class="t" x="269" y="89">Primary key</text>
+    <text class="s" x="269" y="105">Ed25519</text>
+    <text class="s" x="269" y="121">certify and sign</text>
+    <rect x="568" y="52" width="208" height="92" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="568" y="52" width="208" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-key" x="608" y="90" width="20" height="20"/>
+    <text class="t" x="636" y="89">Subkey</text>
+    <text class="s" x="636" y="105">Curve25519 ECDH</text>
+    <text class="s" x="636" y="121">encrypt</text>
+    <rect x="216" y="220" width="184" height="92" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="216" y="220" width="184" height="4" fill="#1565c0" clip-path="url(#c4)"/>
+    <use href="#i-key" x="221" y="258" width="20" height="20"/>
+    <text class="t" x="249" y="257">Primary key</text>
+    <text class="s" x="249" y="273">RSA 2048 / 3072 / 4096</text>
+    <text class="s" x="249" y="289">certify and sign</text>
+    <rect x="568" y="220" width="208" height="92" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="568" y="220" width="208" height="4" fill="#1565c0" clip-path="url(#c5)"/>
+    <use href="#i-key" x="635" y="258" width="20" height="20"/>
+    <text class="t" x="663" y="257">Subkey</text>
+    <text class="s" x="663" y="273">RSA</text>
+    <text class="s" x="663" y="289">encrypt</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

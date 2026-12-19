@@ -1,4 +1,3 @@
-#![allow(clippy::print_stdout)]
 //! These tests are gated behind the HSM feature flag. They require a running KMS-HSM server.
 //! Configure the client file at the location indicated by `KSM_HSM_CLIENT_CONF` with the appropriate content
 //! then run the tests with the following command:
@@ -18,6 +17,9 @@ use crate::error::result::CosmianResult;
 use crate::tests::hsm::encrypt_decrypt::{test_rsa_pkcs_oaep, test_rsa_pkcs_v15};
 
 mod encrypt_decrypt;
+#[cfg(all(feature = "non-fips", not(target_os = "windows")))]
+// same cfg as the force_save_kms_cli_config helper it uses
+mod key_distribution;
 mod multi_softhsm2;
 mod rekey;
 mod revoke_destroy;

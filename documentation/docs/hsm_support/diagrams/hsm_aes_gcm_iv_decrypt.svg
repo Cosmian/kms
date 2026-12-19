@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="726" viewBox="0 0 820 726" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">AES-GCM decryption with the message API or the classic path</title>
+  <desc id="d">Eviden KMS splits the frame into IV, ciphertext and tag; a frame shorter than 28 bytes is an error. If the profile supports the message API and nothing was refused earlier, it calls C_MessageDecryptInit: when refused as unsupported the refusal is remembered and the classic C_DecryptInit and C_Decrypt are used; when accepted C_DecryptMessage runs once and is never retried. Otherwise the classic path is used directly.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="34" y="214" width="752" height="332" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M34 214h39.2v14l-8 8h-31.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="34" y1="430" x2="786" y2="430" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <rect x="26" y="142" width="768" height="542" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M26 142h39.2v14l-8 8h-31.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="26" y1="552" x2="794" y2="552" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line class="life" x1="140" y1="68" x2="140" y2="702"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="702"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 96L168 96Q176 96 176 104L176 110Q176 118 168 118L142 118" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 186L680 186" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 258L140 258" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 302L168 302Q176 302 176 310L176 316Q176 324 168 324L142 324" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 362L680 362" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 406L140 406" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 472L680 472" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 516L140 516" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 610L680 610" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 654L140 654" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="88" y="34" width="20" height="20"/>
+    <text class="t" x="116" y="49">Eviden KMS</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#37474f" clip-path="url(#c2)"/>
+    <use href="#i-hsm" x="655" y="34" width="20" height="20"/>
+    <text class="t" x="683" y="49">HSM</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="184.0" y="100">Split the frame into IV, ciphertext and tag</text>
+    <text class="lbl" x="184.0" y="116">(shorter than 28 bytes: error)</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
+    <text class="lbl" x="410.0" y="178" text-anchor="middle">C_MessageDecryptInit (CKM_AES_GCM)</text>
+    <text class="lbl" x="410.0" y="250" text-anchor="middle">error</text>
+    <text class="lbl" x="184.0" y="306">Remember the refusal for this slot</text>
+    <circle cx="118" cy="302" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="306" text-anchor="middle">4</text>
+    <text class="lbl" x="410.0" y="338" text-anchor="middle">C_DecryptInit and C_Decrypt</text>
+    <text class="lbl" x="410.0" y="354" text-anchor="middle">(classic, IV from the frame)</text>
+    <circle cx="118" cy="362" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="366" text-anchor="middle">5</text>
+    <text class="lbl" x="410.0" y="398" text-anchor="middle">plaintext, or an authentication error</text>
+    <circle cx="702" cy="406" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="410" text-anchor="middle">6</text>
+    <text class="lbl" x="410.0" y="464" text-anchor="middle">C_DecryptMessage (stored IV, detached tag)</text>
+    <text class="lbl" x="410.0" y="508" text-anchor="middle">plaintext, or an authentication error, never retried</text>
+    <circle cx="702" cy="516" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="520" text-anchor="middle">8</text>
+    <text class="zl" x="42" y="230">ALT</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="81.2" y="230">[Init refused as unsupported]</text>
+    <circle cx="702" cy="258" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="262" text-anchor="middle">3</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="42" y="446">[Init accepted]</text>
+    <circle cx="118" cy="472" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="476" text-anchor="middle">7</text>
+    <text class="lbl" x="410.0" y="586" text-anchor="middle">C_DecryptInit and C_Decrypt</text>
+    <text class="lbl" x="410.0" y="602" text-anchor="middle">(classic, IV from the frame)</text>
+    <circle cx="118" cy="610" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="614" text-anchor="middle">9</text>
+    <text class="lbl" x="410.0" y="646" text-anchor="middle">plaintext, or an authentication error</text>
+    <circle cx="702" cy="654" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="658" text-anchor="middle">10</text>
+    <text class="zl" x="34" y="158">ALT</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="73.2" y="158">[Profile has supports_message, five message-decrypt functions resolved, no earlier refusal]</text>
+    <circle cx="118" cy="186" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="190" text-anchor="middle">2</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="34" y="568">[Message API not usable]</text>
+  </g>
+</svg>

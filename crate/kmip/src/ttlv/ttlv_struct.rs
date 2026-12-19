@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 
 use super::{
     TTLVBytesDeserializer, TTLVBytesSerializer, enum_lookup::lookup_enum_code_for_tag,
-    error::TtlvError, kmip_big_int::KmipBigInt,
+    error::TtlvError, kmip_big_int::KmipBigInt, wire::encoded_len,
 };
 use crate::{KmipResultHelper, kmip_1_4, kmip_2_1};
 
@@ -14,10 +14,52 @@ pub enum KmipFlavor {
     Kmip2,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+use std::borrow::Cow;
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct TTLV {
-    pub tag: String,
+    pub tag: Cow<'static, str>,
     pub value: TTLValue,
+}
+
+/// Leaf tags whose value is a secret even when it is a `TextString`. `LinkedObjectIdentifier` is
+/// there because the target of a `PKCS12PasswordLink` is the PKCS#12 password (or the id of the
+/// secret holding it) and a leaf does not know the type of the link it belongs to. Likewise
+/// `UniqueIdentifier`: a PKCS#12 export carries the PKCS#12 password in that of its
+/// `EncryptionKeyInformation`, and the deserializer traces children on their own.
+const SECRET_LEAF_TAGS: [&str; 6] = [
+    "Password",
+    "OneTimePassword",
+    "HashedPassword",
+    "TicketValue",
+    "LinkedObjectIdentifier",
+    "UniqueIdentifier",
+];
+
+/// `Debug` never prints the value of a secret leaf tag, on top of the `ByteString`/`BigInteger`
+/// redaction of [`TTLValue`]. A whole incoming request is traced with `{:?}` by the deserializer,
+/// so this keeps credentials out of trace logs.
+impl std::fmt::Debug for TTLV {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut d = f.debug_struct("TTLV");
+        d.field("tag", &self.tag);
+        if SECRET_LEAF_TAGS.contains(&&*self.tag) && !matches!(self.value, TTLValue::Structure(_)) {
+            d.field("value", &format_args!("<redacted>"));
+        } else {
+            d.field("value", &self.value);
+        }
+        d.finish()
+    }
+}
+
+impl TTLV {
+    /// Constructs a TTLV node with a borrowed static tag.
+    #[must_use]
+    pub const fn with_tag(tag: &'static str, value: TTLValue) -> Self {
+        Self {
+            tag: Cow::Borrowed(tag),
+            value,
+        }
+    }
 }
 
 impl TTLV {
@@ -59,17 +101,29 @@ impl TTLV {
             }
             i += 8;
         }
+        if major == i32::MAX || minor == i32::MAX {
+            return Err(TtlvError::from(
+                "No Protocol Version Major and Minor found in the TTLV message",
+            ));
+        }
         Ok((major, minor))
     }
 
     pub fn to_bytes(&self, kmip_flavor: KmipFlavor) -> Result<Vec<u8>, TtlvError> {
-        let mut writer = Vec::new();
+        let len = encoded_len(self);
+        let mut writer = Vec::with_capacity(len);
         match kmip_flavor {
             KmipFlavor::Kmip1 => TTLVBytesSerializer::new(&mut writer)
                 .write_ttlv::<kmip_1_4::kmip_types::Tag>(self)?,
             KmipFlavor::Kmip2 => TTLVBytesSerializer::new(&mut writer)
                 .write_ttlv::<kmip_2_1::kmip_types::Tag>(self)?,
         }
+        // Every wire round-trip test exercises this: the Structure length fields rely on it.
+        debug_assert_eq!(
+            writer.len(),
+            len,
+            "encoded_len disagrees with the bytes written"
+        );
         Ok(writer)
     }
 
@@ -100,7 +154,7 @@ impl TTLV {
                     if let Some((code, canonical)) = lookup_enum_code_for_tag(&en.name, &self.tag) {
                         en.value = code;
                         if !canonical.is_empty() {
-                            en.name = canonical.to_owned();
+                            en.name = canonical.into();
                         }
                     }
                 }
@@ -115,7 +169,7 @@ impl TTLV {
     }
 }
 
-#[derive(Debug, Clone, Eq)]
+#[derive(Clone, Eq)]
 pub enum TTLValue {
     Structure(Vec<TTLV>),
     Integer(i32),
@@ -128,6 +182,26 @@ pub enum TTLValue {
     DateTime(OffsetDateTime),
     Interval(u32),
     DateTimeExtended(i128),
+}
+
+/// `Debug` never prints `ByteString` / `BigInteger` content: it is whatever the client sent
+/// (keys, plaintext, IVs). `TextString` is printed as is.
+impl std::fmt::Debug for TTLValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Structure(v) => f.debug_tuple("Structure").field(v).finish(),
+            Self::Integer(v) => f.debug_tuple("Integer").field(v).finish(),
+            Self::LongInteger(v) => f.debug_tuple("LongInteger").field(v).finish(),
+            Self::BigInteger(_) => f.write_str("BigInteger(<redacted>)"),
+            Self::Enumeration(v) => f.debug_tuple("Enumeration").field(v).finish(),
+            Self::Boolean(v) => f.debug_tuple("Boolean").field(v).finish(),
+            Self::TextString(v) => f.debug_tuple("TextString").field(v).finish(),
+            Self::ByteString(v) => write!(f, "ByteString(<{} bytes>)", v.len()),
+            Self::DateTime(v) => f.debug_tuple("DateTime").field(v).finish(),
+            Self::Interval(v) => f.debug_tuple("Interval").field(v).finish(),
+            Self::DateTimeExtended(v) => f.debug_tuple("DateTimeExtended").field(v).finish(),
+        }
+    }
 }
 
 impl Default for TTLValue {
@@ -160,7 +234,7 @@ impl PartialEq for TTLValue {
 #[derive(Clone)]
 pub struct KmipEnumerationVariant {
     pub value: u32,
-    pub name: String,
+    pub name: Cow<'static, str>,
 }
 
 impl Debug for KmipEnumerationVariant {
@@ -191,6 +265,8 @@ impl PartialEq for KmipEnumerationVariant {
 }
 impl Eq for KmipEnumerationVariant {}
 
+#[derive(strum::FromRepr)]
+#[repr(u8)]
 pub enum TtlvType {
     Structure = 0x01,
     Integer = 0x02,
@@ -228,19 +304,43 @@ impl TryFrom<u8> for TtlvType {
     type Error = TtlvError;
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x01 => Ok(Self::Structure),
-            0x02 => Ok(Self::Integer),
-            0x03 => Ok(Self::LongInteger),
-            0x04 => Ok(Self::BigInteger),
-            0x05 => Ok(Self::Enumeration),
-            0x06 => Ok(Self::Boolean),
-            0x07 => Ok(Self::TextString),
-            0x08 => Ok(Self::ByteString),
-            0x09 => Ok(Self::DateTime),
-            0x0A => Ok(Self::Interval),
-            0x0B => Ok(Self::DateTimeExtended),
-            _ => Err(TtlvError::from(format!("Invalid type byte: {value}"))),
+        Self::from_repr(value).ok_or_else(|| TtlvError::from(format!("Invalid type byte: {value}")))
+    }
+}
+
+#[cfg(test)]
+mod debug_redaction_tests {
+    use super::{TTLV, TTLValue};
+
+    /// A credential traced with `{:?}` (the deserializer traces the whole request) must not show
+    /// any of its secrets.
+    #[test]
+    fn debug_hides_credential_secrets() {
+        let ttlv = TTLV {
+            tag: "Credential".into(),
+            value: TTLValue::Structure(vec![
+                TTLV {
+                    tag: "Username".into(),
+                    value: TTLValue::TextString("alice".to_owned()),
+                },
+                TTLV {
+                    tag: "Password".into(),
+                    value: TTLValue::TextString("SECRET-MARKER".to_owned()),
+                },
+                TTLV {
+                    tag: "OneTimePassword".into(),
+                    value: TTLValue::TextString("SECRET-MARKER".to_owned()),
+                },
+                TTLV {
+                    tag: "HashedPassword".into(),
+                    value: TTLValue::ByteString(b"SECRET-MARKER".to_vec()),
+                },
+            ]),
+        };
+        for shown in [format!("{ttlv:?}"), format!("{ttlv:#?}")] {
+            assert!(!shown.contains("SECRET-MARKER"), "{shown}");
+            assert!(!shown.contains("83, 69, 67, 82"), "{shown}");
+            assert!(shown.contains("alice"), "{shown}");
         }
     }
 }

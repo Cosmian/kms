@@ -19,8 +19,9 @@ VERSION="${1:?Usage: extract_changelog.sh <version> [changelog_file] [output_fil
 CHANGELOG="${2:-CHANGELOG.md}"
 OUTPUT="${3:-/tmp/release_notes.md}"
 
-NOTES=$(awk \
-  "/^## \[$VERSION\]/{found=1; next} found && /^## \[/{exit} found{print}" \
+# The version reaches awk as data (-v), never inside the program: a tag name is attacker-chosen text.
+NOTES=$(awk -v heading="## [$VERSION]" \
+  'index($0, heading) == 1 {found=1; next} found && /^## \[/ {exit} found {print}' \
   "$CHANGELOG")
 
 if [ -z "$NOTES" ]; then

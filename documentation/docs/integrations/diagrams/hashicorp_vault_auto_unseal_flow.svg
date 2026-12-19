@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="600" viewBox="0 0 820 600" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Vault auto-unseal through the Eviden KMS transit engine</title>
+  <desc id="d">Vault runs operator init, then encrypts its root key with PUT /v1/transit/encrypt/vault-autounseal using an X-Vault-Token. The KMS looks the token up on the auth-verifier, which returns the key owner, and answers with vault:v1 wrapped ciphertext. Vault stores the wrapped root key. After a restart Vault calls transit decrypt, receives the root key in base64 and is unsealed.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="25" y="16" width="200" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="370" y="16" width="200" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="600" y="16" width="200" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="125" y1="68" x2="125" y2="576"/>
+    <line class="life" x1="470" y1="68" x2="470" y2="576"/>
+    <line class="life" x1="700" y1="68" x2="700" y2="576"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M125 164L470 164" marker-end="url(#ah)"/>
+    <path class="edge" d="M470 208L700 208" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M700 252L470 252" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M470 296L125 296" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M125 444L470 444" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M470 488L125 488" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="50.3" y="84" width="149.4" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="23.9" y="328" width="202.2" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="89.9" y="380" width="70.2" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="86.6" y="520" width="76.8" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="25" y="16" width="200" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="25" y="16" width="200" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-server" x="54" y="34" width="20" height="20"/>
+    <text class="t" x="82" y="49">HashiCorp Vault</text>
+    <rect x="370" y="16" width="200" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="370" y="16" width="200" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="413" y="34" width="20" height="20"/>
+    <text class="t" x="441" y="41">Eviden KMS</text>
+    <text class="s" x="441" y="57">(/v1/transit)</text>
+    <rect x="600" y="16" width="200" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="600" y="16" width="200" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-shield" x="637" y="34" width="20" height="20"/>
+    <text class="t" x="665" y="49">auth-verifier</text>
+  </g>
+  <g id="labels">
+    <text class="nt" x="125" y="106" text-anchor="middle">vault operator init</text>
+    <rect x="156.5" y="129" width="282" height="15" fill="#fff" fill-opacity=".92"/>
+    <rect x="249.65" y="145" width="95.7" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="297.5" y="140" text-anchor="middle">PUT /v1/transit/encrypt/vault-autounseal</text>
+    <text class="lbl" x="297.5" y="156" text-anchor="middle">X-Vault-Token</text>
+    <circle cx="103" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="103" y="168" text-anchor="middle">1</text>
+    <rect x="488.85" y="189" width="192.3" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="585.0" y="200" text-anchor="middle">GET /auth/token/lookup-self</text>
+    <circle cx="448" cy="208" r="10" fill="#f14611"/>
+    <text class="num" x="448" y="212" text-anchor="middle">2</text>
+    <rect x="519.9" y="233" width="130.2" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="585.0" y="244" text-anchor="middle">entity (key owner)</text>
+    <circle cx="722" cy="252" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="256" text-anchor="middle">3</text>
+    <rect x="159.95" y="277" width="275.1" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="297.5" y="288" text-anchor="middle">vault:v1:base64(nonce, ciphertext, tag)</text>
+    <circle cx="492" cy="296" r="10" fill="#f14611"/>
+    <text class="num" x="492" y="300" text-anchor="middle">4</text>
+    <text class="nt" x="125" y="350" text-anchor="middle">stores the wrapped root key</text>
+    <text class="nt" x="125" y="402" text-anchor="middle">restart</text>
+    <rect x="156.5" y="425" width="282" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="297.5" y="436" text-anchor="middle">PUT /v1/transit/decrypt/vault-autounseal</text>
+    <circle cx="103" cy="444" r="10" fill="#f14611"/>
+    <text class="num" x="103" y="448" text-anchor="middle">5</text>
+    <rect x="235.85" y="469" width="123.3" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="297.5" y="480" text-anchor="middle">root key (base64)</text>
+    <circle cx="492" cy="488" r="10" fill="#f14611"/>
+    <text class="num" x="492" y="492" text-anchor="middle">6</text>
+    <text class="nt" x="125" y="542" text-anchor="middle">unsealed</text>
+  </g>
+</svg>

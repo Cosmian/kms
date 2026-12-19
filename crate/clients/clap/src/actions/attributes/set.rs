@@ -1,6 +1,6 @@
-use std::{convert::TryFrom, fmt::Display};
+use std::convert::TryFrom;
 
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use cosmian_kms_client::{
     KmsClient,
     cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier,
@@ -8,90 +8,26 @@ use cosmian_kms_client::{
         kmip_attributes::Attribute,
         kmip_operations::{SetAttribute, SetAttributeResponse},
         kmip_types::{
-            self, CryptographicAlgorithm, Link, LinkType, LinkedObjectIdentifier, Name, NameType,
-            VendorAttribute, VendorAttributeValue,
+            self, Link, LinkType, LinkedObjectIdentifier, Name, NameType, VendorAttribute,
+            VendorAttributeValue,
         },
     },
-    reexport::cosmian_kms_client_utils::import_utils::{KeyUsage, build_usage_mask_from_key_usage},
+    reexport::cosmian_kms_client_utils::{
+        create_utils::unix_seconds_to_datetime,
+        import_utils::{KeyUsage, build_usage_mask_from_key_usage},
+        locate_utils::{
+            VENDOR_ATTRIBUTE_TYPES, parse_vendor_attribute, parse_vendor_attribute_value,
+        },
+    },
 };
 use cosmian_logger::{info, trace};
 use serde::Deserialize;
-use strum::EnumIter;
-use time::OffsetDateTime;
 
 use crate::{
     actions::{console, labels::ATTRIBUTE_ID, shared::get_key_uid},
     cli_bail,
     error::result::KmsCliResult,
 };
-
-#[derive(ValueEnum, Clone, Copy, Debug, EnumIter)]
-pub enum CCryptographicAlgorithm {
-    AES,
-    /// This is `CKM_RSA_PKCS_OAEP` from PKCS#11
-    /// see <https://docs.oasis-open.org/pkcs11/pkcs11-curr/v2.40/cos01/pkcs11-curr-v2.40-cos01.html>#_Toc408226895
-    /// To use  `CKM_RSA_AES_KEY_WRAP` from PKCS#11, use and RSA key with AES as the algorithm
-    /// See <https://docs.oasis-open.org/pkcs11/pkcs11-curr/v2.40/cos01/pkcs11-curr-v2.40-cos01.html>#_Toc408226908
-    RSA,
-    ECDSA,
-    ECDH,
-    EC,
-    Chacha20,
-    Chacha20Poly1305,
-    SHA3224,
-    SHA3256,
-    SHA3384,
-    SHA3512,
-    Ed25519,
-    Ed448,
-    Covercrypt,
-    CovercryptBulk,
-}
-
-impl Display for CCryptographicAlgorithm {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let value = match self {
-            Self::AES => "aes",
-            Self::RSA => "rsa",
-            Self::ECDSA => "ecdsa",
-            Self::ECDH => "ecdh",
-            Self::EC => "ec",
-            Self::Chacha20 => "chacha20",
-            Self::Chacha20Poly1305 => "chacha20-poly1305",
-            Self::SHA3224 => "sha3224",
-            Self::SHA3256 => "sha3256",
-            Self::SHA3384 => "sha3384",
-            Self::SHA3512 => "sha3512",
-            Self::Ed25519 => "ed25519",
-            Self::Ed448 => "ed448",
-            Self::Covercrypt => "covercrypt",
-            Self::CovercryptBulk => "covercrypt-bulk",
-        };
-        write!(f, "{value}")
-    }
-}
-
-impl From<CCryptographicAlgorithm> for CryptographicAlgorithm {
-    fn from(value: CCryptographicAlgorithm) -> Self {
-        match value {
-            CCryptographicAlgorithm::AES => Self::AES,
-            CCryptographicAlgorithm::RSA => Self::RSA,
-            CCryptographicAlgorithm::ECDSA => Self::ECDSA,
-            CCryptographicAlgorithm::ECDH => Self::ECDH,
-            CCryptographicAlgorithm::EC => Self::EC,
-            CCryptographicAlgorithm::Chacha20 => Self::ChaCha20,
-            CCryptographicAlgorithm::Chacha20Poly1305 => Self::ChaCha20Poly1305,
-            CCryptographicAlgorithm::SHA3224 => Self::SHA3224,
-            CCryptographicAlgorithm::SHA3256 => Self::SHA3256,
-            CCryptographicAlgorithm::SHA3384 => Self::SHA3384,
-            CCryptographicAlgorithm::SHA3512 => Self::SHA3512,
-            CCryptographicAlgorithm::Ed25519 => Self::Ed25519,
-            CCryptographicAlgorithm::Ed448 => Self::Ed448,
-            CCryptographicAlgorithm::Covercrypt => Self::CoverCrypt,
-            CCryptographicAlgorithm::CovercryptBulk => Self::CoverCryptBulk,
-        }
-    }
-}
 
 #[derive(Parser, Deserialize, Default, Debug, Clone, PartialEq, Eq)]
 pub struct VendorAttributeCli {
@@ -101,9 +37,27 @@ pub struct VendorAttributeCli {
     /// The attribute name.
     #[clap(long, short = 'n', requires = "vendor_identification")]
     pub attribute_name: Option<String>,
-    /// The attribute value (in hex format).
+    /// The attribute value, in the format of `--attribute-type`.
     #[clap(long, requires = "vendor_identification")]
     pub attribute_value: Option<String>,
+    /// The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`.
+    #[clap(
+        long,
+        requires = "vendor_identification",
+        default_value = "bytes",
+        value_parser = clap::builder::PossibleValuesParser::new(VENDOR_ATTRIBUTE_TYPES)
+    )]
+    pub attribute_type: String,
+}
+
+impl VendorAttributeCli {
+    fn value(&self) -> Result<VendorAttributeValue, crate::error::KmsCliError> {
+        parse_vendor_attribute_value(
+            &self.attribute_type,
+            self.attribute_value.as_deref().unwrap_or_default(),
+        )
+        .map_err(crate::error::KmsCliError::InvalidRequest)
+    }
 }
 
 impl TryFrom<&VendorAttributeCli> for Attribute {
@@ -116,9 +70,7 @@ impl TryFrom<&VendorAttributeCli> for Attribute {
                 .clone()
                 .unwrap_or_default(),
             attribute_name: vendor_attribute.attribute_name.clone().unwrap_or_default(),
-            attribute_value: VendorAttributeValue::ByteString(hex::decode(
-                vendor_attribute.attribute_value.clone().unwrap_or_default(),
-            )?),
+            attribute_value: vendor_attribute.value()?,
         };
         Ok(Self::VendorAttribute(vendor_attribute))
     }
@@ -134,9 +86,7 @@ impl TryFrom<&VendorAttributeCli> for VendorAttribute {
                 .clone()
                 .unwrap_or_default(),
             attribute_name: vendor_attribute.attribute_name.clone().unwrap_or_default(),
-            attribute_value: VendorAttributeValue::ByteString(hex::decode(
-                vendor_attribute.attribute_value.clone().unwrap_or_default(),
-            )?),
+            attribute_value: vendor_attribute.value()?,
         };
         Ok(vendor_attribute)
     }
@@ -154,17 +104,14 @@ pub struct SetOrDeleteAttributes {
     #[clap(long = "tag", short = 't', value_name = "TAG", group = "id-tags")]
     pub tags: Option<Vec<String>>,
 
-    /// Set the activation date of the key. Epoch time (or Unix time) in milliseconds.
+    /// Set the activation date of the key. Unix time in seconds (UTC).
     #[clap(long, short = 'd')]
     pub activation_date: Option<i64>,
 
-    /// The cryptographic algorithm used by the key.
-    #[clap(long, short = 'a')]
-    pub cryptographic_algorithm: Option<CCryptographicAlgorithm>,
-
-    /// The length of the cryptographic key.
+    /// Set the deactivation date of the key. Unix time in seconds (UTC).
+    /// Once it has passed, the object becomes Deactivated and can no longer protect data.
     #[clap(long)]
-    pub cryptographic_length: Option<i32>,
+    pub deactivation_date: Option<i64>,
 
     /// The key usage. Add multiple times to specify multiple key usages.
     #[clap(long, short = 'u')]
@@ -211,6 +158,19 @@ pub struct SetOrDeleteAttributes {
 
     #[clap(flatten)]
     pub vendor_attributes: Option<VendorAttributeCli>,
+
+    /// A custom (vendor) attribute as `VENDOR:NAME=[TYPE:]VALUE`, the compact form of
+    /// `--vendor-identification`, `--attribute-name`, `--attribute-value` and `--attribute-type`.
+    /// `TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+    /// `date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes.
+    /// To set several custom attributes, use the option multiple times.
+    #[clap(
+        long = "vendor-attribute",
+        value_name = "VENDOR:NAME=[TYPE:]VALUE",
+        value_parser = parse_vendor_attribute,
+        verbatim_doc_comment
+    )]
+    pub vendor_attribute_list: Vec<VendorAttribute>,
 }
 
 /// Push a `Link` attribute into the result vector if the field is `Some`.
@@ -230,22 +190,15 @@ impl SetOrDeleteAttributes {
         let mut result = Vec::new();
 
         if let Some(timestamp) = self.activation_date {
-            let activation_date = OffsetDateTime::from_unix_timestamp(timestamp).map_err(|e| {
-                crate::error::KmsCliError::Conversion(format!(
-                    "Could not convert {timestamp:?} to OffsetDateTime: {e:?}"
-                ))
-            })?;
-            result.push(Attribute::ActivationDate(activation_date));
+            result.push(Attribute::ActivationDate(unix_seconds_to_datetime(
+                timestamp,
+            )?));
         }
 
-        if let Some(cryptographic_algorithm) = &self.cryptographic_algorithm {
-            result.push(Attribute::CryptographicAlgorithm(
-                CryptographicAlgorithm::from(cryptographic_algorithm.to_owned()),
-            ));
-        }
-
-        if let Some(cryptographic_length) = &self.cryptographic_length {
-            result.push(Attribute::CryptographicLength(*cryptographic_length));
+        if let Some(timestamp) = self.deactivation_date {
+            result.push(Attribute::DeactivationDate(unix_seconds_to_datetime(
+                timestamp,
+            )?));
         }
 
         if let Some(key_usage) = &self.key_usage {
@@ -290,6 +243,13 @@ impl SetOrDeleteAttributes {
         if let Some(vendor_attributes) = &self.vendor_attributes {
             result.push(Attribute::try_from(vendor_attributes)?);
         }
+
+        result.extend(
+            self.vendor_attribute_list
+                .iter()
+                .cloned()
+                .map(Attribute::VendorAttribute),
+        );
 
         Ok(result)
     }
@@ -351,5 +311,56 @@ impl SetAttributesAction {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+    use cosmian_kms_client::kmip_2_1::kmip_attributes::Attribute;
+    use time::OffsetDateTime;
+
+    use super::SetAttributesAction;
+    use crate::error::result::KmsCliResult;
+
+    /// Both date flags are Unix seconds, not milliseconds.
+    #[test]
+    #[expect(clippy::panic_in_result_fn, reason = "assertions in a test")]
+    fn date_flags_are_unix_seconds() -> KmsCliResult<()> {
+        let action = SetAttributesAction::try_parse_from([
+            "set",
+            "--id",
+            "k",
+            "--activation-date",
+            "1773571883",
+            "--deactivation-date",
+            "1773575483",
+        ])
+        .map_err(|e| crate::error::KmsCliError::Conversion(e.to_string()))?;
+        let attributes = action.requested_attributes.get_attributes_from_args()?;
+        assert_eq!(
+            attributes,
+            vec![
+                Attribute::ActivationDate(
+                    OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1_773_571_883)
+                ),
+                Attribute::DeactivationDate(
+                    OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1_773_575_483)
+                ),
+            ]
+        );
+        Ok(())
+    }
+
+    /// Cryptographic Algorithm/Length are server-managed (KMIP 2.1 §4.13, §4.15):
+    /// the CLI no longer offers flags the server always rejects.
+    #[test]
+    fn read_only_cryptographic_flags_are_not_offered() {
+        for flag in ["--cryptographic-algorithm", "--cryptographic-length", "-a"] {
+            let err = SetAttributesAction::try_parse_from(["set", "--id", "k", flag, "aes"])
+                .err()
+                .map(|e| e.kind());
+            assert_eq!(err, Some(clap::error::ErrorKind::UnknownArgument), "{flag}");
+        }
     }
 }

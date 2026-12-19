@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="280" viewBox="0 0 780 280" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Benchmark architecture</title>
+  <desc id="d">A ckms load driver sends HTTP/TLS requests to the KMS server. Inside the server, KMIP 2.1 hands requests to the software crypto layer (OpenSSL 3.6.5), which persists keys in the key storage (SQLite or PostgreSQL).</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="34" y="208" width="200" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="290" y="208" width="200" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="546" y="208" width="200" height="56" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="236" height="108" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="28" y="36" fill="#1565c0">LOCAL: CKMS CLI</text>
+    <rect class="zone" x="16" y="172" width="748" height="108" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="28" y="192" fill="#f14611">KMS SERVER</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M134 108L134 208" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M234 236L290 236" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M490 236L546 236" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="34" y="52" width="200" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="41" y="70" width="20" height="20"/>
+    <text class="t" x="69" y="77">ckms load</text>
+    <text class="s" x="69" y="93">(concurrent load driver)</text>
+    <rect x="34" y="208" width="200" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="34" y="208" width="200" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="87" y="228" width="20" height="20"/>
+    <text class="t" x="115" y="235">KMIP 2.1</text>
+    <text class="s" x="115" y="251">(HTTP/TLS)</text>
+    <rect x="290" y="208" width="200" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="208" width="200" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-gear" x="319" y="228" width="20" height="20"/>
+    <text class="t" x="347" y="235">Software Crypto</text>
+    <text class="s" x="347" y="251">(OpenSSL 3.6.5)</text>
+    <rect x="546" y="208" width="200" height="56" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="546" y="208" width="200" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="569" y="228" width="20" height="20"/>
+    <text class="t" x="597" y="235">Key Storage</text>
+    <text class="s" x="597" y="251">(SQLite/PostgreSQL)</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="98" y="137" width="71" height="22" rx="9"/>
+    <text class="lbl" x="134" y="153" text-anchor="middle" fill="#1a1a1a">HTTP/TLS</text>
+  </g>
+</svg>

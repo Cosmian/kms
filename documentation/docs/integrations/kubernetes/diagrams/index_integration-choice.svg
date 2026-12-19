@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="512" viewBox="0 0 820 512" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Which Kubernetes integration to use</title>
+  <desc id="d">After deploying the KMS server with its Helm chart, if you need to encrypt all etcd Secrets use the KMS Provider Plugin (etcd at-rest encryption). Otherwise, if workloads consume secrets as mounted files use the Secrets Store CSI Driver Provider; if they need env vars or real Kubernetes Secret references use the Kubernetes Operator, which syncs KMSSecret to a k8s Secret.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M410 72L410 142" marker-end="url(#ah)"/>
+    <path class="edge" d="M540 190L600 190" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 238L410 282" marker-end="url(#ah)"/>
+    <path class="edge" d="M290 330L168 330Q160 330 160 338L160 440" marker-end="url(#ah)"/>
+    <path class="edge" d="M530 330L652 330Q660 330 660 338L660 440" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="290" y="16" width="240" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-kms" x="331" y="34" width="20" height="20"/>
+    <text class="t" x="359" y="41">Deploy KMS server</text>
+    <text class="s" x="359" y="57">(Helm chart)</text>
+    <polygon points="410,142 540,190 410,238 280,190" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="410" y="187" text-anchor="middle">Do you need to</text>
+    <text class="lbl" x="410" y="203" text-anchor="middle">encrypt all etcd Secrets?</text>
+    <polygon points="410,282 530,330 410,378 290,330" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="410" y="327" text-anchor="middle">How do workloads</text>
+    <text class="lbl" x="410" y="343" text-anchor="middle">consume secrets?</text>
+    <rect x="600" y="162" width="204" height="56" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="702" y="187" text-anchor="middle">KMS Provider Plugin</text>
+    <text class="s" x="702" y="203" text-anchor="middle">(etcd at-rest encryption)</text>
+    <rect x="20" y="440" width="280" height="56" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="160" y="465" text-anchor="middle">Secrets Store CSI Driver Provider</text>
+    <text class="s" x="160" y="481" text-anchor="middle">(files injected into pods)</text>
+    <rect x="540" y="440" width="240" height="56" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="660" y="465" text-anchor="middle">Kubernetes Operator</text>
+    <text class="s" x="660" y="481" text-anchor="middle">(KMSSecret → k8s Secret sync)</text>
+  </g>
+  <g id="labels">
+    <rect x="552" y="179" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="570" y="195" text-anchor="middle" fill="#1a7f37">Yes</text>
+    <rect x="395" y="249" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="410" y="265" text-anchor="middle" fill="#cf222e">No</text>
+    <rect class="pill" x="56" y="366" width="209" height="38" rx="9"/>
+    <text class="lbl" x="160" y="382" text-anchor="middle" fill="#1a1a1a">As mounted files</text>
+    <text class="lbl" x="160" y="398" text-anchor="middle" fill="#1a1a1a">(read from /mnt/secrets/...)</text>
+    <rect class="pill" x="548" y="366" width="223" height="38" rx="9"/>
+    <text class="lbl" x="660" y="382" text-anchor="middle" fill="#1a1a1a">As env vars or k8s Secret refs</text>
+    <text class="lbl" x="660" y="398" text-anchor="middle" fill="#1a1a1a">(require a real k8s Secret)</text>
+  </g>
+</svg>

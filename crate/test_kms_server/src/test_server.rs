@@ -1,7 +1,9 @@
 use std::{
-    env,
+    env, fs,
+    future::Future,
     net::TcpListener,
     path::{Path, PathBuf},
+    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -72,7 +74,7 @@ pub(crate) static ONCE_PQC_TLS: OnceCell<TestsContext> = OnceCell::const_new();
 /// Ensure localhost bypasses any corporate proxy for tests.
 /// When `HTTP_PROXY`/`HTTPS_PROXY` are set, add standard loopback hosts
 /// to `NO_PROXY` so local test servers are reachable.
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "std::env::set_var is unsafe in edition 2024")]
 fn ensure_no_proxy_for_localhost() {
     let has_http_proxy = env::var_os("HTTP_PROXY").is_some()
         || env::var_os("http_proxy").is_some()
@@ -116,7 +118,7 @@ fn ensure_no_proxy_for_localhost() {
 
 /// As a last resort for reliability, clear proxy env vars for the test process
 /// so localhost traffic is never sent through a corporate proxy.
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "std::env::remove_var is unsafe in edition 2024")]
 fn disable_proxies_for_tests() {
     // Only clear if a proxy is set; keep environment untouched otherwise.
     let has_proxy = env::var_os("HTTP_PROXY").is_some()
@@ -173,12 +175,14 @@ pub async fn start_test_kms_server_with_config(mut config: ClapConfig) -> &'stat
     trace!("Starting test server with config : {:#?}", config);
     ONCE.get_or_try_init(|| {
         Box::pin(async move {
-            // Allocate a dynamic port to avoid conflicts with other test servers
-            allocate_dynamic_port(&mut config)?;
+            // Allocate a dynamic port to avoid conflicts with other test servers.
+            // The returned listener is kept alive and passed to the server so
+            // the port is never released between allocation and bind.
+            let listeners = allocate_dynamic_port(&mut config)?;
             let server_params = ServerParams::try_from(config).context(
                 "Failed to create ServerParams from ClapConfig in start_default_test_kms_server",
             )?;
-            start_from_server_params(server_params).await
+            start_from_server_params(server_params, listeners).await
         })
     })
     .await
@@ -230,12 +234,165 @@ fn apply_test_db_override(config: &mut ClapConfig) {
     }
 }
 
+/// RAII guard that finalises the shared-database "clear" coordination once
+/// the winning process finishes instantiating its server: it creates the
+/// permanent-for-this-run "already cleared" marker (see
+/// [`acquire_shared_test_db_clear_lock`]) and removes the transient
+/// in-progress lock file, signalling every waiting process that the clear +
+/// bootstrap step completed and it is now safe for them to connect (without
+/// re-clearing) even if instantiation failed.
+struct DbClearLockGuard {
+    lock_path: PathBuf,
+    marker_path: PathBuf,
+}
+
+impl Drop for DbClearLockGuard {
+    fn drop(&mut self) {
+        drop(fs::write(&self.marker_path, b""));
+        drop(fs::remove_file(&self.lock_path));
+    }
+}
+
+/// In-process latch: only the *first* test-server flavor to instantiate
+/// within this process is allowed to actually clear a given shared external
+/// database; every other flavor (plain, cert-auth, JWT-auth,
+/// multi-crypto-officer, …) started later **in the same process** must
+/// leave already-inserted rows alone, even though each flavor's own TOML
+/// config independently sets `clear_database = true`.
+static DB_CLEARED_IN_PROCESS: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Cross-process **and** cross-task coordination for the shared external
+/// test databases (`PostgreSQL`, `MySQL`, Redis) selected via `KMS_TEST_DB`.
+///
+/// This crate exposes more than a dozen distinct test-server "flavors"
+/// (plain, cert-auth, JWT-auth, multi-crypto-officer, …), each behind its
+/// own `OnceCell` and each loaded from a TOML config that independently
+/// sets `clear_database = true` (every flavor expects a pristine database
+/// the first time *it* starts). Left unguarded this causes two distinct
+/// problems:
+/// - Under `cargo nextest`, every test executes in its own OS process, so
+///   each process's lazily-initialized test server independently tries to
+///   clear the exact same shared external database, racing with sibling
+///   processes' in-flight tests ("object already exists" / vanished-object
+///   failures).
+/// - Even under `cargo test` (single process), a *later* flavor — first
+///   requested only when its first test runs, potentially long after
+///   *another* flavor already bootstrapped and other tests are relying on
+///   rows it inserted — would otherwise truncate the shared tables out from
+///   under those already-running tests.
+///
+/// Coordination protocol (scoped to one shared DB kind, e.g. `postgresql`):
+/// 1. An in-process [`DB_CLEARED_IN_PROCESS`] latch ensures only the first
+///    flavor instantiated in this process is even a *candidate* to clear;
+///    every later flavor in the same process is forced to
+///    `clear_database = false` immediately, with no file I/O involved
+///    (this alone is sufficient for `cargo test`, which is single-process).
+/// 2. For cross-process coordination (`cargo nextest`, scoped to one
+///    `NEXTEST_RUN_ID`), the surviving candidate then checks a permanent
+///    "already cleared this run" marker file; if present, some sibling
+///    process already did the clearing, so it backs off to
+///    `clear_database = false`.
+/// 3. Otherwise it races other sibling processes for a transient
+///    "in-progress" lock file (atomic `create_new`). The winner keeps
+///    `clear_database = true` and proceeds; the returned guard writes the
+///    permanent marker and removes the lock once instantiation finishes
+///    (success or failure). Losers wait for either the marker to appear or
+///    the lock to disappear (winner crashed), then connect with
+///    `clear_database` forced to `false`.
+/// 4. A lock file older than the wait timeout is treated as an orphan left
+///    behind by a process that crashed before cleaning up, and is removed
+///    so a fresh run isn't blocked forever by a stale marker.
+///
+/// Deliberately synchronous (blocking `std::thread::sleep`, not
+/// `tokio::time::sleep`): this only ever blocks a "loser" process, once,
+/// right at test-server startup, and keeping it out of `.await` avoids
+/// forcing the (large) `ClapConfig` to be captured across a yield point in
+/// every caller's generated future — which otherwise trips Clippy's
+/// `large_futures` lint workspace-wide.
+fn acquire_shared_test_db_clear_lock(config: &mut ClapConfig) -> Option<DbClearLockGuard> {
+    const WAIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+    if !config.db.clear_database {
+        return None;
+    }
+    let db_kind = config.db.database_type.clone().unwrap_or_default();
+    if db_kind.is_empty() || db_kind == "sqlite" {
+        return None; // SQLite: each process already gets its own unique file/tempdir.
+    }
+
+    // Step 1: only the first flavor instantiated in this process is even a
+    // candidate to clear; every subsequent one (any flavor) backs off
+    // immediately, with no file I/O.
+    if DB_CLEARED_IN_PROCESS.set(()).is_err() {
+        config.db.clear_database = false;
+        return None;
+    }
+
+    // `cargo test`: single process, the in-process latch above is enough.
+    let Ok(run_id) = env::var("NEXTEST_RUN_ID") else {
+        return None;
+    };
+
+    // Step 2/3: cross-process coordination, scoped to this nextest run.
+    let marker_path =
+        env::temp_dir().join(format!("kms-test-db-cleared-{db_kind}-{run_id}.marker"));
+    if marker_path.exists() {
+        // A sibling process already cleared this backend for this run.
+        config.db.clear_database = false;
+        return None;
+    }
+    let lock_path = env::temp_dir().join(format!("kms-test-db-clear-{db_kind}-{run_id}.lock"));
+
+    // Best-effort clean-up of an orphaned lock from a process that crashed
+    // before removing it: if it is older than the wait timeout, nobody
+    // could still legitimately be holding it.
+    if let Ok(metadata) = fs::metadata(&lock_path)
+        && let Ok(age) = metadata
+            .modified()
+            .and_then(|m| m.elapsed().map_err(std::io::Error::other))
+        && age > WAIT_TIMEOUT
+    {
+        drop(fs::remove_file(&lock_path));
+    }
+
+    if let Ok(_lock_file) = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock_path)
+    {
+        // We are the first process this run: keep `clear_database` as
+        // configured (true) and let the caller instantiate normally.
+        Some(DbClearLockGuard {
+            lock_path,
+            marker_path,
+        })
+    } else {
+        // Another process already won the race. Wait for either the
+        // permanent marker to appear (clear + bootstrap completed) or the
+        // lock to disappear without a marker (winner crashed before
+        // finishing) — then connect without clearing ourselves.
+        let start = std::time::Instant::now();
+        while !marker_path.exists() && lock_path.exists() {
+            if start.elapsed() > WAIT_TIMEOUT {
+                // Give up waiting rather than hang forever if the
+                // winning process crashed before removing the lock.
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        config.db.clear_database = false;
+        None
+    }
+}
+
 /// Start a test KMS server in a thread with the default options:
 /// No TLS, no certificate authentication.
 ///
 /// Configuration is loaded from `test_data/configs/server/auth/plain.toml` by default.
 /// Set `KMS_TEST_DB` to `postgresql`, `mysql`, or `redis-findex` (non-FIPS only) to run
 /// the full test suite against a different database backend transparently.
+/// Set `KMS_HSM_KEK` (any value) to run against the `SoftHSM2` + KEK server instead (requires
+/// `HSM_SLOT_ID`; see [`start_default_test_kms_server_plain_with_hsm_and_kek`]).
 ///
 /// # Panics
 /// - if the server fails to start
@@ -243,17 +400,46 @@ pub async fn start_default_test_kms_server() -> &'static TestsContext {
     trace!("Starting default test server");
     ensure_no_proxy_for_localhost();
     disable_proxies_for_tests();
-    Box::pin(ONCE.get_or_try_init(|| async move {
-        let config_path = root_dir().join("../../test_data/configs/server/auth/plain.toml");
-        let mut config = load_test_config_from_toml(&config_path)?;
-        apply_test_db_override(&mut config);
-        start_server_from_config(config, &config_path).await
-    }))
+    if env::var_os("KMS_HSM_KEK").is_some() {
+        return start_default_test_kms_server_plain_with_hsm_and_kek().await;
+    }
+    start_plain_default_test_kms_server().await
+}
+
+/// The default plain test server, whatever `KMS_HSM_KEK` says.
+///
+/// The vector runner picks its server per vector (`server_type`) and several vectors assert
+/// the wrapped state of keys, which the unwrap-everything KEK server would hide.
+pub(crate) async fn start_plain_default_test_kms_server() -> &'static TestsContext {
+    start_singleton_from_toml(
+        &ONCE,
+        test_config_path("auth/plain.toml"),
+        |_| {},
+        "default",
+    )
     .await
-    .unwrap_or_else(|e| {
-        error!("failed to start default test server: {e}");
-        std::process::abort();
-    })
+}
+
+/// Start a fresh plain server for one owner on the backend selected by `KMS_TEST_DB`.
+///
+/// The shared server initializes external databases first; this server never clears them.
+///
+/// # Errors
+/// Returns an error if the fixture cannot be loaded or the server cannot start.
+pub async fn start_isolated_test_kms_server(owner: &str) -> Result<TestsContext, KmsClientError> {
+    let _shared = start_default_test_kms_server().await;
+    start_test_server_with_patch(
+        &test_config_path("auth/plain.toml"),
+        |config| {
+            apply_test_db_override(config);
+            config.db.clear_database = false;
+            owner.clone_into(&mut config.default_username);
+            // The shared server owns the Google CSE keypair; another owner cannot recreate it.
+            config.google_cse_config.enable = false;
+        },
+        TestClientOptions::default(),
+    )
+    .await
 }
 
 /// TLS + certificate authentication.
@@ -262,18 +448,13 @@ pub async fn start_default_test_kms_server() -> &'static TestsContext {
 pub async fn start_default_test_kms_server_with_cert_auth() -> &'static TestsContext {
     crate::init_openssl_providers_for_tests();
     trace!("Starting test server with cert auth");
-    ONCE_SERVER_WITH_AUTH
-        .get_or_try_init(|| async move {
-            let config_path = root_dir().join("../../test_data/configs/server/auth/cert.toml");
-            let mut config = load_test_config_from_toml(&config_path)?;
-            apply_test_db_override(&mut config);
-            start_server_from_config(config, &config_path).await
-        })
-        .await
-        .unwrap_or_else(|e| {
-            error!("failed to start test server with cert auth: {e}");
-            std::process::abort();
-        })
+    start_singleton_from_toml(
+        &ONCE_SERVER_WITH_AUTH,
+        test_config_path("auth/cert.toml"),
+        |_| {},
+        "cert auth",
+    )
+    .await
 }
 
 /// Plain-HTTP server with JWT authentication enabled (Auth0 `IdP`).
@@ -282,18 +463,13 @@ pub async fn start_default_test_kms_server_with_cert_auth() -> &'static TestsCon
 pub async fn start_default_test_kms_server_with_jwt_auth() -> &'static TestsContext {
     crate::init_openssl_providers_for_tests();
     trace!("Starting test server with JWT auth");
-    ONCE_SERVER_WITH_JWT_AUTH
-        .get_or_try_init(|| async move {
-            let config_path = root_dir().join("../../test_data/configs/server/auth/plain_jwt.toml");
-            let mut config = load_test_config_from_toml(&config_path)?;
-            apply_test_db_override(&mut config);
-            start_server_from_config(config, &config_path).await
-        })
-        .await
-        .unwrap_or_else(|e| {
-            error!("failed to start test server with JWT auth: {e}");
-            std::process::abort();
-        })
+    start_singleton_from_toml(
+        &ONCE_SERVER_WITH_JWT_AUTH,
+        test_config_path("auth/plain_jwt.toml"),
+        |_| {},
+        "JWT auth",
+    )
+    .await
 }
 
 /// Non-revocable key IDs.
@@ -304,37 +480,25 @@ pub async fn start_default_test_kms_server_with_non_revocable_key_ids(
     non_revocable_key_id: Option<Vec<String>>,
 ) -> &'static TestsContext {
     trace!("Starting test server with non-revocable key ids");
-    ONCE_SERVER_WITH_NON_REVOCABLE_KEY
-        .get_or_try_init(|| async move {
-            let config_path =
-                root_dir().join("../../test_data/configs/server/test/non_revocable.toml");
-            let mut config = load_test_config_from_toml(&config_path)?;
-            config.non_revocable_key_id = non_revocable_key_id;
-            apply_test_db_override(&mut config);
-            start_server_from_config(config, &config_path).await
-        })
-        .await
-        .unwrap_or_else(|e| {
-            error!("failed to start test server with non-revocable key ids: {e}");
-            std::process::abort();
-        })
+    start_singleton_from_toml(
+        &ONCE_SERVER_WITH_NON_REVOCABLE_KEY,
+        test_config_path("test/non_revocable.toml"),
+        |config| config.non_revocable_key_id = non_revocable_key_id,
+        "non-revocable key ids",
+    )
+    .await
 }
 
 /// With Utimaco HSM
 pub async fn start_default_test_kms_server_with_utimaco_hsm() -> &'static TestsContext {
     trace!("Starting test server with Utimaco HSM");
-    ONCE_SERVER_WITH_HSM
-        .get_or_try_init(|| async move {
-            let config_path = root_dir().join("../../test_data/configs/server/hsm/hsm_test.toml");
-            let mut config = load_test_config_from_toml(&config_path)?;
-            apply_test_db_override(&mut config);
-            start_server_from_config(config, &config_path).await
-        })
-        .await
-        .unwrap_or_else(|e| {
-            error!("failed to start test server with utimaco hsm: {e}");
-            std::process::abort();
-        })
+    start_singleton_from_toml(
+        &ONCE_SERVER_WITH_HSM,
+        hsm_config_path("hsm_test.toml"),
+        |_| {},
+        "Utimaco HSM",
+    )
+    .await
 }
 
 // Create a KEK in the HSM before running server with `key_encryption_key` arg
@@ -404,7 +568,6 @@ async fn create_kek_in_db() -> Result<(PathBuf, String), KmsClientError> {
 /// # Panics
 /// - if the `workspace_dir` does not exist
 /// - if the `kek_id` is empty
-#[allow(clippy::unwrap_used)]
 pub async fn start_default_test_kms_server_with_utimaco_and_kek() -> &'static TestsContext {
     trace!("Starting test server with Utimaco HSM and KEK");
     Box::pin(ONCE_SERVER_WITH_KEK.get_or_try_init(|| async move {
@@ -419,14 +582,14 @@ pub async fn start_default_test_kms_server_with_utimaco_and_kek() -> &'static Te
         );
 
         let config_path = hsm_config_path("hsm_kek.toml");
-        let mut config = load_test_config_from_toml(&config_path)?;
+        let (mut config, listeners) = load_test_config_from_toml(&config_path)?;
         config.db.sqlite_path = workspace_dir.join("sqlite-data");
         config.db.clear_database = false;
         config.workspace.root_data_path = workspace_dir.join("workspace");
         config.workspace.tmp_path = workspace_dir.join("tmp");
         config.key_encryption_key = Some(kek_id);
         apply_test_db_override(&mut config);
-        start_server_from_config(config, &config_path).await
+        start_server_from_config(config, &config_path, listeners).await
     }))
     .await
     .unwrap_or_else(|e| {
@@ -436,34 +599,65 @@ pub async fn start_default_test_kms_server_with_utimaco_and_kek() -> &'static Te
 }
 
 // ---------------------------------------------------------------------------
-// SoftHSM2 + KEK
+// HSM + KEK
 // ---------------------------------------------------------------------------
 
-pub(crate) static ONCE_SERVER_WITH_SOFTHSM2_KEK: OnceCell<TestsContext> = OnceCell::const_new();
+pub(crate) static ONCE_SERVER_WITH_HSM_KEK: OnceCell<TestsContext> = OnceCell::const_new();
 
-/// Read the `SoftHSM2` slot id from the `HSM_SLOT_ID` environment variable.
-///
-/// # Panics
-/// Panics if the variable is missing or not a valid `usize`.
-#[allow(clippy::expect_used, clippy::panic)]
-fn get_softhsm2_slot_id() -> usize {
-    let raw = env::var("HSM_SLOT_ID").expect(
-        "HSM_SLOT_ID environment variable must be set (by test_hsm_softhsm2.sh) to run \
-         SoftHSM2+KEK tests",
-    );
-    raw.parse::<usize>().unwrap_or_else(|_| {
-        panic!("HSM_SLOT_ID '{raw}' is not a valid usize");
+/// Read a slot id from the environment variable `name`.
+fn env_slot_id(name: &str) -> Result<usize, KmsClientError> {
+    let raw = env::var(name).map_err(|e| {
+        KmsClientError::UnexpectedError(format!("{name} must be set to run HSM tests: {e}"))
+    })?;
+    raw.parse::<usize>().map_err(|e| {
+        KmsClientError::UnexpectedError(format!("{name} '{raw}' is not a valid usize: {e}"))
     })
 }
 
-/// Bootstrap a KEK inside `SoftHSM2`.
+/// Read the HSM slot id from the `HSM_SLOT_ID` environment variable.
+fn get_hsm_slot_id() -> Result<usize, KmsClientError> {
+    env_slot_id("HSM_SLOT_ID")
+}
+
+fn get_hsm_model() -> String {
+    env::var("HSM_MODEL").unwrap_or_else(|_| "softhsm2".to_owned())
+}
+
+fn get_hsm_password() -> String {
+    env::var("HSM_USER_PASSWORD").unwrap_or_else(|_| "12345678".to_owned())
+}
+
+/// Set the HSM key encryption key of a test server.
+fn set_hsm_kek(config: &mut ClapConfig, kek_id: String) {
+    config.key_encryption_key_wrapping_algorithm =
+        fips_kek_wrapping_algorithm(&config.hsm.hsm_model);
+    config.key_encryption_key = Some(kek_id);
+}
+
+/// A FIPS build refuses AES-GCM key wrapping on an HSM that does not generate the IV (FIPS 140-3
+/// IG C.H); the development tokens `SoftHSM2` and Kryoptic do not, so the KEK wraps with
+/// RFC 5649 key wrap with padding (NIST SP 800-38F) there.
+#[cfg(not(feature = "non-fips"))]
+fn fips_kek_wrapping_algorithm(hsm_model: &str) -> Option<String> {
+    matches!(hsm_model, "softhsm2" | "kryoptic").then(|| "aes-key-wrap-padding".to_owned())
+}
+
+/// A non-FIPS build wraps with the default algorithm, AES-GCM.
+#[cfg(feature = "non-fips")]
+const fn fips_kek_wrapping_algorithm(_hsm_model: &str) -> Option<String> {
+    None
+}
+
+/// Bootstrap a KEK inside the HSM.
 ///
-/// Mirrors [`create_kek_in_db`] but uses the `SoftHSM2`-specific TOML and reads
+/// Mirrors [`create_kek_in_db`] but uses generic HSM configuration and reads
 /// the slot from `HSM_SLOT_ID`.
-async fn create_softhsm2_kek_in_db() -> Result<(PathBuf, String), KmsClientError> {
-    let slot = get_softhsm2_slot_id();
+async fn create_hsm_kek_in_db() -> Result<(PathBuf, String), KmsClientError> {
+    let slot = get_hsm_slot_id()?;
+    let model = get_hsm_model();
+    let password = get_hsm_password();
     let workspace_dir = std::env::temp_dir().join(format!(
-        "kms_test_softhsm2_kek_{}_{}_{}",
+        "kms_test_hsm_kek_{}_{}_{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -475,9 +669,11 @@ async fn create_softhsm2_kek_in_db() -> Result<(PathBuf, String), KmsClientError
 
     let workspace_clone = workspace_dir.clone();
     let ctx = start_test_server_with_patch(
-        &hsm_config_path("hsm_softhsm2_jwt.toml"),
+        &hsm_config_path("hsm_jwt.toml"),
         move |config| {
+            config.hsm.hsm_model = model;
             config.hsm.hsm_slot = vec![slot];
+            config.hsm.hsm_password = vec![password];
             config.db.sqlite_path = workspace_clone.join("sqlite-data");
             config.workspace.root_data_path = workspace_clone.join("workspace");
             config.workspace.tmp_path = workspace_clone.join("tmp");
@@ -491,7 +687,6 @@ async fn create_softhsm2_kek_in_db() -> Result<(PathBuf, String), KmsClientError
         },
     )
     .await?;
-
     // Create the KEK in the HSM (idempotent: ignore "already exists").
     let create_request = Create {
         object_type: ObjectType::SymmetricKey,
@@ -523,52 +718,95 @@ async fn create_softhsm2_kek_in_db() -> Result<(PathBuf, String), KmsClientError
     Ok((workspace_dir, kek_id))
 }
 
-/// With `SoftHSM2` HSM + KEK
+/// With HSM + KEK
 ///
 /// # Panics
 /// - if `HSM_SLOT_ID` is not set
 /// - if the `workspace_dir` does not exist
 /// - if the `kek_id` is empty
-#[allow(clippy::unwrap_used)]
-pub async fn start_default_test_kms_server_with_softhsm2_and_kek() -> &'static TestsContext {
-    trace!("Starting test server with SoftHSM2 HSM and KEK");
-    let slot = get_softhsm2_slot_id();
-    Box::pin(
-        ONCE_SERVER_WITH_SOFTHSM2_KEK.get_or_try_init(|| async move {
-            let (workspace_dir, kek_id) = Box::pin(create_softhsm2_kek_in_db()).await?;
-            trace!(
-                "SoftHSM2 key encryption key created: {kek_id} in workspace {}",
-                workspace_dir.display()
-            );
-            assert!(
-                workspace_dir.exists() && !kek_id.is_empty(),
-                "workspace_dir must exist and kek_id must be non-empty"
-            );
+pub async fn start_default_test_kms_server_with_hsm_and_kek() -> &'static TestsContext {
+    trace!("Starting test server with HSM and KEK");
+    let model = get_hsm_model();
+    let password = get_hsm_password();
+    Box::pin(ONCE_SERVER_WITH_HSM_KEK.get_or_try_init(|| async move {
+        let slot = get_hsm_slot_id()?;
+        let (workspace_dir, kek_id) = Box::pin(create_hsm_kek_in_db()).await?;
+        trace!(
+            "HSM key encryption key created: {kek_id} in workspace {}",
+            workspace_dir.display()
+        );
+        assert!(
+            workspace_dir.exists() && !kek_id.is_empty(),
+            "workspace_dir must exist and kek_id must be non-empty"
+        );
 
-            let config_path = hsm_config_path("hsm_softhsm2_kek.toml");
-            let mut config = load_test_config_from_toml(&config_path)?;
-            config.hsm.hsm_slot = vec![slot];
-            config.db.sqlite_path = workspace_dir.join("sqlite-data");
-            config.db.clear_database = false;
-            config.workspace.root_data_path = workspace_dir.join("workspace");
-            config.workspace.tmp_path = workspace_dir.join("tmp");
-            config.key_encryption_key = Some(kek_id);
-            // Switch DB backend to match KMS_TEST_DB (postgresql/mysql/redis).
-            // `clear_database = false` above ensures the KEK persists for non-SQLite.
-            apply_test_db_override(&mut config);
-            start_server_from_config(config, &config_path).await
-        }),
-    )
+        let config_path = hsm_config_path("hsm_kek.toml");
+        let (mut config, http_listener) = load_test_config_from_toml(&config_path)?;
+        config.hsm.hsm_model = model;
+        config.hsm.hsm_slot = vec![slot];
+        config.hsm.hsm_password = vec![password];
+        config.db.sqlite_path = workspace_dir.join("sqlite-data");
+        config.db.clear_database = false;
+        config.workspace.root_data_path = workspace_dir.join("workspace");
+        config.workspace.tmp_path = workspace_dir.join("tmp");
+        set_hsm_kek(&mut config, kek_id);
+        // Switch DB backend to match KMS_TEST_DB (postgresql/mysql/redis).
+        // `clear_database = false` above ensures the KEK persists for non-SQLite.
+        apply_test_db_override(&mut config);
+        start_server_from_config(config, &config_path, http_listener).await
+    }))
     .await
     .unwrap_or_else(|e| {
-        error!("failed to start test server with softhsm2 hsm: {e}");
+        error!("failed to start test server with hsm: {e}");
         std::process::abort();
     })
 }
 
-/// Start a `SoftHSM2` + KEK test server for use by the vector runner.
+pub(crate) static ONCE_DEFAULT_PLAIN_HSM_KEK: OnceCell<TestsContext> = OnceCell::const_new();
+
+/// The default (plain HTTP, no authentication) test server with its storage encrypted by an
+/// HSM-held KEK.
 ///
-/// Unlike [`start_default_test_kms_server_with_softhsm2_and_kek`], this function
+/// Same transport as [`start_default_test_kms_server`] (`auth/plain.toml`), so the tests that
+/// hard-code `http://` or write plain-HTTP client configs keep working; only the storage layer
+/// differs from [`start_default_test_kms_server_with_hsm_and_kek`], which brings TLS, a client CA
+/// and JWT. Selected by `KMS_HSM_KEK`; needs `HSM_SLOT_ID`.
+pub(crate) async fn start_default_test_kms_server_plain_with_hsm_and_kek() -> &'static TestsContext
+{
+    trace!("Starting default plain test server with HSM and KEK");
+    let model = get_hsm_model();
+    let password = get_hsm_password();
+    Box::pin(ONCE_DEFAULT_PLAIN_HSM_KEK.get_or_try_init(|| async move {
+        let slot = get_hsm_slot_id()?;
+        let (workspace_dir, kek_id) = Box::pin(create_hsm_kek_in_db()).await?;
+        let config_path = test_config_path("auth/plain.toml");
+        let (mut config, http_listener) = load_test_config_from_toml(&config_path)?;
+        config.hsm.hsm_model = model;
+        config.hsm.hsm_slot = vec![slot];
+        config.hsm.hsm_password = vec![password];
+        config.hsm.hsm_admin = vec![config.default_username.clone()];
+        config.db.sqlite_path = workspace_dir.join("sqlite-data");
+        // The KEK was created in this database: it must survive the start.
+        config.db.clear_database = false;
+        config.workspace.root_data_path = workspace_dir.join("workspace");
+        config.workspace.tmp_path = workspace_dir.join("tmp");
+        set_hsm_kek(&mut config, kek_id);
+        // Keys are KEK-wrapped at rest; without this, Export returns them still wrapped, which
+        // the suites written for the plain server do not expect.
+        config.default_unwrap_type = Some(vec!["All".to_owned()]);
+        apply_test_db_override(&mut config);
+        start_server_from_config(config, &config_path, http_listener).await
+    }))
+    .await
+    .unwrap_or_else(|e| {
+        error!("failed to start default plain test server with hsm and kek: {e}");
+        std::process::abort();
+    })
+}
+
+/// Start an HSM + KEK test server for use by the vector runner.
+///
+/// Unlike [`start_default_test_kms_server_with_hsm_and_kek`], this function
 /// returns a `Result` and does not use a global `OnceCell` — the vector runner
 /// manages its own singleton cell (`ONCE_VECTOR_HSM_KEK`).
 ///
@@ -576,14 +814,15 @@ pub async fn start_default_test_kms_server_with_softhsm2_and_kek() -> &'static T
 /// Returns an error if the server fails to start.
 ///
 /// # Panics
-/// Panics if `HSM_SLOT_ID` is not set or is not a valid `usize`, if `workspace_dir`
-/// does not exist, or if `kek_id` is empty after bootstrap.
-pub async fn start_default_test_kms_server_with_softhsm2_and_kek_for_vectors()
+/// Panics if `workspace_dir` does not exist, or if `kek_id` is empty after bootstrap.
+pub async fn start_default_test_kms_server_with_hsm_and_kek_for_vectors()
 -> Result<TestsContext, KmsClientError> {
-    let slot = get_softhsm2_slot_id();
-    let (workspace_dir, kek_id) = Box::pin(create_softhsm2_kek_in_db()).await?;
+    let slot = get_hsm_slot_id()?;
+    let model = get_hsm_model();
+    let password = get_hsm_password();
+    let (workspace_dir, kek_id) = Box::pin(create_hsm_kek_in_db()).await?;
     trace!(
-        "SoftHSM2 KEK (vectors): {kek_id} in workspace {}",
+        "HSM KEK (vectors): {kek_id} in workspace {}",
         workspace_dir.display()
     );
     assert!(
@@ -591,19 +830,20 @@ pub async fn start_default_test_kms_server_with_softhsm2_and_kek_for_vectors()
         "workspace_dir must exist and kek_id must be non-empty"
     );
 
-    let config_path = hsm_config_path("hsm_softhsm2_kek.toml");
-    let mut config = load_test_config_from_toml(&config_path)?;
+    let config_path = hsm_config_path("hsm_kek.toml");
+    let (mut config, listeners) = load_test_config_from_toml(&config_path)?;
+    config.hsm.hsm_model = model;
     config.hsm.hsm_slot = vec![slot];
+    config.hsm.hsm_password = vec![password];
     config.db.sqlite_path = workspace_dir.join("sqlite-data");
     config.db.clear_database = false;
     config.workspace.root_data_path = workspace_dir.join("workspace");
     config.workspace.tmp_path = workspace_dir.join("tmp");
-    config.key_encryption_key = Some(kek_id);
+    set_hsm_kek(&mut config, kek_id);
     config.default_unwrap_type = Some(vec!["SecretData".to_owned(), "SymmetricKey".to_owned()]);
     apply_test_db_override(&mut config);
-    start_server_from_config(config, &config_path).await
+    start_server_from_config(config, &config_path, listeners).await
 }
-
 /// Remove all test-vector objects (`vec_…` keys) from the active HSM slot
 /// before test steps execute.
 ///
@@ -665,24 +905,35 @@ pub(crate) async fn cleanup_hsm_slot_objects(client: &KmsClient) {
     }
 }
 
-/// Start a `SoftHSM2` test server **without** a Key Encryption Key.
+/// Start an HSM test server **without** a Key Encryption Key.
 ///
 /// Used for test vectors that exercise HSM-resident key operations (keyset
 /// addressing, re-key guards, chain-walk semantics) without any KEK wrapping
 /// layer. The server otherwise has identical TLS and auth configuration to
-/// [`start_default_test_kms_server_with_softhsm2_and_kek_for_vectors`].
+/// [`start_default_test_kms_server_with_hsm_and_kek_for_vectors`].
 ///
 /// The vector runner owns the singleton; this function returns a fresh
 /// `TestsContext` each call.
 ///
 /// # Errors
-/// Returns an error if the server fails to start.
-///
-/// # Panics
-/// Panics if `HSM_SLOT_ID` is not set or is not a valid `usize`.
-pub async fn start_default_test_kms_server_with_softhsm2_for_vectors()
+/// Returns an error if the server fails to start or `HSM_SLOT_ID` is missing or invalid.
+pub async fn start_default_test_kms_server_with_hsm_for_vectors()
 -> Result<TestsContext, KmsClientError> {
-    let slot = get_softhsm2_slot_id();
+    start_hsm_server_without_kek(vec![get_hsm_slot_id()?]).await
+}
+
+/// Like [`start_default_test_kms_server_with_hsm_for_vectors`], with the HSM slots `HSM_SLOT_ID`
+/// and `HSM_SLOT_ID_2` of the same model, for key distribution between two HSMs.
+///
+/// # Errors
+/// Returns an error if the server fails to start or a slot variable is missing or invalid.
+pub async fn start_test_kms_server_with_two_hsm_slots() -> Result<TestsContext, KmsClientError> {
+    start_hsm_server_without_kek(vec![get_hsm_slot_id()?, env_slot_id("HSM_SLOT_ID_2")?]).await
+}
+
+async fn start_hsm_server_without_kek(slots: Vec<usize>) -> Result<TestsContext, KmsClientError> {
+    let model = get_hsm_model();
+    let password = get_hsm_password();
     // Use a unique directory for workspace/tmp (certs, temp files) but a
     // **stable** path for the SQLite database.  A stable DB path means that
     // records for keys created by a previous (possibly failed) test run are
@@ -691,7 +942,7 @@ pub async fn start_default_test_kms_server_with_softhsm2_for_vectors()
     // still-resident HSM object — fixing the "A secret key with this id already
     // exists" error that arises when the HSM outlives the ephemeral DB.
     let workspace_dir = std::env::temp_dir().join(format!(
-        "kms_test_softhsm2_no_kek_{}_{}_{}",
+        "kms_test_hsm_no_kek_{}_{}_{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -702,20 +953,22 @@ pub async fn start_default_test_kms_server_with_softhsm2_for_vectors()
     // Stable across runs — cleaned up by `cleanup_hsm_slot_objects` at startup.
     let stable_db_path = std::env::temp_dir().join("kms_test_hsm_vec_no_kek_sqlite");
 
-    let config_path = hsm_config_path("hsm_softhsm2_kek.toml");
-    let mut config = load_test_config_from_toml(&config_path)?;
-    config.hsm.hsm_slot = vec![slot];
+    let config_path = hsm_config_path("hsm_kek.toml");
+    let (mut config, listeners) = load_test_config_from_toml(&config_path)?;
+    config.hsm.hsm_model = model;
+    config.hsm.hsm_password = vec![password; slots.len()];
+    config.hsm.hsm_slot = slots;
     config.db.sqlite_path = stable_db_path;
     config.db.clear_database = false;
     config.workspace.root_data_path = workspace_dir.join("workspace");
     config.workspace.tmp_path = workspace_dir.join("tmp");
     // No key_encryption_key — this is the plain HSM server (no KEK wrapping).
-    config.google_cse_config.google_cse_enable = false;
-    let ctx = start_server_from_config(config, &config_path).await?;
+    config.google_cse_config.enable = false;
+    let ctx = start_server_from_config(config, &config_path, listeners).await?;
     Ok(ctx)
 }
 
-/// Start a `SoftHSM2` + KEK test server where the KEK has **not** been pre-created.
+/// Start an HSM + KEK test server where the KEK has **not** been pre-created.
 ///
 /// This server type is used to reproduce the self-wrap regression (PR #968):
 /// `wrap_and_cache` must not attempt to wrap an HSM-resident key with the
@@ -726,39 +979,42 @@ pub async fn start_default_test_kms_server_with_softhsm2_for_vectors()
 /// which would have triggered the self-wrap error prior to the fix.
 ///
 /// # Errors
-/// Returns an error if the server fails to start.
-///
-/// # Panics
-/// Panics if `HSM_SLOT_ID` is not set or is not a valid `usize`.
-pub async fn start_default_test_kms_server_with_softhsm2_kek_uncreated_for_vectors()
+/// Returns an error if the server fails to start or `HSM_SLOT_ID` is missing or invalid.
+pub async fn start_default_test_kms_server_with_hsm_kek_uncreated_for_vectors()
 -> Result<TestsContext, KmsClientError> {
-    let slot = get_softhsm2_slot_id();
-    let workspace_dir = std::env::temp_dir().join(format!(
-        "kms_test_softhsm2_kek_bootstrap_{}_{}_{}",
+    let slot = get_hsm_slot_id()?;
+    let model = get_hsm_model();
+    let password = get_hsm_password();
+    let run_nonce = format!(
+        "{}_{}_{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos(),
         TEST_DIR_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    let kek_id = format!("hsm::{slot}::kek_bootstrap_{}", std::process::id());
+    );
+    let workspace_dir =
+        std::env::temp_dir().join(format!("kms_test_hsm_kek_bootstrap_{run_nonce}"));
+    let kek_id = format!("hsm::{slot}::kek_bootstrap_{run_nonce}");
     // Export for {{$HSM_BOOTSTRAP_KEK_ID}} substitution in vector steps.
     // Called once inside OnceCell initialisation before any vector steps run.
     crate::test_env::set("HSM_BOOTSTRAP_KEK_ID", &kek_id);
 
-    let config_path = hsm_config_path("hsm_softhsm2_kek.toml");
-    let mut config = load_test_config_from_toml(&config_path)?;
+    let config_path = hsm_config_path("hsm_kek.toml");
+    let (mut config, listeners) = load_test_config_from_toml(&config_path)?;
+    config.hsm.hsm_model = model;
     config.hsm.hsm_slot = vec![slot];
+    config.hsm.hsm_password = vec![password];
     config.db.sqlite_path = workspace_dir.join("sqlite-data");
     config.workspace.root_data_path = workspace_dir.join("workspace");
     config.workspace.tmp_path = workspace_dir.join("tmp");
-    config.key_encryption_key = Some(kek_id);
+    set_hsm_kek(&mut config, kek_id);
     config.default_unwrap_type = Some(vec!["SecretData".to_owned(), "SymmetricKey".to_owned()]);
     // Disable Google CSE: starting with an empty workspace means no Google CSE
     // RSA keypair exists yet, and this test does not need that feature.
-    config.google_cse_config.google_cse_enable = false;
-    start_server_from_config(config, &config_path).await
+    config.google_cse_config.enable = false;
+    start_server_from_config(config, &config_path, listeners).await
 }
 
 /// Start a test KMS server with three `SoftHSM2` instances:
@@ -775,50 +1031,42 @@ pub async fn start_default_test_kms_server_with_softhsm2_kek_uncreated_for_vecto
 /// environment variables (set by `test_hsm_softhsm2.sh`).
 ///
 /// # Panics
-/// Panics if any of the slot ID environment variables are missing or not valid integers.
-#[expect(clippy::expect_used, clippy::indexing_slicing)]
+/// Aborts the process if any of the slot ID environment variables are missing or not valid integers.
 pub async fn start_default_test_kms_server_with_three_softhsm2() -> &'static TestsContext {
     trace!("Starting test server with three SoftHSM2 instances");
-    ONCE_SERVER_WITH_THREE_SOFTHSM2
-        .get_or_try_init(|| async move {
-            let slot1: usize = env::var("HSM_SLOT_ID_1")
-                .expect("HSM_SLOT_ID_1 must be set")
-                .parse()
-                .expect("HSM_SLOT_ID_1 must be a valid usize");
-            let slot2: usize = env::var("HSM_SLOT_ID_2")
-                .expect("HSM_SLOT_ID_2 must be set")
-                .parse()
-                .expect("HSM_SLOT_ID_2 must be a valid usize");
-            let slot3: usize = env::var("HSM_SLOT_ID_3")
-                .expect("HSM_SLOT_ID_3 must be set")
-                .parse()
-                .expect("HSM_SLOT_ID_3 must be a valid usize");
+    start_singleton_from_toml(
+        &ONCE_SERVER_WITH_THREE_SOFTHSM2,
+        hsm_config_path("three_softhsm2.toml"),
+        |config| {
+            let slot = |name| {
+                env_slot_id(name).unwrap_or_else(|e| {
+                    error!("{e}");
+                    std::process::abort();
+                })
+            };
+            let (slot1, slot2, slot3) = (
+                slot("HSM_SLOT_ID_1"),
+                slot("HSM_SLOT_ID_2"),
+                slot("HSM_SLOT_ID_3"),
+            );
 
             let password = env::var("HSM_USER_PASSWORD").unwrap_or_else(|_| "12345678".to_owned());
-
-            let config_path = hsm_config_path("three_softhsm2.toml");
-            let mut config = load_test_config_from_toml(&config_path)?;
 
             // Patch legacy single-HSM with slot 1
             config.hsm.hsm_slot = vec![slot1];
             config.hsm.hsm_password = vec![password.clone()];
 
             // Patch [[hsm_instances]] with slots 2 and 3
-            if config.hsm_instances.len() >= 2 {
-                config.hsm_instances[0].hsm_slot = vec![slot2];
-                config.hsm_instances[0].hsm_password = vec![password.clone()];
-                config.hsm_instances[1].hsm_slot = vec![slot3];
-                config.hsm_instances[1].hsm_password = vec![password];
+            if let [first, second, ..] = config.hsm_instances.as_mut_slice() {
+                first.hsm_slot = vec![slot2];
+                first.hsm_password = vec![password.clone()];
+                second.hsm_slot = vec![slot3];
+                second.hsm_password = vec![password];
             }
-
-            apply_test_db_override(&mut config);
-            start_server_from_config(config, &config_path).await
-        })
-        .await
-        .unwrap_or_else(|e| {
-            error!("failed to start test server with three softhsm2: {e}");
-            std::process::abort();
-        })
+        },
+        "three SoftHSM2",
+    )
+    .await
 }
 
 /// Privileged users — two distinct identities in the list.
@@ -832,23 +1080,18 @@ pub async fn start_default_test_kms_server_with_three_softhsm2() -> &'static Tes
 pub async fn start_default_test_kms_server_with_multi_crypto_officer_users() -> &'static TestsContext
 {
     trace!("Starting test server with multi privileged users");
-    ONCE_SERVER_WITH_MULTI_CRYPTO_OFFICER_USERS
-        .get_or_try_init(|| async move {
-            let config_path =
-                root_dir().join("../../test_data/configs/server/rbac/crypto_officer_users.toml");
-            let mut config = load_test_config_from_toml(&config_path)?;
+    start_singleton_from_toml(
+        &ONCE_SERVER_WITH_MULTI_CRYPTO_OFFICER_USERS,
+        test_config_path("rbac/crypto_officer_users.toml"),
+        |config| {
             config.roles.crypto_officer_users = Some(vec![
                 "owner.client@acme.com".to_owned(),
                 "user.privileged@acme.com".to_owned(),
             ]);
-            apply_test_db_override(&mut config);
-            start_server_from_config(config, &config_path).await
-        })
-        .await
-        .unwrap_or_else(|e| {
-            error!("failed to start test server with multi softhsm2: {e}");
-            std::process::abort();
-        })
+        },
+        "multi crypto officer users",
+    )
+    .await
 }
 
 /// Privileged users.
@@ -859,20 +1102,13 @@ pub async fn start_default_test_kms_server_with_crypto_officer_users(
     crypto_officer_users: Vec<String>,
 ) -> &'static TestsContext {
     trace!("Starting test server with privileged users");
-    ONCE_SERVER_WITH_CRYPTO_OFFICER_USERS
-        .get_or_try_init(|| async move {
-            let config_path =
-                root_dir().join("../../test_data/configs/server/rbac/crypto_officer_users.toml");
-            let mut config = load_test_config_from_toml(&config_path)?;
-            config.roles.crypto_officer_users = Some(crypto_officer_users);
-            apply_test_db_override(&mut config);
-            start_server_from_config(config, &config_path).await
-        })
-        .await
-        .unwrap_or_else(|e| {
-            error!("failed to start test server with three softhsm2: {e}");
-            std::process::abort();
-        })
+    start_singleton_from_toml(
+        &ONCE_SERVER_WITH_CRYPTO_OFFICER_USERS,
+        test_config_path("rbac/crypto_officer_users.toml"),
+        |config| config.roles.crypto_officer_users = Some(crypto_officer_users),
+        "crypto officer users",
+    )
+    .await
 }
 
 /// Ceremony-mode test server.
@@ -884,19 +1120,13 @@ pub async fn start_default_test_kms_server_with_crypto_officer_users(
 /// Use this server for split-key ceremony CLI integration tests.
 pub async fn start_ceremony_test_kms_server() -> &'static TestsContext {
     trace!("Starting ceremony-mode test KMS server");
-    ONCE_SERVER_CEREMONY
-        .get_or_try_init(|| async move {
-            let config_path =
-                root_dir().join("../../test_data/configs/server/rbac/crypto_officers.toml");
-            let mut config = load_test_config_from_toml(&config_path)?;
-            apply_test_db_override(&mut config);
-            start_server_from_config(config, &config_path).await
-        })
-        .await
-        .unwrap_or_else(|e| {
-            error!("failed to start ceremony test server: {e}");
-            std::process::abort();
-        })
+    start_singleton_from_toml(
+        &ONCE_SERVER_CEREMONY,
+        test_config_path("rbac/crypto_officers.toml"),
+        |_| {},
+        "ceremony",
+    )
+    .await
 }
 
 /// PQC TLS server — uses an ML-DSA-44 certificate for its HTTPS endpoint.
@@ -912,18 +1142,13 @@ pub async fn start_ceremony_test_kms_server() -> &'static TestsContext {
 pub async fn start_test_kms_server_with_pqc_tls() -> &'static TestsContext {
     crate::init_openssl_providers_for_tests();
     trace!("Starting test server with PQC (ML-DSA-44) TLS certificate");
-    ONCE_PQC_TLS
-        .get_or_try_init(|| async move {
-            let config_path = root_dir().join("../../test_data/configs/server/tls/pqc_tls.toml");
-            let mut config = load_test_config_from_toml(&config_path)?;
-            apply_test_db_override(&mut config);
-            start_server_from_config(config, &config_path).await
-        })
-        .await
-        .unwrap_or_else(|e| {
-            error!("failed to start test server with PQC TLS cert: {e}");
-            std::process::abort();
-        })
+    start_singleton_from_toml(
+        &ONCE_PQC_TLS,
+        test_config_path("tls/pqc_tls.toml"),
+        |_| {},
+        "PQC TLS",
+    )
+    .await
 }
 
 #[derive(Debug)]
@@ -963,6 +1188,7 @@ impl TestsContext {
 /// Start a test KMS server with the given config in a separate thread
 fn start_test_kms_server(
     server_params: ServerParams,
+    listeners: TestServerListeners,
 ) -> Result<(ServerHandle, JoinHandle<Result<(), KmsClientError>>), KmsClientError> {
     let (tx, rx) = mpsc::channel::<ServerHandle>();
 
@@ -979,16 +1205,44 @@ fn start_test_kms_server(
             })?;
 
         runtime
-            .block_on(start_kms_server(Arc::new(server_params), Some(tx)))
+            .block_on(start_kms_server(
+                Arc::new(server_params),
+                Some(tx),
+                Some(listeners.http),
+                listeners.socket,
+            ))
             .map_err(|e| {
                 error!("Error starting the KMS server: {e:?}");
                 KmsClientError::UnexpectedError(e.to_string())
             })
     });
     trace!("Waiting for test KMS server to start...");
-    let server_handle = rx.recv_timeout(Duration::from_secs(25)).map_err(|e| {
-        KmsClientError::UnexpectedError(format!("Error getting test KMS server handle: {e}"))
-    })?;
+    // Each test-spawned server gets its own multi-threaded Tokio runtime
+    // (`available_parallelism()` workers). When many tests run concurrently
+    // (e.g. the full workspace test suite, or `test_kms_all_authentications`
+    // which starts ~18 servers sequentially), the host can be heavily
+    // oversubscribed and an individual server startup can take longer than a
+    // tight timeout would allow. 60s gives enough headroom under contention
+    // while still failing fast on a genuinely stuck server.
+    let server_handle = match rx.recv_timeout(Duration::from_secs(60)) {
+        Ok(server_handle) => server_handle,
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            return match thread_handle.join() {
+                Ok(Err(error)) => Err(error),
+                Ok(Ok(())) => Err(KmsClientError::UnexpectedError(
+                    "test KMS server exited before providing a server handle".to_owned(),
+                )),
+                Err(_) => Err(KmsClientError::UnexpectedError(
+                    "test KMS server thread panicked before providing a server handle".to_owned(),
+                )),
+            };
+        }
+        Err(error) => {
+            return Err(KmsClientError::UnexpectedError(format!(
+                "Error getting test KMS server handle: {error}"
+            )));
+        }
+    };
     trace!("... got handle ...");
     Ok((server_handle, thread_handle))
 }
@@ -1033,6 +1287,7 @@ async fn wait_for_server_to_start(
 /// Common finalization once the server parameters are fully constructed
 async fn start_from_server_params(
     server_params: ServerParams,
+    listeners: TestServerListeners,
 ) -> Result<TestsContext, KmsClientError> {
     // Protect local test connections from corporate proxies
     ensure_no_proxy_for_localhost();
@@ -1052,7 +1307,7 @@ async fn start_from_server_params(
         generate_user_conf_from_opts(&owner_client_config, use_jwt_token, &opts)?;
     let server_port = server_params.http_port;
 
-    let (server_handle, thread_handle) = start_test_kms_server(server_params)?;
+    let (server_handle, thread_handle) = start_test_kms_server(server_params, listeners)?;
 
     wait_for_server_to_start(&owner_client_config)
         .await
@@ -1094,20 +1349,48 @@ fn set_access_token(
 /// the singleton wrappers that need to patch the config before starting.
 /// Allocate a dynamic port for the HTTP server (and socket server if enabled)
 /// to avoid conflicts when multiple test servers run in parallel.
-fn allocate_dynamic_port(config: &mut ClapConfig) -> Result<(), KmsClientError> {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| {
+/// Allocate an OS-assigned free port and return the pre-bound `TcpListener`.
+///
+/// The caller **must** keep the returned listener alive and pass it directly to
+/// [`start_kms_server`] via [`start_server_from_config`].  Keeping the socket
+/// open eliminates the TOCTOU race that arises when a port is probed, released,
+/// and then re-bound: another process could claim the port in the gap between
+/// `drop` and `bind`, causing a spurious `EADDRINUSE` failure on a loaded CI
+/// runner (e.g., macOS with many parallel test binaries).
+///
+/// Bundles the pre-bound HTTP listener with an optional pre-bound socket-server
+/// listener so both can be handed directly to [`start_kms_server`] without
+/// ever probing-then-releasing a port (see [`allocate_dynamic_port`]).
+pub(crate) struct TestServerListeners {
+    pub(crate) http: std::net::TcpListener,
+    pub(crate) socket: Option<std::net::TcpListener>,
+}
+
+fn allocate_dynamic_port(config: &mut ClapConfig) -> Result<TestServerListeners, KmsClientError> {
+    // Bind to the configured hostname so that the pre-bound listener covers
+    // the same interface(s) as the actual server.  Using "0.0.0.0" (the
+    // common default) means the server accepts connections on every
+    // interface, which is required for forward-proxy tests that reach the
+    // KMS via the runner's LAN IP rather than loopback.
+    let hostname = config.http.hostname.as_str();
+    let http = TcpListener::bind((hostname, 0)).map_err(|e| {
         KmsClientError::UnexpectedError(format!("Failed to allocate port for test server: {e}"))
     })?;
-    let port = listener
+    let port = http
         .local_addr()
         .map_err(|e| {
             KmsClientError::UnexpectedError(format!("Failed to read port from listener: {e}"))
         })?
         .port();
-    drop(listener);
+    // Store the port so ServerParams knows what port to advertise.
+    // The listener itself is returned and must NOT be dropped until the server
+    // has taken ownership (via HttpServer::listen / listen_openssl).
     config.http.port = port;
 
-    if config.socket_server.socket_server_start {
+    // Same TOCTOU concern as the HTTP listener above: keep the socket-server
+    // listener bound and hand it directly to `start_kms_server` instead of
+    // probing a free port, dropping it, and re-binding by port number later.
+    let socket = if config.socket_server.start {
         let socket_listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| {
             KmsClientError::UnexpectedError(format!(
                 "Failed to allocate socket server port for test server: {e}"
@@ -1121,13 +1404,17 @@ fn allocate_dynamic_port(config: &mut ClapConfig) -> Result<(), KmsClientError> 
                 ))
             })?
             .port();
-        drop(socket_listener);
-        config.socket_server.socket_server_port = socket_port;
-    }
-    Ok(())
+        config.socket_server.port = socket_port;
+        Some(socket_listener)
+    } else {
+        None
+    };
+    Ok(TestServerListeners { http, socket })
 }
 
-fn load_test_config_from_toml(config_path: &Path) -> Result<ClapConfig, KmsClientError> {
+fn load_test_config_from_toml(
+    config_path: &Path,
+) -> Result<(ClapConfig, TestServerListeners), KmsClientError> {
     let toml_content = std::fs::read_to_string(config_path).map_err(|e| {
         KmsClientError::UnexpectedError(format!(
             "Cannot read test server config at {}: {e}",
@@ -1141,8 +1428,10 @@ fn load_test_config_from_toml(config_path: &Path) -> Result<ClapConfig, KmsClien
         ))
     })?;
 
-    // Allocate a guaranteed-unique port for safe parallel test execution
-    allocate_dynamic_port(&mut config)?;
+    // Allocate a guaranteed-unique port for safe parallel test execution.
+    // The returned listener keeps the port reserved until the server takes
+    // ownership, eliminating the TOCTOU race on loaded macOS/Linux CI runners.
+    let listeners = allocate_dynamic_port(&mut config)?;
 
     // Use a unique temp directory for SQLite and workspace to avoid collisions.
     // Include the process ID so that concurrent test binaries (e.g. `ckms` and
@@ -1190,25 +1479,62 @@ fn load_test_config_from_toml(config_path: &Path) -> Result<ClapConfig, KmsClien
     config.tls.tls_chain_file = abs(config.tls.tls_chain_file);
     config.tls.clients_ca_cert_file = abs(config.tls.clients_ca_cert_file);
 
-    Ok(config)
+    Ok((config, listeners))
 }
 
 /// Start a server from a pre-loaded (and optionally patched) [`ClapConfig`].
-async fn start_server_from_config(
-    config: ClapConfig,
+///
+/// Returns a boxed future rather than being declared `async fn`: this
+/// function's body captures the whole (large) `ClapConfig` alongside the
+/// synchronous `acquire_shared_test_db_clear_lock` guard, which otherwise
+/// inflates every one of this function's ~15 direct/indirect callers past
+/// Clippy's `large_futures` size threshold. Boxing here caps the size each
+/// caller's own generated future has to store to a single pointer.
+fn start_server_from_config(
+    mut config: ClapConfig,
     config_path: &Path,
-) -> Result<TestsContext, KmsClientError> {
-    ensure_no_proxy_for_localhost();
-    disable_proxies_for_tests();
+    listeners: TestServerListeners,
+) -> Pin<Box<dyn Future<Output = Result<TestsContext, KmsClientError>> + Send + '_>> {
+    Box::pin(async move {
+        ensure_no_proxy_for_localhost();
+        disable_proxies_for_tests();
 
-    let server_params = ServerParams::try_from(config).map_err(|e| {
-        KmsClientError::UnexpectedError(format!(
-            "Failed to create ServerParams from TOML config {}: {e}",
-            config_path.display()
-        ))
-    })?;
+        // See `acquire_shared_test_db_clear_lock`: guards against every
+        // nextest process racing to clear the same shared external test
+        // database. The guard (if any) is held until this function
+        // returns, releasing the lock only once this process's own
+        // instantiation attempt is done.
+        let _db_clear_lock = acquire_shared_test_db_clear_lock(&mut config);
 
-    start_from_server_params(server_params).await
+        let server_params = ServerParams::try_from(config).map_err(|e| {
+            KmsClientError::UnexpectedError(format!(
+                "Failed to create ServerParams from TOML config {}: {e}",
+                config_path.display()
+            ))
+        })?;
+
+        start_from_server_params(server_params, listeners).await
+    })
+}
+
+/// Start (once per `cell`) a test server from a TOML fixture after applying `patch`.
+async fn start_singleton_from_toml(
+    cell: &'static OnceCell<TestsContext>,
+    config_path: PathBuf,
+    patch: impl FnOnce(&mut ClapConfig) + Send,
+    label: &str,
+) -> &'static TestsContext {
+    Box::pin(cell.get_or_try_init(|| async move {
+        let (mut config, listeners) = load_test_config_from_toml(&config_path)?;
+        patch(&mut config);
+        apply_test_db_override(&mut config);
+        start_server_from_config(config, &config_path, listeners).await
+    }))
+    .await
+    .unwrap_or_else(|e| {
+        error!("failed to start {label} test server: {e}");
+        std::process::abort();
+    })
 }
 
 /// Start an isolated test KMS server from a TOML configuration file.
@@ -1230,8 +1556,8 @@ async fn start_server_from_config(
 pub async fn start_test_server_from_toml(
     config_path: &Path,
 ) -> Result<TestsContext, KmsClientError> {
-    let config = load_test_config_from_toml(config_path)?;
-    start_server_from_config(config, config_path).await
+    let (config, listeners) = load_test_config_from_toml(config_path)?;
+    start_server_from_config(config, config_path, listeners).await
 }
 
 // ─── New TOML-driven API (replaces build_server_params_full) ─────────────────
@@ -1294,7 +1620,7 @@ pub async fn start_test_server_with_patch(
     ensure_no_proxy_for_localhost();
     disable_proxies_for_tests();
 
-    let mut config = load_test_config_from_toml(config_path)?;
+    let (mut config, listeners) = load_test_config_from_toml(config_path)?;
     patch(&mut config);
 
     let server_params = ServerParams::try_from(config).map_err(|e| {
@@ -1318,7 +1644,7 @@ pub async fn start_test_server_with_patch(
         generate_user_conf_from_opts(&owner_client_config, use_jwt_token, &client_opts)?;
     let server_port = server_params.http_port;
 
-    let (server_handle, thread_handle) = start_test_kms_server(server_params)?;
+    let (server_handle, thread_handle) = start_test_kms_server(server_params, listeners)?;
 
     wait_for_server_to_start(&owner_client_config)
         .await
@@ -1464,7 +1790,6 @@ fn generate_user_conf_from_opts(
 
 #[cfg(test)]
 #[cfg(feature = "non-fips")]
-#[allow(clippy::unwrap_in_result)]
 #[tokio::test]
 async fn test_start_server() -> Result<(), KmsClientError> {
     let context = start_test_server(
@@ -1477,7 +1802,10 @@ async fn test_start_server() -> Result<(), KmsClientError> {
 
 #[cfg(test)]
 #[cfg(feature = "non-fips")]
-#[allow(clippy::panic_in_result_fn)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result-returning tests assert with assert!/assert_eq!"
+)]
 #[tokio::test]
 async fn test_start_server_from_toml() -> Result<(), KmsClientError> {
     let config_path = Path::new("../../test_data/configs/server/auth/plain.toml");
@@ -1488,4 +1816,189 @@ async fn test_start_server_from_toml() -> Result<(), KmsClientError> {
     let version = client.version().await?;
     assert!(!version.is_empty(), "Server should return a version");
     context.stop_server().await
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    //! Characterization tests for the `HSM_SLOT_ID*` environment parsing of the test server.
+    //!
+    //! The production code reads the real process environment, and mutating it in-process would
+    //! need `unsafe` (denied workspace-wide). Each scenario therefore re-executes this test binary
+    //! as a child process with the desired environment; the child probe runs the code under test
+    //! and prints either `RESULT:<value>` or `ERROR:<message>` on stdout.
+
+    use std::process::{Command, Output};
+
+    use super::{env_slot_id, get_hsm_slot_id, start_default_test_kms_server_with_three_softhsm2};
+
+    const MODE_VAR: &str = "KMS_CHARACTERIZATION_CHILD_MODE";
+    const HSM_VARS: [&str; 4] = [
+        "HSM_SLOT_ID",
+        "HSM_SLOT_ID_1",
+        "HSM_SLOT_ID_2",
+        "HSM_SLOT_ID_3",
+    ];
+    const PROBE: &str = "test_server::characterization_tests::characterization_env_child_probe";
+
+    fn render(result: Result<usize, impl std::fmt::Display>) -> String {
+        match result {
+            Ok(value) => format!("RESULT:{value}"),
+            Err(e) => format!("ERROR:{e}"),
+        }
+    }
+
+    /// Runs inside the child process only; a no-op in a normal test run.
+    #[test]
+    fn characterization_env_child_probe() {
+        let Ok(mode) = std::env::var(MODE_VAR) else {
+            return;
+        };
+        let line = if mode == "slot_id" {
+            render(get_hsm_slot_id())
+        } else if let Some(name) = mode.strip_prefix("env_slot_id:") {
+            render(env_slot_id(name))
+        } else if mode == "three_softhsm2" {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            runtime.block_on(start_default_test_kms_server_with_three_softhsm2());
+            "RESULT:UNEXPECTEDLY_STARTED".to_owned()
+        } else {
+            format!("RESULT:UNKNOWN_MODE:{mode}")
+        };
+        println!("{line}");
+    }
+
+    /// Re-execute this test binary running only the probe, with exactly `envs` set among the
+    /// `HSM_SLOT_ID*` variables.
+    fn run_child_output(mode: &str, envs: &[(&str, &str)]) -> Output {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([PROBE, "--exact", "--nocapture", "--test-threads=1"])
+            .env(MODE_VAR, mode);
+        for var in HSM_VARS {
+            command.env_remove(var);
+        }
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+        command.output().unwrap()
+    }
+
+    /// The single `RESULT:`/`ERROR:` line the child printed.
+    fn run_child(mode: &str, envs: &[(&str, &str)]) -> String {
+        let output = run_child_output(mode, envs);
+        let stdout = String::from_utf8(output.stdout.clone()).unwrap();
+        stdout
+            .lines()
+            .find_map(|line| {
+                line.find("RESULT:")
+                    .or_else(|| line.find("ERROR:"))
+                    .and_then(|idx| line.get(idx..))
+            })
+            .map_or_else(
+                || {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    format!(
+                        "NO_OUTPUT status={:?} stdout={stdout} stderr={stderr}",
+                        output.status
+                    )
+                },
+                str::to_owned,
+            )
+    }
+
+    #[test]
+    fn characterization_get_hsm_slot_id_valid_value() {
+        assert_eq!(run_child("slot_id", &[("HSM_SLOT_ID", "7")]), "RESULT:7");
+        assert_eq!(run_child("slot_id", &[("HSM_SLOT_ID", "0")]), "RESULT:0");
+        assert_eq!(
+            run_child("slot_id", &[("HSM_SLOT_ID", "18446744073709551615")]),
+            "RESULT:18446744073709551615"
+        );
+    }
+
+    #[test]
+    fn characterization_get_hsm_slot_id_missing_is_an_error() {
+        assert_eq!(
+            run_child("slot_id", &[]),
+            "ERROR:Unexpected Error: HSM_SLOT_ID must be set to run HSM tests: environment variable not found"
+        );
+    }
+
+    #[test]
+    fn characterization_get_hsm_slot_id_not_numeric_is_an_error() {
+        for (raw, reason) in [
+            ("abc", "invalid digit found in string"),
+            ("", "cannot parse integer from empty string"),
+            ("-1", "invalid digit found in string"),
+            (
+                "18446744073709551616",
+                "number too large to fit in target type",
+            ),
+            (" 7", "invalid digit found in string"),
+        ] {
+            assert_eq!(
+                run_child("slot_id", &[("HSM_SLOT_ID", raw)]),
+                format!(
+                    "ERROR:Unexpected Error: HSM_SLOT_ID '{raw}' is not a valid usize: {reason}"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn characterization_env_slot_id_messages_for_the_three_softhsm2_variables() {
+        for var in ["HSM_SLOT_ID_1", "HSM_SLOT_ID_2", "HSM_SLOT_ID_3"] {
+            let mode = format!("env_slot_id:{var}");
+            assert_eq!(run_child(&mode, &[(var, "5")]), "RESULT:5");
+            assert_eq!(
+                run_child(&mode, &[]),
+                format!(
+                    "ERROR:Unexpected Error: {var} must be set to run HSM tests: environment variable not found"
+                )
+            );
+            assert_eq!(
+                run_child(&mode, &[(var, "x")]),
+                format!(
+                    "ERROR:Unexpected Error: {var} 'x' is not a valid usize: invalid digit found in string"
+                )
+            );
+            assert_eq!(
+                run_child(&mode, &[(var, "")]),
+                format!(
+                    "ERROR:Unexpected Error: {var} '' is not a valid usize: cannot parse integer from empty string"
+                )
+            );
+        }
+    }
+
+    /// The three-SoftHSM2 starter reports a missing or invalid slot id by logging and aborting the
+    /// whole test process; it must never start a server in that case.
+    #[test]
+    fn characterization_three_softhsm2_missing_or_invalid_slot_ids_abort_the_process() {
+        let invalid_third: &[(&str, &str)] = &[
+            ("HSM_SLOT_ID_1", "1"),
+            ("HSM_SLOT_ID_2", "2"),
+            ("HSM_SLOT_ID_3", "-3"),
+        ];
+        let cases: [&[(&str, &str)]; 5] = [
+            &[],
+            &[("HSM_SLOT_ID_1", "1")],
+            &[("HSM_SLOT_ID_1", "1"), ("HSM_SLOT_ID_2", "2")],
+            &[("HSM_SLOT_ID_1", "x")],
+            invalid_third,
+        ];
+        for envs in cases {
+            let output = run_child_output("three_softhsm2", envs);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                !output.status.success()
+                    && !stdout.contains("RESULT:")
+                    && !stdout.contains("ERROR:"),
+                "expected an abort for {envs:?}, got status {:?} stdout {stdout}",
+                output.status
+            );
+        }
+    }
 }

@@ -1,7 +1,7 @@
 //! `GetKeyMetaData`
 //! ----------------
 //! This API is called by KMS to get metadata about an external key or create a new external key.
-use std::sync::Arc;
+use std::fmt;
 
 use actix_web::{
     HttpRequest, HttpResponse, post,
@@ -16,7 +16,9 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_attributes::Attributes,
         kmip_objects::ObjectType,
         kmip_operations::{Create, GetAttributes},
-        kmip_types::{CryptographicAlgorithm, KeyFormatType, UniqueIdentifier},
+        kmip_types::{
+            AttributeReference, CryptographicAlgorithm, KeyFormatType, Tag, UniqueIdentifier,
+        },
     },
 };
 use cosmian_logger::warn;
@@ -27,7 +29,10 @@ use tracing::{debug, info};
 use crate::{
     core::KMS,
     middlewares::UserId,
-    routes::aws_xks::error::{XksErrorName, XksErrorReply},
+    routes::aws_xks::{
+        AWS_XKS_SERVICE_USER,
+        error::{XksErrorName, XksErrorReply},
+    },
 };
 
 /// Returns the current UTC time with milliseconds set to zero.
@@ -46,15 +51,14 @@ fn time_normalize() -> Result<OffsetDateTime, XksErrorReply> {
     OffsetDateTime::now_utc()
         .replace_millisecond(0)
         .map_err(|e| XksErrorReply {
-            errorName: XksErrorName::InternalException,
+            errorName: XksErrorName::Internal,
             errorMessage: Some(format!("Failed to normalize time: {e}")),
         })
 }
 
 /// Request Payload Parameters: The HTTP body of the request contains the requestMetadata.
 #[derive(Serialize, Deserialize, Debug, Clone)]
-#[allow(non_snake_case)]
-#[allow(dead_code)]
+#[expect(non_snake_case, reason = "AWS XKS proxy API JSON field names")]
 pub(crate) struct RequestMetadata {
     /// This is the ARN of the principal that invoked KMS `CreateKey` (see aws:PrincipalArn).
     /// When the caller is another AWS service, this field will contain either
@@ -90,6 +94,22 @@ pub(crate) struct RequestMetadata {
     pub kmsRequestId: String,
 }
 
+/// Log rendering of the request metadata (used by `debug!` only).
+impl fmt::Display for RequestMetadata {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "principal: {}, source VPC: {}, source VPC endpoint: {}, operation: {}, \
+             request id: {}",
+            self.awsPrincipalArn,
+            self.awsSourceVpc.as_deref().unwrap_or("-"),
+            self.awsSourceVpce.as_deref().unwrap_or("-"),
+            self.kmsOperation,
+            self.kmsRequestId,
+        )
+    }
+}
+
 /// The HTTP body of the request contains requestMetadata fields
 /// that provide additional context on the request being made.
 /// This information is helpful for auditing and for implementing
@@ -110,21 +130,21 @@ pub(crate) struct RequestMetadata {
 /// }
 /// ```
 #[derive(Deserialize, Debug, Serialize)]
-#[allow(non_snake_case)]
+#[expect(non_snake_case, reason = "AWS XKS proxy API JSON field names")]
 pub(crate) struct GetKeyMetadataRequest {
     pub requestMetadata: RequestMetadata,
 }
 
 // Defined per XKS Proxy API spec.
 #[derive(Serialize, Debug, PartialEq, Deserialize)]
-#[allow(clippy::upper_case_acronyms)]
+#[serde(rename_all = "UPPERCASE")]
 pub(crate) enum KeyUsage {
-    ENCRYPT,
-    DECRYPT,
-    SIGN,
-    VERIFY,
-    WRAP,
-    UNWRAP,
+    Encrypt,
+    Decrypt,
+    Sign,
+    Verify,
+    Wrap,
+    Unwrap,
 }
 
 /// The HTTP response body contains the keySpec, keyUsage, and keyStatus fields.
@@ -135,8 +155,8 @@ pub(crate) enum KeyUsage {
 ///     "keyStatus": "ENABLED"
 /// }
 /// ```
-#[derive(Serialize, Default, Deserialize)]
-#[allow(non_snake_case)]
+#[derive(Debug, Serialize, Default, Deserialize)]
+#[expect(non_snake_case, reason = "AWS XKS proxy API JSON field names")]
 pub(crate) struct GetKeyMetadataResponse {
     /// Specifies the type of external key.
     /// This field is REQUIRED.
@@ -162,7 +182,7 @@ pub(crate) async fn get_key_metadata(
     req_http: HttpRequest,
     key_id: Path<String>,
     request: Json<GetKeyMetadataRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let request = request.into_inner();
     let key_id = key_id.into_inner();
@@ -172,15 +192,14 @@ pub(crate) async fn get_key_metadata(
         request.requestMetadata.kmsRequestId,
         request.requestMetadata.awsPrincipalArn
     );
-    debug!("get metadata request: {:?}", request.requestMetadata);
-    let kms = kms.into_inner();
+    debug!("get metadata request: {}", request.requestMetadata);
     let response = match request.requestMetadata.kmsOperation.as_str() {
         "GetKeyMetadata" | "DescribeKey" => get_key_metadata_inner(req_http, request, key_id, &kms)
             .await
             .map(Json),
         "CreateKey" => create_key(req_http, request, key_id, &kms).await.map(Json),
         x => Err(XksErrorReply {
-            errorName: XksErrorName::UnsupportedOperationException,
+            errorName: XksErrorName::UnsupportedOperation,
             errorMessage: Some(format!("Unsupported kmsOperation: {x}")),
         }),
     };
@@ -190,13 +209,17 @@ pub(crate) async fn get_key_metadata(
     }
 }
 
-async fn get_key_metadata_inner(
+pub(crate) async fn get_key_metadata_inner(
     _req_http: HttpRequest,
-    request: GetKeyMetadataRequest,
+    _request: GetKeyMetadataRequest,
     key_id: String,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> Result<GetKeyMetadataResponse, XksErrorReply> {
-    let user = request.requestMetadata.awsPrincipalArn;
+    // Run the lookup as the reserved `AWS_XKS_SERVICE_USER`, which holds a `GetAttributes`
+    // grant on every XKS key, so any SigV4-authenticated caller can read the metadata. The
+    // caller ARN (`request.requestMetadata.awsPrincipalArn`) is audit-only and logged by the
+    // handler.
+    let user = UserId::from(AWS_XKS_SERVICE_USER);
 
     let response = kms
         .get_attributes(
@@ -204,11 +227,11 @@ async fn get_key_metadata_inner(
                 unique_identifier: Some(UniqueIdentifier::TextString(key_id)),
                 attribute_reference: None,
             },
-            &UserId::from(user.as_str()),
+            &user,
         )
         .await
         .map_err(|e| XksErrorReply {
-            errorName: XksErrorName::KeyNotFoundException,
+            errorName: XksErrorName::KeyNotFound,
             errorMessage: Some(e.to_string()),
         })?;
     let cryptographic_algorithm =
@@ -216,24 +239,24 @@ async fn get_key_metadata_inner(
             .attributes
             .cryptographic_algorithm
             .ok_or_else(|| XksErrorReply {
-                errorName: XksErrorName::InternalException,
+                errorName: XksErrorName::Internal,
                 errorMessage: Some("No cryptographic algorithm found".to_owned()),
             })?;
     let key_size = response
         .attributes
         .cryptographic_length
         .ok_or_else(|| XksErrorReply {
-            errorName: XksErrorName::InternalException,
+            errorName: XksErrorName::Internal,
             errorMessage: Some("No cryptographic length found".to_owned()),
         })?;
     let (key_spec, key_usage) = match cryptographic_algorithm {
         CryptographicAlgorithm::AES => (
             format!("AES_{key_size}"),
             vec![
-                KeyUsage::ENCRYPT,
-                KeyUsage::DECRYPT,
-                KeyUsage::WRAP,
-                KeyUsage::UNWRAP,
+                KeyUsage::Encrypt,
+                KeyUsage::Decrypt,
+                KeyUsage::Wrap,
+                KeyUsage::Unwrap,
             ],
         ),
         CryptographicAlgorithm::RSA => {
@@ -246,18 +269,18 @@ async fn get_key_metadata_inner(
                 // a private key
                 (
                     key_spec,
-                    vec![KeyUsage::DECRYPT, KeyUsage::SIGN, KeyUsage::UNWRAP],
+                    vec![KeyUsage::Decrypt, KeyUsage::Sign, KeyUsage::Unwrap],
                 )
             } else {
                 (
                     key_spec,
-                    vec![KeyUsage::ENCRYPT, KeyUsage::VERIFY, KeyUsage::WRAP],
+                    vec![KeyUsage::Encrypt, KeyUsage::Verify, KeyUsage::Wrap],
                 )
             }
         }
         xc => {
             return Err(XksErrorReply {
-                errorName: XksErrorName::UnsupportedOperationException,
+                errorName: XksErrorName::UnsupportedOperation,
                 errorMessage: Some(format!("Unsupported cryptographic algorithm: {xc:?}")),
             });
         }
@@ -271,17 +294,22 @@ async fn get_key_metadata_inner(
     })
 }
 
-async fn create_key(
+pub(crate) async fn create_key(
     _req_http: HttpRequest,
-    request: GetKeyMetadataRequest,
+    _request: GetKeyMetadataRequest,
     key_id: String,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> Result<GetKeyMetadataResponse, XksErrorReply> {
-    let aws_user = request.requestMetadata.awsPrincipalArn;
+    // The key is owned by `default_username`, exactly as before, so that operators keep full
+    // administrative control over XKS keys (list, revoke, destroy, export) and so that
+    // creation passes the `privileged_users` check. Usage is then delegated to the reserved
+    // `AWS_XKS_SERVICE_USER` identity via an explicit, least-privilege grant below — never to
+    // the transient caller ARN. The caller ARN is audit-only and logged by the handler.
+    let owner = UserId::from(kms.params.default_username.clone());
     let uid = UniqueIdentifier::TextString(key_id);
     // Set the activation date  in the past to have the key immediately active
     let activation_date = time_normalize().map_err(|e| XksErrorReply {
-        errorName: XksErrorName::InternalException,
+        errorName: XksErrorName::Internal,
         errorMessage: Some(format!("Failed to get current time: {e}")),
     })? - time::Duration::minutes(1);
 
@@ -303,7 +331,7 @@ async fn create_key(
     attributes
         .set_tags(&kms.params.vendor_identification, ["aws-xks"])
         .map_err(|e| XksErrorReply {
-            errorName: XksErrorName::InternalException,
+            errorName: XksErrorName::Internal,
             errorMessage: Some(format!("Failed to set tags: {e}")),
         })?;
     let create = Create {
@@ -312,62 +340,79 @@ async fn create_key(
         protection_storage_masks: None,
     };
 
-    if let Err(e) = kms
-        .create(create, &UserId::from(kms.params.default_username.as_str()))
-        .await
-    {
+    if let Err(e) = kms.create(create, &owner).await {
         // If the key already exists, ignore the creation error (idempotent CreateKey).
         let get_att_response = kms
             .get_attributes(
                 GetAttributes {
                     unique_identifier: Some(uid.clone()),
-                    attribute_reference: None,
+                    attribute_reference: Some(vec![
+                        AttributeReference::Standard(Tag::ObjectType),
+                        AttributeReference::Standard(Tag::Tag),
+                    ]),
                 },
-                &UserId::from(kms.params.default_username.as_str()),
+                &owner,
             )
             .await
             .map_err(|e| XksErrorReply {
-                errorName: XksErrorName::InternalException,
+                errorName: XksErrorName::Internal,
                 errorMessage: Some(format!("Failed to check prior existence of key {uid}: {e}")),
             })?;
-        if get_att_response.attributes.object_type == Some(ObjectType::SymmetricKey) {
+        let is_xks_key = get_att_response
+            .attributes
+            .get_tags(&kms.params.vendor_identification)
+            .contains("aws-xks");
+        if get_att_response.attributes.object_type == Some(ObjectType::SymmetricKey) && is_xks_key {
             warn!("AWS XKS create: key {uid} already exists (ignoring creation).");
+        } else if get_att_response.attributes.object_type == Some(ObjectType::SymmetricKey) {
+            return Err(XksErrorReply {
+                errorName: XksErrorName::Internal,
+                errorMessage: Some(format!(
+                    "Key {uid} already exists and is not an AWS XKS key; refusing to grant XKS access"
+                )),
+            });
         } else {
             return Err(XksErrorReply {
-                errorName: XksErrorName::InternalException,
+                errorName: XksErrorName::Internal,
                 errorMessage: Some(format!("Failed to create XKS key {uid}: {e}")),
             });
         }
-    } else {
-        // Grant Encrypt and Decrypt usage for the created key to the AWS user
-        kms.grant_access(
-            &Access {
-                unique_identifier: Some(uid.clone()),
-                user_id: aws_user.clone(),
-                operation_types: vec![
-                    KmipOperation::Encrypt,
-                    KmipOperation::Decrypt,
-                    KmipOperation::GetAttributes,
-                ],
-            },
-            &UserId::from(kms.params.default_username.as_str()),
-        )
-        .await
-        .map_err(|e| XksErrorReply {
-            errorName: XksErrorName::InternalException,
-            errorMessage: Some(format!(
-                "Failed to grant access to key {uid}, to user {aws_user}: {e}"
-            )),
-        })?;
     }
+
+    // Delegate usage to the reserved XKS service identity. Granting exactly these three
+    // operations keeps the XKS endpoints least-privileged: they can never revoke, destroy,
+    // or export the key, and they can only reach keys that carry this grant.
+    //
+    // This runs unconditionally — including on the "key already exists" path — because
+    // `grant_operations` is additive and idempotent. It therefore also repairs keys created
+    // by an earlier version (or by an interrupted CreateKey) that lack the grant.
+    kms.grant_access(
+        &Access {
+            unique_identifier: Some(uid.clone()),
+            user_id: AWS_XKS_SERVICE_USER.to_owned(),
+            operation_types: vec![
+                KmipOperation::Encrypt,
+                KmipOperation::Decrypt,
+                KmipOperation::GetAttributes,
+            ],
+        },
+        &owner,
+    )
+    .await
+    .map_err(|e| XksErrorReply {
+        errorName: XksErrorName::Internal,
+        errorMessage: Some(format!(
+            "Failed to grant XKS usage on key {uid} to `{AWS_XKS_SERVICE_USER}`: {e}"
+        )),
+    })?;
 
     // Return the key metadata
     let key_spec = "AES_256".to_owned();
     let key_usage = vec![
-        KeyUsage::ENCRYPT,
-        KeyUsage::DECRYPT,
-        KeyUsage::WRAP,
-        KeyUsage::UNWRAP,
+        KeyUsage::Encrypt,
+        KeyUsage::Decrypt,
+        KeyUsage::Wrap,
+        KeyUsage::Unwrap,
     ];
     let key_status = "ENABLED".to_owned();
     Ok(GetKeyMetadataResponse {
@@ -375,4 +420,44 @@ async fn create_key(
         keyUsage: key_usage,
         keyStatus: key_status,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RequestMetadata;
+
+    #[test]
+    fn request_metadata_display_with_and_without_vpc_endpoint() {
+        let mut metadata = RequestMetadata {
+            awsPrincipalArn: "arn:aws:iam::123456789012:user/Alice".to_owned(),
+            awsSourceVpc: Some("vpc-1".to_owned()),
+            awsSourceVpce: Some("vpce-2".to_owned()),
+            kmsOperation: "CreateKey".to_owned(),
+            kmsRequestId: "4112f4d6-db54-4af4-ae30-c55a22a8dfae".to_owned(),
+        };
+        assert_eq!(
+            metadata.to_string(),
+            "principal: arn:aws:iam::123456789012:user/Alice, source VPC: vpc-1, source VPC \
+             endpoint: vpce-2, operation: CreateKey, request id: \
+             4112f4d6-db54-4af4-ae30-c55a22a8dfae"
+        );
+
+        metadata.awsSourceVpc = None;
+        metadata.awsSourceVpce = None;
+        assert_eq!(
+            metadata.to_string(),
+            "principal: arn:aws:iam::123456789012:user/Alice, source VPC: -, source VPC \
+             endpoint: -, operation: CreateKey, request id: 4112f4d6-db54-4af4-ae30-c55a22a8dfae"
+        );
+    }
+
+    #[test]
+    fn request_metadata_deserializes_with_optional_members_absent() {
+        let metadata = serde_json::from_str::<RequestMetadata>(
+            r#"{"awsPrincipalArn":"p","kmsOperation":"GetKeyMetadata","kmsRequestId":"r"}"#,
+        )
+        .ok()
+        .map(|m| (m.awsSourceVpc, m.awsSourceVpce, m.kmsRequestId));
+        assert_eq!(metadata, Some((None, None, "r".to_owned())));
+    }
 }

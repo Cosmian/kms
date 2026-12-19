@@ -1,5 +1,4 @@
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod pkcs12_tests {
     use cosmian_logger::log_init;
 
@@ -81,6 +80,47 @@ mod pkcs12_tests {
             "Expected OK with fallback to defaults but got error: {:?}",
             result.err()
         );
+    }
+
+    #[test]
+    fn test_http_client_with_tls_groups() {
+        let config = HttpClientConfig {
+            tls_groups: Some("X25519MLKEM768:SecP256r1MLKEM768".to_owned()),
+            ..Default::default()
+        };
+        HttpClient::instantiate(&config).unwrap();
+    }
+
+    #[test]
+    fn test_http_client_with_invalid_tls_groups() {
+        let config = HttpClientConfig {
+            tls_groups: Some("NotAGroup".to_owned()),
+            ..Default::default()
+        };
+        HttpClient::instantiate(&config).unwrap_err();
+    }
+
+    #[test]
+    fn test_http_client_with_nul_in_tls_groups() {
+        let config = HttpClientConfig {
+            tls_groups: Some("X25519MLKEM768\0".to_owned()),
+            ..Default::default()
+        };
+        HttpClient::instantiate(&config).unwrap_err();
+    }
+
+    #[test]
+    fn test_http_client_config_deserializes_tls_groups() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../test_data/configs/client/tls_groups.toml");
+        let config: HttpClientConfig = toml::from_str::<toml::Table>(
+            &std::fs::read_to_string(path).unwrap(),
+        )
+        .unwrap()["http_config"]
+            .clone()
+            .try_into()
+            .unwrap();
+        assert_eq!(config.tls_groups.as_deref(), Some("X25519MLKEM768"));
     }
 
     #[test]
@@ -342,8 +382,6 @@ mod tls_version_tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
-#[allow(clippy::expect_used)]
 mod login_tests {
     use crate::http_client::login::{LoginState, Oauth2LoginConfig};
 
@@ -368,6 +406,7 @@ mod login_tests {
             authorize_url: "http://localhost:1/auth".to_owned(),
             token_url: "http://127.0.0.1:1/token".to_owned(),
             scopes: vec!["openid".to_owned(), "email".to_owned()],
+            refresh_token: None,
         }
     }
 
@@ -478,14 +517,13 @@ mod login_tests {
     // port and can run in parallel with the other tests.
     //
     // The browser simulation uses `std::thread::spawn` (not `tokio::spawn`)
-    // because `finalize()` calls `std::sync::mpsc::Receiver::recv()`, a
-    // blocking call that cannot be driven from the same tokio thread.  A plain
-    // OS thread is free to issue a blocking HTTP request without interfering
-    // with the tokio scheduler.
+    // because the simulation does blocking TCP I/O, which cannot be driven from
+    // the same tokio thread.  A plain OS thread is free to issue a blocking HTTP
+    // request without interfering with the tokio scheduler.
     // -----------------------------------------------------------------------
 
     /// Extract the `state` query parameter from `auth_url` — that is the CSRF
-    /// token the actix handler expects.
+    /// token the callback handler expects.
     fn extract_csrf_state(state: &LoginState) -> String {
         state
             .auth_url
@@ -697,14 +735,18 @@ mod custom_headers_tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod approle_login_tests {
     use std::{
         io::{Read, Write},
         net::TcpListener,
     };
 
-    use crate::http_client::{HttpClientConfig, login::approle_login};
+    use crate::http_client::{
+        HttpClientConfig,
+        login::{
+            AuthVerifierLoginConfig, AuthVerifierLoginStep, approle_login, auth_verifier_login,
+        },
+    };
 
     /// Spawn a one-shot raw-TCP HTTP/1.1 server on `port` that reads a single
     /// request and replies with the supplied `status_line` and JSON `body`.
@@ -857,5 +899,151 @@ mod approle_login_tests {
             err.to_string().contains("empty client_token"),
             "error must mention empty client_token: {err}"
         );
+    }
+
+    /// Basic credentials are never sent over plain http to a non-loopback host.
+    #[tokio::test]
+    async fn test_auth_verifier_login_rejects_plain_http_remote_url() {
+        let err = auth_verifier_login(
+            &AuthVerifierLoginConfig {
+                server_url: "http://auth.example.invalid".to_owned(),
+                realm: "kms".to_owned(),
+            },
+            "user",
+            "pass",
+            false,
+            None,
+        )
+        .await
+        .expect_err("plain http to a remote host must be refused");
+        assert!(err.to_string().contains("must use https"), "{err}");
+    }
+
+    /// `auth_verifier_login` sends `Basic` credentials and the `_ea_` session cookie is the token.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_auth_verifier_login_sends_basic_auth_and_returns_ea_cookie() {
+        const PORT: u16 = 18_055;
+        let request_rx = spawn_mock_http_once(
+            PORT,
+            "HTTP/1.1 200 OK\r\nSet-Cookie: _ea_=jwt-123; Path=/; HttpOnly",
+            r#"{"next_step":"Authenticated"}"#,
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let step = auth_verifier_login(
+            &AuthVerifierLoginConfig {
+                server_url: format!("http://127.0.0.1:{PORT}"),
+                realm: "kms".to_owned(),
+            },
+            "user",
+            "pass",
+            false,
+            None,
+        )
+        .await
+        .expect("Auth Verifier login should succeed");
+        assert!(
+            matches!(&step, AuthVerifierLoginStep::Authenticated(t) if t == "jwt-123"),
+            "unexpected login step: {step:?}"
+        );
+
+        let request = request_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("mock server should have captured the request");
+        assert!(
+            request.starts_with("POST /login?realm=kms "),
+            "unexpected request line: {request}"
+        );
+        // base64("user:pass"); hyper lowercases header names.
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: basic dxnlcjpwyxnz"),
+            "missing Basic auth header: {request}"
+        );
+    }
+}
+
+/// `tls_groups` takes effect on a real handshake: a client offering the server's group connects,
+/// a client offering another group is refused.
+#[cfg(test)]
+mod tls_groups_handshake_tests {
+    use std::{
+        net::{SocketAddr, TcpListener, TcpStream},
+        thread,
+    };
+
+    use openssl::{
+        asn1::Asn1Time,
+        bn::BigNum,
+        ec::{EcGroup, EcKey},
+        hash::MessageDigest,
+        nid::Nid,
+        pkey::PKey,
+        ssl::{SslAcceptor, SslMethod, SslVerifyMode, SslVersion},
+        x509::{X509, X509NameBuilder},
+    };
+
+    use crate::http_client::{HttpClientConfig, tls::build_ssl_connector};
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    /// TLS 1.3 server restricted to `SecP256r1MLKEM768`, accepting one connection.
+    fn spawn_restricted_server() -> TestResult<SocketAddr> {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
+        let key = PKey::from_ec_key(EcKey::generate(&group)?)?;
+        let mut name = X509NameBuilder::new()?;
+        name.append_entry_by_text("CN", "localhost")?;
+        let name = name.build();
+        let mut cert = X509::builder()?;
+        cert.set_version(2)?;
+        let serial = BigNum::from_u32(1)?.to_asn1_integer()?;
+        cert.set_serial_number(&serial)?;
+        cert.set_subject_name(&name)?;
+        cert.set_issuer_name(&name)?;
+        cert.set_pubkey(&key)?;
+        let (not_before, not_after) = (Asn1Time::days_from_now(0)?, Asn1Time::days_from_now(1)?);
+        cert.set_not_before(&not_before)?;
+        cert.set_not_after(&not_after)?;
+        cert.sign(&key, MessageDigest::sha256())?;
+        let cert = cert.build();
+
+        let mut acceptor = SslAcceptor::mozilla_modern_v5(SslMethod::tls())?;
+        acceptor.set_min_proto_version(Some(SslVersion::TLS1_3))?;
+        acceptor.set_groups_list("SecP256r1MLKEM768")?;
+        acceptor.set_private_key(&key)?;
+        acceptor.set_certificate(&cert)?;
+        let acceptor = acceptor.build();
+
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        thread::spawn(move || {
+            for stream in listener.incoming().take(2).flatten() {
+                drop(acceptor.accept(stream));
+            }
+        });
+        Ok(addr)
+    }
+
+    /// Whether a client configured with `tls_groups` completes the handshake.
+    fn connects(addr: SocketAddr, tls_groups: &str) -> TestResult<bool> {
+        let config = HttpClientConfig {
+            tls_groups: Some(tls_groups.to_owned()),
+            ..Default::default()
+        };
+        let mut builder = build_ssl_connector(&config)?;
+        builder.set_verify(SslVerifyMode::NONE);
+        builder.set_min_proto_version(Some(SslVersion::TLS1_3))?;
+        Ok(builder
+            .build()
+            .connect("localhost", TcpStream::connect(addr)?)
+            .is_ok())
+    }
+
+    #[test]
+    fn client_tls_groups_decide_the_handshake() {
+        let addr = spawn_restricted_server().unwrap();
+        assert!(connects(addr, "SecP256r1MLKEM768").unwrap());
+        assert!(!connects(addr, "X25519MLKEM768").unwrap());
     }
 }

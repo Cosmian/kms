@@ -3,11 +3,11 @@ use std::{
     sync::Arc,
 };
 
+use actix_web::{HttpMessage, HttpRequest};
 use base64::{
     Engine,
     engine::{general_purpose, general_purpose::URL_SAFE_NO_PAD},
 };
-use chrono::{Duration, Utc};
 use clap::crate_version;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
@@ -19,10 +19,12 @@ use cosmian_kms_server_database::reexport::{
             kmip_types::{CryptographicParameters, KeyFormatType, UniqueIdentifier},
         },
     },
-    cosmian_kms_crypto::{CryptoResultHelper, crypto::rsa::sign_rsa_digest_with_algorithm},
+    cosmian_kms_crypto::{
+        CryptoResultHelper,
+        crypto::{is_fips_build, rsa::sign_rsa_digest_with_algorithm},
+    },
 };
 use cosmian_logger::{debug, trace};
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use openssl::{
     hash::MessageDigest,
     md::Md,
@@ -33,6 +35,7 @@ use openssl::{
 };
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use url::Url;
 use zeroize::Zeroizing;
 
@@ -40,16 +43,18 @@ use super::GoogleCseConfig;
 use crate::{
     core::{
         KMS,
+        certificate::{is_blocked_hostname, is_blocked_ip},
         operations::{decrypt, encrypt},
     },
     error::KmsError,
     kms_ensure,
-    middlewares::UserId,
+    middlewares::{AuthMethod, AuthenticatedUser, UserId},
     result::KResult,
     routes::google_cse::{
         build_google_cse_url,
         jwt::{
-            validate_cse_authentication_token, validate_cse_authorization_token, validate_tokens,
+            PrivilegedCaller, privileged_denied, validate_cse_authorization_token,
+            validate_cse_privileged_token, validate_tokens,
         },
     },
 };
@@ -58,51 +63,51 @@ const NONCE_LENGTH: usize = 12;
 const TAG_LENGTH: usize = 16;
 pub(crate) const GOOGLE_CSE_ID: &str = "google_cse";
 
-/// Validates that a KACLS URL is safe to call: must use HTTPS and must not
-/// target private/loopback IP ranges (SSRF mitigation).
-#[allow(clippy::case_sensitive_file_extension_comparisons)]
-fn validate_kacls_url(url_str: &str) -> KResult<()> {
-    let parsed = Url::parse(url_str)
-        .map_err(|e| KmsError::InvalidRequest(format!("Invalid original_kacls_url: {e}")))?;
-
+/// Validates that a KACLS URL is safe to call and returns the HTTP client to call it with
+/// (SSRF mitigation): HTTPS only, no internal hostname, and no private, loopback or
+/// link-local IPv4/IPv6 target, whether given literally or obtained by resolving the
+/// hostname. The checked address is pinned on the client so a second DNS answer cannot
+/// redirect the request (DNS rebinding), and redirects are never followed.
+async fn kacls_client(url_str: &str) -> KResult<Client> {
+    let invalid = |msg: &str| KmsError::InvalidRequest(format!("original_kacls_url {msg}"));
+    let parsed = Url::parse(url_str).map_err(|e| invalid(&format!("is invalid: {e}")))?;
     if parsed.scheme() != "https" {
-        return Err(KmsError::InvalidRequest(
-            "original_kacls_url must use HTTPS scheme".to_owned(),
-        ));
+        return Err(invalid("must use HTTPS scheme"));
     }
-
-    let host = parsed.host_str().ok_or_else(|| {
-        KmsError::InvalidRequest("original_kacls_url must contain a host".to_owned())
-    })?;
-
-    // Reject IP-based hosts that target private/loopback/link-local ranges
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        if ip.is_loopback()
-            || ip.is_unspecified()
-            || matches!(ip, std::net::IpAddr::V4(v4) if v4.is_private() || v4.is_link_local())
-        {
-            return Err(KmsError::InvalidRequest(
-                "original_kacls_url must not target private or loopback addresses".to_owned(),
-            ));
+    let host = parsed
+        .host()
+        .ok_or_else(|| invalid("must contain a host"))?;
+    let blocked_target = || invalid("must not target private or loopback addresses");
+    let builder = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(30));
+    let builder = match host {
+        url::Host::Ipv4(v4) if is_blocked_ip(v4.into()) => return Err(blocked_target()),
+        url::Host::Ipv6(v6) if is_blocked_ip(v6.into()) => return Err(blocked_target()),
+        url::Host::Ipv4(_) | url::Host::Ipv6(_) => builder,
+        url::Host::Domain(domain) => {
+            if is_blocked_hostname(domain) {
+                return Err(invalid("must not target internal hostnames"));
+            }
+            let port = parsed.port_or_known_default().unwrap_or(443);
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((domain, port))
+                .await
+                .map_err(|e| invalid(&format!("host cannot be resolved: {e}")))?
+                .collect();
+            let Some(first) = addrs.first() else {
+                return Err(invalid("host cannot be resolved"));
+            };
+            if addrs.iter().any(|a| is_blocked_ip(a.ip())) {
+                return Err(blocked_target());
+            }
+            builder.resolve(domain, *first)
         }
-    }
-
-    // Reject well-known internal hostnames
-    let lower = host.to_lowercase();
-    if lower == "localhost"
-        || lower.ends_with(".local")
-        || lower.ends_with(".internal")
-        || lower == "metadata.google.internal"
-    {
-        return Err(KmsError::InvalidRequest(
-            "original_kacls_url must not target internal hostnames".to_owned(),
-        ));
-    }
-
-    Ok(())
+    };
+    Ok(builder.build()?)
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
 pub enum Role {
     Reader,
     Signer,
@@ -115,16 +120,8 @@ pub enum Role {
 
 impl Role {
     #[must_use]
-    pub const fn str(role: &Self) -> &str {
-        match role {
-            Self::Reader => "reader",
-            Self::Signer => "signer",
-            Self::Writer => "writer",
-            Self::Upgrader => "upgrader",
-            Self::Migrator => "migrator",
-            Self::Verifier => "verifier",
-            Self::Decrypter => "decrypter",
-        }
+    pub fn str(role: &Self) -> &'static str {
+        role.into()
     }
 }
 
@@ -208,10 +205,7 @@ pub struct CertsResponse {
 /// - `CertsResponse`: The elements of RSA public key.
 /// # Errors
 /// - Error is raised when public RSA key can't be found
-pub async fn display_rsa_public_key(
-    kms: &Arc<KMS>,
-    current_kacls_url: &str,
-) -> KResult<CertsResponse> {
+pub async fn display_rsa_public_key(kms: &KMS, current_kacls_url: &str) -> KResult<CertsResponse> {
     debug!("get rsa public key on {current_kacls_url}");
     let get_request = Get {
         unique_identifier: Some(UniqueIdentifier::TextString(format!(
@@ -264,6 +258,7 @@ pub struct WrapRequest {
     pub authentication: String,
     pub authorization: String,
     pub key: String,
+    #[serde(default)]
     pub reason: String,
 }
 
@@ -272,20 +267,35 @@ pub struct WrapResponse {
     pub wrapped_key: String,
 }
 
+/// Records the CSE user in the request extensions so that the audit middleware attributes the
+/// event to it: tokens are validated here, not by a middleware.
+fn record_cse_user(req_http: &HttpRequest, user: &str, kms: &KMS) {
+    req_http.extensions_mut().insert(AuthenticatedUser {
+        username: UserId::from(user),
+        auth_method: if kms.params.google_cse.disable_tokens_validation {
+            AuthMethod::DefaultUser
+        } else {
+            AuthMethod::OidcJwt
+        },
+    });
+}
+
 /// Validates the provided authentication and authorization tokens, and extracts the content.
 ///
 /// This function takes the authentication and authorization tokens from the request,
 /// along with the CSE configuration, application context, and optional roles. It performs
 /// validation on the tokens and extracts the relevant content if the validation is successful.
 async fn get_user_and_resource_name(
+    req_http: &HttpRequest,
     roles: &[Role],
     authentication_token: &str,
     authorization_token: &str,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<(String, Option<Vec<u8>>)> {
-    if kms.params.google_cse.google_cse_disable_tokens_validation {
+    if kms.params.google_cse.disable_tokens_validation {
         debug!("no token validation");
+        record_cse_user(req_http, &kms.params.default_username, kms);
         Ok((kms.params.default_username.clone(), None))
     } else {
         debug!("validate_tokens");
@@ -297,6 +307,7 @@ async fn get_user_and_resource_name(
             Some(roles),
         )
         .await?;
+        record_cse_user(req_http, &token_extracted_content.user, kms);
         Ok((
             token_extracted_content.user,
             token_extracted_content.resource_name,
@@ -319,9 +330,10 @@ async fn get_user_and_resource_name(
 /// # Errors
 /// This function can return an error if there is a problem with the encryption process or if the tokens validation fails.
 pub async fn wrap(
+    req_http: &HttpRequest,
     request: WrapRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<WrapResponse> {
     debug!("entering");
 
@@ -330,6 +342,7 @@ pub async fn wrap(
 
     // get the user and resource name
     let (user, resource_name) = get_user_and_resource_name(
+        req_http,
         roles,
         &request.authentication,
         &request.authorization,
@@ -351,6 +364,7 @@ pub async fn wrap(
 pub struct UnwrapRequest {
     pub authentication: String,
     pub authorization: String,
+    #[serde(default)]
     pub reason: String,
     pub wrapped_key: String,
 }
@@ -376,9 +390,10 @@ pub struct UnwrapResponse {
 /// # Errors
 /// This function can return an error if there is a problem with the decryption process or if the tokens validation fails.
 pub async fn unwrap(
+    req_http: &HttpRequest,
     request: UnwrapRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<UnwrapResponse> {
     debug!("entering");
 
@@ -387,6 +402,7 @@ pub async fn unwrap(
 
     // get the user and resource name
     let (user, resource_name) = get_user_and_resource_name(
+        req_http,
         roles,
         &request.authentication,
         &request.authorization,
@@ -431,6 +447,7 @@ pub struct PrivateKeySignRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rsa_pss_salt_length: Option<i32>,
     /// A passthrough JSON string providing additional context about the operation. The JSON provided should be sanitized before being displayed. Max size: 1 KB.
+    #[serde(default)]
     pub reason: String,
     /// The base64-encoded wrapped private key. Max size: 8 KB.
     pub wrapped_private_key: String,
@@ -458,15 +475,17 @@ pub struct PrivateKeySignResponse {
 /// # Errors
 /// This function can return an error if there is a problem with the encryption process or if the tokens validation fails.
 pub async fn private_key_sign(
+    req_http: &HttpRequest,
     request: PrivateKeySignRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<PrivateKeySignResponse> {
     debug!("entering");
     let roles: &[Role; 1] = &[Role::Signer];
 
     // get the user and resource name
     let (user, _resource_name) = get_user_and_resource_name(
+        req_http,
         roles,
         &request.authentication,
         &request.authorization,
@@ -518,6 +537,7 @@ pub struct PrivateKeyDecryptRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rsa_oaep_label: Option<String>,
     /// A passthrough JSON string providing additional context about the operation. The JSON provided should be sanitized before being displayed. Max size: 1 KB.
+    #[serde(default)]
     pub reason: String,
     /// The base64-encoded wrapped private key. Max size: 8 KB.
     pub wrapped_private_key: String,
@@ -546,15 +566,17 @@ pub struct PrivateKeyDecryptResponse {
 /// # Errors
 /// This function can return an error if there is a problem with the decryption process or if the tokens validation fails.
 pub async fn private_key_decrypt(
+    req_http: &HttpRequest,
     request: PrivateKeyDecryptRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<PrivateKeyDecryptResponse> {
     debug!("entering");
     let roles: &[Role; 1] = &[Role::Decrypter];
 
     // get the user and resource name
     let (user, _resource_name) = get_user_and_resource_name(
+        req_http,
         roles,
         &request.authentication,
         &request.authorization,
@@ -602,10 +624,18 @@ pub async fn private_key_decrypt(
     let mut ctx = PkeyCtx::new(&private_key)?;
     ctx.decrypt_init()?;
     if request.algorithm == "RSA/ECB/PKCS1Padding" {
+        kms_ensure!(
+            !is_fips_build(),
+            KmsError::InvalidRequest(
+                "RSA/ECB/PKCS1Padding (RSA PKCS#1 v1.5 decryption) is not allowed in a FIPS build"
+                    .to_owned()
+            )
+        );
         ctx.set_rsa_padding(Padding::PKCS1)?;
     } else {
         if let Some(label) = request.rsa_oaep_label {
-            ctx.set_rsa_oaep_label(label.as_bytes())?;
+            // Google sends the OAEP label base64-encoded
+            ctx.set_rsa_oaep_label(&general_purpose::STANDARD.decode(label)?)?;
         }
         ctx.set_rsa_padding(Padding::PKCS1_OAEP)?;
         let md = match request.algorithm.as_str() {
@@ -623,7 +653,7 @@ pub async fn private_key_decrypt(
     }
     let allocation_size = ctx.decrypt(&encrypted_dek, None)?;
     debug!("allocation_size: {allocation_size}");
-    let mut dek = vec![0_u8; allocation_size];
+    let mut dek = Zeroizing::new(vec![0_u8; allocation_size]);
     let decrypt_size = ctx.decrypt(&encrypted_dek, Some(&mut *dek))?;
 
     debug!("exiting with success: decrypt_size: {decrypt_size}");
@@ -641,6 +671,7 @@ pub async fn private_key_decrypt(
 pub struct DigestRequest {
     pub authorization: String,
     pub wrapped_key: String,
+    #[serde(default)]
     pub reason: String,
 }
 
@@ -658,9 +689,10 @@ pub struct DigestResponse {
 /// # Errors
 /// Will return `KmsError` if if authentication with tokens is incorrect, or if decryption or digest creation fails
 pub async fn digest(
+    req_http: &HttpRequest,
     request: DigestRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<DigestResponse> {
     debug!("entering");
 
@@ -679,13 +711,14 @@ pub async fn digest(
     let user = authorization_token.email.ok_or_else(|| {
         KmsError::Unauthorized("Authorization token should contain an email".to_owned())
     })?;
+    record_cse_user(req_http, &user, kms);
 
     debug!("encode base64 wrapped_dek");
     let dek_data = cse_wrapped_key_decrypt(
         request.wrapped_key,
         UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned()),
         user,
-        Some(resource_name.clone().into_bytes()),
+        Some(resource_name.as_bytes().to_vec()),
         kms,
     )
     .await?;
@@ -695,12 +728,49 @@ pub async fn digest(
     Ok(DigestResponse { resource_key_hash })
 }
 
+/// Authenticate the caller of a privileged endpoint (see [`validate_cse_privileged_token`]).
+async fn authenticate_privileged(
+    authentication: &str,
+    resource_name: Option<&str>,
+    cse_config: &Arc<Option<GoogleCseConfig>>,
+    kms: &KMS,
+) -> KResult<PrivilegedCaller> {
+    let google_cse_kacls_url = build_google_cse_url(kms.params.kms_public_url.as_deref())?;
+    validate_cse_privileged_token(
+        authentication,
+        cse_config,
+        &google_cse_kacls_url,
+        kms.params
+            .google_cse
+            .privileged_users
+            .as_deref()
+            .unwrap_or_default(),
+        resource_name,
+    )
+    .await
+}
+
+/// Authenticate the caller of a privileged endpoint that acts on behalf of a user: a KACLS
+/// migration token carries no user identity and is refused.
+async fn authenticate_privileged_user(
+    authentication: &str,
+    cse_config: &Arc<Option<GoogleCseConfig>>,
+    kms: &KMS,
+) -> KResult<String> {
+    match authenticate_privileged(authentication, None, cse_config, kms).await? {
+        PrivilegedCaller::User(email) => Ok(email),
+        PrivilegedCaller::Migration => Err(privileged_denied()),
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct PrivilegedWrapRequest {
     pub authentication: String,
     pub key: String,
+    #[serde(default)]
     pub perimeter_id: String,
     pub resource_name: String,
+    #[serde(default)]
     pub reason: String,
 }
 
@@ -717,22 +787,15 @@ pub struct PrivilegedWrapResponse {
 /// # Errors
 /// Will return `KmsError` if if authentication with tokens is incorrect, or if encryption fails
 pub async fn privileged_wrap(
+    req_http: &HttpRequest,
     request: PrivilegedWrapRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<PrivilegedWrapResponse> {
     debug!("entering");
 
-    let google_cse_kacls_url = build_google_cse_url(kms.params.kms_public_url.as_deref())?;
-
-    let user = validate_cse_authentication_token(
-        &request.authentication,
-        cse_config,
-        &google_cse_kacls_url,
-        &UserId::from(kms.params.default_username.as_str()),
-        None,
-    )
-    .await?;
+    let user = authenticate_privileged_user(&request.authentication, cse_config, kms).await?;
+    record_cse_user(req_http, &user, kms);
 
     debug!("wrap dek");
     let resource_name = request.resource_name.into_bytes();
@@ -747,6 +810,7 @@ pub async fn privileged_wrap(
 #[derive(Serialize, Deserialize, Debug)]
 pub struct PrivilegedUnwrapRequest {
     pub authentication: String,
+    #[serde(default)]
     pub reason: String,
     pub resource_name: String,
     pub wrapped_key: String,
@@ -766,26 +830,27 @@ pub struct PrivilegedUnwrapResponse {
 /// # Errors
 /// Will return `KmsError` if if authentication with tokens is incorrect or if decryption fails
 pub async fn privileged_unwrap(
+    req_http: &HttpRequest,
     request: PrivilegedUnwrapRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<PrivilegedUnwrapResponse> {
     debug!("entering");
-    let user = if kms.params.google_cse.google_cse_disable_tokens_validation {
+    if kms.params.google_cse.disable_tokens_validation {
         debug!("Authentication token check: validation disabled");
-        kms.params.default_username.clone()
     } else {
-        let google_cse_kacls_url = build_google_cse_url(kms.params.kms_public_url.as_deref())?;
-        validate_cse_authentication_token(
+        // Both a migration token and a privileged user run as the default user
+        authenticate_privileged(
             &request.authentication,
+            Some(&request.resource_name),
             cse_config,
-            &google_cse_kacls_url,
-            &UserId::from(kms.params.default_username.as_str()),
-            Some(request.resource_name.clone()),
+            kms,
         )
-        .await?
-    };
-    let resource_name = request.resource_name.clone();
+        .await?;
+    }
+    let user = kms.params.default_username.clone();
+    record_cse_user(req_http, &user, kms);
+    let resource_name = request.resource_name;
 
     debug!("unwrap key");
     let data: Zeroizing<Vec<u8>> = cse_wrapped_key_decrypt(
@@ -814,6 +879,7 @@ pub struct PrivilegedPrivateKeyDecryptRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rsa_oaep_label: Option<String>,
     /// A passthrough JSON string providing additional context about the operation. The JSON provided should be sanitized before being displayed. Max size: 1 KB.
+    #[serde(default)]
     pub reason: String,
     /// The base64-encoded wrapped private key. Max size: 8 KB.
     pub wrapped_private_key: String,
@@ -837,21 +903,14 @@ pub struct PrivilegedPrivateKeyDecryptResponse {
 /// # Errors
 /// Will return `KmsError` if if authentication with tokens is incorrect, or if decryption fails
 pub async fn privileged_private_key_decrypt(
+    req_http: &HttpRequest,
     request: PrivilegedPrivateKeyDecryptRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<PrivilegedPrivateKeyDecryptResponse> {
     debug!("entering");
-    let google_cse_kacls_url = build_google_cse_url(kms.params.kms_public_url.as_deref())?;
-
-    let user = validate_cse_authentication_token(
-        &request.authentication,
-        cse_config,
-        &google_cse_kacls_url,
-        &UserId::from(kms.params.default_username.as_str()),
-        None,
-    )
-    .await?;
+    let user = authenticate_privileged_user(&request.authentication, cse_config, kms).await?;
+    record_cse_user(req_http, &user, kms);
 
     debug!("check algorithm");
 
@@ -890,10 +949,18 @@ pub async fn privileged_private_key_decrypt(
     let mut ctx = PkeyCtx::new(&private_key)?;
     ctx.decrypt_init()?;
     if request.algorithm == "RSA/ECB/PKCS1Padding" {
+        kms_ensure!(
+            !is_fips_build(),
+            KmsError::InvalidRequest(
+                "RSA/ECB/PKCS1Padding (RSA PKCS#1 v1.5 decryption) is not allowed in a FIPS build"
+                    .to_owned()
+            )
+        );
         ctx.set_rsa_padding(Padding::PKCS1)?;
     } else {
         if let Some(label) = request.rsa_oaep_label {
-            ctx.set_rsa_oaep_label(label.as_bytes())?;
+            // Google sends the OAEP label base64-encoded
+            ctx.set_rsa_oaep_label(&general_purpose::STANDARD.decode(label)?)?;
         }
         ctx.set_rsa_padding(Padding::PKCS1_OAEP)?;
         let md = match request.algorithm.as_str() {
@@ -911,7 +978,7 @@ pub async fn privileged_private_key_decrypt(
     }
     let allocation_size = ctx.decrypt(&encrypted_dek, None)?;
     debug!("allocation_size: {allocation_size}");
-    let mut dek = vec![0_u8; allocation_size];
+    let mut dek = Zeroizing::new(vec![0_u8; allocation_size]);
     let decrypt_size = ctx.decrypt(&encrypted_dek, Some(&mut *dek))?;
 
     debug!("exiting with success: decrypt_size: {decrypt_size}");
@@ -970,30 +1037,47 @@ pub fn create_jwt(
     original_kacls_url: &str,
     resource_name: &str,
 ) -> KResult<String> {
-    let now = Utc::now();
+    let now = OffsetDateTime::now_utc();
     let claims = Claims {
         iss: current_kacls_url.to_owned(),
         aud: "kacls-migration".to_owned(),
         kacls_url: original_kacls_url.to_owned(),
         resource_name: resource_name.to_owned(),
-        iat: usize::try_from(now.timestamp())?,
-        exp: usize::try_from((now + Duration::minutes(60)).timestamp())?,
+        iat: usize::try_from(now.unix_timestamp())?,
+        exp: usize::try_from((now + time::Duration::minutes(60)).unix_timestamp())?,
     };
 
-    let mut header = Header::new(Algorithm::RS256);
-    header.kid = Some(calculate_hash::<str>(current_kacls_url).to_string());
-
-    let encoding_key = EncodingKey::from_rsa_der(private_key_bytes);
-
-    let token = encode(&header, &claims, &encoding_key)
-        .map_err(|e| KmsError::Default(format!("Error encoding token: {e}")))?;
-    Ok(token)
+    // Signed with OpenSSL: the `jsonwebtoken` RS256 signer runs the `rsa` crate (Marvin timing
+    // attack, RUSTSEC-2023-0071) on the server's migration private key.
+    let header = serde_json::json!({
+        "alg": "RS256",
+        "typ": "JWT",
+        "kid": calculate_hash::<str>(current_kacls_url).to_string(),
+    });
+    let signing_input = format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header)?),
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims)?)
+    );
+    let digest = openssl::hash::hash(MessageDigest::sha256(), signing_input.as_bytes())?;
+    let signature = sign_rsa_digest_with_algorithm(
+        private_key_bytes,
+        "SHA256withRSA",
+        &general_purpose::STANDARD.encode(digest),
+        None,
+    )
+    .map_err(|e| KmsError::Default(format!("Error encoding token: {e}")))?;
+    Ok(format!(
+        "{signing_input}.{}",
+        URL_SAFE_NO_PAD.encode(signature)
+    ))
 }
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct RewrapRequest {
     pub authorization: String,
     pub original_kacls_url: String,
+    #[serde(default)]
     pub reason: String,
     pub wrapped_key: String,
 }
@@ -1016,11 +1100,32 @@ pub struct RewrapResponse {
 /// # Errors
 /// Returns `KmsError` if authentication fails, the key material is invalid, or if encryption fails.
 pub async fn rewrap(
+    req_http: &HttpRequest,
     request: RewrapRequest,
     kacls_url: &str,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<RewrapResponse> {
+    // SECURITY: the URL is validated (SSRF) and its resolved address pinned in the client.
+    rewrap_with_client(req_http, request, kacls_url, cse_config, kms, kacls_client).await
+}
+
+/// [`rewrap`], with the client used to reach the original KACLS produced by `connect`
+/// (production: `kacls_client`, which enforces the SSRF guard).
+///
+/// # Errors
+/// Same as [`rewrap`], plus any error returned by `connect`.
+pub(crate) async fn rewrap_with_client<F>(
+    req_http: &HttpRequest,
+    request: RewrapRequest,
+    kacls_url: &str,
+    cse_config: &Arc<Option<GoogleCseConfig>>,
+    kms: &KMS,
+    connect: F,
+) -> KResult<RewrapResponse>
+where
+    F: AsyncFnOnce(&str) -> KResult<Client>,
+{
     debug!("entering");
 
     // Authorization & identity
@@ -1039,6 +1144,7 @@ pub async fn rewrap(
     let user = token.email.ok_or_else(|| {
         KmsError::Unauthorized("Authorization token must contain an email.".to_owned())
     })?;
+    record_cse_user(req_http, &user, kms);
 
     // Fetch RSA private key from current KMS
     debug!("retrieving RSA private key from KMS");
@@ -1083,12 +1189,12 @@ pub async fn rewrap(
         &request.original_kacls_url,
         &resource_name,
     )?;
-    debug!("Generated JWT for original KACLS: {jwt:?}");
+    debug!("Generated JWT for original KACLS");
 
     // Call privileged unwrap on original KACLS
-    // SECURITY: Validate the URL to prevent SSRF attacks targeting internal services.
-    // Only HTTPS URLs are allowed, and private/loopback IP ranges are rejected.
-    validate_kacls_url(&request.original_kacls_url)?;
+    // Called after the token validation and the key fetch: unauthenticated callers must not
+    // trigger any DNS lookup.
+    let client = connect(&request.original_kacls_url).await?;
     let unwrap_request = PrivilegedUnwrapRequest {
         authentication: jwt,
         wrapped_key: request.wrapped_key.clone(),
@@ -1096,7 +1202,7 @@ pub async fn rewrap(
         resource_name: resource_name.clone(),
     };
 
-    let unwrapped_key = Client::new()
+    let unwrapped_key = client
         .post(format!("{}/privilegedunwrap", request.original_kacls_url))
         .json(&unwrap_request)
         .send()
@@ -1108,7 +1214,7 @@ pub async fn rewrap(
 
     // Wrap with current KMS (KACLS2)
     debug!("re-wrapping key with current KMS");
-    let resource_name_bytes = resource_name.clone().into_bytes();
+    let resource_name_bytes = resource_name.as_bytes().to_vec();
     let re_wrapped_key =
         cse_key_encrypt(unwrapped_key.clone(), user, Some(resource_name_bytes), kms).await?;
 
@@ -1146,34 +1252,39 @@ async fn cse_wrapped_key_decrypt(
     wrapping_key_id: UniqueIdentifier,
     user: String,
     resource_name: Option<Vec<u8>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<Zeroizing<Vec<u8>>> {
     trace!("wrapped_key length: {} chars", wrapped_key.len());
-    let wrapped_key_bytes = general_purpose::STANDARD.decode(&wrapped_key)?;
+    let mut wrapped_key_bytes = general_purpose::STANDARD.decode(&wrapped_key)?;
     let len = wrapped_key_bytes.len();
     if len < TAG_LENGTH + NONCE_LENGTH {
         return Err(KmsError::InvalidRequest(
             "Invalid wrapped key - insufficient length.".to_owned(),
         ));
     }
-    let iv_counter_nonce = wrapped_key_bytes.get(..NONCE_LENGTH).ok_or_else(|| {
-        KmsError::InvalidRequest("Invalid wrapped key - missing nonce.".to_owned())
-    })?;
-    let ciphertext = wrapped_key_bytes
-        .get(NONCE_LENGTH..len - TAG_LENGTH)
-        .ok_or_else(|| {
-            KmsError::InvalidRequest("Invalid wrapped key - missing ciphertext.".to_owned())
-        })?;
-    let authenticated_tag = wrapped_key_bytes.get(len - TAG_LENGTH..).ok_or_else(|| {
-        KmsError::InvalidRequest("Invalid wrapped key - missing authenticated tag.".to_owned())
-    })?;
 
-    trace!(
-        "iv_counter_nonce: {}, ciphertext: {}, authenticated_tag: {}",
-        general_purpose::STANDARD.encode(iv_counter_nonce),
-        general_purpose::STANDARD.encode(ciphertext),
-        general_purpose::STANDARD.encode(authenticated_tag)
-    );
+    if tracing::enabled!(tracing::Level::TRACE) {
+        let nonce_str = wrapped_key_bytes
+            .get(..NONCE_LENGTH)
+            .map(|s| general_purpose::STANDARD.encode(s))
+            .unwrap_or_default();
+        let ct_str = wrapped_key_bytes
+            .get(NONCE_LENGTH..len.saturating_sub(TAG_LENGTH))
+            .map(|s| general_purpose::STANDARD.encode(s))
+            .unwrap_or_default();
+        let tag_str = wrapped_key_bytes
+            .get(len.saturating_sub(TAG_LENGTH)..)
+            .map(|s| general_purpose::STANDARD.encode(s))
+            .unwrap_or_default();
+        trace!(
+            "iv_counter_nonce: {}, ciphertext: {}, authenticated_tag: {}",
+            nonce_str, ct_str, tag_str
+        );
+    }
+
+    let authenticated_tag = wrapped_key_bytes.split_off(len - TAG_LENGTH);
+    let ciphertext = wrapped_key_bytes.split_off(NONCE_LENGTH);
+    let iv_counter_nonce = wrapped_key_bytes;
 
     let decryption_request = Decrypt {
         unique_identifier: Some(wrapping_key_id),
@@ -1181,20 +1292,18 @@ async fn cse_wrapped_key_decrypt(
             block_cipher_mode: Some(BlockCipherMode::GCM),
             ..Default::default()
         }),
-        data: Some(ciphertext.to_vec()),
-        i_v_counter_nonce: Some(iv_counter_nonce.to_vec()),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: resource_name,
-        authenticated_encryption_tag: Some(authenticated_tag.to_vec()),
+        data: Some(ciphertext),
+        i_v_counter_nonce: Some(iv_counter_nonce.into()),
+        authenticated_encryption_additional_data: resource_name.map(Into::into),
+        authenticated_encryption_tag: Some(authenticated_tag.into()),
+        ..Default::default()
     };
     let key = decrypt(kms, decryption_request, &UserId::from(user.as_str())).await?;
 
     let data = key.data.ok_or_else(|| {
         KmsError::InvalidRequest("Invalid decrypted key - missing data.".to_owned())
     })?;
-    Ok(data)
+    Ok(data.into_zeroizing())
 }
 
 /// Encrypt a key
@@ -1215,17 +1324,13 @@ async fn cse_key_encrypt(
     key: String,
     user: String,
     resource_name: Option<Vec<u8>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<String> {
     let encryption_request = Encrypt {
         unique_identifier: Some(UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned())),
-        cryptographic_parameters: None,
         data: Some(general_purpose::STANDARD.decode(&key)?.into()),
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: resource_name,
+        authenticated_encryption_additional_data: resource_name.map(Into::into),
+        ..Default::default()
     };
     let dek = encrypt(kms, encryption_request, &UserId::from(user.as_str())).await?;
 
@@ -1288,4 +1393,74 @@ pub fn compute_resource_key_hash(
 
     // Encode the result as a base64 string
     Ok(general_purpose::STANDARD.encode(hmac_result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Role, get_hash_algorithm, kacls_client};
+
+    #[test]
+    fn get_hash_algorithm_all_names() {
+        for (name, size) in [
+            ("sha-256", 32),
+            ("md-5", 16),
+            ("sha-1", 20),
+            ("sha-224", 28),
+            ("sha-384", 48),
+            ("sha-512", 64),
+            ("sha3-224", 28),
+            ("sha3-256", 32),
+            ("sha3-384", 48),
+            ("sha3-512", 64),
+        ] {
+            assert_eq!(get_hash_algorithm(name).unwrap().size(), size, "{name}");
+        }
+        let err = get_hash_algorithm("bogus").err().unwrap();
+        assert!(
+            err.to_string().contains("Invalid spki hash algorithm"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn role_strings() {
+        for (role, expected) in [
+            (Role::Reader, "reader"),
+            (Role::Signer, "signer"),
+            (Role::Writer, "writer"),
+            (Role::Upgrader, "upgrader"),
+            (Role::Migrator, "migrator"),
+            (Role::Verifier, "verifier"),
+            (Role::Decrypter, "decrypter"),
+        ] {
+            assert_eq!(Role::str(&role), expected);
+        }
+    }
+
+    /// IPv6 literals (bracketed in URLs), IPv4-mapped addresses and internal names are
+    /// refused before any network I/O (COSMIAN-2026-035).
+    #[tokio::test]
+    async fn kacls_url_rejects_internal_targets() {
+        for url in [
+            "http://kacls.example.com",
+            "https://127.0.0.1",
+            "https://169.254.169.254/computeMetadata",
+            "https://[::1]",
+            "https://[fd00::1]",
+            "https://[fe80::1]",
+            "https://[::ffff:169.254.169.254]",
+            "https://localhost",
+            "https://metadata.google.internal",
+        ] {
+            assert!(kacls_client(url).await.is_err(), "{url} must be rejected");
+        }
+    }
+
+    #[tokio::test]
+    async fn kacls_url_accepts_public_ip() -> crate::result::KResult<()> {
+        for url in ["https://[2001:4860:4860::8888]", "https://8.8.8.8"] {
+            kacls_client(url).await?;
+        }
+        Ok(())
+    }
 }

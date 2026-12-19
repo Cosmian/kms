@@ -13,6 +13,7 @@ use cosmian_kms_client::{
         CertificateExportFormat, prepare_certificate_export_elements,
     },
     write_bytes_to_file, write_json_object_to_file, write_kmip_object_to_file,
+    write_private_bytes_to_file,
 };
 use cosmian_logger::trace;
 
@@ -87,7 +88,16 @@ pub struct ExportCertificateAction {
 impl ExportCertificateAction {
     /// Export a certificate from the KMS
     pub async fn run(&self, kms_rest_client: KmsClient) -> KmsCliResult<UniqueIdentifier> {
-        trace!("{self:?}");
+        // never log `self`: it holds the PKCS#12 password
+        trace!(
+            "certificate_file: {:?}, certificate_id: {:?}, tags: {:?}, output_format: {:?}, \
+             allow_revoked: {}",
+            self.certificate_file,
+            self.certificate_id,
+            self.tags,
+            self.output_format,
+            self.allow_revoked
+        );
 
         let id = get_key_uid(
             self.certificate_id.as_ref(),
@@ -146,7 +156,7 @@ impl ExportCertificateAction {
             Object::PrivateKey(PrivateKey { key_block }) => {
                 let p12_bytes = key_block.pkcs_der_bytes()?.to_vec();
                 // save it to a file
-                write_bytes_to_file(&p12_bytes, &self.certificate_file)?;
+                write_private_bytes_to_file(&p12_bytes, &self.certificate_file)?;
             }
             _ => {
                 cli_bail!(

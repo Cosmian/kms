@@ -318,8 +318,7 @@ Var AppStartMenuFolder
 !define MUI_FINISHPAGE_SHOWREADME
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "$(createDesktop)"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateDesktopShortcut
-; Show run app after installation.
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${MAINBINARYNAME}.exe"
+; No "Run app" on the finish page: ckms is a console tool, launching it opens a window that closes at once.
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_FINISH
 
@@ -522,17 +521,12 @@ Section Install
   ; =========================================================================
   ; Add install directory to user PATH so ckms.exe is available from any shell
   ; =========================================================================
-  ReadRegStr $0 HKCU "Environment" "Path"
-  ${If} $0 == ""
-    ; PATH is empty — set it to just $INSTDIR
-    WriteRegExpandStr HKCU "Environment" "Path" "$INSTDIR"
-  ${Else}
-    ; Check if $INSTDIR is already in PATH (avoid duplicates)
-    ${StrLoc} $1 $0 "$INSTDIR" ">"
-    ${If} $1 == ""
-      ; Not found — append
-      WriteRegExpandStr HKCU "Environment" "Path" "$0;$INSTDIR"
-    ${EndIf}
+  ; add_path_entry.ps1 edits the raw registry value: ReadRegStr is limited to 1024 characters and
+  ; returns an empty string for a longer PATH, which would replace the whole PATH.
+  nsExec::ExecToLog '$SYSDIR\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\add_path_entry.ps1" -Scope User -Entry "$INSTDIR"'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "Warning: could not add $INSTDIR to the user PATH (exit code $0)"
   ${EndIf}
   ; Notify running applications that environment variables have changed
   SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
@@ -544,6 +538,12 @@ Section Install
   ; The DLL is copied to System32 by the register command.
   ; =========================================================================
   nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" cng register --dll "$INSTDIR\cosmian_cng.dll"'
+  Pop $0
+  ${If} $0 != 0
+    ; This installer runs per user (no elevation); registering the KSP needs Administrator
+    ; (HKLM + a copy into System32).
+    DetailPrint "CNG KSP not registered (needs Administrator). From an elevated prompt run: ckms cng register --dll $\"$INSTDIR\cosmian_cng.dll$\""
+  ${EndIf}
 
   ; Deploy ckms.toml to System32 so the DLL can find its config when loaded
   ; by SYSTEM processes (e.g. Intune).
@@ -597,6 +597,20 @@ FunctionEnd
 
 Section Uninstall
   !insertmacro CheckIfAppIsRunning
+
+  ; Unregister the CNG KSP and remove the install directory from the user PATH while ckms.exe
+  ; and the helper script still exist (the resources are deleted below).
+  nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" cng unregister'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "CNG KSP not unregistered (needs Administrator, or it was never registered). If it is still listed, reinstall ckms and run 'ckms cng unregister' from an elevated prompt."
+  ${EndIf}
+  Delete "$SYSDIR\ckms.toml"
+  ; The script keeps unexpanded %VAR% entries intact (REG_EXPAND_SZ).
+  nsExec::ExecToLog '$SYSDIR\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\remove_path_entry.ps1" -Scope User -Entry "$INSTDIR"'
+  Pop $0
+  ; Notify running applications that environment variables have changed
+  SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
@@ -654,26 +668,7 @@ Section Uninstall
 
   DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
 
-  ; =========================================================================
-  ; Unregister the Cosmian CNG Key Storage Provider
-  ; Uses ckms.exe which calls BCryptRemoveContextFunctionProvider,
-  ; BCryptUnregisterProvider, and removes the DLL from System32.
-  ; =========================================================================
-  nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" cng unregister'
-  Delete "$SYSDIR\ckms.toml"
-
-  ; =========================================================================
-  ; Remove install directory from user PATH
-  ; Uses PowerShell (guaranteed on Windows 10+) for reliable PATH entry removal
-  ; =========================================================================
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \
-    "$$curPath = [Environment]::GetEnvironmentVariable(''Path'', ''User''); \
-     if ($$curPath) { \
-       $$entries = $$curPath -split '';'' | Where-Object { $$_ -ne ''$INSTDIR'' }; \
-       [Environment]::SetEnvironmentVariable(''Path'', ($$entries -join '';''), ''User'') \
-     }"'
-  ; Notify running applications that environment variables have changed
-  SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
+  ; (the CNG KSP and the user PATH entry were removed before the files were deleted)
 
   ; Delete app data
   {{#if appdata_paths}}
