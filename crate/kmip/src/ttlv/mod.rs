@@ -9,6 +9,7 @@ mod kmip_ttlv_deserializer;
 mod locate_date_ranges;
 mod normalize;
 mod serialize;
+pub mod short_uid;
 mod tags;
 mod ttlv_struct;
 mod wire;

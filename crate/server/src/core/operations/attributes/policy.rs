@@ -363,14 +363,26 @@ pub(crate) fn check_read_only(tag: Option<Tag>, operation: KmipOperation) -> KRe
 }
 
 /// Rejects, in an `Attributes` set supplied when creating, importing, or registering an object,
-/// a `RotateName` without a value (only valid as a `Locate` filter, KMIP 2.1 §6.1.28) and
-/// unsupported `RotateNameType` values (such as `URI`, tracked in #1650).
+/// a `RotateName` without a value (only valid as a `Locate` filter, KMIP 2.1 §6.1.28),
+/// unsupported `RotateNameType` values (such as `URI`, tracked in #1650), and Interval
+/// attributes (Protection Period, Rotate Interval, Rotate Offset) outside 0..=`u32::MAX`
+/// seconds (see [`check_rotation_attribute`]).
 pub(crate) fn check_attributes_rotate_name_type(
     operation: &str,
     attributes: &Attributes,
 ) -> KResult<()> {
     if let Some(rn) = &attributes.rotate_name {
         check_rotate_name(rn, operation)?;
+    }
+    let intervals = [
+        attributes
+            .protection_period
+            .map(Attribute::ProtectionPeriod),
+        attributes.rotate_interval.map(Attribute::RotateInterval),
+        attributes.rotate_offset.map(Attribute::RotateOffset),
+    ];
+    for attribute in intervals.iter().flatten() {
+        check_rotation_attribute(attribute, operation)?;
     }
     Ok(())
 }
@@ -399,9 +411,9 @@ fn check_rotate_name(rn: &RotateName, operation: &str) -> KResult<()> {
 
 /// Validates client-written rotation attributes: `rotate_name` must use
 /// `RotateNameType::UninterpretedTextString` and must not contain `@` (reserved for keyset
-/// versioning); Rotate Interval / Rotate Offset are KMIP Interval values (unsigned 32-bit
-/// seconds, `ttlv::Interval(u32)`): larger or negative values overflow the auto-rotation
-/// date arithmetic.
+/// versioning); Protection Period / Rotate Interval / Rotate Offset are KMIP Interval values
+/// (unsigned 32-bit seconds, `ttlv::Interval(u32)`, KMIP 2.1 §10.1.2): larger or negative values
+/// do not fit the wire type and overflow the auto-rotation date arithmetic.
 pub(crate) fn check_rotation_attribute(attribute: &Attribute, operation: &str) -> KResult<()> {
     match attribute {
         Attribute::RotateName(name) => {
@@ -414,7 +426,9 @@ pub(crate) fn check_rotation_attribute(attribute: &Attribute, operation: &str) -
                 Ok(())
             }
         }
-        Attribute::RotateInterval(secs) | Attribute::RotateOffset(secs)
+        Attribute::ProtectionPeriod(secs)
+        | Attribute::RotateInterval(secs)
+        | Attribute::RotateOffset(secs)
             if u32::try_from(*secs).is_err() =>
         {
             Err(KmsError::Kmip21Error(
@@ -603,6 +617,7 @@ mod tests {
             Attribute::RotateInterval(-1),
             Attribute::RotateOffset(i64::MIN),
             Attribute::RotateOffset(i64::from(u32::MAX) + 1),
+            Attribute::ProtectionPeriod(-1),
         ] {
             assert!(
                 matches!(
@@ -619,12 +634,25 @@ mod tests {
             Attribute::RotateInterval(0),
             Attribute::RotateInterval(i64::from(u32::MAX)),
             Attribute::RotateOffset(0),
+            Attribute::ProtectionPeriod(i64::from(u32::MAX)),
         ] {
             assert!(
                 check_rotation_attribute(&attribute, "SetAttribute").is_ok(),
                 "{attribute:?}"
             );
         }
+        // Every attribute-bearing operation (Import, DeriveKey, Certify, ...) bounds them too.
+        let attrs = Attributes {
+            protection_period: Some(i64::from(u32::MAX) + 1),
+            ..Attributes::default()
+        };
+        assert!(matches!(
+            check_attributes_rotate_name_type("Import", &attrs),
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Invalid_Attribute_Value,
+                _
+            ))
+        ));
     }
 
     #[test]
