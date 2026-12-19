@@ -543,7 +543,7 @@ pub(crate) async fn export_get_with_protocol_version(
                 if owm.object().is_wrapped() {
                     let unwrapped =
                         Box::pin(kms.get_unwrapped(owm.id(), owm.object(), user)).await?;
-                    owm.set_object(unwrapped);
+                    set_unwrapped_object(&mut owm, unwrapped);
                 }
                 wrap_export_object(owm.object_mut(), kws, kms, user, strip_kmip2_0_rotate).await?;
             }
@@ -569,6 +569,16 @@ pub(crate) async fn export_get_with_protocol_version(
         refresh_lifecycle_attributes(key_block_attributes, &attributes, state);
     }
     Ok(build_response(uid, object, attributes))
+}
+
+/// Replace the object by its unwrapped form, with its lifecycle attributes refreshed first: a
+/// re-wrap encodes the whole Key Value (`TTLVEncoding`), so it must not carry the values the
+/// object was stored wrapped with.
+fn set_unwrapped_object(owm: &mut ObjectWithMetadata, mut unwrapped: Object) {
+    if let Ok(key_block_attributes) = unwrapped.attributes_mut() {
+        refresh_lifecycle_attributes(key_block_attributes, owm.attributes(), owm.state());
+    }
+    owm.set_object(unwrapped);
 }
 
 /// Overwrite the lifecycle attributes the server maintains (State, and the dates and reason set
@@ -728,7 +738,7 @@ async fn post_process_active_private_key(
             user,
         ))
         .await?;
-        object_with_metadata.set_object(unwrapped);
+        set_unwrapped_object(object_with_metadata, unwrapped);
     }
 
     let object = object_with_metadata.object_mut();
@@ -1274,7 +1284,7 @@ async fn unwrap_if_requested(
             // attributes
             *attributes = Some(Box::new(object_with_metadata.attributes().clone()));
         }
-        object_with_metadata.set_object(object);
+        set_unwrapped_object(object_with_metadata, object);
     }
     Ok(())
 }
@@ -1462,7 +1472,7 @@ async fn process_symmetric_key(
                 // Replace the object with the unwrapped representation and continue processing
                 // as an unwrapped symmetric key (so the normal export flow will return raw
                 // key bytes).
-                object_with_metadata.set_object(unwrapped);
+                set_unwrapped_object(object_with_metadata, unwrapped);
             } else {
                 return Err(KmsError::Kmip21Error(
                     ErrorReason::Key_Format_Type_Not_Supported,
