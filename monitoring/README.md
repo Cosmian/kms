@@ -189,6 +189,33 @@ open http://localhost:3000
 
 ---
 
+## Dashboard
+
+The dashboard *Cosmian KMS* starts with an overview row (regions up, nodes up, error rate, average latency, active keys,
+keys expiring within 7 days, firing alerts, replication lag), then one section per question:
+
+| Section | Shows |
+|---|---|
+| KMIP operations | rate, outcome and average duration, by operation |
+| Users and permissions | active users, most active users, permissions granted |
+| Keys and objects | inventory by algorithm, length, type and state, keys expiring within 7, 30 and 90 days, automatic rotation |
+| Errors | errors per second and, for each operation with errors, the number of failed calls, the number of calls and the failure ratio |
+| Performance | HTTP, database and process metrics |
+| Multi-region | see [below](#multi-region-monitoring); the Spock and Galera rows are collapsed |
+| Details | operations per user and operation |
+
+The *Region* and *Node* variables filter every panel fed by KMS metrics (a node is selectable only when its metrics carry
+`host.name`, for example `OTEL_RESOURCE_ATTRIBUTES=host.name=kms-1`); the firing alerts and the Spock and Galera panels are
+not filtered, their metrics carry neither label. Notes on what is shown:
+
+- Latencies are averages, not percentiles: the server duration histograms use the OpenTelemetry default bucket boundaries
+  (0, 5, 10, ... 10000) for values in seconds, so every call falls in the first bucket.
+- The user is the first 16 hex characters of the SHA-256 of the identity, the metrics never carry the name itself.
+- Nodes that share a database, and regions that replicate it, report the same key inventory: the largest view is shown, not the sum.
+- Errors caused by the client (unknown key, missing permission) are counted like the others.
+
+---
+
 ## Multi-region monitoring
 
 For a [multi-region deployment](../documentation/docs/configuration/database/multi_region.md), two compose
