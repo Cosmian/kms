@@ -634,6 +634,7 @@ mod tests {
             Attribute::RotateInterval(0),
             Attribute::RotateInterval(i64::from(u32::MAX)),
             Attribute::RotateOffset(0),
+            Attribute::ProtectionPeriod(i64::from(u32::MAX)),
         ] {
             assert!(
                 check_rotation_attribute(&attribute, "SetAttribute").is_ok(),
