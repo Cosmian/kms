@@ -106,17 +106,10 @@ async fn cli_create_google_key_pair() -> CosmianResult<()> {
     let action = CreateKeyPairsAction {
         user_id: "john.doe@acme.com".to_owned(),
         cse_key_id,
-        issuer_private_key_id: None,
         subject_name: "CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US".to_owned(),
-        rsa_private_key_id: None,
-        sensitive: false,
-        wrapping_key_id: None,
-        leaf_certificate_extensions: None,
-        leaf_certificate_id: None,
-        leaf_certificate_pkcs12_file: None,
-        leaf_certificate_pkcs12_password: None,
         number_of_days: 20,
         dry_run: true,
+        ..Default::default()
     };
     create_keypairs(&owner_client_conf_path, action.clone()).unwrap_err();
 

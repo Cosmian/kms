@@ -12,6 +12,20 @@ const __dirname = path.dirname(__filename);
 export const UI_READY_TIMEOUT = 15_000;
 const UI_RESPONSE_TIMEOUT = 60_000;
 
+/** Type `value` in the tags-mode select `#id` and validate it with Enter. */
+export async function addTag(page: Page, id: string, value: string): Promise<void> {
+    await page.locator(id).click();
+    await page.keyboard.type(value);
+    await page.keyboard.press("Enter");
+}
+
+/** Extract the numeric count from a locate response string like "5 Object(s) located." */
+export function extractCount(text: string): number {
+    const countMatch = text.match(/(\d+)\s*object/i);
+    expect(countMatch).not.toBeNull();
+    return Number.parseInt(countMatch![1], 10);
+}
+
 /** Extract the first UUID (v4 / v1) from an arbitrary text string. */
 export function extractUuid(text: string): string | null {
     const m = text.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);

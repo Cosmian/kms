@@ -1732,6 +1732,114 @@ where
     Ok(())
 }
 
+/// A NIST800-108-C derivation tuple is reserved once, atomically, and forever: a second or
+/// concurrent reservation of the same tuple fails, any other tuple succeeds, the highest counter
+/// is tracked per keyset, label and length, and the reservations survive the deletion of objects
+/// and the startup purges.
+pub(super) async fn derivation_reservations_test<DB, F, Fut>(db: &DB, reopen: F) -> DbResult<()>
+where
+    DB: ObjectsStore,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = DbResult<DB>>,
+{
+    log_init(None);
+    let keyset = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    let master = format!("{keyset}@2");
+    let label = "a".repeat(64);
+    let other_label = "b".repeat(64);
+
+    assert_eq!(db.max_derivation_counter(&keyset, &label, 256).await?, None);
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 5)
+            .await?
+    );
+    assert!(
+        !db.reserve_derivation(&master, &keyset, &label, 256, 5)
+            .await?,
+        "a reserved tuple must not be reserved again"
+    );
+    let (a, b) = tokio::join!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 6),
+        db.reserve_derivation(&master, &keyset, &label, 256, 6),
+    );
+    assert!(a? ^ b?, "exactly one concurrent reservation must win");
+    // any other counter, length, label or master key generation is another tuple
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 3)
+            .await?
+    );
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 128, 5)
+            .await?
+    );
+    assert!(
+        db.reserve_derivation(&master, &keyset, &other_label, 256, 9)
+            .await?
+    );
+    assert!(
+        db.reserve_derivation(&format!("{keyset}@1"), &keyset, &label, 256, 7)
+            .await?
+    );
+
+    // the highest counter per keyset, label and length, over every generation
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &label, 256).await?,
+        Some(7)
+    );
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &label, 128).await?,
+        Some(5)
+    );
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &other_label, 256)
+            .await?,
+        Some(9)
+    );
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &other_label, 128)
+            .await?,
+        None
+    );
+
+    // deleting the object that holds a derived key, then the startup purges, keep the tuple
+    let key = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &[7_u8; 32],
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )?;
+    let derived_uid = Uuid::new_v4().to_string();
+    db.create(
+        Some(derived_uid.clone()),
+        &UserId::from("derivation_owner"),
+        &key,
+        key.attributes()?,
+        &HashSet::new(),
+    )
+    .await?;
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 8)
+            .await?
+    );
+    db.delete(&derived_uid).await?;
+    let reopened = reopen().await?;
+    assert!(
+        !reopened
+            .reserve_derivation(&master, &keyset, &label, 256, 8)
+            .await?,
+        "a reservation must outlive the derived key and the startup purges"
+    );
+    assert_eq!(
+        reopened
+            .max_derivation_counter(&keyset, &label, 256)
+            .await?,
+        Some(8)
+    );
+    Ok(())
+}
+
 /// Lifecycle-state contract every multi-region-capable backend (`MainDbParams::supports_multi_region`)
 /// must hold; SQLite and Redis keep blind writes and do not run it.
 pub(super) async fn lifecycle_state_contract_test<DB: ObjectsStore>(db: &DB) -> DbResult<()> {

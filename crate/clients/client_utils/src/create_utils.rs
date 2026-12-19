@@ -1,12 +1,22 @@
 use base64::{Engine as _, engine::general_purpose};
 use clap::ValueEnum;
-use cosmian_kmip::kmip_2_1::{
-    kmip_attributes::Attributes,
-    kmip_operations::CreateKeyPair,
-    kmip_types::{CryptographicAlgorithm, RecommendedCurve},
+use cosmian_kmip::{
+    kmip_0::kmip_types::CryptographicUsageMask,
+    kmip_2_1::{
+        extra::sp800_108::encode_derivation_data,
+        kmip_attributes::Attributes,
+        kmip_data_structures::DerivationParameters,
+        kmip_objects::ObjectType,
+        kmip_operations::{CreateKeyPair, DeriveKey},
+        kmip_types::{
+            CryptographicAlgorithm, DerivationMethod, KeyFormatType, RecommendedCurve,
+            UniqueIdentifier,
+        },
+    },
 };
 use strum::EnumString;
 use time::OffsetDateTime;
+use zeroize::Zeroizing;
 
 use crate::error::UtilsError;
 
@@ -176,6 +186,68 @@ pub fn set_key_pair_validity_dates(
         set_validity_dates(attributes, activation_date, deactivation_date)?;
     }
     Ok(())
+}
+
+/// What a NIST SP 800-108 counter-mode derivation inside an HSM needs.
+pub struct Nist800108cDerivation<'a> {
+    /// The HSM master key (`hsm::<model>::<slot>::<id>`).
+    pub base_key_id: &'a str,
+    /// The operator counter.
+    pub counter: u32,
+    /// UTF-8 label, at most 64 bytes, no NUL byte.
+    pub label: &'a str,
+    /// The distribution key that wraps the derived key, on the master key's HSM slot.
+    pub wrapping_key_id: &'a str,
+    /// Length of the derived key in bits.
+    pub length_in_bits: usize,
+    /// Algorithm of the derived key.
+    pub algorithm: SymmetricAlgorithm,
+    /// Optional unique identifier for the derived key.
+    pub derived_key_id: Option<&'a str>,
+}
+
+/// Build the KMIP `DeriveKey` request of a NIST800-108-C derivation. Everything the KDF needs
+/// travels as `Label || 0x00 || [counter]_32` derivation data: no salt, iteration count or
+/// digest is part of this method, so none is sent.
+///
+/// # Errors
+/// When the label or the length is invalid.
+pub fn nist800_108c_derive_key_request(
+    vendor_id: &str,
+    derivation: &Nist800108cDerivation<'_>,
+) -> Result<DeriveKey, UtilsError> {
+    let derivation_data = encode_derivation_data(derivation.label.as_bytes(), derivation.counter)
+        .map_err(|e| UtilsError::Default(e.to_string()))?;
+    let (length_in_bits, _, algorithm) =
+        prepare_sym_key_elements(Some(derivation.length_in_bits), &None, derivation.algorithm)
+            .map_err(|e| UtilsError::Default(format!("Invalid cryptographic length: {e}")))?;
+    let mut attributes = Attributes {
+        cryptographic_algorithm: Some(algorithm),
+        cryptographic_length: Some(
+            i32::try_from(length_in_bits)
+                .map_err(|e| UtilsError::Default(format!("Cryptographic length overflow: {e}")))?,
+        ),
+        cryptographic_usage_mask: Some(
+            CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+        ),
+        key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+        object_type: Some(ObjectType::SymmetricKey),
+        unique_identifier: derivation
+            .derived_key_id
+            .map(|id| UniqueIdentifier::TextString(id.to_owned())),
+        ..Attributes::default()
+    };
+    attributes.set_wrapping_key_id(vendor_id, derivation.wrapping_key_id);
+    Ok(DeriveKey::new_single_base(
+        ObjectType::SymmetricKey,
+        UniqueIdentifier::TextString(derivation.base_key_id.to_owned()),
+        DerivationMethod::NIST800_108C,
+        DerivationParameters {
+            derivation_data: Some(Zeroizing::new(derivation_data).into()),
+            ..DerivationParameters::default()
+        },
+        attributes,
+    ))
 }
 
 #[cfg(test)]

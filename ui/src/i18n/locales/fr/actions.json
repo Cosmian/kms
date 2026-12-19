@@ -5,6 +5,13 @@
         "deactivationDate": "Date de désactivation",
         "deactivationDateHelp": "Facultatif. Une fois cette date passée, l'objet est Deactivated et ne peut plus protéger de données."
     },
+    "vendorAttributes": {
+        "label": "Attributs personnalisés",
+        "help": "Facultatif. Un par entrée, au format FOURNISSEUR:NOM=[TYPE:]VALEUR ; TYPE vaut text, integer, long-integer, big-integer, bytes, boolean, date-time (secondes Unix), interval ou date-time-extended ; sans TYPE la valeur est en octets hexadécimaux. L'objet est créé avec tous ces attributs.",
+        "placeholder": "ex. acme:dept=text:finance",
+        "setLabel": "Attributs personnalisés supplémentaires",
+        "setHelp": "Facultatif. Autres attributs personnalisés à définir sur l'objet lors de la même soumission, un par entrée, au format FOURNISSEUR:NOM=[TYPE:]VALEUR (même syntaxe que Localiser)."
+    },
     "attribute": {
         "activation_date": "Date d'activation",
         "deactivation_date": "Date de désactivation",
@@ -74,7 +81,12 @@
         "submit": "Définir l'attribut",
         "success": "L'attribut a été défini pour {{id}}",
         "missingObjectId": "Identifiant d'objet manquant.",
-        "missingAttribute": "Attribut manquant."
+        "missingAttribute": "Attribut manquant.",
+        "vendorAttribute": "Attribut personnalisé (fournisseur)",
+        "vendorIdentification": "Identifiant du fournisseur",
+        "vendorAttributeName": "Nom de l'attribut",
+        "vendorAttributeType": "Type de valeur",
+        "vendorAttributeValueHelp": "Valeur dans le type choisi : hexadécimal pour bytes, secondes Unix pour date-time"
     },
     "form": {
         "objectIdentification": "Identification de l'objet",
@@ -487,7 +499,15 @@
         "rotateOffsetPlaceholder": "ex. 3600",
         "submit": "Créer une clé symétrique",
         "success": "{{keyId}} a été créée.",
-        "responseTitle": "Réponse de création de clés symétriques"
+        "responseTitle": "Réponse de création de clés symétriques",
+        "keyUsage": "Usage de la clé",
+        "keyUsageHelp": "Facultatif : opérations autorisées pour la clé. Laisser vide pour l'usage par défaut de l'algorithme. Choisir uniquement Dérivation de clé pour créer une clé maître de HSM. Indisponible avec des octets de clé.",
+        "selectKeyUsage": "Sélectionner l'usage",
+        "usageEncrypt": "Chiffrer",
+        "usageDecrypt": "Déchiffrer",
+        "usageWrapKey": "Envelopper une clé",
+        "usageUnwrapKey": "Ouvrir une clé enveloppée",
+        "usageDeriveKey": "Dériver une clé"
     },
     "keysExport": {
         "secretData": "Données secrètes",
@@ -605,7 +625,10 @@
         "usageDecrypt": "Déchiffrer",
         "usageWrap": "Envelopper",
         "usageUnwrap": "Désenvelopper",
-        "invalidBase64": "Format Base64 invalide"
+        "invalidBase64": "Format Base64 invalide",
+        "unwrappingKeyId": "ID de la clé d'ouverture",
+        "unwrappingKeyIdHelp": "Avec le déchiffrement à l'import : clé qui ouvre l'objet, à la place de celle nommée dans le fichier. Pour une clé enveloppée sur un autre HSM, la clé de même valeur sur le HSM cible (hsm::<modèle>::<slot>::<id>).",
+        "enterUnwrappingKeyId": "Saisir l'ID de la clé d'ouverture"
     },
     "deriveKey": {
         "title": "Dériver une clé",
@@ -672,7 +695,28 @@
         "passwordRequired": "Le mot de passe est requis",
         "importPasswordFailed": "Échec de l'import du mot de passe en tant que données secrètes",
         "keyIdRequired": "L'ID de clé est requis",
-        "success": "Clé dérivée créée avec l'ID : {{keyId}}"
+        "success": "Clé dérivée créée avec l'ID : {{keyId}}",
+        "nist800108cMethod": "NIST SP 800-108 (compteur)",
+        "introNist": "<strong>NIST SP 800-108 (compteur)</strong> : dérive une clé dans un HSM à partir d'une clé maître du HSM, avec un compteur opérateur et un libellé. La clé dérivée est stockée chiffrée par une clé de distribution et n'est jamais visible dans le KMS.",
+        "nistCard": "Dérivation dans un HSM (NIST SP 800-108, mode compteur)",
+        "nistIntro": "La clé maître doit être une clé AES-256 créée dans un HSM avec l'usage Dérivation de clé (hsm::<modèle>::<slot>::<id>). La clé d'enveloppe est la clé de distribution provisionnée sur le même slot du HSM.",
+        "masterKeyId": "ID de la clé maître",
+        "masterKeyIdHelp": "Clé maître du HSM : hsm::<modèle>::<slot>::<id>, ou hsm::<modèle>::<slot>::<id>@<génération>",
+        "pleaseEnterMasterKeyId": "Veuillez saisir l'ID de la clé maître",
+        "enterMasterKeyId": "Saisir l'ID de la clé maître",
+        "counter": "Compteur",
+        "counterHelp": "Compteur opérateur, de 0 à 4294967295. La même génération de clé maître, le même libellé, compteur, longueur et clé d'enveloppe donnent toujours la même clé : une seconde dérivation est refusée.",
+        "pleaseEnterCounter": "Veuillez saisir le compteur",
+        "label": "Libellé",
+        "labelHelp": "Facultatif, UTF-8, 64 octets au plus, sans caractère NUL",
+        "labelPlaceholder": "ex. payments",
+        "wrappingKeyId": "ID de la clé d'enveloppe",
+        "wrappingKeyIdHelp": "Clé de distribution qui chiffre la clé dérivée, sur le même slot du HSM que la clé maître",
+        "pleaseEnterWrappingKeyId": "Veuillez saisir l'ID de la clé d'enveloppe",
+        "enterWrappingKeyId": "Saisir l'ID de la clé d'enveloppe",
+        "masterKeyIdRequired": "L'ID de la clé maître est obligatoire",
+        "counterRequired": "Le compteur est obligatoire",
+        "wrappingKeyIdRequired": "L'ID de la clé d'enveloppe est obligatoire"
     },
     "cseInfo": {
         "title": "Informations CSE",

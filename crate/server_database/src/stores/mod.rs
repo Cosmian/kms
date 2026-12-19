@@ -1,3 +1,4 @@
+mod attribute_index;
 mod audit;
 /// Shared startup migration contracts, including the scenario-test target versions.
 pub(crate) mod migrate;

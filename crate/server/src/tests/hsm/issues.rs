@@ -176,10 +176,8 @@ pub(super) async fn test_server_side_unwrap() -> KResult<()> {
     // retrieve the plaintext from the server's unwrapped cache.
     let export_request = Export {
         unique_identifier: Some(UniqueIdentifier::TextString(tmp_uid.clone())),
-        key_format_type: None,
-        key_compression_type: None,
         key_wrap_type: Some(KeyWrapType::NotWrapped),
-        key_wrapping_specification: None,
+        ..Default::default()
     };
     let unwrapped_dek = kms
         .export(export_request, &UserId::from(admin.as_str()))

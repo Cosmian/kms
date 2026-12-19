@@ -107,6 +107,25 @@ CREATE TABLE IF NOT EXISTS tags
     PRIMARY KEY (id, tag)
 );
 
+-- Generic attribute index (see stores/attribute_index.rs). `name` and `value` are binary
+-- collated: Locate matches are case sensitive, like the JSON comparisons they replace. `id` is
+-- binary collated too: it is compared with `objects.id`, whose collation may differ from the
+-- database default (ERROR 1267), and MySQL then coerces to the binary side.
+-- name: create-table-object_attributes
+CREATE TABLE IF NOT EXISTS object_attributes
+(
+    id    VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    name  VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    inst  INT NOT NULL,
+    value VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    num   BIGINT,
+    PRIMARY KEY (id, name, inst, value)
+);
+
+-- name: clean-table-object_attributes
+DELETE
+FROM object_attributes;
+
 -- name: clean-table-objects
 DELETE
 FROM objects;
@@ -327,6 +346,47 @@ CREATE INDEX idx_objects_wrapping_key_id ON objects (wrapping_key_id);
 -- name: create-index-tags-tag-id
 CREATE INDEX idx_tags_tag_id ON tags (tag, id);
 
+-- name: create-index-object_attributes-lookup
+CREATE INDEX idx_object_attributes_name_value ON object_attributes (name, value, id);
+
+-- name: create-index-object_attributes-range
+CREATE INDEX idx_object_attributes_name_num ON object_attributes (name, num, id);
+
+-- name: insert-object-attribute
+INSERT INTO object_attributes (id, name, inst, value, num)
+VALUES (?, ?, ?, ?, ?);
+
+-- name: insert-object-attributes-version-marker
+INSERT INTO object_attributes (id, name, inst, value, num)
+SELECT id, '_version', 0, '', version
+FROM objects
+WHERE id = ?;
+
+-- name: delete-object-attributes
+DELETE
+FROM object_attributes
+WHERE id = ?;
+
+-- name: purge-orphan-object-attributes
+DELETE
+FROM object_attributes
+WHERE id NOT IN (SELECT id FROM objects);
+
+-- name: select-objects-attribute-index-stale
+SELECT o.id, o.attributes, o.version
+FROM objects o
+         LEFT JOIN object_attributes m ON m.id = o.id AND m.name = '_version'
+WHERE (m.id IS NULL OR m.num <> o.version)
+  AND o.id > ?
+ORDER BY o.id
+LIMIT ?;
+
+-- name: select-object-version-for-update
+SELECT version
+FROM objects
+WHERE id = ?
+FOR UPDATE;
+
 -- name: create-table-crypto_officer_activations
 CREATE TABLE IF NOT EXISTS crypto_officer_activations (
         id INTEGER PRIMARY KEY AUTO_INCREMENT,
@@ -471,6 +531,35 @@ UPDATE gcm_invocations SET `count` = `count` + ? WHERE object_id = ?;
 
 -- name: delete-gcm-invocations
 DELETE FROM gcm_invocations WHERE object_id = ?;
+
+-- ── NIST800-108-C derivation reservations (issue #1715) ──────────────────────────
+-- The HSM derives the same key from the same (master key generation, label, length, counter):
+-- one row per tuple ever derived, so that a tuple is derived at most once. Rows are never deleted,
+-- not by Destroy and not by a purge. Insert-only: a concurrent cross-region insert of the same row
+-- is a duplicate of an identical reservation, harmless.
+
+-- name: create-table-derivation_reservations
+CREATE TABLE IF NOT EXISTS derivation_reservations
+(
+    master_uid   VARCHAR(255) NOT NULL,
+    label_digest CHAR(64)     NOT NULL,
+    length_bits  INTEGER      NOT NULL,
+    counter      BIGINT       NOT NULL,
+    keyset_base  VARCHAR(255) NOT NULL,
+    PRIMARY KEY (master_uid, label_digest, length_bits, counter),
+    INDEX idx_derivation_reservations_keyset (keyset_base, label_digest, length_bits)
+);
+
+-- name: clean-table-derivation_reservations
+DELETE FROM derivation_reservations;
+
+-- name: reserve-derivation
+INSERT IGNORE INTO derivation_reservations (master_uid, label_digest, length_bits, counter, keyset_base)
+VALUES (?, ?, ?, ?, ?);
+
+-- name: max-derivation-counter
+SELECT MAX(counter) FROM derivation_reservations
+WHERE keyset_base = ? AND label_digest = ? AND length_bits = ?;
 
 -- name: create-table-cluster-nodes
 CREATE TABLE IF NOT EXISTS cluster_nodes (

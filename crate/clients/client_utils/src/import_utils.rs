@@ -4,7 +4,7 @@ use cosmian_kmip::{
     kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_objects::{Certificate, ObjectType, PGPKey, PrivateKey, PublicKey, SymmetricKey},
-        kmip_types::{CryptographicAlgorithm, LinkType, LinkedObjectIdentifier},
+        kmip_types::{CryptographicAlgorithm, LinkType, LinkedObjectIdentifier, UniqueIdentifier},
     },
     time_normalize,
     ttlv::{TTLV, from_ttlv},
@@ -184,6 +184,34 @@ fn build_symmetric_key_from_bytes(
             key_wrapping_data: None,
         },
     }))
+}
+
+/// Replace the unwrapping key named in the key block of a wrapped `object`.
+///
+/// A key wrapped by one HSM names that HSM's wrapping key, whose identifier is not the one of
+/// the key holding the same value on the target HSM of an Import with `Key Wrap Type = Not
+/// Wrapped`.
+///
+/// # Errors
+/// When `object` has no key block or is not wrapped by an encryption key: the flag would
+/// otherwise be silently ignored.
+pub fn set_unwrapping_key_id(
+    object: &mut Object,
+    unwrapping_key_id: &str,
+) -> Result<(), UtilsError> {
+    let info = object
+        .key_block_mut()?
+        .key_wrapping_data
+        .as_mut()
+        .and_then(|data| data.encryption_key_information.as_mut())
+        .ok_or_else(|| {
+            UtilsError::Default(
+                "an unwrapping key can only be set on a key wrapped by an encryption key"
+                    .to_owned(),
+            )
+        })?;
+    info.unique_identifier = UniqueIdentifier::TextString(unwrapping_key_id.to_owned());
+    Ok(())
 }
 
 #[must_use]

@@ -47,16 +47,5 @@ CoverCrypt = 0x8880_0004,
 
 ## Vendor Attributes
 
-All keys managed by the Eviden KMS server are primarily a `KeyMaterial` made of bytes. Some keys, typically those of ABE, also carry information regarding the underlying access policies. This information is carried together with the keys using [VendorAttributes](https://docs.oasis-open.org/kmip/kmip-spec/v2.1/os/kmip-spec-v2.1-os.html#_Toc57115619)
-
-Typically a vendor attribute is made of 3 values: a `Vendor Identification` - set to the server's configured vendor ID (default: `cosmian`, configurable via `--vendor-identification` / `KMS_VENDOR_IDENTIFICATION`) - and a tuple `Attribute Name`, `Attribute Value`.
-
-Covercrypt uses a few vendor attributes which names can be seen in the code [attributes.rs](https://github.com/Cosmian/kms/blob/main/crate/crypto/src/crypto/cover_crypt/attributes.rs) file.
-
-The attributes names and corresponding values used for a given `KeyFormatType` are as follows:
-
-- `VENDOR_ATTR_COVER_CRYPT_POLICY = "cover_crypt_policy"`: the JSONified Policy found in the master keys.
-
-- `VENDOR_ATTR_COVER_CRYPT_ACCESS_POLICY = "cover_crypt_access_policy"`: the JSONified boolean Access Policy found in a user key
-
-In addition, the `VENDOR_ATTR_COVER_CRYPT_ATTR = "cover_crypt_attributes"` name is used in Locate requests to identify User Decryption Keys holding certain Policy Attributes.
+Covercrypt keys carry their access structure and access policy as vendor attributes, because KMIP 2.1 has no attribute for them.
+The names, values and handling of these and the other Eviden vendor attributes are listed in [Vendor Attributes](vendor_attributes.md#covercrypt).

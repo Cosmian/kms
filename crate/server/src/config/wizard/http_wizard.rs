@@ -66,11 +66,8 @@ pub(crate) fn configure_http(listen_on_all: bool) -> KResult<HttpConfig> {
     Ok(HttpConfig {
         port,
         hostname,
-        api_token_id: None,
         rate_limit_per_second,
-        insecure_allow_unauthenticated: false,
-        cors_allowed_origins: None,
-        http_workers: None,
         jwks_enabled,
+        ..Default::default()
     })
 }

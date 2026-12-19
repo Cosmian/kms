@@ -98,7 +98,9 @@ Secret-key imports must be unprotected.
   OpenPGP key, alongside the user-supplied tags.
 - **User ID** — the `pgp-user-id` vendor attribute (`VENDOR_ATTR_PGP_USER_ID`) holds the OpenPGP
   User ID packet, e.g. `Alice <alice@example.com>`. It is set from `--user-id` on `ckms pgp keys create`,
-  and is carried back out as the User ID when the key is exported to GnuPG.
+  and is carried back out as the User ID when the key is exported to GnuPG. This is a KMIP vendor
+  attribute because KMIP 2.1 has no OpenPGP User ID attribute; see
+  [Vendor Attributes](../../kmip_support/vendor_attributes.md).
 
 ## Interoperability with GnuPG
 

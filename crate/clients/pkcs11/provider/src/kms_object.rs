@@ -1225,9 +1225,7 @@ pub(crate) async fn kms_sign_async(
         cryptographic_parameters,
         data: data_bytes.map(Into::into),
         digested_data: digested_data_bytes,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
     drop(request_build);
 
@@ -1312,9 +1310,7 @@ pub(crate) async fn kms_verify_async(
         data: data_bytes,
         digested_data: digested_data_bytes,
         signature_data: Some(signature_data),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
 
     let response = kms_rest_client.signature_verify(verify_request).await?;

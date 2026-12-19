@@ -746,7 +746,7 @@ mod tests {
     }
 
     /// The server owns the Usage Limits Count: a client Count is ignored on both keys, and
-    /// `GetAttributes` (which prefers the key-block copy) reports the Total.
+    /// `GetAttributes` reports the Total.
     #[tokio::test]
     #[expect(
         clippy::panic_in_result_fn,

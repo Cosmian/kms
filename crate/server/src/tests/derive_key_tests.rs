@@ -113,10 +113,7 @@ async fn test_derive_key_pbkdf2_default() -> KResult<()> {
     // Retrieve the derived key to verify it was created correctly
     let get_request = Get {
         unique_identifier: Some(derive_response.unique_identifier.clone()),
-        key_format_type: None,
-        key_wrap_type: None,
-        key_compression_type: None,
-        key_wrapping_specification: None,
+        ..Default::default()
     };
     let get_response = kms.get(get_request, &owner).await?;
 
@@ -206,10 +203,7 @@ async fn test_derive_key_pbkdf2_different_hash_algorithms() -> KResult<()> {
         // Verify the derived key
         let get_request = Get {
             unique_identifier: Some(derive_response.unique_identifier),
-            key_format_type: None,
-            key_wrap_type: None,
-            key_compression_type: None,
-            key_wrapping_specification: None,
+            ..Default::default()
         };
         let get_response = kms.get(get_request, &owner).await?;
 
@@ -272,10 +266,7 @@ async fn test_derive_key_hkdf() -> KResult<()> {
     // Retrieve the derived key to verify it was created correctly
     let get_request = Get {
         unique_identifier: Some(derive_response.unique_identifier),
-        key_format_type: None,
-        key_wrap_type: None,
-        key_compression_type: None,
-        key_wrapping_specification: None,
+        ..Default::default()
     };
     let get_response = kms.get(get_request, &owner).await?;
 
@@ -1322,10 +1313,8 @@ async fn test_derive_key_x25519_can_feed_hkdf_and_chacha20_poly1305() -> KResult
                 }),
                 data: Some(plaintext.clone().into()),
                 i_v_counter_nonce: Some(nonce.clone().into()),
-                correlation_value: None,
-                init_indicator: None,
-                final_indicator: None,
                 authenticated_encryption_additional_data: Some(aad.clone().into()),
+                ..Default::default()
             },
             &owner,
         )
@@ -1341,11 +1330,9 @@ async fn test_derive_key_x25519_can_feed_hkdf_and_chacha20_poly1305() -> KResult
                 }),
                 data: encrypt_response.data.as_ref().map(|d| d.to_vec()),
                 i_v_counter_nonce: Some(nonce.clone().into()),
-                correlation_value: None,
-                init_indicator: None,
-                final_indicator: None,
                 authenticated_encryption_additional_data: Some(aad.into()),
                 authenticated_encryption_tag: encrypt_response.authenticated_encryption_tag.clone(),
+                ..Default::default()
             },
             &owner,
         )
@@ -1412,10 +1399,7 @@ async fn test_derive_key_x25519_can_feed_hkdf_and_chacha20_poly1305() -> KResult
                 }),
                 data: Some(b"again".to_vec().into()),
                 i_v_counter_nonce: Some(nonce.into()),
-                correlation_value: None,
-                init_indicator: None,
-                final_indicator: None,
-                authenticated_encryption_additional_data: None,
+                ..Default::default()
             },
             &owner,
         )

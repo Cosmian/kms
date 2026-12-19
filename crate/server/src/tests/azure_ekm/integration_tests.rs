@@ -1172,9 +1172,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         &kms,
         ReKey {
             unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
-            offset: None,
-            attributes: None,
-            protection_storage_masks: None,
+            ..Default::default()
         },
         &owner,
     ))
@@ -1193,9 +1191,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         &kms,
         ReKey {
             unique_identifier: Some(UniqueIdentifier::TextString(format!("{aes_keyset}@latest"))),
-            offset: None,
-            attributes: None,
-            protection_storage_masks: None,
+            ..Default::default()
         },
         &owner,
     ))
@@ -1213,9 +1209,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     // 1b. The rotation-retired gen-0 cannot be destroyed until it is explicitly revoked.
     let destroy_gen0 = || Destroy {
         unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
-        remove: false,
-        cascade: false,
-        expected_object_type: None,
+        ..Default::default()
     };
     let err = Box::pin(kms.destroy(destroy_gen0(), &owner))
         .await
@@ -1351,9 +1345,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     .await?;
     let rekey_latest = || ReKey {
         unique_identifier: Some(UniqueIdentifier::TextString(format!("{legacy}@latest"))),
-        offset: None,
-        attributes: None,
-        protection_storage_masks: None,
+        ..Default::default()
     };
     let legacy_head = Box::pin(rekey(&kms, rekey_latest(), &owner))
         .await?
