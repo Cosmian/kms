@@ -58,10 +58,7 @@ use self::{
     },
 };
 use crate::{
-    core::{
-        KMS,
-        operations::{check_role_permission, disable_key::ensure_enabled},
-    },
+    core::{KMS, operations::check_role_permission},
     middlewares::UserId,
     routes::parse_duration_secs,
 };
@@ -454,7 +451,10 @@ async fn get_secret(
         )));
     }
     // A disabled secret is never returned (it is stored as a separate object per version).
-    ensure_enabled(&version_owm)?;
+    // The caller is authorized at this point, so a 403 reveals nothing.
+    if version_owm.is_disabled() {
+        return Err(KvApiError::Forbidden);
+    }
     // The serde message could quote the secret: only its category is kept.
     let secret_object = kms
         .get_unwrapped(version_owm.id(), version_owm.object(), &user)

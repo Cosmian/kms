@@ -2550,6 +2550,8 @@ paths:
                 $ref: '#/components/schemas/KeyDisableResponse'
         '401':
           description: A Crypto Officer is configured and the caller is not an active Crypto Officer
+        '409':
+          description: Concurrent updates kept changing a target; retry the request
         '422':
           description: >
             Neither or both of `unique_identifier` and `tags` were given, no object was found
@@ -2581,6 +2583,8 @@ paths:
                 $ref: '#/components/schemas/KeyDisableResponse'
         '401':
           description: A Crypto Officer is configured and the caller is not an active Crypto Officer
+        '409':
+          description: Concurrent updates kept changing a target; retry the request
         '422':
           description: >
             Neither or both of `unique_identifier` and `tags` were given, no object was found

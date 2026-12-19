@@ -885,6 +885,8 @@ impl KMS {
         for _ in 0..USAGE_LIMITS_MAX_ATTEMPTS {
             // `Database::atomic` invalidates the cache on `Conflict`, so a re-read is fresh.
             let current: &ObjectWithMetadata = fresh.as_deref().unwrap_or(owm);
+            // The conflict may come from a concurrent disable: re-check the fresh copy.
+            ensure_enabled(current)?;
             current.enforce_usage_limits(data_len)?;
             // The limit may have been deleted concurrently.
             let Some(mut limits) = current.attributes().usage_limits.clone() else {
