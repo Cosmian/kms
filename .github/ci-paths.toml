@@ -237,6 +237,19 @@ variants = ["fips", "non-fips"]
 events = ["schedule", "tag", "workflow_dispatch"]
 timeout = 300
 
+[units."db:backup-restore"]
+# Backup, wipe, restore and verify per backend: sqlite, PostgreSQL (base backup + WAL PITR), PostgreSQL with pgBackRest,
+# MySQL (dump + binlog PITR), 2-node Galera (XtraBackup, SST), 2-region Spock (pg_basebackup, WAL).
+sets = ["db_core", "pg_store", "mysql_store"]
+files = '''
+  ^\.mise/tasks/test/db/backup-restore$
+| ^\.mise/scripts/test/db/(run_db_backup_restore|populate_db)\.sh$
+| ^\.mise/scripts/galera-ssl\.cnf$
+| ^\.mise/lib/multi_region_guards\.sh$
+'''
+variants = ["fips", "non-fips"]
+timeout = 30
+
 [units."db:openbao"]
 sets = ["db_core", "pg_store", "mysql_store"]
 files = '''
@@ -578,8 +591,8 @@ mysql-mtls = ["db:mysql"]
 postgres-mtls = ["db:psql"]
 pg-failover-1 = ["db:psql"]
 pg-failover-2 = ["db:psql"]
-pgedge-1 = ["db:pgedge", "db:multi-region-guards"]
+pgedge-1 = ["db:pgedge", "db:multi-region-guards", "db:backup-restore"]
 pgedge-2 = ["db:pgedge", "db:multi-region-guards"]
-galera-1 = ["db:galera", "db:multi-region-guards"]
+galera-1 = ["db:galera", "db:multi-region-guards", "db:backup-restore"]
 galera-2 = ["db:galera", "db:multi-region-guards"]
 prometheus = ["obs"]
