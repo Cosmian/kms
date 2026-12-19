@@ -38,7 +38,7 @@ pub(crate) fn read_only_error(operation: KmipOperation) -> KmsError {
     };
     KmsError::Kmip21Error(
         reason,
-        format!("DENIED: this attribute is server-managed and cannot be {verb} by the user"),
+        format!("DENIED: this attribute is read-only and cannot be {verb} by a client"),
     )
 }
 

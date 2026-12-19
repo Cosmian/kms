@@ -23,7 +23,8 @@ The Eviden KMS server supports signing with RSA and EC private keys, as well as 
 An RSA key used with a non-RSA `Digital Signature Algorithm` returns `Unsupported_Cryptographic_Parameters`. A key
 whose Cryptographic Usage Mask lacks `Sign` returns `Incompatible_Cryptographic_Usage_Mask`, an object of the wrong
 type `Invalid_Object_Type`, and a key that is not Active `Wrong_Key_Lifecycle_State`. Signature Verify also accepts
-Deactivated and Compromised keys.
+Deactivated and Compromised keys, and the unique identifier of an X.509 certificate (KMIP 2.1 §2.1, a Managed
+Cryptographic Object): the signature is checked with the certificate's public key, without any chain or trust validation.
 
 ## Example - Sign with RSA Private Key
 

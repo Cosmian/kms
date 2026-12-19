@@ -51,6 +51,10 @@ The following attributes are **read-only** for `ModifyAttribute` and SHALL NOT b
 - `AlwaysSensitive`, `NeverExtractable`
 - `RotateGeneration`, `RotateDate`, `RotateLatest`
 
+`NISTKeyType` is set at Create/Register or by one `AddAttribute` on an object that has none; it is never modified or
+deleted. `RotateAutomatic` cannot be added or deleted; it is changed with `SetAttribute` or `ModifyAttribute` (a
+deviation from KMIP 2.1 §4.48).
+
 `Sensitive`, `Extractable`, `UsageLimits`, `CryptographicUsageMask`, `ActivationDate`, `DeactivationDate`, `Link`,
 `LinkType`, `RotateInterval` and `RevocationReason` can be modified only by the object owner or by a user holding an
 explicit `ModifyAttribute` grant. A `Get` grant is not enough: the refusal is `Permission_Denied`.
@@ -227,7 +231,7 @@ Attempting to modify a read-only attribute such as `State` will return an `Attri
             { "tag": "Operation", "type": "Enumeration", "value": "ModifyAttribute" },
             { "tag": "ResultStatus", "type": "Enumeration", "value": "OperationFailed" },
             { "tag": "ResultReason", "type": "Enumeration", "value": "Attribute_Read_Only" },
-            { "tag": "ResultMessage", "type": "TextString", "value": "DENIED: this attribute is server-managed and cannot be modified by the user" }
+            { "tag": "ResultMessage", "type": "TextString", "value": "DENIED: this attribute is read-only and cannot be modified by a client" }
           ]
         }
       ]

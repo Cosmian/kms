@@ -768,7 +768,7 @@
         "title": "撤销 {{typeString}} {{label}}",
         "warningTitle": "警告：",
         "warningCannotUndo": "此操作无法撤销。",
-        "warningOnceRevoked": "{{label}}一旦被撤销，只能由所有者使用 <i>allow-revoked</i> 标志导出。",
+        "warningOnceRevoked": "已撤销的{{label}}仍可导出。",
         "warningKeyPair": "撤销公钥或私钥中的任意一个都会撤销整个密钥对。",
         "warningCertificate": "撤销证书不会撤销其关联的私钥。",
         "irreversible": "撤销{{label}}不可逆，可能会影响依赖它的应用程序。",

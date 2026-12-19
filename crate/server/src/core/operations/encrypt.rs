@@ -1116,7 +1116,10 @@ fn encrypt_with_pkey(
             ecies_encrypt(rng, public_key, plaintext)?
         }
         other => {
-            kms_bail!("Encrypt: public key type not supported: {other:?}")
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Unsupported_Cryptographic_Parameters,
+                format!("Encrypt: public key type not supported: {other:?}"),
+            ));
         }
     };
     Ok(EncryptResponse {
@@ -1147,21 +1150,24 @@ fn encrypt_with_rsa(
         label.map_or(0, <[u8]>::len)
     );
 
-    let ciphertext = match algorithm {
-        CryptographicAlgorithm::RSA => match padding {
-            PaddingMethod::None => ckm_rsa_aes_key_wrap(rng, public_key, hashing_fn, plaintext)?,
-            PaddingMethod::OAEP => {
-                ckm_rsa_pkcs_oaep_encrypt(public_key, hashing_fn, mgf1_hash_fn, label, plaintext)?
-            }
-            #[cfg(feature = "non-fips")]
-            PaddingMethod::PKCS1v15 => ckm_rsa_pkcs_encrypt(public_key, plaintext)?,
-            _ => kms_bail!("Unable to encrypt with RSA: padding method not supported: {padding:?}"),
-        },
-        x => {
-            kms_bail!("Unable to encrypt with RSA: algorithm not supported for encrypting: {x:?}")
+    Ok(match (algorithm, padding) {
+        (CryptographicAlgorithm::RSA, PaddingMethod::None) => {
+            ckm_rsa_aes_key_wrap(rng, public_key, hashing_fn, plaintext)?
         }
-    };
-    Ok(ciphertext)
+        (CryptographicAlgorithm::RSA, PaddingMethod::OAEP) => {
+            ckm_rsa_pkcs_oaep_encrypt(public_key, hashing_fn, mgf1_hash_fn, label, plaintext)?
+        }
+        #[cfg(feature = "non-fips")]
+        (CryptographicAlgorithm::RSA, PaddingMethod::PKCS1v15) => {
+            ckm_rsa_pkcs_encrypt(public_key, plaintext)?
+        }
+        _ => {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Unsupported_Cryptographic_Parameters,
+                "Encrypt: algorithm or padding method not supported for RSA encryption".to_owned(),
+            ));
+        }
+    })
 }
 
 fn encrypt_with_certificate(

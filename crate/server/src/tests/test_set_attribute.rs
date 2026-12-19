@@ -32,7 +32,7 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{ErrorReason, HashingAlgorithm},
         kmip_2_1::{
-            extra::tagging::VENDOR_ID_COSMIAN,
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
             kmip_attributes::{Attribute, Attributes},
             kmip_objects::ObjectType,
             kmip_operations::{
@@ -42,9 +42,9 @@ use cosmian_kms_server_database::reexport::{
             kmip_types::{
                 AttributeReference, CryptographicAlgorithm, CryptographicDomainParameters, Digest,
                 DigitalSignatureAlgorithm, KeyFormatType, Link, LinkType, LinkedObjectIdentifier,
-                ProtectionStorageMasks, RecommendedCurve, Tag, UniqueIdentifier,
+                NistKeyType, ProtectionStorageMasks, RecommendedCurve, Tag, UniqueIdentifier,
             },
-            requests::create_symmetric_key_kmip_object,
+            requests::{create_symmetric_key_kmip_object, symmetric_key_create_request},
         },
     },
     cosmian_kms_crypto::{
@@ -87,6 +87,110 @@ async fn set_attribute(kms: &Arc<KMS>, uid: &str, attribute: Attribute) -> KResu
 async fn delete_attribute(kms: &Arc<KMS>, delete_request: DeleteAttribute) -> KResult<()> {
     kms.delete_attribute(delete_request, &UserId::from(USER))
         .await?;
+    Ok(())
+}
+
+/// KMIP 2.1 §4.34: NIST Key Type "MAY be set by the client". A client adds it once to an object
+/// that has none (Add Attribute); it is then never set, modified or deleted, and a second Add is
+/// `Attribute_Single_Valued`.
+#[tokio::test]
+async fn test_set_attribute_nist_key_type_added_once() -> KResult<()> {
+    log_init(None);
+    let kms = test_kms().await?;
+    let user = UserId::from(USER);
+    let uid = kms
+        .create(
+            symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )?,
+            &user,
+        )
+        .await?
+        .unique_identifier;
+    let uid_str = uid.to_string();
+    assert!(
+        get_attributes(&kms, &uid_str, Tag::NISTKeyType)
+            .await?
+            .attributes
+            .nist_key_type
+            .is_none()
+    );
+    let nist_key_type = Attribute::NistKeyType(NistKeyType::SymmetricDataEncryptionKey);
+    let add = || AddAttribute {
+        unique_identifier: uid.clone(),
+        new_attribute: nist_key_type.clone(),
+    };
+    kms.add_attribute(add(), &user).await?;
+    assert_eq!(
+        get_attributes(&kms, &uid_str, Tag::NISTKeyType)
+            .await?
+            .attributes
+            .nist_key_type,
+        Some(NistKeyType::SymmetricDataEncryptionKey)
+    );
+    let err = kms
+        .add_attribute(add(), &user)
+        .await
+        .expect_err("NIST Key Type is single-valued");
+    assert!(
+        matches!(
+            err,
+            KmsError::Kmip21Error(ErrorReason::Attribute_Single_Valued, _)
+        ),
+        "{err:?}"
+    );
+
+    let refusals = [
+        (
+            set_attribute(&kms, &uid_str, nist_key_type.clone())
+                .await
+                .err(),
+            ErrorReason::Read_Only_Attribute,
+            "set",
+        ),
+        (
+            kms.modify_attribute(
+                ModifyAttribute {
+                    current_attribute: None,
+                    unique_identifier: Some(uid.clone()),
+                    new_attribute: nist_key_type.clone(),
+                },
+                &user,
+            )
+            .await
+            .err(),
+            ErrorReason::Attribute_Read_Only,
+            "modified",
+        ),
+        (
+            delete_attribute(
+                &kms,
+                DeleteAttribute {
+                    unique_identifier: Some(uid.clone()),
+                    current_attribute: Some(nist_key_type.clone()),
+                    attribute_references: None,
+                },
+            )
+            .await
+            .err(),
+            ErrorReason::Attribute_Read_Only,
+            "deleted",
+        ),
+    ];
+    for (error, expected, verb) in refusals {
+        let message =
+            format!("DENIED: this attribute is read-only and cannot be {verb} by a client");
+        assert!(
+            matches!(&error, Some(KmsError::Kmip21Error(reason, m)) if *reason == expected && *m == message),
+            "{verb}: {error:?}"
+        );
+    }
     Ok(())
 }
 

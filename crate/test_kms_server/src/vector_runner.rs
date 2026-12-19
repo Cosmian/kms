@@ -2534,6 +2534,25 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/fips/kmip_operations/get_attributes").await
     }
 
+    #[tokio::test]
+    async fn test_vec_get_deactivated_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/get_deactivated_key").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_add_nist_key_type_once() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/add_nist_key_type_once").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_signature_verify_with_certificate() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/signature_verify_with_certificate")
+            .await
+    }
+
     #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_get_attribute_list() -> Result<(), KmsClientError> {
@@ -3738,6 +3757,18 @@ ObjectType = "SymmetricKey"
     async fn test_neg_destroy_then_encrypt() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/destroy_then_encrypt").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_encrypt_rsa_with_aes_params() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/encrypt_rsa_with_aes_params").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_get_wrap_mac_sign() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/get_wrap_mac_sign").await
     }
 
     #[tokio::test]
@@ -5123,6 +5154,12 @@ ObjectType = "SymmetricKey"
     async fn test_vec_hsm_kek_rekey_kek() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/hsm/kek_rekey_kek").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_hsm_kek_get_deactivated_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/hsm/kek_get_deactivated_key").await
     }
 
     /// Regression test for the HSM self-wrap bug (PR #968):

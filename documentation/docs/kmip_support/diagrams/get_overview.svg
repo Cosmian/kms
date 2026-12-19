@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="476" viewBox="0 0 820 476" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Get: object lookup, lifecycle check and formatted response</title>
-  <desc id="d">A client sends Get with a key Unique Identifier or tag, a Key Format Type and an optional key wrapping specification. The KMS reads the object from the database and returns Pre-Active, Active and Compromised objects, refusing Deactivated and Destroyed ones. It converts and optionally wraps the key and returns it.</desc>
+  <desc id="d">A client sends Get with a key Unique Identifier or tag, a Key Format Type and an optional key wrapping specification. The KMS reads the object from the database and returns Pre-Active, Active, Deactivated and Compromised objects, refusing Destroyed ones. It converts and optionally wraps the key and returns it.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -114,12 +114,10 @@
     <use href="#i-db" x="596" y="178" width="20" height="20"/>
     <text class="t" x="624" y="194">Database</text>
     <text class="s" x="624" y="210">object and attributes</text>
-    <rect x="582" y="236" width="218" height="100" rx="10" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="582" y="236" width="218" height="68" rx="10" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
     <text class="t" x="596" y="258">Rejected with:</text>
-    <text class="s" x="596" y="274">Deactivated:</text>
-    <text class="s" x="596" y="290">Permission_Denied</text>
-    <text class="s" x="596" y="306">Destroyed:</text>
-    <text class="s" x="596" y="322">Object_Destroyed</text>
+    <text class="s" x="596" y="274">Destroyed:</text>
+    <text class="s" x="596" y="290">Object_Destroyed</text>
   </g>
   <g id="labels">
   </g>
