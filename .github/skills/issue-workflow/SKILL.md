@@ -33,7 +33,7 @@ Write the plan in the session before you edit code. It must contain:
 - **Files**: every file to change, located with `AGENTS.md` §3 "Key file map" and "KMIP request flow".
 - **Layers**: which of `crate/server/` / `crate/kmip/`, `crate/clients/`, and `ui/` are touched. If both server or KMIP and clients or UI are touched, list the ordered commit split (step 4).
 - **Feature flags**: whether the code is FIPS, non-FIPS-only (`AGENTS.md` §3 "Feature flags"), or both.
-- **Test plan**: one test per acceptance criterion, with its layer (unit, integration, test vector, `ckms` test, Playwright, Vitest).
+- **Test plan**: for each acceptance criterion, a positive test, a negative test and the edge tests (`rust.instructions.md` § Positive, negative and edge tests), with their layer (unit, integration, test vector, `ckms` test, Playwright, Vitest).
 - **Docs impact**: the pages from step 7 that change.
 - **Security impact**: yes or no for auth, access control, crypto, key material, input parsing, and new network surface. Yes selects the reviews in step 8.
 - **Sync rules**: the `AGENTS.md` §5 step 4 task-type rows that will apply.

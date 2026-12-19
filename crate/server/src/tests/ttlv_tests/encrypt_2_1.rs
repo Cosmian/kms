@@ -132,11 +132,8 @@ pub(super) fn encrypt(client: &SocketClient, key_id: &str, data: &[u8], aad: Opt
                         ..Default::default()
                     }),
                     data: Some(data.to_vec().into()),
-                    i_v_counter_nonce: None,
-                    correlation_value: None,
-                    init_indicator: None,
-                    final_indicator: None,
                     authenticated_encryption_additional_data: aad.map(Vec::from).map(Into::into),
+                    ..Default::default()
                 })),
                 message_extension: None,
             },

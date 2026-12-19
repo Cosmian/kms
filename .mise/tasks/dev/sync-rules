@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#MISE description="List the sync rules (.github/sync-map.toml) the current changes trigger and the missing companion files"
+#USAGE flag "--base <ref>" help="Compare the working tree with the merge base of <ref> and HEAD (default origin/develop, else HEAD); CI passes HEAD^1"
+#USAGE flag "--staged" help="Only the staged changes (pre-commit hook)"
+#USAGE flag "--enforce" help="Exit 1 when a required companion change is missing and no Sync-Exempt trailer exempts it"
+#USAGE flag "--self-test" help="Run the built-in asserts against .github/sync-map.toml and exit"
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+
+args=()
+if [ -n "${usage_base:-}" ]; then args+=(--base "${usage_base}"); fi
+if [ "${usage_staged:-false}" = "true" ]; then args+=(--staged); fi
+if [ "${usage_enforce:-false}" = "true" ]; then args+=(--enforce); fi
+if [ "${usage_self_test:-false}" = "true" ]; then args+=(--self-test); fi
+"$(pick_python312)" "$(get_repo_root)/.mise/scripts/dev/sync_rules.py" ${args[@]+"${args[@]}"}

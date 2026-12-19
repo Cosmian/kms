@@ -1,4 +1,4 @@
-# RSA KEK
+# RSA key encryption key
 
 An HSM RSA key can be the server key encryption key (KEK): every key the KMS stores is wrapped by it before it is written to the database. Two wrapping algorithms apply to an RSA KEK, `rsa-oaep` (the default) and `rsa-aes-key-wrap` (opt-in). This page explains what each sends to the HSM, how to configure them and how to move from one to the other. The settings shared by every KEK (the server key encryption key, the cache) are on [Protecting KMS keys with an HSM key](hsm_wrapping.md).
 
@@ -14,7 +14,7 @@ An HSM RSA key can be the server key encryption key (KEK): every key the KMS sto
 | Stored value | One RSA block | `c ‖ wk`: the RSA block `c` holding the 32-byte transport value `T`, then the AES-KWP wrapped object `wk` |
 | Previous release | Reads it | Cannot read it from an HSM KEK |
 
-Neither algorithm protects the value `T`: it is returned in clear by the HSM at a cache miss, inside the PKCS#11 channel. To keep every secret off the KMS-HSM channel, use an [ECDH KEK](hsm_ecdh_kek.md).
+Neither algorithm protects the value `T`: it is returned in clear by the HSM at a cache miss, inside the PKCS#11 channel. To keep every secret off the KMS-HSM channel, use an [EC key encryption key (ECDH)](hsm_ecdh_kek.md).
 
 ## Set it up
 
@@ -22,7 +22,7 @@ Neither algorithm protects the value `T`: it is returned in clear by the HSM at 
 | --- | --- |
 | KEK | An HSM RSA key, `key_encryption_key = "hsm::<slot>::<id>"` |
 | Wrapping algorithm | `key_encryption_key_wrapping_algorithm = "rsa-oaep"` or `"rsa-aes-key-wrap"` |
-| HSM mechanisms | RSA-OAEP; for `rsa-aes-key-wrap` also the RSA key wrap mechanism (see [Algorithm support by model](algorithm_support.md#key-wrapping-and-key-agreement)) |
+| HSM mechanisms | RSA-OAEP; for `rsa-aes-key-wrap` also the RSA key wrap mechanism (see [Algorithms supported by each HSM model](algorithm_support.md#key-wrapping-and-key-agreement)) |
 
 ```toml
 key_encryption_key = "hsm::4::master_rsa_kek"
@@ -32,6 +32,12 @@ key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"
 The same setting is available as `--key-encryption-key-wrapping-algorithm rsa-aes-key-wrap` on the command line and as the `KMS_KEY_ENCRYPTION_KEY_WRAPPING_ALGORITHM` variable.
 
 `rsa-oaep` and `rsa-aes-key-wrap` need an RSA KEK. A software (KMS database) RSA KEK always wraps with `CKM_RSA_AES_KEY_WRAP`, which the previous release reads.
+
+An HSM admin creates the RSA key pair on the slot (the public key is `hsm::4::master_rsa_kek_pk`) before setting `key_encryption_key`:
+
+```shell
+ckms rsa keys create --size_in_bits 4096 --sensitive true hsm::4::master_rsa_kek
+```
 
 ## Migrating to `rsa-aes-key-wrap`
 
@@ -50,10 +56,10 @@ Switching back to `rsa-oaep` clears the marker, so a later switch runs the pass 
 
 ## Other uses of an HSM RSA key
 
-An HSM RSA private key can also open a client JWE for a public key published by `/.well-known/jwks.json`. With an [ECDH KEK](hsm_ecdh_kek.md), the HSM recovers the CEK with an RSA-OAEP `C_UnwrapKey` and returns it only wrapped, so the CEK does not cross the channel in clear. That RSA key needs `CKA_UNWRAP` and must be on the slot and HSM instance of `key_encryption_key`.
+An HSM RSA private key can also open a client JWE for a public key published by `/.well-known/jwks.json`. With an [EC key encryption key (ECDH)](hsm_ecdh_kek.md), the HSM recovers the CEK with an RSA-OAEP `C_UnwrapKey` and returns it only wrapped, so the CEK does not cross the channel in clear. That RSA key needs `CKA_UNWRAP` and must be on the slot and HSM instance of `key_encryption_key`.
 
 ## See also
 
 - [Protecting KMS keys with an HSM key](hsm_wrapping.md): the server KEK, all wrapping algorithms, the unwrapped objects cache.
-- [ECDH KEK](hsm_ecdh_kek.md): keep the key material and the wrapping value off the KMS-HSM channel.
-- [Algorithm support by model](algorithm_support.md): which HSM models offer RSA-OAEP key wrap.
+- [EC key encryption key (ECDH)](hsm_ecdh_kek.md): keep the key material and the wrapping value off the KMS-HSM channel.
+- [Algorithms supported by each HSM model](algorithm_support.md): which HSM models offer RSA-OAEP key wrap.

@@ -12,8 +12,9 @@ use zeroize::Zeroizing;
 
 use crate::{
     CryptoAlgorithm, EcdhRewrap, InterfaceError, InterfaceResult, KeyMetadata, KeyType,
-    KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RsaOaepRewrap, SigningAlgorithm,
-    SigningKeyMetadata, crypto_oracle::EncryptedContent,
+    KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule, RsaOaepRewrap,
+    SigningAlgorithm, SigningKeyMetadata, Sp800108Derivation,
+    crypto_oracle::{EncryptedContent, KeyUsageFlags},
 };
 
 /// Supported key algorithms
@@ -477,7 +478,8 @@ pub trait HSM: Send + Sync {
     /// Wrap the secret key `key_id` under the key `wrapping_key_id`, both on `slot_id`, by
     /// `C_WrapKey` with the mechanism `algorithm`. The HSM enforces `CKA_EXTRACTABLE`,
     /// `CKA_WRAP_WITH_TRUSTED` and `CKA_WRAP`; a non-extractable key gives
-    /// [`InterfaceError::Sensitive`].
+    /// [`InterfaceError::Sensitive`], a `wrapping_key_id` absent from the slot
+    /// [`InterfaceError::ItemNotFound`].
     async fn wrap_key(
         &self,
         _slot_id: usize,
@@ -487,6 +489,91 @@ pub trait HSM: Send + Sync {
     ) -> InterfaceResult<Vec<u8>> {
         Err(InterfaceError::Default(
             "wrapping a key with C_WrapKey is not supported".to_owned(),
+        ))
+    }
+
+    /// Create a secret key like [`HSM::create_key`], with the PKCS#11 usage attributes set from
+    /// `usage` instead of the default "everything allowed" template. A `usage` of
+    /// [`KeyUsageFlags::DERIVE`] alone makes a derive-only master key: `CKA_DERIVE=TRUE`, every
+    /// other usage `FALSE`, `CKA_SENSITIVE=TRUE`, `CKA_EXTRACTABLE=FALSE` and a
+    /// `CKA_DERIVE_TEMPLATE` of `{CKA_SENSITIVE=TRUE, CKA_WRAP_WITH_TRUSTED=TRUE}`.
+    async fn create_key_with_usage<'a>(
+        &'a self,
+        _slot_id: usize,
+        _id: &'a [u8],
+        _algorithm: HsmKeyAlgorithm,
+        _key_length_in_bits: usize,
+        _usage: KeyUsageFlags,
+        _tags: &'a HashSet<String>,
+    ) -> InterfaceResult<()> {
+        Err(InterfaceError::NotSupported(
+            "restricting the usage of an HSM key is not supported".to_owned(),
+        ))
+    }
+
+    /// Whether the key `key_id` has a non-empty `CKA_UNWRAP_TEMPLATE`. A token that does not
+    /// expose the attribute (`CKR_ATTRIBUTE_TYPE_INVALID`) gives `Ok(false)`; any other read
+    /// failure is an error.
+    async fn has_unwrap_template(&self, _slot_id: usize, _key_id: &[u8]) -> InterfaceResult<bool> {
+        Ok(false)
+    }
+
+    /// Whether the token accepts and returns `CKA_DERIVE_TEMPLATE` and `CKA_UNWRAP_TEMPLATE`.
+    /// `hsm-bound` key distribution is refused on an HSM where this is `false`.
+    fn supports_key_templates(&self) -> bool {
+        false
+    }
+
+    /// Whether the firmware rejects a `C_DeriveKey`/`C_UnwrapKey` template that conflicts with
+    /// `CKA_DERIVE_TEMPLATE`/`CKA_UNWRAP_TEMPLATE`. `false` means only the KMS-side guarantee
+    /// level (level 1) holds for that model.
+    fn enforces_key_templates(&self) -> bool {
+        false
+    }
+
+    /// Whether `slot_id` offers `CKM_SP800_108_COUNTER_KDF`.
+    async fn supports_sp800_108_counter_kdf(&self, _slot_id: usize) -> InterfaceResult<bool> {
+        Ok(false)
+    }
+
+    /// Check the attributes of the distribution KEK `key_id`, see
+    /// [`crate::CryptoOracle::check_distribution_kek`]. `uid` only labels the error message.
+    async fn check_distribution_kek(
+        &self,
+        _slot_id: usize,
+        _key_id: &[u8],
+        _uid: &str,
+    ) -> InterfaceResult<()> {
+        Err(InterfaceError::NotSupported(
+            "distribution KEKs are not supported".to_owned(),
+        ))
+    }
+
+    /// See [`crate::CryptoOracle::derive_and_wrap`]; both keys are on `slot_id`.
+    async fn derive_and_wrap(
+        &self,
+        _slot_id: usize,
+        _base_key_id: &[u8],
+        _wrapping_key_id: &[u8],
+        _derivation: Sp800108Derivation<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::NotSupported(
+            "NIST SP 800-108 derivation inside the HSM is not supported".to_owned(),
+        ))
+    }
+
+    /// See [`crate::CryptoOracle::unwrap_key`]; all keys are on `slot_id`.
+    async fn unwrap_key(
+        &self,
+        _slot_id: usize,
+        _unwrapping_key_id: &[u8],
+        _key_id: &[u8],
+        _wrapped: &[u8],
+        _usage: KeyUsageFlags,
+        _tags: &HashSet<String>,
+    ) -> InterfaceResult<()> {
+        Err(InterfaceError::NotSupported(
+            "importing a wrapped key into the HSM is not supported".to_owned(),
         ))
     }
 
@@ -689,26 +776,37 @@ pub trait HSM: Send + Sync {
     /// can return an error; callers may choose to ignore such errors.
     async fn seed_random(&self, slot_id: usize, seed: &[u8]) -> InterfaceResult<()>;
 
-    /// Set `CKA_START_DATE` and `CKA_END_DATE` on a key object.
+    /// Write the KMIP validity period of a key into `CKA_START_DATE` (Activation Date) and
+    /// `CKA_END_DATE` (Deactivation Date).
     ///
-    /// These PKCS#11 attributes are used to track rotation scheduling:
-    /// - `start_date` — when the current rotation interval began.
-    /// - `end_date` — when the key is due for rotation.
-    ///
-    /// Passing `None` for either date clears that attribute (sets to empty `CK_DATE`).
+    /// Only the `Some` dates are written; an attribute is never cleared (KMIP forbids deleting
+    /// either date). Fails when [`HSM::supports_key_dates`] is `false`.
     ///
     /// # Arguments
     /// * `slot_id` - the slot ID of the HSM
     /// * `key_id` - the ID of the key
-    /// * `start_date` - optional start date
-    /// * `end_date` - optional end date
-    async fn set_key_dates(
+    /// * `start` - Activation Date, whole UTC day
+    /// * `end` - Deactivation Date, whole UTC day
+    async fn set_key_validity_dates(
         &self,
         slot_id: usize,
         key_id: &[u8],
-        start_date: Option<time::Date>,
-        end_date: Option<time::Date>,
+        start: Option<time::Date>,
+        end: Option<time::Date>,
     ) -> InterfaceResult<()>;
+
+    /// Persist the KMS auto-rotation schedule of a key in its tagged `CKA_LABEL`.
+    ///
+    /// Works on every HSM, including those that cannot store `CKA_START_DATE`/`CKA_END_DATE`.
+    async fn set_key_rotation_schedule(
+        &self,
+        slot_id: usize,
+        key_id: &[u8],
+        schedule: RotationSchedule,
+    ) -> InterfaceResult<()>;
+
+    /// Whether the HSM can store `CKA_START_DATE`/`CKA_END_DATE` on keys.
+    fn supports_key_dates(&self) -> bool;
 
     /// Set `CKA_LABEL` on a key object.
     ///
@@ -882,14 +980,27 @@ mod tests {
             Err(InterfaceError::NotSupported("stub".to_owned()))
         }
 
-        async fn set_key_dates(
+        async fn set_key_validity_dates(
             &self,
             _slot_id: usize,
             _key_id: &[u8],
-            _start_date: Option<time::Date>,
-            _end_date: Option<time::Date>,
+            _start: Option<time::Date>,
+            _end: Option<time::Date>,
         ) -> InterfaceResult<()> {
-            Err(InterfaceError::NotSupported("stub".to_owned()))
+            Ok(())
+        }
+
+        async fn set_key_rotation_schedule(
+            &self,
+            _slot_id: usize,
+            _key_id: &[u8],
+            _schedule: RotationSchedule,
+        ) -> InterfaceResult<()> {
+            Ok(())
+        }
+
+        fn supports_key_dates(&self) -> bool {
+            false
         }
 
         async fn set_key_label(

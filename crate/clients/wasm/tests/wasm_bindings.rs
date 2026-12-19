@@ -57,6 +57,77 @@ fn test_numeric_options_accept_strings_and_undefined() {
     assert!(result.is_ok(), "{:?}", result.err());
 }
 
+fn js_options(entries: &[(&str, JsValue)]) -> JsValue {
+    let object = js_sys::Object::new();
+    for (key, value) in entries {
+        js_sys::Reflect::set(&object, &(*key).into(), value).unwrap();
+    }
+    object.into()
+}
+
+/// NIST800-108-C needs the counter and the wrapping key, and sends no salt or digest.
+#[wasm_bindgen_test]
+fn test_derive_key_nist800_108c_options() {
+    let entries = |extra: &[(&'static str, JsValue)]| {
+        let mut entries = vec![
+            ("base_key_id", JsValue::from("hsm::kryoptic::1::mk")),
+            ("derivation_method", "NIST800-108-C".into()),
+            ("hashing_algorithm", "SHA256".into()),
+            ("symmetric_algorithm", "Aes".into()),
+            ("cryptographic_length", 256.into()),
+        ];
+        entries.extend(extra.iter().cloned());
+        js_options(&entries)
+    };
+    let full = [
+        ("counter", JsValue::from(42)),
+        ("label", "payments".into()),
+        ("wrapping_key_id", "hsm::kryoptic::1::kek".into()),
+    ];
+    assert!(w::derive_key_ttlv_request(&[], None, entries(&full)).is_ok());
+    let err = w::derive_key_ttlv_request(&[], None, entries(&full[1..]))
+        .expect_err("the counter is required");
+    assert!(err.as_string().unwrap().contains("counter"));
+    let err = w::derive_key_ttlv_request(&[], None, entries(&full[..2]))
+        .expect_err("the wrapping key is required");
+    assert!(err.as_string().unwrap().contains("wrapping_key_id"));
+    let mut bad_label = full.to_vec();
+    bad_label[1] = ("label", "a\0b".into());
+    assert!(w::derive_key_ttlv_request(&[], None, entries(&bad_label)).is_err());
+}
+
+#[wasm_bindgen_test]
+fn test_sym_key_create_key_usage_and_import_unwrapping_key() {
+    let create = |usage: JsValue| {
+        w::create_sym_key_ttlv_request(
+            None,
+            vec![],
+            Some(256),
+            "Aes",
+            true,
+            None,
+            js_options(&[("key_usage", usage)]),
+        )
+    };
+    let ok = create(js_sys::Array::of1(&"DeriveKey".into()).into());
+    assert!(ok.is_ok(), "{:?}", ok.err());
+    assert!(create(js_sys::Array::of1(&"no-such-usage".into()).into()).is_err());
+    // an unwrapping key only makes sense when unwrapping
+    let err = w::import_ttlv_request(
+        b"{}",
+        js_options(&[
+            ("key_format", "json-ttlv".into()),
+            ("unwrapping_key_id", "hsm::kryoptic::2::kek".into()),
+        ]),
+    )
+    .expect_err("unwrapping_key_id requires unwrap");
+    assert!(
+        err.as_string()
+            .is_some_and(|m| m.contains("requires unwrap")),
+        "{err:?}"
+    );
+}
+
 #[wasm_bindgen_test]
 fn test_locate_ttlv_request() {
     let r = w::locate_ttlv_request(
@@ -69,10 +140,12 @@ fn test_locate_ttlv_request() {
             public_key_id: None,
             private_key_id: None,
             certificate_id: None,
+            vendor_attributes: vec!["acme:env=text:prod".to_owned()],
+            date_ranges: Vec::new(),
         })
         .unwrap(),
     );
-    assert!(r.is_ok() || r.is_err());
+    assert!(r.is_ok(), "{:?}", r.err());
 }
 
 #[wasm_bindgen_test]
@@ -83,7 +156,7 @@ fn test_parse_locate_ttlv_response() {
 
 #[wasm_bindgen_test]
 fn test_create_rsa_key_pair_ttlv_request() {
-    let r = w::create_rsa_key_pair_ttlv_request(None, vec![], 2048, false, None);
+    let r = w::create_rsa_key_pair_ttlv_request(None, vec![], 2048, false, JsValue::UNDEFINED);
     assert!(r.is_ok() || r.is_err());
 }
 
@@ -95,7 +168,7 @@ fn test_create_ec_key_pair_ttlv_request() {
         "secp256r1",
         "sign-and-key-agreement",
         false,
-        None,
+        JsValue::UNDEFINED,
     );
     assert!(r.is_ok() || r.is_err());
 }
@@ -108,7 +181,15 @@ fn test_parse_create_keypair_ttlv_response() {
 
 #[wasm_bindgen_test]
 fn test_create_sym_key_ttlv_request() {
-    let r = w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, None);
+    let r = w::create_sym_key_ttlv_request(
+        None,
+        vec![],
+        Some(256),
+        "Aes",
+        false,
+        None,
+        JsValue::UNDEFINED,
+    );
     assert!(r.is_ok() || r.is_err());
 }
 
@@ -120,7 +201,7 @@ fn test_create_secret_data_ttlv_request() {
         None,
         vec![],
         false,
-        None,
+        JsValue::UNDEFINED,
     );
     assert!(r.is_ok() || r.is_err());
 }
@@ -128,8 +209,13 @@ fn test_create_secret_data_ttlv_request() {
 #[wasm_bindgen_test]
 fn test_create_opaque_object_ttlv_request() {
     // value required for opaque object
-    let r =
-        w::create_opaque_object_ttlv_request(Some("opaque".to_string()), None, vec![], false, None);
+    let r = w::create_opaque_object_ttlv_request(
+        Some("opaque".to_string()),
+        None,
+        vec![],
+        false,
+        JsValue::UNDEFINED,
+    );
     assert!(r.is_ok() || r.is_err());
 }
 
@@ -299,6 +385,7 @@ fn test_import_ttlv_request() {
             tags: vec![],
             key_usage: None,
             wrapping_key_id: None,
+            unwrapping_key_id: None,
         })
         .unwrap(),
     );
@@ -340,12 +427,14 @@ fn test_parse_activate_ttlv_response() {
 #[wasm_bindgen_test]
 fn test_cc_requests() {
     assert!(
-        w::create_cc_master_keypair_ttlv_request("{}", vec![], false, None).is_ok()
-            || w::create_cc_master_keypair_ttlv_request("{}", vec![], false, None).is_err()
+        w::create_cc_master_keypair_ttlv_request("{}", vec![], false, JsValue::UNDEFINED).is_ok()
+            || w::create_cc_master_keypair_ttlv_request("{}", vec![], false, JsValue::UNDEFINED)
+                .is_err()
     );
     assert!(
-        w::create_cc_user_key_ttlv_request("msk", "{}", vec![], false, None).is_ok()
-            || w::create_cc_user_key_ttlv_request("msk", "{}", vec![], false, None).is_err()
+        w::create_cc_user_key_ttlv_request("msk", "{}", vec![], false, JsValue::UNDEFINED).is_ok()
+            || w::create_cc_user_key_ttlv_request("msk", "{}", vec![], false, JsValue::UNDEFINED)
+                .is_err()
     );
     assert!(
         w::encrypt_cc_ttlv_request("kid", "{}".to_string(), vec![1, 2], None).is_ok()
@@ -753,7 +842,7 @@ fn test_is_fips_mode() {
 
 #[wasm_bindgen_test]
 fn test_create_pqc_key_pair_ttlv_request() {
-    let r = w::create_pqc_key_pair_ttlv_request(vec![], "ml-kem-512", false);
+    let r = w::create_pqc_key_pair_ttlv_request(vec![], "ml-kem-512", false, JsValue::UNDEFINED);
     assert!(r.is_ok() || r.is_err());
 }
 
@@ -765,7 +854,15 @@ fn test_get_pqc_algorithms() {
 
 #[wasm_bindgen_test]
 fn test_create_pgp_key_ttlv_request() {
-    let r = w::create_pgp_key_ttlv_request(None, vec![], "Ed25519", None, None, false, None);
+    let r = w::create_pgp_key_ttlv_request(
+        None,
+        vec![],
+        "Ed25519",
+        None,
+        None,
+        false,
+        JsValue::UNDEFINED,
+    );
     assert!(r.is_ok() || r.is_err());
 }
 
@@ -793,7 +890,7 @@ fn test_parse_create_split_key_and_join_split_key_ttlv_response() {
 
 #[wasm_bindgen_test]
 fn test_fpe_requests() {
-    let r = w::create_fpe_key_ttlv_request(None, vec![], false);
+    let r = w::create_fpe_key_ttlv_request(None, vec![], false, JsValue::UNDEFINED);
     assert!(r.is_ok() || r.is_err());
     let r = w::encrypt_fpe_ttlv_request("kid", vec![1, 2, 3], None, None);
     assert!(r.is_ok() || r.is_err());
@@ -815,9 +912,13 @@ fn test_set_vendor_attribute_ttlv_request() {
         "kid".to_string(),
         "cosmian",
         "x-cosmian-crypto-officer-ceremony",
+        "text",
         "val",
     );
-    assert!(r.is_ok() || r.is_err());
+    assert!(r.is_ok());
+    let r =
+        w::set_vendor_attribute_ttlv_request("kid".to_string(), "cosmian", "cost", "integer", "x");
+    assert!(r.is_err());
 }
 
 #[wasm_bindgen_test]
@@ -953,6 +1054,9 @@ fn test_derive_key_requests() {
             symmetric_algorithm: "aes".to_owned(),
             cryptographic_length: 256,
             derived_key_id: None,
+            counter: None,
+            label: None,
+            wrapping_key_id: None,
         })
         .unwrap(),
     );
@@ -995,4 +1099,132 @@ fn test_certify_and_locate_enrich_requests() {
     assert!(r.is_ok() || r.is_err());
     let r = w::parse_re_certify_ttlv_response("{\"type\":\"Structure\",\"value\":[]}");
     assert!(r.is_ok() || r.is_err());
+}
+
+fn create_options(entries: &[(&str, JsValue)]) -> JsValue {
+    let options = js_sys::Object::new();
+    for (key, value) in entries {
+        js_sys::Reflect::set(&options, &JsValue::from_str(key), value).unwrap();
+    }
+    options.into()
+}
+
+/// The activation and deactivation dates given in the options object must reach the request.
+#[wasm_bindgen_test]
+fn test_create_sym_key_request_carries_validity_dates() {
+    let options = create_options(&[
+        ("activation_date", JsValue::from_f64(4_102_444_800.0)),
+        ("deactivation_date", JsValue::from_f64(4_133_980_800.0)),
+    ]);
+    let request =
+        w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options)
+            .unwrap();
+    let json = String::from(js_sys::JSON::stringify(&request).unwrap());
+    // 4_102_444_800 s = 2100-01-01T00:00:00Z; the default activation would be "now".
+    assert!(json.contains("2100-01-01T00:00:00Z"), "{json}");
+    assert!(json.contains("2101-01-01T00:00:00Z"), "{json}");
+}
+
+/// Custom attributes reach the Create request, and the Create of a key pair carries them in the
+/// common attributes both keys inherit.
+#[wasm_bindgen_test]
+fn test_create_requests_carry_vendor_attributes() {
+    let attributes: js_sys::Array = ["acme:dept=text:finance", "acme:level=integer:7"]
+        .iter()
+        .map(|v| JsValue::from_str(v))
+        .collect();
+    let options = create_options(&[("vendor_attributes", attributes.clone().into())]);
+    let request =
+        w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options)
+            .unwrap();
+    let json = String::from(js_sys::JSON::stringify(&request).unwrap());
+    // The value type is part of what Locate matches on: text must stay TextString, not hex bytes.
+    assert!(
+        json.contains(r#""type":"TextString","value":"finance""#),
+        "{json}"
+    );
+    assert!(json.contains(r#""type":"Integer","value":7"#), "{json}");
+
+    let options = create_options(&[("vendor_attributes", attributes.into())]);
+    let request = w::create_rsa_key_pair_ttlv_request(None, vec![], 2048, false, options).unwrap();
+    let json = String::from(js_sys::JSON::stringify(&request).unwrap());
+    assert!(json.contains("CommonAttributes"), "{json}");
+    assert!(json.contains("finance"), "{json}");
+}
+
+/// One `VENDOR:NAME=[TYPE:]VALUE` string becomes a SetAttribute request; a malformed one fails.
+#[wasm_bindgen_test]
+fn test_set_vendor_attribute_spec_request() {
+    let request =
+        w::set_vendor_attribute_spec_ttlv_request("uid".to_string(), "acme:level=integer:7")
+            .unwrap();
+    let json = String::from(js_sys::JSON::stringify(&request).unwrap());
+    assert!(json.contains("level") && json.contains("acme"), "{json}");
+    for bad in ["acme", "acme:n=integer:abc", "acme:n=bytes:abc"] {
+        assert!(
+            w::set_vendor_attribute_spec_ttlv_request("uid".to_string(), bad).is_err(),
+            "{bad} accepted"
+        );
+    }
+}
+
+/// A malformed custom attribute fails the request instead of being dropped.
+#[wasm_bindgen_test]
+fn test_create_request_rejects_malformed_vendor_attribute() {
+    for bad in [
+        "acme",
+        "acme:dept",
+        "acme:n=integer:abc",
+        "acme:n=bytes:abc",
+    ] {
+        let attributes: js_sys::Array = [JsValue::from_str(bad)].into_iter().collect();
+        let options = create_options(&[("vendor_attributes", attributes.into())]);
+        let r =
+            w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options);
+        assert!(r.is_err(), "{bad} accepted");
+    }
+}
+
+/// A misspelled option must fail instead of silently creating an unwrapped key.
+#[wasm_bindgen_test]
+fn test_create_options_reject_unknown_key() {
+    let options = create_options(&[("wrappingKeyId", JsValue::from_str("wk"))]);
+    let r = w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options);
+    assert!(r.is_err(), "{r:?}");
+}
+
+/// PQC objects cannot be wrapped at creation: a wrap key id is refused, not ignored.
+#[wasm_bindgen_test]
+fn test_create_pqc_rejects_wrap_key_id() {
+    let options = create_options(&[("wrap_key_id", JsValue::from_str("wk"))]);
+    let r = w::create_pqc_key_pair_ttlv_request(vec![], "ml-kem-512", false, options);
+    assert!(r.is_err());
+}
+
+/// A timestamp outside the KMIP date range is an error, not a wrapped or truncated date.
+#[wasm_bindgen_test]
+fn test_create_options_reject_out_of_range_date() {
+    let options = create_options(&[("activation_date", JsValue::from_f64(1e18))]);
+    let r = w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options);
+    assert!(r.is_err());
+}
+
+/// An empty options object and `null` keep the server defaults; a non-object is refused.
+#[wasm_bindgen_test]
+fn test_create_options_empty_null_and_non_object() {
+    for options in [create_options(&[]), JsValue::NULL, JsValue::UNDEFINED] {
+        let r =
+            w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options);
+        assert!(r.is_ok());
+    }
+    let r = w::create_sym_key_ttlv_request(
+        None,
+        vec![],
+        Some(256),
+        "Aes",
+        false,
+        None,
+        JsValue::from_str("2100-01-01"),
+    );
+    assert!(r.is_err());
 }

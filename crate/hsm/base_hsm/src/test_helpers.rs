@@ -1,4 +1,25 @@
-use crate::{HError, HResult};
+use crate::{
+    BaseHsm, HError, HResult, hsm_capabilities::HsmProvider,
+    tests_shared::provision_distribution_kek,
+};
+
+/// Stand-in for the key ceremony in tests: provision the distribution KEK `id` of known `value`
+/// on `slot_id` as a token AES key (`CKA_ID` = `CKA_LABEL` = `id`) with every attribute a
+/// distribution KEK must have, including `CKA_UNWRAP_TEMPLATE` where the model stores templates
+/// and `CKA_TRUSTED` where it can hold one. The KMS has no API for this on purpose.
+///
+/// # Errors
+/// Fails if the slot cannot be opened or the token refuses the object.
+pub fn provision_distribution_kek_on_slot<P: HsmProvider>(
+    hsm: &BaseHsm<P>,
+    slot_id: usize,
+    id: &str,
+    value: &[u8],
+) -> HResult<()> {
+    let slot = hsm.get_slot(slot_id)?;
+    let session = slot.open_session(true)?;
+    provision_distribution_kek(&slot, &session, id, value, &[]).map(|_| ())
+}
 
 pub fn get_hsm_password() -> HResult<String> {
     let user_password = std::env::var("HSM_USER_PASSWORD").map_err(|e| {

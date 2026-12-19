@@ -482,10 +482,6 @@ mod tests {
             cryptographic_algorithm: Some(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm::RSA),
             padding_method: Some(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::PaddingMethod::PSS),
             hashing_algorithm: Some(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::HashingAlgorithm::SHA256),
-            digital_signature_algorithm: None,
-            mask_generator: None,
-            mask_generator_hashing_algorithm: None,
-            p_source: None,
             // other fields default
             ..Default::default()
         };

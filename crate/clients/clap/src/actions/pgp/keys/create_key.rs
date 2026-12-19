@@ -6,7 +6,10 @@ use cosmian_kmip::kmip_2_1::{
 use cosmian_kms_client::KmsClient;
 
 use crate::{
-    actions::console,
+    actions::{
+        console,
+        shared::{ValidityDateArgs, VendorAttributeArgs},
+    },
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
@@ -56,6 +59,14 @@ pub struct CreatePgpKeyAction {
     /// Note: a wrapped `OpenPGP` key cannot be unwrapped on export.
     #[clap(long, short = 'w', required = false)]
     pub wrapping_key_id: Option<String>,
+
+    /// Optional activation and deactivation dates of the new key.
+    #[clap(flatten)]
+    pub validity_dates: ValidityDateArgs,
+
+    /// Optional custom (vendor) attributes of the new object.
+    #[clap(flatten)]
+    pub vendor_attributes: VendorAttributeArgs,
 }
 
 impl CreatePgpKeyAction {
@@ -79,7 +90,7 @@ impl CreatePgpKeyAction {
             .map(|id| UniqueIdentifier::TextString(id.clone()));
         let vendor_id = kms_rest_client.config.vendor_id.as_str();
 
-        let create_request = pgp_key_create_request(
+        let mut create_request = pgp_key_create_request(
             key_id,
             algorithm,
             cryptographic_length,
@@ -91,6 +102,8 @@ impl CreatePgpKeyAction {
                 wrap_key_id: self.wrapping_key_id.as_ref(),
             },
         )?;
+        self.validity_dates.apply(&mut create_request.attributes)?;
+        self.vendor_attributes.apply(&mut create_request.attributes);
 
         let response = kms_rest_client
             .create(create_request)

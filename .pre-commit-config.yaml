@@ -700,6 +700,13 @@ repos:
         pass_filenames: false
         # Deleting a skill must re-check stale references; pre-commit never matches deleted files.
         always_run: true
+      - id: sync-rules
+        name: Sync rules — companion files for staged changes (warn only; CI enforces)
+        entry: mise run dev:sync-rules --staged
+        language: system
+        pass_filenames: false
+        always_run: true
+        verbose: true
       - id: check-svg-diagrams
         name: Check mdBook SVG diagrams (no Mermaid, self-contained, accessible)
         entry: python3 .mise/scripts/docs/check_svg_diagrams.py

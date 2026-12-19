@@ -44,8 +44,34 @@ pub async fn run_upgrade() -> KResult<()> {
 /// # Errors
 /// Always fails.
 #[cfg(not(unix))]
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::unused_async,
+        reason = "same signature as the unix implementation"
+    )
+)]
 pub async fn run_upgrade() -> KResult<()> {
     use crate::kms_bail;
 
-    kms_bail!("`cosmian_kms upgrade` supports only Linux deb/rpm installations managed by systemd")
+    kms_bail!(
+        "`cosmian_kms upgrade` supports only Linux deb/rpm installations managed by systemd. On \
+         Windows, run the new installer over the existing installation: it keeps kms.toml, data \
+         and logs (see \
+         https://docs.cosmian.com/key_management_system/installation/installation_getting_started.html)"
+    )
+}
+
+#[cfg(all(test, not(unix)))]
+mod tests {
+    use super::run_upgrade;
+
+    #[tokio::test]
+    async fn upgrade_is_refused_with_a_pointer_to_the_installer() {
+        let err = run_upgrade().await.unwrap_err();
+        assert!(
+            err.to_string().contains("run the new installer"),
+            "unexpected message: {err}"
+        );
+    }
 }

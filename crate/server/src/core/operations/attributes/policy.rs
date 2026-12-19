@@ -1,12 +1,19 @@
-use cosmian_kms_interfaces::ObjectWithMetadata;
+use std::collections::HashSet;
+
+use cosmian_kms_interfaces::{HSM_ACTIVATION_CLOCK_SKEW, ObjectWithMetadata};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::ErrorReason,
+    kmip_0::kmip_types::{ErrorReason, State},
     kmip_2_1::{
         KmipOperation,
         attribute_policy::AttributeEditPolicy,
-        extra::tagging::VENDOR_ID_COSMIAN,
+        extra::{
+            sp800_108::{
+                VENDOR_ATTR_DERIVATION_COUNTER, VENDOR_ATTR_DERIVATION_LABEL, VENDOR_ATTR_HSM_BOUND,
+            },
+            tagging::{VENDOR_ATTR_TAG, VENDOR_ID_COSMIAN},
+        },
         kmip_attributes::{Attribute, Attributes},
-        kmip_types::{RotateName, RotateNameType, Tag},
+        kmip_types::{RotateName, RotateNameType, Tag, VendorAttributeValue},
     },
 };
 
@@ -60,35 +67,150 @@ pub(crate) fn reject_hsm_rotation_attributes(
     Ok(())
 }
 
+/// The attribute itself when it is an Activation or Deactivation Date, so callers can keep it
+/// past the macro that consumes `new_attribute`.
+pub(crate) fn validity_date_attribute(attribute: &Attribute) -> Option<Attribute> {
+    matches!(
+        attribute,
+        Attribute::ActivationDate(_) | Attribute::DeactivationDate(_)
+    )
+    .then(|| attribute.clone())
+}
+
+/// KMIP 2.1 §4.18: a Deactivation Date can only be changed while the object is Pre-Active or
+/// Active. `state` is the state the KMS reports for the object (derived from the dates for HSM
+/// keys), so a Deactivated key cannot be revived by moving its end date.
+pub(crate) fn check_deactivation_date_state(
+    operation: &str,
+    attribute: &Attribute,
+    state: State,
+) -> KResult<()> {
+    if matches!(attribute, Attribute::DeactivationDate(_))
+        && !matches!(state, State::PreActive | State::Active)
+    {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!(
+                "{operation}: DeactivationDate can only be changed on a Pre-Active or Active \
+                 object (current state: {state:?})"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn hsm_dates_unsupported(operation: &str, what: &str) -> KmsError {
+    KmsError::Kmip21Error(
+        ErrorReason::Feature_Not_Supported,
+        format!(
+            "{operation}: this HSM cannot store CKA_START_DATE/CKA_END_DATE, so {what} on HSM keys"
+        ),
+    )
+}
+
+/// Store an Activation / Deactivation Date set on an HSM key in `CKA_START_DATE` /
+/// `CKA_END_DATE`. Other attributes and non-HSM uids are left alone.
+///
+/// Only the attribute being set is written; the other date is left unchanged. Fails with
+/// `Feature_Not_Supported` when the HSM cannot store the dates, so a date is never accepted
+/// and silently ignored.
+pub(crate) async fn apply_hsm_validity_date(
+    kms: &KMS,
+    uid: &str,
+    attribute: &Attribute,
+    operation: &str,
+) -> KResult<()> {
+    if !ObjectHandle::from(uid).is_hsm() {
+        return Ok(());
+    }
+    let (name, activation, deactivation) = match attribute {
+        Attribute::ActivationDate(date) => ("ActivationDate", Some(*date), None),
+        Attribute::DeactivationDate(date) => ("DeactivationDate", None, Some(*date)),
+        _ => return Ok(()),
+    };
+    if !kms.database.supports_key_validity_dates(uid).await? {
+        return Err(hsm_dates_unsupported(
+            operation,
+            &format!("{name} cannot be set"),
+        ));
+    }
+    kms.database
+        .set_key_validity_dates(uid, activation, deactivation)
+        .await?;
+    Ok(())
+}
+
+/// Check that an HSM `Create` / `CreateKeyPair` can honour the requested validity period.
+///
+/// An HSM able to store `CKA_START_DATE`/`CKA_END_DATE` receives the dates after generation.
+/// Any other HSM can only create an Active key: a `DeactivationDate` or an `ActivationDate`
+/// beyond the clock-skew window is refused. The PKCS#11 provider and CNG send
+/// `activation_date = now` on every key creation, which that grace window keeps working.
+pub(crate) async fn check_hsm_creation_dates(
+    kms: &KMS,
+    operation: &str,
+    uid: &str,
+    activation: Option<time::OffsetDateTime>,
+    deactivation: Option<time::OffsetDateTime>,
+) -> KResult<()> {
+    if kms.database.supports_key_validity_dates(uid).await? {
+        return Ok(());
+    }
+    if deactivation.is_some()
+        || activation
+            .is_some_and(|d| d > time::OffsetDateTime::now_utc() + HSM_ACTIVATION_CLOCK_SKEW)
+    {
+        return Err(hsm_dates_unsupported(
+            operation,
+            "a future ActivationDate or a DeactivationDate cannot be set",
+        ));
+    }
+    Ok(())
+}
+
 /// Error for adding a second instance of a single-valued attribute (KMIP 2.1 §6.1.2).
 pub(crate) fn single_valued(message: &str) -> KmsError {
     KmsError::Kmip21Error(ErrorReason::Attribute_Single_Valued, message.to_owned())
 }
 
-/// Whether a custom attribute is server-owned: KMIP 1.x `y-` names (KMIP 2.1 §4.46) and the
-/// Cosmian split-key bookkeeping that `JoinSplitKey` trusts. The ceremony marker
+/// Whether a custom attribute is server-owned: KMIP 1.x `y-` names (KMIP 2.1 §4.46), Vendor
+/// Identification `y` (KMIP 2.1 §4.60: server-created, never client-written), the Cosmian
+/// split-key bookkeeping that `JoinSplitKey` trusts, and the HSM key distribution markers (see
+/// [`is_hsm_distribution_attribute`]). The ceremony marker
 /// (`x-cosmian-crypto-officer-ceremony`) stays client-settable: the CLI `--ceremony` flag sets it.
 pub(crate) fn is_server_vendor_attribute(
     vendor_identification: &str,
     attribute_name: &str,
 ) -> bool {
     (vendor_identification == "KMIP1" && attribute_name.starts_with("y-"))
+        || vendor_identification == "y"
         || (vendor_identification == VENDOR_ID_COSMIAN
             && matches!(
                 attribute_name,
                 "x-cosmian-split-key-source" | "x-cosmian-share-wrapping-key"
             ))
+        || is_hsm_distribution_attribute(vendor_identification, attribute_name)
+}
+
+/// The attributes only the server stamps on a key it derived for HSM distribution (`hsm-bound`
+/// and the derivation counter and label): a client rewriting them could lift the `hsm-bound`
+/// guards or forge the re-derivation parameters. Import, Register and Create requests may still
+/// carry them (they are stored as sent), so [`reject_server_vendor_attributes`] skips them.
+fn is_hsm_distribution_attribute(vendor_identification: &str, attribute_name: &str) -> bool {
+    vendor_identification == VENDOR_ID_COSMIAN
+        && matches!(
+            attribute_name,
+            VENDOR_ATTR_HSM_BOUND | VENDOR_ATTR_DERIVATION_COUNTER | VENDOR_ATTR_DERIVATION_LABEL
+        )
 }
 
 /// Rejects server-owned custom attributes in the attributes a client supplies when creating,
 /// importing or registering an object.
 pub(crate) fn reject_server_vendor_attributes(attributes: &Attributes) -> KResult<()> {
-    if let Some(va) = attributes
-        .vendor_attributes
-        .iter()
-        .flatten()
-        .find(|va| is_server_vendor_attribute(&va.vendor_identification, &va.attribute_name))
-    {
+    if let Some(va) = attributes.vendor_attributes.iter().flatten().find(|va| {
+        is_server_vendor_attribute(&va.vendor_identification, &va.attribute_name)
+            && !is_hsm_distribution_attribute(&va.vendor_identification, &va.attribute_name)
+    }) {
         return Err(KmsError::InvalidRequest(format!(
             "the custom attribute {}/{} is server-owned and cannot be set by a client",
             va.vendor_identification, va.attribute_name
@@ -97,8 +219,32 @@ pub(crate) fn reject_server_vendor_attributes(attributes: &Attributes) -> KResul
     Ok(())
 }
 
-/// Rejects client writes to server-owned custom attributes (see [`is_server_vendor_attribute`]).
+/// Whether a custom attribute is the KMS tag storage attribute (`(kms_vendor_id, "tag")`).
+pub(crate) fn is_tag_vendor_attribute(
+    kms_vendor_id: &str,
+    vendor_identification: &str,
+    attribute_name: &str,
+) -> bool {
+    vendor_identification == kms_vendor_id && attribute_name == VENDOR_ATTR_TAG
+}
+
+/// Whether a custom attribute survives a wildcard `DeleteAttribute(Tag::VendorExtension)`.
+pub(crate) fn is_protected_attribute_edit(
+    kms_vendor_id: &str,
+    vendor_identification: &str,
+    attribute_name: &str,
+) -> bool {
+    is_server_vendor_attribute(vendor_identification, attribute_name)
+        || is_tag_vendor_attribute(kms_vendor_id, vendor_identification, attribute_name)
+}
+
+/// Rejects client writes to server-owned custom attributes.
+///
+/// The KMS `(kms_vendor_id, "tag")` attribute is handled separately by [`parse_kmip_user_tags`]
+/// and [`apply_kmip_tag_edit`] so valid user-tag edits stay backward-compatible while `_` system
+/// tags remain server-owned and DB-indexed.
 pub(crate) fn check_vendor_attribute(
+    _kms_vendor_id: &str,
     attribute: &Attribute,
     operation: KmipOperation,
 ) -> KResult<()> {
@@ -110,6 +256,102 @@ pub(crate) fn check_vendor_attribute(
         }
         _ => Ok(()),
     }
+}
+
+/// Parse and validate a client-supplied `(kms_vendor_id, "tag")` vendor attribute.
+///
+/// Returns `Ok(None)` for any other attribute, `Ok(Some(user_tags))` for a valid JSON array of
+/// non-empty, non-`_`-prefixed user tags, and a KMIP error for malformed values or reserved `_`
+/// system tags.
+pub(crate) fn parse_kmip_user_tags(
+    kms_vendor_id: &str,
+    attribute: &Attribute,
+    operation: KmipOperation,
+) -> KResult<Option<HashSet<String>>> {
+    let Attribute::VendorAttribute(va) = attribute else {
+        return Ok(None);
+    };
+    if !is_tag_vendor_attribute(kms_vendor_id, &va.vendor_identification, &va.attribute_name) {
+        return Ok(None);
+    }
+    let reason = if operation == KmipOperation::SetAttribute {
+        ErrorReason::Invalid_Attribute_Value
+    } else {
+        ErrorReason::Invalid_Field
+    };
+    let VendorAttributeValue::TextString(raw) = &va.attribute_value else {
+        return Err(KmsError::Kmip21Error(
+            reason,
+            "KMS tag vendor attribute value must be a JSON string array".to_owned(),
+        ));
+    };
+    let tags: HashSet<String> = serde_json::from_str(raw).map_err(|e| {
+        KmsError::Kmip21Error(
+            reason,
+            format!("KMS tag vendor attribute must be a JSON string array: {e}"),
+        )
+    })?;
+    Attributes::check_user_tags(&tags).map_err(|e| KmsError::Kmip21Error(reason, e.to_string()))?;
+    Ok(Some(tags))
+}
+
+/// Require ownership or an explicit attribute-edit grant (never a bare `Get` wildcard) and reject
+/// HSM objects (whose store cannot persist KMIP tag updates).
+pub(crate) async fn check_tag_edit_permission(
+    kms: &KMS,
+    owm: &ObjectWithMetadata,
+    user: &UserId,
+    operation: KmipOperation,
+) -> KResult<()> {
+    if ObjectHandle::from(owm.id()).is_hsm() {
+        return Err(KmsError::NotSupported(format!(
+            "{operation:?}: editing tags on HSM objects is not supported"
+        )));
+    }
+    if kms
+        .user_can_perform_operation(owm, user, &operation)
+        .await?
+    {
+        return Ok(());
+    }
+    Err(KmsError::Kmip21Error(
+        ErrorReason::Permission_Denied,
+        format!("DENIED: editing tags requires ownership or explicit {operation:?} grant"),
+    ))
+}
+
+/// Apply a KMIP user-tag mutation through [`KMS::try_update_tags`], re-checking object identity
+/// and lifecycle state on every CAS retry so concurrent delete/replace/state changes cannot slip
+/// past authorization.
+pub(crate) async fn apply_kmip_tag_edit<F>(
+    kms: &KMS,
+    owm: &ObjectWithMetadata,
+    user: &UserId,
+    operation: KmipOperation,
+    mut edit: F,
+) -> KResult<HashSet<String>>
+where
+    F: FnMut(&mut HashSet<String>) -> KResult<bool>,
+{
+    check_tag_edit_permission(kms, owm, user, operation).await?;
+    let expected_owner = owm.owner().to_owned();
+    let expected_state = owm.state();
+    kms.try_update_tags(owm.id(), |fresh, tags| {
+        if fresh.owner() != expected_owner || fresh.state() != expected_state {
+            return Err(KmsError::Conflict(format!(
+                "object {} changed state or ownership during tag update; retry",
+                fresh.id()
+            )));
+        }
+        edit(tags)
+    })
+    .await?
+    .ok_or_else(|| {
+        KmsError::Kmip21Error(
+            ErrorReason::Item_Not_Found,
+            format!("object {} not found", owm.id()),
+        )
+    })
 }
 
 /// Rejects attributes the server manages for this operation.
@@ -248,6 +490,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deactivation_date_change_requires_pre_active_or_active() {
+        let date = Attribute::DeactivationDate(time::OffsetDateTime::UNIX_EPOCH);
+        for state in [State::PreActive, State::Active] {
+            check_deactivation_date_state("SetAttribute", &date, state).unwrap();
+        }
+        for state in [State::Deactivated, State::Compromised, State::Destroyed] {
+            let err = check_deactivation_date_state("SetAttribute", &date, state).unwrap_err();
+            assert!(matches!(
+                err,
+                KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)
+            ));
+        }
+        // other attributes are untouched by the guard
+        check_deactivation_date_state(
+            "SetAttribute",
+            &Attribute::Sensitive(true),
+            State::Deactivated,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn vendor_identification_y_is_server_owned() {
+        assert!(is_server_vendor_attribute("y", "anything"));
+        assert!(!is_server_vendor_attribute("x", "anything"));
+        assert!(!is_server_vendor_attribute("acme", "y"));
+    }
+
+    #[test]
     fn attribute_labels_exclude_values() {
         for (attribute, expected) in [
             (Attribute::Sensitive(true), "Sensitive"),
@@ -256,6 +527,46 @@ mod tests {
         ] {
             assert_eq!(attribute.to_string(), expected);
         }
+    }
+
+    #[test]
+    fn hsm_distribution_attributes_are_read_only_but_importable() {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::{
+            VendorAttribute, VendorAttributeValue,
+        };
+
+        for name in [
+            VENDOR_ATTR_HSM_BOUND,
+            VENDOR_ATTR_DERIVATION_COUNTER,
+            VENDOR_ATTR_DERIVATION_LABEL,
+        ] {
+            let attribute = Attribute::VendorAttribute(VendorAttribute {
+                vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                attribute_name: name.to_owned(),
+                attribute_value: VendorAttributeValue::Boolean(false),
+            });
+            for operation in [
+                KmipOperation::AddAttribute,
+                KmipOperation::SetAttribute,
+                KmipOperation::ModifyAttribute,
+                KmipOperation::DeleteAttribute,
+            ] {
+                assert!(
+                    matches!(
+                        check_vendor_attribute(VENDOR_ID_COSMIAN, &attribute, operation),
+                        Err(KmsError::Kmip21Error(..))
+                    ),
+                    "{name} {operation:?}"
+                );
+            }
+        }
+        // a request may still carry them: they are stored as sent
+        let mut attributes = Attributes::default();
+        attributes.set_hsm_bound(VENDOR_ID_COSMIAN);
+        attributes.set_derivation(VENDOR_ID_COSMIAN, b"payments", 42);
+        reject_server_vendor_attributes(&attributes).unwrap();
+        // another vendor namespace is not ours
+        assert!(!is_server_vendor_attribute("other", VENDOR_ATTR_HSM_BOUND));
     }
 
     #[test]

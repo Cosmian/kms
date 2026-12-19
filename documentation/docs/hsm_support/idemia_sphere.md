@@ -115,8 +115,8 @@ hsm_slot = [<SLOT_ID>]
 hsm_password = ["<PIN>"]
 ```
 
-`hsm_slot` and `hsm_password` are arrays, in the same order. See [HSM keys & operations](hsm_operations.md)
-for the HSM administrator role, and [Multi-HSM support](multi_hsm.md) to combine several HSMs.
+`hsm_slot` and `hsm_password` are arrays, in the same order. See [Keys stored in the HSM](hsm_operations.md)
+for the HSM administrator role, and [Connecting several HSMs](multi_hsm.md) to combine several HSMs.
 
 ### Configuration via command-line
 
@@ -148,6 +148,17 @@ DLL is not found (check `PATH` and `libcrypto-3-x64.dll`), 193 that the DLL is n
 
 An HSM key can wrap every key the KMS stores, with `key_encryption_key`. See
 [Automatically using the server configuration](hsm_wrapping.md#the-server-key-encryption-key).
+
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in your slot, encrypt and decrypt a small file `verify.txt` with it, then destroy it. Replace `<SLOT_ID>` with the slot id used in `hsm_slot`. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM admin](hsm_operations.md#hsm-admin)). With a FIPS build of the KMS, the simulator refuses AES-GCM (see [FIPS mode](#fips-mode)): add `--data-encryption-algorithm aes-cbc` to the encrypt and decrypt commands.
+
+```shell
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::<SLOT_ID>::verify
+ckms sym encrypt --key-id hsm::<SLOT_ID>::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::<SLOT_ID>::verify -o verify.out verify.enc
+ckms sym keys destroy --key-id hsm::<SLOT_ID>::verify
+```
 
 ## PKCS#11 capabilities of the simulator DLL
 
@@ -230,7 +241,7 @@ Notes:
 
 In `NON_FIPS` mode the simulator exposes the SoftHSM2 PKCS#11 behavior, hence the SoftHSM2 capability profile
 in `crate/hsm/idemia_sphere/src/lib.rs`. The shared cross-backend suite passes completely
-(`test_hsm_idemia_sphere_all`); see [HSM algorithm support by model](algorithm_support.md).
+(`test_hsm_idemia_sphere_all`); see [Algorithms supported by each HSM model](algorithm_support.md).
 
 In `FIPS` mode (`-SecurityLevel FIPS`) the simulator does not offer, as observed with the same suite:
 

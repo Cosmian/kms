@@ -174,6 +174,12 @@ pub struct KMS {
     /// Abuse controls (lockout, replay cache, concurrency cap) of the EST / SCEP endpoints.
     pub(crate) enrollment_guard: EnrollmentGuard,
 
+    /// HSM keys that the HSM refused to wrap because they are not extractable (see
+    /// `hsm_transport_key`), so that their operations go straight to the HSM. The
+    /// `CKA_EXTRACTABLE` flag can only be cleared, never set: the entries only expire because
+    /// a key can be replaced under the same identifier.
+    pub(crate) hsm_not_extractable: moka::sync::Cache<String, ()>,
+
     /// State of in-progress multi-part (streaming) cryptographic operations.
     pub(crate) multi_part: MultiPartStore,
 
@@ -284,6 +290,10 @@ impl KMS {
         })?;
 
         let metrics = Self::create_otel_metrics(&server_params)?;
+        if let Some(m) = &metrics {
+            // The region role is static: a gauge keeps its last value between exports.
+            m.update_region_leader(server_params.region_role == RegionRole::Leader);
+        }
         let db_otel_recorder: Option<Arc<dyn DbMetricsRecorder>> =
             metrics.as_ref().map(|m| -> Arc<dyn DbMetricsRecorder> {
                 m.clone() // Arc clones are cheap
@@ -433,6 +443,10 @@ impl KMS {
             audit_store: Self::create_audit_store(&server_params).await?,
             rng,
             enrollment_guard: EnrollmentGuard::default(),
+            hsm_not_extractable: moka::sync::Cache::builder()
+                .max_capacity(1000)
+                .time_to_live(std::time::Duration::from_mins(15))
+                .build(),
             multi_part: MultiPartStore::default(),
             tickets: TicketStore::default(),
             constraints: ConstraintStore::default(),

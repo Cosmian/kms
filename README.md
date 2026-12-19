@@ -20,7 +20,7 @@ The **Eviden KMS** presents some unique features, such as:
 - **Big Data**: [Snowflake Native App](./documentation/docs/integrations/big_data/snowflake_native_app/index.md) and [PySpark/Databricks Python UDF](./documentation/docs/integrations/big_data/user_defined_function_for_pyspark_databricks_in_python/index.md) for large-scale data encryption.
 - **Storage integrations**: [VMware vCenter Trust Key Provider](./documentation/docs/integrations/storage/vcenter.md), [Synology DSM](./documentation/docs/integrations/storage/synology_dsm.md), [VAST Data](./documentation/docs/integrations/storage/vast_data.md), [Veeam Backup & Replication](./documentation/docs/integrations/storage/veeam.md), [Dell Data Domain](./documentation/docs/integrations/storage/dell_data_domain.md), [Dell SAN storage](./documentation/docs/integrations/storage/dell_san_storage.md), and [NFS-Ganesha](./documentation/docs/integrations/storage/nfs_ganesha.md).
 - **Container Orchestration**: [Kubernetes KMS Provider Plugin](./documentation/docs/integrations/kubernetes/index.md) — etcd Secrets encrypted at rest via the KMS v2 API.
-- **Infrastructure as Code**: [Terraform / OpenTofu Provider](./documentation/docs/integrations/terraform.md) — manage keys, certificates, and access rights as code; published on the [Terraform Registry](https://registry.terraform.io/providers/Cosmian/kms).
+- **Infrastructure as Code**: [Ansible collection](./documentation/docs/integrations/ansible.md), [Terraform / OpenTofu Provider](./documentation/docs/integrations/terraform.md) — manage keys, certificates, and access rights as code; published on the [Terraform Registry](https://registry.terraform.io/providers/Cosmian/kms).
 - **Network appliances**: [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md), [Nginx](./documentation/docs/integrations/network/nginx.md), [stunnel](./documentation/docs/integrations/network/stunnel.md) and [HAProxy](./documentation/docs/integrations/network/haproxy.md) (TLS private key held by the KMS via PKCS#11) and [strongSwan IPsec/IKEv2](./documentation/docs/integrations/network/strongswan.md) (peer authentication key held by the KMS via PKCS#11).
 - **Operating system login**: [PAM smart-card login with pam_pkcs11](./documentation/docs/integrations/os/pam_pkcs11.md) and [Kerberos PKINIT with an MIT KDC](./documentation/docs/integrations/os/kerberos_pkinit.md) (user certificate and private key held by the KMS via PKCS#11).
 - **SSH access**: [OpenSSH](./documentation/docs/integrations/openssh.md) and [SSH certificates](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md).
@@ -44,7 +44,7 @@ The **Eviden KMS** has extensive online [documentation](https://docs.cosmian.com
 
 ## 🚀 Quick start
 
-Pre-built binaries [are available](https://package.cosmian.com/kms/5.30.0/) for Linux, MacOS, and Windows, as well as Docker images. To run the server binary, OpenSSL must be available in your path (see "building the KMS" below for details); other binaries do not have this requirement.
+Pre-built binaries [are available](https://package.cosmian.com/kms/5.31.0/) for Linux, MacOS, and Windows, as well as Docker images. To run the server binary, OpenSSL must be available in your path (see "building the KMS" below for details); other binaries do not have this requirement.
 
 Using Docker to quick-start an Eviden KMS server on `http://localhost:9998` that stores its data inside the container, run the following command:
 
@@ -426,6 +426,9 @@ The following table shows operation support across all KMIP versions.
   (else `Invalid Ticket`). Delegated Login (rights-restricted tickets) is not supported.
 - A Request Message carrying a Hashed Password credential is refused with `Feature Not Supported`:
   the server holds no client password and cannot return the Server Hashed Password.
+- A KMIP 2.x Request Message carrying `Asynchronous Indicator = Mandatory` is refused with
+  `Feature Not Supported` (without consuming `Login` tickets), since asynchronous operations
+  (`Poll`, `Cancel`) are not implemented; `Optional` and `Prohibited` execute synchronously.
 - **Set Constraints** replaces the server-wide constraint set; a request without Constraints
   clears it. **Get Constraints** returns it as set. When roles are configured, only Crypto
   Officers may set constraints; otherwise any authenticated user may.
@@ -516,7 +519,7 @@ The following table shows transparent key structure support across all KMIP vers
 | --------- | :-----: | :-----: | :-----: | :-----: | :-----: | :-----: | :-----: |
 | Symmetric Key            |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | DSA Private Key          |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| DSA Public Key           |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
+| DSA Public Key           |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | RSA Private Key          |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | RSA Public Key           |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | DH Private Key           |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
@@ -530,7 +533,7 @@ The following table shows transparent key structure support across all KMIP vers
 | ECMQV Private Key        |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |   N/A   |   N/A   |
 | ECMQV Public Key         |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |   N/A   |   N/A   |
 
-Note: EC/ECDSA/ECDH support is present; DH/DSA/ECMQV are not implemented.
+Note: EC/ECDSA/ECDH and transparent DSA structures are supported; DH and ECMQV are not implemented.
 
 #### Attributes
 
@@ -613,7 +616,8 @@ Notes:
 - "Vendor Attributes" are available via the Cosmian vendor namespace and are accessible via GetAttributes.
 - `AlwaysSensitive`, `NeverExtractable`, `Extractable`, and `Sensitive` were introduced in **KMIP 1.4**
   and must not appear in responses to KMIP 1.0–1.3 clients (the server enforces this automatically).
-- `Rotate*` attributes were introduced in **KMIP 2.1**.
+- `Rotate*` attributes were introduced in **KMIP 2.1** and are automatically omitted from
+  responses to KMIP 2.0 clients.
 - `Rotate Name` uses the KMIP 2.1 §4.53 structure (`Rotate Name Value` and `Rotate Name Type`)
   with `Uninterpreted Text String` (`Rotate Name Type` = `URI` is refused with
   `Feature Not Supported` when written, and a `Locate` filter with `URI` matches no object). A

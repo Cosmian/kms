@@ -25,6 +25,12 @@ url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 [imports.zcash]
 url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/audits.toml"
 
+[policy.aws_cloudhsm_pkcs11_loader]
+audit-as-crates-io = false
+
+[policy.azure_cloud_hsm_pkcs11_loader]
+audit-as-crates-io = false
+
 [policy.ckms]
 audit-as-crates-io = false
 
@@ -58,6 +64,9 @@ audit-as-crates-io = false
 [policy.cosmian_kms_csi_provider]
 audit-as-crates-io = false
 
+[policy.cosmian_kms_csi_provider_proto]
+audit-as-crates-io = false
+
 [policy.cosmian_kms_interfaces]
 audit-as-crates-io = false
 
@@ -65,6 +74,12 @@ audit-as-crates-io = false
 audit-as-crates-io = false
 
 [policy.cosmian_kms_k8s_plugin]
+audit-as-crates-io = false
+
+[policy.cosmian_kms_k8s_plugin_proto]
+audit-as-crates-io = false
+
+[policy.cosmian_kms_secret_backends]
 audit-as-crates-io = false
 
 [policy.cosmian_kms_server]
@@ -82,7 +97,19 @@ audit-as-crates-io = false
 [policy.crypt2pay_pkcs11_loader]
 audit-as-crates-io = false
 
+[policy.gcp_cloud_hsm_pkcs11_loader]
+audit-as-crates-io = false
+
+[policy.idemia_sphere_pkcs11_loader]
+audit-as-crates-io = false
+
 [policy.kmip-derive]
+audit-as-crates-io = false
+
+[policy.kryoptic_pkcs11_loader]
+audit-as-crates-io = false
+
+[policy.luna_pkcs11_loader]
 audit-as-crates-io = false
 
 [policy.proteccio_pkcs11_loader]
@@ -233,11 +260,6 @@ criteria = "safe-to-deploy"
 [[exemptions.backon]]
 version = "1.6.0"
 criteria = "safe-to-deploy"
-
-[[exemptions.base64]]
-version = "0.23.1"
-criteria = "safe-to-deploy"
-notes = "transitive or direct dependency of the workspace (dependency bump to 0.23.1) — unaudited, pending review"
 
 [[exemptions.bitflags]]
 version = "2.13.2"
@@ -481,9 +503,9 @@ version = "0.15.7"
 criteria = "safe-to-deploy"
 
 [[exemptions.ecdsa]]
-version = "0.17.0"
+version = "0.17.1"
 criteria = "safe-to-deploy"
-notes = "transitive or direct dependency of the workspace (dependency bump to 0.17.0) — unaudited, pending review"
+notes = "security update (RUSTSEC-2026-0675, P-521 prehash nonce reuse) of the 0.17.0 dependency of k256 0.14 — unaudited, pending review"
 
 [[exemptions.ed25519]]
 version = "3.0.0"
@@ -501,9 +523,9 @@ criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
 [[exemptions.elliptic-curve]]
-version = "0.14.1"
+version = "0.14.3"
 criteria = "safe-to-deploy"
-notes = "transitive or direct dependency of the workspace (dependency bump to 0.14.1) — unaudited, pending review"
+notes = "bump to 0.14.3 required by ecdsa 0.17.1 (RUSTSEC-2026-0675) — unaudited, pending review"
 
 [[exemptions.encode_unicode]]
 version = "1.0.0"
@@ -990,8 +1012,9 @@ criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
 [[exemptions.pin-project-lite]]
-version = "0.2.17"
+version = "0.2.19"
 criteria = "safe-to-deploy"
+notes = "transitive dependency of the async runtime, bumped from 0.2.17 by the lock file — unaudited, pending review"
 
 [[exemptions.pkcs1]]
 version = "0.8.0"
@@ -1121,11 +1144,6 @@ criteria = "safe-to-deploy"
 [[exemptions.rand_chacha]]
 version = "0.10.0"
 criteria = "safe-to-deploy"
-
-[[exemptions.rand_xorshift]]
-version = "0.5.0"
-criteria = "safe-to-run"
-notes = "transitive or direct dependency of the workspace (dependency bump to 0.5.0) — unaudited, pending review"
 
 [[exemptions.raw-cpuid]]
 version = "11.6.0"
