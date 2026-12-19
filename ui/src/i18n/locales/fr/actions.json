@@ -2065,7 +2065,7 @@
         "introCreated": "Une nouvelle clé symétrique AES-256 est <strong>créée de manière transparente</strong> avant l'opération de partage.",
         "introAllShares": "<strong>Toutes les parts sont requises</strong> pour reconstituer la clé, sauf si un seuil M inférieur au nombre de parts est défini : <strong>M parts quelconques</strong> suffisent alors (partage de Shamir).",
         "introSetBelow": "Le nombre de parts est défini ci-dessous.",
-        "introSecurity": "Offre une sécurité théorique de l'information.",
+        "introSecurity": "Les parts XOR offrent une sécurité théorique de l'information ; sous le seuil, les parts de Shamir laissent la clé protégée par un enveloppement de clé AES-256.",
         "keyIdLabel": "Identifiant unique de la clé",
         "keyIdHelp": "Facultatif : laissez vide pour générer automatiquement un UUID",
         "keyIdPlaceholder": "Saisir l'ID de clé (facultatif)",

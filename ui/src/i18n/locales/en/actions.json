@@ -2065,7 +2065,7 @@
         "introCreated": "A new AES-256 symmetric key is <strong>created transparently</strong> before the split operation.",
         "introAllShares": "<strong>All shares are required</strong> to reconstruct the key unless a threshold M below the number of shares is set: then <strong>any M shares</strong> suffice (Shamir sharing).",
         "introSetBelow": "The number of shares is set below.",
-        "introSecurity": "Provides information-theoretic security.",
+        "introSecurity": "XOR shares provide information-theoretic security; below the threshold, Shamir shares keep the key protected by AES-256 key wrapping.",
         "keyIdLabel": "Key Unique Identifier",
         "keyIdHelp": "Optional: leave empty to auto‑generate a UUID",
         "keyIdPlaceholder": "Enter key ID (optional)",

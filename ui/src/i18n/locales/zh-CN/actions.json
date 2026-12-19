@@ -2065,7 +2065,7 @@
         "introCreated": "在拆分操作之前，会<strong>透明地创建</strong>一个新的 AES-256 对称密钥。",
         "introAllShares": "需要<strong>全部份额</strong>才能重建密钥；若设置了小于份额总数的阈值 M，则<strong>任意 M 份份额</strong>即可（Shamir 共享）。",
         "introSetBelow": "份额数量在下方设置。",
-        "introSecurity": "提供信息论安全性。",
+        "introSecurity": "XOR 份额提供信息论安全性；份额数低于阈值时，Shamir 份额中的密钥仍受 AES-256 密钥封装保护。",
         "keyIdLabel": "密钥唯一标识符",
         "keyIdHelp": "可选：留空将自动生成 UUID",
         "keyIdPlaceholder": "输入密钥 ID（可选）",

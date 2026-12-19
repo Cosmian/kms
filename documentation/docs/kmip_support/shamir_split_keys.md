@@ -43,7 +43,7 @@ The share's KMIP *Prime Field Size* is the P-256 group order. Any other value is
 2. Interpolates the polynomial at 0 to recover the constant term, then derives the
    AES-256 wrapping key with SHA3-256.
 3. Unwraps the key. RFC 5649 key wrap is integrity-protected, so a **corrupted share**, or
-   shares of **different splits**, make the unwrap fail and the join is refused.
+   shares of **different splits**, make the unwrap fail and the join is refused with
    `Invalid Field`. Fewer than M shares are refused before any computation.
 
 ## Security notes
