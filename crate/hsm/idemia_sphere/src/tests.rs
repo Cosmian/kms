@@ -93,6 +93,7 @@ fn test_hsm_idemia_sphere_all() -> HResult<()> {
     shared::get_key_metadata(&slot)?;
     shared::list_objects(&slot)?;
     shared::search_incompatible_key(&hsm, &cfg)?;
+    shared::key_distribution_matches_capability(&hsm, &cfg)?;
     shared::destroy_all(&slot)?;
     Ok(())
 }

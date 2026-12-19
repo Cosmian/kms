@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:63caee46-716f-41fa-8f9b-2be22f71a08e",
+  "serialNumber": "urn:uuid:c14d1a82-d91c-44a9-bc39-910dbbe5f228",
   "metadata": {
-    "timestamp": "2026-12-16T01:07:59.023802+00:00",
+    "timestamp": "2026-12-18T01:18:18.573747+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,19 +24,19 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/jkx49q8p2ygyks6zdv2df44kbkhkc1jd-cosmian-kms-cli-dynamic-5.30.0.drv",
+      "bom-ref": "/nix/store/ab4196wd4h8y3n3hcg4yisq3fqfy15hq-cosmian-kms-cli-dynamic-5.31.0.drv",
       "name": "cosmian-kms-cli-dynamic",
-      "version": "5.30.0",
-      "purl": "pkg:nix/cosmian-kms-cli-dynamic@5.30.0",
-      "cpe": "cpe:2.3:a:cosmian-kms-cli-dynamic:cosmian-kms-cli-dynamic:5.30.0:*:*:*:*:*:*:*",
+      "version": "5.31.0",
+      "purl": "pkg:nix/cosmian-kms-cli-dynamic@5.31.0",
+      "cpe": "cpe:2.3:a:cosmian-kms-cli-dynamic:cosmian-kms-cli-dynamic:5.31.0:*:*:*:*:*:*:*",
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/wq458sf3xlq6xv5s2lsgfigjzcf87jkg-cosmian-kms-cli-dynamic-5.30.0"
+          "value": "/nix/store/q8fsbsmymgs2rpk1p81mhh06q8wk23pw-cosmian-kms-cli-dynamic-5.31.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/jkx49q8p2ygyks6zdv2df44kbkhkc1jd-cosmian-kms-cli-dynamic-5.30.0.drv"
+          "value": "/nix/store/ab4196wd4h8y3n3hcg4yisq3fqfy15hq-cosmian-kms-cli-dynamic-5.31.0.drv"
         }
       ]
     },
@@ -23185,17 +23185,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/get-tsconfig@4.14.3",
+      "bom-ref": "pkg:npm/get-tsconfig@4.14.6",
       "name": "get-tsconfig",
-      "version": "4.14.3",
-      "purl": "pkg:npm/get-tsconfig@4.14.3",
+      "version": "4.14.6",
+      "purl": "pkg:npm/get-tsconfig@4.14.6",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:get-tsconfig:get-tsconfig:4.14.3:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:get-tsconfig:get-tsconfig:4.14.6:*:*:*:*:*:*:*",
       "group": "get-tsconfig",
       "supplier": {
         "name": "get-tsconfig"
@@ -23797,17 +23797,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/knip@6.53.0",
+      "bom-ref": "pkg:npm/knip@6.55.0",
       "name": "knip",
-      "version": "6.53.0",
-      "purl": "pkg:npm/knip@6.53.0",
+      "version": "6.55.0",
+      "purl": "pkg:npm/knip@6.55.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:knip:knip:6.53.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:knip:knip:6.55.0:*:*:*:*:*:*:*",
       "group": "knip",
       "supplier": {
         "name": "knip"
@@ -27308,7 +27308,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/jkx49q8p2ygyks6zdv2df44kbkhkc1jd-cosmian-kms-cli-dynamic-5.30.0.drv"
+      "ref": "/nix/store/ab4196wd4h8y3n3hcg4yisq3fqfy15hq-cosmian-kms-cli-dynamic-5.31.0.drv"
     }
   ],
   "vulnerabilities": []

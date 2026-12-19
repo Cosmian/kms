@@ -46,7 +46,6 @@ pub(crate) fn extract_user_key(text: &str) -> Option<&str> {
 }
 
 /// Extract the `key_uid` (prefixed by a pattern) from a text
-#[cfg(not(target_os = "windows"))] // only used by `tests::shared::locate`, itself not built on Windows
 pub(crate) fn extract_locate_uids(text: &str) -> Option<Vec<String>> {
     let formatted = r"^\.*?List of unique identifiers:\s*(?P<uids>.+)$";
     let uid_regex: Regex = RegexBuilder::new(formatted)

@@ -442,7 +442,17 @@ Possible values:  `"true", "false"`
 
 `--attribute-name [-n] <ATTRIBUTE_NAME>` The attribute name
 
-`--attribute-value <ATTRIBUTE_VALUE>` The attribute value (in hex format)
+`--attribute-value <ATTRIBUTE_VALUE>` The attribute value, in the format of `--attribute-type`
+
+`--attribute-type <ATTRIBUTE_TYPE>` The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`
+
+Possible values:  `"text", "integer", "long-integer", "big-integer", "bytes", "boolean", "date-time", "interval", "date-time-extended"` [default: `"bytes"`]
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` A custom (vendor) attribute as `VENDOR:NAME=[TYPE:]VALUE`, the compact form of
+`--vendor-identification`, `--attribute-name`, `--attribute-value` and `--attribute-type`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes.
+To set several custom attributes, use the option multiple times.
 
 
 
@@ -491,7 +501,17 @@ Possible values:  `"true", "false"`
 
 `--attribute-name [-n] <ATTRIBUTE_NAME>` The attribute name
 
-`--attribute-value <ATTRIBUTE_VALUE>` The attribute value (in hex format)
+`--attribute-value <ATTRIBUTE_VALUE>` The attribute value, in the format of `--attribute-type`
+
+`--attribute-type <ATTRIBUTE_TYPE>` The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`
+
+Possible values:  `"text", "integer", "long-integer", "big-integer", "bytes", "boolean", "date-time", "interval", "date-time-extended"` [default: `"bytes"`]
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` A custom (vendor) attribute as `VENDOR:NAME=[TYPE:]VALUE`, the compact form of
+`--vendor-identification`, `--attribute-name`, `--attribute-value` and `--attribute-type`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes.
+To set several custom attributes, use the option multiple times.
 
 `--attribute <ATTRIBUTE>` The attributes or tags to retrieve.
 To specify multiple attributes, use the option multiple times.
@@ -543,7 +563,17 @@ Possible values:  `"true", "false"`
 
 `--attribute-name [-n] <ATTRIBUTE_NAME>` The attribute name
 
-`--attribute-value <ATTRIBUTE_VALUE>` The attribute value (in hex format)
+`--attribute-value <ATTRIBUTE_VALUE>` The attribute value, in the format of `--attribute-type`
+
+`--attribute-type <ATTRIBUTE_TYPE>` The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`
+
+Possible values:  `"text", "integer", "long-integer", "big-integer", "bytes", "boolean", "date-time", "interval", "date-time-extended"` [default: `"bytes"`]
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` A custom (vendor) attribute as `VENDOR:NAME=[TYPE:]VALUE`, the compact form of
+`--vendor-identification`, `--attribute-name`, `--attribute-value` and `--attribute-type`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes.
+To set several custom attributes, use the option multiple times.
 
 
 
@@ -879,6 +909,13 @@ If the wrapping key is:
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -913,6 +950,13 @@ If the wrapping key is:
 `--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -1015,6 +1059,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -1410,6 +1456,13 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -1511,6 +1564,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -1771,6 +1826,13 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -1872,6 +1934,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -2168,6 +2232,13 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -2311,6 +2382,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -3029,9 +3102,9 @@ Possible values:  `"true", "false"`
 
 `--peer-public-key-id <PEER_PUBLIC_KEY_ID>` The unique identifier of the peer's X25519 public key. Required (and only used) with --x25519
 
-`--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use (PBKDF2 or HKDF). Ignored with --x25519
+`--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use: PBKDF2, HKDF or NIST800-108-C. Ignored with --x25519. NIST800-108-C (NIST SP 800-108 counter mode) runs inside an HSM: --key-id is the HSM master key (`hsm::<model>::<slot>::<id>`), and --counter and --wrapping-key-id are required. The derived key is returned wrapped by the distribution key and cannot be used in the KMS
 
-`--salt [-s] <SALT>` Salt for key derivation (in hex format). Required unless --x25519 is used
+`--salt [-s] <SALT>` Salt for key derivation (in hex format). Required for PBKDF2 and HKDF (not used with NIST800-108-C or --x25519)
 
 `--iteration-count [-i] <ITERATION_COUNT>` Number of iterations for PBKDF2 derivation
 
@@ -3050,6 +3123,12 @@ Possible values:  `"chacha20", "aes", "sha3", "shake"` [default: `"aes"`]
 `--length [-l] <CRYPTOGRAPHIC_LENGTH>` Length of the derived key in bits
 
 `--derived-key-id <DERIVED_KEY_ID>` Optional unique identifier for the derived key
+
+`--counter <COUNTER>` NIST800-108-C only: the operator counter of the derived key (0 to 4294967295). Two derivations with the same master key generation, label, counter, length and wrapping key give the same key, so the KMS refuses a second one
+
+`--label <LABEL>` NIST800-108-C only: the label of the derived key, UTF-8, at most 64 bytes, no NUL byte. Empty by default
+
+`--wrapping-key-id <WRAPPING_KEY_ID>` NIST800-108-C only: the distribution key that wraps the derived key, on the same HSM slot as the master key (`hsm::<model>::<slot>::<id>`)
 
 
 
@@ -3169,6 +3248,13 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -3270,6 +3356,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -4098,6 +4186,20 @@ To specify multiple tags, use the option multiple times.
 
 `--certificate-id [-c] <CERTIFICATE_ID>` Locate an object which has a link to this certificate key id
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Locate objects carrying this custom (vendor) attribute, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+The type must be the stored one: an Integer attribute does not match as a long-integer.
+To require several attributes, use the option multiple times:
+every attribute must match.
+
+`--date-range <NAME=START..END>` Locate objects whose Date attribute is in an inclusive range, as `NAME=START..END`
+where the bounds are Unix timestamps in seconds.
+`NAME` is a KMIP Date attribute, e.g. `ActivationDate`, `InitialDate`, `DeactivationDate`,
+`LastChangeDate` or `RotateDate` (case insensitive).
+To restrict several dates, use the option multiple times.
+
 
 
 ---
@@ -4516,6 +4618,13 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -4617,6 +4726,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -4942,6 +5053,13 @@ Possible values:  `"unknown", "vendor"` [default: `"vendor"`]
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -5043,6 +5161,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -5282,6 +5402,13 @@ If the wrapping key is:
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -5383,6 +5510,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -5579,6 +5708,10 @@ Possible values:  `"chacha20", "aes", "sha3", "shake"` [default: `"aes"`]
 
 Possible values:  `"true", "false"`
 
+`--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform; repeat the option to combine several (for example `--key-usage derive-key`). The default is the usage of the algorithm. A key created with `derive-key` only is a master key for `ckms derive-key --derivation-method nist800-108-c` when it is created in an HSM. Not available with `--bytes-b64`
+
+Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this new key with.
 If the wrapping key is:
 
@@ -5599,6 +5732,13 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -5654,7 +5794,7 @@ Refresh an existing symmetric key
 ### Usage
 `ckms sym keys re-key [options]`
 ### Arguments
-`--key-id [-k] <KEY_ID>` The tag to associate with the key. To specify multiple tags, use the option multiple times
+`--key-id [-k] <KEY_ID>` The unique identifier of the symmetric key to re-key, or a keyset name (`name` or `name@latest` selects the latest generation)
 
 
 
@@ -5757,6 +5897,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:

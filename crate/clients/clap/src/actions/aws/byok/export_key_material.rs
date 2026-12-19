@@ -61,12 +61,10 @@ impl ExportByokAction {
 
         // Export the key wrapped with the KEK
         let export_params = ExportObjectParams {
-            unwrap: false,
             wrapping_key_id: Some(&self.kek_id),
-            allow_revoked: false,
             key_format_type,
-            encode_to_ttlv: false,
             wrapping_cryptographic_parameters,
+            ..Default::default()
         };
 
         let (_, object, _) = export_object(&kms_client, &self.key_id, export_params).await?;

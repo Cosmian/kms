@@ -405,6 +405,7 @@ jobs:
         env:
           BASE_VERSION: ${{ steps.base.outputs.version }}
         run: |
+          # 5% is a project decision: never raise or split it to turn this job green.
           mise run bench:compare "${BASE_VERSION}" "${GITHUB_REF_NAME}" 5 --fail \
             --output target/bench_compare/report.md
 

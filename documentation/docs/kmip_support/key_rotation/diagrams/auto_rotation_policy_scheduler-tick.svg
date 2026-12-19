@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="424" viewBox="0 0 820 424" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Scheduler tick: select due keys, rotate them and count each rotation</title>
-  <desc id="d">On each tick the scheduler queries the Active symmetric keys and private keys whose x-rotate-interval is above zero, computes the next rotation deadline of each, rotates the keys whose deadline is in the past, and increments the OpenTelemetry counter kms.key.auto_rotation for each successful rotation.</desc>
+  <desc id="d">On each tick the scheduler queries the Active objects with Rotate Automatic set and a Rotate Interval above zero, computes the next rotation deadline of each, rotates the keys whose deadline is in the past, and increments the OpenTelemetry counter kms.key.auto_rotation for each rotation attempt.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -90,12 +90,12 @@
     <rect x="415" y="112" width="10" height="52" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.2"/>
     <rect x="415" y="268" width="10" height="52" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.2"/>
     <rect x="70" y="184" width="680" height="48" rx="6" class="note" stroke-width="1.2"/>
-    <text class="s" x="410.0" y="204" text-anchor="middle">Deadline: x-rotate-date + x-rotate-interval (rotated key)</text>
-    <text class="s" x="410.0" y="220" text-anchor="middle">initial_date + x-rotate-interval (never rotated)</text>
+    <text class="s" x="410.0" y="204" text-anchor="middle">Deadline: Rotate Date + Rotate Interval (rotated key)</text>
+    <text class="s" x="410.0" y="220" text-anchor="middle">Initial Date + Rotate Interval (never rotated)</text>
   </g>
   <g id="labels">
-    <text class="lbl" x="265" y="96" text-anchor="middle">Active symmetric and private keys</text>
-    <text class="lbl" x="265" y="112" text-anchor="middle">with x-rotate-interval &gt; 0</text>
+    <text class="lbl" x="265" y="96" text-anchor="middle">Active objects, Rotate Automatic</text>
+    <text class="lbl" x="265" y="112" text-anchor="middle">and Rotate Interval &gt; 0</text>
     <circle cx="88" cy="120" r="10" fill="#f14611"/>
     <text class="num" x="88" y="124" text-anchor="middle">1</text>
     <text class="lbl" x="265" y="156" text-anchor="middle">Candidate keys</text>
@@ -109,7 +109,7 @@
     <circle cx="437" cy="320" r="10" fill="#f14611"/>
     <text class="num" x="437" y="324" text-anchor="middle">4</text>
     <text class="lbl" x="565" y="348" text-anchor="middle">Counter kms.key.auto_rotation</text>
-    <text class="lbl" x="565" y="364" text-anchor="middle">(uid, algorithm) per rotation</text>
+    <text class="lbl" x="565" y="364" text-anchor="middle">(uid, algorithm, outcome) per attempt</text>
     <circle cx="88" cy="372" r="10" fill="#f14611"/>
     <text class="num" x="88" y="376" text-anchor="middle">5</text>
   </g>

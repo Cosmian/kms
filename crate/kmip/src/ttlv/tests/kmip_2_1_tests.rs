@@ -1458,18 +1458,8 @@ fn test_query_response() {
                 OperationEnumeration::Create,
                 OperationEnumeration::Get,
             ]),
-            object_type: None,
-            vendor_identification: None,
-            application_namespaces: None,
-            server_information: None,
-            extension_information: None,
-            attestation_types: None,
-            validation_information: None,
-            capability_information: None,
-            defaults_information: None,
             protection_storage_masks: Some(SupportedProtectionStorageMasks::default()),
-            rng_parameters: None,
-            profiles_information: None,
+            ..Default::default()
         }))),
         result_status: ResultStatusEnumeration::Success,
         result_reason: None,
@@ -2370,4 +2360,26 @@ fn test_rotate_name_ttlv_wire_and_json_compat() {
     );
     let filter_roundtrip: Attributes = serde_json::from_value(filter_json).unwrap();
     assert_eq!(filter_roundtrip, type_only.attributes);
+}
+
+/// An empty `ByteString` vendor attribute value must keep its type through TTLV and JSON TTLV, as
+/// the `ckms` client and the server exchange it: it used to serialize as an empty Structure, which
+/// the server rejected with "unknown variant `Structure`".
+#[test]
+fn vendor_attribute_byte_string_round_trips_through_ttlv_json() {
+    for bytes in [vec![], vec![0_u8], vec![1, 2, 255]] {
+        let attribute = crate::kmip_2_1::kmip_types::VendorAttribute {
+            vendor_identification: "acme".to_owned(),
+            attribute_name: "n".to_owned(),
+            attribute_value: VendorAttributeValue::ByteString(bytes.clone()),
+        };
+        let ttlv = crate::ttlv::to_ttlv(&attribute).unwrap();
+        let json = serde_json::to_string(&ttlv).unwrap();
+        let from_json: crate::ttlv::TTLV = serde_json::from_str(&json).unwrap();
+        for ttlv in [ttlv, from_json] {
+            let back: crate::kmip_2_1::kmip_types::VendorAttribute =
+                crate::ttlv::from_ttlv(&ttlv).unwrap();
+            assert_eq!(back, attribute, "bytes {bytes:?}");
+        }
+    }
 }

@@ -114,7 +114,6 @@ The following table shows operation support across all KMIP versions.
   Type listed, Object Group listed, every listed attribute value present), otherwise the
   operation fails with `Constraint Violation`. Attribute changes on existing objects are not
   checked.
-- **Create Split Key** sets `Sensitive = true` on every share when the request does not supply it, although KMIP 2.1 section 4.55 treats an omitted Sensitive as False. This is deliberate hardening (CWE-312): a Get or Export of a share then requires key wrapping. A `Sensitive` value supplied by the client is honoured. A Sensitive or non-extractable key cannot be split.
 - Tickets and constraints are held in memory only: they are lost on restart and not shared
   between server instances.
 - **Create Split Key / Join Split Key** support two Split Key Methods: `XOR` (n-of-n, every

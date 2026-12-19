@@ -285,6 +285,7 @@ impl Database {
                     RedisWithFindex::instantiate(url.as_str(), new_master_key, clear_db_on_start)
                         .await?,
                 );
+                Box::pin(db.backfill_attribute_index()).await?;
                 let health = Arc::new(RedisFindexHealthProbe::new(db.clone()));
                 Ok(Self::new(
                     db.clone(),
