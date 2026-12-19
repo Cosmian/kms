@@ -429,7 +429,7 @@ variants = ["fips", "non-fips"]
 sets = ["kmip_wire", "interop_shared"]
 files = '''
   ^\.mise/tasks/test/interop/kmipkit$
-  ^\.mise/scripts/test/kmipkit/
+| ^\.mise/scripts/test/kmipkit/
 '''
 variants = ["non-fips"]
 
