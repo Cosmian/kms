@@ -253,7 +253,7 @@ secret value.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `KMSSecret` stuck in `ready: "False"` | KMS unreachable, wrong `secretId`, UID not in `allowed_uids_by_namespace`, or target `Secret` owned by something else | Check `status.message` and the operator logs; verify the UID with `ckms objects get <uid>` |
+| `KMSSecret` stuck in `ready: "False"` | KMS unreachable, wrong `secretId`, UID not in `allowed_uids_by_namespace`, or target `Secret` owned by something else | Check `status.message` and the operator logs; verify the UID with `ckms attributes get --id <uid>` |
 | Managed `Secret` not updated after rotation | `refreshInterval` not elapsed | Set a shorter `refreshInterval` or force reconcile by annotating the CRD |
 | Webhook rejecting pods | Webhook TLS mismatch | Rotate the webhook certificate and update the `MutatingWebhookConfiguration` |
 | Init-container crashloops | Invalid KMS URL or missing API key | Check init-container logs with `kubectl logs <pod> -c cosmian-kms-inject` |

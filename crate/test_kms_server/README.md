@@ -65,7 +65,7 @@ under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 
-**736 vectors** across 16 categories (including KAT):
+**762 vectors** across 16 categories (including KAT):
 
 | Category | Vector Directory Name | KMIP Operations | Steps |
 |----------|-----------------------|-----------------|-------|
@@ -138,9 +138,12 @@ replays the steps sequentially.
 | KMIP Operations | `certify_revoke_validate` | Creates a self-signed certificate, validates it (valid), revokes it, then re-validates (invalid) | 10 |
 | KMIP Operations | `certify_validate` | Creates an EC key pair, self-signs a certificate, validates it, then cleans up | 9 |
 | KMIP Operations | `check` | Creates a key, checks its usage mask, activates it, checks again | 4 |
+| KMIP Operations | `create_split_key_sensitive` | A share created with Sensitive=false reports Sensitive=false; with Sensitive omitted the share stays Sensitive=true (KMIP 2.1 section 4.55: initially set by Client or Server). | 6 |
 | KMIP Operations | `create_split_key_sss` | Creates an AES-256 symmetric key, splits it into 2 shares using XOR-based split knowledge | 14 |
 | KMIP Operations | `create_split_key_xor` | Creates an AES-256 symmetric key, splits it into 2 shares using XOR splitting (both shares | 12 |
 | KMIP Operations | `crl_validation_lifecycle` | Full CRL validation: create CA+EE cert chain, generate empty CRL (valid), revoke EE cert, regenerate CRL, validate again (invalid due to revocation in CRL) | 16 |
+| KMIP Operations | `deactivation_date_state_guard` | KMIP 2.1 section 4.18: Deactivation Date can be set on a Pre-Active or Active object only. SetAttribute succeeds while Active; after Revoke (Deactivated) SetAttribute and ModifyAttribute fail with Wrong_Key_Lifecycle_State. | 7 |
+| KMIP Operations | `delete_last_name` | Non-regression for #1574: deleting the only Name of an object drops the Name attribute (no empty Name list is left behind), and deleting it again reports a missing attribute. | 6 |
 | KMIP Operations | `derive_key_hkdf` | Creates a base symmetric key, derives a new AES-128 key using HKDF-SHA256 | 3 |
 | KMIP Operations | `derive_key_pbkdf2` | Creates a base symmetric key, derives a new AES-128 key using PBKDF2-SHA256, retrieves the derived key | 3 |
 | KMIP Operations | `derive_key_pbkdf2_sha512` | Creates a base symmetric key, derives a new AES-128 key using PBKDF2-SHA512 | 3 |
@@ -148,6 +151,7 @@ replays the steps sequentially.
 | KMIP Operations | `discover_versions` | Queries supported KMIP protocol versions from the server | 1 |
 | KMIP Operations | `get_attribute_list` | Creates a key and retrieves the list of its attribute names | 4 |
 | KMIP Operations | `get_attributes` | Creates a symmetric key, retrieves its attributes, then cleans up | 4 |
+| KMIP Operations | `get_x509_public_key` | Non-regression for #1702: Get of a public key with Key Format Type X509 returns the SubjectPublicKeyInfo DER instead of failing. | 4 |
 | KMIP Operations | `hash_sha256` | Computes a SHA-256 hash of data | 1 |
 | KMIP Operations | `hash_sha384` | Computes a SHA-384 hash of data | 1 |
 | KMIP Operations | `hash_sha3_256` | Computes a SHA3_256 hash of data | 1 |
@@ -159,6 +163,7 @@ replays the steps sequentially.
 | KMIP Operations | `locate_by_state` | Creates two keys (one activated, one pre-active), locates only the active one by state filter | 4 |
 | KMIP Operations | `locate_by_tag` | Creates a key with a Cosmian vendor tag, then locates it using the tag filter | 3 |
 | KMIP Operations | `locate_by_usage_mask` | Creates keys with different usage masks (encrypt-only vs sign-only), locates by CryptographicUsageMask | 3 |
+| KMIP Operations | `locate_custom_attributes_date_range` | Non-regression for Locate on Vendor Attributes (KMIP 2.1 §6.1.28: every requested attribute must match; the value type is part of the match) and on an inclusive Date range given as two instances of OriginalCreationDate, which the server sets at Create (KMIP 1.4 §3.43). A third instance is rejected. | 10 |
 | KMIP Operations | `mac_and_verify` | Creates an HMAC key, computes a MAC, verifies it, then verifies an invalid MAC fails | 6 |
 | KMIP Operations | `mac_hmac_sha384` | Creates an HMACSHA384 HMAC key, computes a MAC over data | 2 |
 | KMIP Operations | `mac_hmac_sha3_256` | Imports an HMACSHA3256 HMAC key, computes a MAC over data | 2 |
@@ -211,7 +216,7 @@ replays the steps sequentially.
 | KMIP Operations | `rekey_kmip14` | Exercises the ReKey operation through the KMIP 1.4 protocol path, verifying that the V14→V21 request conversion and V21→V14 response conversion work correctly. KMIP 1.4 uses TemplateAttribute containers and a required (non-optional) UniqueIdentifier. The ReKey response must return a new UniqueIdentifier as a plain String (not wrapped in UniqueIdentifier enum). | 7 |
 | KMIP Operations | `rekey_locate_by_name` | Verifies that after ReKey, the replacement key inherits the Name attribute and can be found via Locate by name. This is the critical behavior for VAST Data and similar EKM integrations that poll by name after rotation. | 9 |
 | KMIP Operations | `rekey_mac_keyset` | Complex MAC key rotation test: | 10 |
-| KMIP Operations | `rekey_manual_clears_interval` | After a manual ReKey, x-rotate-interval must be set to 0 on the new key. This forces the operator to re-arm the rotation policy explicitly, preventing accidental automatic rotation of the new key. | 8 |
+| KMIP Operations | `rekey_manual_clears_interval` | After a manual ReKey, x-rotate-interval must be set to 0 on the new key. This forces the operator to re-arm the rotation policy explicitly, preventing accidental automatic rotation of the new key. | 9 |
 | KMIP Operations | `rekey_manual_clears_offset` | After a manual ReKey, x-rotate-offset must NOT be inherited by the new key. The spec states the value is 'None (not inherited for manual rekey)'. | 8 |
 | KMIP Operations | `rekey_name_removed_from_old` | Verifies that after ReKey, the old key no longer has the Name attribute (it was transferred to the replacement key). | 7 |
 | KMIP Operations | `rekey_old_key_decrypt_succeeds` | After ReKey, the old key is Deactivated. Per KMIP §3.31 the old key can still be used for Decrypt (processing operations accept Deactivated state). This test encrypts before rotation, then decrypts with the OLD key UID after rotation. | 8 |
@@ -228,6 +233,7 @@ replays the steps sequentially.
 | KMIP Operations | `rng_retrieve` | Retrieves 32 random bytes from the server RNG | 1 |
 | KMIP Operations | `rng_seed` | Seeds the server RNG with entropy and verifies the response | 1 |
 | KMIP Operations | `secret_data` | Registers a password as SecretData, retrieves it with Get, then destroys | 5 |
+| KMIP Operations | `validate_norevavail_with_crldp` | RFC 9608 section 3: a certificate carrying id-ce-noRevAvail MUST NOT carry CRL Distribution Points; the relying party MUST consider it invalid. The imported self-signed certificate has both extensions, so Validate must report it Invalid (not skip the CRL check). | 3 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_covercrypt` | Verifies that ReKeyKeyPair on a Covercrypt master secret key with a RekeyAccessPolicy action performs an in-place attribute-level rekey, returning the same UIDs (no new key pair is created). | 6 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_ed25519` | Verifies that ReKeyKeyPair succeeds for ed25519. | 6 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_secp256k1` | Verifies that ReKeyKeyPair succeeds for secp256k1. | 6 |
@@ -283,6 +289,7 @@ replays the steps sequentially.
 | HSM / Resident Encrypt | `hsm/resident_aes256_create_encrypt` | Creates an AES-256 key directly on the HSM (key material lives in the HSM token). | 5 |
 | HSM / Resident Encrypt | `hsm/resident_aes256_encrypt_cbc` | Creates an AES-256 key on the HSM, then encrypts and decrypts with AES-CBC mode. | 5 |
 | HSM / Resident Negative | `hsm/resident_aes256_encrypt_ecb_rejected` | Creates an AES-256 key on the HSM, then attempts to encrypt with ECB mode. | 4 |
+| HSM / Resident Create | `hsm/resident_aes256_get_hsm_label` | Creates an AES-256 key directly on the HSM, then calls GetAttributes without an attribute | 4 |
 | HSM / Resident Create | `hsm/resident_ec_p256_created` | Creates an EC P-256 keypair with an HSM-resident UID. | 5 |
 | HSM / Resident Create | `hsm/resident_ec_p384_created` | Creates an EC P-384 keypair with an HSM-resident UID. | 5 |
 | HSM / Resident Create | `hsm/resident_ed25519_created` | Creates an Ed25519 keypair with an HSM-resident UID. | 5 |
@@ -317,6 +324,7 @@ replays the steps sequentially.
 | HSM / Resident Sign | `hsm/resident_rsa2048_sign_sha384` | Creates an RSA-2048 keypair on the HSM and signs with SHA384WithRSA (CKM_SHA384_RSA_PKCS). | 6 |
 | HSM / Resident Sign | `hsm/resident_rsa2048_sign_sha512` | Creates an RSA-2048 keypair on the HSM and signs with SHA512WithRSA (CKM_SHA512_RSA_PKCS). | 6 |
 | HSM / Resident Sign | `hsm/resident_rsa4096_create_sign` | Creates an RSA-4096 keypair directly on the HSM via CreateKeyPair. | 6 |
+| HSM / Resident Negative | `hsm/resident_validity_dates_rejected` | On an HSM that cannot store CKA_START_DATE / CKA_END_DATE (SoftHSM2 and the other models listed in requires_hsm_models) an HSM key is always Active, so an Activation or Deactivation Date set on it (Deactivation Date: Feature_Not_Supported; Activation Date: Wrong_Key_Lifecycle_State), or a Deactivation Date requested at creation (Feature_Not_Supported), is refused instead of being accepted and never enforced. Tokens that store dates enforce them: that is covered by the fake-HSM tests and the real-HSM rotation tests. | 6 |
 | HSM / Negative | `hsm/wrong_prefix` | Attempts to encrypt using a key ID with an invalid HSM slot prefix (hsm::99::nonexistent). | 1 |
 | **Integrations** | | | |
 | Integrations | `fips/integrations/db2_luw` | Simulates IBM Db2 LUW 11.1+ native encryption KMIP 1.1 protocol: Create named AES-256 Database Encryption Master Key (DEMK) → Activate → Get → Revoke → Destroy. | 5 |
@@ -329,6 +337,7 @@ replays the steps sequentially.
 | Integrations | `fips/integrations/fortigate_locate_many_similar_names` | Non-regression for strict name filtering under FortiGate IPsec key patterns. Creates 8 keys with names that share a very long common prefix and differ only in the last few characters (ENC/AUTH, algorithm, key length, tunnel direction). Locates each individually with MaximumItems=1 and verifies that ONLY the exact-match key is returned — proving no aggregation or truncation occurs. assert_count=1 combined with assert_any_field proves exactly one result was returned and it matches the expected key. | 40 |
 | Integrations | `fips/integrations/fortigate_locate_multi_tunnel` | Non-regression verifying that keys from different IPsec tunnels are strictly isolated during Locate. Creates 6 keys across 3 tunnel configurations (alpha forward, beta forward, alpha reverse) and verifies each Locate returns only the key for its specific tunnel — no cross-tunnel contamination. Tests that: (1) different tunnel names (alpha vs beta) don't interfere, (2) same tunnel name in different direction (fw1-fw2 vs fw2-fw1) stays isolated, (3) same direction but different type (ENC vs AUTH) returns the correct type. | 30 |
 | Integrations | `fips/integrations/fortigate_locate_no_match` | Non-regression proving the server uses EXACT name matching (not substring, prefix, or LIKE). Registers two keys with FortiGate naming patterns, then attempts Locate with: (1) a substring of an existing name, (2) a superstring of an existing name, (3) a completely non-existent name. All three must return success with zero UniqueIdentifiers — proving no partial/fuzzy matching occurs. | 11 |
+| Integrations | `fips/integrations/ibm_ts4300` | Replays the IBM TS4300 tape library KMIP 2.0 binary connection check (DiscoverVersions → Query incl. Query RNGs); guards #1641 (RNGParameters tag serialization). | 2 |
 | Integrations | `fips/integrations/kmip_1_3_asymmetric` | Tests KMIP 1.3 binary wire format with an RSA key pair lifecycle: CreateKeyPair (RSA-2048, Sign/Verify) → Get (public) → Get (private) → Destroy private → Destroy public. KMIP 1.3 is processed identically to 1.4 (no special tweaks unlike 1.0/1.1/1.2). | 5 |
 | Integrations | `fips/integrations/kmip_1_3_symmetric` | Tests KMIP 1.3 binary wire format with a full symmetric key lifecycle: Create AES-256 key → Activate → Get → Locate (by name) → Revoke → Destroy. KMIP 1.3 is processed identically to 1.4 (no special tweaks unlike 1.0/1.1/1.2). | 6 |
 | Integrations | `fips/integrations/kmip_3_0_asymmetric` | Creates EC P-256 key pair, signs, and verifies using KMIP 3.0 binary wire format | 7 |
@@ -343,6 +352,7 @@ replays the steps sequentially.
 | Integrations | `fips/integrations/sybase_ase` | Simulates SAP Sybase ASE 16.x Transparent Data Encryption (TDE) KMIP 1.1 protocol: Create named AES-256 master key → Activate → Get → Revoke → Destroy. | 5 |
 | Integrations | `fips/integrations/synology_dsm` | Replays the exact KMIP 1.2 operation sequence observed from Synology DSM 7.x during encrypted volume creation: Query ×4 → Locate (empty) → Register (SecretData/Password with OperationPolicyName) → ModifyAttribute (rename to volume UUID) → Locate (find) → Activate → GetAttributeList → GetAttributes → Get → Revoke → Destroy. Mirrors crate/server/src/tests/ttlv_tests/integrations/synology_dsm.rs exactly. | 14 |
 | Integrations | `fips/integrations/vast_data` | Replays the exact KMIP 1.4 operation sequence observed in VAST Data production logs (June 2026): DiscoverVersions → Create AES-256 (with OperationPolicyName) → AddAttribute (Name) → AddAttribute (ObjectGroup) → AddAttribute (OperationPolicyName) → Activate → Locate by name → Get (plaintext) → GetAttributes (State + ActivationDate) → ReKey → Locate (find rotated key) → Get (new key material) → GetAttributes (verify Active + OperationPolicyName preserved after rotation) → Revoke old → Destroy old → Revoke new → Destroy new. VAST uses HTTP POST to /kmip with KMIP 1.4 binary TTLV and mTLS authentication. Covers the ReKey bug fix (issue #845): VAST sends ReKey and expects a new UUID returned. Covers the OperationPolicyName persistence fix: OPN must survive AddAttribute and ReKey. | 17 |
+| Integrations | `fips/integrations/vast_data_5_6` | Replays the KMIP 1.4 binary sequence of VAST Data 5.6.0.2 (December 2026) and asserts Get Key Values never embed Random Number Generator (PyKMIP-based client). DiscoverVersions → 2 x (Create AES-256 with Name → AddAttribute x-VAST-CRN / x-VAST-Version / x-VAST-Encryption-Group-GUID → Activate) → Locate(MaximumItems=1, Name) + Get for each key → GetAttributes → Revoke/Destroy. Names are unique to this vector. | 20 |
 | Integrations | `fips/integrations/veeam` | Replays the KMIP 1.4 operation sequence from Veeam Backup & Replication: CreateKeyPair (RSA-2048, Sign/Verify) → Get (public key) → Get (private key) → Destroy private → Destroy public. Mirrors crate/server/src/tests/ttlv_tests/integrations/veeam.rs exactly. | 5 |
 | Integrations | `fips/integrations/vmware_vcenter` | Simulates the VMware vCenter KMIP 1.1 protocol for VM encryption key management: DiscoverVersions → Query → Create (AES-256) → GetAttributes → AddAttribute (x-Product_Version, x-Vendor, x-Product) → GetAttributes → Get. Mirrors crate/server/src/tests/ttlv_tests/integrations/vmware.rs exactly. | 9 |
 | Integrations | `non-fips/integrations/edb_tde_key_rotation` | Simulates EDB Postgres TDE master key rotation: | 12 |
@@ -382,6 +392,7 @@ replays the steps sequentially.
 | Negative / AddAttribute | `negative/add_attribute/read_only_attribute` | Tests that Add Attribute expects Read_Only_Attribute | 2 |
 | Negative / Certify | `negative/certify/invalid_object_type` | Tests that Certify expects Invalid_Object_Type | 2 |
 | Negative / Certify | `negative/certify/item_not_found` | Tests that Certify expects Item_Not_Found | 1 |
+| Negative / Certify | `negative/certify/policy_oid_two_arcs` | A certificatePolicies extension whose policy OID has fewer than 3 arcs is refused instead of | 3 |
 | Negative / Check | `negative/check/item_not_found` | Tests that Check expects Object_Not_Found | 1 |
 | Negative / Create | `negative/create/feature_not_supported` | Tests that Create rejects an unsupported algorithm (Blowfish) with Feature_Not_Supported, listed in the KMIP 2.1 Create error table | 1 |
 | Negative / Create | `negative/create/invalid_attribute` | Tests that Create rejects an attribute that does not apply to the requested object type (Cryptographic Domain Parameters on a Symmetric Key, KMIP 2.1 §4.14) with Invalid_Attribute | 1 |
@@ -409,6 +420,7 @@ replays the steps sequentially.
 | Negative / CryptoParams | `negative/crypto_params/sign_rsa_with_ecdsa_algo` | Tests that signing an RSA key with ECDSA digital signature algorithm fails | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_corrupted_ciphertext` | Tests that AES-GCM decryption fails when ciphertext and tag are fabricated | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_empty_tag_gcm` | Tests that AES-GCM decryption fails when AuthenticatedEncryptionTag is missing | 3 |
+| Negative / Decrypt | `negative/decrypt/decrypt_hsm_bound_key` | Tests that a key marked hsm-bound and wrapped under an HSM key is never unwrapped by the KMS: Decrypt is refused (it can only be unwrapped inside an HSM) | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_missing_iv_cbc` | When IVCounterNonce is absent from a CBC Decrypt request the KMS must return | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_truncated_ciphertext` | Tests that AES-GCM decryption fails when ciphertext is too short (1 byte) | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_wrong_key` | Tests that AES-GCM decryption fails when using a different key than the one used for encryption | 4 |
@@ -416,6 +428,7 @@ replays the steps sequentially.
 | Negative / Decrypt | `negative/decrypt/wrong_key_lifecycle_state` | Tests that Decrypt expects Wrong_Key_Lifecycle_State | 2 |
 | Negative / DeleteAttribute | `negative/delete_attribute/item_not_found` | Tests that Delete Attribute expects Object_Not_Found | 1 |
 | Negative / DeriveKey | `negative/derive_key/derive_key_negative_iterations` | Tests that PBKDF2 key derivation fails when IterationCount is negative | 2 |
+| Negative / DeriveKey | `negative/derive_key/derive_key_nist800_108c_database_key` | Tests that DeriveKey with the NIST800-108-C method is refused for a base key stored in the database: the method only runs inside an HSM (no software SP 800-108 path) | 2 |
 | Negative / DeriveKey | `negative/derive_key/derive_key_no_usage_mask` | Tests that DeriveKey refuses a base key whose Cryptographic Usage Mask lacks Derive Key with Incompatible_Cryptographic_Usage_Mask (KMIP 2.1 Table 207) | 2 |
 | Negative / DeriveKey | `negative/derive_key/derive_key_pbkdf2_no_salt` | Tests that PBKDF2 key derivation fails when Salt is not provided | 2 |
 | Negative / DeriveKey | `negative/derive_key/derive_key_preactive_base` | Tests that DeriveKey refuses a Pre-Active base key with Wrong_Key_Lifecycle_State (KMIP 2.1 Table 207) | 2 |
@@ -516,14 +529,16 @@ replays the steps sequentially.
 | Negative / RSA | `negative/rsa/rsa_decrypt_garbage` | Tests that RSA-OAEP decryption fails when ciphertext is random garbage data | 2 |
 | Negative / RSA | `negative/rsa/rsa_decrypt_with_public_key` | Tests that RSA decryption fails when attempting to use a public key for decryption | 2 |
 | Negative / RSA | `negative/rsa/rsa_encrypt_oversized_data` | Tests that RSA-OAEP encryption fails when plaintext exceeds modulus size limit | 2 |
-| Negative / Security | `negative/security/constraints_enforced` | Server constraints restrict Create and Register for every user until cleared | 9 |
+| Negative / Security | `negative/security/constraints_enforced` | Server constraints restrict Create and Register for every user until cleared | 10 |
 | Negative / Security | `negative/security/foreign_key_operations_hidden` | A user with no grant cannot read or alter another user's key | 7 |
 | Negative / Security | `negative/security/import_replace_existing_foreign` | Import with ReplaceExisting cannot overwrite another user's object | 3 |
 | Negative / Security | `negative/security/locate_cross_tenant` | Locate by Name does not reveal another user's object | 4 |
 | Negative / Security | `negative/security/multipart_correlation_value_theft` | A user granted Sign cannot continue another user's multi-part Sign stream | 6 |
 | Negative / Security | `negative/security/not_extractable_get_export_wrap` | A key created Extractable=false cannot be Got, Exported or Got wrapped | 6 |
 | Negative / Security | `negative/security/operator_set_constraints_denied` | An Operator cannot change the server constraints | 2 |
+| Negative / Security | `negative/security/sensitive_get_kmip_1_x` | A Sensitive key Get returns Sensitive (0x16) to KMIP 1.4 clients and Permission Denied (0x0C) to KMIP 1.0–1.3 clients, which do not define Sensitive. | 7 |
 | Negative / Security | `negative/security/sensitive_plaintext_get` | A Sensitive key can be neither Got nor Exported in plaintext, even by its owner | 4 |
+| Negative / Security | `negative/security/system_tag_rejected` | Non-regression for #1649: tags starting with `_` are reserved to the server and refused on Create, CreateKeyPair and AddAttribute; DeleteAttribute cannot remove a system tag; a grantee holding only Get cannot edit tags. | 9 |
 | Negative / Security | `negative/security/tag_handle_cross_tenant` | A tag handle never resolves to, nor reveals, another user's key | 6 |
 | Negative / Security | `negative/security/ticket_bound_to_user` | A Login ticket cannot be used or logged out by another user | 4 |
 | Negative / Security | `negative/security/ticket_forged` | Guessed tickets of 32 and 16 zero bytes are refused | 3 |
@@ -575,6 +590,7 @@ replays the steps sequentially.
 | Keyset / Encrypt | `keyset_encrypt_latest_after_rotation` | After rotation, encrypting by the bare keyset name must use the new key: | 8 |
 | Keyset | `keyset_gen0_via_address` | After creating a keyset and rotating it once, verifies that the gen-0 key | 9 |
 | Keyset | `keyset_getattributes_resolution` | Verifies that after ReKey, RotateGeneration is correctly set: | 7 |
+| Keyset | `keyset_locate_structured_rotate_name` | Regression for #1645: KMIP 2.1 binary TTLV carrying the Rotate Name Structure (§4.53: | 15 |
 | Keyset | `keyset_mac_verify_chain` | Tests the TryEach chain-walk for MACVerify via keyset name: | 7 |
 | Keyset | `keyset_uid_scheme` | Verifies the deterministic UID scheme for SQL keysets: | 9 |
 | Negative / Keyset | `negative/keyset_addattribute_uid_mismatch_fails` | Verifies that adding rotate_name via AddAttribute is rejected when the attribute value does not equal the key's UID. Mirrors the SetAttribute enforcement for the same keyset-name invariant. | 4 |

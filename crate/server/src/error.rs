@@ -271,6 +271,7 @@ impl From<InterfaceError> for KmsError {
             // variant and prefix the message with "Invalid Request: ".
             InterfaceError::InvalidRequest(msg) => Self::InvalidRequest(msg),
             InterfaceError::Conflict(msg) => Self::Conflict(msg),
+            InterfaceError::Sensitive(msg) => Self::Kmip21Error(ErrorReason::Sensitive, msg),
             other => Self::Default(other.to_string()),
         }
     }

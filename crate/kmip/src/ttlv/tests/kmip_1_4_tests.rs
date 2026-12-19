@@ -431,6 +431,34 @@ fn test_locate_template_attribute_fortigate() {
     );
 }
 
+/// KMIP 1.4 §4.9: two instances of one Date attribute in a Locate are an inclusive range; they
+/// become a `LocateDateRange` of the KMIP 2.1 request, and a single instance stays an equality.
+#[test]
+fn test_locate_1_4_date_range_conversion() {
+    use time::OffsetDateTime;
+
+    let ts = |secs| OffsetDateTime::from_unix_timestamp(secs).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    let locate_1_4 = Locate {
+        maximum_items: None,
+        offset_items: None,
+        storage_status_mask: None,
+        object_group_member: None,
+        attribute: Some(vec![
+            Attribute::ActivationDate(ts(1_000)),
+            Attribute::ActivationDate(ts(2_000)),
+            Attribute::ProcessStartDate(ts(500)),
+        ]),
+        template_attribute: None,
+    };
+    let locate_2_1: crate::kmip_2_1::kmip_operations::Locate = locate_1_4.into();
+    assert_eq!(locate_2_1.date_ranges.len(), 1);
+    assert_eq!(locate_2_1.date_ranges[0].attribute_name, "ActivationDate");
+    assert_eq!(locate_2_1.date_ranges[0].start, ts(1_000));
+    assert_eq!(locate_2_1.date_ranges[0].end, ts(2_000));
+    assert_eq!(locate_2_1.attributes.activation_date, None);
+    assert_eq!(locate_2_1.attributes.process_start_date, Some(ts(500)));
+}
+
 /// Test that KMIP 1.4 `CreateSplitKey` round-trips through TTLV serialization and that
 /// the 1.4→2.1 `From` conversion preserves all mandatory fields.
 #[test]

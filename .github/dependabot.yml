@@ -33,6 +33,10 @@ updates:
     ignore:
       - dependency-name: '*'
         update-types: [version-update:semver-major]
+      # rsa 0.9 (RUSTSEC-2023-0071, GHSA-c38w-74pg-36hr) has no patched release and is pinned
+      # by jsonwebtoken and pgp: the security job can only fail with security_update_not_possible.
+      # The risk is accepted in deny.toml; drop this entry once rsa >= 0.10 is resolvable.
+      - dependency-name: rsa
     groups:
       cargo-security:
         applies-to: security-updates
@@ -95,6 +99,11 @@ updates:
   - package-ecosystem: docker
     directories:
       - /.mise/scripts/docker/ase
+      - /.mise/scripts/test/pkcs11/strongswan
+      - /.mise/scripts/test/pkcs11/pam_pkcs11
+      - /.mise/scripts/test/pkcs11/kerberos_pkinit
+      - /.mise/scripts/test/pkcs11/release_signing
+      - /.mise/scripts/docker/nfs_ganesha
       # /.mise/scripts/edb_tde is excluded: its base image is on the private docker.enterprisedb.com
       # registry (no credentials for Dependabot -> private_source_authentication_failure).
     schedule:

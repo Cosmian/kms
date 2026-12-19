@@ -31,6 +31,8 @@ pub use auth_verifier_config::AuthVerifierConfig;
 pub use azure_ekm_config::AzureEkmConfig;
 #[cfg(not(target_os = "windows"))]
 pub use clap_config::DEFAULT_COSMIAN_KMS_CONF;
+#[cfg(target_os = "windows")]
+pub use clap_config::windows_install_dir;
 pub use clap_config::{
     ClapConfig, RegionRole, get_default_config_path, secret_flags_on_command_line,
 };
@@ -46,7 +48,7 @@ pub use kmip_policy_config::{
     AesKeySize, KmipAllowlistsConfig, KmipPolicyConfig, KmipPolicyId, RsaKeySize,
 };
 pub use kv_config::KvConfig;
-pub use logging::{LoggingConfig, get_default_rolling_log_dir};
+pub use logging::{LoggingConfig, create_rolling_log_dir, get_default_rolling_log_dir};
 pub use ocsp_config::{NoncePolicyConfig, OcspConfig};
 pub use proxy_config::ProxyConfig;
 pub use roles_config::RolesConfig;

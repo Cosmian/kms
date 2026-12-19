@@ -410,7 +410,9 @@ Set the KMIP object attributes.
 
 `--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
 
-`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Epoch time (or Unix time) in milliseconds
+`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Unix time in seconds (UTC)
+
+`--deactivation-date <DEACTIVATION_DATE>` Set the deactivation date of the key. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 `--key-usage [-u] <KEY_USAGE>` The key usage. Add multiple times to specify multiple key usages
 
@@ -440,7 +442,17 @@ Possible values:  `"true", "false"`
 
 `--attribute-name [-n] <ATTRIBUTE_NAME>` The attribute name
 
-`--attribute-value <ATTRIBUTE_VALUE>` The attribute value (in hex format)
+`--attribute-value <ATTRIBUTE_VALUE>` The attribute value, in the format of `--attribute-type`
+
+`--attribute-type <ATTRIBUTE_TYPE>` The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`
+
+Possible values:  `"text", "integer", "long-integer", "big-integer", "bytes", "boolean", "date-time", "interval", "date-time-extended"` [default: `"bytes"`]
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` A custom (vendor) attribute as `VENDOR:NAME=[TYPE:]VALUE`, the compact form of
+`--vendor-identification`, `--attribute-name`, `--attribute-value` and `--attribute-type`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes.
+To set several custom attributes, use the option multiple times.
 
 
 
@@ -457,7 +469,9 @@ Delete the KMIP object attributes.
 
 `--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
 
-`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Epoch time (or Unix time) in milliseconds
+`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Unix time in seconds (UTC)
+
+`--deactivation-date <DEACTIVATION_DATE>` Set the deactivation date of the key. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 `--key-usage [-u] <KEY_USAGE>` The key usage. Add multiple times to specify multiple key usages
 
@@ -487,7 +501,17 @@ Possible values:  `"true", "false"`
 
 `--attribute-name [-n] <ATTRIBUTE_NAME>` The attribute name
 
-`--attribute-value <ATTRIBUTE_VALUE>` The attribute value (in hex format)
+`--attribute-value <ATTRIBUTE_VALUE>` The attribute value, in the format of `--attribute-type`
+
+`--attribute-type <ATTRIBUTE_TYPE>` The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`
+
+Possible values:  `"text", "integer", "long-integer", "big-integer", "bytes", "boolean", "date-time", "interval", "date-time-extended"` [default: `"bytes"`]
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` A custom (vendor) attribute as `VENDOR:NAME=[TYPE:]VALUE`, the compact form of
+`--vendor-identification`, `--attribute-name`, `--attribute-value` and `--attribute-type`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes.
+To set several custom attributes, use the option multiple times.
 
 `--attribute <ATTRIBUTE>` The attributes or tags to retrieve.
 To specify multiple attributes, use the option multiple times.
@@ -507,7 +531,9 @@ Modify existing KMIP object attributes.
 
 `--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
 
-`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Epoch time (or Unix time) in milliseconds
+`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Unix time in seconds (UTC)
+
+`--deactivation-date <DEACTIVATION_DATE>` Set the deactivation date of the key. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 `--key-usage [-u] <KEY_USAGE>` The key usage. Add multiple times to specify multiple key usages
 
@@ -537,7 +563,17 @@ Possible values:  `"true", "false"`
 
 `--attribute-name [-n] <ATTRIBUTE_NAME>` The attribute name
 
-`--attribute-value <ATTRIBUTE_VALUE>` The attribute value (in hex format)
+`--attribute-value <ATTRIBUTE_VALUE>` The attribute value, in the format of `--attribute-type`
+
+`--attribute-type <ATTRIBUTE_TYPE>` The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`
+
+Possible values:  `"text", "integer", "long-integer", "big-integer", "bytes", "boolean", "date-time", "interval", "date-time-extended"` [default: `"bytes"`]
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` A custom (vendor) attribute as `VENDOR:NAME=[TYPE:]VALUE`, the compact form of
+`--vendor-identification`, `--attribute-name`, `--attribute-value` and `--attribute-type`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes.
+To set several custom attributes, use the option multiple times.
 
 
 
@@ -869,6 +905,17 @@ If the wrapping key is:
 - a RSA key, RSA-OAEP will be used
 - a EC key, ECIES will be used (salsa20poly1305 for X25519)
 
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -899,6 +946,17 @@ If the wrapping key is:
 - a symmetric key, AES-GCM will be used
 - a RSA key, RSA-OAEP will be used
 - a EC key, ECIES will be used (salsa20poly1305 for X25519)
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -1001,6 +1059,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -1360,7 +1420,8 @@ Create, destroy, import, and export FPE keys
 
 ### Subcommands
 
-**`create`** [[8.1.1]](#811-ckms-fpe-keys-create)
+**`create`** [[8.1.1]](#811-ckms-fpe-keys-create)  Create a new 256-bit FPE-FF1 key
+
 **`export`** [[8.1.2]](#812-ckms-fpe-keys-export)  Export a key or secret data from the KMS
 
 **`import`** [[8.1.3]](#813-ckms-fpe-keys-import)  Import a secret data or a key in the KMS.
@@ -1376,6 +1437,9 @@ Create, destroy, import, and export FPE keys
 ---
 
 ## 8.1.1 ckms fpe keys create
+
+Create a new 256-bit FPE-FF1 key
+
 ### Usage
 `ckms fpe keys create [options] [KEY_ID]
 `
@@ -1387,6 +1451,17 @@ Create, destroy, import, and export FPE keys
 `--sensitive <SENSITIVE>` Sensitive: if set, the key will not be exportable
 
 Possible values:  `"true", "false"` [default: `"false"`]
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -1489,6 +1564,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -1743,7 +1820,18 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+`--rotation-offset <ROTATE_OFFSET>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -1846,6 +1934,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -1969,7 +2059,7 @@ Set the automatic rotation policy on a key or key pair.
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
@@ -2138,6 +2228,17 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this new key with. Note: a wrapped `OpenPGP` key cannot be unwrapped on export
 
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -2281,6 +2382,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -2878,7 +2981,7 @@ Set the automatic rotation policy on a certificate (interval, offset, keyset nam
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
@@ -2999,9 +3102,9 @@ Possible values:  `"true", "false"`
 
 `--peer-public-key-id <PEER_PUBLIC_KEY_ID>` The unique identifier of the peer's X25519 public key. Required (and only used) with --x25519
 
-`--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use (PBKDF2 or HKDF). Ignored with --x25519
+`--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use: PBKDF2, HKDF or NIST800-108-C. Ignored with --x25519. NIST800-108-C (NIST SP 800-108 counter mode) runs inside an HSM: --key-id is the HSM master key (`hsm::<model>::<slot>::<id>`), and --counter and --wrapping-key-id are required. The derived key is returned wrapped by the distribution key and cannot be used in the KMS
 
-`--salt [-s] <SALT>` Salt for key derivation (in hex format). Required unless --x25519 is used
+`--salt [-s] <SALT>` Salt for key derivation (in hex format). Required for PBKDF2 and HKDF (not used with NIST800-108-C or --x25519)
 
 `--iteration-count [-i] <ITERATION_COUNT>` Number of iterations for PBKDF2 derivation
 
@@ -3020,6 +3123,12 @@ Possible values:  `"chacha20", "aes", "sha3", "shake"` [default: `"aes"`]
 `--length [-l] <CRYPTOGRAPHIC_LENGTH>` Length of the derived key in bits
 
 `--derived-key-id <DERIVED_KEY_ID>` Optional unique identifier for the derived key
+
+`--counter <COUNTER>` NIST800-108-C only: the operator counter of the derived key (0 to 4294967295). Two derivations with the same master key generation, label, counter, length and wrapping key give the same key, so the KMS refuses a second one
+
+`--label <LABEL>` NIST800-108-C only: the label of the derived key, UTF-8, at most 64 bytes, no NUL byte. Empty by default
+
+`--wrapping-key-id <WRAPPING_KEY_ID>` NIST800-108-C only: the distribution key that wraps the derived key, on the same HSM slot as the master key (`hsm::<model>::<slot>::<id>`)
 
 
 
@@ -3104,7 +3213,11 @@ Create an elliptic curve key pair
 ### Arguments
 `--curve [-c] <CURVE>` The elliptic curve
 
-Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p256"`]
+Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p384"`]
+
+`--usage <USAGE>` The intended use of the key pair. `key-agreement` on an HSM UID (`hsm::<slot>::<id>`) creates a derive-only key (`CKA_DERIVE`), e.g. an `ecdh-aes-key-wrap` key encryption key; `sign` and `sign-and-key-agreement` create sign-only HSM keys
+
+Possible values:  `"sign", "key-agreement", "sign-and-key-agreement"` [default: `"sign-and-key-agreement"`]
 
 `--tag [-t] <TAG>` The tag to associate with the master key pair. To specify multiple tags, use the option multiple times
 
@@ -3129,7 +3242,18 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+`--rotation-offset <ROTATE_OFFSET>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -3232,6 +3356,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -3358,7 +3484,7 @@ Set the automatic rotation policy on a key or key pair.
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
@@ -3428,9 +3554,9 @@ Sign a file using elliptic curve digital signature algorithms (ECDSA)
 `ckms ec sign [options] <FILE>
 `
 ### Arguments
-`--curve [-c] <CURVE>` The elliptic curve
+`--curve [-c] <CURVE>` The elliptic curve of the key, which selects the digest (P-256: SHA-256, P-384: SHA-384, P-521: SHA-512). When omitted, the server digest default applies, which matches `sign-verify` for any key curve
 
-Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p256"`]
+Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"`
 
 ` <FILE>` The file to sign
 
@@ -3925,9 +4051,9 @@ Create a new CA key pair in the KMS and make it the SSH CA
 `ckms ssh ca create [options] [PRIVATE_KEY_ID]
 `
 ### Arguments
-`--curve [-c] <CURVE>` The elliptic curve of the CA key: an SSH CA accepts NIST P-256, P-384, P-521 and Ed25519
+`--curve [-c] <CURVE>` The elliptic curve of the CA key: an SSH CA accepts NIST P-256 (legacy), P-384 (default), P-521 and Ed25519
 
-Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p256"`]
+Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p384"`]
 
 `--tag [-t] <TAG>` Tag to associate with the CA key pair; repeat the option for several tags
 
@@ -4059,6 +4185,20 @@ To specify multiple tags, use the option multiple times.
 `--private-key-id [-k] <PRIVATE_KEY_ID>` Locate an object which has a link to this private key id
 
 `--certificate-id [-c] <CERTIFICATE_ID>` Locate an object which has a link to this certificate key id
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Locate objects carrying this custom (vendor) attribute, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+The type must be the stored one: an Integer attribute does not match as a long-integer.
+To require several attributes, use the option multiple times:
+every attribute must match.
+
+`--date-range <NAME=START..END>` Locate objects whose Date attribute is in an inclusive range, as `NAME=START..END`
+where the bounds are Unix timestamps in seconds.
+`NAME` is a KMIP Date attribute, e.g. `ActivationDate`, `InitialDate`, `DeactivationDate`,
+`LastChangeDate` or `RotateDate` (case insensitive).
+To restrict several dates, use the option multiple times.
 
 
 
@@ -4355,7 +4495,7 @@ Download a redacted diagnostic archive for Eviden support
 ### Usage
 `ckms server support-bundle [options]`
 ### Arguments
-`--output [-o] <OUTPUT>` Path of the `.tar.gz` archive to write
+`--output [-o] <OUTPUT>` Path of the `.tar.gz` archive to write, readable by its owner only
 
 
 
@@ -4472,7 +4612,18 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+`--rotation-offset <ROTATE_OFFSET>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -4575,6 +4726,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -4701,7 +4854,7 @@ Set the automatic rotation policy on a key or key pair.
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
@@ -4890,9 +5043,22 @@ Create (register) an `OpaqueObject` by importing raw bytes.
 
 `--type <OPAQUE_TYPE>` Opaque data type (defaults to Vendor)
 
+Possible values:  `"unknown", "vendor"` [default: `"vendor"`]
+
 `--id <ID>` Optional object unique identifier to assign; otherwise server generates one
 
 `--tag [-t] <TAG>` Tags to associate with the object. Repeat to add multiple tags
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -4995,6 +5161,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -5230,6 +5398,17 @@ If the wrapping key is:
 - a RSA key, RSA-OAEP will be used
 - a EC key, ECIES will be used (salsa20poly1305 for X25519)
 
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -5331,6 +5510,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -5527,6 +5708,10 @@ Possible values:  `"chacha20", "aes", "sha3", "shake"` [default: `"aes"`]
 
 Possible values:  `"true", "false"`
 
+`--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform; repeat the option to combine several (for example `--key-usage derive-key`). The default is the usage of the algorithm. A key created with `derive-key` only is a master key for `ckms derive-key --derivation-method nist800-108-c` when it is created in an HSM. Not available with `--bytes-b64`
+
+Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this new key with.
 If the wrapping key is:
 
@@ -5542,7 +5727,18 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+`--rotation-offset <ROTATE_OFFSET>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -5560,6 +5756,8 @@ Split an existing symmetric key into multiple shares using XOR-based split knowl
 `--total-parts [-p] <TOTAL_PARTS>` Total number of share objects to create (n >= 2). All shares are required to reconstruct the key (XOR n-of-n, no configurable threshold). Ignored when ceremony mode is enabled for an eligible Crypto Officer candidate (or by the server's global `require_ceremony` setting); otherwise the requested count is used
 
 `--method [-m] <METHOD>` The splitting method. Accepted value: `xor` (XOR n-of-n, all shares required)
+
+Possible values:  `"xor"` [default: `"xor"`]
 
 `--ceremony <CEREMONY>` Stamp the `x-cosmian-crypto-officer-ceremony` vendor attribute on the key before splitting. When ceremony mode is enabled for an eligible Crypto Officer candidate (or by the server's global `require_ceremony` setting), the server distributes shares to different Crypto Officer candidates; otherwise it creates an ordinary caller-owned split
 
@@ -5581,6 +5779,8 @@ Reconstruct a key from split-key shares using XOR-based split knowledge.
 
 `--object-type [-o] <OBJECT_TYPE>` The type of object to reconstruct
 
+Possible values:  `"symmetric-key", "secret-data"` [default: `"symmetric-key"`]
+
 
 
 ---
@@ -5592,7 +5792,7 @@ Refresh an existing symmetric key
 ### Usage
 `ckms sym keys re-key [options]`
 ### Arguments
-`--key-id [-k] <KEY_ID>` The tag to associate with the key. To specify multiple tags, use the option multiple times
+`--key-id [-k] <KEY_ID>` The unique identifier of the symmetric key to re-key, or a keyset name (`name` or `name@latest` selects the latest generation)
 
 
 
@@ -5695,6 +5895,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -5808,7 +6010,7 @@ Set the automatic rotation policy on a key or key pair.
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 

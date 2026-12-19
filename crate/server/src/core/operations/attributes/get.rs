@@ -104,7 +104,9 @@ pub(crate) async fn collect_attributes(
             }) = key_block.key_value.as_ref()
             {
                 let mut attributes = Attributes::clone(attributes);
-                attributes.merge(owm.attributes(), false);
+                // The attributes column is updated on every change (e.g. Re-Key retiring a
+                // generation); the copy inside the key block can be stale, so the column wins.
+                attributes.merge(owm.attributes(), true);
                 // Filter out internal vendor tag here as well to avoid leaking into comparisons
                 if let Some(vendor_attributes) = attributes.vendor_attributes.as_mut() {
                     vendor_attributes.retain(|va| {

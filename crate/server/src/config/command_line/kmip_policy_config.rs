@@ -1,5 +1,3 @@
-use std::fmt;
-
 use clap::Args;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, MaskGenerator, PaddingMethod},
@@ -8,27 +6,20 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use serde::{Deserialize, Serialize};
 
 /// Selector for the built-in KMIP algorithm policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::IntoStaticStr, strum::VariantArray,
+)]
+#[strum(serialize_all = "UPPERCASE")]
 pub enum KmipPolicyId {
     Default,
     Custom,
+    Pqc,
 }
 
 impl KmipPolicyId {
-    pub const VARIANTS: &'static [Self] = &[Self::Default, Self::Custom];
-
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Default => "DEFAULT",
-            Self::Custom => "CUSTOM",
-        }
-    }
-}
-
-impl fmt::Display for KmipPolicyId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+    pub fn as_str(self) -> &'static str {
+        self.into()
     }
 }
 
@@ -40,6 +31,7 @@ pub struct KmipPolicyConfig {
     /// Accepted values (case-insensitive):
     /// - `DEFAULT`: enforce the built-in conservative allowlists (aligned with ANSSI/NIST/FIPS).
     /// - `CUSTOM`: enforce the allowlists provided under `[kmip.allowlists]`.
+    /// - `PQC`: enforce the built-in post-quantum allowlists (no classical asymmetric keys, AES-256, SHA-384+).
     #[clap(long = "kmip-policy-id", env = "KMS_POLICY_ID", verbatim_doc_comment)]
     pub policy_id: Option<String>,
 
@@ -224,6 +216,20 @@ const fn non_fips_only_algorithms() -> Vec<CryptographicAlgorithm> {
     Vec::new()
 }
 
+/// Hybrid KEM algorithms of the `PQC` preset that only exist in non-FIPS builds.
+/// `ConfigurableKEM` is left out: a key with only a classical component carries no ML-KEM
+/// algorithm to check, so the preset could not tell it from a classical key.
+#[cfg(feature = "non-fips")]
+fn non_fips_only_pqc_algorithms() -> Vec<CryptographicAlgorithm> {
+    vec![CryptographicAlgorithm::X448MLKEM1024]
+}
+
+/// FIPS builds have no extra `PQC`-allowlisted algorithm.
+#[cfg(not(feature = "non-fips"))]
+const fn non_fips_only_pqc_algorithms() -> Vec<CryptographicAlgorithm> {
+    Vec::new()
+}
+
 impl KmipAllowlistsConfig {
     /// Conservative allowlists aligned with ANSSI/NIST/FIPS guidance.
     /// Used when `policy_id = "DEFAULT"`.
@@ -256,6 +262,21 @@ impl KmipAllowlistsConfig {
             CryptographicAlgorithm::MLDSA_65,
             CryptographicAlgorithm::MLDSA_87,
         ];
+        // SLH-DSA (FIPS 205) parameter sets.
+        algorithms.extend([
+            CryptographicAlgorithm::SLHDSA_SHA2_128s,
+            CryptographicAlgorithm::SLHDSA_SHA2_128f,
+            CryptographicAlgorithm::SLHDSA_SHA2_192s,
+            CryptographicAlgorithm::SLHDSA_SHA2_192f,
+            CryptographicAlgorithm::SLHDSA_SHA2_256s,
+            CryptographicAlgorithm::SLHDSA_SHA2_256f,
+            CryptographicAlgorithm::SLHDSA_SHAKE_128s,
+            CryptographicAlgorithm::SLHDSA_SHAKE_128f,
+            CryptographicAlgorithm::SLHDSA_SHAKE_192s,
+            CryptographicAlgorithm::SLHDSA_SHAKE_192f,
+            CryptographicAlgorithm::SLHDSA_SHAKE_256s,
+            CryptographicAlgorithm::SLHDSA_SHAKE_256f,
+        ]);
         algorithms.extend(non_fips_only_algorithms());
 
         let signature_algorithms = vec![
@@ -338,5 +359,90 @@ impl KmipAllowlistsConfig {
                 MaskGenerator::MFG1,
             ]),
         }
+    }
+
+    /// Post-quantum allowlists used when `policy_id = "PQC"`: refuses classical asymmetric keys
+    /// (stored ones too, on use), AES below 256 bits and hashes below SHA-384.
+    #[must_use]
+    pub fn pqc() -> Self {
+        // NIST category 1 sets (ML-KEM-512, ML-DSA-44, SLH-DSA-128) are excluded to match the
+        // AES-256/SHA-384 level.
+        let mut algorithms = vec![
+            CryptographicAlgorithm::AES,
+            CryptographicAlgorithm::HMACSHA384,
+            CryptographicAlgorithm::HMACSHA512,
+            CryptographicAlgorithm::MLKEM_768,
+            CryptographicAlgorithm::MLKEM_1024,
+            CryptographicAlgorithm::X25519MLKEM768,
+            CryptographicAlgorithm::MLDSA_65,
+            CryptographicAlgorithm::MLDSA_87,
+            CryptographicAlgorithm::SLHDSA_SHA2_192s,
+            CryptographicAlgorithm::SLHDSA_SHA2_192f,
+            CryptographicAlgorithm::SLHDSA_SHA2_256s,
+            CryptographicAlgorithm::SLHDSA_SHA2_256f,
+            CryptographicAlgorithm::SLHDSA_SHAKE_192s,
+            CryptographicAlgorithm::SLHDSA_SHAKE_192f,
+            CryptographicAlgorithm::SLHDSA_SHAKE_256s,
+            CryptographicAlgorithm::SLHDSA_SHAKE_256f,
+        ];
+        algorithms.extend(non_fips_only_pqc_algorithms());
+
+        Self {
+            algorithms: Some(algorithms),
+            hashes: Some(vec![
+                HashingAlgorithm::SHA384,
+                HashingAlgorithm::SHA512,
+                HashingAlgorithm::SHA3384,
+                HashingAlgorithm::SHA3512,
+            ]),
+            // Every DigitalSignatureAlgorithm variant is RSA, ECDSA or DSA.
+            signature_algorithms: Some(Vec::new()),
+            // Needed for the hybrid-KEM components; standalone EC keys are refused by `algorithms`.
+            curves: Some(vec![
+                RecommendedCurve::P256,
+                RecommendedCurve::P384,
+                RecommendedCurve::P521,
+                RecommendedCurve::CURVE25519,
+                RecommendedCurve::CURVE448,
+            ]),
+            block_cipher_modes: Some(vec![
+                BlockCipherMode::GCM,
+                BlockCipherMode::CCM,
+                BlockCipherMode::CMAC,
+                BlockCipherMode::XTS,
+                BlockCipherMode::NISTKeyWrap,
+                BlockCipherMode::AESKeyWrapPadding,
+                BlockCipherMode::GCMSIV,
+            ]),
+            padding_methods: Some(Vec::new()),
+            rsa_key_sizes: Some(Vec::new()),
+            aes_key_sizes: Some(vec![AesKeySize::Aes256]),
+            mgf_hashes: Some(Vec::new()),
+            mask_generators: Some(Vec::new()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use strum::VariantArray as _;
+
+    use super::KmipPolicyId;
+
+    #[test]
+    fn policy_names_and_variant_order() {
+        assert_eq!(KmipPolicyId::Default.as_str(), "DEFAULT");
+        assert_eq!(KmipPolicyId::Custom.as_str(), "CUSTOM");
+        assert_eq!(KmipPolicyId::Default.to_string(), "DEFAULT");
+        assert_eq!(KmipPolicyId::Custom.to_string(), "CUSTOM");
+        assert_eq!(KmipPolicyId::Pqc.as_str(), "PQC");
+        assert_eq!(
+            KmipPolicyId::VARIANTS,
+            &[
+                KmipPolicyId::Default,
+                KmipPolicyId::Custom,
+                KmipPolicyId::Pqc
+            ]
+        );
     }
 }

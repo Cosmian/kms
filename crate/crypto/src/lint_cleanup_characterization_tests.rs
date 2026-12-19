@@ -201,10 +201,7 @@ fn characterization_ecdsa_sign_verify_roundtrip() {
             ..Default::default()
         }),
         data: Some(cosmian_kmip::SensitiveBytes::from(data.to_vec())),
-        correlation_value: None,
-        digested_data: None,
-        final_indicator: None,
-        init_indicator: None,
+        ..Default::default()
     };
     let sig = ecdsa_sign(&sign_req, &priv_pkey).unwrap();
 

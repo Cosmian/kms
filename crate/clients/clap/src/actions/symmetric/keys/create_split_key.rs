@@ -1,4 +1,4 @@
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use cosmian_kms_client::{
     KmsClient,
     kmip_2_1::{
@@ -57,7 +57,7 @@ pub struct CreateSplitKeyAction {
     pub total_parts: i32,
 
     /// The splitting method. Accepted value: `xor` (XOR n-of-n, all shares required).
-    #[clap(long, short = 'm', default_value = "xor")]
+    #[clap(long, short = 'm', ignore_case = true, default_value = "xor")]
     pub method: SplitKeyMethodArg,
 
     /// Stamp the `x-cosmian-crypto-officer-ceremony` vendor attribute on the key
@@ -70,20 +70,9 @@ pub struct CreateSplitKeyAction {
 }
 
 /// CLI-friendly enum for split key methods.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, ValueEnum)]
 pub enum SplitKeyMethodArg {
     Xor,
-}
-
-impl std::str::FromStr for SplitKeyMethodArg {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().replace('_', "-").as_str() {
-            "xor" => Ok(Self::Xor),
-            other => Err(format!("unknown split key method `{other}`. Accepted: xor")),
-        }
-    }
 }
 
 impl From<&SplitKeyMethodArg> for SplitKeyMethod {
@@ -197,5 +186,35 @@ impl CreateSplitKeyAction {
         stdout.write()?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use clap::Parser as _;
+
+    use super::{CreateSplitKeyAction, SplitKeyMethodArg};
+
+    fn parse(method: &str) -> Result<CreateSplitKeyAction, clap::Error> {
+        CreateSplitKeyAction::try_parse_from(["split", "-k", "KEY", "-m", method])
+    }
+
+    #[test]
+    fn method_values_are_case_insensitive() {
+        for value in ["xor", "XOR"] {
+            assert!(matches!(
+                parse(value).unwrap().method,
+                SplitKeyMethodArg::Xor
+            ));
+        }
+    }
+
+    #[test]
+    fn unknown_method_is_rejected() {
+        let message = parse("bogus").err().unwrap().to_string();
+        assert!(
+            message.contains("invalid value 'bogus' for '--method"),
+            "{message}"
+        );
     }
 }

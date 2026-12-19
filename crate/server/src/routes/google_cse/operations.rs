@@ -106,7 +106,8 @@ async fn kacls_client(url_str: &str) -> KResult<Client> {
     Ok(builder.build()?)
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
 pub enum Role {
     Reader,
     Signer,
@@ -119,16 +120,8 @@ pub enum Role {
 
 impl Role {
     #[must_use]
-    pub const fn str(role: &Self) -> &str {
-        match role {
-            Self::Reader => "reader",
-            Self::Signer => "signer",
-            Self::Writer => "writer",
-            Self::Upgrader => "upgrader",
-            Self::Migrator => "migrator",
-            Self::Verifier => "verifier",
-            Self::Decrypter => "decrypter",
-        }
+    pub fn str(role: &Self) -> &'static str {
+        role.into()
     }
 }
 
@@ -1301,11 +1294,9 @@ async fn cse_wrapped_key_decrypt(
         }),
         data: Some(ciphertext),
         i_v_counter_nonce: Some(iv_counter_nonce.into()),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
         authenticated_encryption_additional_data: resource_name.map(Into::into),
         authenticated_encryption_tag: Some(authenticated_tag.into()),
+        ..Default::default()
     };
     let key = decrypt(kms, decryption_request, &UserId::from(user.as_str())).await?;
 
@@ -1337,13 +1328,9 @@ async fn cse_key_encrypt(
 ) -> KResult<String> {
     let encryption_request = Encrypt {
         unique_identifier: Some(UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned())),
-        cryptographic_parameters: None,
         data: Some(general_purpose::STANDARD.decode(&key)?.into()),
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
         authenticated_encryption_additional_data: resource_name.map(Into::into),
+        ..Default::default()
     };
     let dek = encrypt(kms, encryption_request, &UserId::from(user.as_str())).await?;
 
