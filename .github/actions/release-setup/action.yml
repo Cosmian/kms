@@ -1,0 +1,18 @@
+---
+name: Release setup
+description: >
+  Toolchain of the credential-free release builder run by the shared
+  release-prepare.yml workflow of Cosmian/reusable_workflows: Rust, mise and the
+  proof that dependency code receives no release credential. Must run after
+  actions/checkout.
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup/install-rust
+
+    - uses: ./.github/actions/setup/install-mise
+
+    - name: Probe that dependency code receives no release credential
+      shell: bash
+      run: python3 .mise/scripts/dev/test_release_security.py --probe "$GITHUB_WORKSPACE"
