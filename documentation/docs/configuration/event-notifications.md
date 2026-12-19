@@ -117,7 +117,7 @@ Several KMS instances can share one database (cluster mode) and several regions 
 | Dead letters | Database | Written by the instance that failed to deliver, listed and deleted from any instance or region. Rows have random identifiers, so concurrent writes never conflict; the retention purge runs when a dead letter is written |
 | Webhooks of `kms.toml` | Configuration of each instance | Each instance delivers its own events to its own `webhook_urls`: use the same list everywhere |
 | Signing secret | Configuration of each instance | **Must be identical on every instance and region**. A subscription key is derived from it and the subscription identifier, so an instance with another secret signs with another key and the receiver rejects its deliveries |
-| `expiring` and automatic `rotated` events | The instance that holds the `auto-rotation` lock | Published by the scheduled job, which runs on one instance of the cluster and only in the leader region, so these events are not duplicated |
+| `expiring` and automatic `rotated` events | The instance that holds the `auto-rotation` lock | Published by the scheduled job, which runs on one instance at a time and only in the leader region. An instance remembers in memory which `expiring` warnings it sent, so a restart, or the next run on another instance, can send the same warning again with a new event id |
 
 A receiver must still tolerate a duplicate (a retry after a timeout whose request had been
 processed): de-duplicate on `X-KMS-Event-Id`.

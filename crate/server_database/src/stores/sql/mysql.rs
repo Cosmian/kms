@@ -1903,16 +1903,24 @@ impl PermissionsStore for MySqlPool {
             .get_conn()
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        conn.exec_drop(
+        let mut tx = conn
+            .start_transaction(mysql_async::TxOpts::default())
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        tx.exec_drop(
             mysql_query("delete-event-dead-letters-of-subscription")?,
             (id,),
         )
         .await
         .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        conn.exec_drop(mysql_query("delete-event-subscription")?, (id,))
+        tx.exec_drop(mysql_query("delete-event-subscription")?, (id,))
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        Ok(conn.affected_rows() > 0)
+        let deleted = tx.affected_rows() > 0;
+        tx.commit()
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        Ok(deleted)
     }
 
     async fn insert_event_dead_letter(

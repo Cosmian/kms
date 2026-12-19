@@ -1149,7 +1149,8 @@ Options:
 
       --events-webhook-url <EVENTS_WEBHOOK_URLS>
           Webhook URLs that receive every event, in addition to the subscriptions created
-          through the API. Payloads are signed with the signing secret itself.
+          through the API. The `n`-th URL (from 0) is signed with
+          `HMAC-SHA256(signing secret, "cosmian-kms-events-v1:config:<n>")`.
 
           [env: KMS_EVENTS_WEBHOOK_URL=]
 
@@ -1166,7 +1167,7 @@ Options:
           [default: 5]
 
       --events-retry-initial-delay-ms <EVENTS_RETRY_INITIAL_DELAY_MS>
-          Delay before the first retry (milliseconds); it doubles on every retry, up to 60 s.
+          Delay before the first retry (milliseconds); it doubles on every retry, up to 5 minutes.
 
           [env: KMS_EVENTS_RETRY_INITIAL_DELAY_MS=]
           [default: 1000]

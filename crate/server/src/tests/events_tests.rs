@@ -14,7 +14,7 @@ use actix_web::{test::TestRequest, web::Data};
 use cosmian_kms_access::events::{
     CreateEventSubscription, CreatedEventSubscription, EventSubscription,
 };
-use cosmian_kms_interfaces::EventSubscriptionRow;
+use cosmian_kms_interfaces::{EventDeadLetterRow, EventSubscriptionRow};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{RevocationReason, RevocationReasonCode},
     kmip_2_1::{
@@ -475,7 +475,8 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
                     .app_data(Data::from($kms.clone()))
                     .service(routes::create_subscription)
                     .service(routes::list_subscriptions)
-                    .service(routes::delete_subscription),
+                    .service(routes::delete_subscription)
+                    .service(routes::delete_dead_letter),
             )
             .await
         };
@@ -489,6 +490,24 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
             })
             .to_request()
     };
+
+    // Events disabled: refused before the role check.
+    let kms = Box::pin(test_kms_with_config(https_clap_config())).await?;
+    let app = app!(kms);
+    let response = actix_web::test::call_service(
+        &app,
+        TestRequest::get().uri("/events/subscriptions").to_request(),
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        actix_web::http::StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let body = actix_web::test::read_body(response).await;
+    assert!(
+        String::from_utf8_lossy(&body).contains("not enabled"),
+        "{body:?}"
+    );
 
     // Not a Crypto Officer.
     let mut conf = events_config(None);
@@ -548,6 +567,38 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
     );
     assert_eq!(
         actix_web::test::call_service(&app, delete()).await.status(),
+        actix_web::http::StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    // A dead letter is deleted once.
+    kms.database
+        .insert_event_dead_letter(
+            &EventDeadLetterRow {
+                id: "dead-letter-1".to_owned(),
+                subscription_id: "config:0".to_owned(),
+                event: "{}".to_owned(),
+                attempts: 3,
+                last_error: "timeout".to_owned(),
+                failed_at: 1,
+            },
+            0,
+        )
+        .await?;
+    let delete_dead_letter = || {
+        TestRequest::delete()
+            .uri("/events/dead_letters/dead-letter-1")
+            .to_request()
+    };
+    assert!(
+        actix_web::test::call_service(&app, delete_dead_letter())
+            .await
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        actix_web::test::call_service(&app, delete_dead_letter())
+            .await
+            .status(),
         actix_web::http::StatusCode::UNPROCESSABLE_ENTITY
     );
     Ok(())

@@ -10,7 +10,7 @@ pub const EVENT_TYPE_PREFIX: &str = "com.cosmian.kms.object.";
 /// A lifecycle event published by the server.
 ///
 /// A non-compromise `Revoke` moves the object to `Deactivated` (the KMIP way to disable a key)
-/// and is reported as [`EventType::Revoked`] with `state = "Deactivated"`.
+/// and is reported as [`EventType::Revoked`]; `data.reason_code` carries the revocation reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventType {
@@ -20,7 +20,7 @@ pub enum EventType {
     Activated,
     /// An object was replaced by a new version (`ReKey`, auto-rotation).
     Rotated,
-    /// An object was revoked (`state` is `Deactivated` or `Compromised`).
+    /// An object was revoked (`data.reason_code` is the KMIP revocation reason code).
     Revoked,
     /// An object was destroyed.
     Destroyed,
@@ -129,7 +129,7 @@ pub struct CreatedEventSubscription {
 pub struct EventDeadLetter {
     /// Dead letter identifier.
     pub id: String,
-    /// The subscription (`config-<n>` for a webhook of the server configuration).
+    /// The subscription (`config:<n>` for a webhook of the server configuration).
     pub subscription_id: String,
     /// The undelivered `CloudEvents` document.
     pub event: serde_json::Value,

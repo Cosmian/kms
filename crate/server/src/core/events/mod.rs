@@ -144,7 +144,13 @@ impl KMS {
         actor: &UserId,
     ) -> Option<EventDraft> {
         self.events.get()?;
-        let tags = self.database.retrieve_tags(owm.id()).await.ok()?;
+        // A failed tag read must not drop the event: the dispatcher leaves `tags` out.
+        let tags = self
+            .database
+            .retrieve_tags(owm.id())
+            .await
+            .ok()
+            .map(|tags| tags.into_iter().collect());
         Some(EventDraft {
             event_type,
             uid: owm.id().to_owned(),
@@ -154,7 +160,7 @@ impl KMS {
                 .attributes()
                 .cryptographic_algorithm
                 .map(|a| format!("{a:?}")),
-            tags: Some(tags.into_iter().collect()),
+            tags,
             details: Map::new(),
         })
     }

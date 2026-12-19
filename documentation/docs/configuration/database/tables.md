@@ -9,7 +9,7 @@ The Redis-with-Findex backend does not use relational tables; see [Redis with Fi
 
 ## Overview
 
-The KMS object-store schema has ten tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
+The KMS object-store schema has thirteen tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
 
 | Table | Purpose |
 | ----- | ------- |
@@ -413,6 +413,8 @@ enabled (see [Event notifications](../event-notifications.md)).
 
 The Redis-with-Findex backend stores the same documents in the hashes `events:subscriptions` and
 `events:dead_letters` (field = `id`, value = JSON).
+
+**Replication.** Both tables are ordinary `public` tables with a primary key:
 
 - PostgreSQL with Spock (multi-region): both tables are in the replication set created by
   `spock.repset_add_all_tables('default', ARRAY['public'])`, so a subscription made in one region applies

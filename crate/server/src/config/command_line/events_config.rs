@@ -33,7 +33,8 @@ pub struct EventsConfig {
     pub events_signing_secret: Option<String>,
 
     /// Webhook URLs that receive every event, in addition to the subscriptions created
-    /// through the API. Payloads are signed with the signing secret itself.
+    /// through the API. The `n`-th URL (from 0) is signed with
+    /// `HMAC-SHA256(signing secret, "cosmian-kms-events-v1:config:<n>")`.
     #[clap(
         long = "events-webhook-url",
         env = "KMS_EVENTS_WEBHOOK_URL",
@@ -64,7 +65,7 @@ pub struct EventsConfig {
     #[serde(rename = "max_attempts")]
     pub events_max_attempts: u32,
 
-    /// Delay before the first retry (milliseconds); it doubles on every retry, up to 60 s.
+    /// Delay before the first retry (milliseconds); it doubles on every retry, up to 5 minutes.
     #[clap(
         long = "events-retry-initial-delay-ms",
         env = "KMS_EVENTS_RETRY_INITIAL_DELAY_MS",

@@ -39,6 +39,8 @@ async fn test_events_subscription_lifecycle() {
             "revoked",
             "--event-type",
             "destroyed",
+            "--object-type",
+            "SymmetricKey",
             "--tag",
             "cli-test",
         ],
@@ -55,15 +57,21 @@ async fn test_events_subscription_lifecycle() {
     assert!(ok, "{out}");
     assert!(out.contains(&id) && out.contains("kms-cli-test"), "{out}");
     assert!(out.contains("revoked") && out.contains("cli-test"), "{out}");
+    assert!(out.contains("SymmetricKey"), "{out}");
     assert!(!out.to_lowercase().contains("signing_secret"), "{out}");
 
     let (ok, out) = ckms(&co, &["events", "dead-letters", "list"]);
     assert!(ok, "{out}");
+    let (ok, out) = ckms(&co, &["events", "dead-letters", "delete", "no-such-id"]);
+    assert!(!ok && out.contains("dead letter no-such-id"), "{out}");
 
     let (ok, out) = ckms(&co, &["events", "unsubscribe", &id]);
     assert!(ok, "{out}");
     let (ok, out) = ckms(&co, &["events", "unsubscribe", &id]);
-    assert!(!ok, "deleting twice must fail: {out}");
+    assert!(
+        !ok && out.contains(&format!("subscription {id}")),
+        "deleting twice must fail: {out}"
+    );
     let (ok, out) = ckms(&co, &["events", "list"]);
     assert!(ok && !out.contains(&id), "{out}");
 }
@@ -74,14 +82,23 @@ async fn test_events_subscription_lifecycle() {
 async fn test_events_subscribe_rejects_unsafe_input() {
     let ctx = start_default_test_kms_server_with_events().await;
     let co = load_client_config("cert_owner.toml", ctx);
-    for url in [
-        "http://events.example.com/hook",
-        "https://169.254.169.254/latest",
-        "https://localhost/hook",
-        "https://user:pw@events.example.com/hook",
+    for (url, reason) in [
+        ("http://events.example.com/hook", "the scheme must be https"),
+        (
+            "https://169.254.169.254/latest",
+            "private, loopback, link-local or internal",
+        ),
+        (
+            "https://localhost/hook",
+            "private, loopback, link-local or internal",
+        ),
+        (
+            "https://user:pw@events.example.com/hook",
+            "credentials in the URL are not allowed",
+        ),
     ] {
         let (ok, out) = ckms(&co, &["events", "subscribe", "--url", url]);
-        assert!(!ok, "{url} must be refused: {out}");
+        assert!(!ok && out.contains(reason), "{url} must be refused: {out}");
     }
     let (ok, out) = ckms(
         &co,

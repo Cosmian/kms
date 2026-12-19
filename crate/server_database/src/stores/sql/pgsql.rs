@@ -2534,20 +2534,19 @@ impl PermissionsStore for PgPool {
     }
 
     async fn delete_event_subscription(&self, id: &str) -> InterfaceResult<bool> {
-        pg_retry!(self.pool, |client| {
-            client
-                .execute(
-                    pgsql_query("delete-event-dead-letters-of-subscription")?,
-                    &[&id],
-                )
-                .await
-                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-            let deleted = client
+        async fn transact(tx: &deadpool_postgres::Transaction<'_>, id: &str) -> DbResult<bool> {
+            tx.execute(
+                pgsql_query("delete-event-dead-letters-of-subscription")?,
+                &[&id],
+            )
+            .await?;
+            Ok(tx
                 .execute(pgsql_query("delete-event-subscription")?, &[&id])
-                .await
-                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-            Ok(deleted > 0)
-        })
+                .await?
+                > 0)
+        }
+
+        pg_retry_tx!(self.pool, |tx| transact(&tx, id).await)
     }
 
     async fn insert_event_dead_letter(
