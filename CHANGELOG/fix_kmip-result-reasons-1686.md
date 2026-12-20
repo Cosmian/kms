@@ -18,4 +18,4 @@
 - The export form's checkbox, relabelled "Allow destroyed objects", is now sent with the request: without it the export uses KMIP Get (revoked keys export, destroyed ones fail with `Object_Destroyed`), with it KMIP Export. AWS and Azure BYOK exports refuse a key that is not Active, as `ckms` does ([#1686](https://github.com/Cosmian/kms/issues/1686)).
 
 ### PKCS#11
-- The PKCS#11 provider no longer lists revoked (Deactivated or Compromised) certificates, secret data and disk-encryption keys, now that KMIP Get returns Deactivated objects (Compromised ones used to be listed) ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+- The PKCS#11 provider no longer lists revoked (Deactivated or Compromised) certificates, secret data and disk-encryption keys, now that KMIP Get returns Deactivated objects (Compromised ones used to be listed), and no longer finds them by id either ([#1686](https://github.com/Cosmian/kms/issues/1686)).

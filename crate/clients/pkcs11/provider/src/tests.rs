@@ -4,7 +4,7 @@ use ckms::{
     config::{CKMS_CONF_ENV, ClientConfig},
     reexport::cosmian_kms_cli_actions::reexport::{
         cosmian_kmip::{
-            kmip_0::kmip_types::State,
+            kmip_0::kmip_types::{ErrorReason, State},
             kmip_2_1::{
                 extra::VENDOR_ID_COSMIAN,
                 kmip_attributes::Attributes,
@@ -65,7 +65,7 @@ use crate::{
     error::{Pkcs11Error, result::Pkcs11Result},
     kms_object::{
         batch_export_skipping_denied, get_kms_disk_encryption_data_objects,
-        get_kms_disk_encryption_data_objects_async, kms_import_object_async,
+        get_kms_disk_encryption_data_objects_async, get_kms_object, kms_import_object_async,
         kms_import_symmetric_key_async, kms_revoke_object_async,
     },
 };
@@ -356,9 +356,9 @@ fn test_listing_skips_revoked_objects() -> Pkcs11Result<()> {
     const TAG: &str = "revoked-listing-test";
     log_init(None);
     let rt = tokio::runtime::Runtime::new()?;
-    let client = rt.block_on(async {
+    let (client, active_id, revoked_id) = rt.block_on(async {
         let client = start_default_test_kms_server().await.get_owner_client();
-        client
+        let active_id = client
             .create(requests::symmetric_key_create_request(
                 VENDOR_ID_COSMIAN,
                 None,
@@ -368,7 +368,9 @@ fn test_listing_skips_revoked_objects() -> Pkcs11Result<()> {
                 false,
                 None,
             )?)
-            .await?;
+            .await?
+            .unique_identifier
+            .to_string();
         let revoked_id = client
             .create(requests::symmetric_key_create_request(
                 VENDOR_ID_COSMIAN,
@@ -383,7 +385,7 @@ fn test_listing_skips_revoked_objects() -> Pkcs11Result<()> {
             .unique_identifier
             .to_string();
         kms_revoke_object_async(&client, &revoked_id).await?;
-        Ok::<_, Pkcs11Error>(client)
+        Ok::<_, Pkcs11Error>((client, active_id, revoked_id))
     })?;
 
     let labels: Vec<String> =
@@ -398,6 +400,21 @@ fn test_listing_skips_revoked_objects() -> Pkcs11Result<()> {
     assert!(
         labels.contains(&"active-vol".to_owned()),
         "an active key must be listed, got {labels:?}"
+    );
+
+    // a lookup by id refuses the revoked key too
+    get_kms_object(&client, &active_id, KeyFormatType::Raw)?;
+    let revoked = get_kms_object(&client, &revoked_id, KeyFormatType::Raw);
+    assert!(
+        matches!(
+            revoked,
+            Err(Pkcs11Error::KmipError(
+                ErrorReason::Wrong_Key_Lifecycle_State,
+                _
+            ))
+        ),
+        "a revoked key must not be found by id, got {:?}",
+        revoked.map(|o| o.remote_id)
     );
     Ok(())
 }
