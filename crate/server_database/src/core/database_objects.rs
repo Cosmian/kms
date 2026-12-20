@@ -7,14 +7,14 @@ use std::{
 
 use cosmian_kmip::{
     kmip_0::kmip_types::{ErrorReason, State},
-    kmip_2_1::{kmip_attributes::Attributes, kmip_objects::Object},
+    kmip_2_1::{kmip_attributes::Attributes, kmip_objects::Object, kmip_types::RotateName},
 };
 use cosmian_kms_interfaces::{
     AtomicOperation, FindOptions, GCM_MAX_INVOCATIONS, ObjectHandle, ObjectWithMetadata,
     ObjectsStore, UserId,
 };
 use cosmian_logger::warn;
-use time::Date;
+use time::OffsetDateTime;
 
 use crate::{
     Database,
@@ -224,7 +224,7 @@ impl Database {
                 Ok(db.create(uid, owner, object, attributes, tags).await?)
             })
             .await?;
-        if let Some(name) = attributes.rotate_name.as_deref() {
+        if let Some(name) = attributes.rotate_name.as_ref().and_then(RotateName::value) {
             self.rotate_name_cache.invalidate_name(name);
         }
         Ok(uid)
@@ -415,8 +415,10 @@ impl Database {
         .await?;
         // Invalidate the object cache since attributes or key material may have changed.
         self.object_cache.invalidate(uid).await;
-        self.rotate_name_cache
-            .invalidate_member(uid, attributes.rotate_name.as_deref());
+        self.rotate_name_cache.invalidate_member(
+            uid,
+            attributes.rotate_name.as_ref().and_then(RotateName::value),
+        );
         // Validate the unwrapped cache: if the object fingerprint changed (e.g. a
         // re-wrap), evict the stale unwrapped entry so the next get_unwrapped call
         // performs a fresh unwrap instead of returning stale key material.
@@ -439,6 +441,13 @@ impl Database {
             self.delete_gcm_invocations(uid).await?;
         }
         Ok(())
+    }
+
+    /// The store that keeps the AES-GCM invocation counters: always the default one. A store
+    /// of a prefixed UID (an HSM) keeps no count of its own, yet its keys used by the KMS
+    /// (`hsm_transport_key`) still need the cap of NIST SP 800-38D §8.3.
+    async fn gcm_counter_store(&self) -> DbResult<Arc<dyn ObjectsStore + Sync + Send>> {
+        self.get_object_store("").await
     }
 
     fn gcm_leases(&self) -> MutexGuard<'_, HashMap<String, u64>> {
@@ -472,7 +481,7 @@ impl Database {
         let missing = invocations - leased;
         let reserved = self
             .record("reserve_gcm_invocations", async move {
-                let db = self.get_object_store(uid).await?;
+                let db = self.gcm_counter_store().await?;
                 // Lease a whole block; near the cap, fall back to exactly what is missing.
                 if db
                     .reserve_gcm_invocations(uid, missing.saturating_add(GCM_LEASE_BLOCK - 1))
@@ -511,7 +520,7 @@ impl Database {
     /// still holds in its lease (the leases of other nodes count as handed out).
     pub async fn gcm_invocations(&self, uid: &str) -> DbResult<u64> {
         let stored = self
-            .get_object_store(uid)
+            .gcm_counter_store()
             .await?
             .reserve_gcm_invocations(uid, 0)
             .await?
@@ -522,7 +531,7 @@ impl Database {
     /// Forget the AES-GCM invocation count of a destroyed key.
     async fn delete_gcm_invocations(&self, uid: &str) -> DbResult<()> {
         self.gcm_leases().remove(uid);
-        let db = self.get_object_store(uid).await?;
+        let db = self.gcm_counter_store().await?;
         Ok(db.delete_gcm_invocations(uid).await?)
     }
 
@@ -605,6 +614,43 @@ impl Database {
                 results.extend(db.list_uids_for_tags(tags).await?);
             }
             Ok(results)
+        })
+        .await
+    }
+
+    /// Reserve a NIST800-108-C derivation tuple in the main database (see
+    /// [`ObjectsStore::reserve_derivation`]): the master keys live in an HSM store, which keeps
+    /// no reservations. `true` when newly reserved, `false` when already reserved.
+    pub async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> DbResult<bool> {
+        self.record("reserve_derivation", async move {
+            let db = self.get_object_store("").await?;
+            Ok(db
+                .reserve_derivation(master_uid, keyset_base, label_digest, length_bits, counter)
+                .await?)
+        })
+        .await
+    }
+
+    /// The highest derivation counter reserved in the main database for the keyset, label
+    /// digest and length (see [`ObjectsStore::max_derivation_counter`]).
+    pub async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> DbResult<Option<u32>> {
+        self.record("max_derivation_counter", async move {
+            let db = self.get_object_store("").await?;
+            Ok(db
+                .max_derivation_counter(keyset_base, label_digest, length_bits)
+                .await?)
         })
         .await
     }
@@ -904,21 +950,40 @@ impl Database {
         Ok(())
     }
 
-    /// Rewrite the PKCS#11 rotation dates on an HSM key identified by `uid`.
+    /// Persist the KMS auto-rotation schedule of an HSM key identified by `uid`.
     ///
     /// Routes to the object store responsible for `uid`. SQL stores silently ignore this.
-    pub async fn set_key_rotation_dates(
+    pub async fn set_key_rotation_schedule(&self, uid: &str, interval_days: u32) -> DbResult<()> {
+        let store = self.get_object_store(uid).await?;
+        store.set_key_rotation_schedule(uid, interval_days).await?;
+        self.object_cache.invalidate(uid).await;
+        Ok(())
+    }
+
+    /// Store the Activation / Deactivation Date of an HSM key identified by `uid`
+    /// (`CKA_START_DATE` / `CKA_END_DATE`). Only the `Some` dates are written.
+    ///
+    /// Routes to the object store responsible for `uid`. SQL stores silently ignore this.
+    pub async fn set_key_validity_dates(
         &self,
         uid: &str,
-        start_date: Option<Date>,
-        end_date: Option<Date>,
+        activation: Option<OffsetDateTime>,
+        deactivation: Option<OffsetDateTime>,
     ) -> DbResult<()> {
         let store = self.get_object_store(uid).await?;
         store
-            .set_key_rotation_dates(uid, start_date, end_date)
+            .set_key_validity_dates(uid, activation, deactivation)
             .await?;
         self.object_cache.invalidate(uid).await;
         Ok(())
+    }
+
+    /// Whether the object store responsible for `uid` can persist validity dates itself.
+    pub async fn supports_key_validity_dates(&self, uid: &str) -> DbResult<bool> {
+        Ok(self
+            .get_object_store(uid)
+            .await?
+            .supports_key_validity_dates())
     }
 
     /// Perform an atomic set of operations on the database.
@@ -984,7 +1049,8 @@ impl Database {
             let evicted = match op {
                 AtomicOperation::Create((uid, _owner, object, attributes, ..)) => {
                     self.object_cache.invalidate(uid).await;
-                    if let Some(name) = attributes.rotate_name.as_deref() {
+                    if let Some(name) = attributes.rotate_name.as_ref().and_then(RotateName::value)
+                    {
                         self.rotate_name_cache.invalidate_name(name);
                     }
                     self.unwrapped_cache.validate_cache(uid, object).await
@@ -993,8 +1059,10 @@ impl Database {
                 | AtomicOperation::UpdateObjectIfVersion((uid, object, attributes, ..))
                 | AtomicOperation::Upsert((uid, object, attributes, ..)) => {
                     self.object_cache.invalidate(uid).await;
-                    self.rotate_name_cache
-                        .invalidate_member(uid, attributes.rotate_name.as_deref());
+                    self.rotate_name_cache.invalidate_member(
+                        uid,
+                        attributes.rotate_name.as_ref().and_then(RotateName::value),
+                    );
                     self.unwrapped_cache.validate_cache(uid, object).await
                 }
                 AtomicOperation::CompareAndSwapObject {
@@ -1004,8 +1072,10 @@ impl Database {
                     ..
                 } => {
                     self.object_cache.invalidate(uid).await;
-                    self.rotate_name_cache
-                        .invalidate_member(uid, attributes.rotate_name.as_deref());
+                    self.rotate_name_cache.invalidate_member(
+                        uid,
+                        attributes.rotate_name.as_ref().and_then(RotateName::value),
+                    );
                     self.unwrapped_cache
                         .validate_cache(uid, object.as_ref())
                         .await
@@ -1055,22 +1125,6 @@ impl Database {
     }
 }
 
-/// Extract the X.509 serial number from a KMS `Object` (`None` if not a certificate or not valid DER).
-///
-/// Returns the serial exactly as OpenSSL's `BN_bn2hex` prints it, so it matches the OCSP layer's serial tags.
-pub(crate) fn extract_serial_hex_from_object(object: &Object) -> Option<String> {
-    let cert_bytes = match object {
-        Object::Certificate(c) => &c.certificate_value,
-        _ => return None,
-    };
-    let serial = openssl::x509::X509::from_der(cert_bytes)
-        .ok()?
-        .serial_number()
-        .to_bn()
-        .ok()?;
-    serial.to_hex_str().ok().map(|hex| hex.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
@@ -1094,9 +1148,10 @@ mod tests {
     use tempfile::TempDir;
     use time::OffsetDateTime;
 
-    use super::{Database, GCM_LEASE_BLOCK, Object, extract_serial_hex_from_object};
+    use super::{Database, GCM_LEASE_BLOCK, Object};
     use crate::core::{
         DbMetricsRecorder, MainDbKind, MainDbParams, database_objects::reject_reserved_uid,
+        extract_serial_hex_from_object,
     };
 
     async fn test_db() -> (Database, TempDir) {
@@ -1138,6 +1193,30 @@ mod tests {
         assert_eq!(db.gcm_invocations(uid).await.expect("count"), 100);
         db.delete_gcm_invocations(uid).await.expect("delete");
         assert_eq!(db.gcm_invocations(uid).await.expect("count"), 0);
+    }
+
+    /// A key of a prefixed (HSM) store is counted in the default store and capped: the HSM store
+    /// itself keeps no count. The counter also survives the startup purge of orphan counters.
+    #[tokio::test]
+    async fn test_gcm_invocations_of_prefixed_store_are_counted_and_capped() {
+        let (db, _tmp) = test_db().await;
+        let real = db.get_object_store("").await.expect("default store");
+        db.register_objects_store("hsm::fake", Arc::new(FailingGcmCleanupStore(real, false)))
+            .await;
+        let uid = "hsm::fake::1::aes";
+        db.reserve_gcm_invocations(uid, 3).await.expect("reserve");
+        assert_eq!(db.gcm_invocations(uid).await.expect("count"), 3);
+        db.reserve_gcm_invocations(uid, super::GCM_MAX_INVOCATIONS)
+            .await
+            .expect_err("the cap must refuse");
+        let default_store = db.get_object_store("").await.expect("default store");
+        assert!(
+            default_store
+                .reserve_gcm_invocations(uid, 0)
+                .await
+                .expect("count")
+                .is_some_and(|stored| stored >= 3)
+        );
     }
 
     /// Direct unit coverage of the reserved-uid check (issue #909).

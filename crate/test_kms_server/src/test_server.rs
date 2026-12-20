@@ -919,7 +919,19 @@ pub(crate) async fn cleanup_hsm_slot_objects(client: &KmsClient) {
 /// Returns an error if the server fails to start or `HSM_SLOT_ID` is missing or invalid.
 pub async fn start_default_test_kms_server_with_hsm_for_vectors()
 -> Result<TestsContext, KmsClientError> {
-    let slot = get_hsm_slot_id()?;
+    start_hsm_server_without_kek(vec![get_hsm_slot_id()?]).await
+}
+
+/// Like [`start_default_test_kms_server_with_hsm_for_vectors`], with the HSM slots `HSM_SLOT_ID`
+/// and `HSM_SLOT_ID_2` of the same model, for key distribution between two HSMs.
+///
+/// # Errors
+/// Returns an error if the server fails to start or a slot variable is missing or invalid.
+pub async fn start_test_kms_server_with_two_hsm_slots() -> Result<TestsContext, KmsClientError> {
+    start_hsm_server_without_kek(vec![get_hsm_slot_id()?, env_slot_id("HSM_SLOT_ID_2")?]).await
+}
+
+async fn start_hsm_server_without_kek(slots: Vec<usize>) -> Result<TestsContext, KmsClientError> {
     let model = get_hsm_model();
     let password = get_hsm_password();
     // Use a unique directory for workspace/tmp (certs, temp files) but a
@@ -944,8 +956,8 @@ pub async fn start_default_test_kms_server_with_hsm_for_vectors()
     let config_path = hsm_config_path("hsm_kek.toml");
     let (mut config, listeners) = load_test_config_from_toml(&config_path)?;
     config.hsm.hsm_model = model;
-    config.hsm.hsm_slot = vec![slot];
-    config.hsm.hsm_password = vec![password];
+    config.hsm.hsm_password = vec![password; slots.len()];
+    config.hsm.hsm_slot = slots;
     config.db.sqlite_path = stable_db_path;
     config.db.clear_database = false;
     config.workspace.root_data_path = workspace_dir.join("workspace");

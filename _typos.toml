@@ -12,6 +12,8 @@ vas = "vas"
 passin = "passin"
 typ = "typ"
 TOI = "TOI"
+# Dell SADE (Unity log c4_sade_sm.log)
+sade = "sade"
 Hashi = "Hashi"
 # SAP ASE installer feature id (CHOSEN_FEATURE_LIST=fase_srv,...), not a typo of "phase".
 fase = "fase"

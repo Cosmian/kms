@@ -102,6 +102,9 @@ The following table shows operation support across all KMIP versions.
   (else `Invalid Ticket`). Delegated Login (rights-restricted tickets) is not supported.
 - A Request Message carrying a Hashed Password credential is refused with `Feature Not Supported`:
   the server holds no client password and cannot return the Server Hashed Password.
+- A KMIP 2.x Request Message carrying `Asynchronous Indicator = Mandatory` is refused with
+  `Feature Not Supported` (without consuming `Login` tickets), since asynchronous operations
+  (`Poll`, `Cancel`) are not implemented; `Optional` and `Prohibited` execute synchronously.
 - **Set Constraints** replaces the server-wide constraint set; a request without Constraints
   clears it. **Get Constraints** returns it as set. When roles are configured, only Crypto
   Officers may set constraints; otherwise any authenticated user may.
@@ -192,7 +195,7 @@ The following table shows transparent key structure support across all KMIP vers
 | --------- | :-----: | :-----: | :-----: | :-----: | :-----: | :-----: | :-----: |
 | Symmetric Key            |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | DSA Private Key          |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| DSA Public Key           |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
+| DSA Public Key           |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | RSA Private Key          |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | RSA Public Key           |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | DH Private Key           |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
@@ -206,7 +209,7 @@ The following table shows transparent key structure support across all KMIP vers
 | ECMQV Private Key        |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |   N/A   |   N/A   |
 | ECMQV Public Key         |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |   N/A   |   N/A   |
 
-Note: EC/ECDSA/ECDH support is present; DH/DSA/ECMQV are not implemented.
+Note: EC/ECDSA/ECDH and transparent DSA structures are supported; DH and ECMQV are not implemented.
 
 ### Attributes
 
@@ -289,7 +292,17 @@ Notes:
 - "Vendor Attributes" are available via the Cosmian vendor namespace and are accessible via GetAttributes.
 - `AlwaysSensitive`, `NeverExtractable`, `Extractable`, and `Sensitive` were introduced in **KMIP 1.4**
   and must not appear in responses to KMIP 1.0–1.3 clients (the server enforces this automatically).
-- `Rotate*` attributes were introduced in **KMIP 2.1**.
+- `Rotate*` attributes were introduced in **KMIP 2.1** and are automatically omitted from
+  responses to KMIP 2.0 clients.
+- `Rotate Name` uses the KMIP 2.1 §4.53 structure (`Rotate Name Value` and `Rotate Name Type`)
+  with `Uninterpreted Text String` (`Rotate Name Type` = `URI` is refused with
+  `Feature Not Supported` when written, and a `Locate` filter with `URI` matches no object). A
+  `Locate` filter may omit `Rotate Name Value` (§6.1.28) and then matches every object that has a
+  rotate name; on Redis-with-Findex such a type-only filter has no index entry and must be
+  combined with another attribute filter. A `Rotate Name` without value is refused when written
+  (`Invalid Attribute Value`). On SQL backends the rotate name of a generation-0 object must equal
+  its `Unique Identifier`; on HSM backends it must equal the key's base UID (`hsm::<slot>::<id>`),
+  and `@` is reserved for generation addressing.
 - A key registered without its Key Value gets `Key Value Present` = false and keeps its
   `Key Value Location` (one instance); Get returns it as registered, and a Get or Export asking
   for a Key Format Type or key wrapping fails with `Key Value Not Present`.

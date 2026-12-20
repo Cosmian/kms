@@ -13,6 +13,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -130,31 +131,55 @@
   <g id="labels">
     <text class="nt" x="410" y="146" text-anchor="middle">Secret creation (Encrypt)</text>
     <text class="lbl" x="164.0" y="180" text-anchor="middle">kubectl create secret</text>
+    <circle cx="60" cy="188" r="10" fill="#f14611"/>
+    <text class="num" x="60" y="192" text-anchor="middle">1</text>
     <text class="lbl" x="328.0" y="224" text-anchor="middle">gRPC EncryptRequest</text>
     <text class="lbl" x="328.0" y="240" text-anchor="middle">(plaintext DEK)</text>
+    <circle cx="224" cy="248" r="10" fill="#f14611"/>
+    <text class="num" x="224" y="252" text-anchor="middle">2</text>
     <text class="lbl" x="492.0" y="284" text-anchor="middle">KMIP Encrypt</text>
     <text class="lbl" x="492.0" y="300" text-anchor="middle">(KEK UID + plaintext)</text>
+    <circle cx="388" cy="308" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="312" text-anchor="middle">3</text>
     <rect x="397.3" y="331" width="189.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="492" y="344" text-anchor="middle">ciphertext + IV + AEAD tag</text>
-    <rect x="254" y="375" width="148" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="328" y="388" text-anchor="middle">gRPC EncryptResponse</text>
-    <rect x="202.25" y="391" width="251.5" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="328" y="404" text-anchor="middle">(ciphertext · key_id · annotations)</text>
+    <circle cx="596" cy="352" r="10" fill="#f14611"/>
+    <text class="num" x="596" y="356" text-anchor="middle">4</text>
+    <rect x="254" y="369" width="148" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="328" y="382" text-anchor="middle">gRPC EncryptResponse</text>
+    <rect x="202.25" y="385" width="251.5" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="328" y="398" text-anchor="middle">(ciphertext · key_id · annotations)</text>
+    <circle cx="432" cy="412" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="416" text-anchor="middle">5</text>
     <text class="lbl" x="492.0" y="448" text-anchor="middle">store k8s:enc:kms:v2:cosmian-kms:</text>
     <text class="lbl" x="492.0" y="464" text-anchor="middle">+ ciphertext</text>
+    <circle cx="224" cy="472" r="10" fill="#f14611"/>
+    <text class="num" x="224" y="476" text-anchor="middle">6</text>
     <text class="nt" x="410" y="526" text-anchor="middle">Secret retrieval (Decrypt)</text>
     <text class="lbl" x="164.0" y="560" text-anchor="middle">kubectl get secret</text>
+    <circle cx="60" cy="568" r="10" fill="#f14611"/>
+    <text class="num" x="60" y="572" text-anchor="middle">7</text>
     <rect x="257.45" y="591" width="141.1" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="328" y="604" text-anchor="middle">gRPC DecryptRequest</text>
     <rect x="233.3" y="607" width="189.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="328" y="620" text-anchor="middle">(ciphertext + annotations)</text>
+    <circle cx="224" cy="628" r="10" fill="#f14611"/>
+    <text class="num" x="224" y="632" text-anchor="middle">8</text>
     <rect x="373.15" y="651" width="237.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="492" y="664" text-anchor="middle">KMIP Decrypt (key_id + ciphertext</text>
     <rect x="431.8" y="667" width="120.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="492" y="680" text-anchor="middle">+ IV + AEAD tag)</text>
+    <circle cx="388" cy="688" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="692" text-anchor="middle">9</text>
     <text class="lbl" x="492.0" y="724" text-anchor="middle">plaintext DEK</text>
+    <circle cx="596" cy="732" r="10" fill="#f14611"/>
+    <text class="num" x="596" y="736" text-anchor="middle">10</text>
     <text class="lbl" x="328.0" y="768" text-anchor="middle">gRPC DecryptResponse</text>
     <text class="lbl" x="328.0" y="784" text-anchor="middle">(plaintext DEK)</text>
+    <circle cx="432" cy="792" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="796" text-anchor="middle">11</text>
     <text class="lbl" x="164.0" y="828" text-anchor="middle">Decrypted Secret</text>
+    <circle cx="268" cy="836" r="10" fill="#f14611"/>
+    <text class="num" x="268" y="840" text-anchor="middle">12</text>
   </g>
 </svg>

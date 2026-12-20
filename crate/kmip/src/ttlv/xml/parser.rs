@@ -155,10 +155,22 @@ impl KmipXmlDoc {
     }
 }
 
-fn substitute_placeholders(raw: &str) -> Result<String, KmipError> {
-    // Normalize timestamps: replace $NOW-<delta> first, then plain $NOW.
-    let mut out = re_now_delta()?.replace_all(raw, "0").into_owned();
-    out = out.replace("$NOW", "0");
+/// Resolve the vector placeholders.
+///
+/// `now` is the current UNIX time for request messages: `$NOW-20` becomes `<now>-20`, which the
+/// `DateTime` deserializer evaluates, so a request range really brackets the current time.
+/// Responses pass `None`: `$NOW` collapses to the UNIX epoch, the marker the comparator reads
+/// as "any date present".
+fn substitute_placeholders(raw: &str, now: Option<i64>) -> Result<String, KmipError> {
+    let out = if let Some(now) = now {
+        raw.replace("$NOW", &now.to_string())
+    } else {
+        // Replace $NOW-<delta> first, then plain $NOW.
+        re_now_delta()?
+            .replace_all(raw, "0")
+            .into_owned()
+            .replace("$NOW", "0")
+    };
     // Deterministic unique identifiers.
     Ok(re_uid()?
         .replace_all(&out, |caps: &regex::Captures| {
@@ -172,8 +184,8 @@ fn xml_fragment_to_ttlv(fragment: &str) -> Result<TTLV, KmipError> {
     TTLVXMLDeserializer::from_xml(fragment)
 }
 
-fn normalize_fragment(fragment: &str) -> Result<String, KmipError> {
-    let mut substituted = substitute_placeholders(fragment)?;
+fn normalize_fragment(fragment: &str, now: Option<i64>) -> Result<String, KmipError> {
+    let mut substituted = substitute_placeholders(fragment, now)?;
 
     // Inject structure type hints if absent
     for (tag, re) in STRUCTURAL_TAG_REGEXES.iter() {
@@ -204,12 +216,15 @@ pub(crate) fn parse_message_ttlvs(xml: &str) -> Result<Vec<TTLV>, KmipError> {
     let mut depth: i32 = 0;
     let mut capturing = false;
     let mut current = String::new();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let mut is_request = false;
 
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 let name = e.name().as_ref().to_owned();
                 if !capturing && (name == "RequestMessage" || name == "ResponseMessage") {
+                    is_request = name == "RequestMessage";
                     capturing = true;
                     depth = 0;
                     current.clear();
@@ -222,9 +237,10 @@ pub(crate) fn parse_message_ttlvs(xml: &str) -> Result<Vec<TTLV>, KmipError> {
             Ok(Event::Empty(e)) => {
                 let name = e.name().as_ref().to_owned();
                 if !capturing && (name == "RequestMessage" || name == "ResponseMessage") {
+                    is_request = name == "RequestMessage";
                     current.clear();
                     reconstruct_tag(&name, e.attributes(), true, &mut current);
-                    let normalized = normalize_fragment(&current)?;
+                    let normalized = normalize_fragment(&current, is_request.then_some(now))?;
                     ttlvs.push(xml_fragment_to_ttlv(&normalized)?);
                     current.clear();
                 } else if capturing {
@@ -245,7 +261,7 @@ pub(crate) fn parse_message_ttlvs(xml: &str) -> Result<Vec<TTLV>, KmipError> {
                     let _ = write!(&mut current, "</{name}>");
                     depth -= 1;
                     if depth == 0 {
-                        let normalized = normalize_fragment(&current)?;
+                        let normalized = normalize_fragment(&current, is_request.then_some(now))?;
                         ttlvs.push(xml_fragment_to_ttlv(&normalized)?);
                         capturing = false;
                         current.clear();
@@ -334,8 +350,20 @@ mod tests {
     fn unique_identifier_placeholder_does_not_allocate_by_index() {
         let input = format!("$UNIQUE_IDENTIFIER_{}", usize::MAX);
         assert_eq!(
-            substitute_placeholders(&input).unwrap(),
+            substitute_placeholders(&input, None).unwrap(),
             format!("uid-{}", usize::MAX)
+        );
+    }
+
+    #[test]
+    fn now_is_real_in_requests_and_the_epoch_in_responses() {
+        assert_eq!(
+            substitute_placeholders("$NOW-20 $NOW+20 $NOW", Some(1000)).unwrap(),
+            "1000-20 1000+20 1000"
+        );
+        assert_eq!(
+            substitute_placeholders("$NOW-20 $NOW", None).unwrap(),
+            "0 0"
         );
     }
 }

@@ -12,7 +12,7 @@
 //! 5. KMIP socket server
 //! 6. Authentication (API key, JWT/OIDC, client certificates)
 //! 7. HSM
-//! 8. Logging
+//! 8. Logging and audit log
 //! 9. Proxy
 //! 10. Advanced (workspace, key management, MS DKE, KMIP policy, Google CSE,
 //!     Azure EKM, AWS XKS, UI)
@@ -20,6 +20,7 @@
 use std::io::Write as _;
 
 mod advanced_wizard;
+mod audit_wizard;
 mod auth_wizard;
 mod cert_gen;
 mod db_wizard;
@@ -35,19 +36,52 @@ mod tls_wizard;
 
 /// Write `content` to `path`, readable by the owner only: the file can hold the EST bootstrap
 /// password, the SCEP challenge and other secrets.
+#[cfg(unix)]
 fn write_owner_only(path: &std::path::Path, content: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-        options.mode(0o600);
-        // `mode` only applies to a file that is created: tighten an existing one as well.
-        if path.exists() {
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        }
+    options.write(true).create(true).truncate(true).mode(0o600);
+    // `mode` only applies to a file that is created: tighten an existing one as well.
+    if path.exists() {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     }
     options.open(path)?.write_all(content)
+}
+
+/// Write `content` to `path`, accessible only by SYSTEM, Administrators and the owner (the ACEs
+/// of the installer's `kms.toml`): the file can hold the EST bootstrap password, the SCEP
+/// challenge and other secrets, and would otherwise inherit the ACL of its parent directory.
+///
+/// Fails closed: nothing is written if the ACL cannot be tightened.
+#[cfg(windows)]
+fn write_owner_only(path: &std::path::Path, content: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    let system_root = std::env::var_os("SystemRoot")
+        .map_or_else(|| std::path::PathBuf::from(r"C:\Windows"), Into::into);
+    // SIDs: SYSTEM, BUILTIN\Administrators, OWNER RIGHTS (locale-neutral).
+    let output = std::process::Command::new(system_root.join("System32").join("icacls.exe"))
+        .arg(path)
+        .args([
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-18:F",
+            "*S-1-5-32-544:F",
+            "*S-1-3-4:F",
+        ])
+        .output()?;
+    if !output.status.success() {
+        return Err(std::io::Error::other(format!(
+            "icacls failed on {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    file.write_all(content)
 }
 
 use dialoguer::{Input, theme::ColorfulTheme};
@@ -222,9 +256,16 @@ pub fn run_configure_wizard() -> KResult<()> {
     writeln!(std::io::stdout().lock())?;
 
     // ── [8/10] Logging ────────────────────────────────────────────────────────
-    writeln!(std::io::stdout().lock(), "[8/10] Logging configuration")?;
-    writeln!(std::io::stdout().lock(), "────────────────────────────")?;
+    writeln!(
+        std::io::stdout().lock(),
+        "[8/10] Logging and audit configuration"
+    )?;
+    writeln!(
+        std::io::stdout().lock(),
+        "───────────────────────────────────────"
+    )?;
     let logging = logging_wizard::configure_logging()?;
+    let audit = audit_wizard::configure_audit()?;
     writeln!(std::io::stdout().lock())?;
 
     // ── [9/10] Proxy ──────────────────────────────────────────────────────────
@@ -267,11 +308,14 @@ pub fn run_configure_wizard() -> KResult<()> {
         ui_config: advanced.ui_config,
         hsm,
         logging,
+        audit,
         proxy,
         workspace: advanced.workspace,
         vendor_identification: advanced.vendor_identification,
         key_encryption_key: advanced.key_encryption_key,
         key_encryption_key_wrapping_algorithm: advanced.key_encryption_key_wrapping_algorithm,
+        previous_key_encryption_key: advanced.previous_key_encryption_key,
+        hsm_transport_key: advanced.hsm_transport_key,
         default_unwrap_type: advanced.default_unwrap_type,
         roles: crate::config::RolesConfig {
             crypto_officer_users: advanced.crypto_officer_users,

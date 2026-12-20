@@ -30,13 +30,23 @@ export const buildTimestampRequest = (imprint: Uint8Array, nonce: Uint8Array): U
     }
     const positiveNonce = derPositiveNonce(nonce);
     return Uint8Array.from([
-        0x30, 0x43, // TimeStampReq
-        0x02, 0x01, 0x01, // version
-        0x30, 0x31, // messageImprint
+        0x30,
+        0x43, // TimeStampReq
+        0x02,
+        0x01,
+        0x01, // version
+        0x30,
+        0x31, // messageImprint
         ...SHA256_ALGORITHM_ID,
-        0x04, 0x20, ...imprint,
-        0x02, 0x08, ...positiveNonce, // nonce
-        0x01, 0x01, 0xff, // certReq
+        0x04,
+        0x20,
+        ...imprint,
+        0x02,
+        0x08,
+        ...positiveNonce, // nonce
+        0x01,
+        0x01,
+        0xff, // certReq
     ]);
 };
 

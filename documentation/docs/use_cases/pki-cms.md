@@ -5,6 +5,8 @@ never leave it: a `SignedData` signed by a KMS private key, and an `EnvelopedDat
 holder of a KMS RSA private key can open. Both are the formats behind S/MIME, `.p7s`/`.p7m` files,
 and document or firmware signing, and are interoperable with `openssl cms`.
 
+![Eviden KMS CMS (RFC 5652) signatures and envelopes](diagrams/pki-cms_overview.svg)
+
 ## Endpoints
 
 All endpoints take and return JSON on the main KMS listener, authenticate like `/v1/crypto/*`, and

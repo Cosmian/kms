@@ -1,4 +1,4 @@
-#!/usr/bin/env -S usage bash
+#!/usr/bin/env bash
 #MISE description="Run all benchmarks (load, HSM KEK/delegated, PKCS#11 software/delegated)"
 #USAGE flag "-v --variant <v>"      env="BENCH_VARIANT" default="non-fips" help="FIPS variant" { choices "fips" "non-fips" }
 #USAGE flag "-l --link <l>"         env="BENCH_LINK"    default="static"   help="Linkage type" { choices "static" "dynamic" }
@@ -12,8 +12,6 @@ source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 kms_init_env "${usage_variant:-non-fips}" "${usage_link:-static}"
 
 print_header "Running full benchmark suite (${VARIANT_NAME})"
-
-TASK_DIR="${MISE_CONFIG_ROOT}/.mise/tasks/bench"
 
 COMMON_ARGS=(
   --variant "${usage_variant:-non-fips}"
@@ -68,20 +66,20 @@ if [ "${HSM_MODEL}" != "softhsm2" ]; then
   # Only the delegated PKCS#11 benchmark targets a selectable HSM.
   [ "${REMOTE_MODE}" = "false" ] || print_error "--hsm-model ${HSM_MODEL} requires a local server (no --server-url)"
   run_bench "bench:pkcs11 --delegated --hsm-model ${HSM_MODEL}" \
-    "${TASK_DIR}/pkcs11" "${COMMON_ARGS[@]}" --delegated --hsm-model "${HSM_MODEL}"
+    mise run bench:pkcs11 "${COMMON_ARGS[@]}" --delegated --hsm-model "${HSM_MODEL}"
 else
   # 1-5. Run the default suite in the documented order. HSM and PKCS#11 tasks
   # require local HSM control and are skipped when --server-url is provided.
   if [ "${REMOTE_MODE}" = "false" ]; then
-    run_bench "bench:pkcs11" "${TASK_DIR}/pkcs11" "${COMMON_ARGS[@]}"
-    run_bench "bench:pkcs11 --delegated" "${TASK_DIR}/pkcs11" "${COMMON_ARGS[@]}" --delegated
-    run_bench "bench:hsm" "${TASK_DIR}/hsm" "${COMMON_ARGS[@]}"
-    run_bench "bench:hsm --delegated" "${TASK_DIR}/hsm" "${COMMON_ARGS[@]}" --delegated
+    run_bench "bench:pkcs11" mise run bench:pkcs11 "${COMMON_ARGS[@]}"
+    run_bench "bench:pkcs11 --delegated" mise run bench:pkcs11 "${COMMON_ARGS[@]}" --delegated
+    run_bench "bench:hsm" mise run bench:hsm "${COMMON_ARGS[@]}"
+    run_bench "bench:hsm --delegated" mise run bench:hsm "${COMMON_ARGS[@]}" --delegated
   else
     print_warning "Skipping bench:hsm / bench:pkcs11 (require local HSM control)"
   fi
 
-  run_bench "bench:load" "${TASK_DIR}/load" "${COMMON_ARGS[@]}"
+  run_bench "bench:load" mise run bench:load "${COMMON_ARGS[@]}"
 
 fi
 

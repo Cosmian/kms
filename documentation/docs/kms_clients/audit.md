@@ -170,9 +170,10 @@ _Default: false._
 the chain so a rotated file that does not start at the genesis can be verified. Single `--path`
 file only.
 
-`--checkpoint-key <PEM>` PEM public key of the server's `--audit-signing-key`. Verifies every
-`audit:checkpoint` event: its signature, the head it anchors, and its RFC 3161 timestamp token.
-`--path` sources only. See
+`--checkpoint-key <PEM>` PEM public key of the server's `--audit-signing-key`. Repeat the flag to
+accept every key used across signing-key rotations: a checkpoint is valid if any key verifies it.
+Verifies every `audit:checkpoint` event: its signature, the head it anchors, and its RFC 3161
+timestamp token. File and PostgreSQL sources. See
 [Signed checkpoints and timestamps](../configuration/audit-logs.md#signed-checkpoints-and-timestamps).
 
 `--tsa-ca <PEM>` With `--checkpoint-key`, the trusted time-stamping authority CA certificate(s) the

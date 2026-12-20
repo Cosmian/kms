@@ -22,6 +22,15 @@ if has_systemd; then
   fi
   if [ -f /var/lib/cosmian/upgrade-service-active ]; then
     systemctl restart cosmian_kms.service >/dev/null 2>&1 || true
+    # Type=simple: restart returns at once; a refused configuration exits within ~1 s and systemd relaunches it after RestartSec=3s (the unit reads "active" in between), so sample for 8 s instead of once.
+    for _ in 1 2 3 4 5 6 7 8; do
+      sleep 1
+      if ! systemctl is-active --quiet cosmian_kms.service; then
+        echo "WARNING: cosmian_kms.service is not running after the upgrade; see 'journalctl -u cosmian_kms.service' and the 'Upgrading to 5.30' page of the KMS documentation." >&2
+        journalctl -u cosmian_kms.service -n 20 --no-pager >&2 || true
+        break
+      fi
+    done
   fi
 fi
 rm -f /var/lib/cosmian/upgrade-service-enabled /var/lib/cosmian/upgrade-service-active

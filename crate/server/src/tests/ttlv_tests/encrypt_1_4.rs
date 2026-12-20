@@ -50,7 +50,7 @@ pub(super) fn encrypt(
         request_header: RequestMessageHeader {
             protocol_version: ProtocolVersion {
                 protocol_version_major: protocol_major,
-                protocol_version_minor: 3,
+                protocol_version_minor: 4,
             },
             batch_count: 1,
             ..Default::default()
@@ -87,7 +87,7 @@ pub(super) fn encrypt(
         response.response_header.protocol_version,
         ProtocolVersion {
             protocol_version_major: protocol_major,
-            protocol_version_minor: 3,
+            protocol_version_minor: 4,
         }
     );
     assert_eq!(response.batch_item.len(), 1);

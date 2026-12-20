@@ -53,6 +53,13 @@ impl ObjectWithMetadata {
         self
     }
 
+    /// Replace the lifecycle state, for stores that compute it from the object itself.
+    #[must_use]
+    pub const fn with_state(mut self, state: State) -> Self {
+        self.state = state;
+        self
+    }
+
     /// The optimistic-lock version read from the store, if the store tracks one.
     #[must_use]
     pub const fn version(&self) -> Option<u64> {

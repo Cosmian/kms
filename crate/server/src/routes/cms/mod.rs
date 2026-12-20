@@ -16,16 +16,16 @@ mod models;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, post,
     web::{Data, Json, JsonConfig},
 };
 use cosmian_logger::trace;
 use openssl::{hash::MessageDigest, symm::Cipher, x509::X509Ref};
-use x509_parser::asn1_rs::ToDer;
-use x509_parser::prelude::{FromDer, X509Certificate};
+use x509_parser::{
+    asn1_rs::ToDer,
+    prelude::{FromDer, X509Certificate},
+};
 use zeroize::Zeroizing;
 
 use self::models::{
@@ -163,7 +163,7 @@ fn subject(certificate: &X509Ref) -> String {
 #[post("/sign")]
 pub(crate) async fn sign(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<SignRequest>,
 ) -> CryptoResult<CmsResponse> {
     let user = kms.get_user(&req);
@@ -191,7 +191,7 @@ pub(crate) async fn sign(
 #[post("/verify")]
 pub(crate) async fn verify(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<VerifyRequest>,
 ) -> CryptoResult<VerifyResponse> {
     let user = kms.get_user(&req);
@@ -226,7 +226,7 @@ pub(crate) async fn verify(
 #[post("/envelope")]
 pub(crate) async fn envelope(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<EnvelopeRequest>,
 ) -> CryptoResult<CmsResponse> {
     let user = kms.get_user(&req);
@@ -248,7 +248,7 @@ pub(crate) async fn envelope(
 #[post("/open")]
 pub(crate) async fn open(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<OpenRequest>,
 ) -> CryptoResult<OpenResponse> {
     let user = kms.get_user(&req);

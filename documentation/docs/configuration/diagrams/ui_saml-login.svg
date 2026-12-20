@@ -120,8 +120,8 @@
     <circle cx="58" cy="132" r="10" fill="#f14611"/>
     <text class="num" x="58" y="136" text-anchor="middle">1</text>
     <text class="lbl" x="181" y="168" text-anchor="middle">302 to /saml/&lt;realm&gt;/login</text>
-    <circle cx="305" cy="176" r="10" fill="#f14611"/>
-    <text class="num" x="305" y="180" text-anchor="middle">2</text>
+    <circle cx="300" cy="176" r="10" fill="#f14611"/>
+    <text class="num" x="300" y="180" text-anchor="middle">2</text>
     <text class="lbl" x="392" y="212" text-anchor="middle">GET /saml/&lt;realm&gt;/login</text>
     <circle cx="58" cy="220" r="10" fill="#f14611"/>
     <text class="num" x="58" y="224" text-anchor="middle">3</text>
@@ -134,14 +134,14 @@
     <circle cx="58" cy="400" r="10" fill="#f14611"/>
     <text class="num" x="58" y="404" text-anchor="middle">5</text>
     <text class="lbl" x="392" y="436" text-anchor="middle">GET /whoami</text>
-    <circle cx="261" cy="444" r="10" fill="#f14611"/>
-    <text class="num" x="261" y="448" text-anchor="middle">6</text>
+    <circle cx="266" cy="444" r="10" fill="#f14611"/>
+    <text class="num" x="266" y="448" text-anchor="middle">6</text>
     <text class="lbl" x="392" y="480" text-anchor="middle">Live session (cached 30 s)</text>
-    <circle cx="524" cy="488" r="10" fill="#f14611"/>
-    <text class="num" x="524" y="492" text-anchor="middle">7</text>
+    <circle cx="519" cy="488" r="10" fill="#f14611"/>
+    <text class="num" x="519" y="492" text-anchor="middle">7</text>
     <text class="lbl" x="181" y="524" text-anchor="middle">User = sub claim</text>
     <text class="lbl" x="181" y="540" text-anchor="middle">of the session</text>
-    <circle cx="305" cy="548" r="10" fill="#f14611"/>
-    <text class="num" x="305" y="552" text-anchor="middle">8</text>
+    <circle cx="300" cy="548" r="10" fill="#f14611"/>
+    <text class="num" x="300" y="552" text-anchor="middle">8</text>
   </g>
 </svg>

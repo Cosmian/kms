@@ -1,4 +1,4 @@
-#!/usr/bin/env -S usage bash
+#!/usr/bin/env bash
 #MISE description="CPU-scaling flamegraph benchmark (requires Linux perf)"
 #USAGE flag "-v --variant <v>"     env="FG_VARIANT"   default="non-fips"         help="Build variant"                                { choices "fips" "non-fips" }
 #USAGE flag "-w --workers <w>"     env="FG_WORKERS"   default="1,2,4,8"          help="Comma-separated worker counts to sweep"
@@ -24,8 +24,11 @@ export PROFILE_TIME="${usage_time:-15}"
 # Left comma-separated — the script splits it with `IFS=',' read -r -a`.
 export BENCH_OPERATIONS="${usage_operations:-aes_gcm_enc,rsa_oaep_dec,ecdsa_sign}"
 export PERF_FREQ="${usage_freq:-500}"
-export SKIP_FLAMEGRAPH=$( [ "${usage_skip_flamegraph:-}" = "true" ] && echo 1 || echo 0 )
-export SKIP_THROUGHPUT=$( [ "${usage_skip_throughput:-}" = "true" ] && echo 1 || echo 0 )
+SKIP_FLAMEGRAPH=0
+SKIP_THROUGHPUT=0
+[ "${usage_skip_flamegraph:-}" = "true" ] && SKIP_FLAMEGRAPH=1
+[ "${usage_skip_throughput:-}" = "true" ] && SKIP_THROUGHPUT=1
+export SKIP_FLAMEGRAPH SKIP_THROUGHPUT
 [ -n "${usage_out_md:-}" ] && export OUT_MD="${usage_out_md}"
 
 exec "${MISE_CONFIG_ROOT}/.mise/scripts/bench/bench_run_flamegraph.sh"

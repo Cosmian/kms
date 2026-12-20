@@ -1,5 +1,7 @@
 //! Objects wrapped by the server key encryption key are bound to their database row.
 
+use std::{cell::Cell, time::Duration};
+
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{BlockCipherMode, PaddingMethod, RevocationReason, RevocationReasonCode},
     kmip_2_1::{
@@ -21,9 +23,11 @@ use crate::{
     core::{
         KMS,
         wrapping::{
-            KEK_ROW_BOUND_PARAM, STORED_UID_ATTR, bind_stored_objects, unwrap_object, wrap_object,
+            KEK_ROW_BOUND_PARAM, STORED_UID_ATTR, bind_stored_objects, unwrap_object,
+            wait_and_bind, wrap_object,
         },
     },
+    error::KmsError,
     middlewares::UserId,
     result::KResult,
     tests::test_utils::{
@@ -266,6 +270,21 @@ async fn test_import_kek_wrapped_object_binds_new_row() -> KResult<()> {
 /// restart.
 #[tokio::test]
 async fn test_rsa_kek_wraps_objects_larger_than_an_oaep_block() -> KResult<()> {
+    Box::pin(rsa_kek_wraps_objects_larger_than_an_oaep_block(Some(
+        "rsa-oaep",
+    )))
+    .await
+}
+
+/// The default (no `key_encryption_key_wrapping_algorithm`) uses `CKM_RSA_AES_KEY_WRAP` too: a 5.29
+/// database with a software RSA KEK and UIDs longer than one OAEP block binds at the first 5.30
+/// start.
+#[tokio::test]
+async fn test_rsa_kek_default_algorithm_wraps_objects_larger_than_an_oaep_block() -> KResult<()> {
+    Box::pin(rsa_kek_wraps_objects_larger_than_an_oaep_block(None)).await
+}
+
+async fn rsa_kek_wraps_objects_larger_than_an_oaep_block(algorithm: Option<&str>) -> KResult<()> {
     let first = https_clap_config();
     let sqlite_path = first.db.sqlite_path.clone();
     let kms = Box::pin(test_kms_with_config(first)).await?;
@@ -286,7 +305,7 @@ async fn test_rsa_kek_wraps_objects_larger_than_an_oaep_block() -> KResult<()> {
     conf.db.sqlite_path = sqlite_path.clone();
     conf.db.disable_unwrapped_cache = true;
     conf.key_encryption_key = Some(kek.clone());
-    conf.key_encryption_key_wrapping_algorithm = Some("rsa-oaep".to_owned());
+    conf.key_encryption_key_wrapping_algorithm = algorithm.map(str::to_owned);
     let kms = Box::pin(test_kms_with_config(conf)).await?;
     let owner = UserId::from(OWNER);
 
@@ -311,7 +330,7 @@ async fn test_rsa_kek_wraps_objects_larger_than_an_oaep_block() -> KResult<()> {
     conf.db.sqlite_path = sqlite_path;
     conf.db.disable_unwrapped_cache = true;
     conf.key_encryption_key = Some(kek.clone());
-    conf.key_encryption_key_wrapping_algorithm = Some("rsa-oaep".to_owned());
+    conf.key_encryption_key_wrapping_algorithm = algorithm.map(str::to_owned);
     let kms = Box::pin(test_kms_with_config(conf)).await?;
     for uid in [&long_uid, &rsa_uid] {
         assert_stored_wrapped_by_kek(&kms, uid, &kek).await;
@@ -380,9 +399,7 @@ async fn test_bind_stored_objects_skips_destroyed_objects() -> KResult<()> {
     kms.destroy(
         Destroy {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-            expected_object_type: None,
-            cascade: false,
-            remove: false,
+            ..Default::default()
         },
         &owner,
     )
@@ -399,5 +416,88 @@ async fn test_bind_stored_objects_skips_destroyed_objects() -> KResult<()> {
         kms.database.get_parameter(KEK_ROW_BOUND_PARAM).await?,
         Some(kek_id)
     );
+    Ok(())
+}
+
+/// While another replica holds `bind-stored-objects`, a starting replica waits until the marker
+/// appears instead of opening traffic early; if the holder fails and drops the lock without
+/// setting the marker, the waiting replica acquires the lock and fails closed too.
+#[tokio::test]
+async fn test_wait_and_bind_waits_for_peer_and_fails_closed() -> KResult<()> {
+    // 1. Peer holds the lock for two polls, then sets `kek_row_bound`: waiter returns Ok without
+    //    running a second scan.
+    let polls = Cell::new(0_usize);
+    let scans = Cell::new(0_usize);
+    wait_and_bind(
+        "bind-stored-objects",
+        Duration::from_secs(5),
+        Duration::from_millis(5),
+        async || Ok(polls.get() >= 2),
+        async || {
+            polls.set(polls.get() + 1);
+            if polls.get() <= 2 {
+                return Ok(None);
+            }
+            scans.set(scans.get() + 1);
+            Ok(Some(Ok(())))
+        },
+    )
+    .await?;
+    assert_eq!(polls.get(), 2);
+    assert_eq!(scans.get(), 0);
+
+    // 2. Peer holds the lock for one poll, then crashes/aborts without setting `kek_row_bound`:
+    //    waiter acquires the lock on the next poll and propagates the failure.
+    let polls = Cell::new(0_usize);
+    let error = wait_and_bind(
+        "bind-stored-objects",
+        Duration::from_secs(5),
+        Duration::from_millis(5),
+        async || Ok(false),
+        async || {
+            polls.set(polls.get() + 1);
+            if polls.get() == 1 {
+                return Ok(None);
+            }
+            Ok(Some(Err(KmsError::ServerError(
+                "peer left unbindable row".to_owned(),
+            ))))
+        },
+    )
+    .await
+    .expect_err("waiter must fail closed when peer failed to bind")
+    .to_string();
+    assert!(error.contains("peer left unbindable row"), "{error}");
+    assert_eq!(polls.get(), 2);
+
+    // 3. Lock never released before deadline: fails closed with timeout error.
+    let timeout_err = wait_and_bind(
+        "bind-stored-objects",
+        Duration::from_millis(20),
+        Duration::from_millis(5),
+        async || Ok(false),
+        async || Ok(None),
+    )
+    .await
+    .expect_err("stalled lock holder must time out")
+    .to_string();
+    assert!(
+        timeout_err.contains("timed out") && timeout_err.contains("bind-stored-objects"),
+        "{timeout_err}"
+    );
+
+    // 4. An acquired scan that runs longer than `max_wait` must never be cancelled mid-flight.
+    wait_and_bind(
+        "bind-stored-objects",
+        Duration::from_millis(10),
+        Duration::from_millis(5),
+        async || Ok(false),
+        async || {
+            // Simulate a long active scan exceeding the peer-wait deadline once acquired.
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            Ok(Some(Ok(())))
+        },
+    )
+    .await?;
     Ok(())
 }

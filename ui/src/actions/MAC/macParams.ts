@@ -32,8 +32,5 @@ export const useMacOptions = (): MacOptions => {
     return options;
 };
 
-/** Even-length hex string (as enforced by the form rules) to bytes. */
-export const hexToBytes = (hex: string): Uint8Array => Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
-
 /** Form rule: whole bytes written in hex. */
 export const HEX_BYTES_PATTERN = /^([0-9a-fA-F]{2})*$/;

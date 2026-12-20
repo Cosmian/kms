@@ -13,7 +13,7 @@ use cosmian_kms_client::{
 };
 
 use crate::{
-    actions::shared::RotationPolicyArgs,
+    actions::shared::{RotationPolicyArgs, ValidityDateArgs, VendorAttributeArgs},
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
@@ -166,6 +166,14 @@ pub struct CreatePqcKeyPairAction {
     /// Optional rotation policy to apply immediately after key pair creation.
     #[clap(flatten)]
     pub(crate) rotation_policy: RotationPolicyArgs,
+
+    /// Optional activation and deactivation dates of the new key pair.
+    #[clap(flatten)]
+    pub(crate) validity_dates: ValidityDateArgs,
+
+    /// Optional custom (vendor) attributes of the new object.
+    #[clap(flatten)]
+    pub(crate) vendor_attributes: VendorAttributeArgs,
 }
 
 impl CreatePqcKeyPairAction {
@@ -210,7 +218,9 @@ impl CreatePqcKeyPairAction {
     ) -> KmsCliResult<(UniqueIdentifier, UniqueIdentifier)> {
         let vendor_id = kms_rest_client.config.vendor_id.as_str();
 
-        let request = self.build_request(vendor_id)?;
+        let mut request = self.build_request(vendor_id)?;
+        self.validity_dates.apply_to_key_pair(&mut request)?;
+        self.vendor_attributes.apply_to_key_pair(&mut request);
 
         let response = kms_rest_client
             .create_key_pair(request)

@@ -80,14 +80,22 @@
   <g id="labels">
     <text class="lbl" x="410" y="100" text-anchor="middle">Get: private key id, KeyFormatType PKCS12,</text>
     <text class="lbl" x="410" y="116" text-anchor="middle">KeyWrappingSpecification with the secret</text>
-    <circle cx="142" cy="124" r="10" fill="#f14611"/>
-    <text class="num" x="142" y="128" text-anchor="middle">1</text>
+    <circle cx="98" cy="124" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="128" text-anchor="middle">1</text>
     <text class="lbl" x="656" y="182" text-anchor="end">Follow the private key link to its certificate</text>
     <text class="lbl" x="656" y="198" text-anchor="end">(PKCS12CertificateLink or CertificateLink,</text>
+    <circle cx="678" cy="168" r="10" fill="#f14611"/>
+    <text class="num" x="678" y="172" text-anchor="middle">2</text>
     <text class="lbl" x="656" y="214" text-anchor="end">or PublicKeyLink then CertificateLink)</text>
     <text class="lbl" x="656" y="266" text-anchor="end">Follow each CertificateLink to the issuer</text>
     <text class="lbl" x="656" y="282" text-anchor="end">to add the intermediate certificates</text>
+    <circle cx="678" cy="252" r="10" fill="#f14611"/>
+    <text class="num" x="678" y="256" text-anchor="middle">3</text>
     <text class="lbl" x="656" y="334" text-anchor="end">Seal the PKCS#12 container with the secret</text>
+    <circle cx="678" cy="320" r="10" fill="#f14611"/>
+    <text class="num" x="678" y="324" text-anchor="middle">4</text>
     <text class="lbl" x="410" y="364" text-anchor="middle">GetResponse: PKCS#12 container</text>
+    <circle cx="722" cy="372" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="376" text-anchor="middle">5</text>
   </g>
 </svg>

@@ -38,7 +38,8 @@ use cosmian_kms_server_database::reexport::{
         time_normalize,
     },
     cosmian_kms_crypto::openssl::{
-        kmip_certificate_to_openssl, kmip_private_key_to_openssl, openssl_certificate_to_kmip,
+        cms as crypto_cms, kmip_certificate_to_openssl, kmip_private_key_to_openssl,
+        openssl_certificate_to_kmip,
     },
     cosmian_kms_interfaces::ObjectHandle,
 };
@@ -65,7 +66,6 @@ use crate::{
     result::KResult,
     tests::test_utils::{https_clap_config, test_kms_with_config},
 };
-use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::cms as crypto_cms;
 
 const SIGNER: &str = "cms-signer";
 const OTHER: &str = "cms-other";
@@ -149,7 +149,7 @@ async fn key_uid(kms: &KMS, uid: &str) -> KResult<String> {
 macro_rules! app {
     ($kms:expr) => {
         test::init_service(
-            App::new().app_data(Data::new($kms.clone())).service(
+            App::new().app_data(Data::from($kms.clone())).service(
                 web::scope("/v1/cms")
                     .app_data(json_config())
                     .service(sign)

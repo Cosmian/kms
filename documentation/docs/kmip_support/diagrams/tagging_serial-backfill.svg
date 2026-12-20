@@ -77,23 +77,25 @@
   </g>
   <g id="labels">
     <text class="lbl" x="400" y="104" text-anchor="middle">read the backfill marker</text>
-    <circle cx="222" cy="112" r="10" fill="#f14611"/>
-    <text class="num" x="222" y="116" text-anchor="middle">1</text>
+    <circle cx="178" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="116" text-anchor="middle">1</text>
     <text class="lbl" x="400" y="148" text-anchor="middle">no marker yet</text>
+    <circle cx="617" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="617" y="160" text-anchor="middle">2</text>
     <text class="lbl" x="400" y="192" text-anchor="middle">load certificates tagged _cert</text>
-    <circle cx="222" cy="200" r="10" fill="#f14611"/>
-    <text class="num" x="222" y="204" text-anchor="middle">2</text>
+    <circle cx="178" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="204" text-anchor="middle">3</text>
     <text class="lbl" x="248" y="244" text-anchor="start">compute serial from DER:</text>
     <text class="lbl" x="248" y="260" text-anchor="start">_serial=&lt;UPPERCASE HEX&gt;</text>
-    <circle cx="178" cy="236" r="10" fill="#f14611"/>
-    <text class="num" x="178" y="240" text-anchor="middle">3</text>
     <text class="lbl" x="400" y="308" text-anchor="middle">add the _serial tag, keep existing tags</text>
-    <circle cx="222" cy="316" r="10" fill="#f14611"/>
-    <text class="num" x="222" y="320" text-anchor="middle">4</text>
+    <circle cx="178" cy="316" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="320" text-anchor="middle">5</text>
     <text class="lbl" x="400" y="352" text-anchor="middle">write certificate_serial_tag_backfilled</text>
-    <circle cx="222" cy="360" r="10" fill="#f14611"/>
-    <text class="num" x="222" y="364" text-anchor="middle">5</text>
+    <circle cx="178" cy="360" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="364" text-anchor="middle">6</text>
     <text class="s" x="400" y="406" text-anchor="middle">A certificate whose DER cannot be parsed is skipped;</text>
     <text class="s" x="400" y="422" text-anchor="middle">an interrupted run is retried at the next start</text>
+    <circle cx="178" cy="236" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="240" text-anchor="middle">4</text>
   </g>
 </svg>

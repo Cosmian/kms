@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, post,
     web::{Data, Json},
@@ -32,7 +30,7 @@ pub(crate) enum MacResponse {
 #[post("/mac")]
 pub(crate) async fn mac(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<MacRequest>,
 ) -> Result<actix_web::web::Json<MacResponse>, CryptoApiError> {
     let user = kms.get_user(&req);

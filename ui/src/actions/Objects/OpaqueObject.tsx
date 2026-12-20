@@ -1,11 +1,14 @@
 import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
-import React, { useEffect } from "react";
+import React from "react";
 import { useTranslation } from "react-i18next";
-import { sendKmipRequest } from "../../utils/utils";
+import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
 import { create_opaque_object_ttlv_request, parse_import_ttlv_response } from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import KeyIdInput from "../../components/common/KeyIdInput";
+import type { Dayjs } from "dayjs";
+import ValidityDateFields from "../../components/common/ValidityDateFields";
+import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 
 interface OpaqueObjectFormData {
     objectId?: string;
@@ -14,6 +17,8 @@ interface OpaqueObjectFormData {
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
+    activationDate?: Dayjs;
+    deactivationDate?: Dayjs;
 }
 
 type ImportResponse = {
@@ -24,13 +29,6 @@ const OpaqueObjectForm: React.FC = () => {
     const [form] = Form.useForm<OpaqueObjectFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
-    const objectValue = Form.useWatch("objectValue", form);
-
-    useEffect(() => {
-        if (!objectValue) {
-            form.setFieldsValue({ objectType: "Opaque" });
-        }
-    }, [objectValue, form]);
 
     const onFinish = async (values: OpaqueObjectFormData) => {
         await execute(async () => {
@@ -39,7 +37,7 @@ const OpaqueObjectForm: React.FC = () => {
                 values.objectId,
                 values.tags,
                 values.sensitive,
-                values.wrappingKeyId,
+                toCreateOptions(values),
             );
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
@@ -109,6 +107,8 @@ const OpaqueObjectForm: React.FC = () => {
                         <Form.Item name="sensitive" valuePropName="checked" help={t("opaqueObject.sensitiveHelp")}>
                             <Checkbox>{t("opaqueObject.sensitive")}</Checkbox>
                         </Form.Item>
+                        <ValidityDateFields />
+                        <VendorAttributeFields />
                     </Card>
 
                     <Form.Item>

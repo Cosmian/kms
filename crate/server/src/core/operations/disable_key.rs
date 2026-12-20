@@ -157,12 +157,6 @@ pub(crate) async fn set_keys_disabled(
 
     let mut targets = Vec::with_capacity(uids.len());
     for uid in &uids {
-        if ObjectHandle::from(uid.as_str()).is_hsm() {
-            return Err(KmsError::NotSupported(format!(
-                "{action}: HSM key {uid} cannot be disabled (the HSM cannot store the flag); \
-                 revoke it or restrict its access instead"
-            )));
-        }
         let Some(owm) = kms.database.retrieve_object_arc(uid).await? else {
             continue;
         };
@@ -174,9 +168,18 @@ pub(crate) async fn set_keys_disabled(
         } else {
             owm.owner() == user
         };
-        if may_act {
-            targets.push(owm);
+        if !may_act {
+            continue;
         }
+        // Checked after authorization: a tag match on an HSM key the caller cannot use must
+        // neither reveal its identifier nor block the request.
+        if ObjectHandle::from(uid.as_str()).is_hsm() {
+            return Err(KmsError::NotSupported(format!(
+                "{action}: HSM key {uid} cannot be disabled (the HSM cannot store the flag); \
+                 revoke it or restrict its access instead"
+            )));
+        }
+        targets.push(owm);
     }
     if targets.is_empty() {
         return Err(KmsError::ItemNotFound(format!(

@@ -7,6 +7,8 @@
 //! the key reserved by the timestamping authority). The private key is used in the server and
 //! never leaves it; an HSM key, which cannot be loaded, is refused.
 
+/// Most recipients of one `EnvelopedData` created or opened.
+pub(crate) use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::cms::MAX_RECIPIENTS;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{
@@ -50,9 +52,6 @@ use crate::{
     middlewares::UserId,
     result::KResult,
 };
-
-/// Most recipients of one `EnvelopedData` created or opened.
-pub(crate) use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::cms::MAX_RECIPIENTS;
 
 /// The REST routes take an identifier, never tags: a tag lookup picks one of several matching
 /// objects arbitrarily, which is not acceptable for a trust anchor, a recipient or a key.

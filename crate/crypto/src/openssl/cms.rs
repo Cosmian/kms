@@ -18,13 +18,13 @@ use openssl::{
     symm::Cipher,
     x509::{X509, X509PurposeId, X509Ref, store::X509StoreBuilder, verify::X509VerifyFlags},
 };
-
 use x509_parser::{
     extensions::KeyUsage,
     prelude::{FromDer, X509Certificate},
 };
 use zeroize::Zeroizing;
 
+pub use super::scep_cms::{EnvelopeAlgorithms, KeyTransport, MAX_RECIPIENTS};
 use super::{
     cms_ffi::{CMS_BINARY, CMS_NOSMIMECAP, CMS_SignerInfo},
     scep_cms::{
@@ -35,8 +35,6 @@ use super::{
     },
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
-
-pub use super::scep_cms::{EnvelopeAlgorithms, KeyTransport, MAX_RECIPIENTS};
 
 /// Most signers, and most embedded certificates, of a `SignedData` to verify: each signer costs
 /// a signature check and a chain validation.
@@ -650,26 +648,26 @@ mod tests {
             extension.build().unwrap()
         };
         let (signer, signer_key) = ca_with("s", rsa(), Some(usage(|k| k.digital_signature())));
-        let (encrypter, encrypter_key) = ca_with("e", rsa(), Some(usage(|k| k.key_encipherment())));
+        let (encryptor, encryptor_key) = ca_with("e", rsa(), Some(usage(|k| k.key_encipherment())));
         // a certificate that may only sign is not an envelope recipient, and the other way round
         envelope(std::slice::from_ref(&signer), b"x", Cipher::aes_256_cbc()).unwrap_err();
         envelope(
-            std::slice::from_ref(&encrypter),
+            std::slice::from_ref(&encryptor),
             b"x",
             Cipher::aes_256_cbc(),
         )
         .unwrap();
         ensure_signing_certificate(&signer).unwrap();
-        ensure_signing_certificate(&encrypter).unwrap_err();
+        ensure_signing_certificate(&encryptor).unwrap_err();
         let der = sign(
-            &encrypter,
-            &encrypter_key,
+            &encryptor,
+            &encryptor_key,
             b"x",
             false,
             MessageDigest::sha256(),
         )
         .unwrap();
-        verify(&der, None, std::slice::from_ref(&encrypter))
+        verify(&der, None, std::slice::from_ref(&encryptor))
             .unwrap()
             .unwrap_err();
         let der = sign(&signer, &signer_key, b"x", false, MessageDigest::sha256()).unwrap();
@@ -686,9 +684,9 @@ mod tests {
         };
         let (first, first_key) = ca_with("first", rsa(), Some(usage(|k| k.digital_signature())));
         let (second, second_key) = ca_with("second", rsa(), Some(usage(|k| k.digital_signature())));
-        let (encrypter, encrypter_key) =
-            ca_with("encrypter", rsa(), Some(usage(|k| k.key_encipherment())));
-        let trusted = [first.clone(), second.clone(), encrypter.clone()];
+        let (encryptor, encryptor_key) =
+            ca_with("encryptor", rsa(), Some(usage(|k| k.key_encipherment())));
+        let trusted = [first.clone(), second.clone(), encryptor.clone()];
         let both = sign_with(
             &[(&first, &first_key), (&second, &second_key)],
             b"x",
@@ -700,7 +698,7 @@ mod tests {
         assert_eq!(signer_algorithms(&both).unwrap().len(), 2);
         // the second signer's certificate may not sign: the signature is valid but refused
         let mixed = sign_with(
-            &[(&first, &first_key), (&encrypter, &encrypter_key)],
+            &[(&first, &first_key), (&encryptor, &encryptor_key)],
             b"x",
             false,
             MessageDigest::sha256(),

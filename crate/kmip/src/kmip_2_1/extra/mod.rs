@@ -2,6 +2,7 @@ mod bulk_data;
 mod certificates;
 
 pub mod fips;
+pub mod sp800_108;
 pub mod tagging;
 mod wrap_on_create;
 
@@ -14,6 +15,8 @@ use crate::kmip_2_1::{kmip_attributes::Attributes, kmip_types::VendorAttributeVa
 pub const VENDOR_ATTR_X509_EXTENSION: &str = "x509-extension";
 /// Vendor attribute carrying the `OpenPGP` User ID packet content for Create.
 pub const VENDOR_ATTR_PGP_USER_ID: &str = "pgp-user-id";
+/// Read-only vendor attribute returned for HSM keys: the raw PKCS#11 `CKA_LABEL`.
+pub const VENDOR_ATTR_HSM_LABEL: &str = "hsm-label";
 /// Server-owned vendor attribute (vendor [`VENDOR_ID_COSMIAN`]) set to `true` while an object is
 /// administratively disabled: every cryptographic use is refused until it is enabled again.
 /// Clients cannot write it (see `is_server_vendor_attribute`).

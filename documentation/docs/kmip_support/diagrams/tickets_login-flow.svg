@@ -89,28 +89,28 @@
     <text class="s" x="410" y="114" text-anchor="middle">Transport already authenticated</text>
     <text class="s" x="410" y="130" text-anchor="middle">(TLS client certificate, JWT or API token)</text>
     <text class="lbl" x="410" y="180" text-anchor="middle">Login (Request Count = 1 in this example)</text>
-    <text class="lbl" x="410" y="224" text-anchor="middle">Ticket (32 random bytes)</text>
-    <text class="lbl" x="410" y="268" text-anchor="middle">Request Message with Ticket credential</text>
-    <text class="lbl" x="410" y="312" text-anchor="middle">Response (one request consumed)</text>
-    <text class="lbl" x="410" y="356" text-anchor="middle">Request Message with Ticket credential</text>
-    <text class="lbl bad" x="410" y="400" text-anchor="middle">Usage Limit Exceeded (the single request is used)</text>
-    <text class="lbl" x="410" y="444" text-anchor="middle">Logout (Ticket)</text>
-    <text class="lbl" x="410" y="488" text-anchor="middle">Ticket invalidated</text>
     <circle cx="178" cy="188" r="10" fill="#f14611"/>
     <text class="num" x="178" y="192" text-anchor="middle">1</text>
-    <circle cx="642" cy="232" r="10" fill="#f14611"/>
-    <text class="num" x="642" y="236" text-anchor="middle">2</text>
+    <text class="lbl" x="410" y="224" text-anchor="middle">Ticket (32 random bytes)</text>
+    <circle cx="637" cy="232" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="236" text-anchor="middle">2</text>
+    <text class="lbl" x="410" y="268" text-anchor="middle">Request Message with Ticket credential</text>
     <circle cx="178" cy="276" r="10" fill="#f14611"/>
     <text class="num" x="178" y="280" text-anchor="middle">3</text>
-    <circle cx="642" cy="320" r="10" fill="#f14611"/>
-    <text class="num" x="642" y="324" text-anchor="middle">4</text>
+    <text class="lbl" x="410" y="312" text-anchor="middle">Response (one request consumed)</text>
+    <circle cx="637" cy="320" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="324" text-anchor="middle">4</text>
+    <text class="lbl" x="410" y="356" text-anchor="middle">Request Message with Ticket credential</text>
     <circle cx="178" cy="364" r="10" fill="#f14611"/>
     <text class="num" x="178" y="368" text-anchor="middle">5</text>
-    <circle cx="642" cy="408" r="10" fill="#f14611"/>
-    <text class="num" x="642" y="412" text-anchor="middle">6</text>
+    <text class="lbl bad" x="410" y="400" text-anchor="middle">Usage Limit Exceeded (the single request is used)</text>
+    <circle cx="637" cy="408" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="412" text-anchor="middle">6</text>
+    <text class="lbl" x="410" y="444" text-anchor="middle">Logout (Ticket)</text>
     <circle cx="178" cy="452" r="10" fill="#f14611"/>
     <text class="num" x="178" y="456" text-anchor="middle">7</text>
-    <circle cx="642" cy="496" r="10" fill="#f14611"/>
-    <text class="num" x="642" y="500" text-anchor="middle">8</text>
+    <text class="lbl" x="410" y="488" text-anchor="middle">Ticket invalidated</text>
+    <circle cx="637" cy="496" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="500" text-anchor="middle">8</text>
   </g>
 </svg>

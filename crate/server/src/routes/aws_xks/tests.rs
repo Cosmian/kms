@@ -434,10 +434,7 @@ async fn xks_identity_cannot_perform_administrative_operations() -> KResult<()> 
         .get(
             Get {
                 unique_identifier: Some(UniqueIdentifier::TextString(key_id.to_owned())),
-                key_format_type: None,
-                key_wrap_type: None,
-                key_compression_type: None,
-                key_wrapping_specification: None,
+                ..Default::default()
             },
             &xks_service_user,
         )

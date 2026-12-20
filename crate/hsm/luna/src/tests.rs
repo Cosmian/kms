@@ -77,7 +77,8 @@ fn test_hsm_luna_all() -> HResult<()> {
         shared::concurrent_sign_does_not_degrade(&slot)?;
         shared::get_key_metadata(&slot)?;
         shared::list_objects(&slot)?;
-        shared::search_incompatible_key(&hsm, &cfg)
+        shared::search_incompatible_key(&hsm, &cfg)?;
+        shared::key_distribution_matches_capability(&hsm, &cfg)
     })
 }
 

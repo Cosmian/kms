@@ -1,4 +1,17 @@
 {
+    "validityDates": {
+        "activationDate": "Date d'activation",
+        "activationDateHelp": "Facultatif. Laissez vide pour activer l'objet dès sa création. Une date future crée l'objet à l'état Pre-Active jusqu'à cette date.",
+        "deactivationDate": "Date de désactivation",
+        "deactivationDateHelp": "Facultatif. Une fois cette date passée, l'objet est Deactivated et ne peut plus protéger de données."
+    },
+    "vendorAttributes": {
+        "label": "Attributs personnalisés",
+        "help": "Facultatif. Un par entrée, au format FOURNISSEUR:NOM=[TYPE:]VALEUR ; TYPE vaut text, integer, long-integer, big-integer, bytes, boolean, date-time (secondes Unix), interval ou date-time-extended ; sans TYPE la valeur est en octets hexadécimaux. L'objet est créé avec tous ces attributs.",
+        "placeholder": "ex. acme:dept=text:finance",
+        "setLabel": "Attributs personnalisés supplémentaires",
+        "setHelp": "Facultatif. Autres attributs personnalisés à définir sur l'objet lors de la même soumission, un par entrée, au format FOURNISSEUR:NOM=[TYPE:]VALEUR (même syntaxe que Localiser)."
+    },
     "attribute": {
         "activation_date": "Date d'activation",
         "deactivation_date": "Date de désactivation",
@@ -22,7 +35,7 @@
         "rotate_interval.help": "Intervalle de rotation en secondes (ex. 86400 pour 1 jour ; minimum 86400 pour les clés résidant dans un HSM)",
         "rotate_name": "Nom de rotation (keyset)",
         "rotate_offset": "Décalage de rotation (s)",
-        "rotate_offset.help": "Décalage en secondes appliqué au planning de rotation (peut être négatif)",
+        "rotate_offset.help": "Secondes entre une rotation automatique et l'activation de la nouvelle clé (Rotate Offset KMIP)",
         "rotate_date": "Date de dernière rotation",
         "rotate_generation": "Génération de rotation",
         "rotate_latest": "Est la dernière génération",
@@ -68,7 +81,12 @@
         "submit": "Définir l'attribut",
         "success": "L'attribut a été défini pour {{id}}",
         "missingObjectId": "Identifiant d'objet manquant.",
-        "missingAttribute": "Attribut manquant."
+        "missingAttribute": "Attribut manquant.",
+        "vendorAttribute": "Attribut personnalisé (fournisseur)",
+        "vendorIdentification": "Identifiant du fournisseur",
+        "vendorAttributeName": "Nom de l'attribut",
+        "vendorAttributeType": "Type de valeur",
+        "vendorAttributeValueHelp": "Valeur dans le type choisi : hexadécimal pour bytes, secondes Unix pour date-time"
     },
     "form": {
         "objectIdentification": "Identification de l'objet",
@@ -205,7 +223,7 @@
         "rotateIntervalHelp": "Fait pivoter automatiquement la paire de clés toutes les N secondes. Définir 0 pour désactiver.",
         "rotateIntervalPlaceholder": "ex. 86400",
         "rotateOffset": "Décalage de rotation (secondes)",
-        "rotateOffsetHelp": "Délai avant la première rotation.",
+        "rotateOffsetHelp": "Secondes entre une rotation automatique et l'activation de la nouvelle clé (Rotate Offset KMIP) ; jusque-là, elle est Pre-Active.",
         "rotateOffsetPlaceholder": "ex. 3600",
         "submit": "Créer une paire de clés RSA",
         "success": "La paire de clés a été créée. ID de clé privée : {{privateKeyId}} - ID de clé publique : {{publicKeyId}}",
@@ -301,6 +319,11 @@
         "introTags": "Lors de la création d'une paire de clés avec un tag spécifié, le tag est appliqué aux deux clés.",
         "curve": "Courbe",
         "curveHelp": "Sélectionnez la courbe elliptique à utiliser",
+        "usage": "Usage",
+        "usageHelp": "Accord de clé seul (ECDH) sur un identifiant de clé HSM crée une clé de dérivation seule, par exemple une clé de transport ECDH",
+        "usageSign": "Signature",
+        "usageKeyAgreement": "Accord de clé (ECDH)",
+        "usageSignAndKeyAgreement": "Signature et accord de clé",
         "pleaseSelectCurve": "Veuillez sélectionner une courbe",
         "privateKeyId": "ID de clé privée",
         "privateKeyIdHelp": "Facultatif : un UUID aléatoire sera généré si non spécifié",
@@ -318,7 +341,7 @@
         "rotateIntervalHelp": "Fait pivoter automatiquement la paire de clés toutes les N secondes. Définir 0 pour désactiver.",
         "rotateIntervalPlaceholder": "ex. 86400",
         "rotateOffset": "Décalage de rotation (secondes)",
-        "rotateOffsetHelp": "Délai avant la première rotation.",
+        "rotateOffsetHelp": "Secondes entre une rotation automatique et l'activation de la nouvelle clé (Rotate Offset KMIP) ; jusque-là, elle est Pre-Active.",
         "rotateOffsetPlaceholder": "ex. 3600",
         "submit": "Créer une paire de clés EC",
         "success": "La paire de clés a été créée. ID de clé privée : {{privateKeyId}} - ID de clé publique : {{publicKeyId}}",
@@ -472,11 +495,19 @@
         "rotateIntervalHelp": "Fait pivoter automatiquement la clé toutes les N secondes. Définir 0 pour désactiver.",
         "rotateIntervalPlaceholder": "ex. 86400",
         "rotateOffset": "Décalage de rotation (secondes)",
-        "rotateOffsetHelp": "Délai avant la première rotation.",
+        "rotateOffsetHelp": "Secondes entre une rotation automatique et l'activation de la nouvelle clé (Rotate Offset KMIP) ; jusque-là, elle est Pre-Active.",
         "rotateOffsetPlaceholder": "ex. 3600",
         "submit": "Créer une clé symétrique",
         "success": "{{keyId}} a été créée.",
-        "responseTitle": "Réponse de création de clés symétriques"
+        "responseTitle": "Réponse de création de clés symétriques",
+        "keyUsage": "Usage de la clé",
+        "keyUsageHelp": "Facultatif : opérations autorisées pour la clé. Laisser vide pour l'usage par défaut de l'algorithme. Choisir uniquement Dérivation de clé pour créer une clé maître de HSM. Indisponible avec des octets de clé.",
+        "selectKeyUsage": "Sélectionner l'usage",
+        "usageEncrypt": "Chiffrer",
+        "usageDecrypt": "Déchiffrer",
+        "usageWrapKey": "Envelopper une clé",
+        "usageUnwrapKey": "Ouvrir une clé enveloppée",
+        "usageDeriveKey": "Dériver une clé"
     },
     "keysExport": {
         "secretData": "Données secrètes",
@@ -594,7 +625,10 @@
         "usageDecrypt": "Déchiffrer",
         "usageWrap": "Envelopper",
         "usageUnwrap": "Désenvelopper",
-        "invalidBase64": "Format Base64 invalide"
+        "invalidBase64": "Format Base64 invalide",
+        "unwrappingKeyId": "ID de la clé d'ouverture",
+        "unwrappingKeyIdHelp": "Avec le déchiffrement à l'import : clé qui ouvre l'objet, à la place de celle nommée dans le fichier. Pour une clé enveloppée sur un autre HSM, la clé de même valeur sur le HSM cible (hsm::<modèle>::<slot>::<id>).",
+        "enterUnwrappingKeyId": "Saisir l'ID de la clé d'ouverture"
     },
     "deriveKey": {
         "title": "Dériver une clé",
@@ -661,7 +695,28 @@
         "passwordRequired": "Le mot de passe est requis",
         "importPasswordFailed": "Échec de l'import du mot de passe en tant que données secrètes",
         "keyIdRequired": "L'ID de clé est requis",
-        "success": "Clé dérivée créée avec l'ID : {{keyId}}"
+        "success": "Clé dérivée créée avec l'ID : {{keyId}}",
+        "nist800108cMethod": "NIST SP 800-108 (compteur)",
+        "introNist": "<strong>NIST SP 800-108 (compteur)</strong> : dérive une clé dans un HSM à partir d'une clé maître du HSM, avec un compteur opérateur et un libellé. La clé dérivée est stockée chiffrée par une clé de distribution et n'est jamais visible dans le KMS.",
+        "nistCard": "Dérivation dans un HSM (NIST SP 800-108, mode compteur)",
+        "nistIntro": "La clé maître doit être une clé AES-256 créée dans un HSM avec l'usage Dérivation de clé (hsm::<modèle>::<slot>::<id>). La clé d'enveloppe est la clé de distribution provisionnée sur le même slot du HSM.",
+        "masterKeyId": "ID de la clé maître",
+        "masterKeyIdHelp": "Clé maître du HSM : hsm::<modèle>::<slot>::<id>, ou hsm::<modèle>::<slot>::<id>@<génération>",
+        "pleaseEnterMasterKeyId": "Veuillez saisir l'ID de la clé maître",
+        "enterMasterKeyId": "Saisir l'ID de la clé maître",
+        "counter": "Compteur",
+        "counterHelp": "Compteur opérateur, de 0 à 4294967295. La même génération de clé maître, le même libellé, compteur, longueur et clé d'enveloppe donnent toujours la même clé : une seconde dérivation est refusée.",
+        "pleaseEnterCounter": "Veuillez saisir le compteur",
+        "label": "Libellé",
+        "labelHelp": "Facultatif, UTF-8, 64 octets au plus, sans caractère NUL",
+        "labelPlaceholder": "ex. payments",
+        "wrappingKeyId": "ID de la clé d'enveloppe",
+        "wrappingKeyIdHelp": "Clé de distribution qui chiffre la clé dérivée, sur le même slot du HSM que la clé maître",
+        "pleaseEnterWrappingKeyId": "Veuillez saisir l'ID de la clé d'enveloppe",
+        "enterWrappingKeyId": "Saisir l'ID de la clé d'enveloppe",
+        "masterKeyIdRequired": "L'ID de la clé maître est obligatoire",
+        "counterRequired": "Le compteur est obligatoire",
+        "wrappingKeyIdRequired": "L'ID de la clé d'enveloppe est obligatoire"
     },
     "cseInfo": {
         "title": "Informations CSE",
@@ -1017,6 +1072,18 @@
         "errorCluster": "Erreur lors de la récupération de l'état du cluster : {{error}}",
         "errorUnexpectedResponse": "Réponse inattendue du serveur"
     },
+    "supportBundle": {
+        "title": "Archive de support",
+        "intro": "Téléchargez une archive à joindre à votre demande de support Eviden. Elle aide l'équipe de support à diagnostiquer les problèmes de ce serveur KMS.",
+        "contentsManifest": "Version du serveur, mode FIPS, version d'OpenSSL, système d'exploitation",
+        "contentsConfig": "Configuration du serveur, sans les secrets",
+        "contentsStatus": "État de santé, du cluster et des HSM",
+        "contentsLogs": "Les fichiers journaux les plus récents du serveur (si la journalisation dans des fichiers est activée)",
+        "redactionNotice": "Les mots de passe, codes PIN, jetons, clés et identifiants de connexion sont supprimés. Les noms d'utilisateur, adresses e-mail et adresses IP sont remplacés par des pseudonymes. Aucune clé, aucun journal d'audit ni contenu de la base de données n'est inclus.",
+        "logsNotice": "Si le serveur journalise uniquement dans la console, joignez ces journaux (journalctl, docker logs) séparément.",
+        "download": "Télécharger l'archive de support",
+        "error": "Échec du téléchargement : {{error}}"
+    },
     "setRotationPolicy": {
         "title": "Définir la politique de rotation",
         "intro": "Configurer une politique de rotation périodique automatique sur une clé.",
@@ -1111,7 +1178,7 @@
         "rotateIntervalHelp": "Fait pivoter automatiquement le certificat toutes les N secondes (ex. 7776000 = 90 jours).",
         "rotateIntervalPlaceholder": "ex. 7776000",
         "rotateOffset": "Décalage de rotation (secondes)",
-        "rotateOffsetHelp": "Délai avant la première rotation (facultatif).",
+        "rotateOffsetHelp": "Secondes entre une rotation automatique et l'activation de la nouvelle clé (Rotate Offset KMIP) ; jusque-là, elle est Pre-Active (facultatif).",
         "rotateOffsetPlaceholder": "ex. 3600",
         "certificateIdToReCertifyRequired": "L'ID de certificat à recertifier est requis",
         "successReCertify": "Certificat recertifié avec succès avec le nouvel ID : {{newCertId}}",
@@ -1672,7 +1739,7 @@
         "rotateIntervalHelp": "Fait pivoter automatiquement la paire de clés toutes les N secondes. Définir 0 pour désactiver.",
         "rotateIntervalPlaceholder": "ex. 86400",
         "rotateOffset": "Décalage de rotation (secondes)",
-        "rotateOffsetHelp": "Délai avant la première rotation.",
+        "rotateOffsetHelp": "Secondes entre une rotation automatique et l'activation de la nouvelle clé (Rotate Offset KMIP) ; jusque-là, elle est Pre-Active.",
         "rotateOffsetPlaceholder": "ex. 3600",
         "submit": "Créer une paire de clés PQC",
         "success": "La paire de clés a été créée. ID de clé privée : {{privateKeyId}} - ID de clé publique : {{publicKeyId}}",

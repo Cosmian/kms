@@ -1061,7 +1061,7 @@ async fn audit_records_rejected_sigv4_request() -> KResult<()> {
     let kms = test_utils::test_kms_with_config(config).await?;
     let app = actix_test::init_service(
         actix_web::App::new()
-            .app_data(actix_web::web::Data::new(kms.clone()))
+            .app_data(actix_web::web::Data::from(kms.clone()))
             .wrap(crate::middlewares::AuditMiddleware::new(
                 Some(store.clone()),
                 vec![],

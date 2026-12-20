@@ -55,6 +55,28 @@ let
     else
       [ ];
 
+  # zlib 1.4 for the image runtime: Grype matches nixpkgs' zlib 1.3.2 against CVE-2026-85091
+  # (fixed upstream in 1.4) although nixpkgs patches it. Only libssh2 (via curl) and wget link
+  # zlib in the image, so only they are rebuilt; a nixpkgs overlay would rebuild stdenv.
+  # shortcut: drop once pkgsDocker (default.nix) ships zlib >= 1.4.
+  zlib = pkgs.zlib.overrideAttrs {
+    version = "1.4";
+    src = pkgs.fetchurl {
+      urls = [
+        "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz"
+        "https://www.zlib.net/fossils/zlib-1.4.tar.gz"
+      ];
+      hash = "sha256-At0Vl4NnenScBK290CtVuKK8x+BU9Rt2tUkZmpFq1YQ=";
+    };
+    # The 1.3.2 patches (export-variable, CVE-2026-85091) are upstream in 1.4; nixpkgs' 1.4 drops them.
+    patches = [ ];
+  };
+  curl = pkgs.curl.override {
+    inherit zlib;
+    libssh2 = pkgs.libssh2.override { inherit zlib; };
+  };
+  wget = pkgs.wget.override { inherit zlib; };
+
   # Create a minimal runtime environment
   # Include necessary libraries for the KMS server
   # pkcs11Contents items (if any) are added here so that buildEnv merges usr/
@@ -76,8 +98,8 @@ let
       # netcat-openbsd: nc -z TLS port probes (-z flag requires BSD/OpenBSD semantics)
       # These replace the previous busybox dependency which caused
       # "failed to register layer: openat dev/pts/ptmx" errors on older containerd versions.
-      pkgs.wget
-      pkgs.curl
+      wget
+      curl
       pkgs.netcat-openbsd
     ]
     ++ pkcs11Contents;

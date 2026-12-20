@@ -5,6 +5,17 @@
 {{- if and (eq .Values.kms.database.type "sqlite") .Values.autoscaling.enabled (gt (int .Values.autoscaling.minReplicas) 1) }}
   {{- fail "autoscaling.minReplicas > 1 requires a non-sqlite database backend (postgresql/mysql); sqlite uses a ReadWriteOnce PVC that cannot be shared across pods" }}
 {{- end }}
+{{- /* Validate the multi-region role: empty (single region), leader or follower. */ -}}
+{{- if not (has .Values.kms.regionRole (list "" "leader" "follower")) }}
+  {{- fail (printf "kms.regionRole must be empty, \"leader\" or \"follower\", got %q" (toString .Values.kms.regionRole)) }}
+{{- end }}
+{{- /* A region of a multi-region deployment must say whether it is the leader: an empty role runs as a leader, and two leaders both generate CRLs and activate ceremonies. */ -}}
+{{- if and .Values.kms.multiRegion (not .Values.kms.regionRole) }}
+  {{- fail "kms.multiRegion=true requires kms.regionRole to be \"leader\" in exactly one region and \"follower\" in every other one; an empty role runs as a second leader" }}
+{{- end }}
+{{- if and (eq .Values.kms.regionRole "follower") (not (has .Values.kms.database.type (list "postgresql" "mysql"))) }}
+  {{- fail "kms.regionRole=follower requires kms.database.type postgresql or mysql; sqlite and redis-findex cannot replicate across regions" }}
+{{- end }}
 {{- /* Validate TLS: enabled requires existingSecret. */ -}}
 {{- if and .Values.kms.tls.enabled (not .Values.kms.tls.existingSecret) }}
   {{- fail "kms.tls.existingSecret is required when kms.tls.enabled is true" }}
@@ -18,9 +29,11 @@ metadata:
 spec:
   {{- with .Values.strategy }}
   strategy:
-    {{- toYaml . | nindent 4 }}
-    {{- if and (eq (.type | default "") "Recreate") (not .rollingUpdate) }}
+    {{- if eq (.type | default "") "Recreate" }}
+    type: Recreate
     rollingUpdate: null
+    {{- else }}
+    {{- toYaml . | nindent 4 }}
     {{- end }}
   {{- end }}
   {{- if not .Values.autoscaling.enabled }}
@@ -104,9 +117,13 @@ spec:
             - name: KMS_CORS_ALLOWED_ORIGINS
               value: {{ .Values.kms.corsAllowedOrigins | quote }}
             {{- end }}
-            {{- if .Values.kms.serverWorkers }}
-            - name: KMS_SERVER_WORKERS
-              value: {{ .Values.kms.serverWorkers | quote }}
+            {{- if .Values.kms.httpWorkers }}
+            - name: KMS_HTTP_WORKERS
+              value: {{ .Values.kms.httpWorkers | quote }}
+            {{- end }}
+            {{- if .Values.kms.regionRole }}
+            - name: KMS_REGION_ROLE
+              value: {{ .Values.kms.regionRole | quote }}
             {{- end }}
             {{- if .Values.kms.rateLimitPerSecond }}
             - name: KMS_RATE_LIMIT_PER_SECOND
