@@ -75,14 +75,14 @@ pub(crate) async fn build_and_sign_certificate(
 ) -> KResult<(Object, HashSet<String>, Attributes)> {
     let vendor_id = kms.vendor_id();
     debug!("Building and signing certificate");
-    let profile = match subject {
+    let profile = match (issuer.profile(), subject) {
         // The issuer's own self-signed certificate re-signed as is: nothing new is issued.
-        Subject::Certificate(_, certificate, ..)
+        (Some(_), Subject::Certificate(_, certificate, ..))
             if is_plain_self_signed_renewal(certificate, issuer, &request, vendor_id)? =>
         {
             None
         }
-        _ => issuer.profile(),
+        (profile, _) => profile,
     };
     // Every refusal by the profile is audited, whichever path issued the request.
     let refuse = |e: KmsError| match profile {
