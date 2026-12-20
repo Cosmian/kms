@@ -25,6 +25,9 @@ static ONCE_VECTOR_POSTGRESQL: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for the Set Constraints vector (`cert_constraints.toml`): the constraint set
 /// is server-wide, so it must not leak into other vectors.
 static ONCE_VECTOR_CERT_CONSTRAINTS: OnceCell<TestsContext> = OnceCell::const_new();
+/// Singleton server for the TSA vector (`test/tsp.toml`): `tsp_enabled` reserves a key UID
+/// server-wide, so it must not leak into other vectors.
+static ONCE_VECTOR_TSP: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `MySQL` backend.
 static ONCE_VECTOR_MYSQL: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `Redis-findex` backend.
@@ -1314,6 +1317,11 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
                 }
                 "test_data/configs/server/auth/cert_constraints.toml" => {
                     ONCE_VECTOR_CERT_CONSTRAINTS
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_data/configs/server/test/tsp.toml" => {
+                    ONCE_VECTOR_TSP
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }
@@ -4324,6 +4332,12 @@ ObjectType = "SymmetricKey"
     async fn test_neg_spec_export_key_format_type_not_supported() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/export/key_format_type_not_supported").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_spec_export_tsa_private_key_reserved() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/export/tsa_private_key_reserved").await
     }
 
     #[tokio::test]
