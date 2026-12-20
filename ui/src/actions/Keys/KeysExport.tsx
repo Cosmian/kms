@@ -90,7 +90,14 @@ const KeyExportForm: React.FC<KeyExportFormProps> = ({ key_type }) => {
             if (!id) {
                 throw new Error(t("keysExport.missingIdentifier"));
             }
-            const request = export_ttlv_request(id, values.unwrap, values.keyFormat, values.wrapKeyId, values.wrappingAlgorithm);
+            const request = export_ttlv_request(
+                id,
+                values.unwrap,
+                values.keyFormat,
+                values.wrapKeyId,
+                values.wrappingAlgorithm,
+                values.allowRevoked,
+            );
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const data = await parse_export_ttlv_response(result_str, values.keyFormat);
