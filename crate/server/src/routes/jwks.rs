@@ -138,6 +138,7 @@ async fn build_jwk_set(kms: &KMS) -> KResult<(RawJwkSet, bool)> {
 /// - `ObjectType::PublicKey`
 /// - Tagged [`JWKS_TAG`] (`"jwks"`)
 /// - `State` is `Active` or `Deactivated`
+/// - not administratively disabled (kill-switch)
 ///
 /// **Key ordering**: keys are returned in database insertion order (for `SQLite`).
 /// The order is stable within a session but is not guaranteed to be stable across
@@ -169,10 +170,10 @@ async fn discover_eligible_public_keys(
 
     let mut objects = Vec::with_capacity(results.len().min(max_keys));
     let mut eligible_count = 0_usize;
-    for (uid, state, _attrs) in results {
+    for (uid, state, attrs) in results {
         // Include Active (in service) and Deactivated (retired, rotation overlap).
-        // Exclude Compromised, Destroyed, and Destroyed_Compromised.
-        if !matches!(state, State::Active | State::Deactivated) {
+        // Exclude Compromised, Destroyed, Destroyed_Compromised and disabled keys.
+        if !matches!(state, State::Active | State::Deactivated) || attrs.is_disabled() {
             continue;
         }
         eligible_count += 1;
@@ -462,7 +463,57 @@ mod tests {
     };
 
     use super::{JWKS_TAG, discover_eligible_public_keys};
-    use crate::{middlewares::UserId, result::KResult, tests::test_utils::test_kms};
+    use crate::{
+        core::operations::disable_key::{KeyDisableRequest, set_keys_disabled},
+        middlewares::UserId,
+        result::KResult,
+        tests::test_utils::test_kms,
+    };
+
+    /// A disabled public key is withdrawn from the JWKS and published again once enabled.
+    #[tokio::test]
+    async fn test_jwks_excludes_disabled_keys_until_enabled() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(kms.params.default_username.as_str());
+        let pair = kms
+            .create_key_pair(
+                create_rsa_key_pair_request(
+                    VENDOR_ID_COSMIAN,
+                    None,
+                    [JWKS_TAG],
+                    2048,
+                    false,
+                    None,
+                )?,
+                &owner,
+            )
+            .await?;
+        let public_key = pair.public_key_unique_identifier.to_string();
+        let published = async || -> KResult<bool> {
+            let (keys, _truncated) =
+                Box::pin(discover_eligible_public_keys(&kms, usize::MAX)).await?;
+            Ok(keys.iter().any(|(uid, _)| *uid == public_key))
+        };
+        let set_disabled = async |disabled| {
+            set_keys_disabled(
+                &kms,
+                KeyDisableRequest {
+                    unique_identifier: Some(public_key.clone()),
+                    tags: None,
+                },
+                disabled,
+                &owner,
+            )
+            .await
+        };
+
+        assert!(published().await?);
+        set_disabled(true).await?;
+        assert!(!published().await?, "a disabled key must not be published");
+        set_disabled(false).await?;
+        assert!(published().await?);
+        Ok(())
+    }
 
     /// A `jwks`-tagged key owned by another user and shared with `*` must not be
     /// published; the same kind of key owned by `default_username` must be.
