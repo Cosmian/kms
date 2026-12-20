@@ -8,7 +8,7 @@
 
 ### Clients
 - `ckms cms sign|verify|envelope|open`.
-- Web UI: Certificates > CMS.
+- Web UI: Certificates > CMS, with the hash and content encryption algorithm choices of `ckms`.
 
 ## Testing
 

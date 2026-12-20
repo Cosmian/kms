@@ -2188,6 +2188,7 @@
             "pleaseSelectFile": "Veuillez sélectionner un fichier",
             "detached": "Signature détachée",
             "detachedHelp": "Le contenu n'est pas inclus : il devra être fourni pour vérifier.",
+            "hashAlgorithm": "Algorithme de hachage",
             "submit": "Signer",
             "success": "SignedData téléchargé sous {{filename}}"
         },
@@ -2208,6 +2209,7 @@
             "intro": "Chiffrer un fichier pour un ou plusieurs certificats du KMS (EnvelopedData).",
             "certificateIds": "IDs des certificats destinataires",
             "certificateIdsHelp": "Séparez plusieurs identifiants par des virgules ou des espaces",
+            "contentEncryptionAlgorithm": "Algorithme de chiffrement du contenu",
             "pleaseEnterCertificateIds": "Veuillez saisir au moins un ID de certificat",
             "inputFile": "Fichier à chiffrer",
             "pleaseSelectFile": "Veuillez sélectionner un fichier",

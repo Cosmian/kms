@@ -2188,6 +2188,7 @@
             "pleaseSelectFile": "Please select a file",
             "detached": "Detached signature",
             "detachedHelp": "Do not embed the content: it must then be supplied to verify.",
+            "hashAlgorithm": "Hash algorithm",
             "submit": "Sign",
             "success": "SignedData downloaded as {{filename}}"
         },
@@ -2208,6 +2209,7 @@
             "intro": "Encrypt a file for one or several certificates of the KMS (EnvelopedData).",
             "certificateIds": "Recipient certificate IDs",
             "certificateIdsHelp": "Separate several identifiers with commas or spaces",
+            "contentEncryptionAlgorithm": "Content encryption algorithm",
             "pleaseEnterCertificateIds": "Please enter at least one certificate ID",
             "inputFile": "File to encrypt",
             "pleaseSelectFile": "Please select a file",

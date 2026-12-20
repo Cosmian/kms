@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, Form, Input, Tabs } from "antd";
+import { Button, Card, Checkbox, Form, Input, Select, Tabs } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { ActionResponse } from "../../components/common/ActionResponse";
@@ -9,11 +9,18 @@ import { downloadFile } from "../../utils/utils";
 
 type Operation = "sign" | "verify" | "envelope" | "open";
 
+const HASH_ALGORITHMS = ["SHA-256", "SHA-384", "SHA-512"].map((value) => ({ value, label: value }));
+const CONTENT_ENCRYPTION_ALGORITHMS = ["AES-256-CBC", "AES-192-CBC", "AES-128-CBC"].map((value) => ({ value, label: value }));
+// 8 MiB server body limit: base64url grows the content by 4/3.
+const MAX_CMS_FILE_SIZE = 6 * 1024 * 1024;
+
 interface CmsFormData {
     keyId?: string;
     certificateIds?: string;
     caCertificateId?: string;
     detached?: boolean;
+    hashAlgorithm?: string;
+    contentEncryptionAlgorithm?: string;
     inputFile?: Uint8Array;
     fileName?: string;
     contentFile?: Uint8Array;
@@ -51,7 +58,12 @@ const CmsOperationForm: React.FC<{ operation: Operation }> = ({ operation }) => 
                 case "sign": {
                     const answer = await cmsRequest<CmsAnswer>(
                         "sign",
-                        { signing_key_id: values.keyId, data: toBase64Url(input), detached: values.detached ?? false },
+                        {
+                            signing_key_id: values.keyId,
+                            data: toBase64Url(input),
+                            detached: values.detached ?? false,
+                            hash_algorithm: values.hashAlgorithm,
+                        },
                         serverUrl,
                     );
                     downloadFile(fromBase64Url(answer.cms ?? ""), `${base}.p7s`, "application/pkcs7-signature");
@@ -75,7 +87,11 @@ const CmsOperationForm: React.FC<{ operation: Operation }> = ({ operation }) => 
                     const ids = (values.certificateIds ?? "").split(/[\s,]+/).filter(Boolean);
                     const answer = await cmsRequest<CmsAnswer>(
                         "envelope",
-                        { recipient_certificate_ids: ids, data: toBase64Url(input) },
+                        {
+                            recipient_certificate_ids: ids,
+                            data: toBase64Url(input),
+                            content_encryption_algorithm: values.contentEncryptionAlgorithm,
+                        },
                         serverUrl,
                     );
                     downloadFile(fromBase64Url(answer.cms ?? ""), `${base}.p7m`, "application/pkcs7-mime");
@@ -104,6 +120,7 @@ const CmsOperationForm: React.FC<{ operation: Operation }> = ({ operation }) => 
                     )
                 }
                 maxCount={1}
+                maxFileSize={MAX_CMS_FILE_SIZE}
                 data-testid={`cms-${operation}-${name}`}
             >
                 <p className="ant-upload-text">{t("certificateCms.uploadText")}</p>
@@ -145,8 +162,18 @@ const CmsOperationForm: React.FC<{ operation: Operation }> = ({ operation }) => 
                 {fileItem("inputFile", text("inputFile"), true)}
                 {operation === "verify" && fileItem("contentFile", text("contentFile"), false)}
                 {operation === "sign" && (
-                    <Form.Item name="detached" valuePropName="checked" help={text("detachedHelp")}>
-                        <Checkbox>{text("detached")}</Checkbox>
+                    <>
+                        <Form.Item name="hashAlgorithm" label={text("hashAlgorithm")} initialValue="SHA-256">
+                            <Select options={HASH_ALGORITHMS} data-testid="cms-sign-hash-algorithm" />
+                        </Form.Item>
+                        <Form.Item name="detached" valuePropName="checked" help={text("detachedHelp")}>
+                            <Checkbox data-testid="cms-sign-detached">{text("detached")}</Checkbox>
+                        </Form.Item>
+                    </>
+                )}
+                {operation === "envelope" && (
+                    <Form.Item name="contentEncryptionAlgorithm" label={text("contentEncryptionAlgorithm")} initialValue="AES-256-CBC">
+                        <Select options={CONTENT_ENCRYPTION_ALGORITHMS} data-testid="cms-envelope-content-encryption-algorithm" />
                     </Form.Item>
                 )}
             </Card>

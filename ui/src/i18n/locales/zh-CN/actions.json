@@ -2188,6 +2188,7 @@
             "pleaseSelectFile": "请选择文件",
             "detached": "分离签名",
             "detachedHelp": "不嵌入内容：验证时必须提供内容。",
+            "hashAlgorithm": "哈希算法",
             "submit": "签名",
             "success": "SignedData 已下载为 {{filename}}"
         },
@@ -2208,6 +2209,7 @@
             "intro": "为 KMS 中的一个或多个证书加密文件 (EnvelopedData)。",
             "certificateIds": "接收方证书 ID",
             "certificateIdsHelp": "多个标识符用逗号或空格分隔",
+            "contentEncryptionAlgorithm": "内容加密算法",
             "pleaseEnterCertificateIds": "请至少输入一个证书 ID",
             "inputFile": "待加密文件",
             "pleaseSelectFile": "请选择文件",
