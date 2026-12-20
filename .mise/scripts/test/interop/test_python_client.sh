@@ -35,7 +35,7 @@ print_status "Building the KMS server (${VARIANT})…"
 
 print_status "Installing maturin and pytest (hash-locked)…"
 "${PYTHON}" -m venv "${WORK_DIR}/venv"
-"${WORK_DIR}/venv/bin/pip" install --quiet --require-hashes \
+run_isolated "${WORK_DIR}/venv/bin/pip" install --quiet --require-hashes \
   -r "${SCRIPT_DIR}/requirements-python-client.txt"
 
 print_status "Building the wheel…"
@@ -43,8 +43,21 @@ print_status "Building the wheel…"
   --manifest-path "${REPO_ROOT}/crate/clients/python/Cargo.toml" --out "${WORK_DIR}/wheels"
 "${WORK_DIR}/venv/bin/pip" install --quiet --no-index --find-links "${WORK_DIR}/wheels" cosmian-kms
 
+# Python's own OpenSSL (hashlib) and the wheel's share the pytest process: under the Nix FIPS OPENSSL_CONF both
+# load the same FIPS provider module and the wheel's OpenSSL is left with no ciphers. pytest runs without the Nix
+# OpenSSL environment; only the server it starts, through this wrapper, keeps it.
+KMS_WRAPPER="${WORK_DIR}/cosmian_kms"
+{
+  echo '#!/usr/bin/env bash'
+  for var in LD_PRELOAD LD_LIBRARY_PATH OPENSSL_CONF OPENSSL_MODULES; do
+    if [ -n "${!var:-}" ]; then printf 'export %s=%q\n' "$var" "${!var}"; fi
+  done
+  printf 'exec %q "$@"\n' "${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/debug/cosmian_kms"
+} >"${KMS_WRAPPER}"
+chmod +x "${KMS_WRAPPER}"
+
 print_status "Running the pytest suite…"
 # Run from the tests directory so that the installed wheel, not the source package, is imported.
 (cd "${REPO_ROOT}/crate/clients/python/tests" &&
-  KMS_BIN="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/debug/cosmian_kms" KMS_VARIANT="${VARIANT}" \
+  run_isolated env KMS_BIN="${KMS_WRAPPER}" KMS_VARIANT="${VARIANT}" \
     "${WORK_DIR}/venv/bin/python" -m pytest -v .)
