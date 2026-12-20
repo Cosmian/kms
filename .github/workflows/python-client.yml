@@ -56,7 +56,9 @@ jobs:
         uses: ./.github/actions/windows/build-static-openssl
 
       # Linux: built in the manylinux container so the wheel installs on any glibc >= 2.28.
-      # The OpenSSL build of crate/crypto needs the Perl modules the image lacks.
+      # The image has no OpenSSL 3: the pinned one (crate/crypto/openssl_versions.json) is built
+      # static and linked into the wheel. The OpenSSL builds (this one and crate/crypto/build.rs,
+      # which also builds the FIPS provider) need the Perl modules the image lacks.
       - name: Build wheel (Linux, manylinux_2_28)
         if: runner.os == 'Linux'
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
@@ -64,7 +66,14 @@ jobs:
           maturin-version: 1.16.0
           manylinux: 2_28
           container: ${{ matrix.container }}
-          before-script-linux: dnf install -y perl-IPC-Cmd perl-Time-Piece
+          before-script-linux: |
+            dnf install -y perl-IPC-Cmd perl-Time-Piece perl-Digest-SHA
+            source .mise/lib/openssl.sh
+            curl -fsSL -o /tmp/openssl.tar.gz "$(openssl_url main)"
+            echo "$(openssl_sha256 main)  /tmp/openssl.tar.gz" | sha256sum -c -
+            mkdir /tmp/openssl && tar -xzf /tmp/openssl.tar.gz -C /tmp/openssl --strip-components=1
+            (cd /tmp/openssl && ./Configure no-shared --prefix=/opt/openssl --libdir=lib && make -j"$(nproc)" && make install_sw)
+            export OPENSSL_DIR=/opt/openssl OPENSSL_STATIC=1
           args: --release --manifest-path crate/clients/python/Cargo.toml --out dist
 
       - name: Build wheel (macOS)
