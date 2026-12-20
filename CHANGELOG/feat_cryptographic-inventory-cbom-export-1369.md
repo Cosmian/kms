@@ -9,6 +9,10 @@
 ### Web UI
 - New **Inventory** page: counts per verdict, asset table, filters and CBOM download.
 
+## Bug Fixes
+
+- Redis-with-Findex: object searches return the stored object attributes, as the SQL backends do, instead of the key-block attributes, so the CBOM export no longer reports Redis-stored keys with an `unknown` algorithm.
+
 ## Documentation
 
 - Added the *Cryptographic inventory* page (usage, access rules, pagination, classification table).
