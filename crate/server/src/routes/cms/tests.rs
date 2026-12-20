@@ -382,7 +382,7 @@ async fn sign_with_the_endpoint_then_verify_with_the_endpoint() -> KResult<()> {
     )
     .await;
     let cms = signed["cms"].as_str().unwrap();
-    // a detached signature needs the data
+    // a detached signature needs the data, and the answer says so
     let (status, body) = post(
         &app,
         "/v1/cms/verify",
@@ -390,6 +390,7 @@ async fn sign_with_the_endpoint_then_verify_with_the_endpoint() -> KResult<()> {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("detached"), "{body}");
     let (status, body) = post(
         &app,
         "/v1/cms/verify",
@@ -1253,8 +1254,20 @@ async fn a_pkcs1v15_key_transport_is_refused_by_a_policy_without_pkcs1v15() -> K
 
 /// A self-signed certificate of `key` that may sign and encrypt.
 fn self_signed(key: &PKey<Private>) -> X509 {
+    use openssl::asn1::Asn1Time;
+    self_signed_between(
+        key,
+        &Asn1Time::days_from_now(0).unwrap(),
+        &Asn1Time::days_from_now(30).unwrap(),
+    )
+}
+
+fn self_signed_between(
+    key: &PKey<Private>,
+    not_before: &openssl::asn1::Asn1TimeRef,
+    not_after: &openssl::asn1::Asn1TimeRef,
+) -> X509 {
     use openssl::{
-        asn1::Asn1Time,
         bn::BigNum,
         x509::{X509Name, extension::KeyUsage},
     };
@@ -1268,12 +1281,8 @@ fn self_signed(key: &PKey<Private>) -> X509 {
     builder.set_subject_name(&name).unwrap();
     builder.set_issuer_name(&name).unwrap();
     builder.set_pubkey(key).unwrap();
-    builder
-        .set_not_before(&Asn1Time::days_from_now(0).unwrap())
-        .unwrap();
-    builder
-        .set_not_after(&Asn1Time::days_from_now(30).unwrap())
-        .unwrap();
+    builder.set_not_before(not_before).unwrap();
+    builder.set_not_after(not_after).unwrap();
     let usage = KeyUsage::new()
         .critical()
         .digital_signature()
@@ -1372,6 +1381,52 @@ async fn a_policy_on_curves_refuses_the_signer_certificate() -> KResult<()> {
         } else {
             verified?.unwrap();
         }
+    }
+    Ok(())
+}
+
+/// A recipient certificate must be Active and within its validity period: the envelope is
+/// refused with a 400 otherwise.
+#[tokio::test]
+async fn an_expired_or_not_yet_active_recipient_certificate_is_refused() -> KResult<()> {
+    use openssl::{asn1::Asn1Time, rsa::Rsa};
+    let kms = bare_kms(config(None)).await?;
+    let app = app!(kms);
+    let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+    let now = time_normalize()?.unix_timestamp();
+    let expired = self_signed_between(
+        &key,
+        &Asn1Time::from_unix(now - 2 * 86_400).unwrap(),
+        &Asn1Time::from_unix(now - 86_400).unwrap(),
+    );
+    import_certificate(&kms, "expired", &expired).await?;
+    kms.import(
+        Import {
+            unique_identifier: UniqueIdentifier::TextString("pre-active".to_owned()),
+            object_type: cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_objects::ObjectType::Certificate,
+            replace_existing: None,
+            key_wrap_type: None,
+            attributes: Attributes {
+                activation_date: Some(time_normalize()? + time::Duration::days(1)),
+                ..Attributes::default()
+            },
+            object: openssl_certificate_to_kmip(&self_signed(&key))?,
+        },
+        &owner(&kms),
+    )
+    .await?;
+    for (uid, reason) in [
+        ("expired", "not valid at this time"),
+        ("pre-active", "not Active"),
+    ] {
+        let (status, body) = post(
+            &app,
+            "/v1/cms/envelope",
+            &json!({"recipient_certificate_ids": [uid], "data": b64(b"x")}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uid}: {body}");
+        assert!(body.to_string().contains(reason), "{uid}: {body}");
     }
     Ok(())
 }

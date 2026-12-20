@@ -25,9 +25,12 @@ use cosmian_kms_server_database::reexport::{
             },
         },
     },
-    cosmian_kms_crypto::openssl::{
-        cms::{self, KeyTransport, SignatureScheme, VerifiedSignature},
-        kmip_certificate_to_openssl, kmip_private_key_to_openssl,
+    cosmian_kms_crypto::{
+        CryptoError,
+        openssl::{
+            cms::{self, KeyTransport, SignatureScheme, VerifiedSignature},
+            kmip_certificate_to_openssl, kmip_private_key_to_openssl,
+        },
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
@@ -494,6 +497,17 @@ pub(crate) async fn cms_sign(
     .await
 }
 
+/// A `SignedData` that cannot be verified. The crate's own reasons (detached content missing,
+/// too many signers or certificates, an unsupported algorithm) are about the caller's input and
+/// are returned; the OpenSSL error stack is for the server log only.
+fn unusable_signed_data(e: CryptoError) -> KmsError {
+    debug!("CMS verify: invalid message: {e}");
+    KmsError::InvalidRequest(match e {
+        CryptoError::Default(reason) => reason,
+        _ => "CMS verify: the message is not a usable SignedData".to_owned(),
+    })
+}
+
 /// Verify a CMS `SignedData` against the trusted CA certificate `ca_certificate_id`: see
 /// [`cms::verify`] for the checks and the two kinds of failure.
 pub(crate) async fn cms_verify(
@@ -510,17 +524,10 @@ pub(crate) async fn cms_verify(
         &kms.params.crypto_officer,
     )
     .await?;
-    let signers = cms::signer_algorithms(der).map_err(|e| {
-        debug!("CMS verify: invalid message: {e}");
-        KmsError::InvalidRequest("CMS verify: the message is not a usable SignedData".to_owned())
-    })?;
+    let signers = cms::signer_algorithms(der).map_err(unusable_signed_data)?;
     enforce_verify_policy(kms, &signers)?;
     let ca = load_certificate(kms, ca_certificate_id, user, false).await?;
-    let verified = cms::verify(der, data, &[ca]).map_err(|e| {
-        // the OpenSSL error stack is for the server log, not for the caller
-        debug!("CMS verify: invalid message: {e}");
-        KmsError::InvalidRequest("CMS verify: the message is not a usable SignedData".to_owned())
-    })?;
+    let verified = cms::verify(der, data, &[ca]).map_err(unusable_signed_data)?;
     if let Ok(verified) = &verified {
         // the public key of every signer (size, curve) is checked like a `SignatureVerify` key
         for signer in &verified.signers {
@@ -589,13 +596,12 @@ pub(crate) async fn cms_open(
     )
     .await?;
     ensure_unique_identifier(key_id)?;
-    let not_accepted =
-        |e: cosmian_kms_server_database::reexport::cosmian_kms_crypto::CryptoError| {
-            debug!("CMS open: invalid message: {e}");
-            KmsError::InvalidRequest(
-                "CMS open: the message is not an accepted EnvelopedData".to_owned(),
-            )
-        };
+    let not_accepted = |e: CryptoError| {
+        debug!("CMS open: invalid message: {e}");
+        KmsError::InvalidRequest(
+            "CMS open: the message is not an accepted EnvelopedData".to_owned(),
+        )
+    };
     cms::check_envelope(&der).map_err(not_accepted)?;
     // The algorithms the message declares, checked before the key is used
     let algorithms = cms::envelope_algorithms(&der).map_err(not_accepted)?;
