@@ -210,7 +210,7 @@ impl ObjectsDB {
     }
 
     /// AES-256-GCM under the database key: `nonce || ciphertext || tag`, bound to `aad`.
-    fn seal(&self, aad: &[u8], plaintext: &[u8]) -> DbResult<Vec<u8>> {
+    pub(crate) fn seal(&self, aad: &[u8], plaintext: &[u8]) -> DbResult<Vec<u8>> {
         let nonce = {
             let mut nonce_bytes = [0_u8; Aes256Gcm::NONCE_LENGTH];
             KmsRng::new()
@@ -226,7 +226,7 @@ impl ObjectsDB {
     }
 
     /// Inverse of [`Self::seal`].
-    fn open(&self, aad: &[u8], ciphertext: &[u8]) -> DbResult<Zeroizing<Vec<u8>>> {
+    pub(crate) fn open(&self, aad: &[u8], ciphertext: &[u8]) -> DbResult<Zeroizing<Vec<u8>>> {
         let Some((nonce_bytes, ct)) = ciphertext
             .split_at_checked(Aes256Gcm::NONCE_LENGTH)
             .filter(|(_, ct)| !ct.is_empty())

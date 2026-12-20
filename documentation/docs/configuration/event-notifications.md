@@ -16,7 +16,7 @@ never block or fail it: a slow or unreachable receiver only delays its own deliv
 | --- | --- |
 | `com.cosmian.kms.object.created` | Create, Create Key Pair, Create Split Key, Register, Import, Certify and Derive Key produced an object |
 | `com.cosmian.kms.object.activated` | Activate succeeded |
-| `com.cosmian.kms.object.rotated` | Re-key, Re-key Key Pair or Re-certify (manual or automatic) produced a replacement; `data.replaces` is the replaced object |
+| `com.cosmian.kms.object.rotated` | Re-key, Re-key Key Pair or Re-certify (manual or automatic) produced a replacement; `data.replaces` is the replaced object. A re-keyed key pair publishes one event per new key: the new private key replaces the old private key, the new public key the old public key |
 | `com.cosmian.kms.object.revoked` | Revoke succeeded; `data.reason_code` is the KMIP revocation reason code |
 | `com.cosmian.kms.object.destroyed` | Destroy succeeded, with or without `--remove` |
 | `com.cosmian.kms.object.expiring` | The scheduled-rotation check found a key whose next rotation is due in 30, 7 or 1 days; `data.days_remaining` and `data.threshold_days` say when |
@@ -96,6 +96,14 @@ doubles up to 5 minutes. Any other status, such as a redirect or `4xx`, fails at
 last failure the event is stored as a **dead letter**, with the number of attempts and the last
 error (never the URL), for `dead_letter_retention_days` days.
 
+Each webhook has at most 8 deliveries in flight. An event for a webhook that already has 8 (a
+slow or unreachable receiver) is stored as a dead letter at once, with 0 attempts and the error
+`not attempted: too many deliveries in flight to this webhook`, so one webhook never delays the
+others.
+
+In a KMIP batch with the `Undo` batch error continuation option, the events of the batch are
+sent once it completes, and only for the items it did not undo.
+
 Events wait in an in-memory queue of 4096 entries and are delivered by the node that served the
 operation. The queue is lost when the server stops, and when it is full new events are dropped
 with a warning: the notifications are best-effort and complement the [audit log](./audit-logs.md),
@@ -117,7 +125,7 @@ Several KMS instances can share one database (cluster mode) and several regions 
 | Dead letters | Database | Written by the instance that failed to deliver, listed and deleted from any instance or region. Rows have random identifiers, so concurrent writes never conflict; the retention purge runs when a dead letter is written |
 | Webhooks of `kms.toml` | Configuration of each instance | Each instance delivers its own events to its own `webhook_urls`: use the same list everywhere |
 | Signing secret | Configuration of each instance | **Must be identical on every instance and region**. A subscription key is derived from it and the subscription identifier, so an instance with another secret signs with another key and the receiver rejects its deliveries |
-| `expiring` and automatic `rotated` events | The instance that holds the `auto-rotation` lock | Published by the scheduled job, which runs on one instance at a time and only in the leader region. An instance remembers in memory which `expiring` warnings it sent, so a restart, or the next run on another instance, can send the same warning again with a new event id |
+| `expiring` and automatic `rotated` events | The instance that holds the `auto-rotation` lock | Published by the scheduled job, which runs on one instance at a time and only in the leader region. The warnings sent are recorded in the database (one row per key, purged after 31 days), so a restart or the next run on another instance does not send the same warning again |
 
 A receiver must still tolerate a duplicate (a retry after a timeout whose request had been
 processed): de-duplicate on `X-KMS-Event-Id`.
@@ -143,6 +151,8 @@ them. The REST endpoints are `POST|GET /events/subscriptions`, `DELETE
 /events/subscriptions/{id}`, `GET /events/dead_letters` and `DELETE /events/dead_letters/{id}`;
 see the [OpenAPI specification](../integrations/openapi.md) served at `/openapi.yaml`.
 
-Subscriptions and dead letters are stored in the database (tables `event_subscriptions` and
-`event_dead_letters`, see [Database tables](./database/tables.md)), so they are shared by the
-nodes of a cluster. The webhook URL is stored in clear text: do not put a token in it.
+Subscriptions, dead letters and the sent `expiring` warnings are stored in the database (tables
+`event_subscriptions`, `event_dead_letters` and `event_expiry_warnings`, see
+[Database tables](./database/tables.md)), so they are shared by the nodes of a cluster. The SQL
+databases store the webhook URL in clear text (Redis-with-Findex encrypts it): do not put a
+token in it.

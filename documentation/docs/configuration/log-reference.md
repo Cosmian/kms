@@ -877,6 +877,8 @@ Crate path: `crate/server`
 | `warn` | `` JWT provider `{issuer}` has no audience: any token it issued for another application is accepted. Append the expected audience to `jwt_auth_provider` (`issuer,jwks_uri,audience`). `` | `src/config/params/server_params.rs` | `issuer` | - |
 | `warn` | `rolling log retention is not running: {e}` | `src/startup.rs` | `e` | - |
 | `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
+| `warn` | `[auto-rotate] Cannot record the renewal warning of {uid}: {e}` | `src/core/operations/auto_rotate.rs` | `uid`: key whose rotation is due; `e`: database error | The `expiring` warning is not sent this run; the next scheduled run retries it. |
+| `warn` | `[events] event {} not delivered to {}: {SATURATED}` | `src/core/events/dispatcher.rs` | event id, webhook URL, `SATURATED`: fixed reason text | The webhook already has 8 deliveries in flight (slow or unreachable receiver); the event is stored as a dead letter at once. |
 
 ### `cosmian_kms_server_database`
 
@@ -966,6 +968,10 @@ Crate path: `crate/server_database`
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
+| `warn` | `Failed to purge an old expiry warning: {e}` | `src/stores/redis/redis_with_findex.rs` | `e`: Redis error | Records of sent `expiring` warnings older than 31 days stay until a later purge succeeds; no event is lost or duplicated. |
+| `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/mysql.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |
+| `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/pgsql.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |
+| `warn` | `Skipping unreadable entry {field} of {key}: {e}` | `src/stores/redis/redis_with_findex.rs` | `field`: entry id; `key`: hash (`events:subscriptions`, `events:dead_letters`, `events:expiry_warnings`); `e`: decryption or JSON error | The entry cannot be decrypted with the database key (written with another key, or altered) and is left out of the listing. Security: investigate an unexpected occurrence. |
 
 ### `cosmian_kms_crypto`
 

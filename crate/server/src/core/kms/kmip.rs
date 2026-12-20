@@ -682,21 +682,15 @@ impl KMS {
     ) -> KResult<ReKeyKeyPairResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "rekey_keypair");
 
-        let replaces = request.private_key_unique_identifier.clone();
+        let replaces = request
+            .private_key_unique_identifier
+            .as_ref()
+            .map(ToString::to_string);
         let response = Box::pin(operations::rekey_keypair(self, request, user))
             .instrument(span)
             .await?;
-        let details: Vec<_> = replaces
-            .into_iter()
-            .map(|u| ("replaces", u.to_string()))
-            .collect();
-        for uid in [
-            &response.private_key_unique_identifier,
-            &response.public_key_unique_identifier,
-        ] {
-            self.publish_event(EventType::Rotated, uid, user, &details)
-                .await;
-        }
+        self.publish_keypair_rotated(&response, replaces.as_deref(), user, &[])
+            .await;
         Ok(response)
     }
 

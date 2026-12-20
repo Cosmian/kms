@@ -451,6 +451,29 @@ DELETE FROM event_subscriptions;
 -- name: clean-table-event_dead_letters
 DELETE FROM event_dead_letters;
 
+-- Rotation warnings already sent: one row per object, the last threshold (in days) warned.
+-- The upsert changes a row only when the threshold differs, so the affected-row count tells
+-- whether this instance claimed the warning.
+
+-- name: create-table-event_expiry_warnings
+CREATE TABLE IF NOT EXISTS event_expiry_warnings (
+    uid            VARCHAR(128) NOT NULL PRIMARY KEY,
+    threshold_days BIGINT       NOT NULL,
+    warned_at      BIGINT       NOT NULL
+);
+
+-- name: purge-event-expiry-warnings
+DELETE FROM event_expiry_warnings WHERE warned_at < $1;
+
+-- name: claim-event-expiry-warning
+INSERT INTO event_expiry_warnings (uid, threshold_days, warned_at) VALUES ($1, $2, $3)
+    ON CONFLICT (uid) DO UPDATE
+    SET threshold_days = excluded.threshold_days, warned_at = excluded.warned_at
+    WHERE event_expiry_warnings.threshold_days <> excluded.threshold_days;
+
+-- name: clean-table-event_expiry_warnings
+DELETE FROM event_expiry_warnings;
+
 -- name: alter-column-attributes-jsonb
 ALTER TABLE objects ALTER COLUMN attributes TYPE jsonb USING attributes::jsonb;
 

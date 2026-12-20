@@ -539,6 +539,30 @@ DELETE FROM event_subscriptions;
 -- name: clean-table-event_dead_letters
 DELETE FROM event_dead_letters;
 
+-- Rotation warnings already sent: one row per object, the last threshold (in days) warned.
+-- The claim is an INSERT IGNORE then an UPDATE restricted to a different threshold: both
+-- affected-row counts are the same with or without CLIENT_FOUND_ROWS.
+
+-- name: create-table-event_expiry_warnings
+CREATE TABLE IF NOT EXISTS event_expiry_warnings (
+    uid            VARCHAR(128) NOT NULL PRIMARY KEY,
+    threshold_days BIGINT       NOT NULL,
+    warned_at      BIGINT       NOT NULL
+);
+
+-- name: purge-event-expiry-warnings
+DELETE FROM event_expiry_warnings WHERE warned_at < ?;
+
+-- name: insert-event-expiry-warning
+INSERT IGNORE INTO event_expiry_warnings (uid, threshold_days, warned_at) VALUES (?, ?, ?);
+
+-- name: update-event-expiry-warning
+UPDATE event_expiry_warnings SET threshold_days = ?, warned_at = ?
+    WHERE uid = ? AND threshold_days <> ?;
+
+-- name: clean-table-event_expiry_warnings
+DELETE FROM event_expiry_warnings;
+
 -- name: health-check
 SELECT 1;
 

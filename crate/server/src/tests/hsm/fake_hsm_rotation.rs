@@ -856,9 +856,13 @@ async fn renewal_warning_fires_for_hsm_key() -> KResult<()> {
     let (kms, hsm) = kms_with_rotating_hsm().await?;
     seed_enrolled_aes(&hsm, "k5", today() - days(25), today() + days(5));
 
-    let mut warned = HashMap::new();
-    dispatch_renewal_warnings(&kms, &mut warned).await;
-    assert_eq!(warned.get("hsm::0::k5"), Some(&7));
+    dispatch_renewal_warnings(&kms).await;
+    // A refused claim proves the 7-day warning was recorded.
+    assert!(
+        !kms.database
+            .claim_expiry_warning("hsm::0::k5", 7, 0, 0)
+            .await?
+    );
     Ok(())
 }
 
@@ -1827,8 +1831,7 @@ async fn hsm_key_without_a_full_schedule_is_never_due() -> KResult<()> {
     );
 
     run_auto_rotation(&kms).await;
-    let mut warned = HashMap::new();
-    dispatch_renewal_warnings(&kms, &mut warned).await;
+    dispatch_renewal_warnings(&kms).await;
 
     assert_eq!(hsm.keys().len(), 3);
     assert_eq!(hsm.label("lone").as_deref(), Some("lone"));
@@ -1838,7 +1841,14 @@ async fn hsm_key_without_a_full_schedule_is_never_due() -> KResult<()> {
         hsm.dates("foreign"),
         (Some(today() - days(30)), Some(today()))
     );
-    assert!(warned.is_empty(), "{warned:?}");
+    // No 1-day warning was recorded (the one `foreign`, whose end date is today, would get):
+    // the claim is still available.
+    for uid in ["hsm::0::lone", "hsm::0::flat", "hsm::0::foreign"] {
+        assert!(
+            kms.database.claim_expiry_warning(uid, 1, 0, 0).await?,
+            "{uid} was warned"
+        );
+    }
     Ok(())
 }
 

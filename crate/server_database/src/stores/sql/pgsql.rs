@@ -1937,6 +1937,7 @@ impl Migrate for PgPool {
             "create-table-cluster-nodes",
             "create-table-event_subscriptions",
             "create-table-event_dead_letters",
+            "create-table-event_expiry_warnings",
             "create-table-object_state_events",
             "create-table-object_state_event_tombstones",
         ] {
@@ -2133,6 +2134,7 @@ impl Migrate for PgPool {
                 "clean-table-derivation_reservations",
                 "clean-table-event_subscriptions",
                 "clean-table-event_dead_letters",
+                "clean-table-event_expiry_warnings",
             ] {
                 let sql = self.get_query(name)?;
                 client.batch_execute(sql).await.map_err(DbError::from)?;
@@ -2610,6 +2612,35 @@ impl PermissionsStore for PgPool {
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             Ok(deleted > 0)
+        })
+    }
+
+    async fn claim_expiry_warning(
+        &self,
+        uid: &str,
+        threshold_days: i64,
+        now: i64,
+        purge_before: i64,
+    ) -> InterfaceResult<bool> {
+        pg_retry!(self.pool, |client| {
+            // Housekeeping only: a failed purge must not prevent the claim.
+            if let Err(e) = client
+                .execute(
+                    pgsql_query("purge-event-expiry-warnings")?,
+                    &[&purge_before],
+                )
+                .await
+            {
+                tracing::warn!("Failed to purge old expiry warnings: {e}");
+            }
+            let claimed = client
+                .execute(
+                    pgsql_query("claim-event-expiry-warning")?,
+                    &[&uid, &threshold_days, &now],
+                )
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(claimed > 0)
         })
     }
 }

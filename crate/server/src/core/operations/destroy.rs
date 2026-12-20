@@ -140,9 +140,13 @@ pub(crate) async fn recursively_destroy_object(
                 )));
             }
             refuse_destroying_wrapping_key(kms, &uid).await?;
-            kms.database.delete(&uid).await?;
-            kms.publish_event(EventType::Destroyed, &uid, user, &[])
+            // Captured before the delete (a metadata read, no export): the object type and
+            // tags are unreadable afterwards.
+            let destroyed_event = kms
+                .capture_event(EventType::Destroyed, &uid, user, &[])
                 .await;
+            kms.database.delete(&uid).await?;
+            kms.publish_prepared(destroyed_event);
             count += 1;
             info!(uid = uid, user = user.as_str(), "Destroyed object");
             continue;

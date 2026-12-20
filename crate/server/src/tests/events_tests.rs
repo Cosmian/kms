@@ -680,3 +680,149 @@ async fn event_keeps_its_object_type_and_tags_when_the_object_is_removed_at_once
     }
     Ok(())
 }
+
+/// A webhook with too many deliveries in flight gets dead letters at once instead of
+/// queuing behind them.
+#[tokio::test]
+async fn saturated_webhook_events_become_dead_letters_at_once() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 200, Duration::from_secs(10)).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("saturated@example.com");
+    for _ in 0..10 {
+        create_key(&kms, &owner, "t").await?;
+    }
+    let mut letters = Vec::new();
+    for _ in 0..500 {
+        letters = kms.database.list_event_dead_letters(10).await?;
+        if letters.len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(letters.len(), 2, "8 in flight, the other 2 dead-lettered");
+    for letter in &letters {
+        assert_eq!(letter.attempts, 0);
+        assert!(
+            letter.last_error.contains("too many deliveries"),
+            "{letter:?}"
+        );
+    }
+    assert!(receiver.count() <= 8);
+    Ok(())
+}
+
+/// The events of an Undo batch are sent only for the items the batch did not undo.
+#[tokio::test]
+async fn undone_batch_items_send_no_event() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::{
+            kmip_messages::{
+                RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+            },
+            kmip_types::{BatchErrorContinuationOption, ProtocolVersion},
+        },
+        kmip_2_1::{kmip_messages::RequestMessageBatchItem, kmip_operations::Operation},
+    };
+
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("undo_events@example.com");
+    let create = || -> KResult<Operation> {
+        Ok(Operation::Create(Box::new(symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            ["undo"],
+            false,
+            None,
+        )?)))
+    };
+    let undo_batch = |items: Vec<Operation>| RequestMessage {
+        request_header: RequestMessageHeader {
+            protocol_version: ProtocolVersion {
+                protocol_version_major: 2,
+                protocol_version_minor: 1,
+            },
+            batch_count: i32::try_from(items.len()).unwrap_or(0),
+            batch_error_continuation_option: Some(BatchErrorContinuationOption::Undo),
+            ..Default::default()
+        },
+        batch_item: items
+            .into_iter()
+            .map(|operation| {
+                RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(
+                    operation,
+                )))
+            })
+            .collect(),
+    };
+
+    // The Activate of an unknown object fails: the Create before it is undone.
+    let failed = undo_batch(vec![
+        create()?,
+        Operation::Activate(Activate {
+            unique_identifier: UniqueIdentifier::TextString("no-such-key".to_owned()),
+        }),
+    ]);
+    kms.message(failed, &owner).await?;
+    let succeeded = kms.message(undo_batch(vec![create()?]), &owner).await?;
+    let created = format!("{succeeded:?}");
+
+    wait_for("the event of the kept item", || receiver.count() >= 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let events = receiver.events();
+    assert_eq!(events.len(), 1, "only the kept item is notified");
+    let uid = events[0].1["data"]["uid"].as_str().expect("uid");
+    assert!(created.contains(uid), "{uid} is the kept key");
+    Ok(())
+}
+
+/// Both keys of a re-keyed pair are notified, each replacing its own predecessor.
+#[tokio::test]
+async fn rekeyed_pair_events_replace_their_own_keys() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_operations::ReKeyKeyPair, requests::create_rsa_key_pair_request,
+    };
+
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("rekey_pair_events@example.com");
+    let pair = kms
+        .create_key_pair(
+            create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, ["pair"], 2048, false, None)?,
+            &owner,
+        )
+        .await?;
+    let rekeyed = kms
+        .rekey_keypair(
+            ReKeyKeyPair {
+                private_key_unique_identifier: Some(pair.private_key_unique_identifier.clone()),
+                ..ReKeyKeyPair::default()
+            },
+            &owner,
+        )
+        .await?;
+
+    wait_for("2 created and 2 rotated events", || receiver.count() >= 4).await;
+    let rotated: HashMap<String, String> = receiver
+        .events()
+        .into_iter()
+        .filter(|(_, e, _)| e["data"]["event"] == "rotated")
+        .map(|(_, e, _)| {
+            (
+                e["data"]["uid"].as_str().expect("uid").to_owned(),
+                e["data"]["replaces"].as_str().expect("replaces").to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rotated.get(&rekeyed.private_key_unique_identifier.to_string()),
+        Some(&pair.private_key_unique_identifier.to_string())
+    );
+    assert_eq!(
+        rotated.get(&rekeyed.public_key_unique_identifier.to_string()),
+        Some(&pair.public_key_unique_identifier.to_string())
+    );
+    Ok(())
+}

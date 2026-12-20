@@ -1,6 +1,7 @@
 //! The dispatcher task: matches queued events against the webhooks and delivers them.
 
 use std::{
+    collections::HashMap,
     sync::{Arc, Weak},
     time::{Duration, Instant},
 };
@@ -17,8 +18,12 @@ use zeroize::Zeroizing;
 use super::{EventDraft, Msg, delivery, derive_subscription_secret, matches};
 use crate::{config::EventsParams, core::KMS, result::KResult};
 
-/// Deliveries running at the same time.
-const MAX_CONCURRENT_DELIVERIES: usize = 64;
+/// Deliveries running at the same time to one webhook. An event for a webhook that already has
+/// this many in flight (a slow or hanging receiver) is dead-lettered at once, so one webhook
+/// never delays the others.
+const MAX_CONCURRENT_DELIVERIES_PER_TARGET: usize = 8;
+/// `last_error` of an event dead-lettered because its webhook was saturated.
+const SATURATED: &str = "not attempted: too many deliveries in flight to this webhook";
 /// Upper bound of the delay between two attempts.
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(300);
 /// The stored subscriptions are reloaded at least this often (changes made on another node).
@@ -32,12 +37,13 @@ struct Target {
     id: String,
     filter: CreateEventSubscription,
     key: Arc<Zeroizing<Vec<u8>>>,
+    /// Deliveries in flight to this webhook; kept across subscription reloads.
+    in_flight: Arc<Semaphore>,
 }
 
 pub(super) async fn run(kms: Weak<KMS>, params: EventsParams, mut rx: mpsc::Receiver<Msg>) {
     // Shared by the deliveries: the signing secret is not copied into every one.
     let params = Arc::new(params);
-    let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_DELIVERIES));
     let mut stored: Vec<Target> = Vec::new();
     let mut loaded_at: Option<Instant> = None;
     let mut stale = true;
@@ -60,7 +66,7 @@ pub(super) async fn run(kms: Weak<KMS>, params: EventsParams, mut rx: mpsc::Rece
             return;
         };
         if stale || loaded_at.is_none_or(|t| t.elapsed() > SUBSCRIPTIONS_TTL) {
-            match load_subscriptions(&kms, &params).await {
+            match load_subscriptions(&kms, &params, &stored).await {
                 Ok(t) => {
                     stored = t;
                     loaded_at = Some(Instant::now());
@@ -83,9 +89,7 @@ pub(super) async fn run(kms: Weak<KMS>, params: EventsParams, mut rx: mpsc::Rece
             if !matches(&target.filter, event_type, object_type.as_deref(), &tags) {
                 continue;
             }
-            let Ok(permit) = semaphore.clone().acquire_owned().await else {
-                return;
-            };
+            let permit = target.in_flight.clone().try_acquire_owned();
             let job = Job {
                 kms: kms.clone(),
                 params: Arc::clone(&params),
@@ -96,8 +100,15 @@ pub(super) async fn run(kms: Weak<KMS>, params: EventsParams, mut rx: mpsc::Rece
                 body: body.clone(),
             };
             tokio::task::spawn_local(async move {
-                job.deliver().await;
-                drop(permit);
+                if let Ok(_permit) = permit {
+                    job.deliver().await;
+                } else {
+                    warn!(
+                        "[events] event {} not delivered to {}: {SATURATED}",
+                        job.event_id, job.subscription_id
+                    );
+                    job.dead_letter(0, SATURATED.to_owned()).await;
+                }
             });
         }
     }
@@ -117,12 +128,23 @@ fn config_targets(params: &EventsParams) -> KResult<Vec<Target>> {
                     ..CreateEventSubscription::default()
                 },
                 id,
+                in_flight: Arc::new(Semaphore::new(MAX_CONCURRENT_DELIVERIES_PER_TARGET)),
             })
         })
         .collect()
 }
 
-async fn load_subscriptions(kms: &KMS, params: &EventsParams) -> KResult<Vec<Target>> {
+/// Load the stored subscriptions; a subscription already in `previous` keeps its in-flight
+/// count.
+async fn load_subscriptions(
+    kms: &KMS,
+    params: &EventsParams,
+    previous: &[Target],
+) -> KResult<Vec<Target>> {
+    let in_flight: HashMap<&str, &Arc<Semaphore>> = previous
+        .iter()
+        .map(|t| (t.id.as_str(), &t.in_flight))
+        .collect();
     let mut targets = Vec::new();
     for row in kms.database.list_event_subscriptions().await? {
         let filter: CreateEventSubscription = match serde_json::from_str(&row.definition) {
@@ -137,6 +159,10 @@ async fn load_subscriptions(kms: &KMS, params: &EventsParams) -> KResult<Vec<Tar
         };
         targets.push(Target {
             key: Arc::new(derive_subscription_secret(&params.signing_secret, &row.id)?),
+            in_flight: in_flight.get(row.id.as_str()).map_or_else(
+                || Arc::new(Semaphore::new(MAX_CONCURRENT_DELIVERIES_PER_TARGET)),
+                |s| Arc::clone(s),
+            ),
             id: row.id,
             filter,
         });

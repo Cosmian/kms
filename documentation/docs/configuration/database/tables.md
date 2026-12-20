@@ -9,7 +9,7 @@ The Redis-with-Findex backend does not use relational tables; see [Redis with Fi
 
 ## Overview
 
-The KMS object-store schema has thirteen tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
+The KMS object-store schema has fourteen tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
 
 | Table | Purpose |
 | ----- | ------- |
@@ -22,6 +22,7 @@ The KMS object-store schema has thirteen tables shared by all SQL backends, plus
 | `crls` | Most recently signed CRL per issuer CA (RFC 5280 §5), for CDP serving after restart |
 | `ui_session_revocations` | Web UI sessions revoked by logout, shared by every KMS instance on the database |
 | `event_subscriptions`, `event_dead_letters` | Webhook subscriptions to key lifecycle events, and the events that could not be delivered |
+| `event_expiry_warnings` | Last rotation warning (`expiring` event) sent for each key, so that every instance and region sends it once |
 | `gcm_invocations` | Number of AES-GCM invocations with a random IV made with each key (NIST SP 800-38D §8.3) |
 | `derivation_reservations` | Every NIST800-108-C key derivation ever made from an HSM master key, so that none is made twice |
 | `cluster_nodes` | Recent node heartbeats, KMS version, and elected leader |
@@ -412,7 +413,8 @@ enabled (see [Event notifications](../event-notifications.md)).
 | `failed_at` | `BIGINT` | Time of the last failure (Unix seconds). Older rows are purged when a new dead letter is stored. |
 
 The Redis-with-Findex backend stores the same documents in the hashes `events:subscriptions` and
-`events:dead_letters` (field = `id`, value = JSON).
+`events:dead_letters` (field = `id`, value = JSON sealed with AES-256-GCM under the database key, like
+the objects), so webhook URLs and event bodies are encrypted at rest.
 
 **Replication.** Both tables are ordinary `public` tables with a primary key:
 
@@ -427,6 +429,45 @@ The Redis-with-Findex backend stores the same documents in the hashes `events:su
 
 **Downgrade.** SAFE. An older KMS ignores these tables (and Redis hashes) and delivers no event; no
 existing table or column changes.
+
+## `event_expiry_warnings`
+
+Created at startup with `CREATE TABLE IF NOT EXISTS`, like the other event tables. The scheduled
+rotation job claims a row before publishing an `expiring` event for a key, so a warning threshold (30,
+7 or 1 days) is sent once, whichever instance runs the job.
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `uid` | `VARCHAR(128)` | Primary key. The key's `objects.id`. |
+| `threshold_days` | `BIGINT` | The last warning threshold sent, in days. |
+| `warned_at` | `BIGINT` | When that warning was sent (Unix seconds). Older rows are purged at every claim. |
+
+A claim inserts the row, or replaces it only when the threshold differs; the warning is sent only
+when a row was inserted or changed. On SQLite and PostgreSQL this is one upsert; on MySQL an
+`INSERT IGNORE` followed by an `UPDATE` restricted to a different threshold.
+
+The Redis-with-Findex backend uses the hash `events:expiry_warnings` (field = object UID, value = sealed
+JSON `threshold_days` and `warned_at`); a claim is a compare-and-swap on that field (Lua script), so two
+instances never both send the same warning.
+
+**Replication.**
+
+- Cluster: the table is in the shared database, so an instance never re-sends a warning another
+  instance already sent. Two instances claiming the same key at once get one `true` (row lock).
+- PostgreSQL with Spock (multi-region): in the replication set created by
+  `spock.repset_add_all_tables('default', ARRAY['public'])`. On a deployment set up before this table
+  existed, run `SELECT spock.repset_add_table('default', 'event_expiry_warnings');` on every node after
+  upgrading, otherwise every region sends its own warnings. Conflict class: last-update-wins on one
+  row per key; both sides write the same threshold, so losing one side is harmless. Replication is
+  asynchronous: two regions that run the job within the replication lag can both send the same
+  warning once.
+- MySQL with Galera: replicated synchronously; two nodes claiming the same row at once are serialized
+  by certification (the loser retries and sees the row).
+- Redis-with-Findex: not a multi-region backend; in a cluster the instances share the same Redis.
+
+**Downgrade.** SAFE. An older KMS ignores this table (and Redis hash) and sends no `expiring` event.
+Rows of deleted keys, or left by a downgrade, are purged by age at the next claim, so a re-upgrade
+needs no reconciliation.
 
 ## `gcm_invocations`
 
@@ -533,6 +574,8 @@ In a multi-region active-active deployment each region keeps its own rows: remov
 - `objects.wrapping_key_id` points to `objects.id`: a wrapping key is itself an object, and many objects can be wrapped by the same key.
 - `crls.issuer_id` logically references `objects.id` (the CA certificate): one CA has at most one current CRL row.
 - `gcm_invocations.object_id` logically references `objects.id` (an AES key): one key has at most one counter row.
+- `event_expiry_warnings.uid` logically references `objects.id` (a key): one key has at most one warning row, purged by age rather than on delete.
+- `event_dead_letters.subscription_id` logically references `event_subscriptions.id` (or a `config:<n>` webhook of `kms.toml`).
 - `objects.owner` and `read_access.userid` hold user identifiers.
   Users are authenticated identities and are **not** stored in a dedicated table.
 - `parameters`, `crypto_officer_activations` and `derivation_reservations` are standalone and do not reference `objects`.
