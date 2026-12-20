@@ -1,4 +1,7 @@
+use std::ops::Div;
+
 use cosmian_crypto_core::{
+    CryptoCoreError, Secret,
     bytes_ser_de::{Deserializer, Serializable, Serializer},
     implement_abelian_group, implement_commutative_ring, implement_monoid_arithmetic,
     reexport::{
@@ -9,10 +12,8 @@ use cosmian_crypto_core::{
         AbelianGroup, CBytes, Field, FixedSizeCBytes, Group, Monoid, Ring, Sampling, SecretCBytes,
         Seedable, Zero,
     },
-    CryptoCoreError, Secret,
 };
 use curve25519_dalek::Scalar;
-use std::ops::Div;
 
 pub const R25519_SCALAR_LENGTH: usize = 32;
 
@@ -38,9 +39,9 @@ impl Sampling for R25519Scalar {
 
 impl Seedable<{ Self::LENGTH }> for R25519Scalar {
     fn from_seed(seed: &Secret<{ Self::LENGTH }>) -> Self {
-        let mut bytes = [0; Self::LENGTH];
+        let mut bytes = Zeroizing::new([0; Self::LENGTH]);
         seed.to_unprotected_bytes(&mut bytes);
-        Self(Scalar::from_bytes_mod_order(bytes))
+        Self(Scalar::from_bytes_mod_order(*bytes))
     }
 }
 
@@ -148,14 +149,15 @@ impl Serializable for R25519Scalar {
 
 #[cfg(test)]
 mod tests {
-    use super::R25519Scalar;
     use cosmian_crypto_core::{
-        bytes_ser_de::test_serialization, reexport::rand_core::SeedableRng, traits::Sampling, CsRng,
+        CsRng, bytes_ser_de::test_serialization, reexport::rand_core::SeedableRng, traits::Sampling,
     };
+
+    use super::R25519Scalar;
 
     #[test]
     fn test_private_key_serialization() {
-        let mut rng = CsRng::from_entropy();
+        let mut rng = CsRng::from_seed([0x5A; 32]);
         let sk = R25519Scalar::random(&mut rng);
         test_serialization(&sk).unwrap();
     }

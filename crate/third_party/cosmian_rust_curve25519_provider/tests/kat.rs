@@ -2,12 +2,12 @@
 //! must be reproduced byte for byte, since Covercrypt persists these keys.
 
 use cosmian_crypto_core::{
+    CsRng, Secret,
     bytes_ser_de::Serializable,
     reexport::rand_core::SeedableRng,
-    traits::{Seedable, NIKE},
-    CsRng, Secret,
+    traits::{NIKE, Seedable},
 };
-use cosmian_rust_curve25519_provider::{R25519Scalar, R25519};
+use cosmian_rust_curve25519_provider::{R25519, R25519Scalar};
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()

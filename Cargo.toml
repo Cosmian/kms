@@ -42,8 +42,9 @@ members = [
   "crate/server_database",
   # Test crates
   "crate/test_kms_server",
+  # Vendored crates (a member so that its unit tests and KATs run in CI)
+  "crate/third_party/cosmian_rust_curve25519_provider",
 ]
-exclude = ["crate/third_party/cosmian_rust_curve25519_provider"]
 # Do that if you don't want to enable `dev` feature by default due to the `dev-dependencies` of the cli.
 # For more details, read: https://doc.rust-lang.org/cargo/reference/resolver.html#feature-resolver-version-2
 # note: resolver defaults to 2 in 2021 edition crate, but defaults to 1 in virtual workspace

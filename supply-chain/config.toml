@@ -94,6 +94,9 @@ audit-as-crates-io = false
 [policy.cosmian_pkcs11_module]
 audit-as-crates-io = false
 
+[policy.cosmian_rust_curve25519_provider]
+audit-as-crates-io = false
+
 [policy.crypt2pay_pkcs11_loader]
 audit-as-crates-io = false
 

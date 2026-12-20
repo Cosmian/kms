@@ -1,6 +1,7 @@
-use super::R25519Scalar;
 use core::ops::Mul;
+
 use cosmian_crypto_core::{
+    CryptoCoreError,
     bytes_ser_de::{Deserializer, Serializable, Serializer},
     implement_abelian_group, implement_monoid_arithmetic,
     reexport::{
@@ -8,13 +9,14 @@ use cosmian_crypto_core::{
         zeroize::{Zeroize, ZeroizeOnDrop},
     },
     traits::{AbelianGroup, CBytes, FixedSizeCBytes, Group, Monoid, One, Sampling},
-    CryptoCoreError,
 };
 use curve25519_dalek::{
     constants::{self},
     ristretto::{CompressedRistretto, RistrettoPoint},
     traits::Identity,
 };
+
+use super::R25519Scalar;
 
 /// Curve Point of a Ristretto Curve25519.
 #[derive(Clone, PartialEq, Eq, Debug, Zeroize, ZeroizeOnDrop)]
@@ -139,13 +141,14 @@ impl Serializable for R25519Point {
 
 #[cfg(test)]
 mod test {
-    use super::{R25519Point, R25519Scalar};
     use cosmian_crypto_core::{
+        CsRng,
         bytes_ser_de::test_serialization,
         reexport::rand_core::SeedableRng,
-        traits::{tests::test_abelian_group, One, Sampling},
-        CsRng,
+        traits::{One, Sampling, tests::test_abelian_group},
     };
+
+    use super::{R25519Point, R25519Scalar};
 
     #[test]
     fn test_arithmetic() {
@@ -154,7 +157,7 @@ mod test {
 
     #[test]
     fn test_public_key_serialization() {
-        let mut rng = CsRng::from_entropy();
+        let mut rng = CsRng::from_seed([0x5A; 32]);
         let sk = R25519Scalar::random(&mut rng);
         let pk = R25519Point::one() * &sk;
         test_serialization(&pk).unwrap();
