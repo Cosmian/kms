@@ -169,29 +169,33 @@ async fn discover_eligible_public_keys(
         .await?;
 
     let mut objects = Vec::with_capacity(results.len().min(max_keys));
-    let mut eligible_count = 0_usize;
-    for (uid, state, attrs) in results {
+    let mut truncated = false;
+    for (uid, state, _attrs) in results {
         // Include Active (in service) and Deactivated (retired, rotation overlap).
-        // Exclude Compromised, Destroyed, Destroyed_Compromised and disabled keys.
-        if !matches!(state, State::Active | State::Deactivated) || attrs.is_disabled() {
+        // Exclude Compromised, Destroyed, and Destroyed_Compromised.
+        if !matches!(state, State::Active | State::Deactivated) {
             continue;
         }
-        eligible_count += 1;
-        if objects.len() < max_keys {
-            match kms.database.retrieve_object_arc(&uid).await? {
-                Some(owm) => objects.push((uid, owm)),
-                None => {
-                    warn!("Key uid={uid} found by Locate but missing on retrieve — skipping");
-                }
-            }
+        let Some(owm) = kms.database.retrieve_object_arc(&uid).await? else {
+            warn!("Key uid={uid} found by Locate but missing on retrieve — skipping");
+            continue;
+        };
+        // Checked on the stored metadata: Redis keeps the flag outside the key block that
+        // `find` returns.
+        if owm.is_disabled() {
+            continue;
         }
+        if objects.len() == max_keys {
+            truncated = true;
+            break;
+        }
+        objects.push((uid, owm));
     }
     trace!(
         "JWKS key order is database insertion order — not stable across restarts or backends. \
          Returning {} eligible key(s); consumers must match by `kid`, not position.",
         objects.len()
     );
-    let truncated = eligible_count > max_keys;
     Ok((objects, truncated))
 }
 
@@ -464,41 +468,42 @@ mod tests {
 
     use super::{JWKS_TAG, discover_eligible_public_keys};
     use crate::{
-        core::operations::disable_key::{KeyDisableRequest, set_keys_disabled},
+        core::{
+            KMS,
+            operations::disable_key::{KeyDisableRequest, set_keys_disabled},
+        },
         middlewares::UserId,
         result::KResult,
         tests::test_utils::test_kms,
     };
 
-    /// A disabled public key is withdrawn from the JWKS and published again once enabled.
-    #[tokio::test]
-    async fn test_jwks_excludes_disabled_keys_until_enabled() -> KResult<()> {
-        let kms = test_kms().await?;
+    /// A disabled public key is withdrawn from the JWKS, does not count toward `max_keys`, and
+    /// is published again once enabled.
+    async fn check_disabled_key_leaves_the_jwks(kms: &KMS) -> KResult<()> {
         let owner = UserId::from(kms.params.default_username.as_str());
-        let pair = kms
-            .create_key_pair(
-                create_rsa_key_pair_request(
-                    VENDOR_ID_COSMIAN,
-                    None,
-                    [JWKS_TAG],
-                    2048,
-                    false,
-                    None,
-                )?,
-                &owner,
-            )
-            .await?;
-        let public_key = pair.public_key_unique_identifier.to_string();
-        let published = async || -> KResult<bool> {
-            let (keys, _truncated) =
-                Box::pin(discover_eligible_public_keys(&kms, usize::MAX)).await?;
-            Ok(keys.iter().any(|(uid, _)| *uid == public_key))
+        let mut public_keys = Vec::with_capacity(2);
+        for _ in 0..2 {
+            let request = create_rsa_key_pair_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                [JWKS_TAG],
+                2048,
+                false,
+                None,
+            )?;
+            let pair = kms.create_key_pair(request, &owner).await?;
+            public_keys.push(pair.public_key_unique_identifier.to_string());
+        }
+        let [disabled_key, other_key] = public_keys.as_slice() else {
+            return Err(crate::error::KmsError::ServerError(
+                "two key pairs expected".to_owned(),
+            ));
         };
         let set_disabled = async |disabled| {
             set_keys_disabled(
-                &kms,
+                kms,
                 KeyDisableRequest {
-                    unique_identifier: Some(public_key.clone()),
+                    unique_identifier: Some(disabled_key.clone()),
                     tags: None,
                 },
                 disabled,
@@ -506,13 +511,54 @@ mod tests {
             )
             .await
         };
+        let published = async |max_keys| -> KResult<(Vec<String>, bool)> {
+            let (keys, truncated) = Box::pin(discover_eligible_public_keys(kms, max_keys)).await?;
+            Ok((keys.into_iter().map(|(uid, _)| uid).collect(), truncated))
+        };
 
-        assert!(published().await?);
         set_disabled(true).await?;
-        assert!(!published().await?, "a disabled key must not be published");
+        let (keys, _) = published(usize::MAX).await?;
+        assert!(
+            !keys.contains(disabled_key),
+            "a disabled key must not be published"
+        );
+        assert!(keys.contains(other_key));
+        // Only enabled keys count toward the limit: one slot holds every enabled key.
+        let enabled_count = keys.len();
+        let (keys, truncated) = published(enabled_count).await?;
+        assert!(!truncated && !keys.contains(disabled_key), "{keys:?}");
+
         set_disabled(false).await?;
-        assert!(published().await?);
+        let (keys, truncated) = published(enabled_count).await?;
+        assert!(truncated, "the re-enabled key counts again");
+        assert_eq!(keys.len(), enabled_count);
+        let (keys, _) = published(usize::MAX).await?;
+        assert!(keys.contains(disabled_key));
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_jwks_excludes_disabled_keys_until_enabled() -> KResult<()> {
+        check_disabled_key_leaves_the_jwks(&*test_kms().await?).await
+    }
+
+    /// Redis-findex keeps the disabled flag outside the key block that `find` returns.
+    /// The fixture clears the database: point `KMS_REDIS_URL` at a disposable Redis only.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    #[ignore = "needs KMS_REDIS_URL pointing at a disposable Redis (the database is flushed)"]
+    async fn test_jwks_excludes_disabled_keys_until_enabled_redis_findex() -> KResult<()> {
+        let mut config: crate::config::ClapConfig = toml::from_str(include_str!(
+            "../../../../test_data/configs/server/db/redis_findex.toml"
+        ))
+        .map_err(|e| crate::error::KmsError::InvalidRequest(e.to_string()))?;
+        config.db.database_url = Some(std::env::var("KMS_REDIS_URL").map_err(|e| {
+            crate::error::KmsError::InvalidRequest(format!(
+                "set KMS_REDIS_URL to a disposable Redis: {e}"
+            ))
+        })?);
+        let kms = crate::tests::test_utils::test_kms_with_config(config).await?;
+        check_disabled_key_leaves_the_jwks(&kms).await
     }
 
     /// A `jwks`-tagged key owned by another user and shared with `*` must not be
