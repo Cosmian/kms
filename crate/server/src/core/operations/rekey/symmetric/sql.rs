@@ -668,6 +668,59 @@ mod tests {
         Ok(())
     }
 
+    /// A key with no indexed tags (a Redis record written before the index held tags) keeps
+    /// the tag copy in its attributes when it is replaced: there is no index to move tags from.
+    ///
+    /// Guards: Cosmian/kms#1632
+    #[tokio::test]
+    async fn rekey_keeps_the_tag_copy_of_a_key_without_indexed_tags() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_legacy_tags_user@example.com");
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            ["legacy-a"],
+            false,
+            None,
+        )?;
+        let uid = kms
+            .create(request, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        let stored = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .expect("created key");
+        kms.database
+            .update_object(
+                &uid,
+                stored.object(),
+                stored.attributes(),
+                Some(&HashSet::new()),
+            )
+            .await?;
+        kms.rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                ..ReKey::default()
+            },
+            &user,
+        )
+        .await?;
+        let old = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .expect("the replaced key is still stored");
+        let copy = old.attributes().get_tags(VENDOR_ID_COSMIAN);
+        assert!(copy.contains("legacy-a"), "legacy-a wiped: {copy:?}");
+        Ok(())
+    }
+
     /// Unique Identifiers returned by a Locate on one tag.
     async fn located_by_tag(kms: &KMS, user: &UserId, tag: &str) -> KResult<Vec<String>> {
         let mut attributes = Attributes::default();

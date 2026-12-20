@@ -107,15 +107,19 @@ pub(crate) fn version_tag(path: &str, version: u64) -> String {
     format!("_kv::version::{path}::{version}")
 }
 
-/// Tags of a stored KV object, read from the tag index.
+/// Tags of the stored KV object `uid`, read from the tag index.
 ///
-/// The JSON copy in the attributes can be stale, so the index wins. A record that has no indexed
-/// tags at all (a Redis record written before the index held tags) falls back to the copy, which
-/// is where these paths read the tags before.
-pub(crate) async fn stored_tags(kms: &KMS, owm: &ObjectWithMetadata) -> KvResult<HashSet<String>> {
-    let indexed = kms.database.retrieve_tags(owm.id()).await?;
+/// The JSON copy in its `attributes` can be stale, so the index wins. A record that has no
+/// indexed tags at all (a Redis record written before the index held tags) falls back to the
+/// copy, which is where these paths read the tags before.
+pub(crate) async fn stored_tags(
+    kms: &KMS,
+    uid: &str,
+    attributes: &Attributes,
+) -> KvResult<HashSet<String>> {
+    let indexed = kms.database.retrieve_tags(uid).await?;
     if indexed.is_empty() {
-        return Ok(owm.attributes().get_tags(kms.vendor_id()));
+        return Ok(attributes.get_tags(kms.vendor_id()));
     }
     Ok(indexed)
 }

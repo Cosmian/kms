@@ -385,7 +385,7 @@ async fn find_version_object(
         return Ok(None);
     };
     if version_owm.owner() != metadata_owm.owner()
-        || !stored_tags(kms, &version_owm)
+        || !stored_tags(kms, version_owm.id(), version_owm.attributes())
             .await?
             .contains(&version_tag(path, version))
     {
@@ -596,7 +596,8 @@ async fn list_child_keys(kms: &KMS, user: &UserId, prefix: &str) -> KvResult<Vec
         if !visible {
             continue;
         }
-        let tags = attributes.get_tags(kms.vendor_id());
+        // shortcut: one tag-index query per visible path, batch it if listings grow slow.
+        let tags = stored_tags(kms, &uid, &attributes).await?;
         if let Some(entry) = tags
             .iter()
             .find_map(|tag| tag.strip_prefix(meta_tag_prefix.as_str()))

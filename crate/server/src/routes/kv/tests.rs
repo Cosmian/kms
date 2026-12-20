@@ -292,6 +292,52 @@ async fn version_with_stale_attribute_tags_is_read_from_the_index() {
     assert_eq!(body["data"]["data"], secret);
 }
 
+/// A path listing reads the path of each metadata object from the tag index, not from a stale
+/// tag copy in its attributes.
+///
+/// Guards: Cosmian/kms#1632
+#[tokio::test]
+async fn list_reads_metadata_paths_from_the_index() {
+    let kms = test_kms_instance().await;
+    let app = kv_app(kms.clone()).await;
+    let (status, body) = send(
+        &app,
+        put_request("stalelist/a", &json!({"k": "v"}), &json!({})),
+        "alice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (metadata_owm, _) = path_metadata(&kms, "stalelist/a").await;
+    let indexed = kms
+        .database
+        .retrieve_tags(metadata_owm.id())
+        .await
+        .expect("tags");
+    let mut stale = metadata_owm.attributes().clone();
+    stale
+        .set_tags(kms.vendor_id(), Vec::<String>::new())
+        .expect("clear the tag copy");
+    kms.database
+        .update_object(
+            metadata_owm.id(),
+            metadata_owm.object(),
+            &stale,
+            Some(&indexed),
+        )
+        .await
+        .expect("write a stale copy");
+
+    let (status, body) = send(
+        &app,
+        TestRequest::get().uri("/kv/metadata/stalelist?list=true"),
+        "alice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["keys"], json!(["a"]));
+}
+
 #[tokio::test]
 async fn versions_are_kept_and_version_zero_is_the_latest() {
     let app = kv_app(test_kms_instance().await).await;

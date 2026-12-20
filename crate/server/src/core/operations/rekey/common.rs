@@ -141,17 +141,20 @@ impl KMS {
     /// the replacement; the replaced key stays reachable by its Unique Identifier and keeps the
     /// tags that [`is_inheritable_tag`] excludes, plus `jwks`: the JWKS endpoint serves Deactivated
     /// public keys so that tokens signed before the rotation stay verifiable, and the replacement
-    /// inherits `jwks` too. Returns the tags the replaced key keeps.
+    /// inherits `jwks` too. Returns the tags the replaced key keeps, or `None` when the key has
+    /// no indexed tags (a Redis record written before the index held tags): its tags are then
+    /// left as they are, instead of wiping the copy in its attributes.
     async fn release_inherited_tags(
         &self,
         old_uid: &str,
         object: &mut Object,
         attributes: &mut Attributes,
-    ) -> KResult<HashSet<String>> {
-        let kept: HashSet<String> = self
-            .database
-            .retrieve_tags(old_uid)
-            .await?
+    ) -> KResult<Option<HashSet<String>>> {
+        let indexed = self.database.retrieve_tags(old_uid).await?;
+        if indexed.is_empty() {
+            return Ok(None);
+        }
+        let kept: HashSet<String> = indexed
             .into_iter()
             .filter(|tag| !is_inheritable_tag(tag) || tag == JWKS_TAG)
             .collect();
@@ -159,7 +162,7 @@ impl KMS {
         if let Ok(object_attributes) = object.attributes_mut() {
             object_attributes.set_tags(self.vendor_id(), &kept)?;
         }
-        Ok(kept)
+        Ok(Some(kept))
     }
 
     /// Prepare retirement and dependant updates without persisting them.
@@ -180,7 +183,7 @@ impl KMS {
                 &c.owm,
                 old_object,
                 old_attributes,
-                Some(kept_tags),
+                kept_tags,
             ));
             // see `retire_old_key`: only an Active object is moved to Deactivated
             if c.owm.effective_state() == State::Active {
