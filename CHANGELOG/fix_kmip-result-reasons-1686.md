@@ -10,5 +10,12 @@
 - Get and Export of a key stored wrapped by the server KEK return its current State, Activation, Deactivation and Compromise dates and Revocation Reason in the key block, instead of the values it had when it was wrapped (a revoked key was returned with `State = Active`) ([#1686](https://github.com/Cosmian/kms/issues/1686)).
 - Get of a Deactivated object returns it instead of `Permission_Denied`: KMIP 2.1 §6.1.19 does not forbid it (§4.57 only forbids applying protection with a Deactivated key). `ckms ... export` without `--allow-revoked` therefore exports a revoked (Deactivated) key; Destroyed objects still return `Object_Destroyed`. Azure EKM keeps refusing Deactivated keys with `KeyDisabled`, MS DKE does not publish a Deactivated public key, and Google CSE migration (rewrap) refuses a Deactivated CSE RSA key with `Wrong_Key_Lifecycle_State` ([#1686](https://github.com/Cosmian/kms/issues/1686)).
 
+### CLI
+- `ckms` refuses to protect new data with a key that is not Active, now that KMIP Get returns Deactivated keys (KMIP 2.1 §4.57): `keys wrap --wrap-key-id` with a revoked wrapping key, and `aws byok export`, `azure byok export` and `google key-pairs create --rsa-private-key-id` of a revoked key. Decryption and unwrapping with a revoked key still work ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+- `ckms attributes get` shows the object `State` ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+
+### Web UI
+- The export form's checkbox, relabelled "Allow destroyed objects", is now sent with the request: without it the export uses KMIP Get (revoked keys export, destroyed ones fail with `Object_Destroyed`), with it KMIP Export. AWS and Azure BYOK exports refuse a key that is not Active, as `ckms` does ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+
 ### PKCS#11
 - The PKCS#11 provider no longer lists revoked (Deactivated or Compromised) certificates, secret data and disk-encryption keys, now that KMIP Get returns Deactivated objects (Compromised ones used to be listed) ([#1686](https://github.com/Cosmian/kms/issues/1686)).

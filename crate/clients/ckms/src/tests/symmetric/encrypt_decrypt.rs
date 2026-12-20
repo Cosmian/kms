@@ -17,6 +17,7 @@ use crate::{
     config::CKMS_CONF_ENV,
     error::{CosmianError, result::CosmianResult},
     tests::{
+        shared::revoke,
         symmetric::create_key::create_symmetric_key,
         utils::{ckms_bin, owner_config, recover_cmd_logs},
     },
@@ -368,6 +369,53 @@ async fn test_encrypt_decrypt_with_tags() -> CosmianResult<()> {
         )));
     }
 
+    Ok(())
+}
+
+/// KMIP 2.1 §4.57: hybrid encryption wraps a new DEK with the KEK, which a revoked
+/// (Deactivated) KEK must not do; it still decapsulates what it encrypted before.
+#[tokio::test]
+async fn test_hybrid_encryption_refuses_a_revoked_kek() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let owner_client_conf_path = owner_config(ctx);
+    let tmp_dir = TempDir::new()?;
+    let input_file = "../../../test_data/plain.txt";
+    let encrypted_file = tmp_dir.path().join("plain.enc");
+    let encrypted_file = encrypted_file.to_str().unwrap();
+    let recovered_file = tmp_dir.path().join("plain.txt");
+
+    let kek = create_symmetric_key(
+        &owner_client_conf_path,
+        &["--algorithm", "aes", "--number-of-bits", "256"],
+    )?;
+    let encrypt_with_kek = |output_file: &str| {
+        encrypt(
+            &owner_client_conf_path,
+            input_file,
+            &kek,
+            DataEncryptionAlgorithm::AesGcm,
+            Some(KeyEncryptionAlgorithm::AesGcm),
+            Some(output_file),
+            None,
+        )
+    };
+    encrypt_with_kek(encrypted_file)?;
+
+    revoke(&owner_client_conf_path, SUB_COMMAND, &kek, "test")?;
+    decrypt(
+        &owner_client_conf_path,
+        encrypted_file,
+        &kek,
+        DataEncryptionAlgorithm::AesGcm,
+        Some(KeyEncryptionAlgorithm::AesGcm),
+        Some(recovered_file.to_str().unwrap()),
+        None,
+    )?;
+    assert_eq!(fs::read(&recovered_file)?, fs::read(input_file)?);
+
+    let err = encrypt_with_kek(tmp_dir.path().join("again.enc").to_str().unwrap()).unwrap_err();
+    assert!(err.to_string().contains("Deactivated"), "{err}");
     Ok(())
 }
 
