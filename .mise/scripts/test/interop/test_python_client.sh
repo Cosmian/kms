@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Build the `cosmian-kms` wheel (crate/clients/python), install it in a throwaway virtualenv and run
-# its pytest suite against a locally launched non-FIPS Cosmian KMS (the tests start the server themselves).
+# its pytest suite against a locally launched Cosmian KMS of the given variant (the tests start the server
+# themselves; KMS_VARIANT tells them which).
 #
-# Usage: bash test_python_client.sh [--variant non-fips] [--link static|dynamic]
+# Usage: bash test_python_client.sh [--variant fips|non-fips] [--link static|dynamic]
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -29,8 +30,8 @@ done
 WORK_DIR=$(mktemp -d /tmp/python-client-XXXXXX)
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
-print_status "Building the KMS server (non-fips)…"
-(cd "${REPO_ROOT}" && cargo build --bin cosmian_kms --features non-fips)
+print_status "Building the KMS server (${VARIANT})…"
+(cd "${REPO_ROOT}" && cargo build --bin cosmian_kms "${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"}")
 
 print_status "Installing maturin and pytest (hash-locked)…"
 "${PYTHON}" -m venv "${WORK_DIR}/venv"
@@ -45,5 +46,5 @@ print_status "Building the wheel…"
 print_status "Running the pytest suite…"
 # Run from the tests directory so that the installed wheel, not the source package, is imported.
 (cd "${REPO_ROOT}/crate/clients/python/tests" &&
-  KMS_BIN="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/debug/cosmian_kms" \
+  KMS_BIN="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/debug/cosmian_kms" KMS_VARIANT="${VARIANT}" \
     "${WORK_DIR}/venv/bin/python" -m pytest -v .)

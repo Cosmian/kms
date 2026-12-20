@@ -1,7 +1,7 @@
 ## Features
 
 ### Python client
-- New `cosmian-kms` 5.x Python package (`crate/clients/python`, import name `cosmian_kms`), built with PyO3 and maturin from the Rust KMS client, so it follows every server release. `abi3` wheels (Python 3.9 or later) for Linux x86_64/aarch64, macOS arm64 and Windows x86_64. Asynchronous `KmsClient` covering create (symmetric keys, RSA/EC/Ed25519/ML-DSA key pairs), import, get, export, locate, revoke, destroy, encrypt, decrypt, sign, signature verify, MAC, MAC verify and certify; configuration read from the same `ckms.toml` as `ckms` (`KmsClient.from_config`). `create_symmetric_key` and `import_key` accept `key_usage` (e.g. `mac-generate`, `mac-verify` as in `ckms --key-usage`, required for CMAC and GMAC); `revoke_key` and `destroy_key` referenced by tags return the UIDs of every key carrying them. `KmsEncryptResponse.iv_counter_nonce()` fixes the lost nonce of the 4.x package ([#577](https://github.com/Cosmian/kms/issues/577)).
+- New `cosmian-kms` 5.x Python package (`crate/clients/python`, import name `cosmian_kms`), built with PyO3 and maturin from the Rust KMS client, so it follows every server release. `abi3` wheels (Python 3.9 or later) for Linux x86_64/aarch64 (`manylinux_2_28`), macOS arm64 and Windows x86_64. `create_key_pair` defaults to `rsa3072`; HMAC takes its hash from the key's algorithm unless one is given. Asynchronous `KmsClient` covering create (symmetric keys, RSA/EC/Ed25519/ML-DSA key pairs), import, get, export, locate, revoke, destroy, encrypt, decrypt, sign, signature verify, MAC, MAC verify and certify; configuration read from the same `ckms.toml` as `ckms` (`KmsClient.from_config`). `create_symmetric_key` and `import_key` accept `key_usage` (e.g. `mac-generate`, `mac-verify` as in `ckms --key-usage`, required for CMAC and GMAC); `revoke_key` and `destroy_key` referenced by tags return the UIDs of every key carrying them. `KmsEncryptResponse.iv_counter_nonce()` fixes the lost nonce of the 4.x package ([#577](https://github.com/Cosmian/kms/issues/577)).
 - New `python-client.yml` workflow builds the wheels and publishes them to PyPI through trusted publishing on `v*` release tags only.
 
 ## Bug Fixes
@@ -18,4 +18,4 @@
 
 ## Testing
 
-- New `mise run test:interop:python-client` task: builds the wheel, installs it in a throwaway virtualenv and runs the pytest suite (53 tests) against a live non-FIPS KMS.
+- New `mise run test:interop:python-client` task: builds the wheel, installs it in a throwaway virtualenv and runs the pytest suite (57 tests) against a live KMS of the `--variant` given (FIPS or non-FIPS; CI runs both).

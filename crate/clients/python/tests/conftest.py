@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Start a local KMS server (sqlite, no authentication) for the whole pytest session.
 
-`KMS_BIN` must point to a non-FIPS `cosmian_kms` binary (`mise run test:interop:python-client`).
+`KMS_BIN` must point to a `cosmian_kms` binary and `KMS_VARIANT` give its variant, `fips` or `non-fips`
+(`mise run test:interop:python-client --variant ...`).
 """
 
 import os
@@ -27,7 +28,7 @@ def _free_port() -> int:
 def kms_url():
     kms_bin = os.environ.get('KMS_BIN')
     if not kms_bin:
-        pytest.fail('KMS_BIN must point to a non-FIPS cosmian_kms binary')
+        pytest.fail('KMS_BIN must point to a cosmian_kms binary')
     port = _free_port()
     url = f"http://127.0.0.1:{port}"
     with tempfile.TemporaryDirectory() as tmp:
@@ -64,6 +65,12 @@ def kms_url():
         finally:
             server.terminate()
             server.wait(timeout=30)
+
+
+@pytest.fixture(scope='session')
+def fips():
+    """Whether the server is a FIPS build, which refuses the non-approved algorithms."""
+    return os.environ.get('KMS_VARIANT') == 'fips'
 
 
 @pytest.fixture()

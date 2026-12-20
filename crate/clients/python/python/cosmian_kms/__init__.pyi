@@ -56,7 +56,7 @@ class KmsClient:
     ) -> str: ...
     async def create_key_pair(
         self,
-        algorithm: str = "rsa2048",
+        algorithm: str = "rsa3072",
         sensitive: bool = False,
         tags: Optional[List[str]] = None,
     ) -> Tuple[str, str]: ...

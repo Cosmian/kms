@@ -480,7 +480,7 @@ files = '''
 | ^\.mise/tasks/test/interop/python-client$
 | ^\.mise/scripts/test/interop/(test_python_client\.sh|requirements-python-client\.(in|txt))$
 '''
-variants = ["non-fips"]
+variants = ["fips", "non-fips"]
 
 [units."interop:scylladb"]
 sets = ["kmip_wire", "interop_shared"]

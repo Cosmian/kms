@@ -13,7 +13,6 @@ source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
 kms_init_env "${usage_variant:-non-fips}" "${usage_link:-static}"
 setup_test_logging
 REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"
-[ "$VARIANT" = non-fips ] || skip_test "non-fips only (ML-DSA keys)"
 if [ "${CI:-}" != true ]; then
   has_cmd nix-shell || skip_test "nix-shell not found"
 fi

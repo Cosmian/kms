@@ -81,6 +81,11 @@ def test_revoke_then_destroy(client, tag):
     'algorithm, options',
     [
         ('rsa2048', SignatureOptions('SHA256', 'RSASSAPSS')),
+        ('rsa3072', None),
+        (
+            'rsa3072',
+            SignatureOptions(digital_signature_algorithm='SHA256WithRSAEncryption'),
+        ),
         ('nist-p256', SignatureOptions('SHA256')),
         ('ed25519', None),
         ('ml-dsa-65', None),

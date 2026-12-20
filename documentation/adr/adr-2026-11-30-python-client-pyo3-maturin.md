@@ -83,7 +83,7 @@ build-time code (build.rs / proc-macro, priority backlog), `pyo3-async-runtimes`
 
 ## Implementation Notes
 
-- **IMP-001**: wheels (Linux x86_64/aarch64, macOS arm64, Windows x86_64) are built by
+- **IMP-001**: wheels (Linux x86_64/aarch64 in `manylinux_2_28` containers, macOS arm64, Windows x86_64) are built by
   `.github/workflows/python-client.yml` for `v*` tags and on manual dispatch, and published to PyPI
   only for `v*` tags; the pytest suite runs on every pull request touching the crate as the
   `interop:python-client` unit of `test-all.yml`.
