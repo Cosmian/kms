@@ -4,8 +4,8 @@
 //! public-key algorithms broken by Shor's algorithm (RSA, DSA, DH, elliptic curves, `EdDSA`) are
 //! *vulnerable*; the NIST post-quantum standards (ML-KEM, ML-DSA, SLH-DSA) and hash-based or
 //! code-based schemes are *safe*. The symmetric rule follows NSA CNSA 2.0, not IR 8547 (which
-//! keeps AES-128 as category 1): symmetric keys below 192 bits (AES-128, 3DES, ...) have their
-//! security margin halved by Grover's algorithm and are flagged *at risk*. Fixed hybrids that
+//! keeps AES-128 as category 1): CNSA 2.0 requires 256-bit keys, so symmetric keys below 256 bits
+//! (AES-128, AES-192, 3DES, ...) are flagged *at risk*. Fixed hybrids that
 //! include an ML-KEM component (X25519MLKEM768, X448MLKEM1024) are *safe*: the post-quantum part
 //! protects the secret. Covercrypt is *at risk*: its attributes do not tell whether the
 //! post-quantum partitions are in use.
@@ -126,12 +126,12 @@ impl AlgorithmClass {
         )
     }
 
-    /// Symmetric key: only the key length matters (Grover halves it).
+    /// Symmetric key: only the key length matters (Grover halves it; CNSA 2.0 requires 256 bits).
     fn symmetric(base: &str, primitive: &'static str, bits: Option<i32>) -> Self {
         let Some(bits) = bits else {
             return Self::new(base, primitive, None, QuantumSafety::Unknown, None);
         };
-        let safety = if bits >= 192 {
+        let safety = if bits >= 256 {
             QuantumSafety::Safe
         } else {
             QuantumSafety::AtRisk
@@ -438,7 +438,7 @@ mod tests {
             (A::DH, Some(2048), QuantumSafety::Vulnerable),
             (A::DSA, Some(2048), QuantumSafety::Vulnerable),
             (A::AES, Some(128), QuantumSafety::AtRisk),
-            (A::AES, Some(192), QuantumSafety::Safe),
+            (A::AES, Some(192), QuantumSafety::AtRisk),
             (A::AES, Some(256), QuantumSafety::Safe),
             (A::AES, None, QuantumSafety::Unknown),
             (A::THREE_DES, Some(168), QuantumSafety::AtRisk),
