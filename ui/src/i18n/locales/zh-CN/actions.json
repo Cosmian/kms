@@ -2294,7 +2294,7 @@
     },
     "inventory": {
         "title": "密码资产清单",
-        "intro": "您可见的密钥和证书清单（CycloneDX CBOM），并对每项资产给出量子脆弱性结论（NIST IR 8547；对称密钥依据 CNSA 2.0）：易受攻击（RSA、ECC、DH）、有风险（AES-128、Covercrypt）或安全（ML-KEM、ML-DSA、SLH-DSA、AES-192/256）。绝不导出密钥材料。",
+        "intro": "您可见的密钥和证书清单（CycloneDX CBOM），并对每项资产给出量子脆弱性结论（NIST IR 8547；对称密钥依据 CNSA 2.0）：易受攻击（RSA、ECC、DH）、有风险（AES-128、AES-192、Covercrypt）或安全（ML-KEM、ML-DSA、SLH-DSA、AES-256）。绝不导出密钥材料。",
         "refresh": "刷新",
         "download": "下载 CBOM",
         "filterOwner": "所有者",

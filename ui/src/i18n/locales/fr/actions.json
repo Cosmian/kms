@@ -2294,7 +2294,7 @@
     },
     "inventory": {
         "title": "Inventaire cryptographique",
-        "intro": "Inventaire (CBOM CycloneDX) des clés et certificats visibles, avec un verdict de vulnérabilité quantique par actif (NIST IR 8547 ; CNSA 2.0 pour les clés symétriques) : vulnérable (RSA, ECC, DH), à risque (AES-128, Covercrypt) ou sûr (ML-KEM, ML-DSA, SLH-DSA, AES-192/256). Le matériel de clé n'est jamais exporté.",
+        "intro": "Inventaire (CBOM CycloneDX) des clés et certificats visibles, avec un verdict de vulnérabilité quantique par actif (NIST IR 8547 ; CNSA 2.0 pour les clés symétriques) : vulnérable (RSA, ECC, DH), à risque (AES-128, AES-192, Covercrypt) ou sûr (ML-KEM, ML-DSA, SLH-DSA, AES-256). Le matériel de clé n'est jamais exporté.",
         "refresh": "Actualiser",
         "download": "Télécharger le CBOM",
         "filterOwner": "Propriétaire",
