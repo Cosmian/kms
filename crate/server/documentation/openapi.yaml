@@ -3977,7 +3977,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/CmsOpenResponse'
         '400':
-          description: Malformed request, or a message that is not an accepted EnvelopedData
+          description: Malformed request, a message that is not an accepted EnvelopedData, or a key whose linked certificate does not match it
         '403':
           description: The caller is not allowed to use the cryptographic operations
         '404':

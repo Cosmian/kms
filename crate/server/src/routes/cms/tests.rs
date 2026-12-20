@@ -28,11 +28,11 @@ use cosmian_kms_server_database::reexport::{
         },
         kmip_2_1::{
             KmipOperation,
-            kmip_attributes::Attributes,
-            kmip_operations::{Certify, CreateKeyPair, Import},
+            kmip_attributes::{Attribute, Attributes},
+            kmip_operations::{Certify, CreateKeyPair, Import, SetAttribute},
             kmip_types::{
-                CertificateAttributes, CryptographicAlgorithm, DigitalSignatureAlgorithm,
-                RecommendedCurve, UniqueIdentifier,
+                CertificateAttributes, CryptographicAlgorithm, DigitalSignatureAlgorithm, Link,
+                LinkType, LinkedObjectIdentifier, RecommendedCurve, UniqueIdentifier,
             },
         },
         time_normalize,
@@ -62,6 +62,7 @@ use crate::{
             disable_key::{KeyDisableRequest, set_keys_disabled},
         },
     },
+    error::KmsError,
     middlewares::UserId,
     result::KResult,
     tests::test_utils::{https_clap_config, test_kms_with_config},
@@ -556,8 +557,10 @@ async fn a_key_that_is_not_a_recipient_never_opens_the_message() -> KResult<()> 
     Ok(())
 }
 
+/// A key without a linked certificate, or linked to the certificate of another key, cannot open
+/// a message: both answer 400, before any decryption.
 #[tokio::test]
-async fn a_key_without_a_linked_certificate_cannot_open_a_message() -> KResult<()> {
+async fn a_key_without_its_own_linked_certificate_cannot_open_a_message() -> KResult<()> {
     let kms = make_kms(None).await?;
     let owner = owner(&kms);
     let pair = kms
@@ -566,6 +569,7 @@ async fn a_key_without_a_linked_certificate_cannot_open_a_message() -> KResult<(
                 common_attributes: Some(Attributes {
                     cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                     cryptographic_length: Some(2048),
+                    activation_date: Some(time_normalize()?),
                     ..Attributes::default()
                 }),
                 private_key_attributes: Some(Attributes {
@@ -591,16 +595,32 @@ async fn a_key_without_a_linked_certificate_cannot_open_a_message() -> KResult<(
         &owner,
     )
     .await?;
-    let error = Box::pin(cms_open(
-        &kms,
-        &pair.private_key_unique_identifier.to_string(),
-        sealed,
+    let key = pair.private_key_unique_identifier.to_string();
+    let error = Box::pin(cms_open(&kms, &key, sealed.clone(), &owner))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, KmsError::InvalidRequest(_)), "{error}");
+    assert!(
+        error.to_string().contains("no linked certificate"),
+        "{error}"
+    );
+
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(pair.private_key_unique_identifier.clone()),
+            new_attribute: Attribute::Link(Link {
+                link_type: LinkType::CertificateLink,
+                linked_object_identifier: LinkedObjectIdentifier::TextString(SIGNER.to_owned()),
+            }),
+        },
         &owner,
-    ))
-    .await
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("no linked certificate"), "{error}");
+    )
+    .await?;
+    let error = Box::pin(cms_open(&kms, &key, sealed, &owner))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, KmsError::InvalidRequest(_)), "{error}");
+    assert!(error.to_string().contains("does not match"), "{error}");
     Ok(())
 }
 

@@ -364,6 +364,12 @@ impl CryptoOpSpec for CmsOpenOp {
                 "CMS open: only RSA private keys are supported".to_owned()
             ));
         }
+        // A configuration error of the key, not of the message: no padding oracle.
+        if !request.certificate.public_key()?.public_eq(&key) {
+            kms_bail!(KmsError::InvalidRequest(
+                "CMS open: the certificate linked to the key does not match it".to_owned()
+            ));
+        }
         // One error for every failure of the decryption: no padding oracle.
         cms::open(&request.cms, &key, &request.certificate).map_err(|e| {
             debug!("CMS open failed: {e}");
