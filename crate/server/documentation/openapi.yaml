@@ -3859,7 +3859,7 @@ paths:
       summary: Certificate Management over CMS (RFC 5272)
       description: |
         Takes a CMC request, a DER CMS `SignedData` whose content is a `PKIData` (RFC 5272 §3.2;
-        HTTP binding: RFC 5273 §3), or a Simple PKI Request (a PKCS#10 request, RFC 5272 §3.1),
+        HTTP binding: RFC 5273 §4), or a Simple PKI Request (a PKCS#10 request, RFC 5272 §3.1),
         and issues the certificates it asks for through the KMIP `Certify` operation, signed by
         the CA `cmc_ca_uid`. A Full PKI Request carries PKCS#10 or CRMF (`CertReqMsg`) requests
         whose proof of possession is verified; a CRMF key must prove possession with a signature.
@@ -3898,7 +3898,9 @@ paths:
             The body is not a CMC request: malformed CMS or `PKIData`, a signature that does
             not verify, too many controls, requests or signers, an indefinite length
         '401':
-          description: Unauthorized — missing or invalid credentials
+          description: >-
+            Unauthorized — missing or invalid credentials, or the caller's role
+            (`crypto_officer_users`) does not allow `Certify`
         '404':
           description: CMC disabled (`cmc_enabled = false`, the default)
         '413':

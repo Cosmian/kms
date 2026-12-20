@@ -29,12 +29,13 @@ use cosmian_kms_server_database::reexport::{
         crypto::KmsRng,
         openssl::{
             cmc::{
-                CmcMessage, CmcRequest, Control, FAIL_BAD_ALG, FAIL_BAD_CERT_ID, FAIL_BAD_IDENTITY,
-                FAIL_BAD_REQUEST, FAIL_INTERNAL_CA_ERROR, FAIL_POP_FAILED, FAIL_POP_REQUIRED,
-                OID_CMC_RECIPIENT_NONCE, OID_CMC_REVOKE_REQUEST, OID_CMC_SENDER_NONCE,
-                OID_CMC_TRANSACTION_ID, Rejection, ResponseBody, STATUS_FAILED, STATUS_NO_SUPPORT,
-                STATUS_SUCCESS, StatusInfo, VerifiedRequest, build_full_response,
-                certification_request, parse_request, parse_revoke_request, verified_pkcs10,
+                Certification, CmcMessage, CmcRequest, Control, FAIL_BAD_ALG, FAIL_BAD_CERT_ID,
+                FAIL_BAD_IDENTITY, FAIL_BAD_REQUEST, FAIL_INTERNAL_CA_ERROR, FAIL_POP_FAILED,
+                FAIL_POP_REQUIRED, OID_CMC_RECIPIENT_NONCE, OID_CMC_REVOKE_REQUEST,
+                OID_CMC_SENDER_NONCE, OID_CMC_TRANSACTION_ID, Rejection, ResponseBody,
+                STATUS_FAILED, STATUS_NO_SUPPORT, STATUS_SUCCESS, StatusInfo, VerifiedRequest,
+                build_full_response, certification_request, parse_request, parse_revoke_request,
+                verified_pkcs10,
             },
             cms::{SignatureScheme, signer_algorithms},
             kmip_certificate_to_openssl, openssl_public_key_to_kmip,
@@ -62,7 +63,7 @@ use crate::{
     error::KmsError,
     middlewares::UserId,
     result::{KResult, KResultHelper},
-    routes::enrollment::{load_ca_signing_material_as, log_safe},
+    routes::enrollment::{load_ca_chain, load_ca_signing_material_as, log_safe},
 };
 
 /// Longest `transactionId` and `senderNonce` control value echoed in a response.
@@ -153,6 +154,9 @@ pub(crate) async fn cmc_process(
     .await?;
     let (ca_object, ca_key) = Box::pin(load_ca_signing_material_as(kms, ca_uid, user)).await?;
     let ca = kmip_certificate_to_openssl(ca_object.object())?;
+    // RFC 5272 §4.1, §4.2: responses SHOULD carry the chain up to a trust anchor; loaded before
+    // anything is issued so that a broken chain never leaves an issued certificate unanswered
+    let ca_chain = load_ca_chain(kms, ca_uid).await?;
 
     // the algorithm policy applies before any signature is checked, as for `cms_verify`
     let signers = match signer_algorithms(request) {
@@ -191,7 +195,11 @@ pub(crate) async fn cmc_process(
             };
             match outcome {
                 Ok(certificate) => Ok(CmcOutcome::Response {
-                    der: certs_only_der(&[certificate])?,
+                    der: certs_only_der(
+                        &std::iter::once(certificate)
+                            .chain(ca_chain)
+                            .collect::<Vec<_>>(),
+                    )?,
                     simple: true,
                 }),
                 Err(rejection) => full_response(
@@ -237,9 +245,10 @@ pub(crate) async fn cmc_process(
             };
             let mut certificates = Vec::new();
             if !refused_controls.is_empty() {
-                // RFC 5272 §3.2.1.1: an unrecognized control fails the request
+                // RFC 5272 §3.2.1.1: an unrecognized control fails the request with badRequest;
+                // a failInfo goes with `failed` only (§6.1.1)
                 body.statuses.push(StatusInfo {
-                    status: STATUS_NO_SUPPORT,
+                    status: STATUS_FAILED,
                     body_part_ids: refused_controls,
                     message: Some("a control is not supported".to_owned()),
                     fail_info: Some(FAIL_BAD_REQUEST),
@@ -254,30 +263,45 @@ pub(crate) async fn cmc_process(
                     },
                 ));
             } else {
-                for tagged in &data.requests {
-                    let outcome = match certification_request(&tagged.certification) {
-                        Ok(verified) => issue(kms, ca_uid, &verified, user).await,
-                        Err(rejection) => Err(rejection),
-                    };
-                    body.statuses.push(match outcome {
-                        Ok(certificate) => {
-                            certificates.push(certificate);
-                            StatusInfo {
-                                status: STATUS_SUCCESS,
-                                body_part_ids: vec![tagged.body_part_id],
-                                message: None,
-                                fail_info: None,
-                            }
-                        }
-                        Err(rejection) => {
-                            warn!(
-                                "CMC: request {} refused: {}",
-                                tagged.body_part_id,
-                                log_safe(&rejection.reason)
-                            );
-                            failure(vec![tagged.body_part_id], &rejection)
-                        }
+                if let Some(other) = data
+                    .requests
+                    .iter()
+                    .find(|tagged| tagged.certification == Certification::Other)
+                {
+                    // RFC 5272 §3.2.1: noSupport for the orm and no other certification request
+                    // is processed; a failInfo goes with `failed` only (§6.1.1)
+                    body.statuses.push(StatusInfo {
+                        status: STATUS_NO_SUPPORT,
+                        body_part_ids: vec![other.body_part_id],
+                        message: Some("an externally defined request is not supported".to_owned()),
+                        fail_info: None,
                     });
+                } else {
+                    for tagged in &data.requests {
+                        let outcome = match certification_request(&tagged.certification) {
+                            Ok(verified) => issue(kms, ca_uid, &verified, user).await,
+                            Err(rejection) => Err(rejection),
+                        };
+                        body.statuses.push(match outcome {
+                            Ok(certificate) => {
+                                certificates.push(certificate);
+                                StatusInfo {
+                                    status: STATUS_SUCCESS,
+                                    body_part_ids: vec![tagged.body_part_id],
+                                    message: None,
+                                    fail_info: None,
+                                }
+                            }
+                            Err(rejection) => {
+                                warn!(
+                                    "CMC: request {} refused: {}",
+                                    tagged.body_part_id,
+                                    log_safe(&rejection.reason)
+                                );
+                                failure(vec![tagged.body_part_id], &rejection)
+                            }
+                        });
+                    }
                 }
                 for control in revocations {
                     body.statuses.push(
@@ -300,6 +324,8 @@ pub(crate) async fn cmc_process(
                     );
                 }
             }
+            // the CA itself is added as the signer
+            certificates.extend(ca_chain.into_iter().skip(1));
             full_response(&ca, &ca_key, &certificates, &body)
         }
     }
@@ -534,5 +560,46 @@ async fn revoke(
     match (revoked, first_error) {
         (false, Some(e)) => Err(refusal(&e)),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openssl::x509::X509NameBuilder;
+
+    use super::{FAIL_BAD_REQUEST, subject_attributes};
+
+    fn name(entries: &[(&str, &str)]) -> Vec<u8> {
+        let mut builder = X509NameBuilder::new().unwrap();
+        for (field, value) in entries {
+            builder.append_entry_by_text(field, value).unwrap();
+        }
+        builder.build().to_der().unwrap()
+    }
+
+    #[test]
+    fn a_crmf_subject_outside_the_kmip_attributes_is_refused() {
+        let attributes =
+            subject_attributes(&name(&[("C", "FR"), ("O", "Org"), ("CN", "dev")])).unwrap();
+        assert_eq!(attributes.certificate_subject_cn, "dev");
+        assert_eq!(attributes.certificate_subject_o, "Org");
+        assert_eq!(attributes.certificate_subject_c, "FR");
+        // SEQUENCE { SET { CN=a, O=b } }: one multi-valued RDN
+        let multi_valued = vec![
+            0x30, 0x16, 0x31, 0x14, 0x30, 0x08, 0x06, 0x03, 0x55, 0x04, 0x03, 0x0c, 0x01, b'a',
+            0x30, 0x08, 0x06, 0x03, 0x55, 0x04, 0x0a, 0x0c, 0x01, b'b',
+        ];
+        for refused in [
+            multi_valued,
+            name(&[("CN", "a"), ("CN", "b")]),
+            name(&[("CN", "dev"), ("serialNumber", "1")]),
+            name(&[]),
+            [name(&[("CN", "dev")]), vec![0]].concat(),
+        ] {
+            assert_eq!(
+                subject_attributes(&refused).unwrap_err().fail_info,
+                FAIL_BAD_REQUEST
+            );
+        }
     }
 }

@@ -32,8 +32,8 @@ use x509_parser::asn1_rs::Oid;
 
 use super::{
     cms::{
-        MAX_CERTIFICATES, SignatureScheme, ensure_signing_certificate, signature_scheme,
-        signer_certificate, signer_infos,
+        MAX_CERTIFICATES, ensure_signing_certificate, signature_scheme, signer_certificate,
+        signer_infos,
     },
     cms_ffi::{CMS_BINARY, CMS_NOSMIMECAP},
     scep_cms::{MemBio, SIGNER_DIGESTS, signer_digest},
@@ -397,10 +397,7 @@ pub fn parse_request(der: &[u8]) -> CryptoResult<CmcRequest> {
         ensure_signing_certificate(&certificate)?;
         // OpenSSL verifies an EC signature without looking at the declared algorithm: it must
         // agree with the key, or a policy checked on the declared one would be moot.
-        let scheme = signature_scheme(si)?;
-        if SignatureScheme::of_key(certificate.public_key()?.id())
-            .is_none_or(|expected| expected.is_rsa() != scheme.is_rsa())
-        {
+        if !signature_scheme(si)?.fits_key(certificate.public_key()?.id()) {
             crypto_bail!("CMC: the signature algorithm does not match the signer key");
         }
         signer.get_or_insert(certificate);
@@ -439,8 +436,9 @@ fn parse_pki_data(content: &[u8]) -> CryptoResult<PkiData> {
 
     let mut ids = HashSet::new();
     let mut unique = |id: u32| -> CryptoResult<u32> {
-        if !ids.insert(id) {
-            crypto_bail!("CMC: duplicate bodyPartID {id}");
+        // RFC 5272 §3.2.2: 0 designates the PKIData itself
+        if id == 0 || !ids.insert(id) {
+            crypto_bail!("CMC: bodyPartID {id} is reserved or repeated");
         }
         Ok(id)
     };
@@ -1179,6 +1177,10 @@ mod tests {
         assert!(
             parse_pki_data(&two_of_the_same).is_err(),
             "duplicate bodyPartID"
+        );
+        assert!(
+            parse_pki_data(&pki_data(&[], &[tcr(0, &csr)])).is_err(),
+            "bodyPartID 0 is reserved"
         );
         let too_many: Vec<Vec<u8>> = (1..=17).map(|id| tcr(id, &csr)).collect();
         assert!(

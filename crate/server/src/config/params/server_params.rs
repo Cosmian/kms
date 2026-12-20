@@ -2114,6 +2114,34 @@ mod tests {
         );
     }
 
+    /// `cmc_enabled = true` needs the issuing CA: an absent or empty `cmc_ca_uid` is refused.
+    #[test]
+    fn cmc_enabled_requires_a_ca_uid() {
+        for ca_uid in [None, Some(String::new())] {
+            let tmp = TempDir::new().unwrap();
+            let mut conf = minimal_config(&tmp);
+            conf.cmc = crate::config::CmcConfig {
+                enabled: true,
+                ca_uid,
+            };
+            let err = ServerParams::try_from(conf).expect_err("CMC without a CA must be refused");
+            assert!(
+                err.to_string()
+                    .contains("cmc_enabled = true requires cmc_ca_uid"),
+                "{err}"
+            );
+        }
+        let tmp = TempDir::new().unwrap();
+        let mut conf = minimal_config(&tmp);
+        conf.cmc = crate::config::CmcConfig {
+            enabled: true,
+            ca_uid: Some("ca".to_owned()),
+        };
+        let params = ServerParams::try_from(conf).expect("a CA uid is enough");
+        assert!(params.cmc.enabled);
+        assert_eq!(params.cmc.ca_uid.as_deref(), Some("ca"));
+    }
+
     /// When `kms_public_url` is set and `cors_allowed_origins` is absent, the
     /// resolved `ServerParams::cors_allowed_origins` must include `kms_public_url`.
     #[test]

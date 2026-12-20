@@ -582,6 +582,35 @@ async fn a_simple_request_gets_a_certificate_only_response() -> KResult<()> {
             .public_key()?
             .public_eq(&device_key)
     );
+    assert!(
+        certs
+            .iter()
+            .any(|c| c.to_der().unwrap() == ca.to_der().unwrap()),
+        "the CA is included"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_externally_defined_request_is_not_supported_and_stops_the_others() -> KResult<()> {
+    let (kms, ca) = make_kms(config(true)).await?;
+    let app = app!(kms);
+    let client = Client::new(&ca);
+    let key = rsa_key();
+    let orm = tlv(0xa2, &[int(5), oid("1.2.3.4"), tlv(0x04, b"x")].concat());
+    let der = client.full(&[], &[orm, tcr(6, &pkcs10("after-orm", &key, &key))]);
+    let (status, _, body) = post_cmc!(app, CONTENT_TYPE, der);
+    assert_eq!(status, StatusCode::OK);
+    let (content, certs) = client.read_response(&body);
+    assert_eq!(
+        parse_response(&content).0,
+        vec![Status {
+            code: 4,
+            body_part_ids: vec![5],
+            fail_info: None
+        }]
+    );
+    assert_eq!(certs.len(), 1, "only the CA certificate: nothing issued");
     Ok(())
 }
 
@@ -769,7 +798,7 @@ async fn unknown_and_repeated_controls_fail_the_request_and_issue_nothing() -> K
     assert_eq!(
         statuses,
         vec![Status {
-            code: 4,
+            code: 2,
             body_part_ids: vec![1, 3],
             fail_info: Some(2)
         }]

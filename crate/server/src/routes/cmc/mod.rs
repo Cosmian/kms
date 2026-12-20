@@ -8,7 +8,7 @@
 //! Content-Type: application/pkcs7-mime; smime-type=CMC-response    (a DER SignedData)
 //! ```
 //!
-//! The HTTP binding is RFC 5273 §3: the body is the binary DER of the CMS message. A request
+//! The HTTP binding is RFC 5273 §4: the body is the binary DER of the CMS message. A request
 //! whose parts the CA refuses (failed proof of possession, unsupported control, revocation of
 //! an unknown certificate, ...) is answered with a Full PKI Response whose status says so, still
 //! with HTTP 200, so that a client can read the failure; a message that cannot be read at all
@@ -45,7 +45,7 @@ const FULL_RESPONSE_CONTENT_TYPE: &str = "application/pkcs7-mime; smime-type=CMC
 const SIMPLE_RESPONSE_CONTENT_TYPE: &str = "application/pkcs7-mime; smime-type=certs-only";
 
 /// Whether the `Content-Type` of the request is `application/pkcs7-mime`, with, when present,
-/// `smime-type=CMC-request` (RFC 5273 §3.1; both are case-insensitive).
+/// `smime-type=CMC-request` (RFC 5273 §3, Table 1; both are case-insensitive).
 fn is_cmc_request(req: &HttpRequest) -> bool {
     if !req.content_type().eq_ignore_ascii_case(REQUEST_MEDIA_TYPE) {
         return false;
