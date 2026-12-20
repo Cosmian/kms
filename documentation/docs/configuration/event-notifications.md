@@ -84,8 +84,13 @@ Each delivery is a `POST` with `Content-Type: application/cloudevents+json` and 
 | `X-KMS-Subscription-Id` | The subscription id, or `config:<n>` for the `n`-th configured webhook |
 
 The HMAC key is the signing secret of the subscription, returned once by `ckms events
-subscribe`. The key of a webhook set in `kms.toml` is `HMAC-SHA256(signing_secret,
-"cosmian-kms-events-v1:config:<n>")`. Compare the signature in constant time and reject a
+subscribe`. The key of the `n`-th webhook set in `kms.toml` (from 0) is derived from the
+signing secret with the NIST SP 800-108r1 KDF in counter mode: PRF HMAC-SHA256, label
+`cosmian-kms-events-v1`, context `config:<n>`, 32-bit counter and length, 256-bit key, that is
+`HMAC-SHA256(signing_secret, 00000001 || "cosmian-kms-events-v1" || 00 || "config:<n>" || 00000100)`.
+OpenSSL derives the same key with `openssl kdf -keylen 32 -kdfopt mac:HMAC -kdfopt digest:SHA256
+-kdfopt hexkey:<signing_secret> -kdfopt salt:cosmian-kms-events-v1 -kdfopt info:config:<n> KBKDF`.
+Compare the signature in constant time and reject a
 delivery whose timestamp is older than a few minutes. Delivery is at least once: a receiver can see the same event twice.
 
 ## Retries and undelivered events

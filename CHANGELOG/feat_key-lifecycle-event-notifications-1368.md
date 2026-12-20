@@ -2,7 +2,7 @@
 
 ### Key lifecycle event notifications (#1368)
 
-- Push key and certificate lifecycle events (`created`, `activated`, `rotated`, `revoked`, `destroyed`, `expiring`) to HTTPS webhooks as CloudEvents 1.0 JSON, signed with HMAC-SHA256 (`X-KMS-Signature`). Enable with `--events-enable` and `--events-signing-secret` (`[events]` in `kms.toml`); `--events-webhook-url` webhooks receive every event.
+- Push key and certificate lifecycle events (`created`, `activated`, `rotated`, `revoked`, `destroyed`, `expiring`) to HTTPS webhooks as CloudEvents 1.0 JSON, signed with HMAC-SHA256 (`X-KMS-Signature`) under a per-webhook key derived from the signing secret with NIST SP 800-108r1 (counter mode, HMAC-SHA256). Enable with `--events-enable` and `--events-signing-secret` (`[events]` in `kms.toml`); `--events-webhook-url` webhooks receive every event.
 - Delivery never blocks or fails the KMIP operation. A failed delivery is retried with exponential backoff (`--events-max-attempts`, `--events-retry-initial-delay-ms`), then stored as a dead letter (`--events-dead-letter-retention-days`). A webhook with 8 deliveries in flight gets new events as dead letters at once, so it never delays the others. Payloads hold object identifiers and metadata only, never key material, and reading the metadata of an HSM key never exports it.
 - In a KMIP batch with the `Undo` option, events are sent only for the items the batch did not undo. A re-keyed key pair publishes one `rotated` event per new key, each replacing its own predecessor.
 - Webhook URLs are checked at startup and at delivery: `https` only, no credentials, no private, loopback, link-local or internal target (also after DNS resolution), no redirect. `--events-allow-insecure-targets` lifts the rules for tests.

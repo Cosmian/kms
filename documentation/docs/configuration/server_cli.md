@@ -1149,8 +1149,9 @@ Options:
 
       --events-webhook-url <EVENTS_WEBHOOK_URLS>
           Webhook URLs that receive every event, in addition to the subscriptions created
-          through the API. The `n`-th URL (from 0) is signed with
-          `HMAC-SHA256(signing secret, "cosmian-kms-events-v1:config:<n>")`.
+          through the API. The `n`-th URL (from 0) is signed with the key derived from the signing
+          secret by NIST SP 800-108r1 counter mode (HMAC-SHA256, label `cosmian-kms-events-v1`,
+          context `config:<n>`, 256 bits).
 
           [env: KMS_EVENTS_WEBHOOK_URL=]
 

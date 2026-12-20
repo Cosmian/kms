@@ -50,7 +50,14 @@ pub(crate) fn validate_webhook_url(url: &str, allow_insecure: bool) -> KResult<U
     Ok(parsed)
 }
 
-/// Signing key of a subscription: `HMAC-SHA256(secret, "cosmian-kms-events-v1:" || id)`.
+/// Label of the NIST SP 800-108r1 derivation of the webhook signing keys.
+const SUBSCRIPTION_KEY_LABEL: &[u8] = b"cosmian-kms-events-v1";
+
+/// Signing key of a subscription (`config:<n>` for the `n`-th configured webhook): NIST SP
+/// 800-108r1 KDF in counter mode, PRF HMAC-SHA256, `Label = "cosmian-kms-events-v1"`,
+/// `Context = id`, 32-bit counter and length, 256-bit output. That output is a single PRF block,
+/// so the KDF is one HMAC of `[1]_32 || Label || 0x00 || Context || [256]_32` (the same as
+/// OpenSSL `KBKDF` with `salt` = label and `info` = context).
 ///
 /// # Errors
 /// If the HMAC computation fails.
@@ -58,10 +65,14 @@ pub(crate) fn derive_subscription_secret(
     secret: &[u8],
     subscription_id: &str,
 ) -> KResult<Zeroizing<Vec<u8>>> {
-    let data = format!("cosmian-kms-events-v1:{subscription_id}");
+    let mut data = 1_u32.to_be_bytes().to_vec();
+    data.extend_from_slice(SUBSCRIPTION_KEY_LABEL);
+    data.push(0);
+    data.extend_from_slice(subscription_id.as_bytes());
+    data.extend_from_slice(&256_u32.to_be_bytes());
     Ok(Zeroizing::new(compute_hmac(
         secret,
-        data.as_bytes(),
+        &data,
         HashingAlgorithm::SHA256,
     )?))
 }
@@ -145,4 +156,22 @@ pub(super) async fn post(
         retryable: status.is_server_error() || matches!(status.as_u16(), 408 | 429),
         message: format!("HTTP {}", status.as_u16()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::derive_subscription_secret;
+
+    /// Known answer from OpenSSL `KBKDF` (`openssl kdf -keylen 32 -kdfopt mac:HMAC -kdfopt
+    /// digest:SHA256 -kdfopt hexkey:<key> -kdfopt salt:cosmian-kms-events-v1 -kdfopt
+    /// info:config:0 KBKDF`), so receivers can derive the key with any SP 800-108 library.
+    #[test]
+    fn subscription_key_is_sp800_108_counter_mode() {
+        let key: Vec<u8> = (0..32).collect();
+        let derived = derive_subscription_secret(&key, "config:0").expect("HMAC-SHA256");
+        assert_eq!(
+            hex::encode(derived.as_slice()),
+            "d2f951089c9e38d4a75dff9ecc4fb88504931ae5416c9d8e0842cd2d4b0467fa"
+        );
+    }
 }

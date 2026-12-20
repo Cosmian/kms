@@ -6,11 +6,7 @@
  * `PLAYWRIGHT_EVENTS_SERVER=true`:
  *
  * ```bash
- * # Complete config: the no-ceremony RBAC fixture + the Crypto Officer + [events]
- * sed 's#^crypto_officer_require_ceremony = false#&\ncrypto_officer_users = ["owner.client@acme.com"]#' \
- *   test_data/configs/server/rbac/crypto_officer_users.toml > /tmp/events-e2e.toml
- * printf '\n[events]\nenabled = true\nsigning_secret = "%s"\n' "$(openssl rand -hex 32)" >> /tmp/events-e2e.toml
- * cargo run -p cosmian_kms_server --features non-fips -- -c /tmp/events-e2e.toml
+ * cargo run -p cosmian_kms_server --features non-fips -- -c test_data/configs/server/rbac/events.toml
  *
  * cd ui && CI=true PLAYWRIGHT_BASE_URL=https://127.0.0.1:10005 PLAYWRIGHT_KMS_URL=https://127.0.0.1:10005 \
  *   PLAYWRIGHT_EVENTS_SERVER=true pnpm run test:e2e tests/e2e/events-subscriptions.spec.ts

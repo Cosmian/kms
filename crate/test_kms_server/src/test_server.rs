@@ -1117,17 +1117,13 @@ pub async fn start_default_test_kms_server_with_crypto_officer_users(
 /// Crypto Officer). Webhooks must be HTTPS and public: nothing is ever delivered to them in
 /// the CLI tests, which only manage the subscriptions.
 ///
-/// Base configuration is loaded from `test_data/configs/server/rbac/crypto_officer_users.toml`.
+/// Configuration: `test_data/configs/server/rbac/events.toml`.
 pub async fn start_default_test_kms_server_with_events() -> &'static TestsContext {
     trace!("Starting test server with event notifications");
     start_singleton_from_toml(
         &ONCE_SERVER_WITH_EVENTS,
-        test_config_path("rbac/crypto_officer_users.toml"),
-        |config| {
-            config.roles.crypto_officer_users = Some(vec!["owner.client@acme.com".to_owned()]);
-            config.events.events_enable = true;
-            config.events.events_signing_secret = Some("ab".repeat(32));
-        },
+        test_config_path("rbac/events.toml"),
+        |_| {},
         "events",
     )
     .await
