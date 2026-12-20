@@ -565,7 +565,7 @@ EOF
 
   for i in {1..10}; do
     resp=$(kmip_create_aes_key)
-    if echo "${resp}" | grep -q '"tag"[[:space:]]*:[[:space:]]*"ResponseMessage"'; then
+    if grep -q '"tag"[[:space:]]*:[[:space:]]*"ResponseMessage"' <<<"${resp}"; then
       echo "Create failed with KMIP error response (iteration ${i}):" >&2
       echo "${resp}" >&2
       echo "KMS log tail:" >&2
@@ -576,7 +576,7 @@ EOF
     fi
 
     # New-style success responses are `CreateResponse` with a top-level `value` array.
-    if echo "${resp}" | grep -q '^Invalid Request:'; then
+    if grep -q '^Invalid Request:' <<<"${resp}"; then
       echo "Create failed (iteration ${i}):" >&2
       echo "${resp}" >&2
       echo "KMS log tail:" >&2
@@ -623,6 +623,11 @@ EOF
   # Gauge; 10 creates on a virgin SQLite DB → exactly 10 live objects.
   # Single label set; wait_for_metric_eq sums all label sets anyway.
   wait_for_metric_eq "kms_objects_total" 10 60
+
+  # ── kms.cluster.is_leader / kms.region.is_leader ─────────────────────────
+  # A single node elects itself at its first heartbeat; the default region role is leader.
+  wait_for_metric_eq "kms_cluster_is_leader" 1 60
+  wait_for_metric_eq "kms_region_is_leader" 1 60
 
   # ── Step 2: kms.http.requests.total ─────────────────────────────────────
   # Counter split by status label ({status="200"} and {status="422"}).
@@ -675,13 +680,13 @@ EOF
   activate_key "${cache_data_uid}" >/dev/null
   # First Encrypt: get_unwrapped() → cache miss + insert.
   enc1_resp=$(encrypt_with_key "${cache_data_uid}")
-  if ! printf '%s' "${enc1_resp}" | grep -q '"tag"[[:space:]]*:[[:space:]]*"EncryptResponse"'; then
+  if ! grep -q '"tag"[[:space:]]*:[[:space:]]*"EncryptResponse"' <<<"${enc1_resp}"; then
     echo "ERROR: first Encrypt on wrapped key failed: ${enc1_resp}" >&2
     exit 1
   fi
   # Second Encrypt: get_unwrapped() → cache hit.
   enc2_resp=$(encrypt_with_key "${cache_data_uid}")
-  if ! printf '%s' "${enc2_resp}" | grep -q '"tag"[[:space:]]*:[[:space:]]*"EncryptResponse"'; then
+  if ! grep -q '"tag"[[:space:]]*:[[:space:]]*"EncryptResponse"' <<<"${enc2_resp}"; then
     echo "ERROR: second Encrypt on wrapped key failed: ${enc2_resp}" >&2
     exit 1
   fi
@@ -692,11 +697,11 @@ EOF
   # refreshed by the metrics cron (metrics_count_interval_secs, 30 s default).
   echo "Creating RSA, EC and soon-to-expire AES keys for kms.keys.* labels..."
   rsa_resp=$(create_key_pair '{"tag":"CryptographicAlgorithm","type":"Enumeration","value":"RSA"},{"tag":"CryptographicLength","type":"Integer","value":2048},{"tag":"KeyFormatType","type":"Enumeration","value":"TransparentRSAPrivateKey"}')
-  if ! printf '%s' "${rsa_resp}" | grep -q '"PrivateKeyUniqueIdentifier"'; then
+  if ! grep -q '"PrivateKeyUniqueIdentifier"' <<<"${rsa_resp}"; then
     print_error "RSA CreateKeyPair failed: ${rsa_resp}"
   fi
   ec_resp=$(create_key_pair '{"tag":"CryptographicAlgorithm","type":"Enumeration","value":"ECDSA"},{"tag":"CryptographicDomainParameters","type":"Structure","value":[{"tag":"RecommendedCurve","type":"Enumeration","value":"P256"}]},{"tag":"KeyFormatType","type":"Enumeration","value":"ECPrivateKey"}')
-  if ! printf '%s' "${ec_resp}" | grep -q '"PrivateKeyUniqueIdentifier"'; then
+  if ! grep -q '"PrivateKeyUniqueIdentifier"' <<<"${ec_resp}"; then
     print_error "EC CreateKeyPair failed: ${ec_resp}"
   fi
   # Deactivates in 3 days: inside every window (7, 30 and 90 days).
