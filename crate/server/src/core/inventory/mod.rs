@@ -227,8 +227,6 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
             .await?
     } else {
         // owned database objects, the visible HSM keys, then the readable grants
-        let is_hsm =
-            |(uid, _, _): &(String, State, Attributes)| ObjectHandle::from(uid.as_str()).is_hsm();
         let mut rows = kms
             .database
             .find_with_options(
@@ -240,22 +238,22 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
                 &options,
             )
             .await?;
-        rows.retain(|row| !is_hsm(row));
+        // the HSM keys of the instances `user` administers come from the HSM query below
+        rows.retain(|(uid, _, _)| !ObjectHandle::from(uid.as_str()).is_hsm());
         // An HSM store answers an ownership query from a non-admin with nothing: ask without
         // ownership, `hsm_granted_uids` and `hsm_admin_prefixes` restrict its keys.
         if !kms.params.hsm_instances.is_empty() {
-            let found = kms
-                .database
-                .find_with_options(
-                    Some(&search),
-                    query.state,
-                    user,
-                    false,
-                    kms.vendor_id(),
-                    &options,
-                )
-                .await?;
-            rows.extend(found.into_iter().filter(is_hsm));
+            rows.extend(
+                kms.database
+                    .find_in_hsm_stores_with_options(
+                        Some(&search),
+                        query.state,
+                        user,
+                        kms.vendor_id(),
+                        &options,
+                    )
+                    .await?,
+            );
         }
         if let Some(readable) = &readable {
             rows.extend(readable_granted_rows(kms, query, readable).await?);

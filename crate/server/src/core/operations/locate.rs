@@ -589,6 +589,60 @@ mod tests {
         Ok(())
     }
 
+    /// `find_in_hsm_stores_with_options` skips the database store: a database key granted to
+    /// the user is found by `find_with_options`, not by the HSM-only find.
+    #[tokio::test]
+    async fn hsm_store_find_skips_the_database_store() -> KResult<()> {
+        let (kms, _store) = kms_with_fake_hsm().await?;
+        let user = UserId::from("hsm-find@example.com");
+        let db_uid = kms
+            .create(
+                Create {
+                    object_type: ObjectType::SymmetricKey,
+                    attributes: Attributes {
+                        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                        cryptographic_length: Some(256),
+                        ..Attributes::default()
+                    },
+                    protection_storage_masks: None,
+                },
+                &UserId::from("hsm-find-owner@example.com"),
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+        kms.database
+            .grant_operations(&db_uid, &user, HashSet::from([KmipOperation::Get]))
+            .await?;
+        let options = FindOptions {
+            hsm_granted_uids: Some(Arc::new(BTreeSet::from(["hsm::fake::0::a".to_owned()]))),
+            ..FindOptions::default()
+        };
+        let uids = |rows: Vec<(String, State, Attributes)>| {
+            let mut uids: Vec<_> = rows.into_iter().map(|(uid, _, _)| uid).collect();
+            uids.sort();
+            uids
+        };
+        let hsm_only = uids(
+            kms.database
+                .find_in_hsm_stores_with_options(None, None, &user, kms.vendor_id(), &options)
+                .await?,
+        );
+        let all = uids(
+            kms.database
+                .find_with_options(None, None, &user, false, kms.vendor_id(), &options)
+                .await?,
+        );
+        let mut expected_all = vec!["hsm::fake::0::a".to_owned(), db_uid];
+        expected_all.sort();
+        if hsm_only != ["hsm::fake::0::a"] || all != expected_all {
+            return Err(KmsError::Default(format!(
+                "HSM-only find {hsm_only:?}, full find {all:?}"
+            )));
+        }
+        Ok(())
+    }
+
     /// A user who is not an HSM admin sees only the HSM keys granted to them, and the store
     /// query is bounded by `offset + maximum` without under-filling the page.
     #[tokio::test]
