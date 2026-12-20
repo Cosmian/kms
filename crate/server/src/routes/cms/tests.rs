@@ -1183,6 +1183,70 @@ async fn an_rsa_pss_signature_is_refused_by_a_policy_without_pss() -> KResult<()
     Ok(())
 }
 
+/// A `SignedData` of the `openssl` command signed by a certificate whose key is `id-RSASSA-PSS`
+/// (RFC 4055), which only makes RSASSA-PSS signatures, verifies.
+#[tokio::test]
+async fn a_signer_with_an_rsassa_pss_key_verifies() -> KResult<()> {
+    let kms = bare_kms(config(None)).await?;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("data.bin"), b"x").unwrap();
+    for args in [
+        &[
+            "genpkey",
+            "-algorithm",
+            "RSA-PSS",
+            "-pkeyopt",
+            "rsa_keygen_bits:2048",
+            "-out",
+            "pss.key",
+        ][..],
+        &[
+            "req",
+            "-x509",
+            "-new",
+            "-key",
+            "pss.key",
+            "-subj",
+            "/CN=pss",
+            "-days",
+            "30",
+            "-addext",
+            "keyUsage=critical,digitalSignature",
+            "-out",
+            "pss.pem",
+        ],
+        &[
+            "cms",
+            "-sign",
+            "-binary",
+            "-nodetach",
+            "-in",
+            "data.bin",
+            "-outform",
+            "DER",
+            "-out",
+            "pss.der",
+            "-signer",
+            "pss.pem",
+            "-inkey",
+            "pss.key",
+            // FIPS (SP 800-131A, FIPS 186-5): the salt is at most the digest length (SHA-256: 32)
+            "-keyopt",
+            "rsa_pss_saltlen:32",
+        ],
+    ] {
+        let (ok, text) = openssl(dir.path(), args);
+        assert!(ok, "{text}");
+    }
+    let certificate = X509::from_pem(&std::fs::read(dir.path().join("pss.pem")).unwrap())?;
+    assert_eq!(certificate.public_key()?.id(), openssl::pkey::Id::RSA_PSS);
+    import_certificate(&kms, "pss", &certificate).await?;
+    let der = std::fs::read(dir.path().join("pss.der")).unwrap();
+    let verified = cms_verify(&kms, &der, None, "pss", &owner(&kms)).await?;
+    assert!(verified.is_ok(), "{verified:?}");
+    Ok(())
+}
+
 /// An RSASSA-PSS signature with MGF1-SHA-1 (the digest is SHA-256) is refused by a policy that
 /// does not allow SHA-1 as a mask generation hash, and accepted without that policy.
 #[tokio::test]

@@ -190,13 +190,16 @@ impl SignatureScheme {
 
     /// Whether a signature declared as `self` can come from a key of type `key`. OpenSSL
     /// verifies an EC signature whatever RSA algorithm it is declared as, so a policy checked on
-    /// the declared scheme is only meaningful when this holds.
+    /// the declared scheme is only meaningful when this holds. An `id-RSASSA-PSS` key only
+    /// makes RSASSA-PSS signatures (RFC 4055 §1.2).
     #[must_use]
     pub const fn fits_key(self, key: Id) -> bool {
-        match Self::of_key(key) {
-            Some(expected) => expected.is_rsa() == self.is_rsa(),
-            None => false,
-        }
+        matches!(
+            (self, key),
+            (Self::RsaPkcs1v15 | Self::RsaPss, Id::RSA)
+                | (Self::RsaPss, Id::RSA_PSS)
+                | (Self::Ecdsa, Id::EC)
+        )
     }
 }
 
@@ -753,6 +756,9 @@ mod tests {
             (Id::EC, Ecdsa, true),
             (Id::EC, RsaPkcs1v15, false),
             (Id::EC, RsaPss, false),
+            (Id::RSA_PSS, RsaPss, true),
+            (Id::RSA_PSS, RsaPkcs1v15, false),
+            (Id::RSA_PSS, Ecdsa, false),
             (Id::ED25519, Ecdsa, false),
             (Id::ED25519, RsaPkcs1v15, false),
         ] {
