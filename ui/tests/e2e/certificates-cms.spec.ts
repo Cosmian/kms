@@ -1,7 +1,7 @@
 /**
  * CMS (RFC 5652) E2E round trips through Certificates > CMS, equivalent to:
  *   ckms cms sign --key-id <priv_id> --in data.txt --out data.txt.p7s [--detached] [--hash-algorithm SHA-512]
- *   ckms cms verify --cms data.txt.p7s [--data data.txt] --ca-certificate-id <cert_id>
+ *   ckms cms verify --cms data.txt.p7s [--in data.txt] --ca-certificate-id <cert_id>
  *   ckms cms envelope --recipient-cert-id <cert_id> --in data.txt --out data.txt.p7m
  *   ckms cms open --key-id <priv_id> --in data.txt.p7m --out data.txt
  */
