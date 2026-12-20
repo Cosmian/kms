@@ -25,6 +25,9 @@ static ONCE_VECTOR_POSTGRESQL: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for the Set Constraints vector (`cert_constraints.toml`): the constraint set
 /// is server-wide, so it must not leak into other vectors.
 static ONCE_VECTOR_CERT_CONSTRAINTS: OnceCell<TestsContext> = OnceCell::const_new();
+/// Singleton server for the issuance profile vector (`issuer_profile.toml`): `[issuer_profiles]`
+/// is server-wide, so it must not constrain other vectors.
+static ONCE_VECTOR_ISSUER_PROFILE: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `MySQL` backend.
 static ONCE_VECTOR_MYSQL: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `Redis-findex` backend.
@@ -1314,6 +1317,11 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
                 }
                 "test_data/configs/server/auth/cert_constraints.toml" => {
                     ONCE_VECTOR_CERT_CONSTRAINTS
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_data/configs/server/test/issuer_profile.toml" => {
+                    ONCE_VECTOR_ISSUER_PROFILE
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }
@@ -4829,6 +4837,14 @@ ObjectType = "SymmetricKey"
     async fn test_vec_certify_chain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/certify_chain").await
+    }
+
+    // The CA key pair is created like in `certify_chain` (ECDH without a FIPS usage mask).
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_certify_issuer_profile() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/certify_issuer_profile").await
     }
 
     #[cfg(feature = "non-fips")]
