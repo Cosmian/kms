@@ -14,6 +14,7 @@
 
 - Server: structures made by the endpoint are verified and decrypted by `openssl cms`, and structures made by `openssl cms` are verified and opened by the endpoint; tamper detection, wrong key, missing `sign` or `decrypt` right, malformed requests.
 - `ckms`: `cms sign|verify|envelope|open` against the shared test server.
+- Web UI: Playwright `certificates-cms.spec.ts` (sign/verify attached and detached, envelope/open, wrong key).
 
 ## Documentation
 
