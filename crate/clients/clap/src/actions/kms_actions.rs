@@ -40,6 +40,7 @@ use crate::{
         secret_data::SecretDataCommands,
         shared::LocateObjectsAction,
         ssh::{PasswordAction, SshCommands},
+        support_bundle::SupportBundleAction,
         symmetric::SymmetricCommands,
         tsp::TspCommands,
         vault::VaultCommands,
@@ -90,6 +91,8 @@ pub enum ServerCommands {
     DiscoverVersions,
     /// Query server capabilities and metadata (KMIP Query).
     Query,
+    /// Download a redacted diagnostic archive for Eviden support.
+    SupportBundle(SupportBundleAction),
 }
 
 #[derive(Subcommand)]
@@ -248,6 +251,9 @@ impl KmsActions {
             Self::Rng(action) => Box::pin(action.run(kms_rest_client)).await?,
             Self::Server(server_action) => match server_action {
                 ServerCommands::Version(action) => {
+                    Box::pin(action.process(kms_rest_client)).await?;
+                }
+                ServerCommands::SupportBundle(action) => {
                     Box::pin(action.process(kms_rest_client)).await?;
                 }
                 ServerCommands::DiscoverVersions => {

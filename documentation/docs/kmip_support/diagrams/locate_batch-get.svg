@@ -93,8 +93,8 @@
     <text class="s" x="465" y="274" text-anchor="middle">ID Placeholder emptied</text>
     <text class="s" x="465" y="290" text-anchor="middle">the batched Get fails</text>
     <text class="lbl" x="410" y="346" text-anchor="middle">Response Message with both results</text>
-    <circle cx="642" cy="354" r="10" fill="#f14611"/>
-    <text class="num" x="642" y="358" text-anchor="middle">2</text>
+    <circle cx="637" cy="354" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="358" text-anchor="middle">2</text>
     <text class="kw" x="28" y="151">ALT</text>
     <text class="g" x="71" y="152">[Locate returns a single object]</text>
     <text class="g" x="28" y="246">[several objects, Maximum Items omitted or &gt; 1]</text>

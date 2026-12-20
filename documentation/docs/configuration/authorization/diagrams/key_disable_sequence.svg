@@ -11,30 +11,54 @@
       .ret{stroke-dasharray:5 4}
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .box{fill:#f6f8fa;stroke:#57606a;stroke-width:1.2}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
       <path d="M0 0L9 4L0 8z" fill="#57606a"/>
     </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
   </defs>
-  <rect class="box" x="20" y="16" width="170" height="44" rx="10"/>
-  <text class="t" x="105" y="43" text-anchor="middle">Crypto Officer</text>
-  <rect class="box" x="275" y="16" width="170" height="44" rx="10"/>
-  <text class="t" x="360" y="43" text-anchor="middle">KMS</text>
-  <rect class="box" x="530" y="16" width="170" height="44" rx="10"/>
-  <text class="t" x="615" y="43" text-anchor="middle">Application or proxy</text>
-  <line class="life" x1="105" y1="60" x2="105" y2="268"/>
-  <line class="life" x1="360" y1="60" x2="360" y2="268"/>
-  <line class="life" x1="615" y1="60" x2="615" y2="268"/>
-  <line class="edge" x1="105" y1="92" x2="356" y2="92" marker-end="url(#ah)"/>
-  <text class="lbl" x="230" y="84" text-anchor="middle">disable key</text>
-  <line class="edge" x1="615" y1="128" x2="364" y2="128" marker-end="url(#ah)"/>
-  <text class="lbl" x="490" y="120" text-anchor="middle">Decrypt</text>
-  <line class="edge ret" x1="364" y1="156" x2="611" y2="156" marker-end="url(#ah)"/>
-  <text class="lbl" x="490" y="148" text-anchor="middle">refused: key is disabled</text>
-  <line class="edge" x1="105" y1="192" x2="356" y2="192" marker-end="url(#ah)"/>
-  <text class="lbl" x="230" y="184" text-anchor="middle">enable key</text>
-  <line class="edge" x1="615" y1="228" x2="364" y2="228" marker-end="url(#ah)"/>
-  <text class="lbl" x="490" y="220" text-anchor="middle">Decrypt</text>
-  <line class="edge ret" x1="364" y1="256" x2="611" y2="256" marker-end="url(#ah)"/>
-  <text class="lbl" x="490" y="248" text-anchor="middle">plaintext</text>
+  <g id="zones">
+    <line class="life" x1="105" y1="60" x2="105" y2="268"/>
+    <line class="life" x1="360" y1="60" x2="360" y2="268"/>
+    <line class="life" x1="615" y1="60" x2="615" y2="268"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M105 92L360 92" marker-end="url(#ah)"/>
+    <path class="edge" d="M615 128L360 128" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M360 156L615 156" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M105 192L360 192" marker-end="url(#ah)"/>
+    <path class="edge" d="M615 228L360 228" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M360 256L615 256" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="box" x="20" y="16" width="170" height="44" rx="10"/>
+    <text class="t" x="105" y="43" text-anchor="middle">Crypto Officer</text>
+    <rect class="box" x="275" y="16" width="170" height="44" rx="10"/>
+    <text class="t" x="360" y="43" text-anchor="middle">KMS</text>
+    <rect class="box" x="530" y="16" width="170" height="44" rx="10"/>
+    <text class="t" x="615" y="43" text-anchor="middle">Application or proxy</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="230" y="84" text-anchor="middle">disable key</text>
+    <circle cx="83" cy="92" r="10" fill="#f14611"/>
+    <text class="num" x="83" y="96" text-anchor="middle">1</text>
+    <text class="lbl" x="490" y="120" text-anchor="middle">Decrypt</text>
+    <circle cx="637" cy="128" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="132" text-anchor="middle">2</text>
+    <text class="lbl" x="490" y="148" text-anchor="middle">refused: key is disabled</text>
+    <circle cx="338" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="338" y="160" text-anchor="middle">3</text>
+    <text class="lbl" x="230" y="184" text-anchor="middle">enable key</text>
+    <circle cx="83" cy="192" r="10" fill="#f14611"/>
+    <text class="num" x="83" y="196" text-anchor="middle">4</text>
+    <text class="lbl" x="490" y="220" text-anchor="middle">Decrypt</text>
+    <circle cx="637" cy="228" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="232" text-anchor="middle">5</text>
+    <text class="lbl" x="490" y="248" text-anchor="middle">plaintext</text>
+    <circle cx="338" cy="256" r="10" fill="#f14611"/>
+    <text class="num" x="338" y="260" text-anchor="middle">6</text>
+  </g>
 </svg>

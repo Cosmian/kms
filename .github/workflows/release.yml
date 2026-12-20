@@ -4,20 +4,21 @@ name: Release
 # Fully automated release workflow.
 #
 # What it does:
-#   1. Validates semver inputs and that the release tag does not exist yet.
+#   1. Validates inputs, refuses an existing tag, deletes any
+#      `release/<new_version>` left by an earlier run (delete-release-branch).
 #   2. Runs the version-bump script (.mise/scripts/release/release.sh) in a
 #      credential-free builder job (prepare-build) that uploads a data patch.
-#   3. commit-generated.yml, the only job with PAT_TOKEN, applies that patch
+#   3. generated-commit.yml (Git only, holds PAT_TOKEN) applies that patch
 #      (exact file list) and creates "release/<new_version>" from develop
-#      (matching the git-flow model), or rebases onto the existing branch.
+#      (matching the git-flow model).
 #   4. The bumped versions are pushed on the release branch.
 #   5. Runs `nix_build_update_hash.sh` on BOTH Linux and macOS runners in
 #      parallel to recompute all Nix vendor hashes (Linux writes server +
 #      linux-cli + UI wasm hashes; macOS writes darwin-cli + UI pnpm hashes)
 #      and commits the results.
-#   6. update-generated-docs.yml (after the Nix hashes) regenerates the docs,
+#   6. generated-docs.yml (after the Nix hashes) regenerates the docs,
 #      KMIP tables, CBOM, log index and sbom/licenses.txt and commits them.
-#   7. package-and-commit-sbom.yml dispatches packaging.yml on the release
+#   7. generated-sbom.yml dispatches packaging.yml on the release
 #      branch and polls until it completes (the packaging CI publishes SBOMs
 #      to package.cosmian.com at last_build/release/<new_version>).
 #   8. That same workflow retrieves the SBOMs from package.cosmian.com and
@@ -35,18 +36,17 @@ name: Release
 #   PAT_TOKEN — Personal Access Token with `repo` + `workflow` scopes.
 #               Required so that commits and tag pushes made by this workflow
 #               re-trigger other workflows (GITHUB_TOKEN pushes do not). Only
-#               Git-only jobs (commit-generated.yml, sync-branches) receive it.
+#               Git-only jobs (delete-release-branch, generated-commit.yml,
+#               sync-branches) receive it.
 #
 # Retry / recovery:
-#   Re-dispatching with the same inputs is safe as long as the tag has NOT
-#   been pushed yet:
-#   - `prepare-build` hard-stops if the tag already exists (tags are permanent and
-#     will NEVER be deleted by this workflow).
-#   - `prepare` never deletes or force-pushes: it rebases the bump onto an
-#     existing release branch (an identical bump is dropped as already applied)
-#     and fails when the branch holds conflicting work.
+#   - `delete-release-branch` hard-stops if the tag exists (tags are permanent and
+#     will NEVER be deleted by this workflow), otherwise deletes
+#     `release/<new_version>`: every dispatch rebuilds the branch from develop
+#     (bump, Nix hashes, docs, SBOMs). Use a new dispatch, not "Re-run failed
+#     jobs", to restart from scratch.
 #   - If the tag was already pushed (sync-branches got past the tagging step
-#     but then failed), re-dispatch is still safe: sync-branches is fully
+#     but then failed), use "Re-run failed jobs" on sync-branches: it is fully
 #     idempotent and skips steps that already succeeded (checks Cargo.toml
 #     version on main/develop and tag existence before acting).
 #
@@ -74,17 +74,15 @@ concurrency:
 
 jobs:
   # ─────────────────────────────────────────────────────────────────────────────
-  # Job 1 — Validate inputs and bump versions. A builder: it holds NO credential
-  # (checkout without token/persisted auth, read-only token) and only uploads a
-  # data patch; the next job is the only one that can write to Git.
+  # Job 0 — Validate inputs and delete any release/<new_version> left by an
+  # earlier run, so the branch is always recreated from develop.
+  # Git only: no checkout, no build.
   # ─────────────────────────────────────────────────────────────────────────────
-  prepare-build:
-    name: Validate inputs & bump versions
+  delete-release-branch:
+    name: Validate inputs & delete stale release branch
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    outputs:
-      base_sha: ${{ steps.base.outputs.sha }}
 
     steps:
       - name: Validate semver format
@@ -106,6 +104,56 @@ jobs:
             exit 1
           fi
 
+      # The tag check runs first: after tagging, sync-branches still needs the
+      # release branch, so a tagged version fails and is never deleted.
+      - name: Refuse a released version and delete release/<new_version>
+        env:
+          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+          NEW_VERSION: ${{ inputs.new_version }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+        run: |
+          set -euo pipefail
+          git init -q "${RUNNER_TEMP}/remote" && cd "${RUNNER_TEMP}/remote"
+          git remote add origin "$REPO_URL"
+          git_auth() {
+            local encoded
+            encoded="$(printf 'x-access-token:%s' "${PAT_TOKEN:?}" | base64 | tr -d '\n')"
+            echo "::add-mask::${encoded}"
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${encoded}" GIT_TERMINAL_PROMPT=0 git "$@"
+          }
+          # ls-remote --exit-code: 0 = found, 2 = absent, anything else = error (never read as "absent").
+          rc=0; git_auth ls-remote --exit-code --tags origin "refs/tags/$NEW_VERSION" >/dev/null || rc=$?
+          case $rc in
+            0) echo "ERROR: Tag '$NEW_VERSION' already exists on origin." >&2
+               echo "       The release tag is permanent and will never be deleted by this workflow." >&2
+               exit 1 ;;
+            2) ;;
+            *) echo "ERROR: cannot query tags (git exit $rc)" >&2; exit 1 ;;
+          esac
+          rc=0; git_auth ls-remote --exit-code --heads origin "release/$NEW_VERSION" >/dev/null || rc=$?
+          case $rc in
+            0) git_auth push origin --delete "release/$NEW_VERSION"
+               echo "Deleted stale 'release/$NEW_VERSION'." ;;
+            2) echo "No 'release/$NEW_VERSION' on origin — nothing to delete." ;;
+            *) echo "ERROR: cannot query branches (git exit $rc)" >&2; exit 1 ;;
+          esac
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Job 1 — Bump versions. A builder: it holds NO credential (checkout without
+  # token/persisted auth, read-only token) and only uploads a data patch; the
+  # next job is the only one that can write to Git.
+  # ─────────────────────────────────────────────────────────────────────────────
+  prepare-build:
+    name: Bump versions
+    needs: delete-release-branch
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      base_sha: ${{ steps.base.outputs.sha }}
+
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: develop
@@ -137,24 +185,9 @@ jobs:
             exit 1
           fi
 
-      # Hard-stop if the tag already exists: a tag on main is the proof that at
-      # least the merge + tagging step already succeeded. The workflow NEVER
-      # deletes tags. If sync-branches failed AFTER tagging, re-run the workflow:
-      # its idempotency guards skip the steps that already happened.
-      - name: Refuse an already released version
-        env:
-          TAG: ${{ inputs.new_version }}
-        run: |
-          if git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1; then
-            echo "ERROR: Tag '$TAG' already exists on origin." >&2
-            echo "       The release tag is permanent and will never be deleted" \
-                 "by this workflow." >&2
-            exit 1
-          fi
+      - uses: ./.github/actions/setup/install-rust
 
-      - uses: ./.github/actions/install-rust
-
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       - name: Probe that dependency code receives no release credential
         run: python3 .mise/scripts/dev/test_release_security.py --probe "$GITHUB_WORKSPACE"
@@ -254,15 +287,15 @@ jobs:
 
   # ─────────────────────────────────────────────────────────────────────────────
   # Job 1b — Commit the version bump to release/<new_version> (Git only).
-  # Creates the branch from the base commit when it does not exist; an existing
-  # branch is rebased onto, never deleted or force-pushed.
+  # Creates release/<new_version> from the base commit (job 0 deleted any
+  # previous one).
   # ─────────────────────────────────────────────────────────────────────────────
   prepare:
     name: Commit release branch
     needs: prepare-build
     permissions:
       contents: read
-    uses: ./.github/workflows/commit-generated.yml
+    uses: ./.github/workflows/generated-commit.yml
     with:
       ref: release/${{ inputs.new_version }}
       base-sha: ${{ needs.prepare-build.outputs.base_sha }}
@@ -321,7 +354,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   # Job 2 — Recompute Nix vendor hashes (matrix: Linux + macOS)
   #
-  # Delegated to the local reusable workflow nix-update-hashes.yml.
+  # Delegated to the local reusable workflow generated-nix-hashes.yml.
   # See that file for the full hash-file split by platform and idempotency notes.
   # ─────────────────────────────────────────────────────────────────────────────
   update-nix-hashes:
@@ -329,11 +362,11 @@ jobs:
       contents: read
     name: Update Nix vendor hashes
     needs: prepare
-    uses: ./.github/workflows/nix-update-hashes.yml
+    uses: ./.github/workflows/generated-nix-hashes.yml
     with:
       ref: ${{ needs.prepare.outputs.ref }}
       new_version: ${{ inputs.new_version }}
-      # package-and-commit-sbom.yml dispatches packaging itself (with polling +
+      # generated-sbom.yml dispatches packaging itself (with polling +
       # SBOM retrieval), so the reusable workflow must NOT dispatch it again.
       trigger_packaging: false
     secrets:
@@ -342,7 +375,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   # Job 2b — Regenerate docs, CBOM, licenses and log index.
   #
-  # Delegated to the local reusable workflow update-generated-docs.yml.
+  # Delegated to the local reusable workflow generated-docs.yml.
   # Sequenced after update-nix-hashes so the two do not push to the release
   # branch concurrently (both still rebase before pushing, but this avoids the
   # race in the common case).
@@ -352,7 +385,7 @@ jobs:
       contents: read
     name: Update generated docs
     needs: [prepare, update-nix-hashes]
-    uses: ./.github/workflows/update-generated-docs.yml
+    uses: ./.github/workflows/generated-docs.yml
     with:
       ref: ${{ needs.prepare.outputs.ref }}
       new_version: ${{ inputs.new_version }}
@@ -362,7 +395,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   # Job 3 — Dispatch packaging CI, wait for it, retrieve and commit SBOMs.
   #
-  # Delegated to the local reusable workflow package-and-commit-sbom.yml.
+  # Delegated to the local reusable workflow generated-sbom.yml.
   # The SBOMs are published at:
   #   package.cosmian.com/kms/last_build/release/<new_version>/sbom/
   # ─────────────────────────────────────────────────────────────────────────────
@@ -371,7 +404,7 @@ jobs:
       contents: read
     name: Package & commit SBOM
     needs: [prepare, update-nix-hashes, update-generated-docs]
-    uses: ./.github/workflows/package-and-commit-sbom.yml
+    uses: ./.github/workflows/generated-sbom.yml
     with:
       ref: ${{ needs.prepare.outputs.ref }}
       new_version: ${{ inputs.new_version }}
@@ -423,6 +456,7 @@ jobs:
           EOS
 
       - name: Merge release branch into main
+        shell: bash
         env:
           PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
           RELEASE_BRANCH: ${{ needs.prepare.outputs.ref }}
@@ -430,21 +464,25 @@ jobs:
         run: |
           source "${RUNNER_TEMP}/git-auth.sh"
 
-          git_auth fetch origin main "$RELEASE_BRANCH"
+          git_auth fetch origin main develop "$RELEASE_BRANCH"
           git reset --hard origin/main
 
-          # Idempotency: skip if main already carries the new version.
-          # (Happens when retrying after this step succeeded but a later step
-          # failed in a previous run.)
-          MAIN_VERSION=$(git show origin/main:Cargo.toml \
-            | grep -A 20 '^\[workspace\.package\]' | grep '^version' | head -1 \
-            | sed -E 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
-          if [ "$MAIN_VERSION" = "$TAG" ]; then
-            echo "main is already at $TAG — merge already done in a previous run, skipping."
+          # A tag proves main was merged and released: never move main again.
+          # Otherwise merge even when main is already at $TAG: a new dispatch
+          # rebuilds the release branch, so main may hold an older tree of the
+          # same version. The helper is a no-op when the trees already match.
+          if git_auth ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "Tag '$TAG' exists — main was already merged and tagged, skipping."
           else
-            # --no-ff creates an explicit merge commit on main for visibility.
-            git merge --no-ff "origin/$RELEASE_BRANCH" \
-              -m "build: merge $RELEASE_BRANCH into main"
+            # Take the helper from develop: it carries the latest fixes.
+            # Git-only (merge/read-tree/commit): no build.
+            git show origin/develop:.mise/scripts/release/merge_into_main.sh \
+              | bash -s -- "origin/$RELEASE_BRANCH"
+            # Never push (and later tag) a main that lacks the release tree.
+            git diff --quiet HEAD "origin/$RELEASE_BRANCH" || {
+              echo "ERROR: main does not match $RELEASE_BRANCH after merge" >&2
+              exit 1
+            }
             git_auth push origin main
             echo "Merged '$RELEASE_BRANCH' into 'main'."
           fi
@@ -452,6 +490,7 @@ jobs:
       - name: Create and push annotated tag on main
         env:
           PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+          RELEASE_BRANCH: ${{ needs.prepare.outputs.ref }}
           TAG: ${{ inputs.new_version }}
         run: |
           source "${RUNNER_TEMP}/git-auth.sh"
@@ -463,8 +502,13 @@ jobs:
             echo "Tag '$TAG' already exists — skipping."
           else
             # Ensure we are on the latest main HEAD before tagging.
-            git_auth fetch origin main
+            git_auth fetch origin main "$RELEASE_BRANCH"
             git reset --hard origin/main
+            # The tag must name exactly the release tree, never an older merge.
+            git diff --quiet HEAD "origin/$RELEASE_BRANCH" || {
+              echo "ERROR: main does not match $RELEASE_BRANCH; refusing to tag" >&2
+              exit 1
+            }
             git tag -a "$TAG" -m "Release $TAG"
             git_auth push origin "$TAG"
             echo "Tag '$TAG' pushed on main."

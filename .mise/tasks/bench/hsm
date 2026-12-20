@@ -1,4 +1,4 @@
-#!/usr/bin/env -S usage bash
+#!/usr/bin/env bash
 #MISE description="Run load-test benchmark with an HSM-backed KEK (default, SoftHSM2) or with crypto operations delegated directly to the HSM (--delegated, --hsm-model)"
 #USAGE flag "-v --variant <v>"      env="BENCH_VARIANT"       default="non-fips"       help="FIPS variant"                              { choices "fips" "non-fips" }
 #USAGE flag "-l --link <l>"         env="BENCH_LINK"          default="static"          help="Linkage type"                              { choices "static" "dynamic" }
@@ -85,7 +85,6 @@ if [ -n "${BENCH_SERVER_URL}" ]; then
   echo "       to benchmark against an external server instead." >&2
   exit 1
 fi
-
 
 # ── Variables ────────────────────────────────────────────────────────────────
 TMP_DIR="$(mktemp -d /tmp/kms-bench-hsm-XXXXXX)"

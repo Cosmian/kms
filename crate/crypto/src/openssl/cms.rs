@@ -18,13 +18,13 @@ use openssl::{
     symm::Cipher,
     x509::{X509, X509PurposeId, X509Ref, store::X509StoreBuilder, verify::X509VerifyFlags},
 };
-
 use x509_parser::{
     extensions::KeyUsage,
     prelude::{FromDer, X509Certificate},
 };
 use zeroize::Zeroizing;
 
+pub use super::scep_cms::{EnvelopeAlgorithms, KeyTransport, MAX_RECIPIENTS};
 use super::{
     cms_ffi::{CMS_BINARY, CMS_NOSMIMECAP, CMS_SignerInfo},
     scep_cms::{
@@ -35,8 +35,6 @@ use super::{
     },
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
-
-pub use super::scep_cms::{EnvelopeAlgorithms, KeyTransport, MAX_RECIPIENTS};
 
 /// Most signers, and most embedded certificates, of a `SignedData` to verify: each signer costs
 /// a signature check and a chain validation.
@@ -189,6 +187,17 @@ impl SignatureScheme {
             _ => None,
         }
     }
+
+    /// Whether a signature declared as `self` can come from a key of type `key`. OpenSSL
+    /// verifies an EC signature whatever RSA algorithm it is declared as, so a policy checked on
+    /// the declared scheme is only meaningful when this holds.
+    #[must_use]
+    pub const fn fits_key(self, key: Id) -> bool {
+        match Self::of_key(key) {
+            Some(expected) => expected.is_rsa() == self.is_rsa(),
+            None => false,
+        }
+    }
 }
 
 /// The algorithms of one signature of a `SignedData`.
@@ -334,10 +343,7 @@ pub fn verify(
         }
         // OpenSSL verifies an EC or DSA signature without looking at the declared algorithm:
         // it must agree with the key, or a policy checked on the declared one would be moot.
-        let scheme = signature_scheme(each)?;
-        if SignatureScheme::of_key(signer.public_key()?.id())
-            .is_none_or(|expected| expected.is_rsa() != scheme.is_rsa())
-        {
+        if !signature_scheme(each)?.fits_key(signer.public_key()?.id()) {
             return Ok(Err(
                 "the signature algorithm does not match the signer key".to_owned()
             ));
@@ -650,26 +656,26 @@ mod tests {
             extension.build().unwrap()
         };
         let (signer, signer_key) = ca_with("s", rsa(), Some(usage(|k| k.digital_signature())));
-        let (encrypter, encrypter_key) = ca_with("e", rsa(), Some(usage(|k| k.key_encipherment())));
+        let (encryptor, encryptor_key) = ca_with("e", rsa(), Some(usage(|k| k.key_encipherment())));
         // a certificate that may only sign is not an envelope recipient, and the other way round
         envelope(std::slice::from_ref(&signer), b"x", Cipher::aes_256_cbc()).unwrap_err();
         envelope(
-            std::slice::from_ref(&encrypter),
+            std::slice::from_ref(&encryptor),
             b"x",
             Cipher::aes_256_cbc(),
         )
         .unwrap();
         ensure_signing_certificate(&signer).unwrap();
-        ensure_signing_certificate(&encrypter).unwrap_err();
+        ensure_signing_certificate(&encryptor).unwrap_err();
         let der = sign(
-            &encrypter,
-            &encrypter_key,
+            &encryptor,
+            &encryptor_key,
             b"x",
             false,
             MessageDigest::sha256(),
         )
         .unwrap();
-        verify(&der, None, std::slice::from_ref(&encrypter))
+        verify(&der, None, std::slice::from_ref(&encryptor))
             .unwrap()
             .unwrap_err();
         let der = sign(&signer, &signer_key, b"x", false, MessageDigest::sha256()).unwrap();
@@ -686,9 +692,9 @@ mod tests {
         };
         let (first, first_key) = ca_with("first", rsa(), Some(usage(|k| k.digital_signature())));
         let (second, second_key) = ca_with("second", rsa(), Some(usage(|k| k.digital_signature())));
-        let (encrypter, encrypter_key) =
-            ca_with("encrypter", rsa(), Some(usage(|k| k.key_encipherment())));
-        let trusted = [first.clone(), second.clone(), encrypter.clone()];
+        let (encryptor, encryptor_key) =
+            ca_with("encryptor", rsa(), Some(usage(|k| k.key_encipherment())));
+        let trusted = [first.clone(), second.clone(), encryptor.clone()];
         let both = sign_with(
             &[(&first, &first_key), (&second, &second_key)],
             b"x",
@@ -700,7 +706,7 @@ mod tests {
         assert_eq!(signer_algorithms(&both).unwrap().len(), 2);
         // the second signer's certificate may not sign: the signature is valid but refused
         let mixed = sign_with(
-            &[(&first, &first_key), (&encrypter, &encrypter_key)],
+            &[(&first, &first_key), (&encryptor, &encryptor_key)],
             b"x",
             false,
             MessageDigest::sha256(),
@@ -735,6 +741,57 @@ mod tests {
         );
         signer_algorithms(&der).unwrap_err();
         envelope_algorithms(b"not asn1").unwrap_err();
+    }
+
+    #[test]
+    fn a_declared_scheme_must_fit_the_signer_key() {
+        use SignatureScheme::{Ecdsa, RsaPkcs1v15, RsaPss};
+        for (key, scheme, fits) in [
+            (Id::RSA, RsaPkcs1v15, true),
+            (Id::RSA, RsaPss, true),
+            (Id::RSA, Ecdsa, false),
+            (Id::EC, Ecdsa, true),
+            (Id::EC, RsaPkcs1v15, false),
+            (Id::EC, RsaPss, false),
+            (Id::ED25519, Ecdsa, false),
+            (Id::ED25519, RsaPkcs1v15, false),
+        ] {
+            assert_eq!(scheme.fits_key(key), fits, "{key:?} {scheme:?}");
+        }
+    }
+
+    #[test]
+    fn more_than_max_signers_or_certificates_are_refused() {
+        let signers: Vec<_> = (0..=MAX_SIGNERS).map(|i| ca(&format!("s{i}"))).collect();
+        let pairs: Vec<_> = signers.iter().map(|(c, k)| (&**c, &**k)).collect();
+        let der = sign_with(&pairs, b"x", false, MessageDigest::sha256()).unwrap();
+        let trusted: Vec<X509> = signers.iter().map(|(c, _)| c.clone()).collect();
+        for err in [
+            signer_algorithms(&der).unwrap_err(),
+            verify(&der, None, &trusted).unwrap_err(),
+        ] {
+            assert!(err.to_string().contains("signers"), "{err}");
+        }
+
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let mut extra = Stack::new().unwrap();
+        for i in 0..=MAX_CERTIFICATES {
+            let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+            extra.push(ca_with(&format!("c{i}"), key, None).0).unwrap();
+        }
+        let (cert, key) = ca("signer");
+        let der = CmsContentInfo::sign(
+            Some(&cert),
+            Some(&key),
+            Some(&extra),
+            Some(b"x"),
+            CMSOptions::BINARY,
+        )
+        .unwrap()
+        .to_der()
+        .unwrap();
+        let err = verify(&der, None, &[cert]).unwrap_err();
+        assert!(err.to_string().contains("certificates"), "{err}");
     }
 
     #[test]

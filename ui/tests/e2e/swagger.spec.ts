@@ -101,6 +101,7 @@ test.describe("GET /openapi.yaml — spec structure", () => {
             "/server-info",
             "/hsm/status",
             "/cluster/status",
+            "/support/bundle",
             "/v1/crypto/encrypt",
             "/v1/crypto/decrypt",
             "/v1/crypto/sign",

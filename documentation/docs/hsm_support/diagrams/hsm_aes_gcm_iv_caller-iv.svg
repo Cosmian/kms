@@ -12,6 +12,7 @@
       .edge{fill:none;stroke:#57606a;stroke-width:1.6}
       .ret{stroke-dasharray:5 4}
       .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -97,20 +98,34 @@
   </g>
   <g id="labels">
     <text class="lbl" x="275.0" y="88" text-anchor="middle">Encrypt (AES-GCM, IV)</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="275.0" y="160" text-anchor="middle">Error: the HSM must generate the IV</text>
     <text class="lbl" x="275.0" y="226" text-anchor="middle">Error: invalid IV</text>
     <text class="lbl" x="545.0" y="292" text-anchor="middle">C_EncryptInit and C_Encrypt</text>
     <text class="lbl" x="545.0" y="308" text-anchor="middle">(CKM_AES_GCM with the caller IV)</text>
+    <circle cx="388" cy="316" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="320" text-anchor="middle">4</text>
     <text class="lbl" x="545.0" y="352" text-anchor="middle">ciphertext and tag</text>
+    <circle cx="702" cy="360" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="364" text-anchor="middle">5</text>
     <text class="lbl" x="275.0" y="424" text-anchor="middle">Error: the HSM changed the</text>
     <text class="lbl" x="275.0" y="440" text-anchor="middle">caller-supplied IV</text>
+    <circle cx="432" cy="448" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="452" text-anchor="middle">6</text>
     <text class="lbl" x="275.0" y="506" text-anchor="middle">IV, ciphertext and tag</text>
     <text class="zl" x="42" y="404">ALT</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="81.2" y="404">[HSM returned a different IV]</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="42" y="488">[IV unchanged]</text>
+    <circle cx="432" cy="514" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="518" text-anchor="middle">7</text>
     <text class="zl" x="34" y="140">ALT</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="73.2" y="140">[Caller IV not allowed: FIPS build on a production HSM, or profile without supports_caller_iv]</text>
+    <circle cx="432" cy="168" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="172" text-anchor="middle">2</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="34" y="208">[Wrong length or all-zero IV]</text>
+    <circle cx="432" cy="234" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="238" text-anchor="middle">3</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="34" y="274">[Caller IV allowed]</text>
   </g>
 </svg>

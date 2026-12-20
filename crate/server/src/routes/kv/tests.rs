@@ -6,7 +6,7 @@
 //! `AuthenticatedUser` extension the production middlewares populate, so every request runs as
 //! the identity the test names.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use actix_web::{
     App, HttpMessage,
@@ -67,7 +67,7 @@ async fn kv_app(
 > {
     init_service(
         App::new()
-            .app_data(Data::new(kms))
+            .app_data(Data::from(kms))
             .wrap(from_fn(inject_test_user))
             .service(web::scope("/kv").configure(configure_routes))
             .service(web::scope("/v1/sys/internal/ui/mounts").configure(configure_mount_routes)),
@@ -1280,7 +1280,7 @@ async fn mount_named_like_another_scope_does_not_shadow_it() {
     let kms = test_kms_instance().await;
     let app = init_service(
         App::new()
-            .app_data(Data::new(kms))
+            .app_data(Data::from(kms))
             .wrap(from_fn(inject_test_user))
             .service(
                 web::scope("/health")
@@ -1338,4 +1338,49 @@ async fn secret_versions_are_wrapped_by_the_server_kek() {
     let (status, body) = send(&app, get_request("kek/db"), "alice").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["data"], secret);
+}
+
+/// Kill-switch (#1363): a disabled secret version is refused with 403 (the caller is already
+/// authorized, so nothing leaks), never a 500, and is readable again once enabled.
+#[tokio::test]
+async fn disabled_version_is_forbidden_until_enabled() {
+    use crate::core::operations::disable_key::{KeyDisableRequest, set_keys_disabled};
+
+    let kms = test_kms_instance().await;
+    let app = kv_app(kms.clone()).await;
+    let (status, _) = send(
+        &app,
+        put_request("myapp/frozen", &json!({"v": 1}), &json!({})),
+        "alice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, metadata) = path_metadata(&kms, "myapp/frozen").await;
+    let version_uid = metadata
+        .versions
+        .values()
+        .next()
+        .expect("one version")
+        .object_uid
+        .clone();
+    for disabled in [true, false] {
+        set_keys_disabled(
+            &kms,
+            KeyDisableRequest {
+                unique_identifier: Some(version_uid.clone()),
+                tags: None,
+            },
+            disabled,
+            &UserId::from("alice"),
+        )
+        .await
+        .expect("the owner toggles the flag");
+        let (status, body) = send_raw(&app, get_request("myapp/frozen"), "alice").await;
+        if disabled {
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+            assert_eq!(body, DENIED);
+        } else {
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    }
 }

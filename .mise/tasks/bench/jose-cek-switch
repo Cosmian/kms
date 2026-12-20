@@ -1,4 +1,4 @@
-#!/usr/bin/env -S usage bash
+#!/usr/bin/env bash
 #MISE description="JOSE CEK switch under load: fixed-rate JWE decrypt + re-encrypt over N KMS servers sharing one HSM token, CEK changed mid-run; latency timeline, HSM unwrap counts, performance gate"
 #USAGE flag "-v --variant <v>"        env="BENCH_VARIANT"        default="non-fips"  help="FIPS variant" { choices "fips" "non-fips" }
 #USAGE flag "-l --link <l>"           env="BENCH_LINK"           default="static"    help="Linkage type" { choices "static" "dynamic" }
@@ -149,11 +149,11 @@ for i in $(seq 1 "${BENCH_SERVERS}"); do
   grep -oE 'JOSE CEK cached for jose_cek_[0-9a-f]+' "${TMP_DIR}/kms${i}/kms.log" >"${RUN_DIR}/kms${i}.unwraps" || true
 done
 curl -sf "${URLS[0]}/version" >"${RUN_DIR}/version.txt" || true
-BENCH_MODE=cek-switch
-BENCH_PROTOCOL=jose
-BENCH_CONCURRENCY="${BENCH_WORKERS}"
-BENCH_COOLDOWN=0
-BENCH_COMMAND_USED="mise run bench:jose-cek-switch${usage_args:+ $usage_args}"
+export BENCH_MODE=cek-switch
+export BENCH_PROTOCOL=jose
+export BENCH_CONCURRENCY="${BENCH_WORKERS}"
+export BENCH_COOLDOWN=0
+export BENCH_COMMAND_USED="mise run bench:jose-cek-switch${usage_args:+ $usage_args}"
 bench_collect_env "${RUN_DIR}/env.json" "${BENCH_HSM_MODEL}"
 
 # ── Performance gate: computed before the report, enforced after it ─────────────────

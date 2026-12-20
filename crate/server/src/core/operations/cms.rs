@@ -7,6 +7,8 @@
 //! the key reserved by the timestamping authority). The private key is used in the server and
 //! never leaves it; an HSM key, which cannot be loaded, is refused.
 
+/// Most recipients of one `EnvelopedData` created or opened.
+pub(crate) use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::cms::MAX_RECIPIENTS;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{
@@ -23,9 +25,12 @@ use cosmian_kms_server_database::reexport::{
             },
         },
     },
-    cosmian_kms_crypto::openssl::{
-        cms::{self, KeyTransport, SignatureScheme, VerifiedSignature},
-        kmip_certificate_to_openssl, kmip_private_key_to_openssl,
+    cosmian_kms_crypto::{
+        CryptoError,
+        openssl::{
+            cms::{self, KeyTransport, SignatureScheme, VerifiedSignature},
+            kmip_certificate_to_openssl, kmip_private_key_to_openssl,
+        },
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
@@ -50,9 +55,6 @@ use crate::{
     middlewares::UserId,
     result::KResult,
 };
-
-/// Most recipients of one `EnvelopedData` created or opened.
-pub(crate) use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::cms::MAX_RECIPIENTS;
 
 /// The REST routes take an identifier, never tags: a tag lookup picks one of several matching
 /// objects arbitrarily, which is not acceptable for a trust anchor, a recipient or a key.
@@ -362,6 +364,12 @@ impl CryptoOpSpec for CmsOpenOp {
                 "CMS open: only RSA private keys are supported".to_owned()
             ));
         }
+        // A configuration error of the key, not of the message: no padding oracle.
+        if !request.certificate.public_key()?.public_eq(&key) {
+            kms_bail!(KmsError::InvalidRequest(
+                "CMS open: the certificate linked to the key does not match it".to_owned()
+            ));
+        }
         // One error for every failure of the decryption: no padding oracle.
         cms::open(&request.cms, &key, &request.certificate).map_err(|e| {
             debug!("CMS open failed: {e}");
@@ -495,6 +503,17 @@ pub(crate) async fn cms_sign(
     .await
 }
 
+/// A `SignedData` that cannot be verified. The crate's own reasons (detached content missing,
+/// too many signers or certificates, an unsupported algorithm) are about the caller's input and
+/// are returned; the OpenSSL error stack is for the server log only.
+fn unusable_signed_data(e: CryptoError) -> KmsError {
+    debug!("CMS verify: invalid message: {e}");
+    KmsError::InvalidRequest(match e {
+        CryptoError::Default(reason) => reason,
+        _ => "CMS verify: the message is not a usable SignedData".to_owned(),
+    })
+}
+
 /// Verify a CMS `SignedData` against the trusted CA certificate `ca_certificate_id`: see
 /// [`cms::verify`] for the checks and the two kinds of failure.
 pub(crate) async fn cms_verify(
@@ -511,17 +530,10 @@ pub(crate) async fn cms_verify(
         &kms.params.crypto_officer,
     )
     .await?;
-    let signers = cms::signer_algorithms(der).map_err(|e| {
-        debug!("CMS verify: invalid message: {e}");
-        KmsError::InvalidRequest("CMS verify: the message is not a usable SignedData".to_owned())
-    })?;
+    let signers = cms::signer_algorithms(der).map_err(unusable_signed_data)?;
     enforce_verify_policy(kms, &signers)?;
     let ca = load_certificate(kms, ca_certificate_id, user, false).await?;
-    let verified = cms::verify(der, data, &[ca]).map_err(|e| {
-        // the OpenSSL error stack is for the server log, not for the caller
-        debug!("CMS verify: invalid message: {e}");
-        KmsError::InvalidRequest("CMS verify: the message is not a usable SignedData".to_owned())
-    })?;
+    let verified = cms::verify(der, data, &[ca]).map_err(unusable_signed_data)?;
     if let Ok(verified) = &verified {
         // the public key of every signer (size, curve) is checked like a `SignatureVerify` key
         for signer in &verified.signers {
@@ -590,13 +602,12 @@ pub(crate) async fn cms_open(
     )
     .await?;
     ensure_unique_identifier(key_id)?;
-    let not_accepted =
-        |e: cosmian_kms_server_database::reexport::cosmian_kms_crypto::CryptoError| {
-            debug!("CMS open: invalid message: {e}");
-            KmsError::InvalidRequest(
-                "CMS open: the message is not an accepted EnvelopedData".to_owned(),
-            )
-        };
+    let not_accepted = |e: CryptoError| {
+        debug!("CMS open: invalid message: {e}");
+        KmsError::InvalidRequest(
+            "CMS open: the message is not an accepted EnvelopedData".to_owned(),
+        )
+    };
     cms::check_envelope(&der).map_err(not_accepted)?;
     // The algorithms the message declares, checked before the key is used
     let algorithms = cms::envelope_algorithms(&der).map_err(not_accepted)?;

@@ -105,6 +105,12 @@ cd ..
 ansible-galaxy collection build
 ```
 
-The Galaxy version is maintained in `galaxy.yml`. Publishing is automated for
-GitHub releases tagged `ansible-v*`; configure the repository secret
-`GALAXY_API_KEY` before publishing.
+The collection follows its own semantic version, independent of the KMS server version.
+Release a new version only when `ansible/` changed since the last `ansible-v*` tag; bump the
+minor version (0.x) for any change that needs a newer KMS server. `galaxy.yml` holds the version;
+publishing is automated for GitHub releases tagged `ansible-v<version>` (secret `GALAXY_API_KEY`).
+
+| Collection | Cosmian KMS server |
+| --- | --- |
+| 0.2.x | 5.31.0 or later |
+| 0.1.0 | 5.30.x |

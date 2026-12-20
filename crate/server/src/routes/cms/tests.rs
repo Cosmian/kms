@@ -28,17 +28,18 @@ use cosmian_kms_server_database::reexport::{
         },
         kmip_2_1::{
             KmipOperation,
-            kmip_attributes::Attributes,
-            kmip_operations::{Certify, CreateKeyPair, Import},
+            kmip_attributes::{Attribute, Attributes},
+            kmip_operations::{Certify, CreateKeyPair, Import, SetAttribute},
             kmip_types::{
-                CertificateAttributes, CryptographicAlgorithm, DigitalSignatureAlgorithm,
-                RecommendedCurve, UniqueIdentifier,
+                CertificateAttributes, CryptographicAlgorithm, DigitalSignatureAlgorithm, Link,
+                LinkType, LinkedObjectIdentifier, RecommendedCurve, UniqueIdentifier,
             },
         },
         time_normalize,
     },
     cosmian_kms_crypto::openssl::{
-        kmip_certificate_to_openssl, kmip_private_key_to_openssl, openssl_certificate_to_kmip,
+        cms as crypto_cms, kmip_certificate_to_openssl, kmip_private_key_to_openssl,
+        openssl_certificate_to_kmip,
     },
     cosmian_kms_interfaces::ObjectHandle,
 };
@@ -61,11 +62,11 @@ use crate::{
             disable_key::{KeyDisableRequest, set_keys_disabled},
         },
     },
+    error::KmsError,
     middlewares::UserId,
     result::KResult,
     tests::test_utils::{https_clap_config, test_kms_with_config},
 };
-use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::cms as crypto_cms;
 
 const SIGNER: &str = "cms-signer";
 const OTHER: &str = "cms-other";
@@ -149,7 +150,7 @@ async fn key_uid(kms: &KMS, uid: &str) -> KResult<String> {
 macro_rules! app {
     ($kms:expr) => {
         test::init_service(
-            App::new().app_data(Data::new($kms.clone())).service(
+            App::new().app_data(Data::from($kms.clone())).service(
                 web::scope("/v1/cms")
                     .app_data(json_config())
                     .service(sign)
@@ -382,7 +383,7 @@ async fn sign_with_the_endpoint_then_verify_with_the_endpoint() -> KResult<()> {
     )
     .await;
     let cms = signed["cms"].as_str().unwrap();
-    // a detached signature needs the data
+    // a detached signature needs the data, and the answer says so
     let (status, body) = post(
         &app,
         "/v1/cms/verify",
@@ -390,6 +391,7 @@ async fn sign_with_the_endpoint_then_verify_with_the_endpoint() -> KResult<()> {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("detached"), "{body}");
     let (status, body) = post(
         &app,
         "/v1/cms/verify",
@@ -555,8 +557,10 @@ async fn a_key_that_is_not_a_recipient_never_opens_the_message() -> KResult<()> 
     Ok(())
 }
 
+/// A key without a linked certificate, or linked to the certificate of another key, cannot open
+/// a message: both answer 400, before any decryption.
 #[tokio::test]
-async fn a_key_without_a_linked_certificate_cannot_open_a_message() -> KResult<()> {
+async fn a_key_without_its_own_linked_certificate_cannot_open_a_message() -> KResult<()> {
     let kms = make_kms(None).await?;
     let owner = owner(&kms);
     let pair = kms
@@ -565,6 +569,7 @@ async fn a_key_without_a_linked_certificate_cannot_open_a_message() -> KResult<(
                 common_attributes: Some(Attributes {
                     cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                     cryptographic_length: Some(2048),
+                    activation_date: Some(time_normalize()?),
                     ..Attributes::default()
                 }),
                 private_key_attributes: Some(Attributes {
@@ -590,16 +595,32 @@ async fn a_key_without_a_linked_certificate_cannot_open_a_message() -> KResult<(
         &owner,
     )
     .await?;
-    let error = Box::pin(cms_open(
-        &kms,
-        &pair.private_key_unique_identifier.to_string(),
-        sealed,
+    let key = pair.private_key_unique_identifier.to_string();
+    let error = Box::pin(cms_open(&kms, &key, sealed.clone(), &owner))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, KmsError::InvalidRequest(_)), "{error}");
+    assert!(
+        error.to_string().contains("no linked certificate"),
+        "{error}"
+    );
+
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(pair.private_key_unique_identifier.clone()),
+            new_attribute: Attribute::Link(Link {
+                link_type: LinkType::CertificateLink,
+                linked_object_identifier: LinkedObjectIdentifier::TextString(SIGNER.to_owned()),
+            }),
+        },
         &owner,
-    ))
-    .await
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("no linked certificate"), "{error}");
+    )
+    .await?;
+    let error = Box::pin(cms_open(&kms, &key, sealed, &owner))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, KmsError::InvalidRequest(_)), "{error}");
+    assert!(error.to_string().contains("does not match"), "{error}");
     Ok(())
 }
 
@@ -1253,8 +1274,20 @@ async fn a_pkcs1v15_key_transport_is_refused_by_a_policy_without_pkcs1v15() -> K
 
 /// A self-signed certificate of `key` that may sign and encrypt.
 fn self_signed(key: &PKey<Private>) -> X509 {
+    use openssl::asn1::Asn1Time;
+    self_signed_between(
+        key,
+        &Asn1Time::days_from_now(0).unwrap(),
+        &Asn1Time::days_from_now(30).unwrap(),
+    )
+}
+
+fn self_signed_between(
+    key: &PKey<Private>,
+    not_before: &openssl::asn1::Asn1TimeRef,
+    not_after: &openssl::asn1::Asn1TimeRef,
+) -> X509 {
     use openssl::{
-        asn1::Asn1Time,
         bn::BigNum,
         x509::{X509Name, extension::KeyUsage},
     };
@@ -1268,12 +1301,8 @@ fn self_signed(key: &PKey<Private>) -> X509 {
     builder.set_subject_name(&name).unwrap();
     builder.set_issuer_name(&name).unwrap();
     builder.set_pubkey(key).unwrap();
-    builder
-        .set_not_before(&Asn1Time::days_from_now(0).unwrap())
-        .unwrap();
-    builder
-        .set_not_after(&Asn1Time::days_from_now(30).unwrap())
-        .unwrap();
+    builder.set_not_before(not_before).unwrap();
+    builder.set_not_after(not_after).unwrap();
     let usage = KeyUsage::new()
         .critical()
         .digital_signature()
@@ -1372,6 +1401,52 @@ async fn a_policy_on_curves_refuses_the_signer_certificate() -> KResult<()> {
         } else {
             verified?.unwrap();
         }
+    }
+    Ok(())
+}
+
+/// A recipient certificate must be Active and within its validity period: the envelope is
+/// refused with a 400 otherwise.
+#[tokio::test]
+async fn an_expired_or_not_yet_active_recipient_certificate_is_refused() -> KResult<()> {
+    use openssl::{asn1::Asn1Time, rsa::Rsa};
+    let kms = bare_kms(config(None)).await?;
+    let app = app!(kms);
+    let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+    let now = time_normalize()?.unix_timestamp();
+    let expired = self_signed_between(
+        &key,
+        &Asn1Time::from_unix(now - 2 * 86_400).unwrap(),
+        &Asn1Time::from_unix(now - 86_400).unwrap(),
+    );
+    import_certificate(&kms, "expired", &expired).await?;
+    kms.import(
+        Import {
+            unique_identifier: UniqueIdentifier::TextString("pre-active".to_owned()),
+            object_type: cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_objects::ObjectType::Certificate,
+            replace_existing: None,
+            key_wrap_type: None,
+            attributes: Attributes {
+                activation_date: Some(time_normalize()? + time::Duration::days(1)),
+                ..Attributes::default()
+            },
+            object: openssl_certificate_to_kmip(&self_signed(&key))?,
+        },
+        &owner(&kms),
+    )
+    .await?;
+    for (uid, reason) in [
+        ("expired", "not valid at this time"),
+        ("pre-active", "not Active"),
+    ] {
+        let (status, body) = post(
+            &app,
+            "/v1/cms/envelope",
+            &json!({"recipient_certificate_ids": [uid], "data": b64(b"x")}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uid}: {body}");
+        assert!(body.to_string().contains(reason), "{uid}: {body}");
     }
     Ok(())
 }

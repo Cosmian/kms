@@ -444,14 +444,14 @@ pub(super) fn check_envelope_algorithms(der: &[u8]) -> CryptoResult<()> {
 
 /// The next DER element of `input` and the bytes after it.
 fn der_element(input: &[u8]) -> CryptoResult<(&[u8], Any<'_>)> {
-    Any::from_der(input).map_err(|e| crypto_error!("malformed CMS EnvelopedData: {e}"))
+    Any::from_der(input).map_err(|e| crypto_error!("malformed CMS structure: {e}"))
 }
 
 /// The NID of an `OBJECT IDENTIFIER` element.
 fn oid_nid(element: &Any<'_>) -> CryptoResult<Nid> {
     let oid = element
         .as_oid()
-        .map_err(|e| crypto_error!("malformed CMS EnvelopedData: {e}"))?;
+        .map_err(|e| crypto_error!("malformed CMS structure: {e}"))?;
     Ok(nid_of(&oid.to_id_string()))
 }
 

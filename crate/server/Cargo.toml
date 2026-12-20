@@ -97,6 +97,7 @@ dashmap = { workspace = true }
 der = { workspace = true, features = ["alloc", "derive", "oid"] }
 dialoguer = { workspace = true }
 dotenvy = { workspace = true }
+flate2 = { workspace = true, features = ["rust_backend"] }
 futures = { workspace = true }
 gcp_cloud_hsm_pkcs11_loader = { workspace = true }
 governor = { workspace = true, features = ["std"] }
@@ -106,6 +107,7 @@ idemia_sphere_pkcs11_loader = { workspace = true }
 ipnet = { workspace = true, features = ["serde"] }
 jsonwebtoken = { workspace = true }
 kryoptic_pkcs11_loader = { workspace = true }
+moka = { workspace = true, features = ["sync"] }
 num-bigint-dig = { workspace = true, features = [
   "std",
   "rand",
@@ -117,8 +119,9 @@ openssl-sys = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 opentelemetry_sdk = { workspace = true }
+percent-encoding = { workspace = true }
 proteccio_pkcs11_loader = { workspace = true }
-regex = { workspace = true, features = ["std", "unicode-perl"] }
+regex = { workspace = true, features = ["std", "unicode-perl", "unicode-case"] }
 reqwest = { workspace = true, features = [ # Remove "default" which includes rustls
   "json",
   "native-tls",
@@ -127,6 +130,7 @@ reqwest = { workspace = true, features = [ # Remove "default" which includes rus
 serde = { workspace = true }
 serde_ignored = { workspace = true }
 serde_json = { workspace = true }
+ssh-encoding = { workspace = true }
 ssh-key = { workspace = true }
 luna_pkcs11_loader = { workspace = true }
 smartcardhsm_pkcs11_loader = { workspace = true }
@@ -460,6 +464,10 @@ target = "finalize_config.ps1"
 [[package.metadata.packager.resources]]
 src = "../../pkg/windows/remove_path_entry.ps1"
 target = "remove_path_entry.ps1"
+
+[[package.metadata.packager.resources]]
+src = "../../pkg/windows/add_path_entry.ps1"
+target = "add_path_entry.ps1"
 
 # UI dist files (from project-root ui/dist/)
 [[package.metadata.packager.resources]]

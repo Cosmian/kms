@@ -49,6 +49,7 @@ use crate::{
         KMS,
         certificate::{linked_id_str, retrieve_issuer_private_key_and_certificate},
         operations::generate_csr::generate_csr,
+        wrapping::authorize_unwrap_with,
     },
     middlewares::UserId,
     result::KResult,
@@ -90,10 +91,12 @@ async fn make_kms(enabled: bool, extensions: &[u8]) -> KResult<Arc<KMS>> {
         cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
         cryptographic_length: Some(2048),
         activation_date: Some(time_normalize()?),
-        // non-FIPS builds leave the mask unset otherwise, and KMIP `Sign`/`Decrypt` would be
-        // refused for the mask before reaching the TSA reservation
+        // non-FIPS builds leave the mask unset otherwise, and KMIP `Sign`/`Decrypt` and
+        // unwrapping would be refused for the mask before reaching the TSA reservation
         cryptographic_usage_mask: Some(
-            CryptographicUsageMask::Sign | CryptographicUsageMask::Decrypt,
+            CryptographicUsageMask::Sign
+                | CryptographicUsageMask::Decrypt
+                | CryptographicUsageMask::UnwrapKey,
         ),
         certificate_attributes: Some(CertificateAttributes::parse_subject_line(
             "C=FR, O=KMS Test, CN=Test TSA",
@@ -120,7 +123,7 @@ macro_rules! app {
     ($kms:expr) => {
         test::init_service(
             App::new()
-                .app_data(Data::new($kms.clone()))
+                .app_data(Data::from($kms.clone()))
                 .service(tsp_post),
         )
         .await
@@ -435,6 +438,49 @@ async fn the_tsa_key_is_refused_to_every_other_signing_operation() -> KResult<()
     Ok(())
 }
 
+/// Unwrapping with the TSA key is an RSA private-key operation on caller-chosen ciphertext: it is
+/// refused like `Decrypt`, through the certificate or the key, for the owner and for a `Decrypt`
+/// grantee, and allowed again once the TSA is disabled.
+#[tokio::test]
+async fn unwrapping_with_the_tsa_key_is_refused() -> KResult<()> {
+    for enabled in [true, false] {
+        let kms = make_kms(enabled, TSA_EXT).await?;
+        let owner = UserId::from(kms.params.default_username.as_str());
+        let mallory = UserId::from("mallory@example.com");
+        let (key, _) = Box::pin(retrieve_issuer_private_key_and_certificate(
+            None,
+            Some(ObjectHandle::from(TSA_UID)),
+            &kms,
+            &owner,
+        ))
+        .await?;
+        kms.grant_access(
+            &Access {
+                unique_identifier: Some(UniqueIdentifier::TextString(key.id().to_owned())),
+                user_id: mallory.to_string(),
+                operation_types: vec![KmipOperation::Decrypt],
+            },
+            &owner,
+        )
+        .await?;
+        for user in [&owner, &mallory] {
+            for uid in [TSA_UID, key.id()] {
+                let result = authorize_unwrap_with(&kms, user, uid).await;
+                if enabled {
+                    let err = result.expect_err("the TSA key must not unwrap").to_string();
+                    assert!(
+                        err.contains("reserved for the Timestamping Authority"),
+                        "{err}"
+                    );
+                } else {
+                    result?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// With the TSA disabled the key is an ordinary key.
 #[tokio::test]
 async fn the_key_is_not_reserved_when_the_tsa_is_disabled() -> KResult<()> {
@@ -556,7 +602,7 @@ async fn csr_and_jose_sign_are_refused_on_the_tsa_key() -> KResult<()> {
     // JOSE `sign` runs as the default user (no authentication in this test server)
     let app = test::init_service(
         App::new()
-            .app_data(Data::new(kms.clone()))
+            .app_data(Data::from(kms.clone()))
             .service(web::scope("/v1/crypto").service(sign_handler)),
     )
     .await;
@@ -779,12 +825,15 @@ async fn a_certificate_without_the_time_stamping_usage_is_refused() -> KResult<(
 async fn startup_requires_a_key_and_a_dotted_policy() {
     type Tweak = fn(&mut TspConfig);
     crate::openssl_providers::init_openssl_providers_for_tests();
-    let cases: [(&str, Tweak); 5] = [
+    let cases: [(&str, Tweak); 8] = [
         ("no key", |c| c.signing_key_uid = None),
         ("empty key", |c| c.signing_key_uid = Some(String::new())),
+        ("blank key", |c| c.signing_key_uid = Some("  ".to_owned())),
         ("no policy", |c| c.policy_oid = None),
         ("named policy", |c| c.policy_oid = Some("sha256".to_owned())),
         ("single arc", |c| c.policy_oid = Some("1".to_owned())),
+        ("empty arc", |c| c.policy_oid = Some("1..2".to_owned())),
+        ("first arc 3", |c| c.policy_oid = Some("3.1".to_owned())),
     ];
     for (name, tweak) in cases {
         let mut conf = config(true);

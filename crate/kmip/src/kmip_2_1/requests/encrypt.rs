@@ -40,10 +40,8 @@ pub fn encrypt_request(
         cryptographic_parameters,
         data: Some(data_to_encrypt.into()),
         i_v_counter_nonce: nonce.map(Into::into),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
         authenticated_encryption_additional_data: authenticated_encryption_additional_data
             .map(Into::into),
+        ..Default::default()
     })
 }

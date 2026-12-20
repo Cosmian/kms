@@ -8,10 +8,12 @@ card issuance, Microsoft ADCS auto-enrolment and several TPM attestation flows.
 Certificates are issued by the regular KMIP `Certify` pipeline: the CA access rights, the
 algorithm policy and the key kill-switch apply exactly as for a direct `Certify`.
 
+![Eviden KMS CMC (RFC 5272) certificate management](diagrams/pki-cmc_overview.svg)
+
 ## Protocol
 
-`POST /cmc` carries a DER CMS message and returns a DER CMS message ([RFC 5273], Section 3, "CMC
-over HTTP"):
+`POST /cmc` carries a DER CMS message and returns a DER CMS message ([RFC 5273], Section 4,
+"HTTP/HTTPS-Based Protocol"):
 
 ```text
 POST /cmc
@@ -21,17 +23,7 @@ Content-Type: application/pkcs7-mime; smime-type=CMC-request     <- DER SignedDa
 Content-Type: application/pkcs7-mime; smime-type=CMC-response    -> DER SignedData (PKIResponse)
 ```
 
-```mermaid
-sequenceDiagram
-    participant C as CMC client
-    participant K as KMS (POST /cmc)
-    participant P as Certify / Revoke
-    C->>K: SignedData(PKIData: requests + controls)
-    K->>K: verify CMS signature, check proof of possession
-    K->>P: Certify (as the authenticated caller)
-    P-->>K: certificate
-    K-->>C: SignedData(PKIResponse: status + certificates), signed by the CA
-```
+![CMC request handled by the Eviden KMS](diagrams/pki-cmc_request-flow.svg)
 
 - The endpoint is on the main KMS listener and answers `404` until `cmc_enabled = true`.
 - Callers authenticate like for any other KMS request. The identity of the requester is the
@@ -65,7 +57,8 @@ It signs every certificate issued through CMC and every response. The same keys 
 | `transactionId`, `senderNonce` controls (§6.6) | echoed in the response (`recipientNonce` set to the request nonce, a fresh `senderNonce`) |
 
 A **Full PKI Response** carries, for each request, a `statusInfoV2` control (`success` or `failed`
-with a `CMCFailInfo`) and the issued certificates. Everything else is refused as a whole.
+with a `CMCFailInfo`), the issued certificates and the CA certificate chain. Everything else is
+refused as a whole.
 
 Limits and refusals:
 
@@ -78,10 +71,13 @@ Limits and refusals:
   each. A CRMF template with extensions is refused (`unsupportedExt`): request the extensions
   with a template of the KMS instead. Key-encipherment and key-agreement proofs of possession
   (RFC 4211 §4.2, §4.3) are refused: the requester must sign.
-- An unknown control, or a control repeated where only one is allowed, fails the whole request.
+- An unknown control, or a control repeated where only one is allowed, fails the whole request
+  (`failed`, `badRequest`).
+- An externally defined certification request (`orm`) is answered `noSupport`, and no other
+  certification request of the `PKIData` is processed (RFC 5272 §3.2.1).
 - A message that cannot be read, whose signature does not verify, whose `PKIData` is malformed,
   or that has an indefinite length answers `400`. The request is limited to 64 KiB, to 32 controls,
-  16 certification requests and 8 signers, and body part identifiers must be unique.
+  16 certification requests and 8 signers, and body part identifiers must be unique and not 0.
 - The signature algorithms and signer keys are checked by the KMIP algorithm policy like for
   [`/v1/cms/verify`](pki-cms.md). The CMS signer certificate chain is **not** validated: the
   signature only binds the request to the key it proves possession of.

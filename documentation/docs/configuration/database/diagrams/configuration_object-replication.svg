@@ -120,43 +120,43 @@
   </g>
   <g id="labels">
     <rect x="608" y="585" width="143" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="453" y="541" width="184" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="453" y="535" width="184" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
     <rect x="473" y="481" width="143" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="598" y="437" width="164" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="598" y="431" width="164" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
     <rect x="338" y="325" width="143" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
     <rect x="335" y="309" width="150" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="183" y="221" width="184" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="190" y="205" width="171" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="183" y="215" width="184" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="190" y="199" width="171" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
     <text class="nt" x="140" y="126" text-anchor="middle">Local Object Operation (Region A)</text>
     <text class="lbl" x="140.4" y="160" text-anchor="middle">POST /kmip/2_1</text>
     <text class="lbl" x="140.4" y="176" text-anchor="middle">(Create AES Key)</text>
     <circle cx="51" cy="184" r="10" fill="#f14611"/>
     <text class="num" x="51" y="188" text-anchor="middle">1</text>
-    <text class="lbl" x="275.20000000000005" y="220" text-anchor="middle">INSERT INTO objects ...</text>
-    <text class="lbl" x="275.20000000000005" y="236" text-anchor="middle">(State: PreActive/Active)</text>
-    <circle cx="186" cy="244" r="10" fill="#f14611"/>
-    <text class="num" x="186" y="248" text-anchor="middle">2</text>
+    <text class="lbl" x="275.20000000000005" y="214" text-anchor="middle">INSERT INTO objects ...</text>
+    <text class="lbl" x="275.20000000000005" y="230" text-anchor="middle">(State: PreActive/Active)</text>
+    <circle cx="185.8" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="185.8" y="248" text-anchor="middle">2</text>
     <text class="lbl" x="140.4" y="280" text-anchor="middle">200 OK (Key UID)</text>
-    <circle cx="230" cy="288" r="10" fill="#f14611"/>
-    <text class="num" x="230" y="292" text-anchor="middle">3</text>
+    <circle cx="229.8" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="229.8" y="292" text-anchor="middle">3</text>
     <text class="lbl" x="410.0" y="324" text-anchor="middle">Asynchronous Logical</text>
     <text class="lbl" x="410.0" y="340" text-anchor="middle">Replication (Spock)</text>
-    <circle cx="321" cy="348" r="10" fill="#f14611"/>
-    <text class="num" x="321" y="352" text-anchor="middle">4</text>
+    <circle cx="320.6" cy="348" r="10" fill="#f14611"/>
+    <text class="num" x="320.6" y="352" text-anchor="middle">4</text>
     <text class="nt" x="680" y="402" text-anchor="middle">Local Crypto Operation on Follower</text>
-    <text class="lbl" x="679.6" y="436" text-anchor="middle">POST /kmip/2_1</text>
-    <text class="lbl" x="679.6" y="452" text-anchor="middle">(Encrypt with Key UID)</text>
+    <text class="lbl" x="679.6" y="430" text-anchor="middle">POST /kmip/2_1</text>
+    <text class="lbl" x="679.6" y="446" text-anchor="middle">(Encrypt with Key UID)</text>
     <circle cx="769" cy="460" r="10" fill="#f14611"/>
     <text class="num" x="769" y="464" text-anchor="middle">5</text>
     <text class="lbl" x="544.8" y="496" text-anchor="middle">SELECT FROM objects</text>
-    <text class="lbl" x="544.8" y="512" text-anchor="middle">WHERE uid = ...</text>
-    <circle cx="634" cy="520" r="10" fill="#f14611"/>
-    <text class="num" x="634" y="524" text-anchor="middle">6</text>
-    <text class="lbl" x="544.8" y="556" text-anchor="middle">Object found (replicated)</text>
-    <circle cx="455" cy="564" r="10" fill="#f14611"/>
-    <text class="num" x="455" y="568" text-anchor="middle">7</text>
+    <text class="lbl" x="544.8" y="506" text-anchor="middle">WHERE uid = ...</text>
+    <circle cx="634.2" cy="520" r="10" fill="#f14611"/>
+    <text class="num" x="634.2" y="524" text-anchor="middle">6</text>
+    <text class="lbl" x="544.8" y="550" text-anchor="middle">Object found (replicated)</text>
+    <circle cx="455.4" cy="564" r="10" fill="#f14611"/>
+    <text class="num" x="455.4" y="568" text-anchor="middle">7</text>
     <text class="lbl" x="679.6" y="600" text-anchor="middle">200 OK (Ciphertext)</text>
-    <circle cx="590" cy="608" r="10" fill="#f14611"/>
-    <text class="num" x="590" y="612" text-anchor="middle">8</text>
+    <circle cx="590.2" cy="608" r="10" fill="#f14611"/>
+    <text class="num" x="590.2" y="612" text-anchor="middle">8</text>
   </g>
 </svg>

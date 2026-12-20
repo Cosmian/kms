@@ -7,7 +7,10 @@ use cosmian_kms_client::{
     kmip_2_1::{kmip_types::UniqueIdentifier, requests::import_object_request},
     read_bytes_from_file,
     reexport::cosmian_kms_client_utils::{
-        import_utils::{ImportKeyFormat, KeyMaterialSource, KeyUsage, prepare_key_import_elements},
+        import_utils::{
+            ImportKeyFormat, KeyMaterialSource, KeyUsage, prepare_key_import_elements,
+            set_unwrapping_key_id,
+        },
         locate_utils::ObjectLinkIds,
     },
 };
@@ -82,6 +85,13 @@ pub struct ImportSecretDataOrKeyAction {
     #[clap(long)]
     pub(crate) key_usage: Option<Vec<KeyUsage>>,
 
+    /// For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier
+    /// starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM.
+    /// It replaces the wrapping key named by the file, which is the key of the HSM that wrapped
+    /// the key and is usually not the same identifier on the target.
+    #[clap(long = "unwrapping-key-id", requires = "unwrap")]
+    pub(crate) unwrapping_key_id: Option<String>,
+
     /// The key encryption key (KEK) used to wrap this imported key with.
     /// If the wrapping key is:
     /// - A symmetric key, AES-GCM will be used,
@@ -132,6 +142,10 @@ impl ImportSecretDataOrKeyAction {
             },
             self.wrapping_key_id.as_ref(),
         )?;
+        let mut object = object;
+        if let Some(unwrapping_key_id) = &self.unwrapping_key_id {
+            set_unwrapping_key_id(&mut object, unwrapping_key_id)?;
+        }
         let object_type: ObjectType = object.object_type();
 
         // import the key
@@ -162,5 +176,27 @@ impl ImportSecretDataOrKeyAction {
         stdout.write()?;
 
         Ok(unique_identifier)
+    }
+}
+
+#[cfg(test)]
+mod default_tests {
+    use std::path::PathBuf;
+
+    use clap::Parser;
+
+    use super::ImportSecretDataOrKeyAction;
+
+    /// The derived `Default` must keep matching the clap `default_value`s (the required
+    /// `key_file` is empty in `Default`).
+    #[test]
+    fn default_matches_clap_defaults() {
+        let mut parsed =
+            ImportSecretDataOrKeyAction::try_parse_from(["import", "key.json"]).unwrap();
+        parsed.key_file = PathBuf::new();
+        assert_eq!(
+            format!("{parsed:?}"),
+            format!("{:?}", ImportSecretDataOrKeyAction::default())
+        );
     }
 }

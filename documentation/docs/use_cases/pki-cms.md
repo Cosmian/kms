@@ -5,6 +5,8 @@ never leave it: a `SignedData` signed by a KMS private key, and an `EnvelopedDat
 holder of a KMS RSA private key can open. Both are the formats behind S/MIME, `.p7s`/`.p7m` files,
 and document or firmware signing, and are interoperable with `openssl cms`.
 
+![Eviden KMS CMS (RFC 5652) signatures and envelopes](diagrams/pki-cms_overview.svg)
+
 ## Endpoints
 
 All endpoints take and return JSON on the main KMS listener, authenticate like `/v1/crypto/*`, and
@@ -31,12 +33,14 @@ carry binary fields as base64url without padding ([RFC 4648], Section 5). The bo
   certificate `ca_certificate_id` (a root or an intermediate CA, or the certificate itself for a
   self-signed signer). Revocation is **not** checked, and `signing_time` is claimed by the signer: it is
   not a trusted time-stamp. A signature that does not verify answers `200` with `valid: false`; a
-  body that is not a usable `SignedData` answers `400`.
+  body that is not a usable `SignedData` answers `400`, with the reason when it is about the input
+  (a detached signature sent without its content, too many signers or certificates).
 - **Open** answers one uniform `422` for a failed decryption (wrong key, tampered content), and
-  `400` for a message that is not a usable `EnvelopedData`, so the answer does not reveal which
-  step of the decryption failed. The content encryption is AES-CBC, which is not authenticated:
-  sign before encrypting when integrity matters. Only `EnvelopedData` with the algorithms above
-  and at most 64 recipients is accepted, checked before the key is used.
+  `400` for a message that is not a usable `EnvelopedData` or a key whose linked certificate is not
+  its own, so the answer does not reveal which step of the decryption failed. The content
+  encryption is AES-CBC, which is not authenticated: sign before encrypting when integrity
+  matters. Only `EnvelopedData` with the algorithms above and at most 64 recipients is accepted,
+  checked before the key is used.
 - Every operation goes through the same KMIP algorithm policy as a KMIP `Sign`, `Encrypt` or
   `Decrypt` naming the algorithms: the signature scheme (RSASSA-PKCS#1 v1.5 or PSS, ECDSA) and
   its hash, the key-transport scheme (RSA-OAEP, PKCS#1 v1.5) with its OAEP and MGF1 hashes (also for an RSASSA-PSS signature), and
@@ -96,8 +100,9 @@ An envelope made by the KMS is decrypted with
 
 ## Web UI
 
-**Certificates > CMS** offers the four operations as tabs. Files are read in the browser and
-sent to the KMS; the result is downloaded.
+**Certificates > CMS** offers the four operations as tabs, with the same hash and content
+encryption algorithm choices as `ckms`. Files (up to 6 MiB) are read in the browser and sent to
+the KMS; the result is downloaded.
 
 ## REST example
 

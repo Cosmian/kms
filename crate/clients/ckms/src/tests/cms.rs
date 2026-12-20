@@ -100,6 +100,59 @@ async fn test_cms_sign_and_verify() -> CosmianResult<()> {
         assert!(out.contains("Signature verified"), "{out}");
     }
 
+    // `--hash-algorithm` picks the digest: SHA-512 is in the message, SHA-1 is refused.
+    run_ckms(
+        &conf,
+        &[
+            "cms",
+            "sign",
+            "-k",
+            &key_id,
+            "-i",
+            &data,
+            "-o",
+            &p7s,
+            "--hash-algorithm",
+            "SHA-512",
+        ],
+    )?;
+    let sha512_oid = [
+        0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03,
+    ];
+    assert!(
+        std::fs::read(&p7s)?
+            .windows(sha512_oid.len())
+            .any(|w| w == sha512_oid)
+    );
+    let out = run_ckms(
+        &conf,
+        &[
+            "cms",
+            "verify",
+            "--cms",
+            &p7s,
+            "--ca-certificate-id",
+            &cert_id,
+        ],
+    )?;
+    assert!(out.contains("Signature verified"), "{out}");
+    let err = run_ckms_expect_error(
+        &conf,
+        &[
+            "cms",
+            "sign",
+            "-k",
+            &key_id,
+            "-i",
+            &data,
+            "-o",
+            &p7s,
+            "--hash-algorithm",
+            "SHA-1",
+        ],
+    )?;
+    assert!(err.contains("not supported"), "{err}");
+
     // The detached signature does not verify another content.
     let other = path("other.bin");
     std::fs::write(&other, b"another document")?;
@@ -141,7 +194,8 @@ async fn test_cms_envelope_and_open() -> CosmianResult<()> {
     let conf = owner_config(ctx);
     let dir = TempDir::new()?;
     let (cert_id, key_id) = create_signer(&conf, &dir)?;
-    let (_, other_key_id) = create_signer(&conf, &dir)?;
+    let (other_cert_id, other_key_id) = create_signer(&conf, &dir)?;
+    let (_, stranger_key_id) = create_signer(&conf, &dir)?;
     let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
     let (data, p7m, back) = (path("secret.bin"), path("secret.p7m"), path("back.bin"));
     std::fs::write(&data, b"the secret")?;
@@ -165,7 +219,7 @@ async fn test_cms_envelope_and_open() -> CosmianResult<()> {
     )?;
     assert_eq!(std::fs::read(&back)?, b"the secret");
 
-    // Another recipient's key cannot open it, and nothing is written.
+    // Another key cannot open it, and nothing is written.
     let stranger = path("stranger.bin");
     run_ckms_expect_error(
         &conf,
@@ -173,7 +227,7 @@ async fn test_cms_envelope_and_open() -> CosmianResult<()> {
             "cms",
             "open",
             "-k",
-            &other_key_id,
+            &stranger_key_id,
             "-i",
             &p7m,
             "-o",
@@ -181,5 +235,53 @@ async fn test_cms_envelope_and_open() -> CosmianResult<()> {
         ],
     )?;
     assert!(!std::path::Path::new(&stranger).exists());
+
+    // Two recipients with `--content-encryption-algorithm AES-128-CBC`: each key opens it.
+    run_ckms(
+        &conf,
+        &[
+            "cms",
+            "envelope",
+            "--recipient-cert-id",
+            &cert_id,
+            "--recipient-cert-id",
+            &other_cert_id,
+            "-i",
+            &data,
+            "-o",
+            &p7m,
+            "--content-encryption-algorithm",
+            "AES-128-CBC",
+        ],
+    )?;
+    let aes128_cbc_oid = [
+        0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x02,
+    ];
+    assert!(
+        std::fs::read(&p7m)?
+            .windows(aes128_cbc_oid.len())
+            .any(|w| w == aes128_cbc_oid)
+    );
+    for key in [&key_id, &other_key_id] {
+        std::fs::remove_file(&back)?;
+        run_ckms(&conf, &["cms", "open", "-k", key, "-i", &p7m, "-o", &back])?;
+        assert_eq!(std::fs::read(&back)?, b"the secret");
+    }
+    let err = run_ckms_expect_error(
+        &conf,
+        &[
+            "cms",
+            "envelope",
+            "--recipient-cert-id",
+            &cert_id,
+            "-i",
+            &data,
+            "-o",
+            &p7m,
+            "--content-encryption-algorithm",
+            "DES-EDE3-CBC",
+        ],
+    )?;
+    assert!(err.contains("not supported"), "{err}");
     Ok(())
 }
