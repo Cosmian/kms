@@ -1,7 +1,8 @@
 //! Issuance profiles bound to an issuer (`[issuer_profiles]`) are enforced on every way a
 //! certificate gets signed: `Certify` from a key pair, a CSR or a public key, `ReCertify`, and
-//! the auto-rotation of a certificate. An issuer without a profile keeps its behaviour.
-//! (The Vault PKI mount path is covered in `routes::spire::pki`.)
+//! the auto-rotation of a certificate. An issuer without a profile keeps its behaviour. The
+//! renewal of a self-signed certificate that adds nothing is not constrained. A Vault PKI
+//! mount profile binds KMIP `Certify` too (its route is covered in `routes::spire::pki`).
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -582,9 +583,10 @@ async fn recertify_is_refused_outside_the_profile() -> KResult<()> {
 }
 
 /// A self-signed certificate (issuer = its own key, tagged with the profile) renewed by the
-/// auto-rotation job: refused when it violates the profile, renewed otherwise.
+/// auto-rotation job is renewed even when it violates the profile (a CA certificate here):
+/// the renewal re-signs what the key already signed for itself.
 #[tokio::test]
-async fn auto_rotation_is_refused_outside_the_profile() -> KResult<()> {
+async fn auto_rotation_of_a_self_signed_certificate_skips_the_profile() -> KResult<()> {
     let kms = kms_with_profile().await?;
     let mut ids = vec![];
     for request in [("CA:TRUE", "serverAuth", GOOD.2), GOOD] {
@@ -640,12 +642,162 @@ async fn auto_rotation_is_refused_outside_the_profile() -> KResult<()> {
         }
     };
     assert!(
-        !replaced(ids[0].clone()).await?,
-        "a certificate outside the profile must not be renewed"
+        replaced(ids[0].clone()).await?,
+        "the self-signed CA certificate is renewed"
     );
     assert!(
         replaced(ids[1].clone()).await?,
         "a compliant certificate is renewed"
+    );
+    Ok(())
+}
+
+/// Renewing a self-signed certificate of a profiled key while adding an extension is a new
+/// issuance: the profile applies.
+#[tokio::test]
+async fn self_signed_renewal_adding_an_extension_is_checked() -> KResult<()> {
+    let kms = kms_with_profile().await?;
+    let ca = make_ca(&kms, Some(PROFILED)).await?;
+    let renew = |extension: Option<&str>| {
+        let mut attributes = Attributes::default();
+        if let Some(extension) = extension {
+            attributes.set_x509_extension_file(VENDOR_ID_COSMIAN, extension.as_bytes().to_vec());
+        }
+        Certify {
+            unique_identifier: Some(UniqueIdentifier::TextString(ca.0.clone())),
+            attributes: Some(attributes),
+            ..Certify::default()
+        }
+    };
+    assert_refused(
+        kms.certify(
+            renew(Some("[v3_ca]\nsubjectAltName=DNS:host.evil.com\n")),
+            &owner(),
+        )
+        .await,
+        "CA:TRUE",
+    );
+    // the plain renewal of the CA:TRUE certificate goes through
+    kms.certify(renew(None), &owner()).await?;
+    Ok(())
+}
+
+/// A tag on another certificate of the issuer key binds it, even when the request names a
+/// different, untagged certificate of that key.
+#[tokio::test]
+async fn tag_on_any_certificate_of_the_issuer_key_binds() -> KResult<()> {
+    let kms = kms_with_profile().await?;
+    let ca = make_ca(&kms, None).await?;
+    let public_key = kms
+        .get_attributes(GetAttributes::from(ca.1.clone()), &owner())
+        .await?
+        .attributes
+        .get_link(LinkType::PublicKeyLink)
+        .unwrap()
+        .to_string();
+    let mut attributes = Attributes {
+        certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+            "C=FR, O=KMS Test, CN=Profile CA copy",
+        )?),
+        ..Attributes::default()
+    };
+    attributes.set_x509_extension_file(VENDOR_ID_COSMIAN, CA_EXT.to_vec());
+    let copy = kms
+        .certify(
+            Certify {
+                unique_identifier: Some(UniqueIdentifier::TextString(public_key)),
+                attributes: Some(attributes),
+                ..Certify::default()
+            },
+            &owner(),
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    tag_object(&kms, &copy, PROFILED).await?;
+    // the key keeps linking to the first, untagged certificate
+    let owm = kms.database.retrieve_object(&ca.1).await?.unwrap();
+    let mut key_attributes = owm.attributes().clone();
+    key_attributes.set_link(
+        LinkType::CertificateLink,
+        LinkedObjectIdentifier::TextString(ca.0.clone()),
+    );
+    kms.database
+        .update_object(&ca.1, owm.object(), &key_attributes, None)
+        .await?;
+    assert_refused(
+        issue_key_pair(&kms, &ca, ("CA:TRUE", "serverAuth", GOOD.2), None).await,
+        "CA:TRUE",
+    );
+    Ok(())
+}
+
+/// The profile of a Vault PKI mount binds KMIP `Certify` by its CA key like the
+/// `sign-intermediate` route: URI SANs only, CA certificates with `pathlen:0` and the mount's
+/// name constraints.
+#[tokio::test]
+async fn mount_profile_binds_kmip_certify() -> KResult<()> {
+    const MOUNT_CA: &str = "mount-ca";
+    let mut config = https_clap_config();
+    config.vault_pki.mounts = vec![crate::config::PkiMountConfig {
+        name: "eu".to_owned(),
+        ca_key_label: MOUNT_CA.to_owned(),
+        allowed_trust_domains: vec!["example.org".to_owned()],
+        name_constraints: true,
+        ..crate::config::PkiMountConfig::default()
+    }];
+    let kms = Box::pin(test_kms_with_config(config)).await?;
+    let ca = make_ca(&kms, Some(MOUNT_CA)).await?;
+    let issue = |extension: String| {
+        let kms = kms.clone();
+        let ca = ca.clone();
+        async move {
+            let mut attributes = leaf_attributes(&ca, GOOD, None)?;
+            attributes.set_x509_extension_file(VENDOR_ID_COSMIAN, extension.into_bytes());
+            attributes.cryptographic_algorithm = Some(CryptographicAlgorithm::RSA);
+            attributes.cryptographic_length = Some(2048);
+            kms.certify(
+                Certify {
+                    attributes: Some(attributes),
+                    ..Certify::default()
+                },
+                &owner(),
+            )
+            .await
+        }
+    };
+    let sub_ca = |basic: &str, name_constraints: &str| {
+        format!(
+            "[v3_ca]\nbasicConstraints=critical,{basic}\nkeyUsage=critical,keyCertSign,crlSign\n\
+             subjectAltName=URI:spiffe://example.org/ca\n{name_constraints}"
+        )
+    };
+    let constrained = "nameConstraints=critical,permitted;URI:example.org\n";
+
+    // what sign-intermediate issues
+    issue(sub_ca("CA:TRUE,pathlen:0", constrained)).await?;
+    assert_refused(
+        issue(
+            "[v3_ca]\nsubjectAltName=URI:spiffe://example.org/w,DNS:host.example.org\n".to_owned(),
+        )
+        .await,
+        "`host.example.org` is not a URI",
+    );
+    assert_refused(
+        issue(sub_ca("CA:TRUE", constrained)).await,
+        "must set basicConstraints pathlen:0",
+    );
+    assert_refused(
+        issue(sub_ca("CA:TRUE,pathlen:0", "")).await,
+        "must carry nameConstraints",
+    );
+    assert_refused(
+        issue(sub_ca(
+            "CA:TRUE,pathlen:0",
+            "nameConstraints=critical,permitted;URI:evil.org\n",
+        ))
+        .await,
+        "must carry nameConstraints",
     );
     Ok(())
 }
@@ -725,6 +877,15 @@ async fn issuer_profile_configuration_is_validated() {
         })
         .unwrap_err()
         .contains("must not be empty")
+    );
+    // a padded tag would never match a KMS tag
+    assert!(
+        params(&|c| {
+            c.issuer_profiles
+                .insert(format!(" {PROFILED}"), "web".to_owned());
+        })
+        .unwrap_err()
+        .contains("start or end with whitespace")
     );
     assert!(
         params(&|c| {

@@ -3,14 +3,16 @@
 //! A [`PkiMountPolicy`] binds one mount to one CA key and resolves its constraints (SPIFFE trust
 //! domains / URI SAN patterns, validity, public key algorithm) to a [`CertTemplate`], the
 //! issuance profile type shared with EST / SCEP and `[issuer_profiles]`. That profile is bound
-//! to the CA key, so every `Certify` signed by it (this API or KMIP) is checked against it. The
-//! CSR checks read the **CSR itself**: `Certify` copies its subject and SANs into the
-//! certificate, so the request body fields cannot be trusted for policy decisions.
+//! to the CA key, so every `Certify` signed by it (this API or KMIP) is checked against it,
+//! including the mount rules (URI SANs only, CA certificates with `pathlen:0` and the mount's
+//! name constraints, see `MountRules`). The CSR checks read the **CSR itself**: `Certify`
+//! copies its subject and SANs into the certificate, so the request body fields cannot be
+//! trusted for policy decisions.
 
 use openssl::x509::X509Req;
 use regex::Regex;
 
-use super::template::{ALGORITHMS, CertTemplate, canonical_curve};
+use super::template::{ALGORITHMS, CertTemplate, MountRules, canonical_curve};
 use crate::{
     config::{PkiMountConfig, VaultPkiConfig},
     error::KmsError,
@@ -36,7 +38,6 @@ pub struct PkiMountPolicy {
     pub profile: Option<CertTemplate>,
     /// Maximum validity in days, when limited.
     pub max_ttl_days: Option<u32>,
-    name_constraints: bool,
 }
 
 impl PkiMountPolicy {
@@ -49,7 +50,6 @@ impl PkiMountPolicy {
             ca_key_label: ca_key_label.to_owned(),
             profile: None,
             max_ttl_days: None,
-            name_constraints: false,
         }
     }
 
@@ -172,8 +172,7 @@ impl PkiMountPolicy {
             } else {
                 allowed_algorithms
             },
-            // The profile constrains URIs and key algorithms only (any EKU, any other name);
-            // `check_csr` also refuses non-URI SANs on `sign-intermediate`.
+            // URIs, key algorithms and the mount rules only: any EKU, any subject name.
             allowed_ekus: vec!["anyExtendedKeyUsage".to_owned()],
             allow_any_identity: true,
             allow_ca: true,
@@ -181,6 +180,9 @@ impl PkiMountPolicy {
             san_uri_trust_domains: config.allowed_trust_domains.clone(),
             max_validity_days: config.max_ttl_days.unwrap_or(UNLIMITED_VALIDITY_DAYS),
             default_validity_days: config.max_ttl_days.unwrap_or(365),
+            mount_rules: Some(MountRules {
+                name_constraints: config.name_constraints,
+            }),
             ..CertTemplate::default()
         };
         profile.validate().map_err(server_error)?;
@@ -189,14 +191,17 @@ impl PkiMountPolicy {
             ca_key_label: config.ca_key_label.trim().to_owned(),
             profile: Some(profile),
             max_ttl_days: config.max_ttl_days,
-            name_constraints: config.name_constraints,
         })
     }
 
     /// `nameConstraints` line for the extension file of the issued certificate, if enabled.
     #[must_use]
     pub fn name_constraints_extension(&self) -> Option<String> {
-        let profile = self.profile.as_ref().filter(|_| self.name_constraints)?;
+        let profile = self.profile.as_ref().filter(|p| {
+            p.mount_rules
+                .as_ref()
+                .is_some_and(|rules| rules.name_constraints)
+        })?;
         let permitted = profile
             .san_uri_trust_domains
             .iter()
@@ -244,10 +249,9 @@ impl PkiMountPolicy {
             .map_err(reason)
     }
 
-    /// Refuse a CSR (DER) the mount profile does not accept. `Certify` enforces the same
-    /// profile on the certificate it signs; this gives the client its own error first.
-    /// Subject alternative names other than URIs (DNS, IP, e-mail, ...) are refused too: the
-    /// mount only vets URI SANs, and the issued intermediate is a CA.
+    /// Refuse a CSR (DER) the mount profile does not accept, subject alternative names other
+    /// than URIs included. `Certify` enforces the same profile on the certificate it signs;
+    /// this gives the client its own error first.
     ///
     /// # Errors
     /// A message for the client naming the violated constraint.
@@ -256,13 +260,7 @@ impl PkiMountPolicy {
             return Ok(());
         };
         let csr = X509Req::from_der(csr_der).map_err(|e| format!("invalid CSR: {e}"))?;
-        let requests = profile.validate_csr(&csr).map_err(reason)?;
-        requests.first_non_uri_san().map_or(Ok(()), |name| {
-            Err(format!(
-                "CSR subject alternative name `{name}` is not a URI, refused by mount `{}`",
-                self.name
-            ))
-        })
+        profile.validate_csr(&csr).map(drop).map_err(reason)
     }
 }
 

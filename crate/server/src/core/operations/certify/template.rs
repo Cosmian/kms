@@ -110,6 +110,18 @@ pub struct CertTemplate {
     /// `cRLSign`). Refused by default: a profile bound to an issuer is for end-entity
     /// certificates.
     pub allow_ca: bool,
+    /// Rules of a Vault PKI mount profile, set by `pki_mount` only (never from configuration).
+    #[serde(skip)]
+    pub(crate) mount_rules: Option<MountRules>,
+}
+
+/// What a Vault PKI mount (`sign-intermediate`) issues, enforced on every certificate its CA
+/// key signs, KMIP `Certify` included: URI SANs only, and CA certificates with
+/// `pathLenConstraint` 0 and, when the mount sets `name_constraints`, permitted URI subtrees
+/// within its trust domains.
+#[derive(Clone, Debug)]
+pub(crate) struct MountRules {
+    pub(crate) name_constraints: bool,
 }
 
 impl Default for CertTemplate {
@@ -132,6 +144,7 @@ impl Default for CertTemplate {
             san_uri_trust_domains: vec![],
             allow_any_identity: false,
             allow_ca: false,
+            mount_rules: None,
         }
     }
 }
@@ -616,6 +629,14 @@ impl CertTemplate {
     /// it, or when the template sets `allow_any_identity = true` and no `san_*_regex` at all.
     /// iPAddress, URI and other SAN types have no pattern, so only that opt-in accepts them.
     fn check_sans(&self, requests: &CsrRequests) -> KResult<()> {
+        if self.mount_rules.is_some()
+            && let Some(name) = requests.first_non_uri_san()
+        {
+            return Err(invalid(format!(
+                "subject alternative name `{name}` is not a URI, refused by the template '{}'",
+                self.name
+            )));
+        }
         let any_san = self.allow_any_identity && !self.any_san_regex();
         for (patt, values, what, key) in [
             (&self.san_dns_regex, &requests.dns, "DNS", "san_dns_regex"),
@@ -728,6 +749,7 @@ impl CertTemplate {
             .map_err(|e| invalid(format!("certificate cannot be validated: {e}")))?;
         let (mut is_ca, mut signs_certificates) = (false, false);
         let (mut key_cert_sign, mut name_constraints) = (false, false);
+        let (mut path_len, mut permitted) = (None, None);
         for ext in parsed.extensions() {
             match ext.parsed_extension() {
                 ParsedExtension::ParseError { .. } => {
@@ -736,12 +758,18 @@ impl CertTemplate {
                         ext.oid.to_id_string()
                     )));
                 }
-                ParsedExtension::BasicConstraints(bc) => is_ca |= bc.ca,
+                ParsedExtension::BasicConstraints(bc) => {
+                    is_ca |= bc.ca;
+                    path_len = bc.path_len_constraint;
+                }
                 ParsedExtension::KeyUsage(ku) => {
                     key_cert_sign |= ku.key_cert_sign();
                     signs_certificates |= ku.key_cert_sign() || ku.crl_sign();
                 }
-                ParsedExtension::NameConstraints(_) => name_constraints = true,
+                ParsedExtension::NameConstraints(nc) => {
+                    name_constraints = true;
+                    permitted = nc.permitted_subtrees.as_ref();
+                }
                 _ => {}
             }
         }
@@ -757,6 +785,30 @@ impl CertTemplate {
                  template '{}' (allow_ca = false)",
                 self.name
             )));
+        }
+        if let Some(rules) = self.mount_rules.as_ref().filter(|_| is_ca) {
+            if path_len != Some(0) {
+                return Err(invalid(format!(
+                    "a CA certificate signed under the template '{}' must set basicConstraints \
+                     pathlen:0",
+                    self.name
+                )));
+            }
+            let within_trust_domains = permitted.is_some_and(|subtrees| {
+                !subtrees.is_empty()
+                    && subtrees.iter().all(|subtree| {
+                        matches!(subtree.base, GeneralName::URI(domain)
+                            if self.san_uri_trust_domains.iter().any(|d| d == domain))
+                    })
+            });
+            if rules.name_constraints && !within_trust_domains {
+                return Err(invalid(format!(
+                    "a CA certificate signed under the template '{}' must carry nameConstraints \
+                     permitting only its trust domains ({})",
+                    self.name,
+                    self.san_uri_trust_domains.join(", ")
+                )));
+            }
         }
         let requests = collect_requests(
             parsed

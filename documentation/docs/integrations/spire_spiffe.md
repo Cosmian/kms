@@ -224,6 +224,12 @@ Behavior:
   `keyCertSign`/`cRLSign`) and `extendedKeyUsage`, each at most once, and an RSA key must have at
   least 2048 bits. The subject DN of the CSR is not checked. Violations are a `400` and are logged.
   The CSR signature (proof of possession) is verified on every mount.
+- The mount policy is bound to the CA key, not to the route: a KMIP `Certify` (or
+  `ckms certificates certify`) signed by the mount's CA key is held to the same rules: URI trust
+  domains and patterns, key algorithms, `max_ttl_days`, URI SANs only, and, for a CA certificate,
+  `basicConstraints` `pathlen:0` plus, with `name_constraints`, a `nameConstraints` extension
+  permitting only `allowed_trust_domains`. The renewal of the mount CA's own self-signed
+  certificate that adds no extension is not constrained.
 
 ### Two planes: data plane vs management plane
 

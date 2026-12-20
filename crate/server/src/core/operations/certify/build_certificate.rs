@@ -32,7 +32,7 @@ use openssl::{
     asn1::{Asn1Integer, Asn1OctetString, Asn1Time},
     hash::MessageDigest,
     nid::Nid,
-    x509::{X509, X509Extension, extension::KeyUsage},
+    x509::{X509, X509Extension, X509Ref, X509VerifyResult, extension::KeyUsage},
 };
 use uuid::Uuid;
 use x509_cert::ext::pkix::{
@@ -75,7 +75,15 @@ pub(crate) async fn build_and_sign_certificate(
 ) -> KResult<(Object, HashSet<String>, Attributes)> {
     let vendor_id = kms.vendor_id();
     debug!("Building and signing certificate");
-    let profile = issuer.profile();
+    let profile = match subject {
+        // The issuer's own self-signed certificate re-signed as is: nothing new is issued.
+        Subject::Certificate(_, certificate, ..)
+            if is_plain_self_signed_renewal(certificate, issuer, &request, vendor_id)? =>
+        {
+            None
+        }
+        _ => issuer.profile(),
+    };
     // Every refusal by the profile is audited, whichever path issued the request.
     let refuse = |e: KmsError| match profile {
         Some(profile) => audit_profile_refusal(kms, user, issuer, profile, e),
@@ -254,6 +262,32 @@ pub(crate) async fn build_and_sign_certificate(
         tags,
         attributes,
     ))
+}
+
+/// Whether `certificate` is self-signed by the key of `issuer` and the request adds no
+/// extension: its renewal re-signs content the key already signed for itself, so the issuance
+/// profile of the issuer (which constrains what it signs for others) does not apply.
+fn is_plain_self_signed_renewal(
+    certificate: &X509Ref,
+    issuer: &Issuer<'_>,
+    request: &Certify,
+    vendor_id: &str,
+) -> KResult<bool> {
+    if request.attributes.as_ref().is_some_and(|attributes| {
+        attributes
+            .get_vendor_attribute_value(vendor_id, VENDOR_ATTR_X509_EXTENSION)
+            .is_some()
+    }) {
+        return Ok(false);
+    }
+    let public_key = certificate.public_key()?;
+    let same_key = match issuer.key() {
+        IssuerKey::Local(key) => public_key.public_eq(key),
+        IssuerKey::Oracle(key) => public_key.public_eq(&key.public_key),
+    };
+    Ok(same_key
+        && certificate.issued(certificate) == X509VerifyResult::OK
+        && certificate.verify(&public_key)?)
 }
 
 /// Record the refusal of a certificate by the issuance profile of its issuer, in the audit store

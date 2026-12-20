@@ -7,7 +7,7 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
             kmip_attributes::Attributes,
-            kmip_objects::Object,
+            kmip_objects::{Object, ObjectType},
             kmip_operations::Certify,
             kmip_types::{LinkType, LinkedObjectIdentifier, UniqueIdentifier},
         },
@@ -159,8 +159,9 @@ pub(crate) async fn get_issuer<'a>(
 }
 
 /// The issuance profile bound to the tags of the issuer private key, of the certificates
-/// `certificate_ids` and of the certificate linked from the key (`[issuer_profiles]`, or the CA
-/// key label of a Vault PKI mount), if any.
+/// `certificate_ids`, of the certificates linked from the key (`CertificateLink`,
+/// `PKCS12CertificateLink`) and of every certificate whose `PrivateKeyLink` is the key
+/// (`[issuer_profiles]`, or the CA key label of a Vault PKI mount), if any.
 ///
 /// # Errors
 /// Fails closed: when the tags cannot be read, or select two different profiles.
@@ -174,14 +175,32 @@ async fn issuer_profile(
         return Ok(None);
     }
     // The binding must not depend on the certificate the caller names: a copy of the CA
-    // certificate imported untagged would lift it. The certificate linked from the key counts too.
-    let linked = private_key
-        .attributes()
-        .get_link(LinkType::CertificateLink)
-        .map(|id| id.to_string());
+    // certificate imported untagged would lift it. Every certificate of the key counts too,
+    // whoever owns it.
+    let mut certificates_of_key = Attributes {
+        object_type: Some(ObjectType::Certificate),
+        ..Attributes::default()
+    };
+    certificates_of_key.set_link(
+        LinkType::PrivateKeyLink,
+        LinkedObjectIdentifier::TextString(private_key.id().to_owned()),
+    );
+    let mut linked: Vec<String> = kms
+        .database
+        .find_all(Some(&certificates_of_key), None, kms.vendor_id())
+        .await?
+        .into_iter()
+        .map(|(uid, ..)| uid)
+        .collect();
+    linked.extend(
+        [LinkType::CertificateLink, LinkType::PKCS12CertificateLink]
+            .into_iter()
+            .filter_map(|link| private_key.attributes().get_link(link))
+            .map(|id| id.to_string()),
+    );
     let uids = std::iter::once(private_key.id())
         .chain(certificate_ids.iter().copied())
-        .chain(linked.as_deref());
+        .chain(linked.iter().map(String::as_str));
     let mut found: Option<&Arc<CertTemplate>> = None;
     for uid in uids {
         for tag in kms.database.retrieve_tags(uid).await? {

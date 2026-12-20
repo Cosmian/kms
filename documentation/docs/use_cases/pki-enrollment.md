@@ -203,7 +203,8 @@ enrollment secret authenticates a class of devices, not the name a device asks f
 ### Profiles on every `Certify`
 
 A template is not limited to EST and SCEP. Bind it to a CA with `[issuer_profiles]`: the key is a
-tag of the CA private key (or of the certificate linked from it), the value a `[templates.<name>]` section.
+tag of the CA private key or of any of its certificates, the value a `[templates.<name>]` section.
+A key with leading or trailing whitespace is refused at startup.
 
 ```toml
 [issuer_profiles]
@@ -231,9 +232,12 @@ exactly as to a CSR.
 
 Adding a profile to a CA also applies to the renewal (`ReCertify`, auto-rotation) of the
 certificates it already signed: a certificate that does not comply is no longer renewed, and the
-renewal gets `default_validity_days`. A profile-bound CA signs RSA, EC and Ed25519 subject keys
-only. A profile with `allow_ca = true` does not limit the CA certificates it signs (no
-`pathLenConstraint` check): the Vault PKI mounts inject `pathlen:0` themselves.
+renewal gets `default_validity_days`. The renewal of a self-signed certificate by its own key
+(the CA's own certificate, for example) is not checked when the request adds no extension: it
+re-signs what the key already signed for itself. A profile-bound CA signs RSA, EC and Ed25519
+subject keys only. A profile with `allow_ca = true` does not limit the CA certificates it signs
+(no `pathLenConstraint` check); a Vault PKI mount profile does: its CA signs CA certificates with
+`pathlen:0` only, and URI SANs only.
 
 ## Security model
 

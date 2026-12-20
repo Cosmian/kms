@@ -920,10 +920,12 @@ impl ServerParams {
         let scep_template = resolve_template("scep_template", conf.scep.template.as_deref())?;
         let mut issuer_profiles = HashMap::new();
         for (tag, name) in &conf.issuer_profiles {
-            if tag.trim().is_empty() {
-                return Err(KmsError::ServerError(
-                    "[issuer_profiles]: the issuer tag must not be empty".to_owned(),
-                ));
+            // A padded tag would load but never match: the profile would silently not apply.
+            if tag.is_empty() || tag.trim() != tag {
+                return Err(KmsError::ServerError(format!(
+                    "[issuer_profiles]: the issuer tag \"{tag}\" must not be empty or start or end \
+                     with whitespace"
+                )));
             }
             if let Some(template) =
                 resolve_template(&format!("issuer_profiles.\"{tag}\""), Some(name))?
