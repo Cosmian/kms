@@ -58,6 +58,8 @@ The share's KMIP *Prime Field Size* is the P-256 group order. Any other value is
   is available in FIPS builds like `XOR`.
 - In a [Crypto Officer ceremony](../configuration/authorization/key_ceremony.md) every share
   is always required (n-of-n), whatever threshold is requested.
+- **Downgrade.** A KMS version without Shamir support keeps the stored shares but refuses to
+  join them. Join them before a downgrade, or keep the original key.
 
 ## Example
 
