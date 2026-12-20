@@ -9,7 +9,8 @@ RSA keys as a GnuPG smartcard instead, see [GnuPG smartcard](smartcard.md). For 
 ![GnuPG and clients reach the OpenPGP engine of the KMS through KMIP](diagrams/openpgp_architecture.svg)
 
 The OpenPGP engine creates keys and runs `Encrypt` (SEIPD v1 or v2, AES-256), `Decrypt` (binary or armor),
-`Sign` (detached, SHA-256) and `SignatureVerify` (primary key and subkeys). GnuPG never talks to the
+`Sign` (detached, SHA-256; SHA-384 / SHA-512 for an ECDSA P-384 / P-521 key) and `SignatureVerify`
+(primary key and subkeys). GnuPG never talks to the
 server directly: key files, signatures and messages move between `gpg` and the clients.
 
 !!! warning Non-FIPS only
@@ -45,7 +46,7 @@ server directly: key files, signatures and messages move between `gpg` and the c
 | Transferable public / secret key | Binary packets | v4, v6 | Import, export (`pgp-public-binary`, `pgp-secret-binary`) |
 | Encrypted message | Binary: PKESK v3 + SEIPD v1 (AES-256 CFB with MDC) for a v4 key; PKESK v6 + SEIPD v2 (AES-256 OCB) for a v6 key | RFC 4880 / RFC 9580 §5.13 | `Encrypt` output |
 | Encrypted message | Binary or ASCII armor | PKESK v3 / v6 + SEIPD v1 (AES-128/192/256 CFB with MDC) or SEIPD v2 (AES-128/192/256 with OCB or GCM); ZIP and ZLIB compressed payloads are decompressed, up to 64 MiB of plaintext | `Decrypt` input |
-| Detached signature | Binary (SHA-256, made with the primary key) | v4 signature for a v4 key, v6 signature for a v6 key | `Sign` output |
+| Detached signature | Binary (SHA-256, or SHA-384 / SHA-512 for an ECDSA P-384 / P-521 key, as RFC 9580 §5.2.3.2 requires; made with the primary key) | v4 signature for a v4 key, v6 signature for a v6 key | `Sign` output |
 | Detached signature | Binary or ASCII armor | v4 or v6 signature (SHA-224/256/384/512, SHA3), primary key or a bound signing subkey | `SignatureVerify` input |
 | Inline, cleartext signatures | not supported | n/a | rejected |
 | Unauthenticated encryption (SED), legacy AEAD packet (tag 20), BZip2 compression, passphrase-protected secret keys | not supported | n/a | rejected |
@@ -71,9 +72,17 @@ Limits of the packet layer, to check before importing an older or unusual `GnuPG
   Time does not verify (revocations are always honoured).
 - RSA keys must have at most 16384 bits. `Encrypt` and `Sign` also need at least 2048 bits; older, smaller keys
   can still verify signatures and decrypt existing messages. `Sign` refuses a revoked or expired certificate.
+- The primary key signs, and its signatures verify, only if the Key Flags of its newest self-signature that
+  carries them include signing (RFC 9580 §5.2.3.29); a certify-only primary key is refused by `Sign` and its
+  signatures are `Invalid`. A primary key whose self-signatures carry no Key Flags is not restricted.
 - Certificate checks are bounded: per User ID or subkey, only the 8 newest signatures (by creation time) by the
   primary key of each kind are examined, so a key whose expiry was extended many times keeps its latest
-  self-signature or binding (at most 16 User IDs and 2 embedded back-signatures per binding).
+  self-signature or binding (at most 2 embedded back-signatures per binding). The bound fails closed: more than
+  8 revocation signatures count as a revocation, and a certificate with more than 16 User IDs, or whose 8
+  newest self-signatures of a User ID all fail to verify, is refused with
+  `OpenPGP certificate has too many user IDs or self-signatures to validate`.
+- Marker and Padding packets are ignored (RFC 9580 §5.8, §5.14), and so is an ASCII-armor CRC-24 that does not
+  match (RFC 9580 §6.1).
 - `Decrypt` returns one error for every failure before the message is authenticated (no matching key, wrong
   key, corrupted data), so a caller cannot tell which step failed.
 

@@ -446,7 +446,8 @@ fn component_session_key(key: &Key, pkesk: &Pkesk<'_>) -> Result<SessionKey, Cry
 
 /// Literal data packet (RFC 9580 Section 5.9): binary, no file name, no date.
 pub(super) fn literal_packet(plaintext: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-    let mut body = Zeroizing::new(vec![b'b', 0, 0, 0, 0, 0]);
+    let mut body = Zeroizing::new(Vec::with_capacity(plaintext.len().saturating_add(6)));
+    body.extend_from_slice(&[b'b', 0, 0, 0, 0, 0]);
     body.extend_from_slice(plaintext);
     let mut packet = Zeroizing::new(Vec::with_capacity(body.len().saturating_add(6)));
     write_packet(&mut packet, Tag::Literal, &body)?;
@@ -459,7 +460,10 @@ fn seipd_v1_encrypt(
     session_key: &[u8],
     packets: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
-    let mut plaintext = Zeroizing::new(vec![0_u8; 16]);
+    // Sized once (prefix 16 + 2, packets, MDC header 2 + SHA-1 20): growing a `Zeroizing<Vec>`
+    // would leave unwiped plaintext copies behind.
+    let mut plaintext = Zeroizing::new(Vec::with_capacity(packets.len().saturating_add(40)));
+    plaintext.resize(16, 0_u8);
     rng.fill_bytes(&mut plaintext)?;
     // Quick-check octets: the last two prefix octets, repeated.
     let repeat = plaintext
@@ -772,7 +776,8 @@ fn literal_data(
 ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     for packet in packets {
         match packet.tag {
-            Tag::OnePassSignature | Tag::Signature => {}
+            // Marker and Padding packets MUST be ignored (RFC 9580 Sections 5.8, 5.14).
+            Tag::OnePassSignature | Tag::Signature | Tag::Marker | Tag::Padding => {}
             Tag::Literal => {
                 let data = packet
                     .body
@@ -856,7 +861,8 @@ pub(super) fn decrypt_message(
     for packet in &packets {
         match packet.tag {
             Tag::PublicKeyEncryptedSessionKey => pkesks.extend(parse_pkesk(&packet.body)),
-            Tag::SymKeyEncryptedSessionKey => {}
+            // Marker and Padding packets MUST be ignored (RFC 9580 Sections 5.8, 5.14).
+            Tag::SymKeyEncryptedSessionKey | Tag::Marker | Tag::Padding => {}
             Tag::Seipd => {
                 seipd = Some(packet);
                 break;

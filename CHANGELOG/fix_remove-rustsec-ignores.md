@@ -1,7 +1,22 @@
 ## Breaking Changes
 
-- OpenPGP (non-FIPS): signatures hashed with MD5, SHA-1 or RIPEMD-160 (including key self-signatures and subkey bindings) are now refused (revocation signatures excepted), so `Encrypt` refuses a key whose subkey bindings use SHA-1; messages encrypted with a symmetric cipher other than AES (3DES, CAST5, Twofish, Camellia) can no longer be decrypted; ECDH on NIST curves and X448/Ed448 keys are no longer usable for encrypt, decrypt, sign or verify, and keys of other algorithms (DSA, ElGamal, Brainpool, secp256k1) can only be stored; v3 signature packets inside a transferable key are ignored; a signature without a creation time, dated more than one hour in the future or past its Signature Expiration Time no longer verifies; `Encrypt` and `Sign` need an RSA key of at least 2048 bits (and no operation accepts more than 16384 bits); `Sign` refuses a revoked or expired certificate; `Decrypt` reports a single error for every failure before the message is authenticated. Messages, signatures and v4/v6 keys made by the previous implementation and by current GnuPG with SHA-2 self-signatures and AES remain readable.
-- **Upgrade action:** re-certify keys whose self-signatures or subkey bindings use SHA-1 (`gpg --cert-digest-algo SHA256`) and import them again; decrypt and re-encrypt stored messages that use a non-AES cipher before upgrading.
+- OpenPGP (non-FIPS): messages encrypted with a symmetric cipher other than AES (3DES, CAST5, Twofish, Camellia) can no longer be decrypted; ECDH on NIST curves and X448/Ed448 keys are no longer usable for encrypt, decrypt, sign or verify, and keys of other algorithms (DSA, ElGamal, Brainpool, secp256k1) can only be stored. Messages, signatures and v4/v6 keys made by the previous implementation and by current GnuPG with SHA-2 self-signatures and AES remain readable.
+- **Upgrade action:** decrypt and re-encrypt stored messages that use a non-AES cipher before upgrading.
+
+## Bug Fixes
+
+### Hardening
+
+- OpenPGP (non-FIPS): signatures hashed with MD5, SHA-1 or RIPEMD-160 (including key self-signatures and subkey bindings) are refused (revocation signatures excepted), so `Encrypt` refuses a key whose subkey bindings use SHA-1. **Upgrade action:** re-certify such keys (`gpg --cert-digest-algo SHA256`) and import them again.
+- OpenPGP (non-FIPS): a signature without a creation time, dated more than one hour in the future or past its Signature Expiration Time no longer verifies; v3 signature packets inside a transferable key are ignored.
+- OpenPGP (non-FIPS): `Sign` refuses a revoked or expired certificate, and a primary key whose newest self-signature Key Flags exclude signing; `SignatureVerify` no longer accepts a signature by such a primary key. A certificate whose revocations or self-signatures exceed the verification cap (8 per component, 16 user IDs) is treated as revoked or unusable instead of being trusted.
+- OpenPGP (non-FIPS): `Encrypt` and `Sign` need an RSA key of at least 2048 bits, and no operation accepts more than 16384 bits.
+- OpenPGP (non-FIPS): `Decrypt` reports a single error for every failure before the message is authenticated.
+
+### OpenPGP
+
+- OpenPGP (non-FIPS): ECDSA signatures by NIST P-384 and P-521 keys use SHA-384 and SHA-512 (RFC 9580 Section 5.2.3.2) instead of SHA-256.
+- OpenPGP (non-FIPS): Marker and Padding packets are ignored in keys and messages (RFC 9580 Sections 5.8 and 5.14), and an armor CRC-24 that does not match is ignored (RFC 9580 Section 6.1).
 
 ## Features
 

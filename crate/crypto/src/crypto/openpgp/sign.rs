@@ -7,18 +7,26 @@ use cosmian_kms_client_utils::openpgp_format::{
 };
 
 use super::{
-    cert::{bound_subkeys, check_certificate_valid},
+    cert::{bound_subkeys, check_certificate_valid, primary_key_can_sign},
     keys::{
-        PASSPHRASE_PROTECTED, digest, fingerprint, key_id, now_u32, sign_digest, verify_signature,
+        PASSPHRASE_PROTECTED, digest, fingerprint, key_id, now_u32, sign_digest, signature_hash,
+        verify_signature,
     },
 };
 use crate::{crypto::KmsRng, crypto_bail, crypto_error, error::CryptoError};
 
-/// Salt length for a v6 signature with SHA-256 (RFC 9580 Section 9.5).
-const V6_SALT_LEN: usize = 16;
+/// Salt length of a v6 signature for the digests [`signature_hash`] picks (RFC 9580 Section 9.5).
+const fn v6_salt_len(hash: HashAlgorithm) -> usize {
+    match hash {
+        HashAlgorithm::Sha384 => 24,
+        HashAlgorithm::Sha512 => 32,
+        _ => 16,
+    }
+}
 
 /// Sign the concatenation of `parts` with `signer`, following `builder`'s type and subpackets.
-/// The signature uses SHA-256; v6 signatures get a fresh 16-octet salt from `rng`.
+/// The digest is [`signature_hash`] of the signer (the one [`signature_builder`] announces); v6
+/// signatures get a fresh salt of the size that digest requires from `rng`.
 pub(super) fn create_signature(
     rng: &KmsRng,
     signer: &Key,
@@ -26,8 +34,9 @@ pub(super) fn create_signature(
     parts: &[&[u8]],
 ) -> Result<Signature, CryptoError> {
     let trailer = builder.hashed_trailer()?;
+    let hash = signature_hash(&signer.public);
     let salt = if signer.public.version == 6 {
-        let mut salt = vec![0_u8; V6_SALT_LEN];
+        let mut salt = vec![0_u8; v6_salt_len(hash)];
         rng.fill_public_bytes(&mut salt)?;
         salt
     } else {
@@ -36,12 +45,12 @@ pub(super) fn create_signature(
     let mut all: Vec<&[u8]> = vec![&salt];
     all.extend_from_slice(parts);
     all.push(&trailer);
-    let digest = digest(HashAlgorithm::Sha256, &all)?;
+    let digest = digest(hash, &all)?;
     let prefix = digest
         .get(..2)
         .and_then(|prefix| <[u8; 2]>::try_from(prefix).ok())
         .ok_or_else(|| crypto_error!("digest too short"))?;
-    let material = sign_digest(signer, HashAlgorithm::Sha256, &digest)?;
+    let material = sign_digest(signer, hash, &digest)?;
     Ok(builder.build(salt, prefix, material)?)
 }
 
@@ -55,7 +64,7 @@ pub(super) fn signature_builder(
         version,
         sig_type,
         signer.public.algorithm,
-        HashAlgorithm::Sha256,
+        signature_hash(&signer.public),
     )
     .creation_time(now_u32())
     .issuer_fingerprint(version, fingerprint(&signer.public)?);
@@ -74,8 +83,12 @@ pub(super) fn sign_detached(
     if secret.primary.is_encrypted() {
         crypto_bail!("{PASSPHRASE_PROTECTED}");
     }
-    // The verifier refuses a revoked or expired certificate: do not sign with one.
+    // The verifier refuses a revoked or expired certificate, or a primary key whose Key Flags
+    // exclude signing: do not sign with one.
     check_certificate_valid(secret)?;
+    if !primary_key_can_sign(secret) {
+        crypto_bail!("OpenPGP primary key is not flagged for signing");
+    }
     let builder = signature_builder(&secret.primary, SignatureType::Binary)?;
     let signature = create_signature(rng, &secret.primary, &builder, &[data])?;
     let mut out = Vec::new();
@@ -84,7 +97,8 @@ pub(super) fn sign_detached(
 }
 
 /// Whether `signature` (binary or armored) is a valid binary signature over `data` by a usable
-/// key of `cert`: the primary key, or a signing subkey whose binding verifies.
+/// key of `cert`: the primary key when its Key Flags allow signing, or a signing subkey whose
+/// binding verifies.
 pub(super) fn verify_detached(
     cert: &Cert,
     data: &[u8],
@@ -111,7 +125,7 @@ pub(super) fn verify_detached(
         return Ok(false);
     }
 
-    if verify_signature(&signature, &cert.primary.public, &[data]) {
+    if primary_key_can_sign(cert) && verify_signature(&signature, &cert.primary.public, &[data]) {
         return Ok(true);
     }
     Ok(bound_subkeys(cert).into_iter().any(|(subkey, flags)| {

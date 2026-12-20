@@ -25,12 +25,14 @@ byte_enum! {
         SecretSubkey = 7,
         Compressed = 8,
         SymEncrypted = 9,
+        Marker = 10,
         Literal = 11,
         UserId = 13,
         PublicSubkey = 14,
         UserAttribute = 17,
         Seipd = 18,
         Mdc = 19,
+        Padding = 21,
     }
 }
 
@@ -284,9 +286,12 @@ impl Mpi {
 
     /// Bit length computed from the octets, ignoring the declared count (which an attacker
     /// controls and which may be larger than the value needs).
+    ///
+    /// Saturates at `u16::MAX`: a 65535-bit header carries 8192 octets, i.e. up to 65536 bits,
+    /// and callers use this as an upper bound, so overflow must not read as a small value.
     #[must_use]
     pub fn significant_bits(&self) -> u16 {
-        minimal_bit_len(strip_leading_zeros(&self.value)).unwrap_or(0)
+        minimal_bit_len(strip_leading_zeros(&self.value)).unwrap_or(u16::MAX)
     }
 
     /// Big-endian octets, exactly `ceil(bits / 8)` of them.
@@ -394,6 +399,15 @@ mod tests {
             *first = 0xCD;
         }
         parse_packets(&bad).expect_err("must fail");
+    }
+
+    #[test]
+    fn significant_bits_saturate_instead_of_reading_zero() {
+        // Declared 65535 bits, 8192 octets with the top bit set: 65536 significant bits.
+        let mut wire = vec![0xFF, 0xFF];
+        wire.extend_from_slice(&[0xFF; 8192]);
+        let mpi = Reader::new(&wire).mpi().expect("mpi");
+        assert_eq!(mpi.significant_bits(), u16::MAX);
     }
 
     #[test]

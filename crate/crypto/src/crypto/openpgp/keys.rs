@@ -227,6 +227,17 @@ const fn curve_nid(oid: &[u8]) -> Option<Nid> {
     }
 }
 
+/// Digest for a signature made by `signer`: SHA-384 for ECDSA P-384 and SHA-512 for ECDSA P-521
+/// (RFC 9580 Section 5.2.3.2: an ECDSA hash MUST be at least the curve size, 512 bits for P-521),
+/// SHA-256 for every other key.
+pub(super) fn signature_hash(signer: &PublicKeyPacket) -> HashAlgorithm {
+    match &signer.params {
+        PublicParams::Ecdsa { oid, .. } if oid.as_slice() == OID_P384 => HashAlgorithm::Sha384,
+        PublicParams::Ecdsa { oid, .. } if oid.as_slice() == OID_P521 => HashAlgorithm::Sha512,
+        _ => HashAlgorithm::Sha256,
+    }
+}
+
 fn ec_group(oid: &[u8]) -> Result<EcGroup, CryptoError> {
     let nid = curve_nid(oid).ok_or_else(|| crypto_error!("unsupported OpenPGP ECDSA curve"))?;
     Ok(EcGroup::from_curve_name(nid)?)
@@ -478,7 +489,8 @@ pub(super) fn x25519_shared(
     let mut deriver = Deriver::new(private)?;
     deriver.set_peer(&peer)?;
     let shared = Zeroizing::new(deriver.derive_to_vec()?);
-    if shared.iter().all(|byte| *byte == 0) {
+    // Accumulate over every octet: no early exit that would time the secret.
+    if shared.iter().fold(0_u8, |acc, byte| acc | byte) == 0 {
         crypto_bail!("invalid X25519 public key");
     }
     Ok(shared)

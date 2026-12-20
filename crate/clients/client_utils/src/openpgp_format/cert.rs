@@ -95,9 +95,21 @@ impl Cert {
         let blocks = armor::decode(input)?;
         let binary: Zeroizing<Vec<u8>> = match blocks.as_slice() {
             [single] => single.data.clone(),
-            many => Zeroizing::new(many.iter().flat_map(|b| b.data.iter().copied()).collect()),
+            many => {
+                // Sized once: a growing `Zeroizing<Vec>` leaves unwiped secret copies behind.
+                let mut joined =
+                    Zeroizing::new(Vec::with_capacity(many.iter().map(|b| b.data.len()).sum()));
+                for block in many {
+                    joined.extend_from_slice(&block.data);
+                }
+                joined
+            }
         };
-        let packets = parse_packets(&binary)?;
+        // RFC 9580 §5.8 / §5.14: Marker and Padding packets MUST be ignored when received.
+        let packets: Vec<Packet> = parse_packets(&binary)?
+            .into_iter()
+            .filter(|p| !matches!(p.tag, Tag::Marker | Tag::Padding))
+            .collect();
         let starts: Vec<usize> = packets
             .iter()
             .enumerate()
@@ -188,6 +200,7 @@ impl Cert {
                     target = Target::Subkey(cert.subkeys.len() - 1);
                 }
                 Tag::PublicKey | Tag::SecretKey => return Err(OpenPgpFormatError::MultipleKeys),
+                Tag::Marker | Tag::Padding => {}
                 _ => return Err(malformed("unexpected packet in a transferable key")),
             }
         }
@@ -386,6 +399,17 @@ mod tests {
             .into_iter()
             .map(|n| (n.clone(), fixture(&n)))
             .collect()
+    }
+
+    /// RFC 9580 §10.1.1: a v6 certificate may end with Padding; a Marker may appear anywhere.
+    #[test]
+    fn marker_and_padding_packets_are_ignored() {
+        let original = Cert::from_bytes(&fixture("rpgp_v6_secret.asc")).expect("parse");
+        let mut input = Vec::new();
+        write_packet(&mut input, Tag::Marker, b"PGP").expect("marker");
+        input.extend_from_slice(&original.to_binary().expect("binary"));
+        write_packet(&mut input, Tag::Padding, &[0x55; 32]).expect("padding");
+        assert_eq!(Cert::from_bytes(&input).expect("padded cert"), original);
     }
 
     /// A certificate with an absurd number of subkeys is refused instead of costing seconds per use.
@@ -632,18 +656,19 @@ mod tests {
     }
 
     #[test]
-    fn tampered_armor_crc_is_rejected() {
+    fn tampered_armor_crc_is_ignored() {
         let armored = String::from_utf8(fixture("rpgp_ed25519_public.asc")).expect("utf8");
         let crc_line = armored
             .lines()
             .rev()
             .find(|l| l.starts_with('='))
             .expect("crc");
+        // RFC 9580 §6.1: an object whose CRC-24 does not match MUST NOT be rejected.
         let tampered = armored.replace(crc_line, "=AAAA");
-        assert!(matches!(
-            Cert::from_bytes(tampered.as_bytes()),
-            Err(OpenPgpFormatError::Armor(_))
-        ));
+        assert_eq!(
+            Cert::from_bytes(tampered.as_bytes()).expect("tampered crc"),
+            Cert::from_bytes(armored.as_bytes()).expect("original")
+        );
         let blocks = decode(armored.as_bytes()).expect("original");
         assert_eq!(blocks[0].kind, Some(ArmorKind::PublicKey));
     }

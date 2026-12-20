@@ -2,8 +2,9 @@
 //! lines.
 //!
 //! Decoding is tolerant of what real tools emit (text before the block, `Version:`/`Comment:`
-//! headers, CRLF, a missing blank line, several concatenated blocks, a missing checksum) but a
-//! checksum that is present must match. Input that does not look armored (first non-blank
+//! headers, CRLF, a missing blank line, several concatenated blocks, a missing checksum). A
+//! checksum line is skipped unchecked: RFC 9580 §6.1 says a receiver MUST NOT reject an object
+//! whose CRC-24 does not match. Input that does not look armored (first non-blank
 //! octet has the high bit set, as every packet header does, or no `BEGIN PGP` line exists) passes
 //! through untouched.
 
@@ -127,7 +128,7 @@ pub fn encode(kind: ArmorKind, data: &[u8], headers: &[(&str, &str)]) -> String 
 ///
 /// # Errors
 /// Fails on an unsupported block type, a missing `END` line or one that does not match the
-/// `BEGIN` line, invalid base64, data after the checksum line, a checksum mismatch or text input
+/// `BEGIN` line, invalid base64, data after the checksum line or text input
 /// larger than [`MAX_ARMOR_SIZE`]. Binary input is not bounded here: its size is the caller's.
 pub fn decode(input: &[u8]) -> Result<Vec<ArmorBlock>> {
     let passthrough = || {
@@ -149,6 +150,10 @@ pub fn decode(input: &[u8]) -> Result<Vec<ArmorBlock>> {
     }
     let mut lines = input.split(|b| *b == b'\n').map(<[u8]>::trim_ascii);
     let mut blocks = Vec::new();
+    // One buffer for every block, sized once to the whole input: a growing `Zeroizing<Vec>` leaves
+    // unwiped copies of a private key's base64 behind, and one buffer per block would wipe (on
+    // drop) the full capacity once per block.
+    let mut base64_text = Zeroizing::new(Vec::<u8>::with_capacity(input.len()));
     while let Some(line) = lines.next() {
         let Some(label) = line
             .strip_prefix(b"-----BEGIN PGP ")
@@ -156,7 +161,11 @@ pub fn decode(input: &[u8]) -> Result<Vec<ArmorBlock>> {
         else {
             continue; // text before/between blocks
         };
-        blocks.push(decode_block(ArmorKind::from_label(label)?, &mut lines)?);
+        blocks.push(decode_block(
+            ArmorKind::from_label(label)?,
+            &mut lines,
+            &mut base64_text,
+        )?);
     }
     if blocks.is_empty() {
         // Not armor at all: the caller's packet parser reports what is wrong with it.
@@ -165,14 +174,16 @@ pub fn decode(input: &[u8]) -> Result<Vec<ArmorBlock>> {
     Ok(blocks)
 }
 
-/// Decode the lines following a `BEGIN` line up to its `END` line.
+/// Decode the lines following a `BEGIN` line up to its `END` line, collecting the base64 text in
+/// the caller's `base64_text` buffer (cleared first; the caller wipes it on drop).
 fn decode_block<'a>(
     kind: ArmorKind,
     lines: &mut impl Iterator<Item = &'a [u8]>,
+    base64_text: &mut Vec<u8>,
 ) -> Result<ArmorBlock> {
+    base64_text.clear();
     let mut headers = Vec::new();
-    let mut base64_text = Zeroizing::new(Vec::<u8>::new());
-    let mut checksum: Option<Vec<u8>> = None;
+    let mut checksum_seen = false;
     let mut in_headers = true;
     let mut ended = false;
     for line in lines {
@@ -198,15 +209,11 @@ fn decode_block<'a>(
             ended = true;
             break;
         }
-        if checksum.is_some() {
+        if checksum_seen {
             return Err(armor_error("data after the armor checksum"));
         }
-        if let Some(crc_text) = line.strip_prefix(b"=") {
-            checksum = Some(
-                BASE64
-                    .decode(crc_text)
-                    .map_err(|_e| armor_error("invalid armor checksum encoding"))?,
-            );
+        if line.starts_with(b"=") {
+            checksum_seen = true;
             continue;
         }
         if base64_text.len().saturating_add(line.len()) > MAX_ARMOR_SIZE {
@@ -222,12 +229,6 @@ fn decode_block<'a>(
             .decode(&*base64_text)
             .map_err(|_e| armor_error("invalid base64 in armor"))?,
     );
-    if let Some(expected) = checksum {
-        let actual = crc24(&data).to_be_bytes();
-        if actual.get(1..) != Some(expected.as_slice()) {
-            return Err(armor_error("armor CRC-24 mismatch"));
-        }
-    }
     Ok(ArmorBlock {
         kind: Some(kind),
         headers,
@@ -287,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn crc_is_optional_but_verified_when_present() {
+    fn crc_is_optional_and_a_mismatch_is_ignored() {
         let armored = encode(ArmorKind::Message, b"payload!", &[]);
         let no_crc = armored
             .lines()
@@ -300,9 +301,16 @@ mod tests {
             .lines()
             .find(|l| l.starts_with('='))
             .expect("crc line");
-        let tampered = armored.replace(crc_line, "=AAAA");
+        // RFC 9580 §6.1: a receiver MUST NOT reject an object whose CRC-24 does not match.
+        for footer in ["=AAAA", "=!!!!"] {
+            let tampered = armored.replace(crc_line, footer);
+            let blocks = decode(tampered.as_bytes()).expect("mismatched crc");
+            assert_eq!(blocks[0].data.as_slice(), b"payload!");
+        }
+
+        let trailing = armored.replace(crc_line, &format!("{crc_line}\nQUJD"));
         assert!(matches!(
-            decode(tampered.as_bytes()),
+            decode(trailing.as_bytes()),
             Err(OpenPgpFormatError::Armor(_))
         ));
     }

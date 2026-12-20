@@ -55,13 +55,13 @@ fn box_key(sk: &PKey<Private>, pk: &PKey<Public>) -> Result<Zeroizing<[u8; 32]>,
     let mut deriver = Deriver::new(sk)?;
     deriver.set_peer(pk)?;
     let shared = Zeroizing::new(deriver.derive_to_vec()?);
-    // A low-order peer point yields an all-zero secret: refuse it rather than derive a key from it.
-    if shared.iter().all(|byte| *byte == 0) {
-        crypto_bail!("invalid X25519 public key");
-    }
     let shared: &[u8; 32] = shared.as_slice().try_into().map_err(|e| {
         CryptoError::Default(format!("unexpected X25519 shared secret length: {e}"))
     })?;
+    // A low-order peer point yields an all-zero secret: refuse it rather than derive a key from it.
+    if openssl::memcmp::eq(shared, &[0_u8; 32]) {
+        crypto_bail!("invalid X25519 public key");
+    }
     let key = salsa20::hsalsa::<U10>(
         GenericArray::from_slice(shared),
         &GenericArray::<u8, U16>::default(),

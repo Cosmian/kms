@@ -84,6 +84,34 @@ fn candidates<'s>(
     selected.into_iter()
 }
 
+/// Whether [`candidates`] with the per-component cap leaves some of `sigs` uninspected.
+fn over_cap<'s>(
+    issuer: Option<&Issuer>,
+    sigs: impl IntoIterator<Item = &'s Signature>,
+    keep: impl Fn(&Signature) -> bool,
+) -> bool {
+    sigs.into_iter()
+        .filter(|sig| keep(sig) && issuer.is_none_or(|issuer| issuer.may_have_signed(sig)))
+        .nth(MAX_SIGNATURES_PER_COMPONENT)
+        .is_some()
+}
+
+/// Whether the revocation signatures of type `kind` in `sigs` revoke the component signed over
+/// `data`. Fails closed: more revocations than the cap count as a revocation, since an uninspected
+/// one could be genuine (a component has at most one or two).
+fn is_revoked(
+    issuer: Option<&Issuer>,
+    primary: &PublicKeyPacket,
+    sigs: &[Signature],
+    kind: SignatureType,
+    data: &[u8],
+) -> bool {
+    let keep = |sig: &Signature| sig.sig_type() == kind;
+    over_cap(issuer, sigs, keep)
+        || candidates(issuer, sigs, MAX_SIGNATURES_PER_COMPONENT, keep)
+            .any(|sig| verify_revocation(sig, primary, &[data]))
+}
+
 /// Subkeys of `cert` that are usable now, paired with the Key Flags of their newest Subkey
 /// Binding signature that verifies against the primary key (RFC 9580 Section 10.1.3). A binding
 /// that flags the subkey for signing only counts if its embedded Primary Key Binding signature
@@ -103,14 +131,13 @@ pub(super) fn bound_subkeys(cert: &Cert) -> Vec<(&Subkey, KeyFlags)> {
             let sub_issuer = Issuer::of(sub);
             let binding_data = Cert::subkey_binding_preimage(primary, sub).ok()?;
             let back_data = Cert::primary_key_binding_preimage(primary, sub).ok()?;
-            if candidates(
+            if is_revoked(
                 primary_issuer.as_ref(),
+                primary,
                 &subkey.signatures,
-                MAX_SIGNATURES_PER_COMPONENT,
-                |sig| sig.sig_type() == SignatureType::SubkeyRevocation,
-            )
-            .any(|sig| verify_revocation(sig, primary, &[&binding_data]))
-            {
+                SignatureType::SubkeyRevocation,
+                &binding_data,
+            ) {
                 return None;
             }
             let binding = candidates(
@@ -137,71 +164,86 @@ pub(super) fn bound_subkeys(cert: &Cert) -> Vec<(&Subkey, KeyFlags)> {
         .collect()
 }
 
+/// The inspected signatures of one primary-key component that satisfy `keep` and verify over
+/// `data`, or `None` when the cap left some uninspected and none of the inspected verifies: an
+/// older uninspected one could then be the newest valid self-signature.
+fn verified_self_signatures<'s>(
+    issuer: Option<&Issuer>,
+    primary: &PublicKeyPacket,
+    sigs: &'s [Signature],
+    data: Option<&[u8]>,
+    keep: impl Fn(&Signature) -> bool,
+) -> Option<Vec<&'s Signature>> {
+    let verified: Vec<&Signature> = candidates(issuer, sigs, MAX_SIGNATURES_PER_COMPONENT, &keep)
+        .filter(|sig| data.is_some_and(|data| verify_signature(sig, primary, &[data])))
+        .collect();
+    (!verified.is_empty() || !over_cap(issuer, sigs, keep)).then_some(verified)
+}
+
 /// Direct-key and User ID self-signatures over the primary key that verify against it (bounded
 /// like [`bound_subkeys`]: [`MAX_USER_IDS`] User IDs, [`MAX_SIGNATURES_PER_COMPONENT`] each).
-fn primary_self_signatures(cert: &Cert) -> Vec<&Signature> {
+///
+/// `None` when the caps hide a self-signature that could be the newest one (more than
+/// [`MAX_USER_IDS`] User IDs, or a component over the signature cap with none verified): expiry
+/// and Key Flags cannot be decided, so callers fail closed.
+fn primary_self_signatures(cert: &Cert) -> Option<Vec<&Signature>> {
+    if cert.user_ids.len() > MAX_USER_IDS {
+        return None;
+    }
     let primary = &cert.primary.public;
     let issuer = Issuer::of(primary);
     let issuer = issuer.as_ref();
     let direct = Cert::direct_key_preimage(primary).ok();
-    let direct_sigs = candidates(
+    let mut verified = verified_self_signatures(
         issuer,
+        primary,
         &cert.direct_signatures,
-        MAX_SIGNATURES_PER_COMPONENT,
+        direct.as_deref(),
         |sig| sig.sig_type() == SignatureType::DirectKey,
-    )
-    .filter(|sig| {
-        direct
-            .as_ref()
-            .is_some_and(|data| verify_signature(sig, primary, &[data]))
-    });
-    let certifications = cert
-        .user_ids
-        .iter()
-        .take(MAX_USER_IDS)
-        .flat_map(move |user| {
-            let data = Cert::certification_preimage(primary, &user.user_id).ok();
-            candidates(
-                issuer,
-                &user.signatures,
-                MAX_SIGNATURES_PER_COMPONENT,
-                |sig| {
-                    matches!(
-                        sig.sig_type(),
-                        SignatureType::GenericCertification
-                            | SignatureType::PersonaCertification
-                            | SignatureType::CasualCertification
-                            | SignatureType::PositiveCertification
-                    )
-                },
-            )
-            .filter(move |sig| {
-                data.as_ref()
-                    .is_some_and(|data| verify_signature(sig, primary, &[data]))
-            })
-            .collect::<Vec<_>>()
-        });
-    direct_sigs.chain(certifications).collect()
+    )?;
+    for user in &cert.user_ids {
+        let data = Cert::certification_preimage(primary, &user.user_id).ok();
+        verified.extend(verified_self_signatures(
+            issuer,
+            primary,
+            &user.signatures,
+            data.as_deref(),
+            |sig| {
+                matches!(
+                    sig.sig_type(),
+                    SignatureType::GenericCertification
+                        | SignatureType::PersonaCertification
+                        | SignatureType::CasualCertification
+                        | SignatureType::PositiveCertification
+                )
+            },
+        )?);
+    }
+    Some(verified)
 }
 
 /// Errors if the primary key revoked itself (type 0x20, RFC 9580 Section 5.2.1.11) or is past the
 /// Key Expiration Time of its newest self-signature (RFC 9580 Section 5.2.3.13): no component of
-/// such a certificate may be used.
+/// such a certificate may be used. Fails closed when the verification caps leave a revocation or
+/// the newest self-signature undecided.
 pub(super) fn check_certificate_valid(cert: &Cert) -> Result<(), CryptoError> {
     let primary = &cert.primary.public;
     let issuer = Issuer::of(primary);
     if let Ok(data) = Cert::direct_key_preimage(primary)
-        && candidates(
+        && is_revoked(
             issuer.as_ref(),
+            primary,
             &cert.direct_signatures,
-            MAX_SIGNATURES_PER_COMPONENT,
-            |sig| sig.sig_type() == SignatureType::KeyRevocation,
+            SignatureType::KeyRevocation,
+            &data,
         )
-        .any(|sig| verify_revocation(sig, primary, &[&data]))
     {
         crypto_bail!("OpenPGP certificate is revoked");
     }
-    if primary_self_signatures(cert)
+    let Some(self_signatures) = primary_self_signatures(cert) else {
+        crypto_bail!("OpenPGP certificate has too many user IDs or self-signatures to validate");
+    };
+    if self_signatures
         .into_iter()
         .max_by_key(|sig| sig.creation_time())
         .is_some_and(|sig| is_expired(primary.created, sig))
@@ -215,7 +257,20 @@ pub(super) fn check_certificate_valid(cert: &Cert) -> Result<(), CryptoError> {
 fn primary_key_can_encrypt(cert: &Cert) -> bool {
     primary_self_signatures(cert)
         .into_iter()
+        .flatten()
         .any(|sig| sig.key_flags().is_some_and(KeyFlags::can_encrypt))
+}
+
+/// Whether the primary key may make data signatures: the Key Flags of its newest verified
+/// self-signature that carries them include signing (RFC 9580 Section 5.2.3.29). A primary key
+/// whose self-signatures carry no Key Flags (older keys) is not restricted.
+pub(super) fn primary_key_can_sign(cert: &Cert) -> bool {
+    primary_self_signatures(cert).is_some_and(|sigs| {
+        sigs.into_iter()
+            .filter_map(|sig| Some((sig.creation_time(), sig.key_flags()?)))
+            .max_by_key(|(created, _)| *created)
+            .is_none_or(|(_, flags)| flags.can_sign())
+    })
 }
 
 /// The key a message must be encrypted to: the first valid bound encryption subkey, else the
