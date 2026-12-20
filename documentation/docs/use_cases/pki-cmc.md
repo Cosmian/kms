@@ -56,9 +56,9 @@ It signs every certificate issued through CMC and every response. The same keys 
 | `revokeRequest` control (§6.11) | revokes a certificate issued by the CA, if the caller may revoke it |
 | `transactionId`, `senderNonce` controls (§6.6) | echoed in the response (`recipientNonce` set to the request nonce, a fresh `senderNonce`) |
 
-A **Full PKI Response** carries, for each request, a `statusInfoV2` control (`success` or `failed`
-with a `CMCFailInfo`), the issued certificates and the CA certificate chain. Everything else is
-refused as a whole.
+A **Full PKI Response** carries, for each request, a `statusInfoV2` control (`success`, `failed`
+with a `CMCFailInfo`, or `noSupport` for an externally defined request), the issued certificates
+and the CA certificate chain. Everything else is refused as a whole.
 
 Limits and refusals:
 

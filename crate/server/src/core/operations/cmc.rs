@@ -205,7 +205,8 @@ pub(crate) async fn cmc_process(
                 Err(rejection) => full_response(
                     &ca,
                     &ca_key,
-                    &[],
+                    // the CA itself is added as the signer
+                    ca_chain.get(1..).unwrap_or_default(),
                     &ResponseBody {
                         sender_nonce: Some(&nonce),
                         statuses: vec![failure(vec![1], &rejection)],
