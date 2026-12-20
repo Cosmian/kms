@@ -39,6 +39,8 @@ test("a new search goes back to page 1, in the request and in the pagination", a
     await screen.findByText("cert-50");
     expect(activePage()).toBe("2");
 
+    // Rows render before the loading flag clears; a click on a loading antd Button is ignored.
+    await waitFor(() => expect(search).not.toHaveClass("ant-btn-loading"));
     fireEvent.click(search);
     await screen.findByText("cert-0");
     await waitFor(() => expect(activePage()).toBe("1"));
