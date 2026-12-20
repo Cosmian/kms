@@ -324,6 +324,7 @@ fn ineligibility_reason(operation: KmipOperation, owm: &ObjectWithMetadata) -> O
         ],
         KmipOperation::Sign => &[ObjectType::PrivateKey, ObjectType::PGPKey],
         KmipOperation::SignatureVerify => &[
+            ObjectType::Certificate,
             ObjectType::PublicKey,
             ObjectType::PrivateKey,
             ObjectType::PGPKey,

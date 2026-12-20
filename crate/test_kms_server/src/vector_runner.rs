@@ -4528,6 +4528,16 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_spec_signature_verify_certificate_without_verify_usage()
+    -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/negative/signature_verify/certificate_without_verify_usage",
+        )
+        .await
+    }
+
+    #[tokio::test]
     async fn test_neg_spec_validate_item_not_found() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/validate/item_not_found").await

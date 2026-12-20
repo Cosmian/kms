@@ -4,13 +4,14 @@
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{
-            ErrorReason, KeyWrapType, PaddingMethod, RevocationReason, RevocationReasonCode, State,
+            CryptographicUsageMask, ErrorReason, KeyWrapType, PaddingMethod, RevocationReason,
+            RevocationReasonCode, State,
         },
         kmip_2_1::{
             extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
-            kmip_attributes::Attributes,
+            kmip_attributes::{Attribute, Attributes},
             kmip_data_structures::KeyWrappingSpecification,
-            kmip_operations::{Certify, Encrypt, Get, Revoke, Sign, SignatureVerify},
+            kmip_operations::{Certify, Encrypt, Get, Revoke, SetAttribute, Sign, SignatureVerify},
             kmip_types::{
                 CertificateAttributes, CryptographicAlgorithm, CryptographicParameters,
                 EncodingOption, EncryptionKeyInformation, UniqueIdentifier, ValidityIndicator,
@@ -217,7 +218,7 @@ async fn test_signature_verify_with_certificate() -> KResult<()> {
         signature_data: signature.clone(),
         ..SignatureVerify::default()
     };
-    let valid = kms.signature_verify(verify(data), &owner).await?;
+    let valid = kms.signature_verify(verify(data.clone()), &owner).await?;
     assert_eq!(valid.validity_indicator, Some(ValidityIndicator::Valid));
     let tampered = kms
         .signature_verify(verify(b"the message both ends sigN".to_vec()), &owner)
@@ -225,6 +226,28 @@ async fn test_signature_verify_with_certificate() -> KResult<()> {
     assert_eq!(
         tampered.validity_indicator,
         Some(ValidityIndicator::Invalid)
+    );
+
+    // A certificate is a Signature Verify object type: one whose usage mask lacks Verify is
+    // refused for its mask, not its type.
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(UniqueIdentifier::TextString(cert_id.clone())),
+            new_attribute: Attribute::CryptographicUsageMask(CryptographicUsageMask::Encrypt),
+        },
+        &owner,
+    )
+    .await?;
+    let err = kms
+        .signature_verify(verify(data), &owner)
+        .await
+        .expect_err("a certificate without the Verify usage must not verify");
+    assert!(
+        matches!(
+            err,
+            KmsError::Kmip21Error(ErrorReason::Incompatible_Cryptographic_Usage_Mask, _)
+        ),
+        "{err:?}"
     );
     Ok(())
 }
