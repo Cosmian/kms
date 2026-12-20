@@ -13,13 +13,19 @@ mod dispatcher;
 use std::{
     fmt,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
 };
 
 use cosmian_kms_access::events::{CreateEventSubscription, EventType};
-use cosmian_kms_server_database::reexport::cosmian_kms_interfaces::ObjectWithMetadata;
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::kmip_2_1::{
+        extra::tagging::SYSTEM_TAG_PUBLIC_KEY, kmip_operations::ReKeyKeyPairResponse,
+        kmip_types::LinkType,
+    },
+    cosmian_kms_interfaces::ObjectWithMetadata,
+};
 use cosmian_logger::warn;
 #[cfg(test)]
 pub(crate) use delivery::sign;
@@ -30,7 +36,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     config::{EventsConfig, EventsParams},
-    core::KMS,
+    core::{KMS, uid_utils::ObjectHandle},
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -105,9 +111,21 @@ impl KMS {
         actor: &UserId,
         details: &[(&str, String)],
     ) {
-        let Some(bus) = self.events.get() else {
-            return;
-        };
+        let draft = self.capture_event(event_type, uid, actor, details).await;
+        self.publish_prepared(draft);
+    }
+
+    /// Read the object type, algorithm and tags of `uid` now, for an event queued later with
+    /// [`KMS::publish_prepared`], e.g. once the object is deleted and they are unreadable.
+    /// `None` when events are disabled.
+    pub(crate) async fn capture_event(
+        &self,
+        event_type: EventType,
+        uid: &impl fmt::Display,
+        actor: &UserId,
+        details: &[(&str, String)],
+    ) -> Option<EventDraft> {
+        self.events.get()?;
         let uid = uid.to_string();
         let (object_type, algorithm) = match self.database.retrieve_state(&uid).await {
             Ok(Some((_state, attributes))) => (
@@ -122,7 +140,7 @@ impl KMS {
             .await
             .ok()
             .map(|tags| tags.into_iter().collect());
-        bus.publish(EventDraft {
+        Some(EventDraft {
             event_type,
             uid,
             actor: Some(actor.to_string()),
@@ -133,7 +151,7 @@ impl KMS {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), Value::from(v.as_str())))
                 .collect(),
-        });
+        })
     }
 }
 
@@ -147,7 +165,13 @@ impl KMS {
         actor: &UserId,
     ) -> Option<EventDraft> {
         self.events.get()?;
-        let tags = self.database.retrieve_tags(owm.id()).await.ok()?;
+        // A failed tag read must not drop the event: the dispatcher leaves `tags` out.
+        let tags = self
+            .database
+            .retrieve_tags(owm.id())
+            .await
+            .ok()
+            .map(|tags| tags.into_iter().collect());
         Some(EventDraft {
             event_type,
             uid: owm.id().to_owned(),
@@ -157,17 +181,86 @@ impl KMS {
                 .attributes()
                 .cryptographic_algorithm
                 .map(|a| format!("{a:?}")),
-            tags: Some(tags.into_iter().collect()),
+            tags,
             details: Map::new(),
         })
     }
 
-    /// Queue an event captured by [`KMS::prepare_event`].
-    pub(crate) fn publish_prepared(&self, draft: Option<EventDraft>) {
-        if let (Some(bus), Some(draft)) = (self.events.get(), draft) {
-            bus.publish(draft);
+    /// Queue `rotated` for both keys of a re-keyed pair, each with `replaces` set to the key it
+    /// replaces: the `ReplacedObjectLink` of the new key or, for an HSM pair (no stored links),
+    /// `replaced_private` and its public key `<uid>_pk`. `details` are added to both events.
+    pub(crate) async fn publish_keypair_rotated(
+        &self,
+        response: &ReKeyKeyPairResponse,
+        replaced_private: Option<&str>,
+        user: &UserId,
+        details: &[(&str, String)],
+    ) {
+        if self.events.get().is_none() {
+            return;
+        }
+        let hsm_public = replaced_private
+            .filter(|uid| ObjectHandle::from(*uid).is_hsm())
+            .map(|uid| format!("{uid}{SYSTEM_TAG_PUBLIC_KEY}"));
+        for (new_uid, fallback) in [
+            (
+                &response.private_key_unique_identifier,
+                replaced_private.map(str::to_owned),
+            ),
+            (&response.public_key_unique_identifier, hsm_public),
+        ] {
+            let new_uid = new_uid.to_string();
+            let replaces = match self.database.retrieve_state(&new_uid).await {
+                Ok(Some((_state, attributes))) => attributes
+                    .get_link(LinkType::ReplacedObjectLink)
+                    .map(|link| link.to_string()),
+                _ => None,
+            }
+            .or(fallback);
+            let mut all = details.to_vec();
+            all.extend(replaces.map(|uid| ("replaces", uid)));
+            self.publish_event(EventType::Rotated, &new_uid, user, &all)
+                .await;
         }
     }
+
+    /// Queue an event captured by [`KMS::prepare_event`] or [`KMS::capture_event`]. Inside
+    /// [`hold`], the event is kept until the batch outcome is known.
+    pub(crate) fn publish_prepared(&self, draft: Option<EventDraft>) {
+        let (Some(bus), Some(draft)) = (self.events.get(), draft) else {
+            return;
+        };
+        match HELD.try_with(Arc::clone) {
+            Ok(held) => held
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(draft),
+            Err(_) => bus.publish(draft),
+        }
+    }
+
+    /// Queue the events kept by [`hold`].
+    pub(crate) fn release_held_events(&self, held: &HeldEvents) {
+        let drafts = std::mem::take(&mut *held.lock().unwrap_or_else(PoisonError::into_inner));
+        if let Some(bus) = self.events.get() {
+            for draft in drafts {
+                bus.publish(draft);
+            }
+        }
+    }
+}
+
+/// Events kept back while one item of an Undo batch runs.
+pub(crate) type HeldEvents = Arc<Mutex<Vec<EventDraft>>>;
+
+tokio::task_local! {
+    static HELD: HeldEvents;
+}
+
+/// Run `future` keeping its events in `held` instead of queuing them: the caller queues them
+/// with [`KMS::release_held_events`] only if the operation is not undone.
+pub(crate) async fn hold<F: Future>(held: HeldEvents, future: F) -> F::Output {
+    HELD.scope(held, future).await
 }
 
 /// Start the dispatcher when events are enabled. Called once, after the KMS is shared.

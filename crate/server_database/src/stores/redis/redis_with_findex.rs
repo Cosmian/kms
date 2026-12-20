@@ -128,10 +128,29 @@ fn gcm_invocations_key(uid: &str) -> String {
     format!("{GCM_INVOCATIONS_KEY_PREFIX}{uid}")
 }
 
-/// Redis hash holding the event subscriptions (field = id, value = JSON row).
+/// Redis hash holding the event subscriptions (field = id, value = sealed JSON row).
 const EVENT_SUBSCRIPTIONS_KEY: &str = "events:subscriptions";
-/// Redis hash holding the event dead letters (field = id, value = JSON row).
+/// Redis hash holding the event dead letters (field = id, value = sealed JSON row).
 const EVENT_DEAD_LETTERS_KEY: &str = "events:dead_letters";
+/// Redis hash holding the rotation warnings already sent (field = object uid, value = sealed
+/// JSON `{threshold_days, warned_at}`).
+const EVENT_EXPIRY_WARNINGS_KEY: &str = "events:expiry_warnings";
+
+/// AAD of a sealed event-hash value: binds it to its hash and field, so a value cannot be
+/// moved to another entry.
+fn event_aad(key: &str, field: &str) -> String {
+    format!("\0{key}\0{field}")
+}
+
+/// Sets field ARGV[1] of hash KEYS[1] to ARGV[3] only if it still holds ARGV[2] (empty: absent).
+/// Returns 1 when set, 0 when another writer changed the field first.
+const HASH_FIELD_CAS_LUA: &str = "
+if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[2] then return 0 end
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+return 1
+";
+
+static HASH_FIELD_CAS_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(HASH_FIELD_CAS_LUA));
 
 /// Returns `true` when an object's state counts toward the live-object total.
 ///
@@ -432,24 +451,54 @@ fn has_requested_uid(uid: &str, attributes: Option<&Attributes>) -> bool {
 }
 
 impl RedisWithFindex {
-    /// `HSET key field value`.
-    async fn hset(&self, key: &str, field: &str, value: &str) -> InterfaceResult<()> {
+    /// `value` sealed under the database key, bound to `key` and `field`.
+    fn seal_event(&self, key: &str, field: &str, value: &serde_json::Value) -> DbResult<Vec<u8>> {
+        self.objects_db.seal(
+            event_aad(key, field).as_bytes(),
+            value.to_string().as_bytes(),
+        )
+    }
+
+    /// Inverse of [`Self::seal_event`]; `None` (logged) when the value does not open or parse.
+    fn open_event(&self, key: &str, field: &str, sealed: &[u8]) -> Option<serde_json::Value> {
+        let plaintext = self
+            .objects_db
+            .open(event_aad(key, field).as_bytes(), sealed)
+            .inspect_err(|e| warn!("Skipping unreadable entry {field} of {key}: {e}"))
+            .ok()?;
+        serde_json::from_slice(&plaintext).ok()
+    }
+
+    /// `HSET key field value`, the JSON value sealed under the database key.
+    async fn hset_sealed(
+        &self,
+        key: &str,
+        field: &str,
+        value: &serde_json::Value,
+    ) -> InterfaceResult<()> {
+        let sealed = self.seal_event(key, field, value)?;
         redis::cmd("HSET")
             .arg(key)
             .arg(field)
-            .arg(value)
+            .arg(sealed)
             .query_async::<()>(&mut self.mgr.clone())
             .await
             .map_err(|e| InterfaceError::Default(format!("Redis HSET {key} failed: {e}")))
     }
 
-    /// `HVALS key`.
-    async fn hvalues(&self, key: &str) -> InterfaceResult<Vec<String>> {
-        redis::cmd("HVALS")
+    /// `HGETALL key`, every value opened; entries that fail to open or parse are skipped.
+    async fn hgetall_sealed(&self, key: &str) -> InterfaceResult<Vec<(String, serde_json::Value)>> {
+        let sealed: HashMap<String, Vec<u8>> = redis::cmd("HGETALL")
             .arg(key)
             .query_async(&mut self.mgr.clone())
             .await
-            .map_err(|e| InterfaceError::Default(format!("Redis HVALS {key} failed: {e}")))
+            .map_err(|e| InterfaceError::Default(format!("Redis HGETALL {key} failed: {e}")))?;
+        Ok(sealed
+            .into_iter()
+            .filter_map(|(field, value)| {
+                Some((field.clone(), self.open_event(key, &field, &value)?))
+            })
+            .collect())
     }
 
     /// `HDEL key field`; whether the field existed.
@@ -466,11 +515,10 @@ impl RedisWithFindex {
     /// All the stored event dead letters, unordered; unreadable entries are skipped.
     async fn event_dead_letters(&self) -> InterfaceResult<Vec<EventDeadLetterRow>> {
         Ok(self
-            .hvalues(EVENT_DEAD_LETTERS_KEY)
+            .hgetall_sealed(EVENT_DEAD_LETTERS_KEY)
             .await?
             .iter()
-            .filter_map(|json| {
-                let v: serde_json::Value = serde_json::from_str(json).ok()?;
+            .filter_map(|(_, v)| {
                 Some(EventDeadLetterRow {
                     id: v.get("id")?.as_str()?.to_owned(),
                     subscription_id: v.get("subscription_id")?.as_str()?.to_owned(),
@@ -2264,18 +2312,17 @@ impl PermissionsStore for RedisWithFindex {
             "owner": row.owner,
             "definition": row.definition,
             "created_at": row.created_at,
-        })
-        .to_string();
-        self.hset(EVENT_SUBSCRIPTIONS_KEY, &row.id, &value).await
+        });
+        self.hset_sealed(EVENT_SUBSCRIPTIONS_KEY, &row.id, &value)
+            .await
     }
 
     async fn list_event_subscriptions(&self) -> InterfaceResult<Vec<EventSubscriptionRow>> {
         let mut rows: Vec<EventSubscriptionRow> = self
-            .hvalues(EVENT_SUBSCRIPTIONS_KEY)
+            .hgetall_sealed(EVENT_SUBSCRIPTIONS_KEY)
             .await?
             .iter()
-            .filter_map(|json| {
-                let v: serde_json::Value = serde_json::from_str(json).ok()?;
+            .filter_map(|(_, v)| {
                 Some(EventSubscriptionRow {
                     id: v.get("id")?.as_str()?.to_owned(),
                     owner: v.get("owner")?.as_str()?.to_owned(),
@@ -2309,9 +2356,9 @@ impl PermissionsStore for RedisWithFindex {
             "attempts": row.attempts,
             "last_error": row.last_error,
             "failed_at": row.failed_at,
-        })
-        .to_string();
-        self.hset(EVENT_DEAD_LETTERS_KEY, &row.id, &value).await?;
+        });
+        self.hset_sealed(EVENT_DEAD_LETTERS_KEY, &row.id, &value)
+            .await?;
         // Housekeeping only: a failed purge must not lose the dead letter just written.
         match self.event_dead_letters().await {
             Ok(letters) => {
@@ -2338,6 +2385,66 @@ impl PermissionsStore for RedisWithFindex {
 
     async fn delete_event_dead_letter(&self, id: &str) -> InterfaceResult<bool> {
         self.hdel(EVENT_DEAD_LETTERS_KEY, id).await
+    }
+
+    async fn claim_expiry_warning(
+        &self,
+        uid: &str,
+        threshold_days: i64,
+        now: i64,
+        purge_before: i64,
+    ) -> InterfaceResult<bool> {
+        const KEY: &str = EVENT_EXPIRY_WARNINGS_KEY;
+        for (field, v) in self.hgetall_sealed(KEY).await? {
+            if v.get("warned_at")
+                .and_then(serde_json::Value::as_i64)
+                .is_none_or(|t| t < purge_before)
+            {
+                // Housekeeping only: a failed purge must not prevent the claim.
+                if let Err(e) = self.hdel(KEY, &field).await {
+                    warn!("Failed to purge an old expiry warning: {e}");
+                }
+            }
+        }
+        let sealed = self.seal_event(
+            KEY,
+            uid,
+            &serde_json::json!({ "threshold_days": threshold_days, "warned_at": now }),
+        )?;
+        // Compare-and-swap on the sealed bytes: another instance claiming first makes the swap
+        // fail, and the retry then sees its threshold.
+        for attempt in 0..MAX_ATOMIC_CAS_ATTEMPTS {
+            let current: Option<Vec<u8>> = redis::cmd("HGET")
+                .arg(KEY)
+                .arg(uid)
+                .query_async(&mut self.mgr.clone())
+                .await
+                .map_err(|e| InterfaceError::Default(format!("Redis HGET {KEY} failed: {e}")))?;
+            let stored_threshold = current
+                .as_deref()
+                .and_then(|raw| self.open_event(KEY, uid, raw))
+                .and_then(|v| v.get("threshold_days").and_then(serde_json::Value::as_i64));
+            if stored_threshold == Some(threshold_days) {
+                return Ok(false);
+            }
+            let swapped: u8 = HASH_FIELD_CAS_SCRIPT
+                .key(KEY)
+                .arg(uid)
+                .arg(current.unwrap_or_default())
+                .arg(&sealed)
+                .invoke_async(&mut self.mgr.clone())
+                .await
+                .map_err(|e| {
+                    InterfaceError::Default(format!("Failed to claim an expiry warning: {e}"))
+                })?;
+            if swapped == 1 {
+                return Ok(true);
+            }
+            tokio::time::sleep(retry_backoff(attempt)).await;
+        }
+        Err(InterfaceError::Default(format!(
+            "claim of the expiry warning of {uid}: exceeded {MAX_ATOMIC_CAS_ATTEMPTS} retries"
+        )))
     }
 
     async fn activate_crypto_officer_ceremony(
@@ -2554,6 +2661,68 @@ pub(crate) mod tests {
         let record: serde_json::Value =
             serde_json::from_str(&raw.ok_or_else(|| crate::db_error!("ceremony record missing"))?)?;
         assert_eq!(record["sealed"], "");
+        Ok(())
+    }
+
+    /// The values of the event hashes are sealed: neither the webhook URL nor the event body
+    /// nor the warning can be read from Redis, and every value still round-trips.
+    pub(crate) async fn test_db_redis_event_values_are_sealed() -> crate::error::DbResult<()> {
+        use cosmian_kms_interfaces::{EventDeadLetterRow, EventSubscriptionRow};
+
+        use super::{EVENT_DEAD_LETTERS_KEY, EVENT_EXPIRY_WARNINGS_KEY, EVENT_SUBSCRIPTIONS_KEY};
+
+        let mut rng = KmsRng::new().seeded_csrng()?;
+        let master_key = Secret::<REDIS_WITH_FINDEX_MASTER_KEY_LENGTH>::random(&mut rng);
+        let store = RedisWithFindex::instantiate(&get_redis_url(), master_key, false).await?;
+        let id = Uuid::new_v4().to_string();
+        let url = format!("https://hooks.example.com/{id}");
+        let subscription = EventSubscriptionRow {
+            id: id.clone(),
+            owner: "alice".to_owned(),
+            definition: format!(r#"{{"url":"{url}"}}"#),
+            created_at: 1,
+        };
+        let letter = EventDeadLetterRow {
+            id: id.clone(),
+            subscription_id: id.clone(),
+            event: format!(r#"{{"subject":"{url}"}}"#),
+            attempts: 1,
+            last_error: "HTTP 503".to_owned(),
+            failed_at: i64::MAX,
+        };
+        store.insert_event_subscription(&subscription).await?;
+        store.insert_event_dead_letter(&letter, 0).await?;
+        assert!(store.claim_expiry_warning(&id, 30, i64::MAX, 0).await?);
+        for (key, clear) in [
+            (EVENT_SUBSCRIPTIONS_KEY, url.as_str()),
+            (EVENT_DEAD_LETTERS_KEY, url.as_str()),
+            (EVENT_EXPIRY_WARNINGS_KEY, "threshold_days"),
+        ] {
+            let raw: Vec<u8> = redis::cmd("HGET")
+                .arg(key)
+                .arg(&id)
+                .query_async(&mut store.mgr.clone())
+                .await?;
+            assert!(!raw.is_empty(), "{key}: value missing");
+            assert!(
+                !raw.windows(clear.len()).any(|w| w == clear.as_bytes()),
+                "{key}: value stored in clear"
+            );
+        }
+        assert!(
+            store
+                .list_event_subscriptions()
+                .await?
+                .contains(&subscription)
+        );
+        assert!(
+            store
+                .list_event_dead_letters(i64::MAX)
+                .await?
+                .contains(&letter)
+        );
+        assert!(!store.claim_expiry_warning(&id, 30, i64::MAX, 0).await?);
+        assert!(store.delete_event_subscription(&id).await?);
         Ok(())
     }
 

@@ -404,6 +404,7 @@ impl SqlitePool {
             sqlite_query("create-table-cluster-nodes")?,
             sqlite_query("create-table-event_subscriptions")?,
             sqlite_query("create-table-event_dead_letters")?,
+            sqlite_query("create-table-event_expiry_warnings")?,
         ];
         let cleanup = [
             sqlite_query("clean-table-objects")?,
@@ -416,6 +417,7 @@ impl SqlitePool {
             sqlite_query("clean-table-derivation_reservations")?,
             sqlite_query("clean-table-event_subscriptions")?,
             sqlite_query("clean-table-event_dead_letters")?,
+            sqlite_query("clean-table-event_expiry_warnings")?,
         ];
         let purge_gcm_invocations = sqlite_query("purge-orphan-gcm-invocations")?;
         let tombstone_revoked_co = sqlite_query("tombstone-revoked-crypto-officer-activations")?;
@@ -2113,6 +2115,31 @@ impl PermissionsStore for SqlitePool {
             .call(
                 move |c: &mut rusqlite::Connection| -> Result<bool, rusqlite::Error> {
                     Ok(c.execute(sql, rusqlite::params![id])? > 0)
+                },
+            )
+            .await?)
+    }
+
+    async fn claim_expiry_warning(
+        &self,
+        uid: &str,
+        threshold_days: i64,
+        now: i64,
+        purge_before: i64,
+    ) -> InterfaceResult<bool> {
+        let purge_sql: &'static str = sqlite_query("purge-event-expiry-warnings")?;
+        let claim_sql: &'static str = sqlite_query("claim-event-expiry-warning")?;
+        let uid = uid.to_owned();
+        Ok(self
+            .writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<bool, rusqlite::Error> {
+                    let tx = c.transaction()?;
+                    tx.execute(purge_sql, rusqlite::params![purge_before])?;
+                    let claimed =
+                        tx.execute(claim_sql, rusqlite::params![uid, threshold_days, now])? > 0;
+                    tx.commit()?;
+                    Ok(claimed)
                 },
             )
             .await?)

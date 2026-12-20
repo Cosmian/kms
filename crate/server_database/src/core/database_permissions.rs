@@ -245,6 +245,22 @@ impl Database {
     pub async fn delete_event_dead_letter(&self, id: &str) -> DbResult<bool> {
         Ok(self.permissions.delete_event_dead_letter(id).await?)
     }
+
+    /// Claim the rotation warning of `uid` at `threshold_days`: `true` when this instance must
+    /// send it, `false` when it was already claimed with this threshold. Warnings claimed before
+    /// `purge_before` (Unix seconds) are forgotten first.
+    pub async fn claim_expiry_warning(
+        &self,
+        uid: &str,
+        threshold_days: i64,
+        now: i64,
+        purge_before: i64,
+    ) -> DbResult<bool> {
+        Ok(self
+            .permissions
+            .claim_expiry_warning(uid, threshold_days, now, purge_before)
+            .await?)
+    }
 }
 
 /// Private helpers for ceremony record encryption.

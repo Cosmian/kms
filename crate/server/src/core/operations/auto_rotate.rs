@@ -4,12 +4,10 @@
 //! - [`run_auto_rotation`] — iterates keys due for rotation and triggers re-key operations.
 //! - [`dispatch_renewal_warnings`] — sends notifications when keys approach their rotation date.
 
-use std::collections::HashMap;
-
 use cosmian_kms_access::events::EventType;
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     kmip_objects::ObjectType,
-    kmip_operations::{ReCertify, ReKey, ReKeyKeyPair},
+    kmip_operations::{ReCertify, ReKey, ReKeyKeyPair, ReKeyKeyPairResponse},
     kmip_types::UniqueIdentifier,
 };
 use cosmian_logger::{debug, info, warn};
@@ -33,6 +31,10 @@ use crate::{
 /// Ordered ascending so that `.find(|&&t| days <= t)` returns the most specific (smallest)
 /// matching threshold — e.g. a key due in 5 days matches threshold 7, not 30.
 const WARNING_THRESHOLDS_DAYS: [i64; 3] = [1, 7, 30];
+
+/// Age after which a renewal-warning record is purged: longer than a key stays at one
+/// threshold (23 days, from 30 to 7).
+const WARNING_RECORD_RETENTION_DAYS: i64 = 31;
 
 /// Rotate all keys that are past their scheduled rotation time.
 ///
@@ -133,8 +135,9 @@ async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> 
     // own dates.
     let offset = (!handle.is_hsm()).then(|| owm.attributes().rotate_offset.unwrap_or(0));
 
-    // Dispatch to the appropriate KMIP rotation operation and return the new key's UID.
-    let new_uid_result: KResult<String> = match object_type {
+    // Dispatch to the appropriate KMIP rotation operation and return the new key's UID (and
+    // the new pair for a key pair).
+    let new_uid_result: KResult<Rotated> = match object_type {
         ObjectType::SymmetricKey => {
             let request = ReKey {
                 unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
@@ -144,7 +147,7 @@ async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> 
             };
             Box::pin(rekey(kms, request, owner))
                 .await
-                .map(|r| r.unique_identifier.to_string())
+                .map(|r| (r.unique_identifier.to_string(), None))
         }
         ObjectType::PrivateKey => {
             let request = ReKeyKeyPair {
@@ -154,7 +157,7 @@ async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> 
             };
             Box::pin(rekey_keypair(kms, request, owner))
                 .await
-                .map(|r| r.private_key_unique_identifier.to_string())
+                .map(|r| (r.private_key_unique_identifier.to_string(), Some(r)))
         }
         ObjectType::Certificate => {
             let request = ReCertify {
@@ -164,7 +167,7 @@ async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> 
             };
             Box::pin(recertify(kms, request, owner))
                 .await
-                .map(|r| r.unique_identifier.to_string())
+                .map(|r| (r.unique_identifier.to_string(), None))
         }
         // Public keys are rotated atomically as a side-effect of rotating the paired
         // PrivateKey via `rekey_keypair`. Schedule auto-rotation on the PrivateKey instead.
@@ -186,6 +189,9 @@ async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> 
     finish_rotation(kms, uid, owner, &algorithm, old_policy, new_uid_result).await
 }
 
+/// The replacement's UID and, for a key pair, the re-key response.
+type Rotated = (String, Option<ReKeyKeyPairResponse>);
+
 /// Log and count the outcome of a rotation, re-arming the replacement on success.
 async fn finish_rotation(
     kms: &KMS,
@@ -193,7 +199,7 @@ async fn finish_rotation(
     owner: &UserId,
     algorithm: &str,
     old_policy: Option<(i64, Option<i64>)>,
-    new_uid_result: KResult<String>,
+    new_uid_result: KResult<Rotated>,
 ) -> KResult<()> {
     // The rotation commits against the key's version as read, so a concurrent write makes it
     // fail with `Conflict` without persisting anything. If that write was another rotation,
@@ -207,21 +213,24 @@ async fn finish_rotation(
     }
 
     match &new_uid_result {
-        Ok(new_uid) => {
+        Ok((new_uid, pair)) => {
             info!("[auto-rotate] Key {uid} (owner={owner}, algo={algorithm}) rotated successfully");
             if let Some(ref m) = kms.metrics {
                 m.record_key_auto_rotation(uid, algorithm, "success");
             }
-            kms.publish_event(
-                EventType::Rotated,
-                new_uid,
-                owner,
-                &[
-                    ("replaces", uid.to_owned()),
-                    ("automatic", "true".to_owned()),
-                ],
-            )
-            .await;
+            let automatic = [("automatic", "true".to_owned())];
+            if let Some(pair) = pair {
+                kms.publish_keypair_rotated(pair, Some(uid), owner, &automatic)
+                    .await;
+            } else {
+                kms.publish_event(
+                    EventType::Rotated,
+                    new_uid,
+                    owner,
+                    &[("replaces", uid.to_owned()), automatic[0].clone()],
+                )
+                .await;
+            }
             // Re-arm the replacement key with the original rotation policy so that
             // auto-rotation continues indefinitely without operator intervention.
             // `set_rotation_metadata_from` zeroes `rotate_interval` to prevent
@@ -292,15 +301,14 @@ async fn rearm_rotation_policy(
 /// [`WARNING_THRESHOLDS_DAYS`] days, an `info!` event is emitted at the
 /// most urgent matching threshold and an `OTel` counter is incremented.
 ///
-/// Deduplication is handled by the caller-supplied `warned` map, which persists
-/// across cron ticks (owned by `spawn_auto_rotation_cron`).  An entry
-/// `uid → threshold` is inserted after each warning; if the same uid already
-/// maps to the same threshold the warning is skipped.  When a key is rotated its
-/// old UID is deactivated and disappears from future query results, so stale
-/// entries never cause problems.  On server restart the map is empty; at most one
-/// extra warning fires per key per restart, which is harmless.
-pub(crate) async fn dispatch_renewal_warnings(kms: &KMS, warned: &mut HashMap<String, i64>) {
+/// Deduplication is stored in the database (`claim_expiry_warning`), so a restart or the next
+/// run on another instance does not send a `(uid, threshold)` warning twice. A key stays at
+/// most 23 days at one threshold, so records older than [`WARNING_RECORD_RETENTION_DAYS`]
+/// (keys rotated or no longer scheduled) are purged.
+pub(crate) async fn dispatch_renewal_warnings(kms: &KMS) {
     let now = time::OffsetDateTime::now_utc();
+    let now_ts = now.unix_timestamp();
+    let purge_before = now_ts - WARNING_RECORD_RETENTION_DAYS * 86_400;
     let max_horizon = WARNING_THRESHOLDS_DAYS.iter().copied().max().unwrap_or(30);
     let horizon = now + time::Duration::days(max_horizon);
 
@@ -335,11 +343,19 @@ pub(crate) async fn dispatch_renewal_warnings(kms: &KMS, warned: &mut HashMap<St
             continue;
         };
 
-        // Deduplication: skip if this (uid, threshold) pair was already warned in this
-        // process run. The `warned` map is owned by the cron scheduler and survives
-        // across ticks, preventing log flooding when the interval is short.
-        if warned.get(uid.as_str()).copied() == Some(threshold) {
-            continue;
+        // Deduplication: skip if this (uid, threshold) pair was already warned, by this
+        // instance or another one. Without the record, skip rather than flood.
+        match kms
+            .database
+            .claim_expiry_warning(uid, threshold, now_ts, purge_before)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                warn!("[auto-rotate] Cannot record the renewal warning of {uid}: {e}");
+                continue;
+            }
         }
 
         let algorithm = attrs
@@ -365,8 +381,6 @@ pub(crate) async fn dispatch_renewal_warnings(kms: &KMS, warned: &mut HashMap<St
             ],
         )
         .await;
-
-        warned.insert(uid.clone(), threshold);
     }
 }
 
@@ -678,7 +692,7 @@ mod tests {
         }
 
         run_auto_rotation(&kms).await;
-        dispatch_renewal_warnings(&kms, &mut std::collections::HashMap::new()).await;
+        dispatch_renewal_warnings(&kms).await;
 
         for uid in uids {
             let owm = kms
@@ -1219,23 +1233,25 @@ mod tests {
             .await
             .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?;
 
-        let mut warned = std::collections::HashMap::new();
+        // A claim that returns `false` proves the warning was already recorded.
+        let claim = |threshold: i64| {
+            let kms = &kms;
+            let uid = uid.clone();
+            async move {
+                kms.database
+                    .claim_expiry_warning(&uid, threshold, now.unix_timestamp(), 0)
+                    .await
+                    .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))
+            }
+        };
 
-        // First call: warning must be emitted and recorded in `warned`.
-        dispatch_renewal_warnings(&kms, &mut warned).await;
-        assert_eq!(
-            warned.get(uid.as_str()).copied(),
-            Some(7),
-            "warned map must record threshold 7 after the first call"
-        );
+        // First call: the warning is emitted and recorded at threshold 7.
+        dispatch_renewal_warnings(&kms).await;
+        assert!(!claim(7).await?, "threshold 7 must be recorded");
 
-        // Second call at the same threshold: must be deduplicated — `warned` stays unchanged.
-        dispatch_renewal_warnings(&kms, &mut warned).await;
-        assert_eq!(
-            warned.get(uid.as_str()).copied(),
-            Some(7),
-            "warned map must remain at threshold 7 (dedup suppressed second warning)"
-        );
+        // Second call (a restart or another instance would do the same): still recorded once.
+        dispatch_renewal_warnings(&kms).await;
+        assert!(!claim(7).await?, "threshold 7 must stay recorded");
 
         // Manually advance to within 1 day by updating initial_date.
         let owm = kms
@@ -1251,13 +1267,9 @@ mod tests {
             .await
             .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?;
 
-        // Third call: a more urgent threshold (1 day) must fire and update `warned`.
-        dispatch_renewal_warnings(&kms, &mut warned).await;
-        assert_eq!(
-            warned.get(uid.as_str()).copied(),
-            Some(1),
-            "warned map must update to threshold 1 when a more urgent threshold fires"
-        );
+        // Third call: the more urgent threshold (1 day) fires and is recorded.
+        dispatch_renewal_warnings(&kms).await;
+        assert!(!claim(1).await?, "threshold 1 must be recorded");
 
         Ok(())
     }

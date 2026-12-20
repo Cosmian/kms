@@ -1988,6 +1988,7 @@ pub(super) async fn ui_session_revocation_test<DB: PermissionsStore>(db: &DB) ->
 
 /// Subscriptions are stored and listed oldest first; deleting one also deletes its dead
 /// letters; dead letters are listed newest first, bounded by the limit, and purged by age.
+/// A rotation warning is claimed once per threshold and again once purged by age.
 pub(super) async fn event_notifications_test<DB: PermissionsStore>(db: &DB) -> DbResult<()> {
     let now = OffsetDateTime::now_utc().unix_timestamp();
     let tag = Uuid::new_v4().simple().to_string();
@@ -2046,5 +2047,16 @@ pub(super) async fn event_notifications_test<DB: PermissionsStore>(db: &DB) -> D
     assert!(!db.delete_event_dead_letter(&format!("{tag}-d2")).await?);
     assert!(db.delete_event_dead_letter(&format!("{tag}-d3")).await?);
     assert!(db.delete_event_subscription(&subscription(2).id).await?);
+
+    // A rotation warning is claimed once per threshold, and again once purged.
+    let uid = format!("{tag}-key");
+    assert!(db.claim_expiry_warning(&uid, 30, now, now - 100).await?);
+    assert!(
+        !db.claim_expiry_warning(&uid, 30, now + 1, now - 100)
+            .await?
+    );
+    assert!(db.claim_expiry_warning(&uid, 7, now + 2, now - 100).await?);
+    assert!(!db.claim_expiry_warning(&uid, 7, now + 3, now - 100).await?);
+    assert!(db.claim_expiry_warning(&uid, 7, now + 4, now + 3).await?);
     Ok(())
 }

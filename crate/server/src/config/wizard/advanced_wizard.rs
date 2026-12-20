@@ -358,9 +358,9 @@ fn configure_events(theme: &ColorfulTheme) -> KResult<EventsConfig> {
         return Ok(EventsConfig::default());
     }
 
-    let secret: String = Input::with_theme(theme)
+    let secret: String = dialoguer::Password::with_theme(theme)
         .with_prompt("Events signing secret: >=32 random bytes as hex, e.g. `openssl rand -hex 32`")
-        .interact_text()
+        .interact()
         .prompt_err()?;
     let webhook: String = Input::with_theme(theme)
         .with_prompt("Webhook URL receiving every event (blank: use `ckms events` subscriptions)")

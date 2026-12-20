@@ -1,4 +1,4 @@
-use std::{collections::HashMap, future::Future, sync::Arc};
+use std::{future::Future, sync::Arc};
 
 use cosmian_kms_access::audit::{AuditEventDraft, AuditResult, audit_now};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
@@ -33,14 +33,14 @@ fn is_follower_region(kms: &KMS) -> bool {
 
 /// One run of the auto-rotation job. Rotation creates a new key version and a renewal warning is a
 /// notification: run in every region, both would be duplicated, so only the leader region runs them.
-async fn run_auto_rotation_job(kms: &Arc<KMS>, warned: &mut HashMap<String, i64>) {
+async fn run_auto_rotation_job(kms: &Arc<KMS>) {
     if is_follower_region(kms) {
         debug!("[auto-rotate-cron] Skipping auto-rotation on follower region");
         return;
     }
     run_with_cluster_lock(kms, "auto-rotation", || async {
         run_auto_rotation(kms).await;
-        dispatch_renewal_warnings(kms, warned).await;
+        dispatch_renewal_warnings(kms).await;
     })
     .await;
 }
@@ -150,6 +150,11 @@ pub(crate) async fn update_cluster_heartbeat(kms: &Arc<KMS>) {
         Ok(nodes) => {
             if let Some(metrics) = &kms.metrics {
                 metrics.update_cluster_nodes_count(i64::try_from(nodes.len()).unwrap_or(i64::MAX));
+                metrics.update_cluster_leader(
+                    nodes
+                        .iter()
+                        .any(|node| node.node_id == node_id.as_str() && node.is_leader),
+                );
             }
         }
         Err(e) => warn!("[cluster-heartbeat] Failed to list live nodes: {e}"),
@@ -227,13 +232,12 @@ pub fn spawn_auto_rotation_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
 
         rt.block_on(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
-            let mut warned: HashMap<String, i64> = HashMap::new();
             let mut shutdown_rx = shutdown_rx;
             loop {
                 tokio::select! {
                     _ = interval.tick() => {
                         debug!("[auto-rotate-cron] Running scheduled key auto-rotation check");
-                        run_auto_rotation_job(&kms, &mut warned).await;
+                        run_auto_rotation_job(&kms).await;
                     }
                     _ = &mut shutdown_rx => {
                         debug!("[auto-rotate-cron] Shutdown signal received; stopping cron thread");
@@ -766,7 +770,7 @@ pub fn spawn_metrics_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
     reason = "Result-returning tests assert with assert!/assert_eq!"
 )]
 mod tests {
-    use std::{collections::HashMap, time::Duration};
+    use std::time::Duration;
 
     use cosmian_kms_access::audit::{AuditEvent, AuditResult};
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
@@ -831,7 +835,7 @@ mod tests {
             };
             assert!(is_due().await?, "the key must be due before the job runs");
 
-            run_auto_rotation_job(&kms, &mut HashMap::new()).await;
+            run_auto_rotation_job(&kms).await;
 
             assert_eq!(is_due().await?, !rotated, "{role:?}: rotated={rotated}");
         }

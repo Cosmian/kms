@@ -210,4 +210,16 @@ pub trait PermissionsStore {
 
     /// Delete one dead letter; `false` when it does not exist.
     async fn delete_event_dead_letter(&self, id: &str) -> InterfaceResult<bool>;
+
+    /// Record that the rotation warning of `uid` reached `threshold_days`. Returns `true` when
+    /// it was not recorded with this threshold yet (the caller then sends the warning), `false`
+    /// when it already was. The claim is atomic, so two instances never both get `true`.
+    /// Rows warned before `purge_before` (Unix seconds) are deleted first.
+    async fn claim_expiry_warning(
+        &self,
+        uid: &str,
+        threshold_days: i64,
+        now: i64,
+        purge_before: i64,
+    ) -> InterfaceResult<bool>;
 }

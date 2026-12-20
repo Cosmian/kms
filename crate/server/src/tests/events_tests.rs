@@ -14,7 +14,7 @@ use actix_web::{test::TestRequest, web::Data};
 use cosmian_kms_access::events::{
     CreateEventSubscription, CreatedEventSubscription, EventSubscription,
 };
-use cosmian_kms_interfaces::EventSubscriptionRow;
+use cosmian_kms_interfaces::{EventDeadLetterRow, EventSubscriptionRow};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{RevocationReason, RevocationReasonCode},
     kmip_2_1::{
@@ -480,7 +480,8 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
                     .app_data(Data::from($kms.clone()))
                     .service(routes::create_subscription)
                     .service(routes::list_subscriptions)
-                    .service(routes::delete_subscription),
+                    .service(routes::delete_subscription)
+                    .service(routes::delete_dead_letter),
             )
             .await
         };
@@ -494,6 +495,24 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
             })
             .to_request()
     };
+
+    // Events disabled: refused before the role check.
+    let kms = Box::pin(test_kms_with_config(https_clap_config())).await?;
+    let app = app!(kms);
+    let response = actix_web::test::call_service(
+        &app,
+        TestRequest::get().uri("/events/subscriptions").to_request(),
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        actix_web::http::StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let body = actix_web::test::read_body(response).await;
+    assert!(
+        String::from_utf8_lossy(&body).contains("not enabled"),
+        "{body:?}"
+    );
 
     // Not a Crypto Officer.
     let mut conf = events_config(None);
@@ -553,6 +572,38 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
     );
     assert_eq!(
         actix_web::test::call_service(&app, delete()).await.status(),
+        actix_web::http::StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    // A dead letter is deleted once.
+    kms.database
+        .insert_event_dead_letter(
+            &EventDeadLetterRow {
+                id: "dead-letter-1".to_owned(),
+                subscription_id: "config:0".to_owned(),
+                event: "{}".to_owned(),
+                attempts: 3,
+                last_error: "timeout".to_owned(),
+                failed_at: 1,
+            },
+            0,
+        )
+        .await?;
+    let delete_dead_letter = || {
+        TestRequest::delete()
+            .uri("/events/dead_letters/dead-letter-1")
+            .to_request()
+    };
+    assert!(
+        actix_web::test::call_service(&app, delete_dead_letter())
+            .await
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        actix_web::test::call_service(&app, delete_dead_letter())
+            .await
+            .status(),
         actix_web::http::StatusCode::UNPROCESSABLE_ENTITY
     );
     Ok(())
@@ -666,5 +717,151 @@ async fn certificate_expiry_scan_publishes_one_expiring_event() -> KResult<()> {
     assert_eq!(event["data"]["threshold_days"], "30");
     assert_eq!(event["data"]["subject"], "CN=device-1,C=FR,O=KMS Test");
     assert!(event["data"]["expiry"].is_string());
+    Ok(())
+}
+
+/// A webhook with too many deliveries in flight gets dead letters at once instead of
+/// queuing behind them.
+#[tokio::test]
+async fn saturated_webhook_events_become_dead_letters_at_once() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 200, Duration::from_secs(10)).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("saturated@example.com");
+    for _ in 0..10 {
+        create_key(&kms, &owner, "t").await?;
+    }
+    let mut letters = Vec::new();
+    for _ in 0..500 {
+        letters = kms.database.list_event_dead_letters(10).await?;
+        if letters.len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(letters.len(), 2, "8 in flight, the other 2 dead-lettered");
+    for letter in &letters {
+        assert_eq!(letter.attempts, 0);
+        assert!(
+            letter.last_error.contains("too many deliveries"),
+            "{letter:?}"
+        );
+    }
+    assert!(receiver.count() <= 8);
+    Ok(())
+}
+
+/// The events of an Undo batch are sent only for the items the batch did not undo.
+#[tokio::test]
+async fn undone_batch_items_send_no_event() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::{
+            kmip_messages::{
+                RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+            },
+            kmip_types::{BatchErrorContinuationOption, ProtocolVersion},
+        },
+        kmip_2_1::{kmip_messages::RequestMessageBatchItem, kmip_operations::Operation},
+    };
+
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("undo_events@example.com");
+    let create = || -> KResult<Operation> {
+        Ok(Operation::Create(Box::new(symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            ["undo"],
+            false,
+            None,
+        )?)))
+    };
+    let undo_batch = |items: Vec<Operation>| RequestMessage {
+        request_header: RequestMessageHeader {
+            protocol_version: ProtocolVersion {
+                protocol_version_major: 2,
+                protocol_version_minor: 1,
+            },
+            batch_count: i32::try_from(items.len()).unwrap_or(0),
+            batch_error_continuation_option: Some(BatchErrorContinuationOption::Undo),
+            ..Default::default()
+        },
+        batch_item: items
+            .into_iter()
+            .map(|operation| {
+                RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(
+                    operation,
+                )))
+            })
+            .collect(),
+    };
+
+    // The Activate of an unknown object fails: the Create before it is undone.
+    let failed = undo_batch(vec![
+        create()?,
+        Operation::Activate(Activate {
+            unique_identifier: UniqueIdentifier::TextString("no-such-key".to_owned()),
+        }),
+    ]);
+    kms.message(failed, &owner).await?;
+    let succeeded = kms.message(undo_batch(vec![create()?]), &owner).await?;
+    let created = format!("{succeeded:?}");
+
+    wait_for("the event of the kept item", || receiver.count() >= 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let events = receiver.events();
+    assert_eq!(events.len(), 1, "only the kept item is notified");
+    let uid = events[0].1["data"]["uid"].as_str().expect("uid");
+    assert!(created.contains(uid), "{uid} is the kept key");
+    Ok(())
+}
+
+/// Both keys of a re-keyed pair are notified, each replacing its own predecessor.
+#[tokio::test]
+async fn rekeyed_pair_events_replace_their_own_keys() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_operations::ReKeyKeyPair, requests::create_rsa_key_pair_request,
+    };
+
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("rekey_pair_events@example.com");
+    let pair = kms
+        .create_key_pair(
+            create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, ["pair"], 2048, false, None)?,
+            &owner,
+        )
+        .await?;
+    let rekeyed = kms
+        .rekey_keypair(
+            ReKeyKeyPair {
+                private_key_unique_identifier: Some(pair.private_key_unique_identifier.clone()),
+                ..ReKeyKeyPair::default()
+            },
+            &owner,
+        )
+        .await?;
+
+    wait_for("2 created and 2 rotated events", || receiver.count() >= 4).await;
+    let rotated: HashMap<String, String> = receiver
+        .events()
+        .into_iter()
+        .filter(|(_, e, _)| e["data"]["event"] == "rotated")
+        .map(|(_, e, _)| {
+            (
+                e["data"]["uid"].as_str().expect("uid").to_owned(),
+                e["data"]["replaces"].as_str().expect("replaces").to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rotated.get(&rekeyed.private_key_unique_identifier.to_string()),
+        Some(&pair.private_key_unique_identifier.to_string())
+    );
+    assert_eq!(
+        rotated.get(&rekeyed.public_key_unique_identifier.to_string()),
+        Some(&pair.public_key_unique_identifier.to_string())
+    );
     Ok(())
 }

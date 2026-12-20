@@ -35,7 +35,7 @@ use strum::IntoEnumIterator;
 
 use super::{batch_undo, modify_attribute, work_budget};
 use crate::{
-    core::{KMS, otel_metrics::outcome_label},
+    core::{KMS, events, otel_metrics::outcome_label},
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -600,6 +600,8 @@ pub(crate) async fn process_message(
     let mut undo_triggered = false;
     let mut undo_records = Vec::new();
     let mut undo_snapshot_budget = batch_undo::MAX_UNDO_SNAPSHOTS;
+    // With Undo, the events of each item are queued once the batch is known not to revert it.
+    let mut held_events: Vec<(usize, events::HeldEvents)> = Vec::new();
 
     let mut response_items = Vec::with_capacity(request_items.len());
     // The ID Placeholder lasts for this RequestMessage only. Operations that create or
@@ -694,7 +696,7 @@ pub(crate) async fn process_message(
                         ))
                     }
                     Ok(()) => {
-                        work_budget::with_budget(
+                        let run = work_budget::with_budget(
                             work.clone(),
                             Box::pin(process_operation(
                                 kms,
@@ -702,8 +704,14 @@ pub(crate) async fn process_message(
                                 request_operation,
                                 Some(request_header.protocol_version),
                             )),
-                        )
-                        .await
+                        );
+                        if undo_mode {
+                            let held = events::HeldEvents::default();
+                            held_events.push((item_index, held.clone()));
+                            events::hold(held, run).await
+                        } else {
+                            run.await
+                        }
                     }
                     Err(error) => Err(error),
                 };
@@ -833,13 +841,21 @@ pub(crate) async fn process_message(
         }
     }
 
+    let mut reverted = Vec::new();
     if undo_triggered {
         for record in undo_records.iter().rev() {
-            if batch_undo::revert(kms, user, record).await
-                && let Some(item) = response_items.get_mut(record.item_index)
-            {
-                mark_undone(item);
+            if batch_undo::revert(kms, user, record).await {
+                reverted.push(record.item_index);
+                if let Some(item) = response_items.get_mut(record.item_index) {
+                    mark_undone(item);
+                }
             }
+        }
+    }
+    // An item whose revert failed did change the objects: its events are still sent.
+    for (item_index, held) in &held_events {
+        if !reverted.contains(item_index) {
+            kms.release_held_events(held);
         }
     }
 

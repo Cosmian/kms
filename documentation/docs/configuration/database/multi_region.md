@@ -74,6 +74,7 @@ database and is not part of this replication.
 | `ui_session_revocations` | Yes | A Web UI logout is honored by every region |
 | `derivation_reservations` | Yes | A NIST800-108-C derivation made in one region is refused in the others |
 | `event_subscriptions`, `event_dead_letters` | Yes | A subscription applies to every region and a dead letter is listed from every region; random primary keys never conflict. The region that handles an operation delivers its event (see [Several instances and regions](../event-notifications.md#several-instances-and-regions)) |
+| `event_expiry_warnings` | Yes | A rotation warning sent by one region is not sent again by the others; last-update-wins on one row per key, both sides write the same threshold. Two regions running the rotation job within the replication lag can both send it |
 | `cluster_nodes` | **No** | Heartbeats and elected leader are per region |
 
 **Existing deployments.** `repset_add_all_tables` ran when the replication was set up, so `object_attributes`, created by the first start of this release, is not replicated until you run, on every node:
@@ -265,7 +266,11 @@ revocation), `repset_add_all_tables` has already run: add the new table on every
 `SELECT spock.repset_add_table('default', 'ui_session_revocations');`, otherwise a logout in one region is not
 seen by the others. Likewise for the `derivation_reservations` table (HSM key derivation):
 `SELECT spock.repset_add_table('default', 'derivation_reservations');`, otherwise a derivation made in one region
-can be made again in another.
+can be made again in another. Likewise for the key lifecycle event tables:
+`SELECT spock.repset_add_table('default', 'event_subscriptions');`,
+`SELECT spock.repset_add_table('default', 'event_dead_letters');` and
+`SELECT spock.repset_add_table('default', 'event_expiry_warnings');`, otherwise a subscription made in one region
+does not apply to the others and every region sends its own rotation warnings.
 
 ## Operating notes
 

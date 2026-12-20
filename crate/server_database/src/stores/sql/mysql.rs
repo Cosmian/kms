@@ -1475,6 +1475,7 @@ impl Migrate for MySqlPool {
             "create-table-cluster-nodes",
             "create-table-event_subscriptions",
             "create-table-event_dead_letters",
+            "create-table-event_expiry_warnings",
             "create-table-cron-locks",
             "create-table-cron-leases",
         ] {
@@ -1600,6 +1601,7 @@ impl Migrate for MySqlPool {
                 "clean-table-derivation_reservations",
                 "clean-table-event_subscriptions",
                 "clean-table-event_dead_letters",
+                "clean-table-event_expiry_warnings",
             ] {
                 if let Some(sql) = queries.get(name) {
                     conn.query_drop(sql).await.map_err(DbError::from)?;
@@ -1903,16 +1905,24 @@ impl PermissionsStore for MySqlPool {
             .get_conn()
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        conn.exec_drop(
+        let mut tx = conn
+            .start_transaction(mysql_async::TxOpts::default())
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        tx.exec_drop(
             mysql_query("delete-event-dead-letters-of-subscription")?,
             (id,),
         )
         .await
         .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        conn.exec_drop(mysql_query("delete-event-subscription")?, (id,))
+        tx.exec_drop(mysql_query("delete-event-subscription")?, (id,))
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        Ok(conn.affected_rows() > 0)
+        let deleted = tx.affected_rows() > 0;
+        tx.commit()
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        Ok(deleted)
     }
 
     async fn insert_event_dead_letter(
@@ -1988,6 +1998,51 @@ impl PermissionsStore for MySqlPool {
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         Ok(conn.affected_rows() > 0)
+    }
+
+    async fn claim_expiry_warning(
+        &self,
+        uid: &str,
+        threshold_days: i64,
+        now: i64,
+        purge_before: i64,
+    ) -> InterfaceResult<bool> {
+        let insert_sql = mysql_query("insert-event-expiry-warning")?;
+        let update_sql = mysql_query("update-event-expiry-warning")?;
+        let mut conn = self.get_configured_conn().await?;
+        // Housekeeping only: a failed purge must not prevent the claim.
+        if let Err(e) = conn
+            .exec_drop(mysql_query("purge-event-expiry-warnings")?, (purge_before,))
+            .await
+        {
+            warn!("Failed to purge old expiry warnings: {e}");
+        }
+        for attempt in 0..MYSQL_DEADLOCK_MAX_RETRIES {
+            // `ON DUPLICATE KEY UPDATE` cannot tell "unchanged" from "inserted" when the URL sets
+            // `client_found_rows`; the UPDATE's WHERE makes matched rows equal changed rows.
+            let claimed = match conn.exec_drop(insert_sql, (uid, threshold_days, now)).await {
+                Ok(()) if conn.affected_rows() == 1 => Ok(true),
+                Ok(()) => conn
+                    .exec_drop(update_sql, (threshold_days, now, uid, threshold_days))
+                    .await
+                    .map(|()| conn.affected_rows() == 1),
+                Err(e) => Err(e),
+            };
+            match claimed {
+                Ok(claimed) => return Ok(claimed),
+                // Galera: the other node certified the same row first; the retry sees it.
+                Err(mysql_async::Error::Server(e))
+                    if e.code == 1213 && attempt + 1 < MYSQL_DEADLOCK_MAX_RETRIES =>
+                {
+                    tokio::time::sleep(Duration::from_millis(mysql_deadlock_backoff_ms(attempt)))
+                        .await;
+                }
+                Err(e) => return Err(InterfaceError::from(DbError::from(e))),
+            }
+        }
+        Err(InterfaceError::from(DbError::DatabaseError(
+            "too much contention: too many attempts".to_owned(),
+        )))
     }
 }
 
