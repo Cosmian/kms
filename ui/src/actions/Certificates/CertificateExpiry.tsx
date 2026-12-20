@@ -35,20 +35,22 @@ const CertificateExpiryForm: React.FC = () => {
     const [form] = Form.useForm<FormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const [page, setPage] = useState<CertificatePage>({ total: 0, certificates: [] });
+    const [current, setCurrent] = useState(1);
     const [pageSize, setPageSize] = useState(50);
     const { t } = useTranslation("actions");
 
-    const load = async (current: number, size: number) => {
+    const load = async (requested: number, size: number) => {
         const values = form.getFieldsValue();
         const query = new URLSearchParams({
             expiring_before: new Date(Date.now() + (values.days ?? 30) * DAY_MS).toISOString(),
-            page: String(current),
+            page: String(requested),
             page_size: String(size),
         });
         if (values.issuer) query.set("issuer", values.issuer);
         if (values.subject_contains) query.set("subject_contains", values.subject_contains);
         await execute(async () => {
             setPage(await getNoTTLVRequest(`/certificates?${query.toString()}`, serverUrl));
+            setCurrent(requested);
             setPageSize(size);
             return undefined;
         });
@@ -87,6 +89,7 @@ const CertificateExpiryForm: React.FC = () => {
                     size="small"
                     pagination={{
                         total: page.total,
+                        current,
                         pageSize,
                         showSizeChanger: true,
                         onChange: (current, size) => load(current, size),
