@@ -12,6 +12,8 @@ edition = "2021"
 keywords = ["cosmian", "crypto"]
 license = "BUSL-1.1"
 repository = "https://github.com/Cosmian/crypto_core/"
+# Vendored copy of an upstream crate: never published from this workspace (publish-cargo.yml).
+publish = false
 
 [lib]
 crate-type = ["lib"]
