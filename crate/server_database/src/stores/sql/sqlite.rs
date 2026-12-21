@@ -2638,16 +2638,22 @@ mod tests {
         assert!(!cleared.is_ui_session_revoked("new").await.expect("lookup"));
     }
 
-    /// A commit past `WAL_CHECKPOINT_FRAMES` (but below the inline backstop) is checkpointed by
-    /// the background connection: the pages reach the main database file without any further
-    /// write on the writer.
+    /// A commit past `WAL_CHECKPOINT_FRAMES` (but below the inline backstop) is not checkpointed
+    /// inside the commit, but by the background connection afterwards. The current-thread test
+    /// runtime cannot run the background task until the test awaits, so the first check is
+    /// deterministic.
     #[tokio::test]
     async fn test_wal_checkpoint_runs_off_the_writer() -> DbResult<()> {
         let dir = TempDir::new()?;
         let file = dir.path().join("wal.db");
         let pool = SqlitePool::instantiate(&file, true, Some(1)).await?;
         let before = std::fs::metadata(&file)?.len();
-        fill_wal(&pool, 1500).await?;
+        fill_wal(&pool, 1500)?;
+        let after_commit = std::fs::metadata(&file)?.len();
+        crate::db_ensure!(
+            after_commit == before,
+            "the commit checkpointed inline ({before} -> {after_commit} bytes)"
+        );
         for _ in 0..200 {
             if std::fs::metadata(&file)?.len() > before {
                 return Ok(());
@@ -2667,7 +2673,7 @@ mod tests {
         let file = dir.path().join("backstop.db");
         let pool = SqlitePool::instantiate(&file, true, Some(1)).await?;
         let before = std::fs::metadata(&file)?.len();
-        fill_wal(&pool, 4500).await?;
+        fill_wal(&pool, 4500)?;
         let after = std::fs::metadata(&file)?.len();
         crate::db_ensure!(
             after > before,
@@ -2676,28 +2682,33 @@ mod tests {
         Ok(())
     }
 
-    /// Commit one transaction of about `pages` pages on the writer.
-    async fn fill_wal(pool: &SqlitePool, pages: u32) -> DbResult<()> {
-        pool.writer
-            .call(
-                move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
-                    c.execute_batch("CREATE TABLE wal_fill (b BLOB);")?;
-                    c.execute(
-                        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
-                         INSERT INTO wal_fill SELECT zeroblob(3000) FROM n;",
-                        [pages],
-                    )?;
-                    Ok(())
-                },
-            )
-            .await
+    /// Commit one transaction of about `pages` pages on the writer, synchronously (no await, so
+    /// the background checkpointer cannot run meanwhile on a current-thread runtime).
+    fn fill_wal(pool: &SqlitePool, pages: u32) -> DbResult<()> {
+        let c = pool
+            .writer
+            .0
+            .lock()
+            .map_err(|e| DbError::DatabaseError(format!("writer poisoned: {e}")))?;
+        c.execute_batch("CREATE TABLE wal_fill (b BLOB);")?;
+        c.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+             INSERT INTO wal_fill SELECT zeroblob(3000) FROM n;",
+            [pages],
+        )?;
+        Ok(())
     }
 
-    /// A Locate date range is served by the partial `(name, num, id)` index.
+    /// Numeric Locate filters (a date range and the usage-mask bit test) are served by the
+    /// partial `(name, num, id)` index.
     #[tokio::test]
-    async fn test_locate_date_range_uses_partial_num_index() -> DbResult<()> {
-        use cosmian_kmip::kmip_2_1::{
-            extra::tagging::VENDOR_ID_COSMIAN, kmip_operations::LocateDateRange,
+    async fn test_locate_numeric_filters_use_partial_num_index() -> DbResult<()> {
+        use cosmian_kmip::{
+            kmip_0::kmip_types::CryptographicUsageMask,
+            kmip_2_1::{
+                extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+                kmip_operations::LocateDateRange,
+            },
         };
         use cosmian_kms_interfaces::FindOptions;
         use time::OffsetDateTime;
@@ -2706,46 +2717,56 @@ mod tests {
 
         let dir = TempDir::new()?;
         let pool = SqlitePool::instantiate(&dir.path().join("plan.db"), true, Some(1)).await?;
-        let locate = query_all_from_attributes::<SqlitePlaceholder>(
-            None,
-            None,
-            VENDOR_ID_COSMIAN,
-            &FindOptions {
-                date_ranges: vec![LocateDateRange {
-                    attribute_name: "ActivationDate".to_owned(),
-                    start: OffsetDateTime::UNIX_EPOCH,
-                    end: OffsetDateTime::now_utc(),
-                }],
-                ..FindOptions::default()
-            },
-        )?;
-        let sql = format!(
-            "EXPLAIN QUERY PLAN {}",
-            super::replace_dollars_with_qn(&locate.sql)
-        );
-        let values: Vec<rusqlite::types::Value> = locate
-            .params
-            .into_iter()
-            .map(|p| match p {
-                LocateParam::Text(s) => rusqlite::types::Value::Text(s),
-                LocateParam::I64(i) => rusqlite::types::Value::Integer(i),
-            })
-            .collect();
-        let plan = pool
-            .reader()
-            .call(
-                move |c: &mut rusqlite::Connection| -> Result<Vec<String>, rusqlite::Error> {
-                    let mut stmt = c.prepare(&sql)?;
-                    stmt.query_map(rusqlite::params_from_iter(values.iter()), |r| r.get(3))?
-                        .collect()
-                },
-            )
-            .await?;
-        crate::db_ensure!(
-            plan.iter()
-                .any(|d| d.contains("idx_object_attributes_name_num")),
-            "date range not served by idx_object_attributes_name_num: {plan:?}"
-        );
+        let date_range = FindOptions {
+            date_ranges: vec![LocateDateRange {
+                attribute_name: "ActivationDate".to_owned(),
+                start: OffsetDateTime::UNIX_EPOCH,
+                end: OffsetDateTime::now_utc(),
+            }],
+            ..FindOptions::default()
+        };
+        let usage_mask = Attributes {
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
+            ..Attributes::default()
+        };
+        for (case, attributes, options) in [
+            ("date range", None, &date_range),
+            ("usage mask", Some(&usage_mask), &FindOptions::default()),
+        ] {
+            let locate = query_all_from_attributes::<SqlitePlaceholder>(
+                attributes,
+                None,
+                VENDOR_ID_COSMIAN,
+                options,
+            )?;
+            let sql = format!(
+                "EXPLAIN QUERY PLAN {}",
+                super::replace_dollars_with_qn(&locate.sql)
+            );
+            let values: Vec<rusqlite::types::Value> = locate
+                .params
+                .into_iter()
+                .map(|p| match p {
+                    LocateParam::Text(s) => rusqlite::types::Value::Text(s),
+                    LocateParam::I64(i) => rusqlite::types::Value::Integer(i),
+                })
+                .collect();
+            let plan = pool
+                .reader()
+                .call(
+                    move |c: &mut rusqlite::Connection| -> Result<Vec<String>, rusqlite::Error> {
+                        let mut stmt = c.prepare(&sql)?;
+                        stmt.query_map(rusqlite::params_from_iter(values.iter()), |r| r.get(3))?
+                            .collect()
+                    },
+                )
+                .await?;
+            crate::db_ensure!(
+                plan.iter()
+                    .any(|d| d.contains("idx_object_attributes_name_num")),
+                "{case} not served by idx_object_attributes_name_num: {plan:?}"
+            );
+        }
         Ok(())
     }
 

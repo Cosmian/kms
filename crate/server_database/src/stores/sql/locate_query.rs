@@ -206,8 +206,8 @@ fn predicate_sql<P: PlaceholderTrait>(
                 "{alias}.num IS NOT NULL AND {alias}.num BETWEEN {min} AND {max}"
             ))
         }
-        // `num IS NOT NULL` lets the planner use the partial `(name, num, id)` index: it is not
-        // inferred from the bitwise expression. NULL never satisfied these predicates anyway.
+        // explicit `num IS NOT NULL` for the partial `(name, num, id)` index, so its use does not
+        // depend on the planner inferring it; NULL never satisfied these predicates anyway
         Predicate::MaskAll(mask) => {
             let and = qb.bind_i64(*mask);
             let eq = qb.bind_i64(*mask);
