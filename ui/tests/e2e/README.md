@@ -67,6 +67,8 @@ Also covers Activate of a Pre-Active key, from the Activate page and from the Lo
 
 Also creates a key with a future Activation Date picked in the create form (it is stored Pre-Active, so Activate then succeeds).
 
+Also covers Disable then Enable of a key (reversible kill-switch).
+
 ### symmetric-encrypt-decrypt
 
 ```mermaid

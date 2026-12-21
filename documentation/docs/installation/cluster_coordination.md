@@ -200,5 +200,14 @@ is hidden.
 
 ### Metric
 
-When OpenTelemetry metrics are enabled, each node exports the gauge `kms.cluster.nodes`: the number of live nodes,
-refreshed every 5 seconds. It is always 0 with Redis with Findex, which has no heartbeat.
+When OpenTelemetry metrics are enabled, each node exports these gauges:
+
+- `kms.cluster.nodes`: the number of live nodes, refreshed every 5 seconds.
+- `kms.cluster.is_leader`: `1` on the node shown as leader by `/cluster/status`, `0` on the others. It follows the
+  election: after the leader stops, another node reports `1` about 15 to 20 seconds later.
+- `kms.region.is_leader`: `1` when the server runs in the leader region (`region_role = "leader"`), `0` in a follower
+  region. See [Multi-region deployments](#multi-region-deployments).
+
+`kms.cluster.nodes` and `kms.cluster.is_leader` are always 0 with Redis with Findex, which has no heartbeat. They
+describe the nodes whose rows the database holds: with PostgreSQL and Spock each region has its own leader, and with
+Galera, which replicates `cluster_nodes`, there is one leader for all the regions.

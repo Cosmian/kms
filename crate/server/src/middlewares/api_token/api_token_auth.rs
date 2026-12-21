@@ -15,7 +15,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::{debug, error, trace};
 
 use crate::{
-    core::KMS, error::KmsError, middlewares::extract_bearer_token, result::KResult,
+    core::{KMS, operations::disable_key::ensure_enabled},
+    error::KmsError,
+    middlewares::extract_bearer_token,
+    result::KResult,
     routes::enrollment::secrets_equal,
 };
 
@@ -46,6 +49,9 @@ async fn get_api_token(kms: &Arc<KMS>, api_token_id: &str) -> KResult<String> {
             "The symmetric key for API token: {api_token_id} is not active",
         )));
     }
+
+    // A disabled key must stop authenticating (kill-switch).
+    ensure_enabled(&owm)?;
 
     // Get the API token bytes and encode as base64
     Ok(base64::engine::general_purpose::STANDARD

@@ -246,31 +246,76 @@ services:
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.144.0
-    profiles: [otel-test]
+    profiles: [otel-test, monitoring-test]
     command: [--config=/etc/otel-collector-config.yaml]
     volumes:
-      - ./monitoring/ci-otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+      - ${OTEL_MON_CONFIG_FILE:-./monitoring/ci-otel-collector-config.yaml}:/etc/otel-collector-config.yaml:ro
     environment:
       # Kept for local setups that also export somewhere else; not used by test assertions.
       - OTLP_ENDPOINT=jaeger:4317
       - ENVIRONMENT=test
       - KMS_VERSION=dev
     ports:
-      - ${KMS_SLOT_OTEL_GRPC_PORT:-4317}:4317 # OTLP gRPC receiver (host)
-      - ${KMS_SLOT_OTEL_HTTP_PORT:-4318}:4318 # OTLP HTTP receiver (host)
-      - ${KMS_SLOT_OTEL_METRICS_PORT:-8889}:8889 # Prometheus metrics endpoint (host)
+      - ${OTEL_GRPC_PORT_SPEC:-${KMS_SLOT_OTEL_GRPC_PORT:-4317}:4317} # OTLP gRPC receiver (host)
+      - ${OTEL_HTTP_PORT_SPEC:-${KMS_SLOT_OTEL_HTTP_PORT:-4318}:4318} # OTLP HTTP receiver (host)
+      - ${OTEL_METRICS_PORT_SPEC:-${KMS_SLOT_OTEL_METRICS_PORT:-8889}:8889} # Prometheus metrics endpoint (host)
+
+  # ── Monitoring integration-test stack (profile: monitoring-test) ────────────
+  # Used by: mise run test:obs:monitoring
+  victoria-metrics:
+    image: victoriametrics/victoria-metrics:v1.157.0
+    profiles: [monitoring-test]
+    ports:
+      - 127.0.0.1::8428
+    healthcheck:
+      # Block sequence: yamlfmt unquotes URLs, and Compose rejects a `:` in an unquoted flow-sequence item.
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:8428/api/v1/query?query=up
+      interval: 1s
+      timeout: 5s
+      retries: 45
+
+  grafana:
+    image: grafana/grafana:13.3.1
+    profiles: [monitoring-test]
+    ports:
+      - 127.0.0.1::3000
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_LOG_LEVEL=error
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -sf
+        - http://127.0.0.1:3000/api/health
+      interval: 2s
+      timeout: 5s
+      retries: 45
 
   # ── rsyslog (SIEM TCP syslog integration test) ────────────────────────────
   #
   # Used by: mise run test:obs:cef-tcp-syslog, mise run test:obs
-  # No special startup needed — the test script manages the container lifecycle
-  # with the .mise/scripts/test/obs/rsyslog.conf config.
-  #
-  # Start manually for debugging:
-  #   docker run --rm --name kms-rsyslog -p 51514:514 \
-  #     -v ./.mise/scripts/test/obs/rsyslog.conf:/etc/rsyslog.conf:ro \
-  #     -v /tmp/rsyslog:/var/log:rw \
-  #     rsyslog/syslog_appliance_alpine:latest
+  # Start with: RSYSLOG_LOG_DIR=/tmp/rsyslog docker compose --profile siem-rsyslog up -d --wait rsyslog
+  rsyslog:
+    image: rsyslog/syslog_appliance_alpine:8.36.0-3.7
+    profiles: [siem-rsyslog]
+    ports:
+      - 127.0.0.1::514
+    volumes:
+      - ./.mise/scripts/test/obs/rsyslog.conf:/etc/rsyslog.conf:ro
+      - ${RSYSLOG_LOG_DIR:-/tmp}:/var/log:rw
+    healthcheck:
+      test: [CMD, nc, -z, 127.0.0.1, '514']
+      interval: 1s
+      timeout: 3s
+      retries: 30
 
   # ── Elasticsearch 8.x (SIEM integration tests) ───────────────────────────
   #
@@ -297,6 +342,65 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
+
+  # ── OpenSearch (audit JSONL compatibility test) ───────────────────────────
+  # Used by: mise run test:obs:audit-opensearch
+  opensearch:
+    image: opensearchproject/opensearch:3.8.0
+    profiles: [audit-opensearch]
+    ports:
+      - 127.0.0.1::9200
+    environment:
+      - discovery.type=single-node
+      - DISABLE_SECURITY_PLUGIN=true
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -fsS http://127.0.0.1:9200/_cluster/health | grep -Eq '"status"[[:space:]]*:[[:space:]]*"(green|yellow)"'
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # ── Splunk (audit JSONL compatibility test) ───────────────────────────────
+  # Used by: mise run test:obs:audit-splunk (requires SPLUNK_PASSWORD in env)
+  splunk:
+    image: splunk/splunk:10.4.2
+    # splunk/splunk has no native arm64 manifest; force amd64 (emulated via Rosetta/QEMU on Apple Silicon).
+    platform: linux/amd64
+    profiles: [audit-splunk]
+    ports:
+      - 127.0.0.1::8089
+      - 127.0.0.1::8088
+    environment:
+      - SPLUNK_START_ARGS=--accept-license
+      - SPLUNK_GENERAL_TERMS=--accept-sgt-current-at-splunk-com
+      - SPLUNK_PASSWORD=${SPLUNK_PASSWORD:-}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -fsSk -u "admin:$$SPLUNK_PASSWORD" "https://127.0.0.1:8089/services/server/info?output_mode=json" >/dev/null
+      interval: 5s
+      timeout: 10s
+      retries: 120
+
+  # ── HashiCorp Vault (secret backend integration test) ─────────────────────
+  # Used by: mise run test:cloud:secret-vault
+  vault:
+    image: hashicorp/vault:1.17
+    profiles: [secret-vault]
+    ports:
+      - 127.0.0.1::8200
+    environment:
+      - VAULT_DEV_ROOT_TOKEN_ID=${VAULT_TOKEN:-ci-root-token}
+      - VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
+      - VAULT_ADDR=http://127.0.0.1:8200
+    command: [vault, server, -dev]
+    healthcheck:
+      test: [CMD, vault, status]
+      interval: 2s
+      timeout: 5s
+      retries: 60
 
   # ── EDB Postgres Advanced Server 17 with Transparent Data Encryption ──────
   #
@@ -728,35 +832,17 @@ services:
   openbao:
     image: ghcr.io/openbao/openbao:2.7.1
     profiles: [images]
-  vault:
-    image: hashicorp/vault:1.17
-    profiles: [images]
   postgres-rotation:
     image: postgres:16-alpine
     profiles: [images]
   mysql-rotation:
     image: mysql:8.4
     profiles: [images]
-  victoria-metrics:
-    image: victoriametrics/victoria-metrics:latest
-    profiles: [images]
-  grafana:
-    image: grafana/grafana:latest
-    profiles: [images]
-  rsyslog:
-    image: rsyslog/syslog_appliance_alpine:latest
-    profiles: [images]
   filebeat:
     image: docker.elastic.co/beats/filebeat:8.17.0
     profiles: [images]
   fluent-bit:
     image: fluent/fluent-bit:4.0
-    profiles: [images]
-  opensearch:
-    image: opensearchproject/opensearch:3.8.0
-    profiles: [images]
-  splunk:
-    image: splunk/splunk:10.4.2
     profiles: [images]
   keycloak:
     image: docker.io/keycloak/keycloak:26.4.0
