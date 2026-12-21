@@ -126,7 +126,7 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     Box::pin(test_issue_940()).await?;
     test_protected_parameters().await?;
     Box::pin(json_access(&get_redis_with_findex().await?)).await?;
-    find_attributes(&get_redis_with_findex().await?).await?;
+    Box::pin(find_attributes(&get_redis_with_findex().await?)).await?;
     locate_index(&get_redis_with_findex().await?).await?;
     owner(&get_redis_with_findex().await?).await?;
     permissions(&get_redis_with_findex().await?).await?;
@@ -197,7 +197,7 @@ pub(crate) async fn test_db_sqlite() -> DbResult<()> {
         std::fs::remove_file(&db_file)?;
     }
     Box::pin(json_access(&get_sqlite(&db_file).await?)).await?;
-    find_attributes(&get_sqlite(&db_file).await?).await?;
+    Box::pin(find_attributes(&get_sqlite(&db_file).await?)).await?;
     locate_index(&get_sqlite(&db_file).await?).await?;
     owner(&get_sqlite(&db_file).await?).await?;
     permissions(&get_sqlite(&db_file).await?).await?;
@@ -284,7 +284,7 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
     // log_init(Some("trace"));
     Box::pin(json_access(&get_pgsql().await?)).await?;
-    find_attributes(&get_pgsql().await?).await?;
+    Box::pin(find_attributes(&get_pgsql().await?)).await?;
     locate_index(&get_pgsql().await?).await?;
     owner(&get_pgsql().await?).await?;
     permissions(&get_pgsql().await?).await?;
@@ -1323,7 +1323,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
 pub(crate) async fn test_db_mysql() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
     Box::pin(json_access(&get_mysql().await?)).await?;
-    find_attributes(&get_mysql().await?).await?;
+    Box::pin(find_attributes(&get_mysql().await?)).await?;
     locate_index(&get_mysql().await?).await?;
     owner(&get_mysql().await?).await?;
     permissions(&get_mysql().await?).await?;
