@@ -185,6 +185,8 @@ The primary key is (`id`, `name`, `inst`, `value`). The secondary indexes `idx_o
 
 The table is created, and rebuilt for the objects whose `_version` row is missing or stale, at startup; the first start after an upgrade reindexes every object once.
 
+The startup rebuild does not detect a change of the row format: rows written by an unreleased development build from before the current `name` and `value` encoding (the vendor byte length in a custom attribute name, the hashing of a value starting with `#` or ending with a space) are kept until their object is updated. Until then, a Locate by a Vendor Attribute, or by such a value, misses those objects. No release wrote the older format. Recover with `DELETE FROM object_attributes;` and a restart, which reindexes every object.
+
 **Downgrade.** DEGRADED. A previous KMS ignores the table; objects it writes or updates have no current `_version` row and are reindexed at the next start of this release. While a previous release still shares the database (rolling upgrade, cluster), a Locate served by this release does not find those objects by their attributes, and may still match their previous attributes, until this release restarts; internal lookups that filter by attribute, such as CRL generation (certificates and their links), miss them too, so do not generate CRLs while releases are mixed. Residual: an object deleted then re-created under the same UID by a previous release can keep stale rows; recover with `DELETE FROM object_attributes;` and a restart.
 
 **Replication.** Derived data written in the same transaction as the object, read by every instance that locates objects.
