@@ -292,9 +292,10 @@ pub(crate) async fn kmip_2_1_json(
         .body(buf))
 }
 
-/// Remove the KMIP 2.1 §4.62 / §4.63 X.509 Certificate Issuer/Subject Structures from a
-/// `/kmip/2_1` response: `ckms`, the Web UI and earlier clients decode that tag as the historical
-/// Text String and would fail on the whole response. Binary TTLV and `/kmip` JSON keep them.
+/// Remove the KMIP 2.1 §4.62 / §4.63 X.509 Certificate Issuer/Subject Structures from a JSON
+/// response (`/kmip/2_1` and `/kmip`): `ckms`, the Web UI, the PKCS#11 provider and other 5.31 or
+/// earlier clients decode that tag as the historical Text String and would fail on the whole
+/// response. Only binary TTLV keeps them.
 fn strip_x509_name_structures(ttlv: &mut TTLV) {
     if let TTLValue::Structure(children) = &mut ttlv.value {
         children.retain(|child| {
@@ -460,10 +461,11 @@ async fn kmip_json_inner(
         ));
     }
     let span = tracing::info_span!("kmip", user = user.as_str(), tag = &*ttlv.tag);
-    let response_ttlv = Box::pin(handle_ttlv(&kms, ttlv, &user, major, minor))
+    let mut response_ttlv = Box::pin(handle_ttlv(&kms, ttlv, &user, major, minor))
         .instrument(span)
         .await
         .map_err(|error| (error, (major, minor)))?;
+    strip_x509_name_structures(&mut response_ttlv);
 
     inject_response_uid(&req_http, &response_ttlv, &op_name);
 

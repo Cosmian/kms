@@ -80,8 +80,8 @@ from the certificate: `X509CertificateIdentifier` (issuer DER + serial number),
 `DigitalSignatureAlgorithm`, the `Certificate Subject *` / `Certificate Issuer *` items, and
 `X509CertificateIssuer` / `X509CertificateSubject` as KMIP 2.1 §4.62 / §4.63 Structures (DER
 Distinguished Name, empty for an empty subject, and the DER `GeneralName` of each Alternative Name). The two Structures are returned over
-binary TTLV and `/kmip` JSON only: `/kmip/2_1` (used by `ckms` and the Web UI) leaves them out,
-because earlier clients decode these tags as Text Strings.
+binary TTLV only: the JSON endpoints `/kmip/2_1` (used by `ckms` and the Web UI) and `/kmip` leave
+them out, because earlier clients decode these tags as Text Strings.
 
 Register, Import and Certify store these values, except the two Structures (KMIP 2.1 §4.6:
 "Initially set by: Server"). On Register and Certify the server derives them from the certificate

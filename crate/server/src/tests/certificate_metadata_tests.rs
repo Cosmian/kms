@@ -431,6 +431,71 @@ async fn get_attributes_of_registered_certificate_returns_server_set_metadata() 
     Ok(())
 }
 
+/// The JSON endpoints `/kmip/2_1` and `/kmip` leave out the §4.62 / §4.63 Structures that the
+/// binary wire carries: 5.31 and earlier clients decode these tags as Text Strings and would
+/// fail on the whole response. The text subject items stay.
+#[tokio::test]
+async fn json_endpoints_leave_out_x509_name_structures() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::{
+            kmip_messages::{
+                RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+            },
+            kmip_types::ProtocolVersion,
+        },
+        kmip_2_1::{kmip_messages::RequestMessageBatchItem, kmip_operations::Operation},
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from(kms.params.default_username.as_str());
+    let (uid, _, binary) =
+        registered_certificate_attributes(&kms, &owner, &issued_certificate()?).await?;
+    // Present on the binary wire, so their absence below comes from the JSON endpoints
+    for tag in ["X509CertificateIssuer", "X509CertificateSubject"] {
+        child(child(&binary, "Attributes")?, tag)?;
+    }
+
+    let app = crate::tests::test_utils::test_app_with_kms(kms, None).await;
+    let get_attributes = GetAttributes::from(uid.to_string());
+    let request = RequestMessage {
+        request_header: RequestMessageHeader {
+            protocol_version: ProtocolVersion {
+                protocol_version_major: 2,
+                protocol_version_minor: 1,
+            },
+            batch_count: 1,
+            ..Default::default()
+        },
+        batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
+            RequestMessageBatchItem::new(Operation::GetAttributes(get_attributes.clone())),
+        ))],
+    };
+    let responses: [(&str, TTLV); 2] = [
+        (
+            "/kmip/2_1",
+            crate::tests::test_utils::post_json_with_uri(
+                &app,
+                to_ttlv(&get_attributes)?,
+                "/kmip/2_1",
+            )
+            .await?,
+        ),
+        (
+            "/kmip",
+            crate::tests::test_utils::post_json_with_uri(&app, to_ttlv(&request)?, "/kmip").await?,
+        ),
+    ];
+    for (endpoint, response) in responses {
+        let json = serde_json::to_string(&response)?;
+        assert!(json.contains("CertificateSubjectCN"), "{endpoint}: {json}");
+        assert!(
+            !json.contains("X509CertificateIssuer") && !json.contains("X509CertificateSubject"),
+            "{endpoint} returned an X.509 name Structure: {json}"
+        );
+    }
+    Ok(())
+}
+
 /// KMIP 2.1 §4.63 Table 155: the Subject Distinguished Name "MAY be the empty string", and the
 /// Subject Alternative Name is REQUIRED "if the Subject Distinguished Name is an empty string".
 #[tokio::test]
