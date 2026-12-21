@@ -175,10 +175,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Get Usage Allocation	FAIL
 2.0 TTLV/TLS	Operations by KMIP version	Hash	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Hash	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Hash	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Hash	OK
 2.1 TTLV/TLS	Operations by KMIP version	Hash	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Hash	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Hash	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Hash	OK
 2.0 TTLV/TLS	Operations by KMIP version	Import	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Import	OK
 2.0 JSON/HTTPS	Operations by KMIP version	Import	FLEX
@@ -199,10 +199,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Join Split Key	FAIL
 2.0 TTLV/TLS	Operations by KMIP version	Locate	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Locate	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Locate	FAIL
+2.0 JSON/HTTPS	Operations by KMIP version	Locate	FLEX
 2.1 TTLV/TLS	Operations by KMIP version	Locate	FLEX
 2.1 TTLV/HTTPS	Operations by KMIP version	Locate	FLEX
-2.1 JSON/HTTPS	Operations by KMIP version	Locate	FAIL
+2.1 JSON/HTTPS	Operations by KMIP version	Locate	FLEX
 2.0 TTLV/TLS	Operations by KMIP version	Log	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Log	OK
 2.0 JSON/HTTPS	Operations by KMIP version	Log	OK
@@ -469,10 +469,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Connection: TLS and the network	IPv6	FAIL
 2.0 TTLV/TLS	Managed objects	Certificate	OK
 2.0 TTLV/HTTPS	Managed objects	Certificate	OK
-2.0 JSON/HTTPS	Managed objects	Certificate	FLEX
+2.0 JSON/HTTPS	Managed objects	Certificate	OK
 2.1 TTLV/TLS	Managed objects	Certificate	OK
 2.1 TTLV/HTTPS	Managed objects	Certificate	OK
-2.1 JSON/HTTPS	Managed objects	Certificate	FLEX
+2.1 JSON/HTTPS	Managed objects	Certificate	OK
 2.0 TTLV/TLS	Managed objects	Certificate Request	FAIL
 2.0 TTLV/HTTPS	Managed objects	Certificate Request	FAIL
 2.0 JSON/HTTPS	Managed objects	Certificate Request	FAIL
@@ -1435,28 +1435,28 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms: Hash	SHA-1	FAIL
 2.0 TTLV/TLS	Algorithms: Hash	SHA-224	OK
 2.0 TTLV/HTTPS	Algorithms: Hash	SHA-224	OK
-2.0 JSON/HTTPS	Algorithms: Hash	SHA-224	FLEX
+2.0 JSON/HTTPS	Algorithms: Hash	SHA-224	OK
 2.1 TTLV/TLS	Algorithms: Hash	SHA-224	OK
 2.1 TTLV/HTTPS	Algorithms: Hash	SHA-224	OK
-2.1 JSON/HTTPS	Algorithms: Hash	SHA-224	FLEX
+2.1 JSON/HTTPS	Algorithms: Hash	SHA-224	OK
 2.0 TTLV/TLS	Algorithms: Hash	SHA-256	OK
 2.0 TTLV/HTTPS	Algorithms: Hash	SHA-256	OK
-2.0 JSON/HTTPS	Algorithms: Hash	SHA-256	FLEX
+2.0 JSON/HTTPS	Algorithms: Hash	SHA-256	OK
 2.1 TTLV/TLS	Algorithms: Hash	SHA-256	OK
 2.1 TTLV/HTTPS	Algorithms: Hash	SHA-256	OK
-2.1 JSON/HTTPS	Algorithms: Hash	SHA-256	FLEX
+2.1 JSON/HTTPS	Algorithms: Hash	SHA-256	OK
 2.0 TTLV/TLS	Algorithms: Hash	SHA-384	OK
 2.0 TTLV/HTTPS	Algorithms: Hash	SHA-384	OK
-2.0 JSON/HTTPS	Algorithms: Hash	SHA-384	FLEX
+2.0 JSON/HTTPS	Algorithms: Hash	SHA-384	OK
 2.1 TTLV/TLS	Algorithms: Hash	SHA-384	OK
 2.1 TTLV/HTTPS	Algorithms: Hash	SHA-384	OK
-2.1 JSON/HTTPS	Algorithms: Hash	SHA-384	FLEX
+2.1 JSON/HTTPS	Algorithms: Hash	SHA-384	OK
 2.0 TTLV/TLS	Algorithms: Hash	SHA-512	OK
 2.0 TTLV/HTTPS	Algorithms: Hash	SHA-512	OK
-2.0 JSON/HTTPS	Algorithms: Hash	SHA-512	FLEX
+2.0 JSON/HTTPS	Algorithms: Hash	SHA-512	OK
 2.1 TTLV/TLS	Algorithms: Hash	SHA-512	OK
 2.1 TTLV/HTTPS	Algorithms: Hash	SHA-512	OK
-2.1 JSON/HTTPS	Algorithms: Hash	SHA-512	FLEX
+2.1 JSON/HTTPS	Algorithms: Hash	SHA-512	OK
 2.0 TTLV/TLS	Algorithms: Hash	SHA-512/224	FAIL
 2.0 TTLV/HTTPS	Algorithms: Hash	SHA-512/224	FAIL
 2.0 JSON/HTTPS	Algorithms: Hash	SHA-512/224	FAIL
@@ -1471,28 +1471,28 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms: Hash	SHA-512/256	FAIL
 2.0 TTLV/TLS	Algorithms: Hash	SHA3-224	OK
 2.0 TTLV/HTTPS	Algorithms: Hash	SHA3-224	OK
-2.0 JSON/HTTPS	Algorithms: Hash	SHA3-224	FLEX
+2.0 JSON/HTTPS	Algorithms: Hash	SHA3-224	OK
 2.1 TTLV/TLS	Algorithms: Hash	SHA3-224	OK
 2.1 TTLV/HTTPS	Algorithms: Hash	SHA3-224	OK
-2.1 JSON/HTTPS	Algorithms: Hash	SHA3-224	FLEX
+2.1 JSON/HTTPS	Algorithms: Hash	SHA3-224	OK
 2.0 TTLV/TLS	Algorithms: Hash	SHA3-256	OK
 2.0 TTLV/HTTPS	Algorithms: Hash	SHA3-256	OK
-2.0 JSON/HTTPS	Algorithms: Hash	SHA3-256	FLEX
+2.0 JSON/HTTPS	Algorithms: Hash	SHA3-256	OK
 2.1 TTLV/TLS	Algorithms: Hash	SHA3-256	OK
 2.1 TTLV/HTTPS	Algorithms: Hash	SHA3-256	OK
-2.1 JSON/HTTPS	Algorithms: Hash	SHA3-256	FLEX
+2.1 JSON/HTTPS	Algorithms: Hash	SHA3-256	OK
 2.0 TTLV/TLS	Algorithms: Hash	SHA3-384	OK
 2.0 TTLV/HTTPS	Algorithms: Hash	SHA3-384	OK
-2.0 JSON/HTTPS	Algorithms: Hash	SHA3-384	FLEX
+2.0 JSON/HTTPS	Algorithms: Hash	SHA3-384	OK
 2.1 TTLV/TLS	Algorithms: Hash	SHA3-384	OK
 2.1 TTLV/HTTPS	Algorithms: Hash	SHA3-384	OK
-2.1 JSON/HTTPS	Algorithms: Hash	SHA3-384	FLEX
+2.1 JSON/HTTPS	Algorithms: Hash	SHA3-384	OK
 2.0 TTLV/TLS	Algorithms: Hash	SHA3-512	OK
 2.0 TTLV/HTTPS	Algorithms: Hash	SHA3-512	OK
-2.0 JSON/HTTPS	Algorithms: Hash	SHA3-512	FLEX
+2.0 JSON/HTTPS	Algorithms: Hash	SHA3-512	OK
 2.1 TTLV/TLS	Algorithms: Hash	SHA3-512	OK
 2.1 TTLV/HTTPS	Algorithms: Hash	SHA3-512	OK
-2.1 JSON/HTTPS	Algorithms: Hash	SHA3-512	FLEX
+2.1 JSON/HTTPS	Algorithms: Hash	SHA3-512	OK
 2.0 TTLV/TLS	Algorithms: Hash	RIPEMD-160	FAIL
 2.0 TTLV/HTTPS	Algorithms: Hash	RIPEMD-160	FAIL
 2.0 JSON/HTTPS	Algorithms: Hash	RIPEMD-160	FAIL

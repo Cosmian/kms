@@ -125,7 +125,7 @@ async fn config_only_co_kms(co_users: Vec<String>) -> KResult<Arc<KMS>> {
 }
 
 /// Create a `PreActive` symmetric key owned by `owner` and return its UID.
-async fn create_key(kms: &KMS, owner: &str) -> KResult<String> {
+pub(super) async fn create_key(kms: &KMS, owner: &str) -> KResult<String> {
     let no_tags: &[&str] = &[];
     let mut req = symmetric_key_create_request(
         VENDOR_ID_COSMIAN,
@@ -142,7 +142,7 @@ async fn create_key(kms: &KMS, owner: &str) -> KResult<String> {
 }
 
 /// Split `key_uid` into `total_parts` XOR shares; return share UIDs.
-async fn split_key(
+pub(super) async fn split_key(
     kms: &KMS,
     owner: &str,
     key_uid: &str,
