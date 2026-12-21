@@ -4822,6 +4822,13 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/non-fips/rekey_keypair_covercrypt").await
     }
 
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_covercrypt_bulk_encrypt_decrypt() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/non-fips/covercrypt_bulk_encrypt_decrypt").await
+    }
+
     // ── KMIP operations: certificate chain and revoke ───────────────────
 
     #[cfg(feature = "non-fips")]

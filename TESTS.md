@@ -145,7 +145,7 @@ sequenceDiagram
 | `cover_crypt_tests/integration_tests` | 2 | non-fips | Covercrypt lifecycle with IDs, access policy parsing |
 | `cover_crypt_tests/integration_tests_bulk` | 1 | non-fips | Covercrypt bulk operations |
 | `cover_crypt_tests/integration_tests_tags` | 2 | non-fips | Covercrypt re-key, tag-based tests |
-| `cover_crypt_tests/unit_tests` | 5 | non-fips | Covercrypt key creation, encrypt/decrypt, JSON access, import |
+| `cover_crypt_tests/unit_tests` | 6 | non-fips | Covercrypt key creation, encrypt/decrypt, bulk encrypt/decrypt, JSON access, import |
 | `curve_25519_tests` | 2 | non-fips | Curve25519 keypair, multiple operations |
 | `derive_key_tests` | 8 | — | PBKDF2, HKDF, error cases, missing params |
 | `google_cse` | 12 | mixed | Google CSE signing, encryption, JWT (8 ignored: require OAuth) |
