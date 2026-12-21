@@ -126,7 +126,7 @@ pub(crate) fn set_certificate_metadata(attributes: &mut Attributes, x509: &X509)
         if value.is_none()
             && let Some(Ok(text)) = entry.map(|e| e.data().to_string())
         {
-            *value = Some(text.clone());
+            *value = Some(text);
         }
     }
     Ok(())
