@@ -95,8 +95,9 @@ Locate allows finding objects:
   an unknown `0x54xxxx` extension tag in binary TTLV, is rejected with `Invalid_Attribute`. Vendor attributes are
   sent as `Attribute` (Vendor Identification, Attribute Name, Attribute Value) and are accepted.
 - HSM keys are matched on their Unique Identifier, State, Object Type, Cryptographic Algorithm, Cryptographic Length,
-  Cryptographic Usage Mask, Cryptographic Domain Parameters, Sensitive, Activation Date, Deactivation Date,
-  Rotate Name, Rotate Date, Rotate Interval, Rotate Generation, the `hsm-label` vendor attribute and tags only.
+  Cryptographic Usage Mask, Cryptographic Domain Parameters, Key Format Type, Sensitive, Activation Date,
+  Deactivation Date, Rotate Name, Rotate Date, Rotate Interval, Rotate Generation, the `hsm-label` vendor attribute
+  and tags only.
   A filter on any other attribute, or a date range, returns no HSM key.
 - by storage status: online by default, or destroyed when `Destroyed Storage` is requested. Eviden KMS has no archival tier, so `Archival Storage` matches no objects.
 

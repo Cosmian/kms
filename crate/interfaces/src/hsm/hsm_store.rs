@@ -2093,6 +2093,7 @@ fn metadata_filter(filter: &Attributes, vendor_id: &str) -> Option<Attributes> {
     let mut wanted = Attributes {
         sensitive: filter.sensitive,
         cryptographic_usage_mask: filter.cryptographic_usage_mask,
+        key_format_type: filter.key_format_type,
         activation_date: defined(filter.activation_date),
         deactivation_date: defined(filter.deactivation_date),
         rotate_date: defined(filter.rotate_date),
@@ -2119,6 +2120,9 @@ fn metadata_matches(wanted: &Attributes, vendor_id: &str, meta: &KeyMetadata) ->
         && wanted
             .cryptographic_usage_mask
             .is_none_or(|w| held.cryptographic_usage_mask.is_some_and(|m| m.contains(w)))
+        && wanted
+            .key_format_type
+            .is_none_or(|w| held.key_format_type == Some(w))
         && same_second(wanted.activation_date, held.activation_date)
         && same_second(wanted.deactivation_date, held.deactivation_date)
         && same_second(wanted.rotate_date, held.rotate_date)
@@ -2165,6 +2169,7 @@ fn check_basic_compatibility(
         rotate_name: None,
         sensitive: None,
         cryptographic_usage_mask: None,
+        key_format_type: None,
         activation_date: None,
         deactivation_date: None,
         rotate_date: None,
@@ -4388,13 +4393,6 @@ mod characterization_tests {
                 },
             ),
             (
-                "KeyFormatType",
-                Attributes {
-                    key_format_type: Some(KeyFormatType::Raw),
-                    ..none()
-                },
-            ),
-            (
                 "Critical",
                 Attributes {
                     critical: Some(false),
@@ -4417,9 +4415,9 @@ mod characterization_tests {
         assert_eq!(find(evaluated).await, 1);
     }
 
-    /// The attributes an HSM key reports from its metadata (Sensitive, usage mask, validity
-    /// dates, rotation schedule and generation, the `hsm-label` Vendor Attribute) are evaluated,
-    /// not used to exclude every HSM key (KMIP 2.1 §6.1.28, #1680).
+    /// The attributes an HSM key reports from its metadata (Sensitive, usage mask, Key Format
+    /// Type, validity dates, rotation schedule and generation, the `hsm-label` Vendor Attribute)
+    /// are evaluated, not used to exclude every HSM key (KMIP 2.1 §6.1.28, #1680).
     #[tokio::test]
     async fn find_evaluates_the_attributes_hsm_metadata_carries() {
         use cosmian_kmip::{
@@ -4501,6 +4499,22 @@ mod characterization_tests {
                     cryptographic_usage_mask: Some(
                         CryptographicUsageMask::Encrypt | CryptographicUsageMask::WrapKey,
                     ),
+                    ..none()
+                },
+            ),
+            (
+                1,
+                "KeyFormatType Raw",
+                Attributes {
+                    key_format_type: Some(KeyFormatType::Raw),
+                    ..none()
+                },
+            ),
+            (
+                0,
+                "KeyFormatType PKCS1",
+                Attributes {
+                    key_format_type: Some(KeyFormatType::PKCS1),
                     ..none()
                 },
             ),
