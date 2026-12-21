@@ -92,7 +92,13 @@ jobs:
           for tag in ${TAGS}; do
             echo "Tagging and pushing: $tag"
             docker tag "$IMAGE_NAME" "$tag"
-            docker push "$tag"
+            # GHCR intermittently answers "unknown blob" mid-push; a new push resends only missing layers.
+            for attempt in 1 2 3; do
+              docker push "$tag" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              echo "::warning::docker push $tag failed (attempt ${attempt}/3)"
+              sleep $((attempt * 15))
+            done
 
             # Get the digest from the first push
             if [ -z "$DIGEST" ]; then
@@ -586,5 +592,11 @@ jobs:
             [ -z "$tag" ] && continue
             ARCH_TAG="${tag}-${ARCH}"
             docker tag "$IMAGE" "$ARCH_TAG"
-            docker push "$ARCH_TAG"
+            # GHCR intermittently answers "unknown blob" mid-push; a new push resends only missing layers.
+            for attempt in 1 2 3; do
+              docker push "$ARCH_TAG" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              echo "::warning::docker push $ARCH_TAG failed (attempt ${attempt}/3)"
+              sleep $((attempt * 15))
+            done
           done <<< "${{ steps.meta.outputs.tags }}"

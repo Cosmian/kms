@@ -55,6 +55,7 @@ use crate::{
             CryptoOpSpec, KeysetMode,
             key_ops::multi_part::{FixedFields, Part, StreamOwner, reject_multi_part_for_oracle},
         },
+        wrapping::refuse_distribution_kek,
     },
     error::KmsError,
     middlewares::UserId,
@@ -287,6 +288,13 @@ async fn decrypt_with_oracle(
             "Decrypt: unknown decryption oracle prefix: {prefix}"
         ))
     })?;
+    // Only a key-wrap mode can open a wrapped key: other modes cost no extra HSM call.
+    if matches!(
+        algorithm,
+        Some(CryptoAlgorithm::AesKeyWrap | CryptoAlgorithm::AesKeyWrapPad)
+    ) {
+        refuse_distribution_kek(oracle.as_ref(), uid).await?;
+    }
     let cleartext = oracle
         .decrypt(
             uid,
@@ -334,14 +342,16 @@ fn decrypt_bulk(
     match &key_block.key_format_type {
         #[cfg(feature = "non-fips")]
         KeyFormatType::CoverCryptSecretKey => {
-            // Clone the request once, then only swap the `data` field per ciphertext
-            // to avoid cloning the whole Decrypt request on every iteration.
-            let mut request = request.clone();
-            for mut ciphertext in <BulkData as Into<Vec<Zeroizing<Vec<u8>>>>>::into(bulk_data) {
-                request.data = Some(std::mem::take(&mut *ciphertext));
-                let response = decrypt_with_covercrypt(owm, &request)?;
-                plaintexts.push(response.data.unwrap_or_default().into_zeroizing());
-            }
+            // The encapsulation shared by the items is opened once, not once per item.
+            plaintexts =
+                CovercryptDecryption::instantiate(Covercrypt::default(), owm.id(), owm.object())?
+                    .decrypt_bulk(
+                    &bulk_data,
+                    request
+                        .authenticated_encryption_additional_data
+                        .as_deref()
+                        .map(Vec::as_slice),
+                )?;
         }
 
         KeyFormatType::TransparentECPrivateKey

@@ -82,9 +82,7 @@ async fn assert_signature_valid(
         data,
         digested_data,
         signature_data: Some(signature),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
     let response = kms_rest_client
         .signature_verify(request)

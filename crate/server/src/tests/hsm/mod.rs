@@ -61,6 +61,7 @@ mod jose_scenarios;
 mod kek_ecdh;
 mod kek_rsa_aes_key_wrap;
 mod kek_wrap_modes;
+mod key_distribution;
 mod multi_hsm;
 mod non_extractable_key_bytes;
 mod permissions;
@@ -156,6 +157,10 @@ async fn test_hsm_all() {
         .unwrap();
     info!("HSM: locate_name_filter_does_not_leak_kek (issue #935)");
     Box::pin(issues::test_hsm_locate_name_filter_does_not_leak_kek())
+        .await
+        .unwrap();
+    info!("HSM: key_distribution_unsupported (models other than Kryoptic and Proteccio)");
+    Box::pin(key_distribution::test_hsm_key_distribution_unsupported())
         .await
         .unwrap();
 
@@ -402,11 +407,8 @@ async fn locate_keys(
     attributes: Option<Attributes>,
 ) -> KResult<Vec<UniqueIdentifier>> {
     let locate_request = Locate {
-        maximum_items: None,
-        offset_items: None,
-        storage_status_mask: None,
-        object_group_member: None,
         attributes: attributes.unwrap_or_default(),
+        ..Default::default()
     };
     // create the key encryption key
     let response = send_message(
@@ -454,10 +456,7 @@ async fn import_object(
 async fn export_object(kms: &Arc<KMS>, owner: &str, object_id: &str) -> KResult<Object> {
     let export_request = Export {
         unique_identifier: Some(UniqueIdentifier::TextString(object_id.to_owned())),
-        key_format_type: None,
-        key_compression_type: None,
-        key_wrap_type: None,
-        key_wrapping_specification: None,
+        ..Default::default()
     };
 
     let export_response = kms.export(export_request, &UserId::from(owner)).await?;
@@ -570,4 +569,14 @@ async fn send_message(
                 .ok_or_else(|| KmsError::ServerError("operation not found".to_owned()))
         })
         .collect::<KResult<Vec<Operation>>>()
+}
+
+/// HSM key distribution (issue #1715: master key, SP 800-108 derivation, wrapped import,
+/// renewal), standalone: it needs its own process, because the HSM library opens the slots of the
+/// first KMS it serves and `test_hsm_all` has already opened only the first one.
+#[tokio::test]
+#[ignore = "Requires a working HSM setup"]
+async fn test_hsm_key_distribution() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+    Box::pin(key_distribution::test_hsm_key_distribution()).await
 }

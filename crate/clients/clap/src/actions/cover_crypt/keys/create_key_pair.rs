@@ -8,7 +8,10 @@ use cosmian_kms_client::{
 use cosmian_logger::debug;
 
 use crate::{
-    actions::{console, shared::ValidityDateArgs},
+    actions::{
+        console,
+        shared::{ValidityDateArgs, VendorAttributeArgs},
+    },
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
@@ -76,6 +79,10 @@ pub struct CreateMasterKeyPairAction {
     /// Optional activation and deactivation dates of the new key pair.
     #[clap(flatten)]
     pub(crate) validity_dates: ValidityDateArgs,
+
+    /// Optional custom (vendor) attributes of the new object.
+    #[clap(flatten)]
+    pub(crate) vendor_attributes: VendorAttributeArgs,
 }
 
 impl CreateMasterKeyPairAction {
@@ -95,6 +102,7 @@ impl CreateMasterKeyPairAction {
             self.wrapping_key_id.as_ref(),
         )?;
         self.validity_dates.apply_to_key_pair(&mut request)?;
+        self.vendor_attributes.apply_to_key_pair(&mut request);
 
         let res = kms_rest_client
             .create_key_pair(request)

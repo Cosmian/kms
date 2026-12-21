@@ -24,7 +24,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_types::{OperationEnumeration, UniqueIdentifier, UniqueIdentifierEnumeration},
     },
     time_normalize,
-    ttlv::{KmipFlavor, TTLV, TTLValue, TtlvDeserializer, TtlvError, to_ttlv},
+    ttlv::{
+        KmipFlavor, TTLV, TTLValue, TtlvDeserializer, TtlvError, normalize_locate_date_ranges,
+        to_ttlv,
+    },
 };
 use cosmian_logger::{error, info, trace};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -256,7 +259,9 @@ pub(crate) fn decode_request_message(ttlv: &TTLV) -> Result<DecodedRequestMessag
             }
             let decoded = match major {
                 1 => decode(item).map(RequestMessageBatchItemVersioned::V14),
-                2 => decode(item).map(RequestMessageBatchItemVersioned::V21),
+                2 => normalize_locate_date_ranges(item)
+                    .and_then(|item| decode(&item))
+                    .map(RequestMessageBatchItemVersioned::V21),
                 x => {
                     return Err(TtlvError::from(format!(
                         "unsupported protocol version: {x}"
@@ -353,13 +358,9 @@ fn to_versioned(
 fn response_header(request_header: &RequestMessageHeader) -> KResult<ResponseMessageHeader> {
     Ok(ResponseMessageHeader {
         protocol_version: request_header.protocol_version,
-        batch_count: 0,
         client_correlation_value: request_header.client_correlation_value.clone(),
-        server_correlation_value: None,
-        attestation_type: None,
         time_stamp: time_normalize()?,
-        nonce: None,
-        server_hashed_password: None,
+        ..Default::default()
     })
 }
 
@@ -2670,9 +2671,7 @@ mod batch_tests {
             .rekey(
                 ReKey {
                     unique_identifier: Some(UniqueIdentifier::TextString(keyset_uid.to_owned())),
-                    offset: None,
-                    attributes: None,
-                    protection_storage_masks: None,
+                    ..Default::default()
                 },
                 owner,
             )
@@ -2722,17 +2721,11 @@ mod batch_tests {
                 })),
                 versioned(Operation::Get(Get {
                     unique_identifier: Some(id.clone()),
-                    key_format_type: None,
-                    key_wrap_type: None,
-                    key_compression_type: None,
-                    key_wrapping_specification: None,
+                    ..Default::default()
                 })),
                 versioned(Operation::Export(Export {
                     unique_identifier: Some(id.clone()),
-                    key_format_type: None,
-                    key_wrap_type: None,
-                    key_compression_type: None,
-                    key_wrapping_specification: None,
+                    ..Default::default()
                 })),
             ]
         };
@@ -2926,10 +2919,7 @@ mod batch_tests {
                 0,
                 vec![versioned(Operation::Get(Get {
                     unique_identifier: Some(fresh_id.clone()),
-                    key_format_type: None,
-                    key_wrap_type: None,
-                    key_compression_type: None,
-                    key_wrapping_specification: None,
+                    ..Default::default()
                 }))],
             )?,
             &owner,
@@ -3130,17 +3120,13 @@ mod batch_tests {
             vec![
                 versioned(Operation::Get(Get {
                     unique_identifier: Some(UniqueIdentifier::TextString(target_uid.clone())),
-                    key_format_type: None,
-                    key_wrap_type: None,
-                    key_compression_type: None,
                     key_wrapping_specification: Some(kws.clone()),
+                    ..Default::default()
                 })),
                 versioned(Operation::Export(Export {
                     unique_identifier: Some(UniqueIdentifier::TextString(target_uid.clone())),
-                    key_format_type: None,
-                    key_wrap_type: None,
-                    key_compression_type: None,
                     key_wrapping_specification: Some(kws.clone()),
+                    ..Default::default()
                 })),
             ]
         };

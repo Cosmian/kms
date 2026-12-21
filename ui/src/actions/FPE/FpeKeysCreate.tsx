@@ -6,6 +6,7 @@ import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
 import type { Dayjs } from "dayjs";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
+import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 
 interface FpeKeyCreateFormData {
     keyId?: string;
@@ -76,6 +77,7 @@ const FpeKeyCreateForm: React.FC = () => {
                             <Checkbox>{t("fpeKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
                         <ValidityDateFields />
+                        <VendorAttributeFields />
                     </Card>
 
                     <Form.Item>

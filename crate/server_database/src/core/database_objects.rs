@@ -616,6 +616,43 @@ impl Database {
         .await
     }
 
+    /// Reserve a NIST800-108-C derivation tuple in the main database (see
+    /// [`ObjectsStore::reserve_derivation`]): the master keys live in an HSM store, which keeps
+    /// no reservations. `true` when newly reserved, `false` when already reserved.
+    pub async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> DbResult<bool> {
+        self.record("reserve_derivation", async move {
+            let db = self.get_object_store("").await?;
+            Ok(db
+                .reserve_derivation(master_uid, keyset_base, label_digest, length_bits, counter)
+                .await?)
+        })
+        .await
+    }
+
+    /// The highest derivation counter reserved in the main database for the keyset, label
+    /// digest and length (see [`ObjectsStore::max_derivation_counter`]).
+    pub async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> DbResult<Option<u32>> {
+        self.record("max_derivation_counter", async move {
+            let db = self.get_object_store("").await?;
+            Ok(db
+                .max_derivation_counter(keyset_base, label_digest, length_bits)
+                .await?)
+        })
+        .await
+    }
+
     /// Return uid, state and attributes of the object identified by its owner,
     /// and possibly by its attributes and/or its `state`
     pub async fn find(
