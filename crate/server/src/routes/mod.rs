@@ -31,6 +31,7 @@ pub mod google_cse;
 pub mod health;
 pub(crate) mod jose;
 pub(crate) mod jwks;
+pub(crate) mod key_disable;
 pub mod kmip;
 pub(crate) mod kv;
 pub mod ms_dke;

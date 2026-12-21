@@ -83,6 +83,7 @@ No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds Open
 ## Cardinal coding rules
 
 - No `.unwrap()` in production code — use `?` propagation.
+- Every vendor attribute name (a `VENDOR_ATTR_*` constant or an `x-cosmian-*` name) has a row in `documentation/docs/kmip_support/vendor_attributes.md` (8 columns, in the section of its feature); the `check-vendor-attributes` hook and sync rule 4.14 enforce it.
 - `#[cfg(feature = "non-fips")]` on a function, module, `impl`, struct field, enum variant or match arm; never on statements/blocks inside a function body, never `cfg!(..)` at runtime.
 - Every `unsafe` block requires a `// SAFETY:` comment.
 - Zero Clippy warnings and zero clippy suppressions in non-test source; tests may use only `#[expect(<lint>, reason = "…")]` — fix the lint instead (see `rust.instructions.md` § Clippy and lint suppression; idioms: `.github/skills/rust-best-practices/SKILL.md`).

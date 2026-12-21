@@ -754,6 +754,13 @@ repos:
         types: []  # test_data is a submodule gitlink, which pre-commit types as a directory, not a file
         types_or: [file, directory]
 
+      - id: check-vendor-attributes
+        name: Vendor attributes documented in vendor_attributes.md
+        entry: python3 .mise/scripts/docs/check_vendor_attributes.py
+        language: system
+        pass_filenames: false
+        files: ^crate/.*\.rs$|^documentation/docs/kmip_support/vendor_attributes\.md$
+
   - repo: https://github.com/lycheeverse/lychee
     rev: v0.15.1
     hooks:
