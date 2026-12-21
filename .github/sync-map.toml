@@ -237,7 +237,8 @@ id = "4.21"
 title = "Test task README: entries and Mermaid diagrams"
 instructions = "test-task-readme.instructions.md"
 paths = '''^\.mise/tasks/test/ | ^\.mise/scripts/test/'''
-exclude = '''README\.md$'''
+# expected.tsv is the KMIPKit gate's data: each fix flips its rows without changing the task.
+exclude = '''README\.md$ | ^\.mise/scripts/test/kmipkit/expected\.tsv$'''
 requires = '''^\.mise/tasks/test/README\.md$'''
 
 [[rule]]

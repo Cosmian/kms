@@ -31,7 +31,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     kmip_operations::{CreateKeyPair, CreateKeyPairResponse},
     kmip_types::{CryptographicAlgorithm, RecommendedCurve, UniqueIdentifier},
 };
-use cosmian_logger::{debug, info, trace};
+use cosmian_logger::{debug, trace};
 use uuid::Uuid;
 use crate::middlewares::UserId;
 use crate::{
@@ -257,7 +257,7 @@ pub(crate) async fn create_key_pair(
         .get(1)
         .ok_or_else(|| KmsError::ServerError("Public key id not available".to_owned()))?;
 
-    info!(
+    debug!(
         uid = sk_uid,
         user = owner.as_str(),
         "Created Key Pair with cryptographic algorithm {:?}",
