@@ -352,12 +352,17 @@ CREATE INDEX idx_object_attributes_name_value ON object_attributes (name, value,
 -- name: create-index-object_attributes-range
 CREATE INDEX idx_object_attributes_name_num ON object_attributes (name, num, id);
 
--- name: insert-object-attribute
+-- Rows of one object (a JSON array) and its version marker in one statement.
+-- name: insert-object-attributes-json
 INSERT INTO object_attributes (id, name, inst, value, num)
-VALUES (?, ?, ?, ?, ?);
-
--- name: insert-object-attributes-version-marker
-INSERT INTO object_attributes (id, name, inst, value, num)
+SELECT ?, jt.n, jt.i, jt.v, jt.x
+FROM JSON_TABLE(?, '$[*]' COLUMNS (
+    n VARCHAR(255) PATH '$.n',
+    i INT PATH '$.i',
+    v VARCHAR(191) PATH '$.v',
+    x BIGINT PATH '$.x'
+)) AS jt
+UNION ALL
 SELECT id, '_version', 0, '', version
 FROM objects
 WHERE id = ?;
