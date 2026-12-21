@@ -73,12 +73,12 @@ async fn test_startup_with_hsm_kek_softhsm2() {
     test_hsm_kek_startup("softhsm2").await;
 }
 
-/// Idemia simulator (either security level, either KMS build): the KMS boots with its KEK held in
+/// Idemia SPHERE HSM or simulator (either security level, either KMS build): the KMS boots with its KEK held in
 /// the HSM and wrapping with AES-GCM. In a FIPS build the simulator is reached through the IV
 /// shim, which generates the IV (`test_hsm_idemia.ps1` asserts it did).
 #[tokio::test]
-#[ignore = "Requires the Idemia HSM simulator — invoked by test_hsm_idemia.ps1"]
-async fn test_startup_with_hsm_kek_idemia_sphere_simulator() {
+#[ignore = "Requires the Idemia SPHERE HSM or simulator — invoked by test_hsm_idemia.ps1 and mise run test:hsm:idemia-sphere"]
+async fn test_startup_with_hsm_kek_idemia_sphere() {
     test_hsm_kek_startup("idemia_sphere").await;
 }
 

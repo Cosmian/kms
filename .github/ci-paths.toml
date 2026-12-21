@@ -296,8 +296,9 @@ bench = {fips = "softhsm2 utimaco crypt2pay-simulator", non-fips = "softhsm2 uti
 # each unit's `lock` is one concurrency group shared by all runs, queued (test-k8s-hsm in packaging-docker.yml
 # uses the same groups). A task fails, never skips, when an `env:` need is unset: a green leg proves its
 # suite ran.
-# Not in CI: aws-cloudhsm, azure-cloud-hsm and gcp-cloud-hsm (clusters torn down to limit cloud costs) and
-# Luna (no reachable partition). To bring one back, add its unit here with its `lock`, make its task fail loudly
+# Not in CI: aws-cloudhsm, azure-cloud-hsm and gcp-cloud-hsm (clusters torn down to limit cloud costs),
+# Luna (no reachable partition) and IDEMIA SPHERE (no CI secrets yet; the `hsm` legs skip its leaf in
+# test-all.yml). To bring one back, add its unit here with its `lock`, make its task fail loudly
 # on a missing secret when `CI=true` (upstream `env:` gate), and pass its secrets through test-all.yml and
 # test-group.yml (names in crate/hsm/<name>/README.md).
 [units."hsm:crypt2pay"]
