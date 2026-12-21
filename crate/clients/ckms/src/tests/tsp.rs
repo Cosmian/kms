@@ -21,7 +21,8 @@ use crate::{
     },
 };
 
-const TSA_UID: &str = "ckms-test-tsa";
+/// `tsp_signing_key_uid` of `test/tsp.toml`.
+const TSA_UID: &str = "tsa_signing_key";
 
 /// A plain-HTTP server with the TSA enabled on `TSA_UID`, whose self-signed TSA certificate is
 /// created through the CLI. Returns the server, the owner's client configuration and the TSA
@@ -29,13 +30,10 @@ const TSA_UID: &str = "ckms-test-tsa";
 async fn start_tsa_server(dir: &TempDir) -> CosmianResult<(TestsContext, String, String)> {
     let owner = format!("tsp-cli-{}", uuid::Uuid::new_v4());
     let ctx = start_test_server_with_patch(
-        &test_config_path("auth/plain.toml"),
+        &test_config_path("test/tsp.toml"),
         |config| {
             config.default_username.clone_from(&owner);
             config.google_cse_config.enable = false;
-            config.tsp.enabled = true;
-            config.tsp.signing_key_uid = Some(TSA_UID.to_owned());
-            config.tsp.policy_oid = Some("1.3.6.1.4.1.99999.1".to_owned());
         },
         TestClientOptions::default(),
     )

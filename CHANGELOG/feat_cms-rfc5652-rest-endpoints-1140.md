@@ -13,8 +13,14 @@
 ## Testing
 
 - Server: structures made by the endpoint are verified and decrypted by `openssl cms`, and structures made by `openssl cms` are verified and opened by the endpoint; tamper detection, wrong key, missing `sign` or `decrypt` right, malformed requests.
+- Server: a `SignedData` from a certificate whose key is `id-RSASSA-PSS` (RFC 4055) verifies, also under an algorithm policy.
+- Test vector `fips/kmip_operations/cms_rest_endpoints`: sign/verify and envelope/open round trips, an `openssl cms` `EnvelopedData` opened, malformed messages (`400`), SHA-1 and DES-EDE3-CBC (`422`). The vector runner reads the members of plain JSON REST answers in `assert_fields` and `capture`.
 - `ckms`: `cms sign|verify|envelope|open` against the shared test server.
 - Web UI: Playwright `certificates-cms.spec.ts` (sign/verify attached and detached, envelope/open, wrong key).
+
+## Bug Fixes
+
+- Algorithm policy: an `id-RSASSA-PSS` (RFC 4055) public key, as a CMS signer or in a `Certify` CSR, is checked like an RSA key (allowed algorithm, RSA key sizes, CSR signature algorithm) instead of being refused as an unknown key type.
 
 ## Documentation
 
