@@ -334,7 +334,7 @@ utilities for starting isolated KMS server instances in tests.
 cargo test -p test_kms_server --features non-fips --lib vector_runner
 
 # Single vector
-cargo test -p test_kms_server --features non-fips --lib -- test_vec_aes_create_get
+cargo test -p test_kms_server --features non-fips --lib -- test_vec_fips_symmetric_aes_create_get
 
 # Record responses (writes step*_response.json files)
 RECORD_VECTORS=1 cargo test -p test_kms_server --features non-fips --lib vector_runner
@@ -392,8 +392,6 @@ replays the steps sequentially.
 )
 
 # ─── Main table ─────────────────────────────────────────────────────────────
-cat_count = sum(1 for v in categories.values() if v)
-out.append(f"**{total} vectors** across {cat_count + 1} categories (including KAT):\n")
 out.append('| Category | Vector Directory Name | KMIP Operations | Steps |')
 out.append('|----------|-----------------------|-----------------|-------|')
 
