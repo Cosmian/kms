@@ -37,6 +37,7 @@ Crate path: `crate/server`
 | Level | Message | File | Variables | Notes |
 |---|---|---|---|---|
 | `error` | `Authentication method configured, but no authentication provided` | `src/middlewares/ensure_auth.rs` | - | Returns 401. Check middleware stack - auth is configured but no bearer/cert/API-token was sent. |
+| `error` | `API token authentication: the API token key could not be read from the database: {e}` | `src/middlewares/api_token/api_token_middleware.rs` | `e`: database error | Returns 503. The API token key could not be read - check database connectivity, then the stored API token key object. |
 | `error` | `AWS XKS Sigv4 middleware should not be enabled if the aws_xks_params are not set` | `src/routes/aws_xks/sigv4_middleware.rs` | - | Server misconfiguration - enable XKS routes only when `aws_xks_params` is set. |
 | `error` | `Error handling socket client: {}` | `src/socket_server.rs` | - | Unix socket handler crashed. The server continues running. |
 | `error` | `Failed to open index.html: {e:?}` | `src/start_kms_server.rs` | `e`: caught error | UI not served - verify `ui_index_html_folder` points to a built UI artifact. |
@@ -828,6 +829,8 @@ Crate path: `crate/server`
 | `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
 | `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
+| `warn` | `CBOM: certificate {uid} is not valid DER, classified from its attributes: {e}` | `src/core/inventory/mod.rs` | `uid`, `e` | - |
+| `info` | `GET /v1/inventory/cbom {user}` | `src/routes/inventory.rs` | `user` | - |
 | `error` | `cannot re-wrap stored object {uid} from the previous key encryption key {kek}: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `kek`, `e` | `uid`: row that kept its old wrapping; `kek`: previous key encryption key; `e`: cause. Startup fails after the scan and the next start retries; keep the previous KEK available |
 | `error` | `cannot re-wrap stored object {uid} with rsa-aes-key-wrap: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `e` | - |
 | `warn` | `Skipping key uid={uid} from JWKS (unwrap failed): {e}` | `src/routes/jwks.rs` | `uid`, `e` | - |
@@ -868,6 +871,10 @@ Crate path: `crate/server`
 | `debug` | `certificate metadata of {} not derived: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
 | `debug` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
 | `debug` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
+| `error` | `KEY_{}: object {action}d by an administrator` | `src/core/operations/disable_key.rs` | `action` | - |
+| `info` | `POST /keys/disable` | `src/routes/key_disable.rs` | - | - |
+| `info` | `POST /keys/enable` | `src/routes/key_disable.rs` | - | - |
+| `debug` | `{action}d key {id}` | `src/core/operations/disable_key.rs` | `action`, `id` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -953,6 +960,11 @@ Crate path: `crate/server_database`
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
+| `info` | `Database migration step applied` | `src/stores/migrate.rs` | `step`, `elapsed` | Duration of one one-time migration step at startup. |
+| `info` | `PostgreSQL lifecycle triggers installed` | `src/stores/sql/pgsql.rs` | `elapsed` | The lifecycle triggers were missing, disabled or installed by another release and were re-created (takes a lock on `objects`). |
+| `info` | `PostgreSQL lifecycle triggers up to date` | `src/stores/sql/pgsql.rs` | `elapsed` | The lifecycle triggers already match this release: startup skipped their re-creation. |
+| `info` | `PostgreSQL schema ensured` | `src/stores/sql/pgsql.rs` | `elapsed` | Total duration of the PostgreSQL schema check and startup reconcile. |
+| `info` | `PostgreSQL startup step done` | `src/stores/sql/pgsql.rs` | `step`, `elapsed` | Duration of one startup step whose cost grows with the data (orphan purges, state backfill, index creation): use it to see where a slow start goes. |
 
 ### `cosmian_kms_crypto`
 

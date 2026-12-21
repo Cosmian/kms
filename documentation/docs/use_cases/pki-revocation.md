@@ -69,9 +69,13 @@ The generated CRL includes:
 
 - **Authority Key Identifier** (AKI) — derived from the CA's `subjectKeyIdentifier`
   extension if present, or from a SHA-1 hash of the CA's `SubjectPublicKeyInfo` DER.
-- **CRL Number** — monotonically increasing integer, seeded at startup from
-  `max(unix_timestamp, db_max_crl_number + 1)` to guarantee strict monotonicity
-  across server restarts (RFC 5280 §5.2.3).
+- **CRL Number** — monotonically increasing integer (RFC 5280 §5.2.3): at each
+  generation it is `max(node counter, highest CRL Number stored in the database + 1)`.
+  The node counter is seeded at startup from `max(unix_timestamp, db_max_crl_number + 1)`.
+  The number therefore increases across server restarts, across cluster nodes sharing
+  a database, and across leader changes. Two CRLs generated at the same instant on
+  different nodes can still receive the same number: generate CRLs from one node, and
+  after a leader change let the `crls` table replicate first.
 - Per-entry **CRL Reason Code** — mapped from the KMIP revocation reason stored at
   revocation time (RFC 5280 §5.3.1).
 - Per-entry **Invalidity Date** — `GeneralizedTime`-encoded date of compromise when

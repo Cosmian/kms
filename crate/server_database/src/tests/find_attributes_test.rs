@@ -301,5 +301,32 @@ pub(super) async fn find_attributes<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
         .await?;
     assert_eq!(found.len(), 0);
 
+    // Find returns the stored metadata attributes, not the key block ones, which can differ.
+    let key = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &symmetric_key_bytes,
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Attributes::default()
+        },
+    )?;
+    let mut metadata = key.attributes()?.clone();
+    metadata.name = Some(vec![Name {
+        name_type: NameType::UninterpretedTextString,
+        name_value: "metadata-only".to_owned(),
+    }]);
+    let key_uid = db
+        .create(None, &owner, &key, &metadata, &HashSet::new())
+        .await?;
+    let found = db.find(None, None, &owner, true, VENDOR_ID_COSMIAN).await?;
+    let found_all = db.find_all(None, None, VENDOR_ID_COSMIAN).await?;
+    for rows in [found, found_all] {
+        let (_, _, attributes) = rows
+            .iter()
+            .find(|(found_uid, ..)| found_uid == &key_uid)
+            .ok_or_else(|| db_error!("the key is not found"))?;
+        assert_eq!(attributes.name, metadata.name);
+    }
+
     Ok(())
 }

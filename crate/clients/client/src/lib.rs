@@ -11,7 +11,7 @@ pub use file_utils::{
     write_json_object_to_file, write_kmip_object_to_file, write_private_bytes_to_file,
     write_single_decrypted_data, write_single_encrypted_data,
 };
-pub use kms_rest_client::KmsClient;
+pub use kms_rest_client::{CbomRequest, KmsClient};
 
 mod batch_utils;
 mod config;
