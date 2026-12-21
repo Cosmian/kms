@@ -7,7 +7,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_types::UniqueIdentifier,
     },
 };
-use cosmian_logger::{info, trace};
+use cosmian_logger::{debug, trace};
 use uuid::Uuid;
 
 use super::{
@@ -181,7 +181,7 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
             &tags,
         )
         .await?;
-    info!(
+    debug!(
         uid = uid,
         user = owner.as_str(),
         "Created Object of type {:?}",

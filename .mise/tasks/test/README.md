@@ -86,7 +86,7 @@ sequenceDiagram
 
 ## 2. Database Backends
 
-**Tasks:** `test:db:sqlite`, `test:db:psql`, `test:db:mysql`, `test:db:mariadb`, `test:db:percona`, `test:db:redis`, `test:db:pgedge`, `test:db:galera`, `test:db:multi-region-guards`
+**Tasks:** `test:db:sqlite`, `test:db:psql`, `test:db:mysql`, `test:db:mariadb`, `test:db:percona`, `test:db:redis`, `test:db:pgedge`, `test:db:galera`, `test:db:multi-region-guards`, `test:db:backup-restore`
 **Orchestrator:** `test:db`
 
 All DB tests follow the same pattern: enter Nix shell (FIPS OpenSSL) → run `cargo test` against the KMS server and database crates with the target backend configured via environment variables.
@@ -102,6 +102,7 @@ All DB tests follow the same pattern: enter Nix shell (FIPS OpenSSL) → run `ca
 | `pgedge` | Two PostgreSQL nodes with Spock | yes | Lifecycle, grants, GCM counter and local-heartbeat convergence; CRL leader gating; ceremony gating in non-FIPS mode; negative scenarios (replication partition, region database stopped, restarted and paused). |
 | `galera` | Two Percona XtraDB Cluster nodes (Galera) | yes | Lifecycle-state merge, Destroyed payload guard, exact GCM counter and grants across two multi-primary nodes. |
 | `multi-region-guards` | Two PostgreSQL nodes with Spock, two Galera nodes | yes | Replays the behavioral proofs, then checks primary keys, lifecycle triggers, replication sets and counter delta-apply (PostgreSQL); Galera wiring and InnoDB primary keys (MySQL). CI runs non-FIPS only. |
+| `backup-restore` | SQLite, PostgreSQL, PostgreSQL with pgBackRest, MySQL, Galera, Spock | yes | Backup, wipe, restore and `ckms` verification per backend, with measured RTO and RPO. Not in the `_default` leaves: CI runs it as the `db:backup-restore` unit. |
 
 ### Architecture Overview
 
@@ -240,6 +241,45 @@ sequenceDiagram
 ```
 
 Schema invariants are checked against the running databases, not the location of SQL text in the source tree. The live guards verify primary keys, replica identity and lifecycle trigger definitions on both nodes.
+
+### `test:db:backup-restore`
+
+[Task](db/backup-restore), backed by [run_db_backup_restore.sh](../../scripts/test/db/run_db_backup_restore.sh): accepts `--variant fips|non-fips`, `--backend sqlite|postgresql|pgbackrest|mysql|galera|spock|all` (default `all`, one process per backend in parallel), `--kms` and `--ckms` (default: the cargo-built branch binaries) and `--artifacts-dir` (default `target/db-backup-restore/<variant>`). The PostgreSQL, pgBackRest, MySQL, Galera and Spock backends need a running Docker daemon (Spock also needs GNU `timeout`, from coreutils on macOS); without one the task is skipped (exit 77). It proves the procedures of [Back up and restore](../../../documentation/docs/installation/backup_restore.md) end to end:
+
+- **SQLite**: online backup through the SQLite backup API while the server runs.
+- **PostgreSQL**: `pg_basebackup` plus continuous WAL archiving (`archive_timeout` 5 s). Three restores into a fresh data directory: the base backup alone, point-in-time recovery to a chosen time, and recovery to the end of the archive.
+- **pgBackRest**: the PostgreSQL image plus the `pgbackrest` package of its signed PGDG apt repository (a derived image built by the script and removed on exit), `archive_command = pgbackrest ... archive-push`, a full backup into a repository on a volume, then three restores with `pgbackrest restore`: `--type=immediate`, `--type=time --target=...` and the default replay of the whole archive.
+- **MySQL**: `mysqldump --single-transaction` plus the binary log streamed with `mysqlbinlog --stop-never` (run from the Percona XtraDB Cluster image, the `mysql` image has no `mysqlbinlog`). Three restores into a new server: the dump alone, replay up to a chosen position, and replay to the end of the archive.
+- **Galera**: a two-node Percona XtraDB Cluster started with `docker run` on a private network (cluster-traffic TLS from `target/galera-certs`, as the `galera` compose profile), backed up on one node with the XtraBackup bundled in the image (`--backup`, then `--prepare`). Scenarios: `node-loss` (one node removed with its data and restarted empty: it rejoins by SST and serves every object, markers included), then, after destroying both nodes, `cluster-restore` (`--copy-back` on a new volume, bootstrap of one node) and `sst-second-node` (the second node starts empty and receives the restored data by SST).
+- **Spock**: two pgEdge PostgreSQL regions started with `docker run` on a private network (region A is backed up with `pg_basebackup` and WAL archiving, as for PostgreSQL). Scenarios: `region-loss` (region B destroyed and rebuilt empty with `spock.sub_create` and `synchronize_structure`/`synchronize_data`), then, after destroying both regions, `pitr-to-end` and `base` (region A restored, its Spock metadata removed with `sub_drop`, `node_drop` and the replication origins, region B rebuilt empty from it). Each rebuild is followed by a write on B that must reach A, and by the same object count in both regions.
+- Each restore must pass `populate_db.sh verify`, and two marker objects written after the backup (the second after the recovery target) must be present or absent exactly as the scenario states. A check that `populate_db.sh verify` fails on an empty database guards the verification itself, and a missing or empty backup artifact fails the task. A `corrupt-backup` scenario per backend alters a copy of the backup and requires the documented integrity check to accept the intact backup and reject the corrupted one (SQLite `PRAGMA integrity_check`, PostgreSQL `pg_verifybackup`, pgBackRest `verify` (its report, since it exits 0 even on errors), Galera `innochecksum` of the prepared backup, MySQL dump completion marker, plus a failed verification of a database loaded from the truncated dump).
+- Timings (backup, RTO from the disaster to a verified restore, RPO) land in `<artifacts-dir>/backup-restore-<backend>.tsv` and are printed as a table.
+- CI: the `db:backup-restore` unit (`ci-paths.toml`) runs when the task, its scripts or the database crate change, and on schedule, tag and dispatch.
+
+```mermaid
+sequenceDiagram
+    participant Task as test:db:backup-restore
+    participant DB as database (container or file)
+    participant KMS as cosmian_kms
+    participant Ckms as populate_db.sh and ckms
+
+    Task->>DB: start the database
+    Task->>KMS: start on the database
+    Task->>Ckms: populate every object kind
+    Task->>DB: backup while the KMS runs
+    Task->>Ckms: create the marker objects after the backup
+    Task->>KMS: stop
+    Task->>KMS: start on an empty database
+    Task->>Ckms: verify must fail
+    Task->>DB: destroy (disaster)
+    loop each restore scenario
+        Task->>DB: restore the backup, replay the archive up to the target
+        Task->>KMS: start on the restored database
+        Task->>Ckms: verify every object, check the markers
+        Task->>Task: record RTO and RPO
+    end
+    Task->>DB: remove containers and volumes (EXIT trap)
+```
 
 ---
 
@@ -514,7 +554,7 @@ sequenceDiagram
 
 All four tasks delegate to the same underlying test harness; only the target backend changes.
 
-`test:cloud:secret-cosmian-kms` registers its secret and reads the returned `UniqueIdentifier` through `.mise/scripts/lib/kmip_json.py` (`post`, `find`), the shared KMIP JSON-TTLV helper.
+`test:cloud:secret-cosmian-kms` registers its secret and reads the returned `UniqueIdentifier` through `.mise/scripts/lib/kmip_json.py` (`post`, `find`), the shared KMIP JSON-TTLV helper. `test:cloud:secret-vault` starts an isolated dev Vault service via root `docker-compose.yml` (`--profile secret-vault`, `up -d --wait`, ephemeral loopback port, `down -v --remove-orphans`).
 
 ### Architecture Overview
 
@@ -1533,12 +1573,13 @@ sequenceDiagram
     Fixture->>Docker: run KMS + perform ops
     Docker-->>Fixture: JSONL file
     Fixture-->>Script: /tmp/kms-audit-*.jsonl
-    Script->>Docker: start OpenSearch / Splunk container
-    Docker-->>Script: HTTP ready
+    Script->>Docker: docker compose --profile audit-opensearch|audit-splunk up -d --wait
+    Docker-->>Script: healthy + ephemeral port
     Script->>Python: validate --backend opensearch|splunk
     Python->>Docker: index / search all fields
     Docker-->>Python: mappings + hits
     Python-->>Script: PASS all fields compatible
+    Script->>Docker: docker compose down -v --remove-orphans
 ```
 
 ---
@@ -1574,7 +1615,7 @@ sequenceDiagram
     participant Receiver as syslog receiver
 
     Test->>KMS: start KMS with CEF export
-    Test->>Receiver: start Docker UDP/TCP syslog
+    Test->>Receiver: UDP listener or docker compose --profile siem-rsyslog up -d --wait
     Test->>KMS: trigger KMIP operations
     KMS->>Receiver: CEF v27 syslog messages
     Receiver-->>Test: captured lines
@@ -1660,16 +1701,16 @@ sequenceDiagram
     participant VM as VictoriaMetrics
     participant Grafana as Grafana
 
-    Test->>OTel: docker run otel-collector
-    Test->>VM: docker run victoriametrics
-    Test->>Grafana: docker run grafana
+    Test->>OTel: docker compose --profile monitoring-test up -d --wait
+    Note over OTel,Grafana: isolated project, ephemeral ports, VM + Grafana healthchecks
     Test->>KMS: start KMS with otlp URL
     KMS->>OTel: push metrics OTLP/gRPC
-    OTel->>VM: remote_write
+    OTel->>VM: remote_write via service DNS
     Test->>VM: query kms_server_uptime_seconds_total
     VM-->>Test: non-zero value
     Test->>Grafana: GET /api/health
     Grafana-->>Test: HTTP 200
+    Test->>OTel: docker compose down -v --remove-orphans
 ```
 
 ---
@@ -1725,7 +1766,7 @@ sequenceDiagram
 
 ### `test:obs:otel`
 
-**Description:** OTLP/OpenTelemetry export integration test. Validates KMS metrics export to an OTel collector.
+**Description:** OTLP/OpenTelemetry export integration test. Validates KMS metrics export to an OTel collector: the series asserted include the active key and object counts, the HTTP, database and cache counters, and the leader gauges `kms.cluster.is_leader` and `kms.region.is_leader` (both 1 on the single node of the test).
 
 #### Architecture Overview
 

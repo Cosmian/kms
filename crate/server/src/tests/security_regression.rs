@@ -2142,3 +2142,31 @@ async fn test_fpe_ff1_create_refused_in_fips() -> KResult<()> {
     );
     Ok(())
 }
+
+/// Regression test for #1757: `StandardOutput=journal+console` made the KMS
+/// stall under load, because journald blocks on a slow serial console
+/// (115 200 baud on EC2) and stops draining the service stdout socket.
+#[test]
+fn test_service_units_do_not_log_to_console() {
+    for unit in ["cosmian_kms.service", "kubernetes_kms_plugin.service"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../pkg")
+            .join(unit);
+        let content = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        assert!(
+            !content.contains("console"),
+            "{unit} must not send its logs to the console"
+        );
+        assert!(
+            content
+                .lines()
+                .any(|l| l.trim() == "StandardOutput=journal"),
+            "{unit} must set StandardOutput=journal"
+        );
+        assert!(
+            content.lines().any(|l| l.trim() == "StandardError=journal"),
+            "{unit} must set StandardError=journal"
+        );
+    }
+}
