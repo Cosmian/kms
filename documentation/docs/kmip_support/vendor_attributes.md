@@ -71,6 +71,7 @@ Columns:
 | Attribute name | Value | Set by | Stored on the object | Client may set | Build | Why a vendor attribute | Details |
 |---|---|---|---|---|---|---|---|
 | `wrapping_key_id` | TextString, wrapping key UID | client (`--wrapping-key-id`); Re-Key, for objects wrapped by the rotated key | no, consumed when the object is wrapped, and by NIST800-108-C Derive Key as the distribution key | yes | all | Create has no field naming the key that wraps the new object. | [Creating and using wrapped keys](../hsm_support/hsm_wrapped_keys.md) |
+| `aad` | ByteString, AES-GCM additional authenticated data | client library only (`Attributes::add_aad`, `Attributes::remove_aad` in `cosmian_kmip`) | no; the server never reads it | yes | all | KMIP 2.1 key wrapping data has no field for AES-GCM additional data. | — |
 | `x-cosmian-stored-uid` (vendor `cosmian`) | TextString, database row UID | server only | inside the plaintext wrapped by the server key encryption key; removed on unwrap | no | all | The row binding must sit inside the wrapped key block, and KMIP has no attribute for it. | [Database tables](../configuration/database/tables.md) |
 
 ### OpenPGP
@@ -103,6 +104,12 @@ identification `cosmian`.
 | `x-cosmian-crypto-officer-ceremony` (vendor `cosmian`) | TextString `"true"` | client (`ckms sym keys create-split-key --ceremony`, `ckms access-rights crypto-officer create-split-key`); the server copies it to each share | yes | yes; it grants no privilege | all | KMIP 2.1 has no attribute marking a ceremony split. | [Key ceremony](../configuration/authorization/key_ceremony.md) |
 | `x-cosmian-split-key-source` (vendor `cosmian`) | TextString, source key UID | server only, on each share | yes | no | all | JoinSplitKey must trust it, so clients cannot set it. | same |
 | `x-cosmian-share-wrapping-key` (vendor `cosmian`) | TextString, ceremony wrapping key UID | server only, when `ceremony_wrapping_key_id` is configured | yes | no | all | JoinSplitKey must trust it, so clients cannot set it. | same |
+
+### Key disable
+
+| Attribute name | Value | Set by | Stored on the object | Client may set | Build | Why a vendor attribute | Details |
+|---|---|---|---|---|---|---|---|
+| `x-cosmian-disabled` (vendor `cosmian`) | Boolean `true` | server only: `POST /keys/disable` (`ckms keys disable`) sets it, `POST /keys/enable` removes it | yes; the server also adds the `_disabled` system tag so Locate by tag finds disabled keys | no | all | The block must be reversible, and the KMIP 2.1 states it could reuse (Deactivated, Compromised) are not. | [Disabling a key](../configuration/authorization/key_disable.md) |
 
 ### Covercrypt
 

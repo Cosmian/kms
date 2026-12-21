@@ -209,6 +209,7 @@ Every other crate uses the `test_kms_server` helpers:
 
 - All public items (`pub fn`, `pub struct`, `pub enum`, `pub trait`) require `///` doc comments; every module carries `//!`.
 - Public items document the applicable `# Errors` (any `Result`), `# Panics` (any reachable panic) and `# Safety` (every `unsafe fn`) sections.
+- Every vendor attribute name (a `VENDOR_ATTR_*` constant or an `x-cosmian-*` name) has a row in `documentation/docs/kmip_support/vendor_attributes.md` (8 columns, in the section of its feature); the `check-vendor-attributes` hook and sync rule 4.14 enforce it.
 
 ## Clippy and lint suppression — zero new `#[allow]` / `#[expect]` policy
 
