@@ -1900,21 +1900,36 @@ async fn write_index_entries(
     entries: &std::collections::BTreeSet<IndexEntry>,
 ) -> DbResult<()> {
     delete_attribute_index(tx, uid).await?;
-    tx.exec_batch(
-        mysql_query("insert-object-attribute")?,
-        entries
+    // one round trip: `exec_batch` sends one statement per row outside MariaDB bulk mode
+    let rows = serde_json::to_string(
+        &entries
             .iter()
-            .map(|e| (uid, e.name.as_str(), e.inst, e.value.as_str(), e.num)),
-    )
-    .await
-    .map_err(DbError::from)?;
+            .map(|e| JsonIndexRow {
+                n: &e.name,
+                i: e.inst,
+                v: &e.value,
+                x: e.num,
+            })
+            .collect::<Vec<_>>(),
+    )?;
     tx.exec_drop(
-        mysql_query("insert-object-attributes-version-marker")?,
-        (uid,),
+        mysql_query("insert-object-attributes-json")?,
+        (uid, rows, uid),
     )
     .await
     .map_err(DbError::from)?;
     Ok(())
+}
+
+/// One `object_attributes` row as read by `JSON_TABLE` in `insert-object-attributes-json`.
+/// A `None` num leaves `$.x` absent, which `JSON_TABLE` reads as SQL NULL.
+#[derive(serde::Serialize)]
+struct JsonIndexRow<'a> {
+    n: &'a str,
+    i: i32,
+    v: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    x: Option<i64>,
 }
 
 async fn delete_attribute_index(tx: &mut Transaction<'_>, uid: &str) -> DbResult<()> {

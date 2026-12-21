@@ -352,12 +352,17 @@ CREATE INDEX idx_object_attributes_name_value ON object_attributes (name, value,
 -- name: create-index-object_attributes-range
 CREATE INDEX idx_object_attributes_name_num ON object_attributes (name, num, id);
 
--- name: insert-object-attribute
+-- Rows of one object (a JSON array) and its version marker in one statement.
+-- name: insert-object-attributes-json
 INSERT INTO object_attributes (id, name, inst, value, num)
-VALUES (?, ?, ?, ?, ?);
-
--- name: insert-object-attributes-version-marker
-INSERT INTO object_attributes (id, name, inst, value, num)
+SELECT ?, jt.n, jt.i, jt.v, jt.x
+FROM JSON_TABLE(?, '$[*]' COLUMNS (
+    n VARCHAR(255) PATH '$.n',
+    i INT PATH '$.i',
+    v VARCHAR(191) PATH '$.v',
+    x BIGINT PATH '$.x'
+)) AS jt
+UNION ALL
 SELECT id, '_version', 0, '', version
 FROM objects
 WHERE id = ?;
@@ -515,10 +520,16 @@ DELETE FROM gcm_invocations;
 
 -- Explicit binary collation avoids ERROR 1267 when objects predates a server collation change.
 -- HSM keys (uid hsm::...) have no row in objects: their counters stay.
+-- The converted ids cannot use the objects primary key, so MariaDB rescans objects for every
+-- counter row of a NOT IN or a plain NOT EXISTS. DISTINCT makes both engines materialize the
+-- derived table once and probe it through an automatic key.
 -- name: purge-orphan-gcm-invocations
 DELETE FROM gcm_invocations
-WHERE object_id NOT LIKE 'hsm::%' AND CONVERT(object_id USING utf8mb4) COLLATE utf8mb4_bin
-    NOT IN (SELECT CONVERT(id USING utf8mb4) COLLATE utf8mb4_bin FROM objects);
+WHERE object_id NOT LIKE 'hsm::%'
+  AND NOT EXISTS (SELECT 1
+                  FROM (SELECT DISTINCT CONVERT(id USING utf8mb4) COLLATE utf8mb4_bin AS id
+                        FROM objects) o
+                  WHERE o.id = CONVERT(gcm_invocations.object_id USING utf8mb4) COLLATE utf8mb4_bin);
 
 -- name: init-gcm-invocations
 INSERT IGNORE INTO gcm_invocations (object_id, `count`) VALUES (?, 0);

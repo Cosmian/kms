@@ -151,7 +151,7 @@ test runs execute concurrently on the same machine.
 
 ```bash
 # The DOCKER_IMAGE_NAME variable selects the image under test
-DOCKER_IMAGE_NAME=cosmian-kms:5.26.0-fips mise run test:pkg:docker --variant fips
+DOCKER_IMAGE_NAME=cosmian-kms:<VERSION>-fips mise run test:pkg:docker --variant fips
 
 # CI sets it to the GHCR arch-specific tag, e.g.:
 # DOCKER_IMAGE_NAME=ghcr.io/cosmian/kms-fips:fix-branch-amd64

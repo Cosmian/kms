@@ -315,6 +315,7 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
         .await
     })
     .await?;
+    gcm_invocations_purge_plan_test(&get_pgsql().await?).await?;
     derivation_reservations_test(&get_pgsql().await?, || async {
         PgPool::instantiate(
             option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms"),
@@ -342,6 +343,69 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
         || PgPool::instantiate(pg_url, false, None),
     )
     .await?;
+    Ok(())
+}
+
+/// The startup purge of orphan AES-GCM counters must stay an anti-join when `objects` does not fit
+/// in `work_mem` (issue #1758): PostgreSQL runs `NOT IN (subquery)` as a per-row `SubPlan` there,
+/// which made startup quadratic in the object count.
+async fn gcm_invocations_purge_plan_test(pg: &PgPool) -> DbResult<()> {
+    let purge = crate::stores::pgsql_queries()?
+        .get("purge-orphan-gcm-invocations")
+        .ok_or_else(|| DbError::DatabaseError("purge-orphan-gcm-invocations missing".to_owned()))?;
+    let mut client = pg.raw_pool().get().await.map_err(DbError::from)?;
+    let tx = client.transaction().await.map_err(DbError::from)?;
+    tx.batch_execute("SET LOCAL work_mem = '64kB'")
+        .await
+        .map_err(DbError::from)?;
+    let plan = tx
+        .query(&format!("EXPLAIN {purge}"), &[])
+        .await
+        .map_err(DbError::from)?
+        .iter()
+        .map(|row| row.try_get::<_, String>(0))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(DbError::from)?
+        .join("\n");
+    tx.rollback().await.map_err(DbError::from)?;
+    if !plan.contains("Anti Join") || plan.contains("SubPlan") {
+        return Err(DbError::ServerError(format!(
+            "purge-orphan-gcm-invocations is not an anti-join:\n{plan}"
+        )));
+    }
+    Ok(())
+}
+
+/// MySQL/MariaDB flavour of [`gcm_invocations_purge_plan_test`]: the converted ids cannot use the
+/// `objects` primary key, so `objects` must never be read inside a dependent subquery, which
+/// MariaDB re-executes for every counter row (issue #1758).
+async fn gcm_invocations_purge_plan_test_mysql(url: &str) -> DbResult<()> {
+    use mysql_async::prelude::Queryable;
+
+    let purge = crate::stores::mysql_queries()?
+        .get("purge-orphan-gcm-invocations")
+        .ok_or_else(|| DbError::DatabaseError("purge-orphan-gcm-invocations missing".to_owned()))?;
+    let mut conn = mysql_async::Conn::new(mysql_async::Opts::from_url(url)?).await?;
+    let plan: Vec<mysql_async::Row> = conn.query(format!("EXPLAIN {purge}")).await?;
+    conn.disconnect().await?;
+    let column = |row: &mysql_async::Row, name: &str| -> DbResult<String> {
+        row.get_opt::<Option<String>, _>(name)
+            .ok_or_else(|| DbError::DatabaseError(format!("EXPLAIN has no {name} column")))?
+            .map(Option::unwrap_or_default)
+            .map_err(|e| DbError::DatabaseError(format!("EXPLAIN {name}: {e}")))
+    };
+    let steps = plan
+        .iter()
+        .map(|row| Ok((column(row, "select_type")?, column(row, "table")?)))
+        .collect::<DbResult<Vec<_>>>()?;
+    let rescans_objects = steps.iter().any(|(select_type, table)| {
+        select_type.starts_with("DEPENDENT") && matches!(table.as_str(), "objects" | "o")
+    });
+    if rescans_objects {
+        return Err(DbError::ServerError(format!(
+            "purge-orphan-gcm-invocations rescans objects per counter row: {steps:?}"
+        )));
+    }
     Ok(())
 }
 
@@ -604,6 +668,167 @@ pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
         return Err(DbError::ServerError(
             "g2: repeated startup must not append redundant events".to_owned(),
         ));
+    }
+
+    // g3) the set-based reconcile appends what the per-object join appended (issue #1758).
+    let derive_trigger = || async {
+        let row = client
+            .query_opt(
+                "SELECT t.oid::bigint, t.tgenabled::text, obj_description(t.oid, 'pg_trigger') \
+                 FROM pg_trigger t \
+                 WHERE t.tgrelid = 'objects'::regclass AND t.tgname = 'trg_objects_state_derive'",
+                &[],
+            )
+            .await
+            .map_err(DbError::from)?
+            .ok_or_else(|| DbError::ServerError("trg_objects_state_derive missing".to_owned()))?;
+        Ok::<_, DbError>((
+            row.try_get::<_, i64>(0).map_err(DbError::from)?,
+            row.try_get::<_, String>(1).map_err(DbError::from)?,
+            row.try_get::<_, Option<String>>(2).map_err(DbError::from)?,
+        ))
+    };
+    let (installed_oid, _, fingerprint) = derive_trigger().await?;
+    if !fingerprint
+        .as_deref()
+        .is_some_and(|f| f.len() == 64 && f.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(DbError::ServerError(format!(
+            "g3: trigger not marked with the batch fingerprint: {fingerprint:?}"
+        )));
+    }
+    let raised = Uuid::new_v4().to_string();
+    let lowered = Uuid::new_v4().to_string();
+    let all_tombstoned = Uuid::new_v4().to_string();
+    let stateless = Uuid::new_v4().to_string();
+    {
+        let mut legacy_client = pg.raw_pool().get().await.map_err(DbError::from)?;
+        let tx = legacy_client.transaction().await.map_err(DbError::from)?;
+        for (id, state) in [
+            (&raised, Some("Active")),
+            (&lowered, Some("Active")),
+            (&all_tombstoned, Some("Active")),
+            (&stateless, None),
+        ] {
+            tx.execute(
+                "INSERT INTO objects (id, object, attributes, state, owner) \
+                 VALUES ($1, $2, '{}'::jsonb, $3, 'backfill_owner')",
+                &[id, &key_json, &state],
+            )
+            .await
+            .map_err(DbError::from)?;
+        }
+        for (id, state) in [
+            (&raised, "Active"),
+            (&raised, "Deactivated"),
+            (&lowered, "Destroyed"),
+            (&all_tombstoned, "Active"),
+        ] {
+            tx.execute(
+                "INSERT INTO object_state_events (event_id, object_id, state) \
+                 VALUES (gen_random_uuid(), $1, $2)",
+                &[id, &state],
+            )
+            .await
+            .map_err(DbError::from)?;
+        }
+        tx.execute(
+            "INSERT INTO object_state_event_tombstones (event_id) \
+             SELECT event_id FROM object_state_events WHERE object_id = $1",
+            &[&all_tombstoned],
+        )
+        .await
+        .map_err(DbError::from)?;
+        // An older KMS wrote Compromised over Deactivated events, and Active over Destroyed ones.
+        tx.batch_execute("ALTER TABLE objects DISABLE TRIGGER trg_objects_state_derive")
+            .await
+            .map_err(DbError::from)?;
+        tx.execute(
+            "UPDATE objects SET state = CASE WHEN id = $1 THEN 'Compromised' ELSE 'Active' END \
+             WHERE id IN ($1, $2)",
+            &[&raised, &lowered],
+        )
+        .await
+        .map_err(DbError::from)?;
+        tx.batch_execute("ALTER TABLE objects ENABLE ALWAYS TRIGGER trg_objects_state_derive")
+            .await
+            .map_err(DbError::from)?;
+        tx.commit().await.map_err(DbError::from)?;
+    }
+    let _reopened = PgPool::instantiate(url, false, None).await?;
+    let compromised_events: i64 = client
+        .query_one(
+            "SELECT count(*) FROM object_state_events WHERE object_id = $1 AND state = \
+             'Compromised'",
+            &[&raised],
+        )
+        .await
+        .map_err(DbError::from)?
+        .try_get(0)
+        .map_err(DbError::from)?;
+    let counts = (
+        count_events(raised.clone()).await?,
+        compromised_events,
+        count_events(lowered).await?,
+        count_events(all_tombstoned).await?,
+        count_events(stateless).await?,
+    );
+    if counts != (3, 1, 1, 2, 0) {
+        return Err(DbError::ServerError(format!(
+            "g3: expected (raised 3 events, 1 Compromised, lowered 1, all-tombstoned 2, stateless \
+             0), got {counts:?}"
+        )));
+    }
+    expect_state("g3", state_of(raised).await?, State::Compromised)?;
+
+    // g4) an unchanged, enabled event log is not re-installed (no lock on `objects` at startup).
+    if derive_trigger().await?.0 != installed_oid {
+        return Err(DbError::ServerError(
+            "g4: startup re-created an up-to-date trigger".to_owned(),
+        ));
+    }
+
+    // g5) a dropped, disabled, foreign (stale fingerprint) or legacy-guarded install is repaired.
+    let mut oid = installed_oid;
+    for (label, ddl) in [
+        (
+            "dropped",
+            "DROP TRIGGER trg_objects_state_derive ON objects",
+        ),
+        (
+            "disabled",
+            "ALTER TABLE objects DISABLE TRIGGER trg_objects_state_derive",
+        ),
+        (
+            "stale",
+            "COMMENT ON TRIGGER trg_objects_state_derive ON objects IS 'stale'",
+        ),
+        (
+            "legacy guard",
+            "CREATE FUNCTION objects_state_monotonic_guard() RETURNS trigger LANGUAGE plpgsql \
+             AS $$BEGIN RETURN NEW; END$$",
+        ),
+    ] {
+        client.batch_execute(ddl).await.map_err(DbError::from)?;
+        let _reopened = PgPool::instantiate(url, false, None).await?;
+        let (new_oid, enabled, comment) = derive_trigger().await?;
+        let legacy_guard: bool = client
+            .query_one(
+                "SELECT to_regprocedure('objects_state_monotonic_guard()') IS NOT NULL",
+                &[],
+            )
+            .await
+            .map_err(DbError::from)?
+            .try_get(0)
+            .map_err(DbError::from)?;
+        if new_oid == oid || enabled != "A" || comment != fingerprint || legacy_guard {
+            return Err(DbError::ServerError(format!(
+                "g5 {label}: not repaired (re-created {}, tgenabled {enabled}, comment \
+                 {comment:?}, legacy guard {legacy_guard})",
+                new_oid != oid
+            )));
+        }
+        oid = new_oid;
     }
 
     // h) a UID with stale events (late replicated event, older-node delete) can be created again:
@@ -1286,6 +1511,40 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         }
     }
 
+    // S12: Crypto Officer activation rows written in different regions never collide (#1762).
+    // Each node has its own identity sequence and Spock does not replicate sequences, so a
+    // region promoted to leader must still activate a ceremony after rows replicated from the
+    // former leader, and activations written on both sides of a partition must all survive.
+    let [alice, bob, carol, dave] =
+        ["alice", "bob", "carol", "dave"].map(|u| format!("s12-{u}-{}", Uuid::new_v4()));
+    pg1.activate_crypto_officer_ceremony("sealed-a", &alice, &alice)
+        .await?;
+    sync_both(&pg1, &pg2).await?;
+    pg2.activate_crypto_officer_ceremony("sealed-b", &bob, &bob)
+        .await?;
+    set_replication(&pg1, &pg2, false).await?;
+    pg1.activate_crypto_officer_ceremony("sealed-c", &carol, &carol)
+        .await?;
+    pg2.activate_crypto_officer_ceremony("sealed-d", &dave, &dave)
+        .await?;
+    set_replication(&pg1, &pg2, true).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        for (user, sealed) in [
+            (&alice, "sealed-a"),
+            (&bob, "sealed-b"),
+            (&carol, "sealed-c"),
+            (&dave, "sealed-d"),
+        ] {
+            let got = pg.get_crypto_officer_activation_by(user).await?;
+            if got.as_deref() != Some(sealed) {
+                return Err(DbError::ServerError(format!(
+                    "S12 {name}: activation of {user} is {got:?}, expected {sealed}"
+                )));
+            }
+        }
+    }
+
     // Grants: whole-row last-update-wins is the accepted contract; the nodes must agree and
     // the row is either gone or holds both operations.
     let uid = new_object(false).await?;
@@ -1353,6 +1612,10 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
         )
         .await
     })
+    .await?;
+    gcm_invocations_purge_plan_test_mysql(
+        option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms"),
+    )
     .await?;
     derivation_reservations_test(&get_mysql().await?, || async {
         MySqlPool::instantiate(

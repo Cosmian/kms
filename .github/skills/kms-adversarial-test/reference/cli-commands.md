@@ -49,7 +49,7 @@ cargo run -p ckms --features non-fips -- sym decrypt -k <key-id> test_data/plain
 ### Key lifecycle (Antisocial tour example)
 
 ```bash
-KEY_ID=$(cargo run -p ckms --features non-fips -- sym keys create --algorithm aes --number-of-bits 256 2>&1 | grep -oP '[0-9a-f-]{36}')
+KEY_ID=$(cargo run -p ckms --features non-fips -- sym keys create --algorithm aes --number-of-bits 256 --activation-date $(( $(date +%s) + 3600 )) 2>&1 | grep -oP '[0-9a-f-]{36}')
 
 # PreActive → encrypt should fail
 cargo run -p ckms --features non-fips -- sym encrypt -k "$KEY_ID" test_data/plain.txt

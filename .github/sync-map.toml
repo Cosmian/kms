@@ -261,6 +261,13 @@ changed = '\bDerivationMethod\b|\benum\s+\w*(Algorithm|Method|Mode)\b|\bCKM_[A-Z
 requires = '''^documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms\.md$'''
 
 [[rule]]
+id = "4.23"
+title = "AI instructions and skills: semantic prompt audit"
+instructions = "markdown.instructions.md"
+skill = "ai-docs-audit"
+paths = '''^AGENTS\.md$ | ^CONTRIBUTING\.md$ | ^\.github/copilot-instructions\.md$ | ^\.github/instructions/ | ^\.github/skills/'''
+
+[[rule]]
 id = "changelog"
 title = "Branch CHANGELOG entry"
 skill = "kms-changelog"
