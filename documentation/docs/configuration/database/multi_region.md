@@ -289,8 +289,9 @@ can be made again in another.
   identifier before either creation has replicated (for example a client that retries a `Create` whose
   response was lost, on the other region), the object of the later commit wins in every region once
   replication settles. During the replication lag, the two regions serve different key material for that
-  identifier. Make client-chosen identifiers unique per region (or let the server generate them), and retry an
-  ambiguous `Create` only on the region that received it.
+  identifier. Make client-chosen identifiers unique per region (or let the server generate them), retry an
+  ambiguous `Create` only on the region that received it, and do not modify that identifier in either region
+  until replication has settled.
   Releases from 5.30.0 before 5.32.0 can instead keep the two objects diverged permanently
   (COSMIAN-2026-090, listed in `SECURITY.md`). Upgrade every region; to repair an
   affected identifier, run on one node `UPDATE objects SET version = version WHERE id = ANY(ARRAY['<uid>', ...]);`
