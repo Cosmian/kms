@@ -85,7 +85,10 @@ use crate::{
     config::ClapConfig,
     core::{
         KMS,
-        operations::run_auto_rotation,
+        operations::{
+            disable_key::{KeyDisableRequest, set_keys_disabled},
+            run_auto_rotation,
+        },
         wrapping::{
             KEK_MIGRATED_FROM_PARAM, KEK_ROW_BOUND_PARAM, KEK_RSA_AES_REWRAPPED_PARAM,
             bind_stored_objects, ensure_hsm_transport_key_on, ensure_kek_wrapping,
@@ -986,6 +989,33 @@ async fn kms_with_given_fake_hsm(
         .await;
     kms.register_crypto_oracle("hsm", Box::new(store)).await;
     Ok((kms, hsm))
+}
+
+/// Kill-switch (#1363): an HSM key cannot store the disable flag, so its admin is refused
+/// with `NotSupported`, never silently ignored. A user without rights on the HSM key gets
+/// "not found": the HSM check runs only after authorization, so it reveals nothing.
+#[tokio::test]
+async fn hsm_keys_cannot_be_disabled() -> KResult<()> {
+    let kms = kms_with_fake_hsm(false).await?;
+    for (user, admin) in [(ADMIN, true), (OUTSIDER, false)] {
+        let result = set_keys_disabled(
+            &kms,
+            KeyDisableRequest {
+                unique_identifier: Some(HSM_KEY.to_owned()),
+                tags: None,
+            },
+            true,
+            &UserId::from(user),
+        )
+        .await;
+        let expected = if admin {
+            matches!(result, Err(KmsError::NotSupported(_)))
+        } else {
+            matches!(result, Err(KmsError::ItemNotFound(_)))
+        };
+        assert!(expected, "{user}: {result:?}");
+    }
+    Ok(())
 }
 
 #[tokio::test]

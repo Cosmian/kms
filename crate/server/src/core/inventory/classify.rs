@@ -214,7 +214,7 @@ pub(crate) fn classify_key(
         }
         // Generic McEliece: the parameter set, hence the category, is unknown.
         A::McEliece => AlgorithmClass::new("McEliece", "kem", None, QuantumSafety::Safe, None),
-        A::CoverCrypt | A::CoverCryptBulk | A::ConfigurableKEM => AlgorithmClass::new(
+        A::CoverCrypt | A::ConfigurableKEM => AlgorithmClass::new(
             format!("{algorithm:?}"),
             "kem",
             None,
@@ -454,7 +454,6 @@ mod tests {
             (A::SLHDSA_SHAKE_256f, None, QuantumSafety::Safe),
             (A::X25519MLKEM768, None, QuantumSafety::Safe),
             (A::CoverCrypt, None, QuantumSafety::AtRisk),
-            (A::CoverCryptBulk, None, QuantumSafety::AtRisk),
         ];
         for (algorithm, length, expected) in table {
             assert_eq!(

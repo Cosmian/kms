@@ -196,6 +196,15 @@ changed = '(?i)\b(create|alter|drop)\s+(table|index)\b'
 requires = '''^documentation/docs/configuration/database/tables\.md$'''
 
 [[rule]]
+id = "4.14"
+title = "Vendor attribute added or renamed: document it in vendor_attributes.md"
+instructions = "docs.instructions.md"
+paths = '''^crate/.*\.rs$'''
+exclude = '''/tests?/ | _tests?\.rs$'''
+changed = 'VENDOR_ATTR_\w+\s*:\s*&str|"x-cosmian-[a-z0-9-]+"'
+requires = '''^documentation/docs/kmip_support/vendor_attributes\.md$'''
+
+[[rule]]
 id = "4.19"
 title = "Third-party dependencies ⇔ supply-chain gates"
 instructions = "dependencies.instructions.md"
@@ -228,7 +237,8 @@ id = "4.21"
 title = "Test task README: entries and Mermaid diagrams"
 instructions = "test-task-readme.instructions.md"
 paths = '''^\.mise/tasks/test/ | ^\.mise/scripts/test/'''
-exclude = '''README\.md$'''
+# expected.tsv is the KMIPKit gate's data: each fix flips its rows without changing the task.
+exclude = '''README\.md$ | ^\.mise/scripts/test/kmipkit/expected\.tsv$'''
 requires = '''^\.mise/tasks/test/README\.md$'''
 
 [[rule]]

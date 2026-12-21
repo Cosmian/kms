@@ -450,6 +450,11 @@ async fn get_secret(
             "version {version} is not available"
         )));
     }
+    // A disabled secret is never returned (it is stored as a separate object per version).
+    // The caller is authorized at this point, so a 403 reveals nothing.
+    if version_owm.is_disabled() {
+        return Err(KvApiError::Forbidden);
+    }
     // The serde message could quote the secret: only its category is kept.
     let secret_object = kms
         .get_unwrapped(version_owm.id(), version_owm.object(), &user)
