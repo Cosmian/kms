@@ -8,7 +8,7 @@ applyTo: '**/*.toml'
 
 ## Cargo.toml — workspace manifest
 
-The root `Cargo.toml` is a **workspace manifest**. Members are listed in alphabetical order under `[workspace.members]`.
+The root `Cargo.toml` is a **workspace manifest**. Members are listed in the `members` array of `[workspace]`, grouped by area.
 
 Key conventions:
 

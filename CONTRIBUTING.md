@@ -93,16 +93,16 @@ we'll mark the PR incomplete and ask you to follow up on the missing requirement
 Create a file `CHANGELOG/<your-branch-name-with-slashes-replaced-by-underscores>.md` and add a one-line summary of
 your change. For example, for branch `fix/my-bug` create `CHANGELOG/fix_my-bug.md`.
 
-Use one of these section headers: `Features`, `Bug Fixes`, `Build`, `Refactor`, `Documentation`, `Testing`, `CI`,
-`Security`. Group related entries under a sub-feature or component if applicable. At each release maintainers run
+Use one of these section headers: `Breaking Changes`, `Features`, `Bug Fixes`, `Security`, `Refactor`, `Documentation`,
+`Testing`, `CI`, `Build`. Group related entries under a sub-feature or component if applicable. At each release maintainers run
 `/kms-changelog consolidate <version>`: the files move to `CHANGELOG/<version>/` and the root
 [CHANGELOG.md](CHANGELOG.md) keeps a short summary that links to them, so put the detail in your branch file. For the
 entry format see [`.github/skills/kms-changelog/SKILL.md`](.github/skills/kms-changelog/SKILL.md).
 
 ## Contributing to the UI
 
-The UI is a React 19 + TypeScript + Vite app located in `ui/`. It mirrors the `ckms` CLI — every CLI feature should
-have a corresponding UI action.
+The UI is a React 19 + TypeScript + Vite app located in `ui/`. It mirrors the `ckms` CLI — every CLI feature must
+have a corresponding UI action (sync rule 4.4).
 
 For new features, open an issue first describing the use case and approach - A Cosmian KMS collaborator will review it and might assist you in coding the feature if it's accepted. Bug fixes can go straight to a PR.
 
@@ -122,12 +122,8 @@ For build commands and local setup, see [Quick start](README.md#-quick-start) in
 reproducible builds and CI, see [§2 Build & test cheatsheet](AGENTS.md#build--test-cheatsheet) and
 [§8.6 Nix packaging](AGENTS.md#86-nix-packaging) in AGENTS.md.
 
-If you are using an AI coding assistant that does not natively support `AGENTS.md` (e.g. Claude Code, at the time of
-writing), create a symbolic link so it picks up the agent instructions automatically:
-
-```sh
-ln -s AGENTS.md CLAUDE.md
-```
+`CLAUDE.md` is a committed symlink to `AGENTS.md`, so assistants that read `CLAUDE.md` (e.g. Claude Code) get the agent
+instructions without setup.
 
 ## Coding Standards
 
@@ -228,8 +224,8 @@ Before submitting a pull request, please ensure that:
 
 • All existing tests pass: `cargo test --workspace --lib`
 • Your code is properly formatted: `cargo fmt --check`
-• Your code passes clippy lints: `cargo clippy --workspace --all-targets --all-features`
-• If you've added new functionality, include appropriate unit and/or integration tests
+• Your code has zero clippy warnings: `cargo clippy-all`
+• New or changed behavior ships positive, negative and edge tests, and a bug fix ships a test that fails before the fix (`.github/instructions/rust.instructions.md` § Testing)
 
 For database-specific testing, you may need to set up local database instances. See
 [§2 Database test environment](AGENTS.md#database-test-environment) in AGENTS.md for details.

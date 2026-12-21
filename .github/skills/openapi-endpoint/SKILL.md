@@ -18,7 +18,7 @@ Implement a new REST endpoint following the full synchronization rule 4.2 for th
 Gather from the user (or infer from context):
 
 - HTTP method: GET / POST / PUT / PATCH / DELETE
-- Path: `/api/v1/...`
+- Path: a top-level scope like the existing ones (`/health`, `/access/...`, `/v1/crypto`)
 - Authentication required: yes/no, which auth method (JWT, mTLS, API token, none)
 - Request body schema (if POST/PUT/PATCH)
 - Response schema
@@ -82,7 +82,7 @@ In `crate/server/src/start_kms_server.rs`, find the correct `App` configuration 
 
 ```rust
 let my_scope = wrap_native_auth(
-    web::scope("/api/v1/my-endpoint"),
+    web::scope("/my-endpoint"),
     ensure_auth_middleware(kms_server_for_http.clone(), use_any_auth),
     &native_auth,
 )
@@ -90,6 +90,7 @@ let my_scope = wrap_native_auth(
     kms_server_for_http.audit_store.clone(),
     kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
     kms_server_for_http.params.audit_failure_mode.clone(),
+    kms_server_for_http.params.audit_fail_closed(),
 ))
 .wrap(allowed_origins_cors(
     &kms_server_for_http.params.cors_allowed_origins,
@@ -100,7 +101,7 @@ app = app.service(my_scope);
 
 For **public endpoints** (no auth required), omit `wrap_native_auth` and `ensure_auth_middleware`.
 
-For **enterprise routes** (cloud providers) that use mTLS only, see `azure_ekm_scope` (`ensure_auth_middleware(..., use_cert_auth)` + `from_fn(tls_auth_fn)` + `Cors::default()`).
+For **enterprise routes** (cloud providers) that use mTLS only, follow `azure_ekm::scope` (`crate/server/src/routes/azure_ekm/mod.rs`), registered in `start_kms_server.rs` with `use_cert_auth`.
 
 If the endpoint is non-FIPS-only, wrap the entire registration:
 
@@ -108,7 +109,7 @@ If the endpoint is non-FIPS-only, wrap the entire registration:
 #[cfg(feature = "non-fips")]
 {
     app = app.service(
-        web::scope("/api/v1/my-endpoint")
+        web::scope("/my-endpoint")
             // ...
     );
 }
@@ -120,7 +121,7 @@ In `crate/server/documentation/openapi.yaml`, add the path:
 
 ```yaml
 paths:
-  /api/v1/my-endpoint:
+  /my-endpoint:
     post:
       summary: Short description
       operationId: myEndpoint
@@ -144,7 +145,7 @@ paths:
         '403':
           description: Forbidden
       security:
-        - BearerAuth: []   # or ApiKeyAuth, or []
+        - bearerAuth: []   # or mtls, uiSession (components.securitySchemes), or []
 
 components:
   schemas:

@@ -206,8 +206,8 @@ Choose the channel that most closely matches how a real user would reach the bro
 **Example: Antisocial Tour for a key lifecycle PR**
 
 ```bash
-# Create a key (starts in PreActive state — no auto-activation unless configured)
-KEY_ID=$(cargo run -p ckms --features non-fips -- sym keys create --algorithm aes --number-of-bits 256 2>&1 | grep -oP '[0-9a-f-]{36}')
+# Create a PreActive key: a future activation date (the default is now, i.e. Active)
+KEY_ID=$(cargo run -p ckms --features non-fips -- sym keys create --algorithm aes --number-of-bits 256 --activation-date $(( $(date +%s) + 3600 )) 2>&1 | grep -oP '[0-9a-f-]{36}')
 
 # Try to encrypt before activation — should fail if key is PreActive
 cargo run -p ckms --features non-fips -- sym encrypt -k "$KEY_ID" test_data/plain.txt

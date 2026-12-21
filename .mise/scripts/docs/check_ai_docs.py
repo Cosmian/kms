@@ -18,6 +18,8 @@ Checks:
   C6  `.github/...` paths quoted in backticks exist
   C7  the automatic skill routing table in copilot-instructions.md is
       well-formed, every trigger regex compiles and every target skill exists
+  C8  size caps on always-loaded files, skills and instructions; description
+      length (<=1024), skill "Use when" trigger, no near-duplicate skill descriptions
 
 Usage:
   python3 .mise/scripts/docs/check_ai_docs.py            # check only
@@ -29,6 +31,8 @@ Exit 0 only when nothing is printed (a FIXED line fails so the files get re-stag
 """
 
 import argparse
+import difflib
+import itertools
 import re
 import sys
 import tempfile
@@ -69,6 +73,14 @@ INDEX_CMD_RE = re.compile(r'^`/([a-z][a-z0-9-]*)[` \[]')
 PHASE_ENTRY_RE = re.compile(r'^\s*\d+\.\s+\*\*[^*]+\*\*\s+—\s+')
 # A leading `/command` (optionally behind a `#` comment marker) on a shell fence line.
 FENCE_CMD_RE = re.compile(r'^\s*(?:#\s*)?/([a-z][a-z0-9-]*)(?:\s.*)?$')
+# Line caps sit just above today's sizes: growing past one is a deliberate edit here.
+MAX_LINES = {'AGENTS.md': 620, '.github/copilot-instructions.md': 200}
+MAX_SKILL_LINES = 400
+MAX_INSTRUCTION_LINES = 350
+MAX_DESCRIPTION = 1024  # agent skill spec limit
+TRIGGER_RE = re.compile(r'\buse (when|before|after|whenever)\b', re.IGNORECASE)
+FIRST_SENTENCE_RE = re.compile(r'(?<=[.:;])\s')
+DUP_RATIO = 0.9  # today's closest pair (kms-pr-review / rust-review-all) is 0.79
 
 
 # ── helpers ────────────────────────────────────────────────────────────────
@@ -480,6 +492,70 @@ def check_routing(repo: Repo) -> list[str]:
     return out
 
 
+def check_budgets(repo: Repo) -> list[str]:
+    """C8: size caps, description length/trigger, near-duplicate skill descriptions."""
+    out: list[str] = []
+    skill_files = [
+        p
+        for p in (repo.skills_dir / s / 'SKILL.md' for s in repo.skills)
+        if p.is_file()
+    ]
+    capped = [
+        *((repo.root / rel, cap) for rel, cap in MAX_LINES.items()),
+        *((p, MAX_SKILL_LINES) for p in skill_files),
+        *((p, MAX_INSTRUCTION_LINES) for p in repo.instructions),
+    ]
+    for path, cap in capped:
+        if not path.is_file():
+            continue  # C2/C5 report missing files
+        n = len(path.read_text(encoding='utf-8').splitlines())
+        if n > cap:
+            out.append(
+                f'ERROR {repo.rel(path)}:1: {n} lines > cap {cap}; split or trim it (caps in check_ai_docs.py)'
+            )
+
+    def description(path: Path) -> tuple[int, str] | None:
+        for no, key, value in frontmatter_items(path):
+            if key != 'description':
+                continue
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in '\'"':
+                value = value[1:-1]
+            # Empty and block-scalar values are C2 errors.
+            return None if not value or value[:1] in ('>', '|') else (no, value)
+        return None
+
+    for path in repo.instructions:
+        d = description(path)
+        if d and len(d[1]) > MAX_DESCRIPTION:
+            out.append(
+                f'ERROR {repo.rel(path)}:{d[0]}: description is {len(d[1])} chars > {MAX_DESCRIPTION}'
+            )
+    firsts: list[tuple[Path, int, str]] = []
+    for path in skill_files:
+        d = description(path)
+        if not d:
+            continue
+        no, value = d
+        rel = repo.rel(path)
+        if len(value) > MAX_DESCRIPTION:
+            out.append(
+                f'ERROR {rel}:{no}: description is {len(value)} chars > {MAX_DESCRIPTION}'
+            )
+        if not TRIGGER_RE.search(value):
+            out.append(
+                f'ERROR {rel}:{no}: skill description lacks a "Use when/before/after/whenever" trigger'
+            )
+        firsts.append((path, no, FIRST_SENTENCE_RE.split(value, maxsplit=1)[0].lower()))
+    for (pa, _, a), (pb, nb, b) in itertools.combinations(firsts, 2):
+        ratio = difflib.SequenceMatcher(None, a, b).ratio()
+        if ratio >= DUP_RATIO:
+            out.append(
+                f'ERROR {repo.rel(pb)}:{nb}: description first sentence near-duplicates '
+                f'{pa.parent.name} ({ratio:.2f}); state what distinguishes them'
+            )
+    return out
+
+
 # ── main ───────────────────────────────────────────────────────────────────
 
 
@@ -523,7 +599,7 @@ def self_test() -> None:
         '`/version` works on UID 1000\n```bash\n/etc/kms\n```\n```rust\n/api/v1\n```\n'
         '1. **Path** — `/opt`\n'
     )
-    skill = "---\nname: {0}\ndescription: 'x'\n---\n# {0}\n"
+    skill = "---\nname: {0}\ndescription: 'Do {0} work. Use when {0} is needed.'\n---\n# {0}\n"
 
     def run(over: dict[str, str] | None = None) -> set[tuple[str, str, int]]:
         files = {
@@ -552,6 +628,7 @@ def self_test() -> None:
                 + check_links(repo)
                 + check_gh_paths(repo)
                 + check_routing(repo)
+                + check_budgets(repo)
             )
 
     assert run() == set()
@@ -576,6 +653,23 @@ def self_test() -> None:
     }
     # C7: valid regex, unknown target skill
     assert run({copilot: route.format('retired-audit')}) == {('ERROR', copilot, 5)}
+    # C8: missing trigger, description length, near-duplicate, line cap
+    rr = '.github/skills/rust-refactor/SKILL.md'
+    rr_skill = "---\nname: rust-refactor\ndescription: '{}'\n---\n"
+    assert run({rr: rr_skill.format('Refactor.')}) == {('ERROR', rr, 3)}
+    # 'Use when x. ' is 12 chars: 1024 total passes, 1025 fails.
+    assert run({rr: rr_skill.format('Use when x. ' + 'y' * 1012)}) == set()
+    assert run({rr: rr_skill.format('Use when x. ' + 'y' * 1013)}) == {('ERROR', rr, 3)}
+    beta_dup = "---\nname: beta\ndescription: 'Do rust-refactor work. Use when rust-refactor is needed.'\n---\n"
+    assert run(
+        {
+            '.github/skills/beta/SKILL.md': beta_dup,
+            readme: '# S\n\n' + index + '| B | `/beta` |\n',
+        }
+    ) == {('ERROR', rr, 3)}
+    at_cap = controls + 'x\n' * (MAX_LINES[agents] - controls.count('\n'))
+    assert run({agents: at_cap}) == set()
+    assert run({agents: at_cap + 'x\n'}) == {('ERROR', agents, 1)}
     print('self-test OK')
 
 
@@ -600,6 +694,7 @@ def main() -> None:
         + check_links(repo)
         + check_gh_paths(repo)
         + check_routing(repo)
+        + check_budgets(repo)
     )
     for line in issues:
         print(line, file=sys.stderr if line.startswith('ERROR') else sys.stdout)

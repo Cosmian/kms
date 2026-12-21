@@ -66,9 +66,7 @@ ObjectType = "SymmetricKey"
 Negative step: `assert_success = false` plus `assert_error_reason = "Object_Not_Found"` or
 `assert_error_contains = "already"` (see `test_data/vectors/negative/activate/*/manifest.toml`).
 
-Other optional step fields: `assert_any_field`, `assert_none_field`, `assert_fields_absent`, `assert_count`,
-`identity`, `allow_failure`, `capture_nth`, `raw_request`. Optional top-level fields: `backends`, `kmip_version`,
-`wire_format`, `server_config`, `server_type`, `identities`, `requires_env`, `requires_hsm_models`.
+Every other optional field is documented on `TestManifest` / `TestStep` in `vector_runner.rs`; read them before using one.
 
 ## Step 4 — Write Request Files
 
