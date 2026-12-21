@@ -173,6 +173,7 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     crate::stores::redis::redis_with_findex::tests::test_db_redis_revoked_ceremony_record_is_tombstoned()
         .await?;
     crate::stores::redis::redis_with_findex::tests::test_db_redis_event_values_are_sealed().await?;
+    crate::stores::redis::redis_with_findex::tests::test_db_redis_stale_expiry_warning_claimed_once().await?;
     redis_kdf_salt_tests::test_redis_fresh_db_uses_random_salt().await?;
     redis_kdf_salt_tests::test_redis_legacy_db_keeps_legacy_salt().await?;
     redis_kdf_salt_tests::test_redis_clear_keeps_salt().await?;

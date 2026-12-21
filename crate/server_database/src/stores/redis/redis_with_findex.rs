@@ -142,11 +142,11 @@ fn event_aad(key: &str, field: &str) -> String {
     format!("\0{key}\0{field}")
 }
 
-/// Sets field ARGV[1] of hash KEYS[1] to ARGV[3] only if it still holds ARGV[2] (empty: absent).
-/// Returns 1 when set, 0 when another writer changed the field first.
+/// Sets field ARGV[1] of hash KEYS[1] to ARGV[3] (empty: deletes it) only if it still holds
+/// ARGV[2] (empty: absent). Returns 1 when done, 0 when another writer changed the field first.
 const HASH_FIELD_CAS_LUA: &str = "
 if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[2] then return 0 end
-redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+if ARGV[3] == '' then redis.call('HDEL', KEYS[1], ARGV[1]) else redis.call('HSET', KEYS[1], ARGV[1], ARGV[3]) end
 return 1
 ";
 
@@ -499,6 +499,32 @@ impl RedisWithFindex {
                 Some((field.clone(), self.open_event(key, &field, &value)?))
             })
             .collect())
+    }
+
+    /// Deletes the expiry warnings of `scanned` (a raw `HGETALL` snapshot) recorded before
+    /// `purge_before`. Compare-and-delete: an entry rewritten since the snapshot (a fresh claim
+    /// by another instance) stays. Housekeeping only: failures are logged, never returned.
+    async fn purge_expiry_warnings(&self, scanned: HashMap<String, Vec<u8>>, purge_before: i64) {
+        const KEY: &str = EVENT_EXPIRY_WARNINGS_KEY;
+        for (field, raw) in scanned {
+            let stale = self.open_event(KEY, &field, &raw).is_some_and(|v| {
+                v.get("warned_at")
+                    .and_then(serde_json::Value::as_i64)
+                    .is_none_or(|t| t < purge_before)
+            });
+            if stale {
+                let deleted: Result<u8, _> = HASH_FIELD_CAS_SCRIPT
+                    .key(KEY)
+                    .arg(&field)
+                    .arg(raw)
+                    .arg("")
+                    .invoke_async(&mut self.mgr.clone())
+                    .await;
+                if let Err(e) = deleted {
+                    warn!("Failed to purge an old expiry warning: {e}");
+                }
+            }
+        }
     }
 
     /// `HDEL key field`; whether the field existed.
@@ -2395,17 +2421,12 @@ impl PermissionsStore for RedisWithFindex {
         purge_before: i64,
     ) -> InterfaceResult<bool> {
         const KEY: &str = EVENT_EXPIRY_WARNINGS_KEY;
-        for (field, v) in self.hgetall_sealed(KEY).await? {
-            if v.get("warned_at")
-                .and_then(serde_json::Value::as_i64)
-                .is_none_or(|t| t < purge_before)
-            {
-                // Housekeeping only: a failed purge must not prevent the claim.
-                if let Err(e) = self.hdel(KEY, &field).await {
-                    warn!("Failed to purge an old expiry warning: {e}");
-                }
-            }
-        }
+        let scanned: HashMap<String, Vec<u8>> = redis::cmd("HGETALL")
+            .arg(KEY)
+            .query_async(&mut self.mgr.clone())
+            .await
+            .map_err(|e| InterfaceError::Default(format!("Redis HGETALL {KEY} failed: {e}")))?;
+        self.purge_expiry_warnings(scanned, purge_before).await;
         let sealed = self.seal_event(
             KEY,
             uid,
@@ -2723,6 +2744,46 @@ pub(crate) mod tests {
         );
         assert!(!store.claim_expiry_warning(&id, 30, i64::MAX, 0).await?);
         assert!(store.delete_event_subscription(&id).await?);
+        Ok(())
+    }
+
+    /// Two instances purge the same stale warning: the slower purge must not delete the fresh
+    /// claim the faster instance wrote since, so exactly one claim wins.
+    pub(crate) async fn test_db_redis_stale_expiry_warning_claimed_once()
+    -> crate::error::DbResult<()> {
+        use std::collections::HashMap;
+
+        use super::EVENT_EXPIRY_WARNINGS_KEY;
+
+        let mut rng = KmsRng::new().seeded_csrng()?;
+        let master_key = Secret::<REDIS_WITH_FINDEX_MASTER_KEY_LENGTH>::random(&mut rng);
+        let store = RedisWithFindex::instantiate(&get_redis_url(), master_key, false).await?;
+        let snapshot = || async {
+            redis::cmd("HGETALL")
+                .arg(EVENT_EXPIRY_WARNINGS_KEY)
+                .query_async::<HashMap<String, Vec<u8>>>(&mut store.mgr.clone())
+                .await
+        };
+
+        // Deterministic interleaving: B scans while the 30-day warning recorded at time 1 is
+        // stale, A purges it and claims the 7-day warning, then B purges from its old scan.
+        let uid = Uuid::new_v4().to_string();
+        assert!(store.claim_expiry_warning(&uid, 30, 1, 0).await?);
+        let scanned_by_b = snapshot().await?;
+        assert!(store.claim_expiry_warning(&uid, 7, 100, 50).await?);
+        store.purge_expiry_warnings(scanned_by_b, 50).await;
+        assert!(!store.claim_expiry_warning(&uid, 7, 100, 50).await?);
+
+        // Concurrent claims of a stale entry: exactly one wins.
+        for _ in 0..20 {
+            let uid = Uuid::new_v4().to_string();
+            assert!(store.claim_expiry_warning(&uid, 30, 1, 0).await?);
+            let (a, b) = tokio::join!(
+                store.claim_expiry_warning(&uid, 7, 100, 50),
+                store.claim_expiry_warning(&uid, 7, 100, 50)
+            );
+            assert!(a? ^ b?, "{uid}: both or neither claim won");
+        }
         Ok(())
     }
 
