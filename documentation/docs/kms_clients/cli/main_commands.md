@@ -948,27 +948,31 @@ Create, destroy, import, export, and rekey `Covercrypt` master and user keys
 
 **`activate`** [[8.1.1]](#811-ckms-cc-keys-activate)  Activate a cryptographic object (key, certificate, etc.)
 
-**`create-master-key-pair`** [[8.1.2]](#812-ckms-cc-keys-create-master-key-pair)  Create a new master keypair for a given access structure and return the key
+**`disable`** [[8.1.2]](#812-ckms-cc-keys-disable)  Disable (freeze) an object: every cryptographic use is refused until it is enabled again
+
+**`enable`** [[8.1.3]](#813-ckms-cc-keys-enable)  Enable an object frozen by `disable`: it can be used again
+
+**`create-master-key-pair`** [[8.1.4]](#814-ckms-cc-keys-create-master-key-pair)  Create a new master keypair for a given access structure and return the key
 IDs.
 
-**`create-user-key`** [[8.1.3]](#813-ckms-cc-keys-create-user-key)  Create a new user secret key for an access policy, and index it under some
+**`create-user-key`** [[8.1.5]](#815-ckms-cc-keys-create-user-key)  Create a new user secret key for an access policy, and index it under some
 (optional) tags, that can later be used to retrieve the key.
 
-**`export`** [[8.1.4]](#814-ckms-cc-keys-export)  Export a key or secret data from the KMS
+**`export`** [[8.1.6]](#816-ckms-cc-keys-export)  Export a key or secret data from the KMS
 
-**`import`** [[8.1.5]](#815-ckms-cc-keys-import)  Import a secret data or a key in the KMS.
+**`import`** [[8.1.7]](#817-ckms-cc-keys-import)  Import a secret data or a key in the KMS.
 
-**`wrap`** [[8.1.6]](#816-ckms-cc-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
+**`wrap`** [[8.1.8]](#818-ckms-cc-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
 
-**`unwrap`** [[8.1.7]](#817-ckms-cc-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
+**`unwrap`** [[8.1.9]](#819-ckms-cc-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
-**`revoke`** [[8.1.8]](#818-ckms-cc-keys-revoke)  Revoke a Covercrypt master or user decryption key
+**`revoke`** [[8.1.10]](#8110-ckms-cc-keys-revoke)  Revoke a Covercrypt master or user decryption key
 
-**`destroy`** [[8.1.9]](#819-ckms-cc-keys-destroy)  Destroy a Covercrypt master or user decryption key
+**`destroy`** [[8.1.11]](#8111-ckms-cc-keys-destroy)  Destroy a Covercrypt master or user decryption key
 
-**`rekey`** [[8.1.10]](#8110-ckms-cc-keys-rekey)  Rekey the given access policy.
+**`rekey`** [[8.1.12]](#8112-ckms-cc-keys-rekey)  Rekey the given access policy.
 
-**`prune`** [[8.1.11]](#8111-ckms-cc-keys-prune)  Prune all keys linked to an MSK w.r.t an given access policy.
+**`prune`** [[8.1.13]](#8113-ckms-cc-keys-prune)  Prune all keys linked to an MSK w.r.t an given access policy.
 
 ---
 
@@ -987,7 +991,37 @@ Activate a cryptographic object (key, certificate, etc.)
 
 ---
 
-## 8.1.2 ckms cc keys create-master-key-pair
+## 8.1.2 ckms cc keys disable
+
+Disable (freeze) an object: every cryptographic use is refused until it is enabled again
+
+### Usage
+`ckms cc keys disable [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the object. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag selecting every object to act on when no key id is specified (bulk). To specify multiple tags, use the option multiple times: all must match
+
+
+
+---
+
+## 8.1.3 ckms cc keys enable
+
+Enable an object frozen by `disable`: it can be used again
+
+### Usage
+`ckms cc keys enable [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the object. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag selecting every object to act on when no key id is specified (bulk). To specify multiple tags, use the option multiple times: all must match
+
+
+
+---
+
+## 8.1.4 ckms cc keys create-master-key-pair
 
 Create a new master keypair for a given access structure and return the key
 IDs.
@@ -1025,7 +1059,7 @@ On a key pair, both keys carry the attributes.
 
 ---
 
-## 8.1.3 ckms cc keys create-user-key
+## 8.1.5 ckms cc keys create-user-key
 
 Create a new user secret key for an access policy, and index it under some
 (optional) tags, that can later be used to retrieve the key.
@@ -1067,7 +1101,7 @@ On a key pair, both keys carry the attributes.
 
 ---
 
-## 8.1.4 ckms cc keys export
+## 8.1.6 ckms cc keys export
 
 Export a key or secret data from the KMS
 
@@ -1128,7 +1162,7 @@ Possible values:  `"aes-key-wrap-padding", "nist-key-wrap", "aes-gcm", "rsa-pkcs
 
 ---
 
-## 8.1.5 ckms cc keys import
+## 8.1.7 ckms cc keys import
 
 Import a secret data or a key in the KMS.
 
@@ -1178,7 +1212,7 @@ If the wrapping key is:
 
 ---
 
-## 8.1.6 ckms cc keys wrap
+## 8.1.8 ckms cc keys wrap
 
 Locally wrap a secret data or key in KMIP JSON TTLV format.
 
@@ -1203,7 +1237,7 @@ Locally wrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 8.1.7 ckms cc keys unwrap
+## 8.1.9 ckms cc keys unwrap
 
 Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
@@ -1226,7 +1260,7 @@ Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 8.1.8 ckms cc keys revoke
+## 8.1.10 ckms cc keys revoke
 
 Revoke a Covercrypt master or user decryption key
 
@@ -1246,7 +1280,7 @@ Revoke a Covercrypt master or user decryption key
 
 ---
 
-## 8.1.9 ckms cc keys destroy
+## 8.1.11 ckms cc keys destroy
 
 Destroy a Covercrypt master or user decryption key
 
@@ -1268,7 +1302,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 8.1.10 ckms cc keys rekey
+## 8.1.12 ckms cc keys rekey
 
 Rekey the given access policy.
 
@@ -1286,7 +1320,7 @@ Rekey the given access policy.
 
 ---
 
-## 8.1.11 ckms cc keys prune
+## 8.1.13 ckms cc keys prune
 
 Prune all keys linked to an MSK w.r.t an given access policy.
 
@@ -1863,25 +1897,29 @@ Manage post-quantum keys (ML-KEM, ML-DSA)
 
 **`activate`** [[10.1.1]](#1011-ckms-pqc-keys-activate)  Activate a cryptographic object (key, certificate, etc.)
 
-**`create`** [[10.1.2]](#1012-ckms-pqc-keys-create)  Create a new post-quantum key pair (ML-KEM or ML-DSA).
+**`disable`** [[10.1.2]](#1012-ckms-pqc-keys-disable)  Disable (freeze) an object: every cryptographic use is refused until it is enabled again
 
-**`export`** [[10.1.3]](#1013-ckms-pqc-keys-export)  Export a key or secret data from the KMS
+**`enable`** [[10.1.3]](#1013-ckms-pqc-keys-enable)  Enable an object frozen by `disable`: it can be used again
 
-**`import`** [[10.1.4]](#1014-ckms-pqc-keys-import)  Import a secret data or a key in the KMS.
+**`create`** [[10.1.4]](#1014-ckms-pqc-keys-create)  Create a new post-quantum key pair (ML-KEM or ML-DSA).
 
-**`wrap`** [[10.1.5]](#1015-ckms-pqc-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
+**`export`** [[10.1.5]](#1015-ckms-pqc-keys-export)  Export a key or secret data from the KMS
 
-**`unwrap`** [[10.1.6]](#1016-ckms-pqc-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
+**`import`** [[10.1.6]](#1016-ckms-pqc-keys-import)  Import a secret data or a key in the KMS.
 
-**`revoke`** [[10.1.7]](#1017-ckms-pqc-keys-revoke)  Revoke a PQC public or private key
+**`wrap`** [[10.1.7]](#1017-ckms-pqc-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
 
-**`destroy`** [[10.1.8]](#1018-ckms-pqc-keys-destroy)  Destroy a PQC public or private key
+**`unwrap`** [[10.1.8]](#1018-ckms-pqc-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
-**`re-key`** [[10.1.9]](#1019-ckms-pqc-keys-re-key)  Rotate an existing asymmetric key pair, generating a new private/public key pair
+**`revoke`** [[10.1.9]](#1019-ckms-pqc-keys-revoke)  Revoke a PQC public or private key
 
-**`set-rotation-policy`** [[10.1.10]](#10110-ckms-pqc-keys-set-rotation-policy)  Set the automatic rotation policy on a key or key pair.
+**`destroy`** [[10.1.10]](#10110-ckms-pqc-keys-destroy)  Destroy a PQC public or private key
 
-**`get-rotation-policy`** [[10.1.11]](#10111-ckms-pqc-keys-get-rotation-policy)  Get the automatic rotation policy for a key or key pair.
+**`re-key`** [[10.1.11]](#10111-ckms-pqc-keys-re-key)  Rotate an existing asymmetric key pair, generating a new private/public key pair
+
+**`set-rotation-policy`** [[10.1.12]](#10112-ckms-pqc-keys-set-rotation-policy)  Set the automatic rotation policy on a key or key pair.
+
+**`get-rotation-policy`** [[10.1.13]](#10113-ckms-pqc-keys-get-rotation-policy)  Get the automatic rotation policy for a key or key pair.
 
 ---
 
@@ -1900,7 +1938,37 @@ Activate a cryptographic object (key, certificate, etc.)
 
 ---
 
-## 10.1.2 ckms pqc keys create
+## 10.1.2 ckms pqc keys disable
+
+Disable (freeze) an object: every cryptographic use is refused until it is enabled again
+
+### Usage
+`ckms pqc keys disable [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the object. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag selecting every object to act on when no key id is specified (bulk). To specify multiple tags, use the option multiple times: all must match
+
+
+
+---
+
+## 10.1.3 ckms pqc keys enable
+
+Enable an object frozen by `disable`: it can be used again
+
+### Usage
+`ckms pqc keys enable [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the object. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag selecting every object to act on when no key id is specified (bulk). To specify multiple tags, use the option multiple times: all must match
+
+
+
+---
+
+## 10.1.4 ckms pqc keys create
 
 Create a new post-quantum key pair (ML-KEM or ML-DSA).
 
@@ -1942,7 +2010,7 @@ On a key pair, both keys carry the attributes.
 
 ---
 
-## 10.1.3 ckms pqc keys export
+## 10.1.5 ckms pqc keys export
 
 Export a key or secret data from the KMS
 
@@ -2003,7 +2071,7 @@ Possible values:  `"aes-key-wrap-padding", "nist-key-wrap", "aes-gcm", "rsa-pkcs
 
 ---
 
-## 10.1.4 ckms pqc keys import
+## 10.1.6 ckms pqc keys import
 
 Import a secret data or a key in the KMS.
 
@@ -2053,7 +2121,7 @@ If the wrapping key is:
 
 ---
 
-## 10.1.5 ckms pqc keys wrap
+## 10.1.7 ckms pqc keys wrap
 
 Locally wrap a secret data or key in KMIP JSON TTLV format.
 
@@ -2078,7 +2146,7 @@ Locally wrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 10.1.6 ckms pqc keys unwrap
+## 10.1.8 ckms pqc keys unwrap
 
 Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
@@ -2101,7 +2169,7 @@ Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 10.1.7 ckms pqc keys revoke
+## 10.1.9 ckms pqc keys revoke
 
 Revoke a PQC public or private key
 
@@ -2121,7 +2189,7 @@ Revoke a PQC public or private key
 
 ---
 
-## 10.1.8 ckms pqc keys destroy
+## 10.1.10 ckms pqc keys destroy
 
 Destroy a PQC public or private key
 
@@ -2140,7 +2208,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 10.1.9 ckms pqc keys re-key
+## 10.1.11 ckms pqc keys re-key
 
 Rotate an existing asymmetric key pair, generating a new private/public key pair
 
@@ -2153,7 +2221,7 @@ Rotate an existing asymmetric key pair, generating a new private/public key pair
 
 ---
 
-## 10.1.10 ckms pqc keys set-rotation-policy
+## 10.1.12 ckms pqc keys set-rotation-policy
 
 Set the automatic rotation policy on a key or key pair.
 
@@ -2172,7 +2240,7 @@ Set the automatic rotation policy on a key or key pair.
 
 ---
 
-## 10.1.11 ckms pqc keys get-rotation-policy
+## 10.1.13 ckms pqc keys get-rotation-policy
 
 Get the automatic rotation policy for a key or key pair.
 
@@ -3271,25 +3339,29 @@ Create, destroy, import, and export elliptic curve key pairs
 
 **`activate`** [[16.1.1]](#1611-ckms-ec-keys-activate)  Activate a cryptographic object (key, certificate, etc.)
 
-**`create`** [[16.1.2]](#1612-ckms-ec-keys-create)  Create an elliptic curve key pair
+**`disable`** [[16.1.2]](#1612-ckms-ec-keys-disable)  Disable (freeze) an object: every cryptographic use is refused until it is enabled again
 
-**`export`** [[16.1.3]](#1613-ckms-ec-keys-export)  Export a key or secret data from the KMS
+**`enable`** [[16.1.3]](#1613-ckms-ec-keys-enable)  Enable an object frozen by `disable`: it can be used again
 
-**`import`** [[16.1.4]](#1614-ckms-ec-keys-import)  Import a secret data or a key in the KMS.
+**`create`** [[16.1.4]](#1614-ckms-ec-keys-create)  Create an elliptic curve key pair
 
-**`wrap`** [[16.1.5]](#1615-ckms-ec-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
+**`export`** [[16.1.5]](#1615-ckms-ec-keys-export)  Export a key or secret data from the KMS
 
-**`unwrap`** [[16.1.6]](#1616-ckms-ec-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
+**`import`** [[16.1.6]](#1616-ckms-ec-keys-import)  Import a secret data or a key in the KMS.
 
-**`revoke`** [[16.1.7]](#1617-ckms-ec-keys-revoke)  Revoke a public or private key
+**`wrap`** [[16.1.7]](#1617-ckms-ec-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
 
-**`destroy`** [[16.1.8]](#1618-ckms-ec-keys-destroy)  Destroy a public or private key
+**`unwrap`** [[16.1.8]](#1618-ckms-ec-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
-**`re-key`** [[16.1.9]](#1619-ckms-ec-keys-re-key)  Rotate an existing asymmetric key pair, generating a new private/public key pair
+**`revoke`** [[16.1.9]](#1619-ckms-ec-keys-revoke)  Revoke a public or private key
 
-**`set-rotation-policy`** [[16.1.10]](#16110-ckms-ec-keys-set-rotation-policy)  Set the automatic rotation policy on a key or key pair.
+**`destroy`** [[16.1.10]](#16110-ckms-ec-keys-destroy)  Destroy a public or private key
 
-**`get-rotation-policy`** [[16.1.11]](#16111-ckms-ec-keys-get-rotation-policy)  Get the automatic rotation policy for a key or key pair.
+**`re-key`** [[16.1.11]](#16111-ckms-ec-keys-re-key)  Rotate an existing asymmetric key pair, generating a new private/public key pair
+
+**`set-rotation-policy`** [[16.1.12]](#16112-ckms-ec-keys-set-rotation-policy)  Set the automatic rotation policy on a key or key pair.
+
+**`get-rotation-policy`** [[16.1.13]](#16113-ckms-ec-keys-get-rotation-policy)  Get the automatic rotation policy for a key or key pair.
 
 ---
 
@@ -3308,7 +3380,37 @@ Activate a cryptographic object (key, certificate, etc.)
 
 ---
 
-## 16.1.2 ckms ec keys create
+## 16.1.2 ckms ec keys disable
+
+Disable (freeze) an object: every cryptographic use is refused until it is enabled again
+
+### Usage
+`ckms ec keys disable [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the object. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag selecting every object to act on when no key id is specified (bulk). To specify multiple tags, use the option multiple times: all must match
+
+
+
+---
+
+## 16.1.3 ckms ec keys enable
+
+Enable an object frozen by `disable`: it can be used again
+
+### Usage
+`ckms ec keys enable [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the object. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag selecting every object to act on when no key id is specified (bulk). To specify multiple tags, use the option multiple times: all must match
+
+
+
+---
+
+## 16.1.4 ckms ec keys create
 
 Create an elliptic curve key pair
 
@@ -3364,7 +3466,7 @@ On a key pair, both keys carry the attributes.
 
 ---
 
-## 16.1.3 ckms ec keys export
+## 16.1.5 ckms ec keys export
 
 Export a key or secret data from the KMS
 
@@ -3425,7 +3527,7 @@ Possible values:  `"aes-key-wrap-padding", "nist-key-wrap", "aes-gcm", "rsa-pkcs
 
 ---
 
-## 16.1.4 ckms ec keys import
+## 16.1.6 ckms ec keys import
 
 Import a secret data or a key in the KMS.
 
@@ -3475,7 +3577,7 @@ If the wrapping key is:
 
 ---
 
-## 16.1.5 ckms ec keys wrap
+## 16.1.7 ckms ec keys wrap
 
 Locally wrap a secret data or key in KMIP JSON TTLV format.
 
@@ -3500,7 +3602,7 @@ Locally wrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 16.1.6 ckms ec keys unwrap
+## 16.1.8 ckms ec keys unwrap
 
 Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
@@ -3523,7 +3625,7 @@ Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 16.1.7 ckms ec keys revoke
+## 16.1.9 ckms ec keys revoke
 
 Revoke a public or private key
 
@@ -3543,7 +3645,7 @@ Revoke a public or private key
 
 ---
 
-## 16.1.8 ckms ec keys destroy
+## 16.1.10 ckms ec keys destroy
 
 Destroy a public or private key
 
@@ -3565,7 +3667,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 16.1.9 ckms ec keys re-key
+## 16.1.11 ckms ec keys re-key
 
 Rotate an existing asymmetric key pair, generating a new private/public key pair
 
@@ -3578,7 +3680,7 @@ Rotate an existing asymmetric key pair, generating a new private/public key pair
 
 ---
 
-## 16.1.10 ckms ec keys set-rotation-policy
+## 16.1.12 ckms ec keys set-rotation-policy
 
 Set the automatic rotation policy on a key or key pair.
 
@@ -3597,7 +3699,7 @@ Set the automatic rotation policy on a key or key pair.
 
 ---
 
-## 16.1.11 ckms ec keys get-rotation-policy
+## 16.1.13 ckms ec keys get-rotation-policy
 
 Get the automatic rotation policy for a key or key pair.
 
@@ -4559,7 +4661,7 @@ Server-related commands
 
 **`query`** [[27.3]](#273-ckms-server-query)  Query server capabilities and metadata (KMIP Query)
 
-**`support-bundle`** [[26.4]](#264-ckms-server-support-bundle)  Download a redacted diagnostic archive for Eviden support
+**`support-bundle`** [[27.4]](#274-ckms-server-support-bundle)  Download a redacted diagnostic archive for Eviden support
 
 ---
 
@@ -4593,7 +4695,7 @@ Query server capabilities and metadata (KMIP Query)
 
 ---
 
-## 26.4 ckms server support-bundle
+## 27.4 ckms server support-bundle
 
 Download a redacted diagnostic archive for Eviden support
 
@@ -4647,25 +4749,29 @@ Create, destroy, import, and export RSA key pairs
 
 **`activate`** [[28.1.1]](#2811-ckms-rsa-keys-activate)  Activate a cryptographic object (key, certificate, etc.)
 
-**`create`** [[28.1.2]](#2812-ckms-rsa-keys-create)  Create a new RSA key pair
+**`disable`** [[28.1.2]](#2812-ckms-rsa-keys-disable)  Disable (freeze) an object: every cryptographic use is refused until it is enabled again
 
-**`export`** [[28.1.3]](#2813-ckms-rsa-keys-export)  Export a key or secret data from the KMS
+**`enable`** [[28.1.3]](#2813-ckms-rsa-keys-enable)  Enable an object frozen by `disable`: it can be used again
 
-**`import`** [[28.1.4]](#2814-ckms-rsa-keys-import)  Import a secret data or a key in the KMS.
+**`create`** [[28.1.4]](#2814-ckms-rsa-keys-create)  Create a new RSA key pair
 
-**`wrap`** [[28.1.5]](#2815-ckms-rsa-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
+**`export`** [[28.1.5]](#2815-ckms-rsa-keys-export)  Export a key or secret data from the KMS
 
-**`unwrap`** [[28.1.6]](#2816-ckms-rsa-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
+**`import`** [[28.1.6]](#2816-ckms-rsa-keys-import)  Import a secret data or a key in the KMS.
 
-**`revoke`** [[28.1.7]](#2817-ckms-rsa-keys-revoke)  Revoke a public or private key
+**`wrap`** [[28.1.7]](#2817-ckms-rsa-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
 
-**`destroy`** [[28.1.8]](#2818-ckms-rsa-keys-destroy)  Destroy a public or private key
+**`unwrap`** [[28.1.8]](#2818-ckms-rsa-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
-**`re-key`** [[28.1.9]](#2819-ckms-rsa-keys-re-key)  Rotate an existing asymmetric key pair, generating a new private/public key pair
+**`revoke`** [[28.1.9]](#2819-ckms-rsa-keys-revoke)  Revoke a public or private key
 
-**`set-rotation-policy`** [[28.1.10]](#28110-ckms-rsa-keys-set-rotation-policy)  Set the automatic rotation policy on a key or key pair.
+**`destroy`** [[28.1.10]](#28110-ckms-rsa-keys-destroy)  Destroy a public or private key
 
-**`get-rotation-policy`** [[28.1.11]](#28111-ckms-rsa-keys-get-rotation-policy)  Get the automatic rotation policy for a key or key pair.
+**`re-key`** [[28.1.11]](#28111-ckms-rsa-keys-re-key)  Rotate an existing asymmetric key pair, generating a new private/public key pair
+
+**`set-rotation-policy`** [[28.1.12]](#28112-ckms-rsa-keys-set-rotation-policy)  Set the automatic rotation policy on a key or key pair.
+
+**`get-rotation-policy`** [[28.1.13]](#28113-ckms-rsa-keys-get-rotation-policy)  Get the automatic rotation policy for a key or key pair.
 
 ---
 
@@ -4684,7 +4790,37 @@ Activate a cryptographic object (key, certificate, etc.)
 
 ---
 
-## 28.1.2 ckms rsa keys create
+## 28.1.2 ckms rsa keys disable
+
+Disable (freeze) an object: every cryptographic use is refused until it is enabled again
+
+### Usage
+`ckms rsa keys disable [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the object. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag selecting every object to act on when no key id is specified (bulk). To specify multiple tags, use the option multiple times: all must match
+
+
+
+---
+
+## 28.1.3 ckms rsa keys enable
+
+Enable an object frozen by `disable`: it can be used again
+
+### Usage
+`ckms rsa keys enable [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the object. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag selecting every object to act on when no key id is specified (bulk). To specify multiple tags, use the option multiple times: all must match
+
+
+
+---
+
+## 28.1.4 ckms rsa keys create
 
 Create a new RSA key pair
 
@@ -4734,7 +4870,7 @@ On a key pair, both keys carry the attributes.
 
 ---
 
-## 28.1.3 ckms rsa keys export
+## 28.1.5 ckms rsa keys export
 
 Export a key or secret data from the KMS
 
@@ -4795,7 +4931,7 @@ Possible values:  `"aes-key-wrap-padding", "nist-key-wrap", "aes-gcm", "rsa-pkcs
 
 ---
 
-## 28.1.4 ckms rsa keys import
+## 28.1.6 ckms rsa keys import
 
 Import a secret data or a key in the KMS.
 
@@ -4845,7 +4981,7 @@ If the wrapping key is:
 
 ---
 
-## 28.1.5 ckms rsa keys wrap
+## 28.1.7 ckms rsa keys wrap
 
 Locally wrap a secret data or key in KMIP JSON TTLV format.
 
@@ -4870,7 +5006,7 @@ Locally wrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 28.1.6 ckms rsa keys unwrap
+## 28.1.8 ckms rsa keys unwrap
 
 Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
@@ -4893,7 +5029,7 @@ Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 28.1.7 ckms rsa keys revoke
+## 28.1.9 ckms rsa keys revoke
 
 Revoke a public or private key
 
@@ -4913,7 +5049,7 @@ Revoke a public or private key
 
 ---
 
-## 28.1.8 ckms rsa keys destroy
+## 28.1.10 ckms rsa keys destroy
 
 Destroy a public or private key
 
@@ -4935,7 +5071,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 28.1.9 ckms rsa keys re-key
+## 28.1.11 ckms rsa keys re-key
 
 Rotate an existing asymmetric key pair, generating a new private/public key pair
 
@@ -4948,7 +5084,7 @@ Rotate an existing asymmetric key pair, generating a new private/public key pair
 
 ---
 
-## 28.1.10 ckms rsa keys set-rotation-policy
+## 28.1.12 ckms rsa keys set-rotation-policy
 
 Set the automatic rotation policy on a key or key pair.
 
@@ -4967,7 +5103,7 @@ Set the automatic rotation policy on a key or key pair.
 
 ---
 
-## 28.1.11 ckms rsa keys get-rotation-policy
+## 28.1.13 ckms rsa keys get-rotation-policy
 
 Get the automatic rotation policy for a key or key pair.
 
@@ -5748,29 +5884,33 @@ Create, destroy, import, export, split and join symmetric keys
 
 **`activate`** [[32.1.1]](#3211-ckms-sym-keys-activate)  Activate a cryptographic object (key, certificate, etc.)
 
-**`create`** [[32.1.2]](#3212-ckms-sym-keys-create)  Create a new symmetric key
+**`disable`** [[32.1.2]](#3212-ckms-sym-keys-disable)  Disable (freeze) an object: every cryptographic use is refused until it is enabled again
 
-**`create-split-key`** [[32.1.3]](#3213-ckms-sym-keys-create-split-key)  Split an existing symmetric key into multiple shares using XOR-based split knowledge.
+**`enable`** [[32.1.3]](#3213-ckms-sym-keys-enable)  Enable an object frozen by `disable`: it can be used again
 
-**`join-split-key`** [[32.1.4]](#3214-ckms-sym-keys-join-split-key)  Reconstruct a key from split-key shares using XOR-based split knowledge.
+**`create`** [[32.1.4]](#3214-ckms-sym-keys-create)  Create a new symmetric key
 
-**`re-key`** [[32.1.5]](#3215-ckms-sym-keys-re-key)  Refresh an existing symmetric key
+**`create-split-key`** [[32.1.5]](#3215-ckms-sym-keys-create-split-key)  Split an existing symmetric key into multiple shares using XOR-based split knowledge.
 
-**`export`** [[32.1.6]](#3216-ckms-sym-keys-export)  Export a key or secret data from the KMS
+**`join-split-key`** [[32.1.6]](#3216-ckms-sym-keys-join-split-key)  Reconstruct a key from split-key shares using XOR-based split knowledge.
 
-**`import`** [[32.1.7]](#3217-ckms-sym-keys-import)  Import a secret data or a key in the KMS.
+**`re-key`** [[32.1.7]](#3217-ckms-sym-keys-re-key)  Refresh an existing symmetric key
 
-**`wrap`** [[32.1.8]](#3218-ckms-sym-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
+**`export`** [[32.1.8]](#3218-ckms-sym-keys-export)  Export a key or secret data from the KMS
 
-**`unwrap`** [[32.1.9]](#3219-ckms-sym-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
+**`import`** [[32.1.9]](#3219-ckms-sym-keys-import)  Import a secret data or a key in the KMS.
 
-**`revoke`** [[32.1.10]](#32110-ckms-sym-keys-revoke)  Revoke a symmetric key
+**`wrap`** [[32.1.10]](#32110-ckms-sym-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
 
-**`destroy`** [[32.1.11]](#32111-ckms-sym-keys-destroy)  Destroy a symmetric key
+**`unwrap`** [[32.1.11]](#32111-ckms-sym-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
-**`set-rotation-policy`** [[32.1.12]](#32112-ckms-sym-keys-set-rotation-policy)  Set the automatic rotation policy on a key or key pair.
+**`revoke`** [[32.1.12]](#32112-ckms-sym-keys-revoke)  Revoke a symmetric key
 
-**`get-rotation-policy`** [[32.1.13]](#32113-ckms-sym-keys-get-rotation-policy)  Get the automatic rotation policy for a key or key pair.
+**`destroy`** [[32.1.13]](#32113-ckms-sym-keys-destroy)  Destroy a symmetric key
+
+**`set-rotation-policy`** [[32.1.14]](#32114-ckms-sym-keys-set-rotation-policy)  Set the automatic rotation policy on a key or key pair.
+
+**`get-rotation-policy`** [[32.1.15]](#32115-ckms-sym-keys-get-rotation-policy)  Get the automatic rotation policy for a key or key pair.
 
 ---
 
@@ -5789,7 +5929,37 @@ Activate a cryptographic object (key, certificate, etc.)
 
 ---
 
-## 32.1.2 ckms sym keys create
+## 32.1.2 ckms sym keys disable
+
+Disable (freeze) an object: every cryptographic use is refused until it is enabled again
+
+### Usage
+`ckms sym keys disable [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the object. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag selecting every object to act on when no key id is specified (bulk). To specify multiple tags, use the option multiple times: all must match
+
+
+
+---
+
+## 32.1.3 ckms sym keys enable
+
+Enable an object frozen by `disable`: it can be used again
+
+### Usage
+`ckms sym keys enable [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the object. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag selecting every object to act on when no key id is specified (bulk). To specify multiple tags, use the option multiple times: all must match
+
+
+
+---
+
+## 32.1.4 ckms sym keys create
 
 Create a new symmetric key
 
@@ -5849,7 +6019,7 @@ On a key pair, both keys carry the attributes.
 
 ---
 
-## 32.1.3 ckms sym keys create-split-key
+## 32.1.5 ckms sym keys create-split-key
 
 Split an existing symmetric key into multiple shares using XOR-based split knowledge.
 
@@ -5872,7 +6042,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 32.1.4 ckms sym keys join-split-key
+## 32.1.6 ckms sym keys join-split-key
 
 Reconstruct a key from split-key shares using XOR-based split knowledge.
 
@@ -5890,7 +6060,7 @@ Possible values:  `"symmetric-key", "secret-data"` [default: `"symmetric-key"`]
 
 ---
 
-## 32.1.5 ckms sym keys re-key
+## 32.1.7 ckms sym keys re-key
 
 Refresh an existing symmetric key
 
@@ -5903,7 +6073,7 @@ Refresh an existing symmetric key
 
 ---
 
-## 32.1.6 ckms sym keys export
+## 32.1.8 ckms sym keys export
 
 Export a key or secret data from the KMS
 
@@ -5964,7 +6134,7 @@ Possible values:  `"aes-key-wrap-padding", "nist-key-wrap", "aes-gcm", "rsa-pkcs
 
 ---
 
-## 32.1.7 ckms sym keys import
+## 32.1.9 ckms sym keys import
 
 Import a secret data or a key in the KMS.
 
@@ -6014,7 +6184,7 @@ If the wrapping key is:
 
 ---
 
-## 32.1.8 ckms sym keys wrap
+## 32.1.10 ckms sym keys wrap
 
 Locally wrap a secret data or key in KMIP JSON TTLV format.
 
@@ -6039,7 +6209,7 @@ Locally wrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 32.1.9 ckms sym keys unwrap
+## 32.1.11 ckms sym keys unwrap
 
 Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
@@ -6062,7 +6232,7 @@ Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 32.1.10 ckms sym keys revoke
+## 32.1.12 ckms sym keys revoke
 
 Revoke a symmetric key
 
@@ -6082,7 +6252,7 @@ Revoke a symmetric key
 
 ---
 
-## 32.1.11 ckms sym keys destroy
+## 32.1.13 ckms sym keys destroy
 
 Destroy a symmetric key
 
@@ -6104,7 +6274,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 32.1.12 ckms sym keys set-rotation-policy
+## 32.1.14 ckms sym keys set-rotation-policy
 
 Set the automatic rotation policy on a key or key pair.
 
@@ -6123,7 +6293,7 @@ Set the automatic rotation policy on a key or key pair.
 
 ---
 
-## 32.1.13 ckms sym keys get-rotation-policy
+## 32.1.15 ckms sym keys get-rotation-policy
 
 Get the automatic rotation policy for a key or key pair.
 

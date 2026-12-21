@@ -1,18 +1,18 @@
 ---
 name: 'Test Vectors'
-description: 'Keep test vector directories, the runner registration, and the README count in sync'
+description: 'Keep test vector directories, their manifest gating, and the generated README in sync'
 applyTo: 'test_data/vectors/**, crate/test_kms_server/**/*.rs'
 ---
 
 # Test vector sync
 
-A test vector change spans the data directory, the runner, and the README.
+A test vector change spans the data directory and the README. `crate/test_kms_server/build.rs` generates one test per vector directory (`test_vec_<path under test_data/vectors, non-alphanumeric characters as _>`): no Rust file lists vectors.
 
 ## Checklist
 
 - [ ] Directory created: `test_data/vectors/<category>/<name>/`
 - [ ] `manifest.toml` and TTLV-JSON step files written
-- [ ] Test function added to `crate/test_kms_server/src/vector_runner.rs`
+- [ ] Gating set in `manifest.toml` when needed (`non_fips`, `fips_only`, `ignore`); `build.rs` generates the test
 - [ ] `crate/test_kms_server/README.md` regenerated with `mise run docs:sync-vectors` (never hand-edited)
 - [ ] Vector committed in the `test_data` submodule, then the gitlink bumped
 - [ ] Run `/kms-test-vector` for the guided workflow

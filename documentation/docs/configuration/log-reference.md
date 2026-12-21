@@ -64,8 +64,6 @@ Crate path: `crate/server`
 | `info` | `AUTHORIZATION token: {:?}` | `src/routes/google_cse/jwt.rs` | - | - |
 | `info` | `azure EKM API enabled at {}` | `src/routes/azure_ekm/mod.rs` | - | - |
 | `info` | `Command line / file config: {clap_config:#?}` | `src/startup.rs` | `clap_config`: parsed CLI configuration | - |
-| `info` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
-| `info` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
 | `info` | `Creating key pair for certification - private key: {sk_uid}, public key: {pk_uid}` | `src/core/operations/certify/resolve_subject.rs` | `sk_uid`: private key UID<br>`pk_uid`: public key UID | - |
 | `info` | `Destroyed object` | `src/core/operations/destroy.rs` | - | - |
 | `info` | `Exported object of type: {}` | `src/core/operations/export_get.rs` | - | - |
@@ -879,6 +877,12 @@ Crate path: `crate/server`
 | `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
 | `warn` | `[auto-rotate] Cannot record the renewal warning of {uid}: {e}` | `src/core/operations/auto_rotate.rs` | `uid`: key whose rotation is due; `e`: database error | The `expiring` warning is not sent this run; the next scheduled run retries it. |
 | `warn` | `[events] event {} not delivered to {}: {SATURATED}` | `src/core/events/dispatcher.rs` | event id, webhook URL, `SATURATED`: fixed reason text | The webhook already has 8 deliveries in flight (slow or unreachable receiver); the event is stored as a dead letter at once. |
+| `debug` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
+| `debug` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
+| `error` | `KEY_{}: object {action}d by an administrator` | `src/core/operations/disable_key.rs` | `action` | - |
+| `info` | `POST /keys/disable` | `src/routes/key_disable.rs` | - | - |
+| `info` | `POST /keys/enable` | `src/routes/key_disable.rs` | - | - |
+| `debug` | `{action}d key {id}` | `src/core/operations/disable_key.rs` | `action`, `id` | - |
 
 ### `cosmian_kms_server_database`
 

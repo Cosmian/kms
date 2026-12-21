@@ -132,6 +132,10 @@ read. Without a KEK, objects are stored in clear and are not bound.
   If the previous release ran again on this database and wrote plain RSA-OAEP rows, delete `kek_rsa_aes_rewrapped`
   (same statements as `kek_row_bound`) before starting this version again, so the startup pass re-wraps them.
 
+**Downgrade (key disable).** DEGRADED for a disabled key. Disabling a key stores the vendor attribute `x-cosmian-disabled` (vendor `cosmian`) in the object attributes (the `attributes` column, or the attributes stored beside the object in Redis-findex), which are authoritative, plus the system tag `_disabled`, which only serves lookups. The key block and its embedded attributes are not modified, so the flag is never read from them. No table, column or index changes and the key material is never modified. An older KMS ignores the attribute: it does not refuse a disabled key, so a downgrade silently re-enables every disabled key. Enable the keys first (`ckms locate --tag _disabled` lists them; `ckms sym keys enable --tag _disabled` enables them) or accept that they are usable again. Mixed-version operation is not supported while a key is disabled: an older instance serving the same database ignores the flag.
+
+**Replication (key disable).** The flag is part of the `objects` row (attributes and tags), so it is visible to every instance of a cluster as soon as it is committed. An instance caches objects in memory; it revalidates a cached object at most every 2 seconds against the database and drops it when its state, `sensitive` flag or disabled flag changed, so a disable takes effect on every cluster node within about 2 seconds. Conflict class: last-update-wins on the `objects` row, accepted because disable and enable are both explicit administrator decisions on one key (the later commit wins). Under Spock or Galera the flag crosses regions with the row, so a region can still use a disabled key for the replication lag; do not claim cross-region immediacy. No new table: nothing to add to the replication set.
+
 ## read_access
 
 Stores the operations that a given user is allowed to perform on a given object.
