@@ -31,7 +31,9 @@ The following attributes are **read-only** for `SetAttribute` (KMIP 2.1 §6.1.51
 `NISTKeyType`.
 
 - `NISTKeyType` (KMIP 2.1 §4.34, "MAY be set by the client") is set at Create/Register or by one `AddAttribute` on an
-  object that has none (a second one returns `Attribute_Single_Valued`); it is never set, modified or deleted.
+  object that has none; it is never set, modified or deleted. A second `AddAttribute` returns
+  `Attribute_Single_Valued`: a deviation from KMIP 2.1 §4.34 Table 98, which permits multiple instances, because the
+  KMS stores a single NIST Key Type per object.
 - `RotateAutomatic` cannot be added or deleted; it is changed with `SetAttribute` or `ModifyAttribute` (a deviation
   from KMIP 2.1 §4.48, which makes it not modifiable by the client).
 

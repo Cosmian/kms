@@ -21,7 +21,9 @@ impl Tag {
 
         match (self, operation) {
             // KMIP 2.1 §4.34 "MAY be set by the client": one Add Attribute on an object without
-            // it (a second one is Attribute_Single_Valued); never set, modified or deleted.
+            // it; never set, modified or deleted. Deviation: §4.34 Table 98 permits multiple
+            // instances, but the KMS stores a single value, so a second Add is
+            // Attribute_Single_Valued.
             (Self::NISTKeyType, AddAttribute) => Allowed,
             // Read-only attributes (KMIP 2.1 §4 rule tables: modifiable by server No,
             // modifiable by client No, deletable by client No) SHALL NOT be added

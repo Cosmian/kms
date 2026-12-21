@@ -92,7 +92,8 @@ async fn delete_attribute(kms: &Arc<KMS>, delete_request: DeleteAttribute) -> KR
 
 /// KMIP 2.1 §4.34: NIST Key Type "MAY be set by the client". A client adds it once to an object
 /// that has none (Add Attribute); it is then never set, modified or deleted, and a second Add is
-/// `Attribute_Single_Valued`.
+/// `Attribute_Single_Valued` (a deviation: §4.34 Table 98 permits multiple instances, the KMS
+/// stores one).
 #[tokio::test]
 async fn test_set_attribute_nist_key_type_added_once() -> KResult<()> {
     log_init(None);
