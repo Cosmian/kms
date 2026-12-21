@@ -4418,8 +4418,8 @@ mod characterization_tests {
     }
 
     /// The attributes an HSM key reports from its metadata (Sensitive, usage mask, validity
-    /// dates, the `hsm-label` Vendor Attribute) are evaluated, not used to exclude every HSM key
-    /// (KMIP 2.1 §6.1.28, #1680).
+    /// dates, rotation schedule and generation, the `hsm-label` Vendor Attribute) are evaluated,
+    /// not used to exclude every HSM key (KMIP 2.1 §6.1.28, #1680).
     #[tokio::test]
     async fn find_evaluates_the_attributes_hsm_metadata_carries() {
         use cosmian_kmip::{
@@ -4427,9 +4427,11 @@ mod characterization_tests {
             kmip_2_1::{extra::VENDOR_ATTR_HSM_LABEL, kmip_types::VendorAttributeValue},
         };
 
-        use crate::crypto_oracle::KeyUsageFlags;
+        use crate::crypto_oracle::{KeyUsageFlags, RotationSchedule};
 
         let activation = time::macros::datetime!(2030-01-01 0:00 UTC);
+        let deactivation = time::macros::datetime!(2031-01-01 0:00 UTC);
+        let interval = 30 * crate::SECS_PER_DAY;
         let find = |attrs: Attributes| async move {
             let mut mock = MockHsm::new();
             mock.expect_get_available_slot_list()
@@ -4441,6 +4443,13 @@ mod characterization_tests {
                 meta.sensitive = true;
                 meta.label = "payments".to_owned();
                 meta.start_date = Some(activation.date());
+                meta.end_date = Some(deactivation.date());
+                meta.rotation_schedule = Some(RotationSchedule {
+                    interval_days: 30,
+                    anchor: Some(activation.date()),
+                    legacy_end_date: false,
+                });
+                meta.rotate_generation = Some(2);
                 meta.usage = Some(KeyUsageFlags::ENCRYPT | KeyUsageFlags::DECRYPT);
                 Ok(Some(meta))
             });
@@ -4460,7 +4469,7 @@ mod characterization_tests {
             );
             attrs
         };
-        for (expected, attribute, filter) in [
+        for (expected, attribute, filter) in vec![
             (
                 1,
                 "Sensitive = true",
@@ -4508,6 +4517,70 @@ mod characterization_tests {
                 "another ActivationDate",
                 Attributes {
                     activation_date: Some(activation + time::Duration::DAY),
+                    ..none()
+                },
+            ),
+            (
+                1,
+                "its DeactivationDate",
+                Attributes {
+                    deactivation_date: Some(deactivation),
+                    ..none()
+                },
+            ),
+            (
+                0,
+                "another DeactivationDate",
+                Attributes {
+                    deactivation_date: Some(deactivation + time::Duration::DAY),
+                    ..none()
+                },
+            ),
+            (
+                1,
+                "its rotate date",
+                Attributes {
+                    rotate_date: Some(activation),
+                    ..none()
+                },
+            ),
+            (
+                0,
+                "another rotate date",
+                Attributes {
+                    rotate_date: Some(deactivation),
+                    ..none()
+                },
+            ),
+            (
+                1,
+                "its rotate interval",
+                Attributes {
+                    rotate_interval: Some(interval),
+                    ..none()
+                },
+            ),
+            (
+                0,
+                "another rotate interval",
+                Attributes {
+                    rotate_interval: Some(interval + crate::SECS_PER_DAY),
+                    ..none()
+                },
+            ),
+            (
+                1,
+                "its rotate generation",
+                Attributes {
+                    rotate_generation: Some(2),
+                    ..none()
+                },
+            ),
+            (
+                0,
+                "another rotate generation",
+                Attributes {
+                    rotate_generation: Some(3),
                     ..none()
                 },
             ),
