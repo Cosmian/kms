@@ -31,31 +31,42 @@ source "${SCRIPT_DIR}/../../common.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_build.sh"
 # shellcheck source=.mise/lib/kms_server.sh
 source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
+# shellcheck source=.mise/lib/ckms.sh
+source "${MISE_CONFIG_ROOT:-$(get_repo_root "${SCRIPT_DIR}")}/.mise/lib/ckms.sh"
 init_build_env "$@"
 setup_test_logging
 
 HELPER="${SCRIPT_DIR}/cef_helper.py"
+REPO_ROOT="$(get_repo_root "${SCRIPT_DIR}")"
+COMPOSE_FILE="${REPO_ROOT}/docker-compose.yml"
+RSYSLOG_PROJECT="kms-siem-rsyslog-$$"
 
 AUDIT_JSONL=""
 VERIFY_CEF=""
 VENV_DIR=""
-RSYSLOG_CONTAINER=""
 RSYSLOG_DIR=""
+RSYSLOG_STARTED=false
 
-# Use a high port to avoid needing root (privileged ports < 1024).
-SYSLOG_TCP_PORT=${KMS_SLOT_RSYSLOG_TCP_PORT:-51514}
+rsyslog_compose() {
+  COMPOSE_PROJECT_NAME="${RSYSLOG_PROJECT}" RSYSLOG_LOG_DIR="${RSYSLOG_DIR:-/tmp}" \
+    docker compose -f "${COMPOSE_FILE}" --profile siem-rsyslog "$@"
+}
 
 cleanup() {
+  local rc=$?
   kms_stop
-  if [ -n "${RSYSLOG_CONTAINER:-}" ]; then
-    docker rm -f "${RSYSLOG_CONTAINER}" 2>/dev/null || true
-    RSYSLOG_CONTAINER=""
+  if [ "${RSYSLOG_STARTED}" = true ]; then
+    if [ "${rc}" -ne 0 ]; then
+      echo "--- rsyslog container logs ---" >&2
+      rsyslog_compose logs --tail=50 rsyslog >&2 || true
+    fi
+    rsyslog_compose down -v --remove-orphans >/dev/null 2>&1 || true
   fi
-  if [ -n "${VENV_DIR:-}" ]; then rm -rf "${VENV_DIR}" 2>/dev/null || true; fi
-  if [ -n "${RSYSLOG_DIR:-}" ]; then rm -rf "${RSYSLOG_DIR}" 2>/dev/null || true; fi
-  if [ -n "${AUDIT_JSONL:-}" ]; then rm -f "${AUDIT_JSONL}" 2>/dev/null || true; fi
-  if [ -n "${VERIFY_CEF:-}" ]; then rm -f "${VERIFY_CEF}" 2>/dev/null || true; fi
-  return 0
+  if [ -n "${VENV_DIR:-}" ]; then rm -rf -- "${VENV_DIR:?}" 2>/dev/null || true; fi
+  if [ -n "${RSYSLOG_DIR:-}" ]; then rm -rf -- "${RSYSLOG_DIR:?}" 2>/dev/null || true; fi
+  if [ -n "${AUDIT_JSONL:-}" ]; then rm -f -- "${AUDIT_JSONL}" 2>/dev/null || true; fi
+  if [ -n "${VERIFY_CEF:-}" ]; then rm -f -- "${VERIFY_CEF}" 2>/dev/null || true; fi
+  exit "${rc}"
 }
 trap cleanup EXIT
 
@@ -81,26 +92,13 @@ RSYSLOG_DIR="$(mktemp -d /tmp/kms-siem-rsyslog-XXXXXX)"
 RSYSLOG_LOG="${RSYSLOG_DIR}/kms-cef.log"
 touch "${RSYSLOG_LOG}"
 
-echo "==> Starting rsyslog container on TCP port ${SYSLOG_TCP_PORT}..."
-RSYSLOG_CONTAINER="kms-siem-test-rsyslog-$$"
-RSYSLOG_IMAGE="$(compose_image rsyslog)"
+echo "==> Starting rsyslog service via docker compose (--profile siem-rsyslog)..."
+RSYSLOG_STARTED=true
+rsyslog_compose up -d --wait rsyslog
 
-docker run --rm --name "${RSYSLOG_CONTAINER}" \
-  -p "${SYSLOG_TCP_PORT}:514" \
-  -v "${SCRIPT_DIR}/rsyslog.conf:/etc/rsyslog.conf:ro" \
-  -v "${RSYSLOG_LOG}:/var/log/kms-cef.log:rw" \
-  "${RSYSLOG_IMAGE}" \
-  2>/dev/null &
-
-# Wait for rsyslog TCP listener to be ready
-echo "==> Waiting for rsyslog TCP listener on port ${SYSLOG_TCP_PORT}..."
-waited=${SECONDS}
-if ! wait_for_port 127.0.0.1 "${SYSLOG_TCP_PORT}" 30; then
-  echo "ERROR: rsyslog did not become ready within 30s." >&2
-  docker logs "${RSYSLOG_CONTAINER}" 2>/dev/null >&2 || true
-  exit 1
-fi
-echo "    rsyslog is ready ($((SECONDS - waited))s)."
+SYSLOG_TCP_PORT="$(rsyslog_compose port rsyslog 514 | head -n1 | sed 's/.*://')"
+[ -n "${SYSLOG_TCP_PORT}" ] || print_error "Could not resolve published rsyslog TCP port"
+echo "    rsyslog is ready on TCP port ${SYSLOG_TCP_PORT}."
 
 # ── Build ─────────────────────────────────────────────────────────────────────
 
@@ -109,7 +107,6 @@ echo "==> Building KMS server + ckms CLI..."
 # shellcheck disable=SC2119
 kms_build_all
 kms_bin=$(get_kms_bin)
-ckms_bin=$(get_ckms_bin)
 
 # ── Python venv setup (jc) ───────────────────────────────────────────────────
 
@@ -139,21 +136,11 @@ path = "${AUDIT_JSONL}"
 EOF
 
 kms_start_from_bin "${kms_bin}"
-ckms_conf=$(kms_write_ckms_conf)
+kms_write_ckms_conf "${KMS_URL}" >/dev/null
 
 # ── Exercise KMIP operations ──────────────────────────────────────────────────
 
 echo "==> Exercising KMIP operations..."
-
-ckms_json() {
-  COSMIAN_KMS_CLI_FORMAT=json "${ckms_bin}" --conf-path "${ckms_conf}" "$@"
-}
-ckms_run() {
-  "${ckms_bin}" --conf-path "${ckms_conf}" "$@"
-}
-extract_uid() {
-  grep -o '"unique_identifier": *"[^"]*"' | head -1 | sed 's/"unique_identifier": *"//;s/"$//'
-}
 
 CREATE_OUT=$(ckms_json sym keys create --algorithm aes --number-of-bits 256)
 SYM_UID=$(echo "${CREATE_OUT}" | extract_uid)
@@ -167,7 +154,7 @@ ckms_run sym encrypt "${PLAINTEXT}" --key-id "${SYM_UID}" --output-file "${ENCRY
 ckms_run sym decrypt "${ENCRYPTED}" --key-id "${SYM_UID}" --output-file "${TMPDIR_CEF}/decrypted.txt"
 ckms_run sym keys revoke "test cleanup" --key-id "${SYM_UID}"
 ckms_run sym keys destroy --key-id "${SYM_UID}"
-rm -rf "${TMPDIR_CEF}"
+rm -rf -- "${TMPDIR_CEF:?}"
 
 echo "==> Waiting for audit events to flush..."
 sleep 2
@@ -183,7 +170,7 @@ fi
 # ── Export CEF ────────────────────────────────────────────────────────────────
 
 CEF_EXPORT_FILE="$(mktemp -t kms-cef-XXXXXX.txt)"
-"${ckms_bin}" audit export \
+"${CKMS_BIN}" audit export \
   --path "${AUDIT_JSONL}" \
   --format cef \
   >"${CEF_EXPORT_FILE}" 2>/dev/null
@@ -249,8 +236,7 @@ rsyslog_flushed() {
 wait_for_command 20 rsyslog_flushed || true
 
 # Stop rsyslog so it flushes all buffers
-docker rm -f "${RSYSLOG_CONTAINER}" 2>/dev/null || true
-RSYSLOG_CONTAINER=""
+rsyslog_compose stop rsyslog >/dev/null 2>&1 || true
 
 rsyslog_lines=$(grep -c 'CEF:' "${RSYSLOG_LOG}" 2>/dev/null || echo 0)
 echo "    rsyslog log file has ${rsyslog_lines} CEF line(s)."

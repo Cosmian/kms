@@ -7,6 +7,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         KmipOperation,
         attribute_policy::AttributeEditPolicy,
         extra::{
+            VENDOR_ATTR_DISABLED,
             sp800_108::{
                 VENDOR_ATTR_DERIVATION_COUNTER, VENDOR_ATTR_DERIVATION_LABEL, VENDOR_ATTR_HSM_BOUND,
             },
@@ -187,7 +188,9 @@ pub(crate) fn is_server_vendor_attribute(
         || (vendor_identification == VENDOR_ID_COSMIAN
             && matches!(
                 attribute_name,
-                "x-cosmian-split-key-source" | "x-cosmian-share-wrapping-key"
+                "x-cosmian-split-key-source"
+                    | "x-cosmian-share-wrapping-key"
+                    | VENDOR_ATTR_DISABLED
             ))
         || is_hsm_distribution_attribute(vendor_identification, attribute_name)
 }
