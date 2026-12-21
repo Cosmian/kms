@@ -24,6 +24,8 @@ The KMS exposes two distinct CRL endpoints:
 
 `crypto_officer_activations` replicates like any other table in the default replication set: a Crypto Officer ceremony completed on the leader region becomes recognized on every follower region automatically, once the activation row replicates (subject to ordinary replication lag — there is no separate per-region CO status). The same applies to revocation.
 
+After a leader-region change, the promoted region completes new ceremonies, including ones prepared before the change: activation rows written by different regions never conflict.
+
 This requires every region's KMS server to be configured with the **identical** `ceremony_secret` (or a `ceremony_key_id` resolving to the same underlying key). Ceremony records are AES-256-GCM sealed with keys derived from this value; a follower configured with a different secret cannot verify replicated records — it fails secure (treats the user as not an active Crypto Officer, logging a warning) rather than erroring, but the ceremony will not be usable on that region until the secret is corrected to match the leader.
 
 ![Crypto Officer ceremony activation replicated across regions](diagrams/configuration_ceremony-replication.svg)

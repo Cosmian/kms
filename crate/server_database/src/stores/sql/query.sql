@@ -299,9 +299,10 @@ CREATE TABLE IF NOT EXISTS crypto_officer_activations (
         revoked_by VARCHAR(255)
 );
 
+-- Random id: every node has its own identity sequence and Spock does not replicate sequences (#1762).
 -- name: insert-crypto-officer-activation
-INSERT INTO crypto_officer_activations (sealed_record, activated_by)
-        VALUES ($1, $2);
+INSERT INTO crypto_officer_activations (id, sealed_record, activated_by)
+        VALUES (('x' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 16))::bit(64)::bigint, $1, $2);
 
 -- name: select-active-crypto-officer-activation-by
 SELECT sealed_record FROM crypto_officer_activations
