@@ -180,29 +180,13 @@ pub struct PkiMountConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::config::ClapConfig;
 
     #[test]
     fn mounts_are_read_from_toml_and_legacy_keys_are_untouched() {
-        let config: ClapConfig = toml::from_str(
-            r#"
-[vault]
-vault_pki_mount = "pki"
-vault_pki_ca_key_label = "legacy"
-
-[[vault_pki.mounts]]
-name = "eu"
-ca_key_label = "ca-eu"
-allowed_trust_domains = ["eu.example.org"]
-max_ttl_days = 30
-name_constraints = true
-
-[[vault_pki.mounts]]
-name = "us"
-ca_key_label = "ca-us"
-"#,
-        )
+        let config: ClapConfig = toml::from_str(include_str!(
+            "../../../../../test_data/configs/server/test/vault_pki_mounts.toml"
+        ))
         .unwrap();
         assert_eq!(config.vault.pki_ca_key_label, "legacy");
         assert_eq!(config.vault_pki.mounts.len(), 2);
@@ -212,7 +196,10 @@ ca_key_label = "ca-us"
         assert_eq!(config.vault_pki.mounts[1].max_ttl_days, None);
 
         // no `[[vault_pki.mounts]]`: nothing is serialized, the legacy mount applies
-        let legacy: ClapConfig = toml::from_str("[vault]\nvault_pki_mount = \"pki\"\n").unwrap();
+        let legacy: ClapConfig = toml::from_str(include_str!(
+            "../../../../../test_data/spire/config/kms.toml"
+        ))
+        .unwrap();
         assert!(legacy.vault_pki.is_empty());
         assert!(
             !toml::to_string(&legacy)
@@ -223,7 +210,11 @@ ca_key_label = "ca-us"
 
     #[test]
     fn unknown_mount_keys_are_refused() {
-        toml::from_str::<VaultPkiConfig>("[[mounts]]\nname = \"a\"\ntypo = 1\n").unwrap_err();
+        let error = toml::from_str::<ClapConfig>(include_str!(
+            "../../../../../test_data/configs/server/test/vault_pki_mounts_unknown_key.toml"
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("typo"), "{error}");
     }
 
     /// The generated reference config documents the mounts and stays loadable with them commented out.
