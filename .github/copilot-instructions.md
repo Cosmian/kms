@@ -83,6 +83,7 @@ No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds Open
 ## Cardinal coding rules
 
 - No `.unwrap()` in production code — use `?` propagation.
+- Every vendor attribute name (a `VENDOR_ATTR_*` constant or an `x-cosmian-*` name) has a row in `documentation/docs/kmip_support/vendor_attributes.md` (8 columns, in the section of its feature); the `check-vendor-attributes` hook and sync rule 4.14 enforce it.
 - `#[cfg(feature = "non-fips")]` on a function, module, `impl`, struct field, enum variant or match arm; never on statements/blocks inside a function body, never `cfg!(..)` at runtime.
 - Every `unsafe` block requires a `// SAFETY:` comment.
 - Zero Clippy warnings and zero clippy suppressions in non-test source; tests may use only `#[expect(<lint>, reason = "…")]` — fix the lint instead (see `rust.instructions.md` § Clippy and lint suppression; idioms: `.github/skills/rust-best-practices/SKILL.md`).
@@ -131,6 +132,7 @@ branch again; never rewrite shared history. Applies to every branch.
 | `/kms-test-config` | When a test/script needs a KMS or Auth Verifier config — reuse/create complete fixtures in `test_data` |
 | `/kms-db-compat` | When a change touches crate/server_database/, *.sql or persisted KMIP types — upgrade/downgrade (N-1) verdict per change |
 | `/kms-docs-verify` | After writing/editing documentation — verify ckms commands, flags, env vars, config keys, versions, links against the code |
+| `/ai-docs-audit` | After changing AI instructions or skills (sync rule 4.23) — contradictions, stale facts vs code, drift, duplicates, trigger overlap, bloat |
 | `/rust-review-all` | **Full Rust quality gate** — KMS Caveman first, then applicable reviews and reports in `./review-YYYY-MM-DD/` (report schema: `.github/skills/shared/orchestrator-contract.md` §4) |
 | `/kms-caveman [path]` | One read-only mechanical Rust triage pass before deeper Rust reviews; also the dedicated panic/brutal-exit scan. Not a substitute for semantic or security review |
 | `/meta-security` | **Comprehensive security audit** — orchestrates all 4 security skills |
@@ -180,6 +182,7 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 | `/kms-db-compat` | `\b(database\|db\|schema)\s+(upgrade\|migration)\b` |
 | `/kms-db-compat` | `\b(multi[- ]region\|spock\|galera\|pgedge\|cluster mode\|replication set)\b` |
 | `/adr` | `\barchitectural decision record\b` |
+| `/ai-docs-audit` | `\b(prompt[- ]audit\|audit\s+(the\s+)?(ai\s+)?(instructions\|skills\|prompts\|skill files))\b` |
 
 ## Credit-Saving Strategies
 

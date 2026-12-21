@@ -94,6 +94,11 @@ ALTER TABLE objects ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
 -- name: add-column-co-activated-by
 ALTER TABLE crypto_officer_activations ADD COLUMN activated_by VARCHAR(255);
 
+-- SQLite has no `id` column on this table (the PostgreSQL query sets a random one).
+-- name: insert-crypto-officer-activation
+INSERT INTO crypto_officer_activations (sealed_record, activated_by)
+        VALUES ($1, $2);
+
 -- name: exists-object
 SELECT 1 FROM objects WHERE id=$1 LIMIT 1;
 

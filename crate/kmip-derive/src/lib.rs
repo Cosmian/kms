@@ -175,6 +175,9 @@ pub fn kmip_deserialize_derive(input: TokenStream) -> TokenStream {
 ///    - Strum traits: `EnumString`, `IntoStaticStr`, and `FromRepr` for name/value conversions
 /// 3. Implements `From<Enum> for u32`, mapping each variant to its explicit discriminant
 ///    (every variant must declare one).
+/// 4. Adds `Enum::KMIP_NAME_ALIASES`: every `#[strum(to_string/serialize = "...")]` name, with
+///    its variant, so name tables (e.g. `ttlv::enum_lookup`) accept the same spellings as
+///    `FromStr` without repeating them.
 ///
 /// This simplifies the definition of KMIP enums by combining all necessary derives into a single attribute.
 #[proc_macro_attribute]
@@ -188,6 +191,7 @@ pub fn kmip_enum(_attr: TokenStream, item: TokenStream) -> TokenStream {
             .into();
     };
     let mut arms = Vec::with_capacity(data.variants.len());
+    let mut aliases = Vec::new();
     for variant in &data.variants {
         let ident = &variant.ident;
         let Some((_, discriminant)) = &variant.discriminant else {
@@ -198,8 +202,26 @@ pub fn kmip_enum(_attr: TokenStream, item: TokenStream) -> TokenStream {
             .to_compile_error()
             .into();
         };
-        let cfgs = variant.attrs.iter().filter(|a| a.path().is_ident("cfg"));
+        let cfgs: Vec<_> = variant
+            .attrs
+            .iter()
+            .filter(|a| a.path().is_ident("cfg"))
+            .collect();
         arms.push(quote! { #(#cfgs)* #name::#ident => #discriminant, });
+        for attr in variant.attrs.iter().filter(|a| a.path().is_ident("strum")) {
+            let parsed = attr.parse_nested_meta(|meta| {
+                if meta.path.is_ident("serialize") || meta.path.is_ident("to_string") {
+                    let alias: syn::LitStr = meta.value()?.parse()?;
+                    aliases.push(quote! { #(#cfgs)* (#name::#ident, #alias), });
+                } else if meta.input.peek(syn::Token![=]) {
+                    meta.value()?.parse::<syn::Lit>()?;
+                }
+                Ok(())
+            });
+            if let Err(e) = parsed {
+                return e.to_compile_error().into();
+            }
+        }
     }
 
     // Create the derives
@@ -222,6 +244,12 @@ pub fn kmip_enum(_attr: TokenStream, item: TokenStream) -> TokenStream {
         #[repr(u32)]
         #[allow(non_camel_case_types, reason = "KMIP enum variant names mirror the spec")]
         #input
+
+        impl #name {
+            /// Names given by `#[strum(to_string/serialize)]`, each with its variant; every
+            /// other variant is only known by its identifier.
+            pub const KMIP_NAME_ALIASES: &'static [(Self, &'static str)] = &[#(#aliases)*];
+        }
 
         impl ::core::convert::From<#name> for u32 {
             fn from(value: #name) -> Self {

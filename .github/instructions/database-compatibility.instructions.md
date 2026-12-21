@@ -16,12 +16,12 @@ Verdicts:
 
 - `SAFE`: N-1 starts and serves with no loss.
 - `DEGRADED`: works with a documented gap and a manual recovery.
-- `BREAKING`: N-1 cannot start, or cannot read existing data. Needs explicit user approval before implementation, plus an expand/contract split across two releases.
+- `BREAKING`: N-1 cannot start, or cannot read existing data. Needs explicit user approval before implementation, plus an expand/contract split across two releases, and raises `MIN_COMPATIBLE_VERSION` (`stores/migrate.rs`) so N-1 refuses the database instead of misreading it. A `SAFE` or `DEGRADED` change never raises it.
 
 ## How versions are handled today
 
-- **SQL has no version check.** `instantiate` in `crate/server_database/src/stores/sql/{sqlite,pgsql,mysql}.rs` writes `db_version`/`db_state` only inside `if clear_database { … }`. It never compares versions, so an older binary starts on a newer database. Tables use `CREATE TABLE IF NOT EXISTS`, and idempotent migrations run on every start. One-time backfills are gated by `parameters` markers (`WRAPPING_KEY_BACKFILL_PARAM`, `CERTIFICATE_SERIAL_TAG_BACKFILL_PARAM` in `stores/migrate.rs`); a marker stays set after a downgrade.
-- **Redis checks markers, not version values.** `RedisWithFindex::instantiate` (`stores/redis/redis_with_findex.rs`) refuses a non-empty database that lacks `db_version` or has `db_state != ready`, but never compares the version value. Older code only reads key prefixes it knows (`do::*` SCANs in `stores/redis/objects_db.rs`). `clear_database` does `FLUSHDB`.
+- **Versions are checked by the migration runner.** `bootstrap` in `crate/server_database/src/stores/migrate.rs` runs on every start for SQLite, PostgreSQL, MySQL and Redis-with-Findex. It stamps `db_version` (the newest writer, never lowered) and `min_compatible_version` (`MIN_COMPATIBLE_VERSION`). A binary older than the stored `min_compatible_version`, or than an interrupted `upgrading_to`, refuses to start. A binary that finds a database written by a newer compatible writer skips `ensure_schema` and leaves the schema untouched. Data transformations are `MigrationStep`s whose `parameters` markers the runner owns; a marker stays set after a downgrade. Bumping `MIN_COMPATIBLE_VERSION` is what makes a change `BREAKING` for N-1.
+- **Redis:** older code only reads key prefixes it knows (`do::*` SCANs in `stores/redis/objects_db.rs`); `clear_database` does `FLUSHDB`.
 - **Objects are stored as JSON.** SQL stores `serde_json` of `Object` and `Attributes` in the `objects.object` / `objects.attributes` columns. Redis stores AES-256-GCM-encrypted `serde_json` of `RedisDbObject`. `crate/kmip/src` has no `deny_unknown_fields`, and `Attributes` fields are `Option` with `skip_serializing_if = "Option::is_none"`.
 
 ## Change classification

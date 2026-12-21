@@ -130,7 +130,7 @@ Check what the nearest related task sources, then search [.mise/lib/](../../.mis
 
 ## Test leaves — `skip_test`, `run_test_leaves`
 
-Every runnable test task lives in `.mise/tasks/test/<group>/<name>` (`db`, `hsm`, `pkcs11`, `interop`, `pki`, `obs`, `ui`, `cloud`, `k8s`, `pkg`; `spire/_default` is the single `spire` leaf). It checks its own prerequisites and calls `skip_test "<reason>"` (exit 77) when it cannot run here.
+Every runnable test task lives in `.mise/tasks/test/<group>/<name>` (`db`, `hsm`, `pkcs11`, `interop`, `pki`, `obs`, `ui`, `cloud`, `k8s`, `pkg`, `spire`; `spire/_default` is a test itself, not a `run_test_leaves` list). It checks its own prerequisites and calls `skip_test "<reason>"` (exit 77) when it cannot run here.
 
 - Prologue, in order: `source common.sh`, `source nix_helpers.sh` (only with `ensure_nix_shell` or `WITH_*`), `kms_init_env "${usage_variant:-<default>}" "${usage_link:-static}"`, `setup_test_logging`, `REPO_ROOT=` (only if used), gates (variant, OS, profile, env, local probes inside `if [ "${CI:-}" != true ]`, apt), `export WITH_*` + `ensure_nix_shell`, `docker compose up -d` (skip on failure). Snippets are listed in `.mise/tasks/test/README.md` § 1.
 - An upstream leaf (repository secrets) calls `print_error` before `skip_test` when `CI=true` and a secret is unset, so a green upstream CI leg proves it ran.
@@ -203,15 +203,17 @@ Use the default ports from `common.sh` slot variables (`KMS_SLOT_POSTGRES_PORT`,
 
 Always use `kms_server.sh` helpers; never inline server startup:
 
-`kms_start_from_bin` reads `KMS_PORT`, `KMS_URL`, `KMS_LOG_FILE` — set them before calling (as `kms_write_config` does):
+`kms_start_from_bin` reads `KMS_PORT`, `KMS_URL`, `KMS_LOG_FILE`; set them before calling:
 
 ```bash
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
 
 KMS_PORT="$(kms_pick_free_port)"
 WORK_DIR="$(mktemp -d)"
+trap 'kms_stop; rm -rf -- "${WORK_DIR:?}"' EXIT
 cp "${MISE_CONFIG_ROOT}/test_data/configs/server/auth/plain.toml" "${WORK_DIR}/kms.toml"
-KMS_URL="https://127.0.0.1:${KMS_PORT}"
+set_toml_value "${WORK_DIR}/kms.toml" port "${KMS_PORT}"
+KMS_URL="http://127.0.0.1:${KMS_PORT}"
 KMS_LOG_FILE="${WORK_DIR}/kms.log"
 kms_start_from_bin "$(get_kms_bin)" --config "${WORK_DIR}/kms.toml"
 # server PID is in $KMS_PID
@@ -270,15 +272,23 @@ Using `exec` is cleaner than `bash … && exit $?` and preserves the exit code.
 - Use `:=` to set-and-export defaults: `": ${REDIS_HOST:=127.0.0.1}"`.
 - Never `eval`; never construct commands via string concatenation.
 
-## Docker images in scripts
+## Docker images and compose profiles in scripts
 
 Third-party images are defined only in the root `docker-compose.yml` (see `docker.instructions.md` § Third-party
 image catalog). In a task or script:
 
-- Look the image up with `compose_image <service>` and assign it to a variable **before** use:
-  `IMAGE="$(compose_image opensearch)"`, then `docker run … "${IMAGE}"` or `image: ${IMAGE}` in a heredoc. A
-  plain assignment stops the script under `set -e` if the lookup fails; `$(compose_image …)` inline in a
-  command argument or heredoc does not (the image would be empty). Look it up once, not inside a retry loop.
+- Prefer a profile in the root `docker-compose.yml` (`monitoring-test`, `siem-rsyslog`, `audit-opensearch`,
+  `audit-splunk`, `secret-vault`, …) over hand-written `docker run` whenever the container only talks to sibling
+  containers or exposes ports to the host. Isolate parallel runs with `COMPOSE_PROJECT_NAME=kms-<test>-$$`,
+  ephemeral `127.0.0.1::<port>` bindings (`docker compose port <svc> <port>`), `up -d --wait <service...>`
+  (naming the services so unprofiled DB services are not started), `logs` on failure, and
+  `down -v --remove-orphans` in the EXIT trap. Keep `docker run` only for one-shot tools and
+  containers that must call back into a host-bound loopback KMS (or Filebeat targeting host Elasticsearch).
+- For `docker run` or heredoc consumers, look the image up with `compose_image <service>` and assign it to a
+  variable **before** use: `IMAGE="$(compose_image openbao)"`, then `docker run … "${IMAGE}"` or
+  `image: ${IMAGE}` in a heredoc. A plain assignment stops the script under `set -e` if the lookup fails;
+  `$(compose_image …)` inline in a command argument or heredoc does not (the image would be empty). Look it
+  up once, not inside a retry loop.
 - Keep an existing override variable by writing `X="${X:-$(compose_image svc)}"`.
 - Source `.mise/lib/common.sh` before the first `compose_image` call, and call it after the script's Docker
   check. In a sourced library, resolve the image inside the function that needs it, not at load time.

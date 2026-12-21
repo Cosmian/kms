@@ -206,8 +206,8 @@ Choose the channel that most closely matches how a real user would reach the bro
 **Example: Antisocial Tour for a key lifecycle PR**
 
 ```bash
-# Create a key (starts in PreActive state — no auto-activation unless configured)
-KEY_ID=$(cargo run -p ckms --features non-fips -- sym keys create --algorithm aes --number-of-bits 256 2>&1 | grep -oP '[0-9a-f-]{36}')
+# Create a PreActive key: a future activation date (the default is now, i.e. Active)
+KEY_ID=$(cargo run -p ckms --features non-fips -- sym keys create --algorithm aes --number-of-bits 256 --activation-date $(( $(date +%s) + 3600 )) 2>&1 | grep -oP '[0-9a-f-]{36}')
 
 # Try to encrypt before activation — should fail if key is PreActive
 cargo run -p ckms --features non-fips -- sym encrypt -k "$KEY_ID" test_data/plain.txt
@@ -296,7 +296,7 @@ The tester agent **must be aware** of which feature flags are active and test ac
 **JOSE REST API feature-flag specifics:**
 
 - All `/v1/crypto/*` endpoints are available in both FIPS and non-FIPS builds.
-- `kty=OKP` (Ed25519/`EdDSA`) key creation and signing is gated behind `non-fips`. In a FIPS build, `POST /v1/crypto/keys` with `kty=OKP` must return `400 Bad Request`.
+- `kty=OKP` with `crv=X25519` (ECDH-ES) is rejected in a FIPS build with `400 Bad Request`, at creation and import; `crv=Ed25519` (`EdDSA`) works in both builds.
 - `/.well-known/jwks.json` is always compiled in but only **registered** when `jwks_endpoint_enabled = true`. Feature flag does not affect this — it is a runtime config toggle.
 
 **Testing rule**: If the PR introduces code guarded by `#[cfg(feature = "non-fips")]`, the tester must verify:

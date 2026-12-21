@@ -67,6 +67,8 @@ Also covers Activate of a Pre-Active key, from the Activate page and from the Lo
 
 Also creates a key with a future Activation Date picked in the create form (it is stored Pre-Active, so Activate then succeeds).
 
+Also covers Disable then Enable of a key (reversible kill-switch).
+
 ### symmetric-encrypt-decrypt
 
 ```mermaid
@@ -789,6 +791,20 @@ graph LR
     M[Auto-refresh period] --> N["Polls at chosen period<br/>until set to Manual"]
     I[Hostile server text] --> J[Rendered as inert text]
     K["Proxy 503, own body"] --> L["Red marker<br/>Layout still renders"]
+```
+
+### inventory-flow
+
+Tests the Cryptographic Inventory page (`/ui/inventory`, `GET /v1/inventory/cbom`). The first test
+reads the real server; the
+others mock the endpoint to reach states a plain test server cannot produce (several pages, a
+quantum-vulnerable mix, a refusal).
+
+```mermaid
+graph LR
+    A[Real server] --> B["Counters shown<br/>No error alert"]
+    C["Mocked two pages"] --> D["Pages merged<br/>Verdict counts per asset"]
+    E["Mocked 401"] --> F["Error alert shown<br/>Layout still renders"]
 ```
 
 ### support-bundle

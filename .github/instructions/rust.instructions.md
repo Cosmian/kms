@@ -126,7 +126,7 @@ Every new or changed behavior (config setting, policy, operation, parser, flag, 
 crl.rs (unit)                  ← test_build_empty_crl, test_build_crl_with_entries,
                                   test_crl_reason_asn1_tag_is_enumerated
 permissions_test.rs (DB)       ← crl_persistence() — empty, upsert, max, list, replace
-crl_tests.rs (functional)      ← 14 tests covering all paths, endpoints, formats
+crl_tests.rs (functional)      ← tests covering all paths, endpoints, formats
 crl_tests.rs (security)        ← cRLSign enforcement, reason code mapping, restart monotonicity
 ```
 
@@ -148,11 +148,8 @@ Study this file before implementing tests for any new cryptographic feature.
 
 // ... imports ...
 
-async fn make_kms() -> KResult<Arc<KMS>> {
-    init_openssl_providers_for_tests();
-    Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(https_clap_config())?)).await?)
-        .map(Ok)  // adjust to project idiom
-}
+// Use crate::tests::test_utils::{test_kms, test_kms_with_config} (§ Test KMS servers);
+// start each test with `let kms = test_kms().await?;`
 
 // ── Functional tests ──────────────────────────────────────────────────────────
 #[tokio::test]
@@ -209,6 +206,7 @@ Every other crate uses the `test_kms_server` helpers:
 
 - All public items (`pub fn`, `pub struct`, `pub enum`, `pub trait`) require `///` doc comments; every module carries `//!`.
 - Public items document the applicable `# Errors` (any `Result`), `# Panics` (any reachable panic) and `# Safety` (every `unsafe fn`) sections.
+- Every vendor attribute name (a `VENDOR_ATTR_*` constant or an `x-cosmian-*` name) has a row in `documentation/docs/kmip_support/vendor_attributes.md` (8 columns, in the section of its feature); the `check-vendor-attributes` hook and sync rule 4.14 enforce it.
 
 ## Clippy and lint suppression — zero new `#[allow]` / `#[expect]` policy
 

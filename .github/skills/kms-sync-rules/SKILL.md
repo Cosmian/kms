@@ -17,7 +17,7 @@ For each triggered rule, open its instruction file and apply its checklist. For 
 
 Heuristics the map cannot express:
 
-- If any changed file is in `crate/server/src/middlewares/`, `crate/server/src/core/operations/`, or `crate/crypto/src/` **and** the change fixes a security bug → remind: **update `SECURITY.md`** with a `COSMIAN-YYYY-NNN` entry (run `/security-review` to generate it)
+- If any changed file is in `crate/server/src/middlewares/`, `crate/server/src/core/operations/`, or `crate/crypto/src/` **and** the change fixes a security bug that shipped in a tagged release → remind: **update `SECURITY.md`** with a `COSMIAN-YYYY-NNN` entry (`AGENTS.md` §5 step 5; a bug that never shipped gets no entry)
 - Changed path triggers no rule of the map and `omp-jev-tools` is
   installed (OMP only — not available in VS Code Copilot Chat, Copilot CLI,
   or Copilot Cloud Agent): call `jev_route` with `options` set to the
@@ -39,7 +39,7 @@ Output **only** the triggered rules and their checklists.
 > file exists because `applyTo` globs cannot match on diff content).
 
 - [ ] Server implementation — `#[cfg(feature = "non-fips")]` at **function/module level**, not inline
-- [ ] `crate/server/src/start_kms_server.rs` — scope wrapped in `#[cfg(feature = "non-fips")] { ... }`
+- [ ] `crate/server/src/start_kms_server.rs` — scope registered through two functions with opposite `#[cfg]`, never a `#[cfg(feature = "non-fips")] { ... }` block (existing blocks are legacy: fix the one you touch)
 - [ ] `crate/server/src/core/operations/dispatch.rs` — dispatch arm gated if needed
 - [ ] CLI actions — `#[cfg(feature = "non-fips")]` on module or function
 - [ ] WASM bindings — `#[cfg(feature = "non-fips")]` on exported function
