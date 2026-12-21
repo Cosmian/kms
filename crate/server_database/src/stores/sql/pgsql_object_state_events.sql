@@ -82,9 +82,14 @@ CREATE TRIGGER trg_objects_state_derive
   FOR EACH ROW EXECUTE FUNCTION objects_state_derive();
 ALTER TABLE objects ENABLE ALWAYS TRIGGER trg_objects_state_derive;
 
+-- Local writes: bump the version in the writing transaction; the `objects` update replicates
+-- with it. Replication apply sessions are left to the deferred re-derive triggers below.
 CREATE OR REPLACE FUNCTION object_state_events_apply() RETURNS trigger
 LANGUAGE plpgsql AS $f$
 BEGIN
+  IF current_setting('session_replication_role') = 'replica' THEN
+    RETURN NULL;
+  END IF;
   UPDATE objects SET state = state, version = version + 1 WHERE id = NEW.object_id;
   RETURN NULL;
 END;
@@ -96,9 +101,32 @@ CREATE TRIGGER trg_object_state_events_apply
   FOR EACH ROW EXECUTE FUNCTION object_state_events_apply();
 ALTER TABLE object_state_events ENABLE ALWAYS TRIGGER trg_object_state_events_apply;
 
+-- Replication apply: re-derive at commit, after every replicated `objects` write of the
+-- transaction, so last-update-wins alone picks the row (an earlier local write in the apply
+-- transaction would make the replicated one win unconditionally). No version bump: the row
+-- stays identical to the other regions' one.
+CREATE OR REPLACE FUNCTION object_state_events_rederive() RETURNS trigger
+LANGUAGE plpgsql AS $f$
+BEGIN
+  UPDATE objects SET state = state WHERE id = NEW.object_id;
+  RETURN NULL;
+END;
+$f$;
+
+DROP TRIGGER IF EXISTS trg_object_state_events_rederive ON object_state_events;
+CREATE CONSTRAINT TRIGGER trg_object_state_events_rederive
+  AFTER INSERT ON object_state_events
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (current_setting('session_replication_role') = 'replica')
+  EXECUTE FUNCTION object_state_events_rederive();
+ALTER TABLE object_state_events ENABLE ALWAYS TRIGGER trg_object_state_events_rederive;
+
 CREATE OR REPLACE FUNCTION object_state_event_tombstones_apply() RETURNS trigger
 LANGUAGE plpgsql AS $f$
 BEGIN
+  IF current_setting('session_replication_role') = 'replica' THEN
+    RETURN NULL;
+  END IF;
   UPDATE objects SET state = state, version = version + 1
   WHERE id = (SELECT object_id FROM object_state_events WHERE event_id = NEW.event_id);
   RETURN NULL;
@@ -111,3 +139,21 @@ CREATE TRIGGER trg_object_state_event_tombstones_apply
   FOR EACH ROW EXECUTE FUNCTION object_state_event_tombstones_apply();
 ALTER TABLE object_state_event_tombstones
   ENABLE ALWAYS TRIGGER trg_object_state_event_tombstones_apply;
+
+CREATE OR REPLACE FUNCTION object_state_event_tombstones_rederive() RETURNS trigger
+LANGUAGE plpgsql AS $f$
+BEGIN
+  UPDATE objects SET state = state
+  WHERE id = (SELECT object_id FROM object_state_events WHERE event_id = NEW.event_id);
+  RETURN NULL;
+END;
+$f$;
+
+DROP TRIGGER IF EXISTS trg_object_state_event_tombstones_rederive ON object_state_event_tombstones;
+CREATE CONSTRAINT TRIGGER trg_object_state_event_tombstones_rederive
+  AFTER INSERT ON object_state_event_tombstones
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (current_setting('session_replication_role') = 'replica')
+  EXECUTE FUNCTION object_state_event_tombstones_rederive();
+ALTER TABLE object_state_event_tombstones
+  ENABLE ALWAYS TRIGGER trg_object_state_event_tombstones_rederive;
