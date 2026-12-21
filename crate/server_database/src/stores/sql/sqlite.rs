@@ -2693,6 +2693,62 @@ mod tests {
             .await
     }
 
+    /// A Locate date range is served by the partial `(name, num, id)` index.
+    #[tokio::test]
+    async fn test_locate_date_range_uses_partial_num_index() -> DbResult<()> {
+        use cosmian_kmip::kmip_2_1::{
+            extra::tagging::VENDOR_ID_COSMIAN, kmip_operations::LocateDateRange,
+        };
+        use cosmian_kms_interfaces::FindOptions;
+        use time::OffsetDateTime;
+
+        use super::{LocateParam, SqlitePlaceholder, query_all_from_attributes};
+
+        let dir = TempDir::new()?;
+        let pool = SqlitePool::instantiate(&dir.path().join("plan.db"), true, Some(1)).await?;
+        let locate = query_all_from_attributes::<SqlitePlaceholder>(
+            None,
+            None,
+            VENDOR_ID_COSMIAN,
+            &FindOptions {
+                date_ranges: vec![LocateDateRange {
+                    attribute_name: "ActivationDate".to_owned(),
+                    start: OffsetDateTime::UNIX_EPOCH,
+                    end: OffsetDateTime::now_utc(),
+                }],
+                ..FindOptions::default()
+            },
+        )?;
+        let sql = format!(
+            "EXPLAIN QUERY PLAN {}",
+            super::replace_dollars_with_qn(&locate.sql)
+        );
+        let values: Vec<rusqlite::types::Value> = locate
+            .params
+            .into_iter()
+            .map(|p| match p {
+                LocateParam::Text(s) => rusqlite::types::Value::Text(s),
+                LocateParam::I64(i) => rusqlite::types::Value::Integer(i),
+            })
+            .collect();
+        let plan = pool
+            .reader()
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<Vec<String>, rusqlite::Error> {
+                    let mut stmt = c.prepare(&sql)?;
+                    stmt.query_map(rusqlite::params_from_iter(values.iter()), |r| r.get(3))?
+                        .collect()
+                },
+            )
+            .await?;
+        crate::db_ensure!(
+            plan.iter()
+                .any(|d| d.contains("idx_object_attributes_name_num")),
+            "date range not served by idx_object_attributes_name_num: {plan:?}"
+        );
+        Ok(())
+    }
+
     /// The database file (new or pre-existing) and its migration lock are owner-only.
     #[cfg(unix)]
     #[tokio::test]

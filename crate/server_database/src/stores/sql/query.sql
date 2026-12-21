@@ -219,7 +219,7 @@ CREATE INDEX IF NOT EXISTS idx_tags_tag_id ON tags (tag, id);
 CREATE INDEX IF NOT EXISTS idx_object_attributes_name_value ON object_attributes (name, value, id);
 
 -- name: create-index-object_attributes-range
-CREATE INDEX IF NOT EXISTS idx_object_attributes_name_num ON object_attributes (name, num, id);
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_num ON object_attributes (name, num, id) WHERE num IS NOT NULL;
 
 -- name: insert-object-attribute
 INSERT INTO object_attributes (id, name, inst, value, num) VALUES ($1, $2, $3, $4, $5);

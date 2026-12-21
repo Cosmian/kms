@@ -202,14 +202,23 @@ fn predicate_sql<P: PlaceholderTrait>(
         Predicate::Range { min, max } => {
             let min = qb.bind_i64(*min);
             let max = qb.bind_i64(*max);
-            Some(format!("{alias}.num BETWEEN {min} AND {max}"))
+            Some(format!(
+                "{alias}.num IS NOT NULL AND {alias}.num BETWEEN {min} AND {max}"
+            ))
         }
+        // `num IS NOT NULL` lets the planner use the partial `(name, num, id)` index: it is not
+        // inferred from the bitwise expression. NULL never satisfied these predicates anyway.
         Predicate::MaskAll(mask) => {
             let and = qb.bind_i64(*mask);
             let eq = qb.bind_i64(*mask);
-            Some(format!("({alias}.num & {and}) = {eq}"))
+            Some(format!(
+                "{alias}.num IS NOT NULL AND ({alias}.num & {and}) = {eq}"
+            ))
         }
-        Predicate::NumGe(x) => Some(format!("{alias}.num >= {}", qb.bind_i64(*x))),
+        Predicate::NumGe(x) => Some(format!(
+            "{alias}.num IS NOT NULL AND {alias}.num >= {}",
+            qb.bind_i64(*x)
+        )),
         Predicate::Exists => None,
         Predicate::Never => Some("1 = 0".to_owned()),
     }
@@ -811,7 +820,7 @@ mod tests {
         assert!(
             query
                 .sql
-                .contains("a0.name = $1 AND a0.num BETWEEN $2 AND $3"),
+                .contains("a0.name = $1 AND a0.num IS NOT NULL AND a0.num BETWEEN $2 AND $3"),
             "{}",
             query.sql
         );
