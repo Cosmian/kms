@@ -150,7 +150,7 @@ pub const CHACHA20_KEY_LENGTH: usize = 32;
 #[cfg(feature = "non-fips")]
 /// `ChaCha20` (pure stream cipher) nonce length in bytes (original variant uses 64-bit nonce).
 pub const CHACHA20_IV_LENGTH: usize = 8;
-
+#[cfg(feature = "non-fips")]
 /// `ChaCha20` (pure stream cipher) RFC 8439 nonce length in bytes (96-bit nonce).
 pub const CHACHA20_RFC8439_IV_LENGTH: usize = 12;
 #[cfg(feature = "non-fips")]
