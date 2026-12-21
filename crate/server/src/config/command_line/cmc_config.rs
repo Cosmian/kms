@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 /// Configuration for the CMC (Certificate Management over CMS, RFC 5272) endpoint.
 ///
 /// When `cmc_enabled = true` the KMS exposes `POST /cmc` (`application/pkcs7-mime`
-/// `smime-type=CMC-request` in, `CMC-response` out, RFC 5273 §3). Requests are authenticated
+/// `smime-type=CMC-request` or a bare `application/pkcs10` in, `CMC-response` or `certs-only`
+/// out, RFC 5273 §3). Requests are authenticated
 /// like every other KMS request. The caller needs the `certify` right on the CA certificate
 /// and on its private key, the `create` right to store the issued certificates, and the
 /// `revoke` right on a certificate to revoke it; certificates are issued with the regular

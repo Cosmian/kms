@@ -49,7 +49,7 @@ use crate::{
         KMS,
         certificate::{find_ca_issued_certificates, retrieve_issuer_private_key_and_certificate},
         operations::{
-            cmc::{CmcOutcome, cmc_process},
+            cmc::{CmcBody, CmcOutcome, cmc_process},
             disable_key::{KeyDisableRequest, set_keys_disabled},
         },
     },
@@ -70,6 +70,7 @@ const OID_TRANSACTION_ID: &str = "1.3.6.1.5.5.7.7.5";
 const OID_SENDER_NONCE: &str = "1.3.6.1.5.5.7.7.6";
 const OID_REVOKE_REQUEST: &str = "1.3.6.1.5.5.7.7.17";
 const CONTENT_TYPE: &str = "application/pkcs7-mime; smime-type=CMC-request";
+const PKCS10_CONTENT_TYPE: &str = "application/pkcs10";
 
 // ── DER writer ───────────────────────────────────────────────────────────────
 
@@ -369,6 +370,26 @@ impl Client {
                 .unwrap();
         (content, certs)
     }
+
+    /// The certificates of a certificates-only response, read with `openssl pkcs7`.
+    fn read_certs_only(&self, der: &[u8]) -> Vec<X509> {
+        std::fs::write(self.dir.path().join("simple.der"), der).unwrap();
+        let (ok, text) = openssl(
+            self.dir.path(),
+            &[
+                "pkcs7",
+                "-inform",
+                "DER",
+                "-in",
+                "simple.der",
+                "-print_certs",
+                "-out",
+                "simple.pem",
+            ],
+        );
+        assert!(ok, "{text}");
+        X509::stack_from_pem(&std::fs::read(self.dir.path().join("simple.pem")).unwrap()).unwrap()
+    }
 }
 
 /// The elements of a DER value.
@@ -560,23 +581,7 @@ async fn a_simple_request_gets_a_certificate_only_response() -> KResult<()> {
         content_type,
         "application/pkcs7-mime; smime-type=certs-only"
     );
-    std::fs::write(client.dir.path().join("simple.der"), &body).unwrap();
-    let (ok, text) = openssl(
-        client.dir.path(),
-        &[
-            "pkcs7",
-            "-inform",
-            "DER",
-            "-in",
-            "simple.der",
-            "-print_certs",
-            "-out",
-            "simple.pem",
-        ],
-    );
-    assert!(ok, "{text}");
-    let certs =
-        X509::stack_from_pem(&std::fs::read(client.dir.path().join("simple.pem")).unwrap())?;
+    let certs = client.read_certs_only(&body);
     assert!(
         issued(&certs, "simple-1")
             .public_key()?
@@ -633,6 +638,94 @@ async fn a_simple_request_with_a_bad_pop_gets_a_failure_response() -> KResult<()
             .iter()
             .all(|cert| cert.to_der().unwrap() == ca.to_der().unwrap())
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bare_pkcs10_simple_request_is_certified() -> KResult<()> {
+    let (kms, ca) = make_kms(config(true)).await?;
+    let app = app!(kms);
+    let client = Client::new(&ca);
+    let device_key = rsa_key();
+    let csr = pkcs10("bare-1", &device_key, &device_key);
+    for content_type in [PKCS10_CONTENT_TYPE, "Application/PKCS10"] {
+        let (status, response_type, body) = post_cmc!(app, content_type, csr.clone());
+        assert_eq!(status, StatusCode::OK, "{content_type}");
+        assert_eq!(
+            response_type,
+            "application/pkcs7-mime; smime-type=certs-only"
+        );
+        let certs = client.read_certs_only(&body);
+        let cert = issued(&certs, "bare-1");
+        assert!(cert.public_key()?.public_eq(&device_key));
+        assert!(cert.verify(ca.public_key()?.as_ref())?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bare_pkcs10_with_a_bad_pop_gets_a_failure_response() -> KResult<()> {
+    let (kms, ca) = make_kms(config(true)).await?;
+    let app = app!(kms);
+    let client = Client::new(&ca);
+    let csr = pkcs10("bare-2", &rsa_key(), &rsa_key());
+    let (status, content_type, body) = post_cmc!(app, PKCS10_CONTENT_TYPE, csr);
+    assert_eq!(status, StatusCode::OK);
+    assert!(content_type.contains("CMC-response"));
+    let (content, certs) = client.read_response(&body);
+    assert_eq!(
+        parse_response(&content).0,
+        vec![Status {
+            code: 2,
+            body_part_ids: vec![1],
+            fail_info: Some(9)
+        }],
+        "failed, popFailed"
+    );
+    assert_eq!(certs.len(), 1, "only the CA certificate: nothing issued");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreadable_bare_pkcs10_is_a_400() -> KResult<()> {
+    let (kms, _) = make_kms(config(true)).await?;
+    let app = app!(kms);
+    let key = rsa_key();
+    let csr = pkcs10("bare-3", &key, &key);
+    for body in [
+        Vec::new(),
+        b"not a PKCS#10".to_vec(),
+        vec![0x04, 0x00],
+        csr[..csr.len() / 2].to_vec(),
+        [csr.as_slice(), &[0]].concat(),
+    ] {
+        assert_eq!(
+            post_cmc!(app, PKCS10_CONTENT_TYPE, body).0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bare_der_element_that_is_not_a_pkcs10_gets_a_bad_request_status() -> KResult<()> {
+    let (kms, ca) = make_kms(config(true)).await?;
+    let app = app!(kms);
+    let client = Client::new(&ca);
+    let (status, content_type, body) = post_cmc!(app, PKCS10_CONTENT_TYPE, vec![0x30, 0x00]);
+    assert_eq!(status, StatusCode::OK);
+    assert!(content_type.contains("CMC-response"));
+    let (content, certs) = client.read_response(&body);
+    assert_eq!(
+        parse_response(&content).0,
+        vec![Status {
+            code: 2,
+            body_part_ids: vec![1],
+            fail_info: Some(2)
+        }],
+        "failed, badRequest"
+    );
+    assert_eq!(certs.len(), 1, "only the CA certificate: nothing issued");
     Ok(())
 }
 
@@ -891,14 +984,28 @@ async fn a_caller_without_the_certify_right_on_the_ca_is_refused() -> KResult<()
     let key = rsa_key();
     let der = client.full(&[], &[tcr(1, &pkcs10("mallory-dev", &key, &key))]);
     let mallory = UserId::from("mallory@example.com");
-    let denied = Box::pin(cmc_process(&kms, CA_UID, &der, &mallory)).await;
+    let denied = Box::pin(cmc_process(
+        &kms,
+        CA_UID,
+        CmcBody::SignedData(&der),
+        &mallory,
+    ))
+    .await;
     assert!(denied.is_err(), "{denied:?}");
     // a garbage body learns nothing more than a valid one: the refusal comes first
-    let denied = Box::pin(cmc_process(&kms, CA_UID, b"garbage", &mallory)).await;
-    assert!(denied.is_err(), "{denied:?}");
+    for garbage in [CmcBody::SignedData(b"garbage"), CmcBody::Pkcs10(b"garbage")] {
+        let denied = Box::pin(cmc_process(&kms, CA_UID, garbage, &mallory)).await;
+        assert!(denied.is_err(), "{denied:?}");
+    }
     // once granted, the same request is processed
     grant_certify(&kms, &mallory).await?;
-    let outcome = Box::pin(cmc_process(&kms, CA_UID, &der, &mallory)).await?;
+    let outcome = Box::pin(cmc_process(
+        &kms,
+        CA_UID,
+        CmcBody::SignedData(&der),
+        &mallory,
+    ))
+    .await?;
     assert!(matches!(
         outcome,
         CmcOutcome::Response { simple: false, .. }
@@ -926,15 +1033,44 @@ async fn a_disabled_ca_key_is_refused() -> KResult<()> {
         )
     };
     toggle(true).await?;
-    let refused = Box::pin(cmc_process(&kms, CA_UID, &der, &owner(&kms))).await;
+    let refused = Box::pin(cmc_process(
+        &kms,
+        CA_UID,
+        CmcBody::SignedData(&der),
+        &owner(&kms),
+    ))
+    .await;
     assert!(
         refused.is_err_and(|e| e.to_string().contains("disabled")),
         "a disabled CA key issues nothing"
     );
     toggle(false).await?;
-    let outcome = Box::pin(cmc_process(&kms, CA_UID, &der, &owner(&kms))).await?;
+    let outcome = Box::pin(cmc_process(
+        &kms,
+        CA_UID,
+        CmcBody::SignedData(&der),
+        &owner(&kms),
+    ))
+    .await?;
     assert!(matches!(outcome, CmcOutcome::Response { .. }));
     Ok(())
+}
+
+/// A certificate of serial 99 the CA did not issue.
+fn stranger(key: &PKey<Private>) -> X509 {
+    let mut b = X509::builder().unwrap();
+    b.set_version(2).unwrap();
+    b.set_serial_number(&BigNum::from_u32(99).unwrap().to_asn1_integer().unwrap())
+        .unwrap();
+    b.set_subject_name(&name("stranger")).unwrap();
+    b.set_issuer_name(&name("other-ca")).unwrap();
+    b.set_pubkey(key).unwrap();
+    b.set_not_before(&Asn1Time::days_from_now(0).unwrap())
+        .unwrap();
+    b.set_not_after(&Asn1Time::days_from_now(1).unwrap())
+        .unwrap();
+    b.sign(key, MessageDigest::sha256()).unwrap();
+    b.build()
 }
 
 /// A `RevokeRequest` control value for `cert` (reason `keyCompromise`).
@@ -995,21 +1131,7 @@ async fn a_revoke_request_revokes_what_the_caller_may_revoke() -> KResult<()> {
     assert_eq!(state().await?, State::Active);
 
     // an unknown serial, and a certificate of another issuer, are refused
-    let stranger = {
-        let mut b = X509::builder()?;
-        b.set_version(2)?;
-        b.set_serial_number(&BigNum::from_u32(99).unwrap().to_asn1_integer().unwrap())
-            .unwrap();
-        b.set_subject_name(&name("stranger"))?;
-        b.set_issuer_name(&name("other-ca"))?;
-        b.set_pubkey(&key)?;
-        b.set_not_before(&Asn1Time::days_from_now(0).unwrap())
-            .unwrap();
-        b.set_not_after(&Asn1Time::days_from_now(1).unwrap())
-            .unwrap();
-        b.sign(&key, MessageDigest::sha256())?;
-        b.build()
-    };
+    let stranger = stranger(&key);
     let (_, _, body) = post_cmc!(
         app,
         CONTENT_TYPE,
@@ -1040,14 +1162,14 @@ async fn a_revoke_request_revokes_what_the_caller_may_revoke() -> KResult<()> {
     let outcome = Box::pin(cmc_process(
         &kms,
         CA_UID,
-        &client.full(
+        CmcBody::SignedData(&client.full(
             &[control(
                 1,
                 OID_REVOKE_REQUEST,
                 &revoke_request(&ca, &cert, 1),
             )],
             &[],
-        ),
+        )),
         &mallory,
     ))
     .await?;
@@ -1074,5 +1196,75 @@ async fn a_revoke_request_revokes_what_the_caller_may_revoke() -> KResult<()> {
     let (content, _) = client.read_response(&body);
     assert_eq!(parse_response(&content).0[0].code, 0);
     assert_ne!(state().await?, State::Active);
+    Ok(())
+}
+
+#[tokio::test]
+async fn several_revoke_requests_in_one_message_each_get_their_status() -> KResult<()> {
+    let (kms, ca) = make_kms(config(true)).await?;
+    let app = app!(kms);
+    let client = Client::new(&ca);
+    let key = rsa_key();
+    let (_, _, body) = post_cmc!(
+        app,
+        CONTENT_TYPE,
+        client.full(
+            &[],
+            &[
+                tcr(1, &pkcs10("revoke-a", &key, &key)),
+                tcr(2, &pkcs10("revoke-b", &key, &key)),
+            ]
+        )
+    );
+    let (_, certs) = client.read_response(&body);
+    let (a, b) = (issued(&certs, "revoke-a"), issued(&certs, "revoke-b"));
+    let (_, _, body) = post_cmc!(
+        app,
+        CONTENT_TYPE,
+        client.full(
+            &[
+                control(4, OID_REVOKE_REQUEST, &revoke_request(&ca, &a, 1)),
+                control(
+                    5,
+                    OID_REVOKE_REQUEST,
+                    &revoke_request(&ca, &stranger(&key), 1)
+                ),
+                control(6, OID_REVOKE_REQUEST, &revoke_request(&ca, &b, 4)),
+                control(7, OID_REVOKE_REQUEST, &revoke_request(&ca, &b, 7)),
+            ],
+            &[]
+        )
+    );
+    let (content, _) = client.read_response(&body);
+    assert_eq!(
+        parse_response(&content)
+            .0
+            .iter()
+            .map(|s| (s.body_part_ids.clone(), s.code, s.fail_info))
+            .collect::<Vec<_>>(),
+        vec![
+            (vec![4], 0, None),
+            (vec![5], 2, Some(4)),
+            (vec![6], 0, None),
+            (vec![7], 2, Some(2)),
+        ],
+        "revoked, unknown serial, revoked, unsupported reason: in the order of the controls"
+    );
+    let ca_object = kms.database.retrieve_object(CA_UID).await?.unwrap();
+    let serials = [&a, &b]
+        .iter()
+        .map(|cert| {
+            cert.serial_number()
+                .to_bn()
+                .unwrap()
+                .to_hex_str()
+                .unwrap()
+                .to_ascii_uppercase()
+        })
+        .collect();
+    let found = find_ca_issued_certificates(&kms, &ca_object, &ca, &serials).await?;
+    for serial in &serials {
+        assert_ne!(found[serial][0].1, State::Active, "{serial} is revoked");
+    }
     Ok(())
 }

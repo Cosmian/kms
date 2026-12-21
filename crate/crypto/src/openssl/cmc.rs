@@ -75,8 +75,6 @@ pub const STATUS_NO_SUPPORT: u8 = 4;
 
 /// `CMCFailInfo` badAlg (RFC 5272 §6.1.4).
 pub const FAIL_BAD_ALG: u8 = 0;
-/// `CMCFailInfo` badMessageCheck.
-pub const FAIL_BAD_MESSAGE_CHECK: u8 = 1;
 /// `CMCFailInfo` badRequest.
 pub const FAIL_BAD_REQUEST: u8 = 2;
 /// `CMCFailInfo` badCertId.
@@ -289,7 +287,8 @@ pub struct PkiData {
 pub enum CmcMessage {
     /// A Full PKI Request.
     Full(PkiData),
-    /// A Simple PKI Request in a `SignedData`: the DER of the PKCS#10 request.
+    /// A Simple PKI Request, wrapped in a `SignedData` or sent bare: the DER of the PKCS#10
+    /// request, whose content is not checked yet.
     Simple(Vec<u8>),
 }
 
@@ -415,6 +414,17 @@ pub fn parse_request(der: &[u8]) -> CryptoResult<CmcRequest> {
         crypto_bail!("CMC: the encapsulated content is neither a PKIData nor a PKCS#10 request");
     };
     Ok(CmcRequest { signer, message })
+}
+
+/// Decode a Simple PKI Request sent as a bare DER PKCS#10 request (`application/pkcs10`,
+/// RFC 5273 §3). No CMS signature wraps it: its proof of possession, checked by
+/// [`verified_pkcs10`], is all that binds it to its key.
+///
+/// # Errors
+/// Fails when `der` is not a single DER `SEQUENCE` of definite length.
+pub fn parse_bare_pkcs10(der: &[u8]) -> CryptoResult<CmcMessage> {
+    single(der, TAG_SEQUENCE, "the PKCS#10 request")?;
+    Ok(CmcMessage::Simple(der.to_vec()))
 }
 
 /// Decode a `PKIData` (RFC 5272 §3.2.1).

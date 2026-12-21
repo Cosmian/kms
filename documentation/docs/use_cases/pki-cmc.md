@@ -12,12 +12,14 @@ algorithm policy and the key kill-switch apply exactly as for a direct `Certify`
 
 ## Protocol
 
-`POST /cmc` carries a DER CMS message and returns a DER CMS message ([RFC 5273], Section 4,
-"HTTP/HTTPS-Based Protocol"):
+`POST /cmc` carries a DER CMS message, or a bare DER PKCS#10 request, and returns a DER CMS
+message ([RFC 5273], Section 4, "HTTP/HTTPS-Based Protocol", and Section 3, Table 1, for the
+media types):
 
 ```text
 POST /cmc
 Content-Type: application/pkcs7-mime; smime-type=CMC-request     <- DER SignedData
+          or: application/pkcs10                                 <- DER PKCS#10 request
 
 200 OK
 Content-Type: application/pkcs7-mime; smime-type=CMC-response    -> DER SignedData (PKIResponse)
@@ -50,7 +52,7 @@ It signs every certificate issued through CMC and every response. The same keys 
 
 | Request | Handling |
 |---|---|
-| Simple PKI Request (a PKCS#10 `CertificationRequest`, RFC 5272 §3.1) | self-signature checked, certified; answered with a certificates-only message (`smime-type=certs-only`) |
+| Simple PKI Request (a PKCS#10 `CertificationRequest`, RFC 5272 §3.1), sent bare (`application/pkcs10`) or wrapped in a `SignedData` of content type `id-data` | self-signature checked, certified; answered with a certificates-only message (`smime-type=certs-only`) |
 | Full PKI Request, PKCS#10 request (`TaggedCertificationRequest`, §3.2.1.2.1) | self-signature checked, certified |
 | Full PKI Request, CRMF `CertReqMsg` (§3.2.1.2.2, [RFC 4211]) | signature proof of possession checked, the key is registered for the caller and certified under the requested subject |
 | `revokeRequest` control (§6.11) | revokes a certificate issued by the CA, if the caller may revoke it |
@@ -76,8 +78,14 @@ Limits and refusals:
 - An externally defined certification request (`orm`) is answered `noSupport`, and no other
   certification request of the `PKIData` is processed (RFC 5272 §3.2.1).
 - A message that cannot be read, whose signature does not verify, whose `PKIData` is malformed,
-  or that has an indefinite length answers `400`. The request is limited to 64 KiB, to 32 controls,
-  16 certification requests and 8 signers, and body part identifiers must be unique and not 0.
+  whose bare PKCS#10 body is not one DER `SEQUENCE`, or that has an indefinite length answers
+  `400`. A PKCS#10 request that is one DER `SEQUENCE` but not a valid request, bare or wrapped,
+  gets a failure response (`badRequest`) instead. The request is limited to 64 KiB, to 32
+  controls, 16 certification requests and 8 signers, and body part identifiers must be unique and
+  not 0.
+- **Deviation from RFC 5272:** Section 3.2.1.3.4 asks the server to answer a message whose
+  signature does not verify with a Full PKI Response carrying `badMessageCheck`. The KMS answers
+  HTTP `400` without a CMS body instead, like for any other message it cannot read.
 - The signature algorithms and signer keys are checked by the KMIP algorithm policy like for
   [`/v1/cms/verify`](pki-cms.md). The CMS signer certificate chain is **not** validated: the
   signature only binds the request to the key it proves possession of.
@@ -86,11 +94,20 @@ Limits and refusals:
 
 ## Try it with `openssl`
 
-A Simple PKI Request is a PKCS#10 request wrapped in a `SignedData` with the `id-data` content
-type, signed by the key of the request:
+The simplest Simple PKI Request is a bare DER PKCS#10 request:
 
 ```bash
 openssl req -new -newkey rsa:2048 -nodes -keyout dev.key -subj "/CN=device-1" -outform DER -out dev.p10
+curl --cacert kms-ca.pem -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/pkcs10" \
+  --data-binary @dev.p10 https://kms.example.com:9998/cmc -o response.p7m
+openssl pkcs7 -inform DER -in response.p7m -print_certs -out issued.pem
+```
+
+The same request can be wrapped in a `SignedData` with the `id-data` content type, signed by the
+key of the request:
+
+```bash
 openssl req -x509 -key dev.key -subj "/CN=device-1" -days 1 -out dev.crt
 openssl cms -sign -binary -nodetach -in dev.p10 -inform DER -signer dev.crt -inkey dev.key \
   -outform DER -out request.p7m

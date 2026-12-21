@@ -3,16 +3,21 @@
 //! ```text
 //! POST /cmc
 //! Content-Type: application/pkcs7-mime; smime-type=CMC-request     (a DER SignedData)
+//!            or application/pkcs10                                 (a DER PKCS#10 request)
 //!
 //! 200 OK
 //! Content-Type: application/pkcs7-mime; smime-type=CMC-response    (a DER SignedData)
 //! ```
 //!
-//! The HTTP binding is RFC 5273 §4: the body is the binary DER of the CMS message. A request
+//! The HTTP binding is RFC 5273 §4: the body is the binary DER of the CMS message, or of the
+//! bare PKCS#10 request of a Simple PKI Request (`application/pkcs10`). A request
 //! whose parts the CA refuses (failed proof of possession, unsupported control, revocation of
 //! an unknown certificate, ...) is answered with a Full PKI Response whose status says so, still
 //! with HTTP 200, so that a client can read the failure; a message that cannot be read at all
-//! (not a CMC request, a signature that does not verify, a malformed `PKIData`) is a `400`.
+//! (not a CMC request, a signature that does not verify, a malformed `PKIData`, a bare PKCS#10
+//! body that is not one DER `SEQUENCE`) is a `400`. RFC
+//! 5272 §3.2.1.3.4 asks for a `badMessageCheck` Full PKI Response to a signature that does not
+//! verify: answering `400` is a deliberate deviation.
 //!
 //! The endpoint sits in the default scope: callers authenticate like for any KMS request and
 //! need the `certify` right on the CA certificate (`cmc_ca_uid`) and its private key. The route
@@ -33,13 +38,15 @@ use cosmian_logger::{debug, info};
 use crate::{
     core::{
         KMS,
-        operations::cmc::{CmcOutcome, cmc_process},
+        operations::cmc::{CmcBody, CmcOutcome, cmc_process},
     },
     result::KResult,
     routes::enrollment::read_limited_body,
 };
 
 const REQUEST_MEDIA_TYPE: &str = "application/pkcs7-mime";
+/// A Simple PKI Request sent as a bare PKCS#10 request (RFC 5273 §3, Table 1).
+const PKCS10_MEDIA_TYPE: &str = "application/pkcs10";
 const REQUEST_SMIME_TYPE: &str = "CMC-request";
 const FULL_RESPONSE_CONTENT_TYPE: &str = "application/pkcs7-mime; smime-type=CMC-response";
 const SIMPLE_RESPONSE_CONTENT_TYPE: &str = "application/pkcs7-mime; smime-type=certs-only";
@@ -79,7 +86,8 @@ pub(crate) async fn cmc_post(
     let (true, Some(ca_uid)) = (cmc.enabled, cmc.ca_uid.as_deref()) else {
         return Ok(HttpResponse::NotFound().finish());
     };
-    if !is_cmc_request(&req) {
+    let pkcs10 = req.content_type().eq_ignore_ascii_case(PKCS10_MEDIA_TYPE);
+    if !pkcs10 && !is_cmc_request(&req) {
         return Ok(HttpResponse::UnsupportedMediaType().finish());
     }
     let body = match read_limited_body(payload).await {
@@ -89,7 +97,12 @@ pub(crate) async fn cmc_post(
     let user = kms.get_user(&req);
     debug!("POST /cmc from {user}: {} byte request", body.len());
 
-    let outcome = Box::pin(cmc_process(&kms, ca_uid, &body, &user)).await?;
+    let request = if pkcs10 {
+        CmcBody::Pkcs10(&body)
+    } else {
+        CmcBody::SignedData(&body)
+    };
+    let outcome = Box::pin(cmc_process(&kms, ca_uid, request, &user)).await?;
     let (der, content_type) = match outcome {
         CmcOutcome::Malformed => {
             return Ok(HttpResponse::BadRequest()

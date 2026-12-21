@@ -9,7 +9,7 @@
 //! What the CMC layer adds is the proof of possession of each certification request (see
 //! [`cosmian_kms_crypto::openssl::cmc`]); the identity of the requester is the authenticated
 //! KMS user, not the signer certificate of the CMS message.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
@@ -34,8 +34,8 @@ use cosmian_kms_server_database::reexport::{
                 FAIL_POP_REQUIRED, OID_CMC_RECIPIENT_NONCE, OID_CMC_REVOKE_REQUEST,
                 OID_CMC_SENDER_NONCE, OID_CMC_TRANSACTION_ID, Rejection, ResponseBody,
                 STATUS_FAILED, STATUS_NO_SUPPORT, STATUS_SUCCESS, StatusInfo, VerifiedRequest,
-                build_full_response, certification_request, parse_request, parse_revoke_request,
-                verified_pkcs10,
+                build_full_response, certification_request, parse_bare_pkcs10, parse_request,
+                parse_revoke_request, verified_pkcs10,
             },
             cms::{SignatureScheme, signer_algorithms},
             kmip_certificate_to_openssl, openssl_public_key_to_kmip,
@@ -59,7 +59,10 @@ use super::{
     revoke::revoke_operation,
 };
 use crate::{
-    core::{KMS, certificate::find_ca_issued_certificates},
+    core::{
+        KMS,
+        certificate::{CertificateRecord, find_ca_issued_certificates},
+    },
     error::KmsError,
     middlewares::UserId,
     result::{KResult, KResultHelper},
@@ -75,11 +78,27 @@ const NONCE_LEN: usize = 16;
 const TAG_INTEGER: u8 = 0x02;
 const TAG_OCTET_STRING: u8 = 0x04;
 
+/// The body of a CMC request, by its media type (RFC 5273 §3, Table 1).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CmcBody<'a> {
+    /// `application/pkcs7-mime`: a DER `SignedData` carrying a Full PKI Request or a Simple
+    /// PKI Request.
+    SignedData(&'a [u8]),
+    /// `application/pkcs10`: a Simple PKI Request as a bare DER PKCS#10 request.
+    Pkcs10(&'a [u8]),
+}
+
 /// The answer to a CMC request.
 #[derive(Debug)]
 pub(crate) enum CmcOutcome {
     /// The request could not be read: not a CMS `SignedData` of a CMC request, a signature that
-    /// does not verify, or a malformed `PKIData`. Nothing was processed.
+    /// does not verify, a malformed `PKIData`, a bare PKCS#10 body that is not one DER
+    /// `SEQUENCE`. Nothing was processed. A `SEQUENCE` that is not a valid PKCS#10 request is
+    /// answered with a `badRequest` failure instead, as when it is wrapped.
+    ///
+    /// RFC 5272 §3.2.1.3.4 asks for a Full PKI Response with `badMessageCheck` when the
+    /// signature does not verify; the KMS answers HTTP 400 instead, like for any other message
+    /// it cannot read (a documented deviation).
     Malformed,
     /// A response to send back.
     Response {
@@ -131,7 +150,7 @@ fn refusal(error: &KmsError) -> Rejection {
     }
 }
 
-/// Process the CMC request `request` (a DER `SignedData`) for `user`.
+/// Process the CMC request `request` for `user`.
 ///
 /// The CA `ca_uid` is loaded first, which requires the `certify` right on it: a caller without it
 /// learns nothing about the request.
@@ -142,7 +161,7 @@ fn refusal(error: &KmsError) -> Rejection {
 pub(crate) async fn cmc_process(
     kms: &KMS,
     ca_uid: &str,
-    request: &[u8],
+    request: CmcBody<'_>,
     user: &UserId,
 ) -> KResult<CmcOutcome> {
     check_role_permission(
@@ -157,28 +176,34 @@ pub(crate) async fn cmc_process(
     // RFC 5272 §4.1, §4.2: responses SHOULD carry the chain up to a trust anchor; loaded before
     // anything is issued so that a broken chain never leaves an issued certificate unanswered
     let ca_chain = load_ca_chain(kms, ca_uid).await?;
-
-    // the algorithm policy applies before any signature is checked, as for `cms_verify`
-    let signers = match signer_algorithms(request) {
-        Ok(signers) => signers,
-        Err(e) => {
-            warn!("CMC: request refused: {}", log_safe(&e.to_string()));
-            return Ok(CmcOutcome::Malformed);
-        }
-    };
-    enforce_verify_policy(kms, &signers)?;
     let scheme = SignatureScheme::of_key(ca_key.id()).ok_or_else(|| {
         KmsError::NotSupported("CMC: the CA key must be an RSA or an EC key".to_owned())
     })?;
     enforce_sign_policy(kms, scheme, Nid::SHA256)?;
-    let CmcRequest { signer, message } = match parse_request(request) {
-        Ok(parsed) => parsed,
+
+    let parsed = match request {
+        CmcBody::Pkcs10(der) => parse_bare_pkcs10(der),
+        CmcBody::SignedData(der) => {
+            // the algorithm policy applies before any signature is checked, as for `cms_verify`
+            match signer_algorithms(der) {
+                Ok(signers) => {
+                    enforce_verify_policy(kms, &signers)?;
+                    parse_request(der).map(|CmcRequest { signer, message }| {
+                        debug!("CMC: request signed by {:?}", signer.subject_name());
+                        message
+                    })
+                }
+                Err(e) => Err(e),
+            }
+        }
+    };
+    let message = match parsed {
+        Ok(message) => message,
         Err(e) => {
             warn!("CMC: request refused: {}", log_safe(&e.to_string()));
             return Ok(CmcOutcome::Malformed);
         }
     };
-    debug!("CMC: request signed by {:?}", signer.subject_name());
 
     let nonce = {
         let mut nonce = [0_u8; NONCE_LEN];
@@ -304,26 +329,8 @@ pub(crate) async fn cmc_process(
                         });
                     }
                 }
-                for control in revocations {
-                    body.statuses.push(
-                        match revoke(kms, &ca_object, &ca, &control.value, user).await {
-                            Ok(()) => StatusInfo {
-                                status: STATUS_SUCCESS,
-                                body_part_ids: vec![control.body_part_id],
-                                message: None,
-                                fail_info: None,
-                            },
-                            Err(rejection) => {
-                                warn!(
-                                    "CMC: revocation {} refused: {}",
-                                    control.body_part_id,
-                                    log_safe(&rejection.reason)
-                                );
-                                failure(vec![control.body_part_id], &rejection)
-                            }
-                        },
-                    );
-                }
+                body.statuses
+                    .extend(revoke_all(kms, &ca_object, &ca, &revocations, user).await);
             }
             // the CA itself is added as the signer
             certificates.extend(ca_chain.into_iter().skip(1));
@@ -489,45 +496,107 @@ const fn revocation_reason(crl_reason: u8) -> Option<RevocationReasonCode> {
     })
 }
 
-/// Revoke the certificate a `RevokeRequest` (the DER `value` of the control) names, if the CA
-/// issued it and the caller may revoke it.
-async fn revoke(
-    kms: &KMS,
-    ca_object: &ObjectWithMetadata,
-    ca: &X509,
-    value: &[u8],
-    user: &UserId,
-) -> Result<(), Rejection> {
-    let bad = |fail_info: u8, reason: &str| Rejection {
+fn bad(fail_info: u8, reason: &str) -> Rejection {
+    Rejection {
         status: STATUS_FAILED,
         fail_info,
         reason: reason.to_owned(),
-    };
-    let request = parse_revoke_request(value).map_err(|e| bad(FAIL_BAD_REQUEST, &e.to_string()))?;
-    let reason = revocation_reason(request.reason)
-        .ok_or_else(|| bad(FAIL_BAD_REQUEST, "unsupported CRL reason"))?;
+    }
+}
+
+/// Revoke the certificates the `revokeRequest` controls name, if the CA issued them and the
+/// caller may revoke them; one status per control, in their order.
+///
+/// The certificates of the CA are searched once for all the serials: each search scans every
+/// certificate linked to the CA.
+async fn revoke_all(
+    kms: &KMS,
+    ca_object: &ObjectWithMetadata,
+    ca: &X509,
+    controls: &[&Control],
+    user: &UserId,
+) -> Vec<StatusInfo> {
     let ca_subject = ca
         .subject_name()
         .to_der()
-        .map_err(|e| bad(FAIL_INTERNAL_CA_ERROR, &e.to_string()))?;
-    if request.issuer_name != ca_subject {
-        return Err(bad(FAIL_BAD_CERT_ID, "the issuer is not the CA"));
+        .map_err(|e| bad(FAIL_INTERNAL_CA_ERROR, &e.to_string()));
+    // (serial, reason) of each control, or why it is refused
+    let mut requests: Vec<Result<(String, RevocationReasonCode), Rejection>> = controls
+        .iter()
+        .map(|control| {
+            let request = parse_revoke_request(&control.value)
+                .map_err(|e| bad(FAIL_BAD_REQUEST, &e.to_string()))?;
+            let reason = revocation_reason(request.reason)
+                .ok_or_else(|| bad(FAIL_BAD_REQUEST, "unsupported CRL reason"))?;
+            if request.issuer_name != *ca_subject.as_ref().map_err(Clone::clone)? {
+                return Err(bad(FAIL_BAD_CERT_ID, "the issuer is not the CA"));
+            }
+            Ok((request.serial_hex, reason))
+        })
+        .collect();
+    let serials: HashSet<String> = requests
+        .iter()
+        .filter_map(|request| request.as_ref().ok().map(|(serial, _)| serial.clone()))
+        .collect();
+    let mut found = HashMap::new();
+    if !serials.is_empty() {
+        let lookup = async {
+            check_role_permission(
+                kms,
+                user.as_str(),
+                OperationEnumeration::Revoke,
+                &kms.params.crypto_officer,
+            )
+            .await?;
+            find_ca_issued_certificates(kms, ca_object, ca, &serials).await
+        };
+        match lookup.await {
+            Ok(certificates) => found = certificates,
+            Err(e) => {
+                let rejection = refusal(&e);
+                for request in requests.iter_mut().filter(|request| request.is_ok()) {
+                    *request = Err(rejection.clone());
+                }
+            }
+        }
     }
-    check_role_permission(
-        kms,
-        user.as_str(),
-        OperationEnumeration::Revoke,
-        &kms.params.crypto_officer,
-    )
-    .await
-    .map_err(|e| refusal(&e))?;
-    let serials = HashSet::from([request.serial_hex.clone()]);
-    let found = find_ca_issued_certificates(kms, ca_object, ca, &serials)
-        .await
-        .map_err(|e| refusal(&e))?;
-    let records = found
-        .get(&request.serial_hex)
-        .map_or(&[][..], Vec::as_slice);
+    let mut statuses = Vec::with_capacity(controls.len());
+    for (control, request) in controls.iter().zip(requests) {
+        let outcome = match request {
+            Ok((serial, reason)) => {
+                let records = found.get(&serial).map_or(&[][..], Vec::as_slice);
+                revoke(kms, records, reason, user).await
+            }
+            Err(rejection) => Err(rejection),
+        };
+        statuses.push(match outcome {
+            Ok(()) => StatusInfo {
+                status: STATUS_SUCCESS,
+                body_part_ids: vec![control.body_part_id],
+                message: None,
+                fail_info: None,
+            },
+            Err(rejection) => {
+                warn!(
+                    "CMC: revocation {} refused: {}",
+                    control.body_part_id,
+                    log_safe(&rejection.reason)
+                );
+                failure(vec![control.body_part_id], &rejection)
+            }
+        });
+    }
+    statuses
+}
+
+/// Revoke the stored certificates `records` of one serial through `Revoke`; succeeds when at
+/// least one is revoked.
+async fn revoke(
+    kms: &KMS,
+    records: &[CertificateRecord],
+    reason: RevocationReasonCode,
+    user: &UserId,
+) -> Result<(), Rejection> {
     if records.is_empty() {
         return Err(bad(
             FAIL_BAD_CERT_ID,

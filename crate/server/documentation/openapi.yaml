@@ -3860,6 +3860,7 @@ paths:
       description: |
         Takes a CMC request, a DER CMS `SignedData` whose content is a `PKIData` (RFC 5272 §3.2;
         HTTP binding: RFC 5273 §4), or a Simple PKI Request (a PKCS#10 request, RFC 5272 §3.1),
+        sent bare as `application/pkcs10` or wrapped in a `SignedData` of content type `id-data`,
         and issues the certificates it asks for through the KMIP `Certify` operation, signed by
         the CA `cmc_ca_uid`. A Full PKI Request carries PKCS#10 or CRMF (`CertReqMsg`) requests
         whose proof of possession is verified; a CRMF key must prove possession with a signature.
@@ -3870,6 +3871,9 @@ paths:
         A request part the CA refuses (failed proof of possession, unsupported control, unknown
         certificate) is reported in the response status with HTTP 200. At most 32 controls, 16
         certification requests and 8 signers are accepted.
+
+        Deviation from RFC 5272 §3.2.1.3.4: a message whose signature does not verify is answered
+        with HTTP 400, not with a `badMessageCheck` Full PKI Response.
 
         The caller needs the `certify` right on the CA certificate and its private key, and the
         `create` and `revoke` rights it would need for a direct `Certify` or `Revoke`. The endpoint
@@ -3885,6 +3889,10 @@ paths:
             schema:
               type: string
               format: binary
+          application/pkcs10:
+            schema:
+              type: string
+              format: binary
       responses:
         '200':
           description: A DER `SignedData`, a Full PKI Response or a certificates-only message
@@ -3895,8 +3903,10 @@ paths:
                 format: binary
         '400':
           description: >-
-            The body is not a CMC request: malformed CMS or `PKIData`, a signature that does
-            not verify, too many controls, requests or signers, an indefinite length
+            The body is not a CMC request: malformed CMS or `PKIData`, a bare PKCS#10 body that is
+            not one DER `SEQUENCE` (an invalid request inside one gets a `badRequest` response), a
+            signature that does not verify (RFC 5272 asks for a `badMessageCheck` response;
+            the KMS answers 400), too many controls, requests or signers, an indefinite length
         '401':
           description: >-
             Unauthorized — missing or invalid credentials, or the caller's role
@@ -3906,7 +3916,9 @@ paths:
         '413':
           description: Request larger than 64 KiB
         '415':
-          description: Content-Type is not `application/pkcs7-mime` (`smime-type=CMC-request`)
+          description: >-
+            Content-Type is neither `application/pkcs7-mime` (`smime-type=CMC-request`) nor
+            `application/pkcs10`
         '422':
           description: >-
             The caller lacks the `certify` right on the CA, or the CA key is unusable (disabled,
