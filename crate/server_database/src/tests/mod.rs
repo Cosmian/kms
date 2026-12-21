@@ -1286,6 +1286,40 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         }
     }
 
+    // S12: Crypto Officer activation rows written in different regions never collide (#1762).
+    // Each node has its own identity sequence and Spock does not replicate sequences, so a
+    // region promoted to leader must still activate a ceremony after rows replicated from the
+    // former leader, and activations written on both sides of a partition must all survive.
+    let [alice, bob, carol, dave] =
+        ["alice", "bob", "carol", "dave"].map(|u| format!("s12-{u}-{}", Uuid::new_v4()));
+    pg1.activate_crypto_officer_ceremony("sealed-a", &alice, &alice)
+        .await?;
+    sync_both(&pg1, &pg2).await?;
+    pg2.activate_crypto_officer_ceremony("sealed-b", &bob, &bob)
+        .await?;
+    set_replication(&pg1, &pg2, false).await?;
+    pg1.activate_crypto_officer_ceremony("sealed-c", &carol, &carol)
+        .await?;
+    pg2.activate_crypto_officer_ceremony("sealed-d", &dave, &dave)
+        .await?;
+    set_replication(&pg1, &pg2, true).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        for (user, sealed) in [
+            (&alice, "sealed-a"),
+            (&bob, "sealed-b"),
+            (&carol, "sealed-c"),
+            (&dave, "sealed-d"),
+        ] {
+            let got = pg.get_crypto_officer_activation_by(user).await?;
+            if got.as_deref() != Some(sealed) {
+                return Err(DbError::ServerError(format!(
+                    "S12 {name}: activation of {user} is {got:?}, expected {sealed}"
+                )));
+            }
+        }
+    }
+
     // Grants: whole-row last-update-wins is the accepted contract; the nodes must agree and
     // the row is either gone or holds both operations.
     let uid = new_object(false).await?;
