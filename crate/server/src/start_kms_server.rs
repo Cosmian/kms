@@ -82,7 +82,7 @@ use crate::{
         azure_ekm, cli_archive_download, cli_archive_exists, cluster, crl, csr, est, events,
         get_hsm_status, get_server_info, get_version,
         google_cse::{self, GoogleCseConfig},
-        health, jose, jwks, key_disable,
+        health, inventory, jose, jwks, key_disable,
         kmip::{self, handle_ttlv_bytes},
         kv, ms_dke, ocsp, root_redirect, scep,
         spire::{
@@ -1952,6 +1952,7 @@ pub async fn prepare_kms_server(
                 "/kv-secrets{_:.*}",
                 "/hsm-status{_:.*}",
                 "/server-health{_:.*}",
+                "/inventory{_:.*}",
                 "/support-bundle{_:.*}",
                 "/ssh{_:.*}",
                 "/generate-password{_:.*}",
@@ -2133,6 +2134,7 @@ pub async fn prepare_kms_server(
             .service(access::revoke_access)
             .service(access::get_create_access)
             .service(access::get_privileged_access)
+            .service(inventory::get_cbom)
             .service(ssh::configure_ca)
             .service(ssh::put_role)
             .service(ssh::sign)

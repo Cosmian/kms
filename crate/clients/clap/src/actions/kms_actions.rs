@@ -30,6 +30,7 @@ use crate::{
         events::EventsCommands,
         google::GoogleCommands,
         hash::HashAction,
+        inventory::InventoryCommands,
         kv::KvCommands,
         login::{LoginAction, LoginCredential},
         mac::MacCommands,
@@ -153,6 +154,9 @@ pub enum KmsActions {
     /// The access token will be removed from the ckms configuration file.
     Logout,
     Hash(HashAction),
+    /// Export the inventory of the keys and certificates managed by the KMS.
+    #[command(subcommand)]
+    Inventory(InventoryCommands),
     Mac(MacCommands),
     /// RNG utilities: retrieve random bytes or seed RNG
     Rng(RngAction),
@@ -245,6 +249,7 @@ impl KmsActions {
                 new_config.http_config.vault_token = None;
             }
             Self::Hash(action) => Box::pin(action.run(kms_rest_client)).await?,
+            Self::Inventory(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::Mac(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::Rng(action) => Box::pin(action.run(kms_rest_client)).await?,
             Self::Server(server_action) => match server_action {

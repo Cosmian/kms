@@ -718,15 +718,14 @@ impl RedisWithFindex {
         Ok(rows)
     }
 
+    /// The stored metadata attributes, like the SQL stores return; the key block ones are only a
+    /// fallback for records written without them.
     fn found_row(uid: String, object: &RedisDbObject) -> (String, State, Attributes) {
-        let attributes = object
-            .object
-            .attributes()
-            .cloned()
-            .unwrap_or_else(|_| Attributes {
-                object_type: Some(object.object.object_type()),
-                ..Default::default()
-            });
+        let mut attributes = object.attributes.as_ref().map_or_else(
+            || object.object.attributes().cloned().unwrap_or_default(),
+            Clone::clone,
+        );
+        attributes.object_type.get_or_insert(object.object_type);
         (uid, object.state, attributes)
     }
 

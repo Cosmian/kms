@@ -30,6 +30,7 @@ pub(crate) mod est;
 pub(crate) mod events;
 pub mod google_cse;
 pub mod health;
+pub(crate) mod inventory;
 pub(crate) mod jose;
 pub(crate) mod jwks;
 pub(crate) mod key_disable;

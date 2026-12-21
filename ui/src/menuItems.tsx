@@ -8,6 +8,7 @@ import {
     DatabaseOutlined,
     ExperimentOutlined,
     EyeInvisibleOutlined,
+    FileSearchOutlined,
     ForkOutlined,
     GoogleOutlined,
     InboxOutlined,
@@ -345,6 +346,12 @@ const baseMenu: MenuItem[] = [
         key: "events",
         label: "Events",
         icon: <BellOutlined />,
+    },
+    {
+        key: "inventory",
+        label: "Inventory",
+        icon: <FileSearchOutlined />,
+        collapsedlabel: "CBOM",
     },
     {
         key: "hsm-status",
