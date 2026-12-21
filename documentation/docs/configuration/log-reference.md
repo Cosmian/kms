@@ -951,6 +951,11 @@ Crate path: `crate/server_database`
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
+| `info` | `Database migration step applied` | `src/stores/migrate.rs` | `step`, `elapsed` | Duration of one one-time migration step at startup. |
+| `info` | `PostgreSQL lifecycle triggers installed` | `src/stores/sql/pgsql.rs` | `elapsed` | The lifecycle triggers were missing, disabled or installed by another release and were re-created (takes a lock on `objects`). |
+| `info` | `PostgreSQL lifecycle triggers up to date` | `src/stores/sql/pgsql.rs` | `elapsed` | The lifecycle triggers already match this release: startup skipped their re-creation. |
+| `info` | `PostgreSQL schema ensured` | `src/stores/sql/pgsql.rs` | `elapsed` | Total duration of the PostgreSQL schema check and startup reconcile. |
+| `info` | `PostgreSQL startup step done` | `src/stores/sql/pgsql.rs` | `step`, `elapsed` | Duration of one startup step whose cost grows with the data (orphan purges, state backfill, index creation): use it to see where a slow start goes. |
 
 ### `cosmian_kms_crypto`
 
