@@ -107,10 +107,20 @@ If the endpoint is non-FIPS-only, gate a registration function, never a block (`
 
 ```rust
 #[cfg(feature = "non-fips")]
-fn register_my_endpoint<T>(app: App<T>, /* scope inputs */) -> App<T> { app.service(web::scope("/my-endpoint") /* ... */) }
+fn register_my_endpoint<T>(app: App<T>, /* scope inputs */) -> App<T>
+where
+    T: ServiceFactory<ServiceRequest, Config = (), Error = actix_web::Error, InitError = ()>,
+{
+    app.service(web::scope("/my-endpoint") /* ... */)
+}
 
 #[cfg(not(feature = "non-fips"))]
-fn register_my_endpoint<T>(app: App<T>, /* scope inputs */) -> App<T> { app }
+fn register_my_endpoint<T>(app: App<T>, /* scope inputs */) -> App<T>
+where
+    T: ServiceFactory<ServiceRequest, Config = (), Error = actix_web::Error, InitError = ()>,
+{
+    app
+}
 
 app = register_my_endpoint(app, /* ... */);
 ```

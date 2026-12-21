@@ -16,7 +16,7 @@ Verdicts:
 
 - `SAFE`: N-1 starts and serves with no loss.
 - `DEGRADED`: works with a documented gap and a manual recovery.
-- `BREAKING`: N-1 cannot start, or cannot read existing data. Needs explicit user approval before implementation, plus an expand/contract split across two releases.
+- `BREAKING`: N-1 cannot start, or cannot read existing data. Needs explicit user approval before implementation, plus an expand/contract split across two releases, and raises `MIN_COMPATIBLE_VERSION` (`stores/migrate.rs`) so N-1 refuses the database instead of misreading it. A `SAFE` or `DEGRADED` change never raises it.
 
 ## How versions are handled today
 
