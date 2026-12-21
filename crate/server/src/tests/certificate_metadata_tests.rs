@@ -534,6 +534,50 @@ async fn locate_finds_a_registered_certificate_by_its_server_set_metadata() -> K
     Ok(())
 }
 
+/// KMIP 2.1 §4.6: the Certificate Subject items of a Certify that generates the key pair describe
+/// the certificate only, so Locate by them does not also return the generated keys.
+#[tokio::test]
+async fn certify_generated_key_pair_does_not_carry_subject_items() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = owner();
+    let cn = "generated key pair subject";
+    let uid = kms
+        .certify(
+            Certify {
+                attributes: Some(Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                    cryptographic_length: Some(2048),
+                    certificate_subject_cn: Some(cn.to_owned()),
+                    ..Attributes::default()
+                }),
+                ..Certify::default()
+            },
+            &owner,
+        )
+        .await?
+        .unique_identifier;
+    assert_eq!(
+        subject_entries(&certificate(&kms, &owner, &uid.to_string()).await?),
+        [("CN".to_owned(), cn.to_owned())]
+    );
+    let located = kms
+        .locate(
+            Locate {
+                attributes: Attributes {
+                    certificate_subject_cn: Some(cn.to_owned()),
+                    ..Attributes::default()
+                },
+                ..Locate::default()
+            },
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .unwrap_or_default();
+    assert_eq!(located, [uid]);
+    Ok(())
+}
+
 /// KMIP 2.1 §4.37: the server sets Opaque Data Type when the object is registered.
 #[tokio::test]
 async fn register_opaque_object_sets_opaque_data_type() -> KResult<()> {

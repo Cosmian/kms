@@ -472,11 +472,18 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
     };
     #[cfg(feature = "non-fips")]
     let (private_attributes, public_attributes) = (None, None);
-    let create_key_pair_request = CreateKeyPair {
-        common_attributes: Some(attributes.to_owned()),
-        private_key_attributes: private_attributes,
-        public_key_attributes: public_attributes,
-        ..Default::default()
+    let create_key_pair_request = {
+        let mut common_attributes = attributes.to_owned();
+        // KMIP 2.1 §4.6: the Certificate Subject/Issuer items describe the certificate, not its key pair
+        for (_, value) in common_attributes.certificate_names_mut() {
+            *value = None;
+        }
+        CreateKeyPair {
+            common_attributes: Some(common_attributes),
+            private_key_attributes: private_attributes,
+            public_key_attributes: public_attributes,
+            ..Default::default()
+        }
     };
     info!("Creating key pair for certification - private key: {sk_uid}, public key: {pk_uid}");
     let key_pair = spawn_generate_key_pair(
