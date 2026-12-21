@@ -42,6 +42,10 @@ Organize content into four types:
 
 Regenerate with `mise run docs:sync-all`; the `generate-docs` / `gen-vector-readme` pre-commit hooks do the same for staged Rust/vector changes.
 
+## Vendor attributes
+
+- Every vendor attribute name (a `VENDOR_ATTR_*` constant or an `x-cosmian-*` name) has a row in `documentation/docs/kmip_support/vendor_attributes.md` (8 columns, in the section of its feature); the `check-vendor-attributes` hook and sync rule 4.14 enforce it.
+
 ## Examples
 
 - **First choice**: copy from test `assert_eq!` output or test vector manifests.
