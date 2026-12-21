@@ -188,8 +188,8 @@ For React/TypeScript/WASM conventions, see
     advisory. `mise run audit:npm` warns once an exclusion is no longer needed.
     - `pnpm.overrides` (CVE pins) use `^` ranges, never `>=`.
     - Always install with `pnpm install --frozen-lockfile`; update dependencies with `pnpm add`/`pnpm update` and
-    review the resulting `ui/pnpm-lock.yaml` change. Lockfile changes also require updating the Nix `ui.pnpm.*`
-    hashes in `nix/expected-hashes/`.
+    review the resulting `ui/pnpm-lock.yaml` change. Do not update the Nix `ui.pnpm.*` hashes in
+    `nix/expected-hashes/` yourself: the nightly workflow recomputes them (`.github/instructions/lockfile-hashes.instructions.md`).
     - The `npm-dependency-audit` CI job runs `mise run audit:npm`: the npm policy check, OSV-Scanner on
     `ui/pnpm-lock.yaml` and `npm audit signatures` (`pnpm audit --prod` is informational). On a pull request it runs
     with `--base`: OSV-Scanner fails only on advisories the base branch does not already have, and always on a

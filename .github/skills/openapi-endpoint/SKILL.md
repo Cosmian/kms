@@ -103,16 +103,16 @@ For **public endpoints** (no auth required), omit `wrap_native_auth` and `ensure
 
 For **enterprise routes** (cloud providers) that use mTLS only, follow `azure_ekm::scope` (`crate/server/src/routes/azure_ekm/mod.rs`), registered in `start_kms_server.rs` with `use_cert_auth`.
 
-If the endpoint is non-FIPS-only, wrap the entire registration:
+If the endpoint is non-FIPS-only, gate a registration function, never a block (`AGENTS.md` §4): two functions with opposite `#[cfg]`, called unconditionally:
 
 ```rust
 #[cfg(feature = "non-fips")]
-{
-    app = app.service(
-        web::scope("/my-endpoint")
-            // ...
-    );
-}
+fn register_my_endpoint<T>(app: App<T>, /* scope inputs */) -> App<T> { app.service(web::scope("/my-endpoint") /* ... */) }
+
+#[cfg(not(feature = "non-fips"))]
+fn register_my_endpoint<T>(app: App<T>, /* scope inputs */) -> App<T> { app }
+
+app = register_my_endpoint(app, /* ... */);
 ```
 
 ## Step 5 — Update openapi.yaml
@@ -199,7 +199,7 @@ mod tests {
 - [ ] Handler implemented in `crate/server/src/routes/<module>/`
 - [ ] `crate/server/src/routes/mod.rs` — `pub mod <module>;` declared
 - [ ] `crate/server/src/start_kms_server.rs` — scope registered with correct LIFO middleware stack
-- [ ] Non-FIPS route wrapped in `#[cfg(feature = "non-fips")] { ... }` if applicable
+- [ ] Non-FIPS route registered through a pair of functions with opposite `#[cfg]` (no `#[cfg] { ... }` block) if applicable
 - [ ] `crate/server/documentation/openapi.yaml` — path, schemas, security tags added
 - [ ] `cargo test -p test_kms_server openapi_validation` passes
 - [ ] Handler tests written (success + auth failure paths)

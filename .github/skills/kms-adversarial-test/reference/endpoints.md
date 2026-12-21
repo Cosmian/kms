@@ -136,7 +136,7 @@ All `POST`, auth varies:
 | `PS256/384/512`   | Signature          | `RSA`     | Yes   | RSA-PSS (JWS)                   |
 | `ES256/384/512`   | Signature          | `EC`      | Yes   | ECDSA P-256/P-384/P-521 (JWS)   |
 | `HS256/384/512`   | MAC                | `oct`     | Yes   | HMAC-SHA-256/384/512            |
-| `EdDSA`           | Signature          | `OKP`     | No    | Ed25519 — `non-fips` only       |
+| `EdDSA`           | Signature          | `OKP`     | Yes   | Ed25519 (FIPS 186-5); X25519 OKP keys are `non-fips` only |
 | `A128/192/256GCM` | Content encryption | `oct`     | Yes   | AES-GCM `enc` algorithms (JWE)  |
 
 ---

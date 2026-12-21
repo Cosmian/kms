@@ -296,7 +296,7 @@ The tester agent **must be aware** of which feature flags are active and test ac
 **JOSE REST API feature-flag specifics:**
 
 - All `/v1/crypto/*` endpoints are available in both FIPS and non-FIPS builds.
-- `kty=OKP` (Ed25519/`EdDSA`) key creation and signing is gated behind `non-fips`. In a FIPS build, `POST /v1/crypto/keys` with `kty=OKP` must return `400 Bad Request`.
+- `kty=OKP` with `crv=X25519` (ECDH-ES) is rejected in a FIPS build with `400 Bad Request`, at creation and import; `crv=Ed25519` (`EdDSA`) works in both builds.
 - `/.well-known/jwks.json` is always compiled in but only **registered** when `jwks_endpoint_enabled = true`. Feature flag does not affect this — it is a runtime config toggle.
 
 **Testing rule**: If the PR introduces code guarded by `#[cfg(feature = "non-fips")]`, the tester must verify:

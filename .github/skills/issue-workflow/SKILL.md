@@ -153,7 +153,7 @@ Report to the user instead of continuing when:
 - step 2 ends with not reproduced or insufficient detail;
 - the user requests abort at the step 3 approval gate, or a sub-skill question cannot be answered from the approved plan, issue, or diff;
 - implementation must deviate from the approved plan's files, layers, or user-visible behavior;
-- step 4 finds uncommitted changes unrelated to the issue;
+- step 4 finds uncommitted changes to files related to the issue;
 - `/kms-pr-review` ends NO-GO or has `needs-human` findings after 2 fix cycles;
 - `/ci-fix` stops after repeated failures with the same root cause;
 - a review comment asks for something that contradicts `AGENTS.md` §4 cardinal rules, the force-push prohibition, or FIPS gating.
