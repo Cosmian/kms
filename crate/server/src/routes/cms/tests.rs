@@ -1184,10 +1184,10 @@ async fn an_rsa_pss_signature_is_refused_by_a_policy_without_pss() -> KResult<()
 }
 
 /// A `SignedData` of the `openssl` command signed by a certificate whose key is `id-RSASSA-PSS`
-/// (RFC 4055), which only makes RSASSA-PSS signatures, verifies.
+/// (RFC 4055), which only makes RSASSA-PSS signatures, verifies, also under an algorithm policy
+/// (its key is checked as an RSA key).
 #[tokio::test]
 async fn a_signer_with_an_rsassa_pss_key_verifies() -> KResult<()> {
-    let kms = bare_kms(config(None)).await?;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("data.bin"), b"x").unwrap();
     for args in [
@@ -1240,10 +1240,15 @@ async fn a_signer_with_an_rsassa_pss_key_verifies() -> KResult<()> {
     }
     let certificate = X509::from_pem(&std::fs::read(dir.path().join("pss.pem")).unwrap())?;
     assert_eq!(certificate.public_key()?.id(), openssl::pkey::Id::RSA_PSS);
-    import_certificate(&kms, "pss", &certificate).await?;
     let der = std::fs::read(dir.path().join("pss.der")).unwrap();
-    let verified = cms_verify(&kms, &der, None, "pss", &owner(&kms)).await?;
-    assert!(verified.is_ok(), "{verified:?}");
+    let mut with_policy = config(None);
+    with_policy.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+    for conf in [config(None), with_policy] {
+        let kms = bare_kms(conf).await?;
+        import_certificate(&kms, "pss", &certificate).await?;
+        let verified = cms_verify(&kms, &der, None, "pss", &owner(&kms)).await?;
+        assert!(verified.is_ok(), "{verified:?}");
+    }
     Ok(())
 }
 

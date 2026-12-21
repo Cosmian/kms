@@ -266,7 +266,8 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_public_key<T: HasPublic>(
     let wl = KmipWhitelists::from_params(&params.kmip_policy);
     (|| -> KResult<()> {
         let (alg, curve) = match public_key.id() {
-            Id::RSA => {
+            // An `id-RSASSA-PSS` key (RFC 4055) is an RSA key restricted to PSS: same algorithm and sizes.
+            Id::RSA | Id::RSA_PSS => {
                 validate_algorithm(CryptographicAlgorithm::RSA, wl.algorithms.as_ref())?;
                 let bits = i32::try_from(public_key.bits()).map_err(|e| {
                     KmsError::InvalidRequest(format!("{operation_tag}: invalid RSA key size: {e}"))
@@ -346,7 +347,7 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_csr(
     }
     let key = csr.public_key()?;
     enforce_kmip_algorithm_policy_for_public_key(params, "Certify", &key, None)?;
-    if !matches!(key.id(), Id::RSA | Id::EC) {
+    if !matches!(key.id(), Id::RSA | Id::RSA_PSS | Id::EC) {
         return Ok(());
     }
     let der = csr.to_der()?;
@@ -1364,10 +1365,11 @@ mod tests {
         ec::{EcGroup, EcKey},
         nid::Nid,
         pkey::PKey,
+        pkey_ctx::PkeyCtx,
     };
 
     use super::*;
-    use crate::config::{ClapConfig, KmipAllowlistsConfig};
+    use crate::config::{ClapConfig, KmipAllowlistsConfig, RsaKeySize};
 
     fn custom_policy(allowlists: KmipAllowlistsConfig) -> KResult<ServerParams> {
         let mut conf = ClapConfig::default();
@@ -1466,6 +1468,40 @@ mod tests {
         let result =
             enforce_kmip_algorithm_policy_for_retrieved_key(&params, "Encrypt", "key", &owm);
         assert!(is_denied(&result), "{result:?}");
+        Ok(())
+    }
+
+    /// An `id-RSASSA-PSS` public key (e.g. a CMS signer certificate) is checked like an RSA key:
+    /// its size against the RSA allowlist, not refused as an unknown key type.
+    #[test]
+    fn rsa_pss_public_key_is_checked_as_rsa() -> KResult<()> {
+        let mut ctx = PkeyCtx::new_id(Id::RSA_PSS)?;
+        ctx.keygen_init()?;
+        ctx.set_rsa_keygen_bits(2048)?;
+        let key = ctx.keygen()?;
+        assert_eq!(key.id(), Id::RSA_PSS);
+        let sizes = |sizes| {
+            custom_policy(KmipAllowlistsConfig {
+                rsa_key_sizes: Some(sizes),
+                ..KmipAllowlistsConfig::default()
+            })
+        };
+        enforce_kmip_algorithm_policy_for_public_key(
+            &sizes(vec![RsaKeySize::Rsa2048])?,
+            "CMS verify",
+            &key,
+            None,
+        )?;
+        let result = enforce_kmip_algorithm_policy_for_public_key(
+            &sizes(vec![RsaKeySize::Rsa3072])?,
+            "CMS verify",
+            &key,
+            None,
+        );
+        assert!(
+            matches!(&result, Err(KmsError::Kmip21Error(ErrorReason::Constraint_Violation, m)) if m.contains("RSA key size")),
+            "{result:?}"
+        );
         Ok(())
     }
 
