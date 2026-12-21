@@ -15,7 +15,10 @@
 - `ckms attributes get` shows the object `State` ([#1686](https://github.com/Cosmian/kms/issues/1686)).
 
 ### Web UI
-- The export form's checkbox, relabelled "Allow destroyed objects", is now sent with the request: without it the export uses KMIP Get (revoked keys export, destroyed ones fail with `Object_Destroyed`), with it KMIP Export. AWS and Azure BYOK exports refuse a key that is not Active, as `ckms` does ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+- The export form's checkbox, relabelled "Allow destroyed objects", is now sent with the request: without it the export uses KMIP Get (revoked keys export, destroyed ones fail with `Object_Destroyed`), with it KMIP Export. As with a `ckms` export without `--allow-revoked`, a user granted Export but not Get can no longer export from the UI with the box unticked. AWS and Azure BYOK exports refuse a key that is not Active, as `ckms` does ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+
+### Kubernetes
+- The CSI provider no longer mounts, the operator no longer syncs, and the operator's inject-mode init container no longer fetches (the Pod does not start) a revoked (Deactivated or Compromised) KMS object, or one whose State the KMS does not return: KMIP Get now returns Deactivated objects, so all three refuse them with `Wrong_Key_Lifecycle_State`. Revoking does not remove files already mounted or Secrets already synced ([#1686](https://github.com/Cosmian/kms/issues/1686)).
 
 ### PKCS#11
 - The PKCS#11 provider no longer lists revoked (Deactivated or Compromised) certificates, secret data and disk-encryption keys, now that KMIP Get returns Deactivated objects (Compromised ones used to be listed), and no longer finds them by id either ([#1686](https://github.com/Cosmian/kms/issues/1686)).

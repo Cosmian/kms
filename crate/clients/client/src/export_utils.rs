@@ -2,17 +2,20 @@ use cosmian_kms_client_utils::{
     export_utils::{export_request, get_request},
     reexport::cosmian_kmip::kmip_2_1::{
         kmip_attributes::Attributes,
-        kmip_operations::{GetAttributes, Operation},
-        kmip_types::{AttributeReference, CryptographicParameters},
+        kmip_operations::{Get, GetAttributes, Operation},
+        kmip_types::{AttributeReference, CryptographicParameters, Tag},
     },
 };
 
 use crate::{
     KmsClient, KmsClientError,
     batch_utils::batch_operations,
-    cosmian_kmip::kmip_2_1::{
-        kmip_objects::Object,
-        kmip_types::{KeyFormatType, UniqueIdentifier},
+    cosmian_kmip::{
+        kmip_0::kmip_types::{ErrorReason, State},
+        kmip_2_1::{
+            kmip_objects::Object,
+            kmip_types::{KeyFormatType, UniqueIdentifier},
+        },
     },
     error::result::{KmsClientResult, KmsClientResultHelper},
 };
@@ -106,6 +109,59 @@ pub async fn export_object(
         )
     };
     Ok((id, object, attributes))
+}
+
+/// Get the object `uid` as stored, refusing a revoked one.
+///
+/// KMIP Get returns Deactivated objects (KMIP 2.1 §6.1.19), but a client that hands key
+/// material to a workload (Kubernetes volume mounts, synced Secrets) must stop delivering it
+/// once the object is revoked. The State comes from a Get Attributes batched with the Get.
+///
+/// # Errors
+/// * If the KMS cannot be reached or refuses the Get or the Get Attributes
+/// * `Wrong_Key_Lifecycle_State` if the object is Deactivated or Compromised, or if the KMS
+///   returns no State (fail closed)
+pub async fn get_unrevoked_object(
+    kms_rest_client: &KmsClient,
+    uid: &str,
+) -> KmsClientResult<Object> {
+    let unique_identifier = UniqueIdentifier::TextString(uid.to_owned());
+    let responses = batch_operations(
+        kms_rest_client,
+        vec![
+            Operation::Get(Get {
+                unique_identifier: Some(unique_identifier.clone()),
+                ..Get::default()
+            }),
+            Operation::GetAttributes(GetAttributes {
+                unique_identifier: Some(unique_identifier),
+                attribute_reference: Some(vec![AttributeReference::Standard(Tag::State)]),
+            }),
+        ],
+    )
+    .await?;
+    let mut responses = responses.into_iter();
+    let (
+        Some(Operation::GetResponse(get)),
+        Some(Operation::GetAttributesResponse(get_attributes)),
+        None,
+    ) = (responses.next(), responses.next(), responses.next())
+    else {
+        return Err(KmsClientError::Default(format!(
+            "unexpected response from the KMS to the Get and Get Attributes of {uid}"
+        )));
+    };
+    match get_attributes.attributes.state {
+        Some(state @ (State::Deactivated | State::Compromised)) => Err(KmsClientError::KmipError(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!("object {uid} is revoked (State: {state})"),
+        )),
+        None => Err(KmsClientError::KmipError(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!("the KMS returned no State for object {uid}"),
+        )),
+        Some(_) => Ok(get.object),
+    }
 }
 
 /// Export a batch of Objects from the KMS

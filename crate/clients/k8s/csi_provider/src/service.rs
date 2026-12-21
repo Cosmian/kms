@@ -1,9 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use cosmian_kms_client::{
-    KmsClient,
-    kmip_2_1::{kmip_operations::Get, kmip_types::UniqueIdentifier},
-};
+use cosmian_kms_client::{KmsClient, get_unrevoked_object};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tonic::{Request, Response, Status};
@@ -248,23 +245,19 @@ fn parse_attributes(
     Ok((specs, attrs.pod_namespace))
 }
 
-/// Retrieve raw bytes for a KMS object identified by `uid`.
+/// Retrieve raw bytes for a KMS object identified by `uid`. A revoked (Deactivated or
+/// Compromised) object is refused, so revoking a secret stops new mounts.
 async fn fetch_secret_bytes(
     client: &KmsClient,
     uid: &str,
 ) -> Result<Zeroizing<Vec<u8>>, CsiProviderError> {
     debug!(uid, "fetching secret bytes from KMS");
 
-    let response = client
-        .get(Get {
-            unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
-            ..Get::default()
-        })
+    let object = get_unrevoked_object(client, uid)
         .await
         .map_err(CsiProviderError::KmsClient)?;
 
-    let bytes = response
-        .object
+    let bytes = object
         .key_block()
         .map_err(|e| CsiProviderError::UnextractableObject {
             uid: uid.to_owned(),
@@ -575,5 +568,91 @@ mod characterization_tests {
             .await
             .unwrap_err();
         assert_eq!(status.code(), Code::InvalidArgument);
+    }
+}
+
+#[cfg(test)]
+mod revoked_object_tests {
+    //! KMIP Get returns revoked objects, so the provider itself must stop mounting them.
+
+    use cosmian_kms_client::{
+        KmsClient, KmsClientError,
+        kmip_0::kmip_types::{ErrorReason, RevocationReason, RevocationReasonCode},
+        kmip_2_1::{
+            extra::VENDOR_ID_COSMIAN,
+            kmip_operations::Revoke,
+            kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
+            requests::symmetric_key_create_request,
+        },
+    };
+    use test_kms_server::start_default_test_kms_server;
+
+    use super::{CsiProviderError, fetch_secret_bytes};
+
+    async fn create_key(client: &KmsClient) -> Result<String, KmsClientError> {
+        Ok(client
+            .create(symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                ["csi-revoked-test"],
+                false,
+                None,
+            )?)
+            .await?
+            .unique_identifier
+            .to_string())
+    }
+
+    async fn revoke(
+        client: &KmsClient,
+        uid: &str,
+        revocation_reason_code: RevocationReasonCode,
+    ) -> Result<(), KmsClientError> {
+        client
+            .revoke(Revoke {
+                unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+                revocation_reason: RevocationReason {
+                    revocation_reason_code,
+                    revocation_message: None,
+                },
+                compromise_occurrence_date: None,
+                cascade: false,
+            })
+            .await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[expect(clippy::panic_in_result_fn, reason = "assertions in a test")]
+    async fn fetch_refuses_deactivated_and_compromised_objects() -> Result<(), KmsClientError> {
+        let client = start_default_test_kms_server().await.get_owner_client();
+
+        let active = create_key(&client).await?;
+        let bytes = fetch_secret_bytes(&client, &active)
+            .await
+            .map_err(|e| KmsClientError::Default(e.to_string()))?;
+        assert_eq!(bytes.len(), 32);
+
+        for reason in [
+            RevocationReasonCode::CessationOfOperation, // → Deactivated
+            RevocationReasonCode::KeyCompromise,        // → Compromised
+        ] {
+            let uid = create_key(&client).await?;
+            revoke(&client, &uid, reason).await?;
+            let result = fetch_secret_bytes(&client, &uid).await;
+            assert!(
+                matches!(
+                    result,
+                    Err(CsiProviderError::KmsClient(KmsClientError::KmipError(
+                        ErrorReason::Wrong_Key_Lifecycle_State,
+                        _
+                    )))
+                ),
+                "a key revoked with {reason:?} must not be mounted, got {result:?}"
+            );
+        }
+        Ok(())
     }
 }
