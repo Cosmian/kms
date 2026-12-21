@@ -3,7 +3,10 @@ use cosmian_kms_client_utils::cover_crypt_utils::{
 };
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_2_1::{
-        extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+        extra::{
+            BulkData,
+            tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+        },
         kmip_attributes::Attributes,
         kmip_objects::{Object, ObjectType, PrivateKey, PublicKey},
         kmip_operations::{Get, Import, Locate},
@@ -423,6 +426,147 @@ async fn test_abe_encrypt_decrypt() -> KResult<()> {
         )
         .await;
     dr.unwrap_err();
+
+    Ok(())
+}
+
+/// Bulk Covercrypt: a `BulkData` plaintext yields a `BulkData` of ciphertexts sharing one
+/// encapsulation; a `BulkData` of ciphertexts decrypts in one request, and each ciphertext
+/// still decrypts on its own.
+#[tokio::test]
+async fn test_abe_bulk_encrypt_decrypt() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+    let kms = test_kms().await?;
+    let owner = UserId::from("cceyJhbGciOiJSUzI1Ni");
+    let access_structure = r#"{"Security Level::<":["Protected","Confidential","Top Secret::+"],"Department":["RnD","HR","MKG","FIN"]}"#;
+
+    let ckr = kms
+        .create_key_pair(
+            build_create_covercrypt_master_keypair_request(
+                VENDOR_ID_COSMIAN,
+                access_structure,
+                EMPTY_TAGS,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?;
+    let msk_id = ckr
+        .private_key_unique_identifier
+        .as_str()
+        .context("There should be a private key unique identifier in the response")?;
+    let mpk_id = ckr
+        .public_key_unique_identifier
+        .as_str()
+        .context("There should be a public key unique identifier in the response")?;
+    let usk_request = |access_policy: &str| {
+        build_create_covercrypt_usk_request(
+            VENDOR_ID_COSMIAN,
+            access_policy,
+            msk_id,
+            EMPTY_TAGS,
+            false,
+            None,
+        )
+    };
+    let usk_id = kms
+        .create(
+            usk_request("Department::MKG && Security Level::Top Secret")?,
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    let ko_usk_id = kms
+        .create(
+            usk_request("Department::FIN && Security Level::Top Secret")?,
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+
+    let ad = b"bulk ad".to_vec();
+    let plaintexts: Vec<Vec<u8>> = vec![b"first".to_vec(), Vec::new(), vec![9; 2048]];
+    let er = kms
+        .encrypt(
+            encrypt_request(
+                mpk_id,
+                Some("Security Level::Confidential && Department::MKG".to_owned()),
+                BulkData::from(plaintexts.clone()).serialize()?.to_vec(),
+                None,
+                Some(ad.clone()),
+                None,
+            )?,
+            &owner,
+        )
+        .await?;
+    let encrypted = er.data.context("There should be encrypted data")?;
+    let ciphertexts = BulkData::deserialize(&encrypted)?;
+    assert_eq!(ciphertexts.len(), plaintexts.len());
+
+    // the whole bulk decrypts in one request
+    let dr = kms
+        .decrypt(
+            decrypt_request(
+                &usk_id,
+                None,
+                encrypted.to_vec(),
+                None,
+                Some(ad.clone()),
+                None,
+            ),
+            &owner,
+        )
+        .await?;
+    let decrypted = BulkData::deserialize(&dr.data.context("There should be decrypted data")?)?;
+    assert_eq!(
+        Vec::<Vec<u8>>::from_iter(decrypted.iter().map(|p| p.to_vec())),
+        plaintexts
+    );
+
+    // every ciphertext carries its encapsulation and decrypts on its own
+    for (ciphertext, plaintext) in ciphertexts.iter().zip(&plaintexts) {
+        let dr = kms
+            .decrypt(
+                decrypt_request(
+                    &usk_id,
+                    None,
+                    ciphertext.to_vec(),
+                    None,
+                    Some(ad.clone()),
+                    None,
+                ),
+                &owner,
+            )
+            .await?;
+        assert_eq!(
+            &**dr.data.context("There should be decrypted data")?,
+            plaintext
+        );
+    }
+
+    // a key without the rights, or a wrong AD, fails the whole bulk
+    kms.decrypt(
+        decrypt_request(&ko_usk_id, None, encrypted.to_vec(), None, Some(ad), None),
+        &owner,
+    )
+    .await
+    .unwrap_err();
+    kms.decrypt(
+        decrypt_request(
+            &usk_id,
+            None,
+            encrypted.to_vec(),
+            None,
+            Some(b"other".to_vec()),
+            None,
+        ),
+        &owner,
+    )
+    .await
+    .unwrap_err();
 
     Ok(())
 }

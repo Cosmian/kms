@@ -97,14 +97,18 @@ async fn test_ckms_hsm_key_distribution() -> CosmianResult<()> {
         stdout.contains(&format!("Derived key ID: {dk}")),
         "unexpected output: {stdout}"
     );
-    // the same (master key, label, counter, length, KEK) is the same key: refused
+    // the same (master key, label, counter, length) is the same key: refused without naming it
     let mut again = derive_args("42");
     again.retain(|a| a != &dk && a != "--derived-key-id");
     let args: Vec<&str> = again.iter().map(String::as_str).collect();
     let err = run_ckms_expect_error(&conf, &args)?;
     assert!(
-        err.contains(&dk),
-        "the refusal must name the existing key: {err}"
+        err.contains("already reserved"),
+        "unexpected refusal: {err}"
+    );
+    assert!(
+        !err.contains(&dk),
+        "the refusal must not name the existing key: {err}"
     );
     // the counter and the label are stored with the derived key
     let attributes = get_attributes(&conf, &dk)?.to_string();
