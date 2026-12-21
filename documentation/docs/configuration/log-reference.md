@@ -37,6 +37,7 @@ Crate path: `crate/server`
 | Level | Message | File | Variables | Notes |
 |---|---|---|---|---|
 | `error` | `Authentication method configured, but no authentication provided` | `src/middlewares/ensure_auth.rs` | - | Returns 401. Check middleware stack - auth is configured but no bearer/cert/API-token was sent. |
+| `error` | `API token authentication: the API token key could not be read from the database: {e}` | `src/middlewares/api_token/api_token_middleware.rs` | `e`: database error | Returns 503. The API token key could not be read - check database connectivity, then the stored API token key object. |
 | `error` | `AWS XKS Sigv4 middleware should not be enabled if the aws_xks_params are not set` | `src/routes/aws_xks/sigv4_middleware.rs` | - | Server misconfiguration - enable XKS routes only when `aws_xks_params` is set. |
 | `error` | `Error handling socket client: {}` | `src/socket_server.rs` | - | Unix socket handler crashed. The server continues running. |
 | `error` | `Failed to open index.html: {e:?}` | `src/start_kms_server.rs` | `e`: caught error | UI not served - verify `ui_index_html_folder` points to a built UI artifact. |
