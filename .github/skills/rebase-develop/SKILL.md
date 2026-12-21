@@ -47,7 +47,7 @@ Conflict kinds seen on this repo:
 |---|---|
 | Import list or match both sides extended | Keep the union (the `use` of both). |
 | `test_data` pointer (both moved) | Merge commit in the submodule of both pointers; check `comm -23 <(git ls-tree -r --name-only A \| sort) <(git ls-tree -r --name-only M \| sort)` is empty for each side A; `git add test_data`; recount vectors. |
-| `crate/test_kms_server/README.md` vector count | Recompute: `git ls-tree -r --name-only <test_data commit> \| grep -c manifest.toml`. |
+| `crate/test_kms_server/README.md` (generated) | After resolving `test_data`, run `mise run docs:sync-vectors` and stage the result; never edit counts by hand. |
 | `nix/expected-hashes/**`, SBOM, `[skip ci]` bot files the branch does not touch | Take develop's file. |
 | Generated file the branch also changes (`log-reference.md`, CLI docs) | Keep both sides, run the generator from `docs.instructions.md` (e.g. `mise run docs:sync-logs`), amend into the replayed commit. Never take develop's version: it drops the branch's rows. |
 | Anything you cannot explain | `git rebase --abort`, report, ask. |

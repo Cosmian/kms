@@ -37,7 +37,7 @@ The UI mirrors the `ckms` CLI tool feature-for-feature.
 
 ```bash
 cargo test -p cosmian_kms_cli_actions          # unit tests inside clap actions
-cargo test -p ckms --features non-fips        # full integration test suite (the module only compiles with non-fips)
+cargo test -p ckms --features non-fips        # full integration test suite (without non-fips, the non-fips-gated test modules are skipped)
 cargo test -p ckms --features non-fips -- <filter>  # single test or module, e.g. split_key; check `N passed` is above 0
 ```
 

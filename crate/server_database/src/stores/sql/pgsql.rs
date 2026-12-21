@@ -474,6 +474,51 @@ async fn delete_state_events(tx: &deadpool_postgres::Transaction<'_>, uid: &str)
 /// Event-log tables' triggers and functions (see the file header for why it is not a rawsql entry).
 const OBJECT_STATE_EVENT_LOG_SQL: &str = include_str!("pgsql_object_state_events.sql");
 
+/// Run a named startup step whose cost grows with the data, and log its duration so that
+/// operators can see where a slow start goes.
+async fn timed_startup_step(client: &deadpool_postgres::Object, step: &str) -> DbResult<()> {
+    let started = std::time::Instant::now();
+    client
+        .batch_execute(pgsql_query(step)?)
+        .await
+        .map_err(|e| db_error!("startup step {step}: {e}"))?;
+    tracing::info!(step, elapsed = ?started.elapsed(), "PostgreSQL startup step done");
+    Ok(())
+}
+
+/// Install the event-log triggers and functions unless this node already runs this release's
+/// batch. Re-creating a trigger locks its live table, so it is skipped when nothing changed; the
+/// check is a per-node catalog read because triggers and functions are not replicated.
+async fn install_object_state_event_log(client: &deadpool_postgres::Object) -> DbResult<()> {
+    let started = std::time::Instant::now();
+    let current: bool = client
+        .query_one(
+            pgsql_query("select-object-state-event-log-current")?,
+            &[&OBJECT_STATE_EVENT_LOG_SQL],
+        )
+        .await
+        .map_err(DbError::from)?
+        .try_get(0)
+        .map_err(DbError::from)?;
+    if current {
+        tracing::info!(elapsed = ?started.elapsed(), "PostgreSQL lifecycle triggers up to date");
+        return Ok(());
+    }
+    client
+        .batch_execute(OBJECT_STATE_EVENT_LOG_SQL)
+        .await
+        .map_err(DbError::from)?;
+    client
+        .execute(
+            pgsql_query("mark-object-state-event-log")?,
+            &[&OBJECT_STATE_EVENT_LOG_SQL],
+        )
+        .await
+        .map_err(DbError::from)?;
+    tracing::info!(elapsed = ?started.elapsed(), "PostgreSQL lifecycle triggers installed");
+    Ok(())
+}
+
 #[derive(Clone)]
 pub(crate) struct PgPool {
     pool: Pool,
@@ -1913,6 +1958,7 @@ impl Migrate for PgPool {
     }
 
     async fn ensure_schema(&self, clear_database: bool) -> DbResult<()> {
+        let started = std::time::Instant::now();
         let client = pg_get_client(&self.pool).await?;
         // Bootstrap schema if needed: create tables if they don't exist
         for name in [
@@ -1935,15 +1981,9 @@ impl Migrate for PgPool {
             client.batch_execute(sql).await.map_err(DbError::from)?;
         }
         // Drop counters orphaned by an older KMS (downgrade then upgrade).
-        client
-            .batch_execute(self.get_query("purge-orphan-gcm-invocations")?)
-            .await
-            .map_err(DbError::from)?;
+        timed_startup_step(&client, "purge-orphan-gcm-invocations").await?;
         // Erase the sealed record of ceremony activations revoked by an older KMS.
-        client
-            .batch_execute(self.get_query("tombstone-revoked-crypto-officer-activations")?)
-            .await
-            .map_err(DbError::from)?;
+        timed_startup_step(&client, "tombstone-revoked-crypto-officer-activations").await?;
         // Add wrapping_key_id column if not present (idempotent).
         client
             .batch_execute(self.get_query("add-column-wrapping-key-id")?)
@@ -1983,8 +2023,7 @@ impl Migrate for PgPool {
             "create-index-objects-type-state",
             "create-index-object_state_events-object_id",
         ] {
-            let sql = self.get_query(name)?;
-            client.batch_execute(sql).await.map_err(DbError::from)?;
+            timed_startup_step(&client, name).await?;
         }
         // Phase 1 — Schema: real PRIMARY KEYs for logical replication (PostgreSQL only)
         // `tags` and `read_access` have UNIQUE constraints on nullable columns by default.
@@ -1995,30 +2034,16 @@ impl Migrate for PgPool {
             .map_err(DbError::from)?
             .get::<usize, bool>(0);
         if !tags_has_pk {
-            client
-                .batch_execute(self.get_query("phase1-tags-id-not-null")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-tags-tag-not-null")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-tags-pkey-index-reset")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-tags-pkey-index")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-tags-pkey")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-tags-drop-unique")?)
-                .await
-                .map_err(DbError::from)?;
+            for name in [
+                "phase1-tags-id-not-null",
+                "phase1-tags-tag-not-null",
+                "phase1-tags-pkey-index-reset",
+                "phase1-tags-pkey-index",
+                "phase1-tags-pkey",
+                "phase1-tags-drop-unique",
+            ] {
+                timed_startup_step(&client, name).await?;
+            }
         }
 
         let read_access_has_pk = client
@@ -2030,30 +2055,16 @@ impl Migrate for PgPool {
             .map_err(DbError::from)?
             .get::<usize, bool>(0);
         if !read_access_has_pk {
-            client
-                .batch_execute(self.get_query("phase1-read-access-id-not-null")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-read-access-userid-not-null")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-read-access-pkey-index-reset")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-read-access-pkey-index")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-read-access-pkey")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-read-access-drop-unique")?)
-                .await
-                .map_err(DbError::from)?;
+            for name in [
+                "phase1-read-access-id-not-null",
+                "phase1-read-access-userid-not-null",
+                "phase1-read-access-pkey-index-reset",
+                "phase1-read-access-pkey-index",
+                "phase1-read-access-pkey",
+                "phase1-read-access-drop-unique",
+            ] {
+                timed_startup_step(&client, name).await?;
+            }
         }
 
         let co_has_pk = client
@@ -2065,22 +2076,14 @@ impl Migrate for PgPool {
             .map_err(DbError::from)?
             .get::<usize, bool>(0);
         if !co_has_pk {
-            client
-                .batch_execute(self.get_query("phase1-co-activations-id")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-co-activations-pkey-index-reset")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-co-activations-pkey-index")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-co-activations-pkey")?)
-                .await
-                .map_err(DbError::from)?;
+            for name in [
+                "phase1-co-activations-id",
+                "phase1-co-activations-pkey-index-reset",
+                "phase1-co-activations-pkey-index",
+                "phase1-co-activations-pkey",
+            ] {
+                timed_startup_step(&client, name).await?;
+            }
         }
 
         // Phase 2 — Object lifecycle state as an insert-only replicated event log.
@@ -2090,22 +2093,17 @@ impl Migrate for PgPool {
         // (and the key material of a destroyed object) is derived from them by triggers marked
         // ENABLE ALWAYS so they also fire in replication apply sessions.
         // shortcut: events are never compacted; compaction needs cross-region coordination.
-        client
-            .batch_execute(OBJECT_STATE_EVENT_LOG_SQL)
-            .await
-            .map_err(DbError::from)?;
+        install_object_state_event_log(&client).await?;
 
         // Reconcile with an older KMS (row 7): drop events of deleted objects, then give every
         // event-less object, or object whose state outran its events, one event with its state.
+        // One set-based pass each, linear in the object and event counts.
         for name in [
             "purge-orphan-object-state-event-tombstones",
             "purge-orphan-object-state-events",
             "backfill-object-state-events",
         ] {
-            client
-                .batch_execute(self.get_query(name)?)
-                .await
-                .map_err(DbError::from)?;
+            timed_startup_step(&client, name).await?;
         }
 
         // Optionally clear any existing data (useful for tests)
@@ -2127,6 +2125,7 @@ impl Migrate for PgPool {
                 client.batch_execute(sql).await.map_err(DbError::from)?;
             }
         }
+        tracing::info!(elapsed = ?started.elapsed(), "PostgreSQL schema ensured");
         Ok(())
     }
 
