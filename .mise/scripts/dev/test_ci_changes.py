@@ -61,6 +61,7 @@ DB_LEGS = {
     'db:mariadb',
     'db:percona',
     'db:redis',
+    'db:backup-restore',
     'db:openbao',
     'db:pgedge',
     'db:galera',
@@ -142,6 +143,7 @@ FULL_SUITES = [
     *leg('db:mariadb', *BOTH),
     *leg('db:percona', *BOTH),
     *leg('db:redis', 'non-fips'),
+    *leg('db:backup-restore', *BOTH, timeout=30),
     *leg('db:openbao', *BOTH),
     *leg('db:pgedge', *BOTH),
     *leg('db:galera', *BOTH),
@@ -316,6 +318,7 @@ class Database(unittest.TestCase):
             WORKSPACE
             | {
                 'db:psql',
+                'db:backup-restore',
                 'db:openbao',
                 'db:pgedge',
                 'db:multi-region-guards',
@@ -335,6 +338,7 @@ class Database(unittest.TestCase):
                 'db:mysql',
                 'db:mariadb',
                 'db:percona',
+                'db:backup-restore',
                 'db:openbao',
                 'db:galera',
                 'db:multi-region-guards',
@@ -390,7 +394,13 @@ class ComposeAttribution(unittest.TestCase):
         self.assertEqual(self.units(one), {'db:mariadb'})
         two = one.replace('\nvolumes:', '  pgedge-1:\n    image: e:1\n\nvolumes:')
         self.assertEqual(
-            self.units(two), {'db:mariadb', 'db:pgedge', 'db:multi-region-guards'}
+            self.units(two),
+            {
+                'db:mariadb',
+                'db:pgedge',
+                'db:multi-region-guards',
+                'db:backup-restore',
+            },
         )
 
     def test_unattributable_change_is_none(self) -> None:
@@ -489,6 +499,15 @@ class TestScripts(unittest.TestCase):
             run('.mise/scripts/docker/nfs_ganesha/Dockerfile'),
             {'interop:nfs-ganesha'},
         )
+
+    def test_kmipkit_gate_files_run_only_its_suite(self) -> None:
+        for path in (
+            '.mise/tasks/test/interop/kmipkit',
+            '.mise/scripts/test/kmipkit/compare.sh',
+            '.mise/scripts/test/kmipkit/expected.tsv',
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(run(path), {'interop:kmipkit'})
 
     def test_hsm_task_script(self) -> None:
         self.assertIn('hsm', run('.mise/tasks/test/hsm/softhsm'))
@@ -709,6 +728,7 @@ class Matrices(unittest.TestCase):
                 *leg('cargo-publish-dry-run', setup='plain'),
                 *leg('db:sqlite', *BOTH),
                 *leg('db:psql', *BOTH),
+                *leg('db:backup-restore', *BOTH, timeout=30),
                 *leg('db:openbao', *BOTH),
                 *leg('db:pgedge', *BOTH),
                 *leg('db:multi-region-guards', 'non-fips'),
@@ -954,6 +974,7 @@ UNIT_SAMPLES = {
     'db:redis': 'crate/server_database/src/stores/redis/findex.rs',
     'db:openbao': '.mise/scripts/test/interop/openbao/bao_verifier.sh',
     'db:upgrade': '.mise/tasks/test/db/upgrade',
+    'db:backup-restore': '.mise/tasks/test/db/backup-restore',
     'db:pgedge': '.mise/tasks/test/db/pgedge',
     'db:galera': '.mise/tasks/test/db/galera',
     'db:multi-region-guards': '.mise/tasks/test/db/multi-region-guards',

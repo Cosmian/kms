@@ -317,7 +317,6 @@ pub fn get_ec_algorithms() -> Result<JsValue, JsValue> {
 #[cfg(feature = "non-fips")]
 fn push_covercrypt_algorithms(variants: &mut Vec<CryptographicAlgorithm>) {
     variants.push(CryptographicAlgorithm::CoverCrypt);
-    variants.push(CryptographicAlgorithm::CoverCryptBulk);
 }
 
 #[cfg(not(feature = "non-fips"))]
