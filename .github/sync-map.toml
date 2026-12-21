@@ -104,7 +104,7 @@ paths = '''^crate/server/src/middlewares/ | ^crate/server/src/config/wizard/auth
 
 [[rule]]
 id = "4.10"
-title = "Test vectors: directory → runner → README"
+title = "Test vectors: directory → README"
 instructions = "test-vectors.instructions.md"
 skill = "kms-test-vector"
 paths = '''^test_data$ | ^crate/test_kms_server/ | ^crate/server/src/routes/ | ^crate/kmip/src/ | ^crate/server/src/core/operations/'''
@@ -117,7 +117,7 @@ skill = "kms-test-vector"
 paths = '''^crate/server/src/core/operations/([^/]+\.rs|[^/]+/mod\.rs)$'''
 status = "A"
 exclude = '''^crate/server/src/core/operations/(mod|dispatch)\.rs$ | _tests?\.rs$'''
-requires = '''^crate/test_kms_server/src/vector_runner\.rs$ | ^test_data$'''
+requires = '''^test_data$'''
 
 [[rule]]
 id = "4.10"

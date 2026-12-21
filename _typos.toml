@@ -50,6 +50,8 @@ fpr = "fpr"
 # verbatim in pkcs11-sys as a distinct compat-alias constant.
 EDE = "EDE"
 PROBABLISTIC = "PROBABLISTIC"
+# Mermaid SVG CSS class name for composite states
+composit = "composit"
 
 [files]
 # Generated/machine-managed supply-chain data: crate names and hashes, never prose.
@@ -58,4 +60,6 @@ extend-exclude = [
   "supply-chain/",
   ".mise/scripts/test/**/requirements-*.txt",
   ".mise/scripts/docs/requirements.txt",
+  "documentation/presentation/slides_desc.md",
+  "documentation/presentation/diagrams/*.svg",
 ]
