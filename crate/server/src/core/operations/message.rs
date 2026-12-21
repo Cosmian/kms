@@ -648,7 +648,11 @@ pub(crate) async fn process_message(
                 let mut request_operation = batch_item.request_payload;
 
                 // 1) Resolve ID placeholder across operations in the batch
-                resolve_id_placeholder_for_operation(&mut request_operation, &id_placeholder);
+                resolve_id_placeholder_for_operation(
+                    &mut request_operation,
+                    &id_placeholder,
+                    &returned,
+                );
 
                 // Linked Object Identifiers designating earlier items become Text Strings
                 let links_resolved = resolve_batch_relative_links(
@@ -1200,77 +1204,163 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
 fn resolve_id_placeholder_for_operation(
     operation: &mut Operation,
     id_placeholder: &Option<v21types::UniqueIdentifier>,
+    returned: &ReturnedIds,
 ) {
     match operation {
         Operation::Activate(request) => {
-            resolve_required_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_required_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::AddAttribute(request) => {
-            resolve_required_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_required_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::Check(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         // A Certify carrying a certificate request certifies that request's key instead.
         Operation::Certify(request) if request.certificate_request_value.is_none() => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::Decrypt(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::DeleteAttribute(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::Destroy(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::Encrypt(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::Export(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::Get(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::GetAttributeList(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::GetAttributes(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::MAC(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::MACVerify(request) => {
-            resolve_required_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_required_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::ModifyAttribute(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::ReCertify(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::ReKey(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::ReKeyKeyPair(request) => {
             resolve_optional_id_placeholder(
                 &mut request.private_key_unique_identifier,
                 id_placeholder,
+                returned,
             );
         }
         Operation::Revoke(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::SetAttribute(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::Sign(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         Operation::SignatureVerify(request) => {
-            resolve_optional_id_placeholder(&mut request.unique_identifier, id_placeholder);
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
         }
         _ => {}
     }
@@ -1279,27 +1369,33 @@ fn resolve_id_placeholder_for_operation(
 fn resolve_optional_id_placeholder(
     unique_identifier: &mut Option<v21types::UniqueIdentifier>,
     id_placeholder: &Option<v21types::UniqueIdentifier>,
+    returned: &ReturnedIds,
 ) {
-    if unique_identifier.as_ref().is_none_or(|unique_identifier| {
-        matches!(
-            unique_identifier,
-            v21types::UniqueIdentifier::Enumeration(UniqueIdentifierEnumeration::IDPlaceholder)
-        )
-    }) {
-        unique_identifier.clone_from(id_placeholder);
+    match unique_identifier {
+        None
+        | Some(v21types::UniqueIdentifier::Enumeration(
+            UniqueIdentifierEnumeration::IDPlaceholder,
+        )) => unique_identifier.clone_from(id_placeholder),
+        Some(unique_identifier) => {
+            resolve_required_id_placeholder(unique_identifier, id_placeholder, returned);
+        }
     }
 }
 
+/// Replaces an Enumeration or Integer Unique Identifier (KMIP 2.1 §4.58) by the identifier
+/// it designates in this batch; one that designates nothing is left for the operation to
+/// refuse.
 fn resolve_required_id_placeholder(
     unique_identifier: &mut v21types::UniqueIdentifier,
     id_placeholder: &Option<v21types::UniqueIdentifier>,
+    returned: &ReturnedIds,
 ) {
-    if matches!(
-        unique_identifier,
-        v21types::UniqueIdentifier::Enumeration(UniqueIdentifierEnumeration::IDPlaceholder)
-    ) && let Some(id_placeholder) = id_placeholder
-    {
-        *unique_identifier = id_placeholder.clone();
+    if matches!(unique_identifier, v21types::UniqueIdentifier::TextString(_)) {
+        return;
+    }
+    let designator = LinkedObjectIdentifier::from(unique_identifier.clone());
+    if let Some(designated) = batch_designated(&designator, returned, id_placeholder) {
+        unique_identifier.clone_from(designated);
     }
 }
 
@@ -1493,8 +1589,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     kmip_attributes::Attribute, kmip_types::LinkedObjectIdentifier,
 };
 
-/// Unique Identifiers returned by an item, in response order, each with the Unique Identifier
-/// Enumeration value designating it (KMIP 2.1 batch-relative identifiers).
+/// Unique Identifiers returned by the items of a batch, in response order, each with the
+/// Unique Identifier Enumeration value designating it, if any (KMIP 2.1 batch-relative
+/// identifiers). An Integer designator counts every entry (§4.58 Table 145: "nth Unique
+/// Identifier in the response"); an Enumeration designator only the entries it names.
 type ReturnedIds = Vec<(
     Option<UniqueIdentifierEnumeration>,
     v21types::UniqueIdentifier,
@@ -1503,6 +1601,8 @@ type ReturnedIds = Vec<(
 fn returned_unique_identifiers(item: &V21ResponseMessageBatchItem) -> ReturnedIds {
     use UniqueIdentifierEnumeration as E;
     let one = |designator, uid: &v21types::UniqueIdentifier| vec![(Some(designator), uid.clone())];
+    // Counted by Integer designators only: no Unique Identifier Enumeration names it
+    let undesignated = |uid: &v21types::UniqueIdentifier| vec![(None, uid.clone())];
     // The enumeration designates the first identifier only
     let first_designated = |designator, uids: &[v21types::UniqueIdentifier]| -> ReturnedIds {
         uids.iter()
@@ -1527,7 +1627,28 @@ fn returned_unique_identifiers(item: &V21ResponseMessageBatchItem) -> ReturnedId
             first_designated(E::CreateSplitKey, &r.unique_identifier)
         }
         Some(Operation::DeriveKeyResponse(r)) => one(E::DeriveKey, &r.unique_identifier),
-        Some(Operation::ExportResponse(r)) => vec![(None, r.unique_identifier.clone())],
+        Some(Operation::ExportResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::GetResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::GetAttributesResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::ActivateResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::AddAttributeResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::DecryptResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::DeleteAttributeResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::DestroyResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::EncryptResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::GetAttributeListResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::MACResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::MACVerifyResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::RevokeResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::SetAttributeResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::SignResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::SignatureVerifyResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::CheckResponse(r)) => {
+            r.unique_identifier.iter().flat_map(undesignated).collect()
+        }
+        Some(Operation::ModifyAttributeResponse(r)) => {
+            r.unique_identifier.iter().flat_map(undesignated).collect()
+        }
         Some(Operation::ImportResponse(r)) => one(E::Import, &r.unique_identifier),
         Some(Operation::JoinSplitKeyResponse(r)) => one(E::JoinSplitKey, &r.unique_identifier),
         Some(Operation::LocateResponse(r)) => first_designated(
@@ -1620,14 +1741,16 @@ fn resolve_batch_relative_links(
         .try_for_each(|link| resolve_batch_relative_link(link, returned, id_placeholder))
 }
 
-fn resolve_batch_relative_link(
-    link: &mut LinkedObjectIdentifier,
-    returned: &ReturnedIds,
-    id_placeholder: &Option<v21types::UniqueIdentifier>,
-) -> KResult<()> {
+/// The Unique Identifier an Enumeration or Integer designator (KMIP 2.1 §4.58 Table 145)
+/// points to among the ID Placeholder and the identifiers returned earlier in this batch.
+fn batch_designated<'a>(
+    designator: &LinkedObjectIdentifier,
+    returned: &'a ReturnedIds,
+    id_placeholder: &'a Option<v21types::UniqueIdentifier>,
+) -> Option<&'a v21types::UniqueIdentifier> {
     use UniqueIdentifierEnumeration as E;
-    let designated = match &*link {
-        LinkedObjectIdentifier::TextString(_) => return Ok(()),
+    match designator {
+        LinkedObjectIdentifier::TextString(_) => None,
         LinkedObjectIdentifier::Enumeration(E::IDPlaceholder) => id_placeholder.as_ref(),
         LinkedObjectIdentifier::Enumeration(designator) => {
             // A key pair is designated by its private key, as the ID Placeholder is
@@ -1655,7 +1778,18 @@ fn resolve_batch_relative_link(
                 .and_then(|index| returned.get(index))
                 .map(|(_, uid)| uid)
         }
-    };
+    }
+}
+
+fn resolve_batch_relative_link(
+    link: &mut LinkedObjectIdentifier,
+    returned: &ReturnedIds,
+    id_placeholder: &Option<v21types::UniqueIdentifier>,
+) -> KResult<()> {
+    if matches!(link, LinkedObjectIdentifier::TextString(_)) {
+        return Ok(());
+    }
+    let designated = batch_designated(link, returned, id_placeholder);
     let resolved = designated
         .and_then(v21types::UniqueIdentifier::as_str)
         .ok_or_else(|| {
@@ -2573,6 +2707,191 @@ mod batch_tests {
                 attributes.get_link(link_type),
                 Some(LinkedObjectIdentifier::TextString(expected.to_string())),
                 "{link_type:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// KMIP 2.1 §4.58 Table 145: an Integer or Enumeration Unique Identifier of an operation
+    /// designates an object returned earlier in the batch, as a Linked Object Identifier does.
+    #[tokio::test]
+    async fn batch_relative_unique_identifiers_resolve_2_1() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let items = vec![
+            create_aes(),
+            create_aes(),
+            // returned: [A, B], then [A, B, B]: a Get's identifier counts too
+            get_by(UniqueIdentifier::Integer(1)),
+            get_by(UniqueIdentifier::Integer(-3)),
+            get_by(UniqueIdentifier::Enumeration(
+                UniqueIdentifierEnumeration::Create,
+            )),
+        ];
+
+        let uids = successful_uids(&kms, &owner, items).await?;
+        let [a, b, get_1, get_minus_3, get_create] = uids.as_slice() else {
+            return Err(KmsError::ServerError(format!("expected 5 items: {uids:?}")));
+        };
+        assert_eq!(get_1, b);
+        assert_eq!(get_minus_3, a);
+        assert_eq!(get_create, b);
+        Ok(())
+    }
+
+    fn get_by(unique_identifier: UniqueIdentifier) -> Operation {
+        Operation::Get(Get {
+            unique_identifier: Some(unique_identifier),
+            ..Get::default()
+        })
+    }
+
+    /// Runs a KMIP 2.1 batch whose items must all succeed and returns the Unique Identifier
+    /// of each Create or Get response, in response order.
+    async fn successful_uids(
+        kms: &KMS,
+        owner: &UserId,
+        items: Vec<Operation>,
+    ) -> KResult<Vec<UniqueIdentifier>> {
+        let items = items.into_iter().map(versioned).collect();
+        let response = message(kms, batch(2, 1, items)?, owner).await?;
+        let mut uids = Vec::with_capacity(response.batch_item.len());
+        for item in &response.batch_item {
+            let ResponseMessageBatchItemVersioned::V21(item) = item else {
+                return Err(KmsError::ServerError(format!(
+                    "unexpected item: {response}"
+                )));
+            };
+            assert_eq!(
+                item.result_status,
+                ResultStatusEnumeration::Success,
+                "{:?}",
+                item.result_message
+            );
+            match &item.response_payload {
+                Some(Operation::CreateResponse(r)) => uids.push(r.unique_identifier.clone()),
+                Some(Operation::GetResponse(r)) => uids.push(r.unique_identifier.clone()),
+                other => {
+                    return Err(KmsError::ServerError(format!(
+                        "unexpected payload: {other:?}"
+                    )));
+                }
+            }
+        }
+        Ok(uids)
+    }
+
+    /// KMIP 2.1 §4.58 Table 145: an Integer Unique Identifier is the "zero based nth Unique
+    /// Identifier in the response", so the identifier a Get returns counts like a created one.
+    #[tokio::test]
+    async fn integer_unique_identifiers_count_every_returned_identifier() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let [a] = successful_uids(&kms, &owner, vec![create_aes()])
+            .await?
+            .try_into()
+            .map_err(|uids| KmsError::ServerError(format!("expected 1 key: {uids:?}")))?;
+
+        // Get(A), Create(B), Get(0) → A
+        let uids = successful_uids(
+            &kms,
+            &owner,
+            vec![
+                get_by(a.clone()),
+                create_aes(),
+                get_by(UniqueIdentifier::Integer(0)),
+            ],
+        )
+        .await?;
+        let [got_a, b, get_0] = uids.as_slice() else {
+            return Err(KmsError::ServerError(format!("expected 3 items: {uids:?}")));
+        };
+        assert_eq!(got_a, &a);
+        assert_eq!(
+            get_0, &a,
+            "Integer 0 designates the Get's identifier, not {b}"
+        );
+
+        // Get(A), Get(-1) → A
+        let uids = successful_uids(
+            &kms,
+            &owner,
+            vec![get_by(a.clone()), get_by(UniqueIdentifier::Integer(-1))],
+        )
+        .await?;
+        assert_eq!(uids, [a.clone(), a.clone()]);
+
+        // Get(A), Create(B), Get(1) → B
+        let uids = successful_uids(
+            &kms,
+            &owner,
+            vec![
+                get_by(a.clone()),
+                create_aes(),
+                get_by(UniqueIdentifier::Integer(1)),
+            ],
+        )
+        .await?;
+        let [got_a, b, get_1] = uids.as_slice() else {
+            return Err(KmsError::ServerError(format!("expected 3 items: {uids:?}")));
+        };
+        assert_eq!(got_a, &a);
+        assert_eq!(get_1, b);
+        Ok(())
+    }
+
+    /// An Integer or Enumeration Unique Identifier that designates nothing in the batch is
+    /// refused by its operation, never resolved to another object.
+    #[tokio::test]
+    async fn unresolvable_batch_relative_unique_identifiers_fail_their_item() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let get = |unique_identifier| {
+            Operation::Get(Get {
+                unique_identifier: Some(unique_identifier),
+                ..Get::default()
+            })
+        };
+        let items = vec![
+            create_aes(),
+            get(UniqueIdentifier::Integer(1)),
+            get(UniqueIdentifier::Integer(-2)),
+            get(UniqueIdentifier::Integer(i32::MIN)),
+            get(UniqueIdentifier::Integer(i32::MAX)),
+            get(UniqueIdentifier::Enumeration(
+                UniqueIdentifierEnumeration::Certify,
+            )),
+        ]
+        .into_iter()
+        .map(versioned)
+        .collect();
+        let mut request = batch(2, 1, items)?;
+        request.request_header.batch_error_continuation_option =
+            Some(BatchErrorContinuationOption::Continue);
+
+        let response = message(&kms, request, &owner).await?;
+        let [first, rest @ ..] = response.batch_item.as_slice() else {
+            return Err(KmsError::ServerError(format!(
+                "unexpected response: {response}"
+            )));
+        };
+        assert!(matches!(
+            first,
+            ResponseMessageBatchItemVersioned::V21(item)
+                if item.result_status == ResultStatusEnumeration::Success
+        ));
+        assert_eq!(rest.len(), 5);
+        for item in rest {
+            let ResponseMessageBatchItemVersioned::V21(item) = item else {
+                return Err(KmsError::ServerError(format!(
+                    "unexpected item: {response}"
+                )));
+            };
+            assert_eq!(
+                item.result_status,
+                ResultStatusEnumeration::OperationFailed,
+                "{:?}",
+                item.response_payload
             );
         }
         Ok(())

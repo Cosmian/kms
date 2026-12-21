@@ -69,4 +69,4 @@ These are the semantic invariants the agent must treat as always-true unless the
 - `/.well-known/jwks.json` must never return private key material — only public coordinates (`x`, `y`, `n`, `e`).
 - Auto-tagging (`KMS_JWKS_ENDPOINT_AUTO_TAG=true`, the default): every key pair created via `POST /v1/crypto/keys` must receive the `"jwks"` tag. When disabled, newly created keys must **not** be auto-tagged.
 - System tags (prefix `_`) must be rejected with `400` by `POST`/`DELETE /v1/crypto/keys/{kid}/tags`.
-- `EdDSA` (Ed25519 / `OKP` key type) must only be reachable in `non-fips` builds; a FIPS build must reject `kty=OKP` at key creation with a clear error.
+- X25519 OKP keys (`kty=OKP`, `crv=X25519`) must only be reachable in `non-fips` builds; a FIPS build rejects them at creation and import with `400`. `EdDSA` (Ed25519) is available in both builds.

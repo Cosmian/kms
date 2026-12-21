@@ -37,6 +37,7 @@ Crate path: `crate/server`
 | Level | Message | File | Variables | Notes |
 |---|---|---|---|---|
 | `error` | `Authentication method configured, but no authentication provided` | `src/middlewares/ensure_auth.rs` | - | Returns 401. Check middleware stack - auth is configured but no bearer/cert/API-token was sent. |
+| `error` | `API token authentication: the API token key could not be read from the database: {e}` | `src/middlewares/api_token/api_token_middleware.rs` | `e`: database error | Returns 503. The API token key could not be read - check database connectivity, then the stored API token key object. |
 | `error` | `AWS XKS Sigv4 middleware should not be enabled if the aws_xks_params are not set` | `src/routes/aws_xks/sigv4_middleware.rs` | - | Server misconfiguration - enable XKS routes only when `aws_xks_params` is set. |
 | `error` | `Error handling socket client: {}` | `src/socket_server.rs` | - | Unix socket handler crashed. The server continues running. |
 | `error` | `Failed to open index.html: {e:?}` | `src/start_kms_server.rs` | `e`: caught error | UI not served - verify `ui_index_html_folder` points to a built UI artifact. |
@@ -974,6 +975,11 @@ Crate path: `crate/server_database`
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
+| `info` | `Database migration step applied` | `src/stores/migrate.rs` | `step`, `elapsed` | Duration of one one-time migration step at startup. |
+| `info` | `PostgreSQL lifecycle triggers installed` | `src/stores/sql/pgsql.rs` | `elapsed` | The lifecycle triggers were missing, disabled or installed by another release and were re-created (takes a lock on `objects`). |
+| `info` | `PostgreSQL lifecycle triggers up to date` | `src/stores/sql/pgsql.rs` | `elapsed` | The lifecycle triggers already match this release: startup skipped their re-creation. |
+| `info` | `PostgreSQL schema ensured` | `src/stores/sql/pgsql.rs` | `elapsed` | Total duration of the PostgreSQL schema check and startup reconcile. |
+| `info` | `PostgreSQL startup step done` | `src/stores/sql/pgsql.rs` | `step`, `elapsed` | Duration of one startup step whose cost grows with the data (orphan purges, state backfill, index creation): use it to see where a slow start goes. |
 | `warn` | `Failed to purge an old expiry warning: {e}` | `src/stores/redis/redis_with_findex.rs` | `e`: Redis error | Records of sent `expiring` warnings older than 31 days stay until a later purge succeeds; no event is lost or duplicated. |
 | `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/mysql.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |
 | `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/pgsql.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |

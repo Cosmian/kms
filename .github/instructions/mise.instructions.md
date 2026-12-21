@@ -130,7 +130,7 @@ Check what the nearest related task sources, then search [.mise/lib/](../../.mis
 
 ## Test leaves — `skip_test`, `run_test_leaves`
 
-Every runnable test task lives in `.mise/tasks/test/<group>/<name>` (`db`, `hsm`, `pkcs11`, `interop`, `pki`, `obs`, `ui`, `cloud`, `k8s`, `pkg`; `spire/_default` is the single `spire` leaf). It checks its own prerequisites and calls `skip_test "<reason>"` (exit 77) when it cannot run here.
+Every runnable test task lives in `.mise/tasks/test/<group>/<name>` (`db`, `hsm`, `pkcs11`, `interop`, `pki`, `obs`, `ui`, `cloud`, `k8s`, `pkg`, `spire`; `spire/_default` is a test itself, not a `run_test_leaves` list). It checks its own prerequisites and calls `skip_test "<reason>"` (exit 77) when it cannot run here.
 
 - Prologue, in order: `source common.sh`, `source nix_helpers.sh` (only with `ensure_nix_shell` or `WITH_*`), `kms_init_env "${usage_variant:-<default>}" "${usage_link:-static}"`, `setup_test_logging`, `REPO_ROOT=` (only if used), gates (variant, OS, profile, env, local probes inside `if [ "${CI:-}" != true ]`, apt), `export WITH_*` + `ensure_nix_shell`, `docker compose up -d` (skip on failure). Snippets are listed in `.mise/tasks/test/README.md` § 1.
 - An upstream leaf (repository secrets) calls `print_error` before `skip_test` when `CI=true` and a secret is unset, so a green upstream CI leg proves it ran.
@@ -203,15 +203,17 @@ Use the default ports from `common.sh` slot variables (`KMS_SLOT_POSTGRES_PORT`,
 
 Always use `kms_server.sh` helpers; never inline server startup:
 
-`kms_start_from_bin` reads `KMS_PORT`, `KMS_URL`, `KMS_LOG_FILE` — set them before calling (as `kms_write_config` does):
+`kms_start_from_bin` reads `KMS_PORT`, `KMS_URL`, `KMS_LOG_FILE`; set them before calling:
 
 ```bash
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
 
 KMS_PORT="$(kms_pick_free_port)"
 WORK_DIR="$(mktemp -d)"
+trap 'kms_stop; rm -rf -- "${WORK_DIR:?}"' EXIT
 cp "${MISE_CONFIG_ROOT}/test_data/configs/server/auth/plain.toml" "${WORK_DIR}/kms.toml"
-KMS_URL="https://127.0.0.1:${KMS_PORT}"
+set_toml_value "${WORK_DIR}/kms.toml" port "${KMS_PORT}"
+KMS_URL="http://127.0.0.1:${KMS_PORT}"
 KMS_LOG_FILE="${WORK_DIR}/kms.log"
 kms_start_from_bin "$(get_kms_bin)" --config "${WORK_DIR}/kms.toml"
 # server PID is in $KMS_PID
