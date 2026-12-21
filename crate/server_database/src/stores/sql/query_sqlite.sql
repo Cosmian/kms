@@ -120,6 +120,10 @@ PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-65536; P
 -- name: enable-wal
 PRAGMA journal_mode=WAL;
 
+-- Read transaction the background checkpointer runs first, so that its connection opens the WAL.
+-- name: read-schema-page
+SELECT count(*) FROM sqlite_schema;
+
 -- Refresh planner statistics; analysis_limit bounds ANALYZE to a sample.
 -- name: optimize-planner
 PRAGMA analysis_limit=1000; PRAGMA optimize=0x10002;

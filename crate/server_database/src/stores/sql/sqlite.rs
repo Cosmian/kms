@@ -110,6 +110,42 @@ impl Connection {
     }
 }
 
+/// Runs a PASSIVE checkpoint on `checkpointer` for each request the writer's WAL hook sends.
+/// The task holds only a `Weak`, so dropping the pool closes every handle, at the latest when
+/// an in-flight checkpoint returns; it ends when the writer (owner of the sender) is dropped.
+fn spawn_checkpointer(
+    checkpointer: &Connection,
+    mut requests: tokio::sync::mpsc::Receiver<()>,
+) -> DbResult<()> {
+    // A connection opened before the switch to WAL (fresh file) only opens the WAL in a read
+    // transaction; without that read the checkpoint is a no-op returning -1 frames.
+    let read_sql = sqlite_query("read-schema-page")?;
+    let conn = Arc::downgrade(&checkpointer.0);
+    tokio::spawn(async move {
+        while requests.recv().await.is_some() {
+            let Some(conn) = conn.upgrade() else { break };
+            // PASSIVE never blocks the writer or readers; a concurrent checkpoint makes it BUSY
+            match Connection(conn)
+                .call(move |c: &mut rusqlite::Connection| {
+                    c.query_row(read_sql, [], |_| Ok(()))?;
+                    c.wal_checkpoint_v2(
+                        Some(rusqlite::MAIN_DB),
+                        rusqlite::wal::CheckpointMode::PASSIVE,
+                    )
+                })
+                .await
+            {
+                Ok((log, _)) if log < 0 => {
+                    tracing::warn!("SQLite WAL checkpoint skipped: database not in WAL mode");
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("SQLite WAL checkpoint failed: {e}"),
+            }
+        }
+    });
+    Ok(())
+}
+
 /// Maps a `rusqlite` error from an object insert, turning a constraint violation into
 /// an "already exists" KMIP error.
 fn map_insert_error(error: rusqlite::Error) -> DbError {
@@ -199,6 +235,9 @@ pub(crate) struct SqlitePool {
     readers: Vec<Connection>,
     /// Round-robin counter for distributing reads across the pool.
     reader_idx: Arc<AtomicUsize>,
+    /// Dedicated connection running the WAL checkpoints the writer requests, so that a commit
+    /// never waits for a checkpoint (see `WAL_CHECKPOINT_FRAMES`). Closed with the pool.
+    _checkpointer: Connection,
     migration_lock_path: PathBuf,
 }
 
@@ -259,7 +298,7 @@ impl SqlitePool {
     ) -> DbResult<(Self, Vec<MigrationStep>)> {
         // Determine reader pool size: default to 2×CPUs capped at 32,
         // matching the MySQL/PostgreSQL backend pool sizing strategy.
-        // Note: total connections = num_readers + 1 (dedicated writer).
+        // Note: total connections = num_readers + 2 (dedicated writer and checkpointer).
         let default_readers: usize = std::thread::available_parallelism()
             .map_or(1, usize::from)
             .saturating_mul(2)
@@ -276,6 +315,39 @@ impl SqlitePool {
             .next()
             .ok_or_else(|| DbError::DatabaseError("Failed to open writer connection".to_owned()))?;
 
+        // Registered before bootstrap so the startup reindex is checkpointed off the writer too.
+        // A WAL hook replaces SQLite's auto-checkpoint on the writer: never set
+        // `PRAGMA wal_autocheckpoint`, it would remove the hook.
+        let (checkpoint_tx, checkpoint_rx) = tokio::sync::mpsc::channel::<()>(1);
+        writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                    c.wal_hook(Some(
+                        move |wal: &mut rusqlite::hooks::Wal, frames: std::ffi::c_int| {
+                            if frames >= WAL_WRITER_CHECKPOINT_FRAMES {
+                                // the commit already happened: an error here must not fail it
+                                if let Err(e) = wal.checkpoint() {
+                                    tracing::debug!("SQLite inline WAL checkpoint failed: {e}");
+                                }
+                            } else if frames >= WAL_CHECKPOINT_FRAMES {
+                                // full: a checkpoint is already pending
+                                checkpoint_tx.try_send(()).ok();
+                            }
+                            Ok(())
+                        },
+                    ))
+                },
+            )
+            .await?;
+        let checkpointer = Self::open_connections(path, 1)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                DbError::DatabaseError("Failed to open checkpointer connection".to_owned())
+            })?;
+        spawn_checkpointer(&checkpointer, checkpoint_rx)?;
+
         // Open the reader connections
         let readers = Self::open_connections(path, num_readers).await?;
 
@@ -285,6 +357,7 @@ impl SqlitePool {
             writer,
             readers,
             reader_idx: Arc::new(AtomicUsize::new(0)),
+            _checkpointer: checkpointer,
             migration_lock_path: PathBuf::from(migration_lock_path),
         };
         let applied = pool.bootstrap(clear_database, target).await?;
@@ -2058,6 +2131,16 @@ impl SqlitePool {
 /// Objects reindexed per query by the startup reconcile.
 const ATTRIBUTE_INDEX_BATCH: i64 = 1000;
 
+/// WAL size (frames) at which the writer asks the checkpointer for a checkpoint: `SQLite`'s
+/// default `wal_autocheckpoint`. With `synchronous=NORMAL` the WAL is fsynced only at a
+/// checkpoint, so the power-loss window stays close to the default: one background checkpoint
+/// later, bounded by `WAL_WRITER_CHECKPOINT_FRAMES`.
+const WAL_CHECKPOINT_FRAMES: std::ffi::c_int = 1000;
+
+/// Backstop: past this WAL size the writer checkpoints inline, bounding the WAL (~16 MiB) if
+/// the checkpointer falls behind or stops.
+const WAL_WRITER_CHECKPOINT_FRAMES: std::ffi::c_int = 4 * WAL_CHECKPOINT_FRAMES;
+
 /// The statements keeping `object_attributes` in step with `objects` (all `'static`, so they
 /// move into the `'static` closures of the connection thread).
 #[derive(Clone, Copy)]
@@ -2553,6 +2636,61 @@ mod tests {
             .await
             .expect("cleared");
         assert!(!cleared.is_ui_session_revoked("new").await.expect("lookup"));
+    }
+
+    /// A commit past `WAL_CHECKPOINT_FRAMES` (but below the inline backstop) is checkpointed by
+    /// the background connection: the pages reach the main database file without any further
+    /// write on the writer.
+    #[tokio::test]
+    async fn test_wal_checkpoint_runs_off_the_writer() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let file = dir.path().join("wal.db");
+        let pool = SqlitePool::instantiate(&file, true, Some(1)).await?;
+        let before = std::fs::metadata(&file)?.len();
+        fill_wal(&pool, 1500).await?;
+        for _ in 0..200 {
+            if std::fs::metadata(&file)?.len() > before {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Err(DbError::DatabaseError(
+            "the WAL was not checkpointed into the database file within 10 s".to_owned(),
+        ))
+    }
+
+    /// Past `WAL_WRITER_CHECKPOINT_FRAMES` the writer checkpoints inside its own commit: the
+    /// pages are in the main database file as soon as the commit returns.
+    #[tokio::test]
+    async fn test_wal_backstop_checkpoints_inline() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let file = dir.path().join("backstop.db");
+        let pool = SqlitePool::instantiate(&file, true, Some(1)).await?;
+        let before = std::fs::metadata(&file)?.len();
+        fill_wal(&pool, 4500).await?;
+        let after = std::fs::metadata(&file)?.len();
+        crate::db_ensure!(
+            after > before,
+            "a 4500-page commit was not checkpointed inline ({before} -> {after} bytes)"
+        );
+        Ok(())
+    }
+
+    /// Commit one transaction of about `pages` pages on the writer.
+    async fn fill_wal(pool: &SqlitePool, pages: u32) -> DbResult<()> {
+        pool.writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                    c.execute_batch("CREATE TABLE wal_fill (b BLOB);")?;
+                    c.execute(
+                        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+                         INSERT INTO wal_fill SELECT zeroblob(3000) FROM n;",
+                        [pages],
+                    )?;
+                    Ok(())
+                },
+            )
+            .await
     }
 
     /// The database file (new or pre-existing) and its migration lock are owner-only.
