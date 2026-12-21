@@ -24,7 +24,7 @@ The lifecycle column is the source of truth for an object's state; the `State` i
 ## Before you upgrade
 
 1. **Stop running instances of the previous version.** Starting a new KMS binary does not stop older KMS nodes that are already connected to the database. Shut down the older instances before starting the new release so they do not write stale records during the upgrade.
-2. **Back up the database while the KMS is stopped.** For SQLite, copy the entire `sqlite_path` directory (`cp -a`). For PostgreSQL, MySQL, MariaDB, Percona XtraDB Cluster, and Redis, take a cold dump or snapshot with your database's backup tool.
+2. **Back up the database while the KMS is stopped.** For SQLite, copy the entire `sqlite_path` directory (`cp -a`). For PostgreSQL, MySQL, MariaDB, Percona XtraDB Cluster, and Redis, take a cold dump or snapshot with your database's backup tool (see [Back up and restore](../backup_restore.md) for the procedures that also give point-in-time recovery).
 
 ## Multiple instances and high availability
 
@@ -59,7 +59,7 @@ To revert to a previous KMS release, stop the new KMS instances, restore your pr
 
 ### Restoring after live traffic
 
-Keys that were revoked (including as compromised) or destroyed after the backup was taken come back `Active` when you restore it. Before reopening client traffic, replay the `Revoke` and `Destroy` operations recorded in the audit log after the backup time.
+Keys that were revoked (including as compromised) or destroyed after the backup was taken come back `Active` when you restore it. Before reopening client traffic, replay the `Revoke` and `Destroy` operations recorded in the audit log after the backup time (see also [After a restore](../backup_restore.md#after-a-restore)).
 
 Keep the audit events in a dedicated audit database, so that restoring the object store never rewinds the audit trail: the [PostgreSQL audit backend](../../configuration/audit-postgresql-backend.md) refuses to start when `--audit-postgres-url` points at the object database.
 

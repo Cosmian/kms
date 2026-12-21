@@ -1,6 +1,6 @@
 ---
 name: kms-test-vector
-description: 'Walk through the full KMS test vector creation workflow: directory, manifest.toml, TTLV steps, vector_runner.rs registration, README count. Use when creating test vectors.'
+description: 'Walk through the full KMS test vector creation workflow: directory, manifest.toml (steps and gating), TTLV steps, generated README. Use when creating test vectors.'
 ---
 
 # KMS Test Vector Creator
@@ -93,24 +93,22 @@ Values captured by an earlier step are referenced as `{{key_id}}` (see `step2_re
 Source payloads from a similar existing vector — never invent key material or algorithm parameters.
 Vectors share one singleton server per backend: never rely on fixed names, tags or UIDs.
 
-## Step 5 — Register in vector_runner.rs
+## Step 5 — Gating in manifest.toml
 
-Inside `mod tests` of `crate/test_kms_server/src/vector_runner.rs`, next to the sibling vectors of the same
-group, copy a neighbour verbatim (including its `#[cfg(feature = ...)]` attribute — currently `non-fips`):
+Nothing to register: `crate/test_kms_server/build.rs` generates one `#[tokio::test]` per vector directory, named
+`test_vec_<path>` where `<path>` is the directory under `test_data/vectors/` with every non-alphanumeric character
+replaced by `_` (`fips/symmetric/aes_create_get` → `test_vec_fips_symmetric_aes_create_get`). Gating is set with
+top-level manifest keys, before the first `[[steps]]`; copy the siblings' keys:
 
-```rust
-#[tokio::test]
-async fn test_vec_<name>() -> Result<(), KmsClientError> {
-    crate::init_test_logging();
-    run_test_vector("test_data/vectors/<path>").await
-}
-```
+- `non_fips = true`: runs only with `--features non-fips` (implied for vectors under `non-fips/`);
+- `fips_only = true`: runs only without it (the vector asserts a FIPS refusal);
+- `ignore = "<reason>"`: generated with `#[ignore]`.
 
 ## Step 6 — Run and Verify
 
 ```bash
-# same --features as the neighbouring tests
-cargo test -p test_kms_server --features non-fips test_vec_<name>
+# --features non-fips when the manifest sets non_fips or the vector is under non-fips/
+cargo test -p test_kms_server --features non-fips test_vec_<path>
 ```
 
 If the test fails: check the request JSON against a passing similar vector, and read
@@ -129,7 +127,7 @@ The vector lives in the `test_data` submodule: commit it there first, then the g
 - [ ] Directory created: `test_data/vectors/<category>/<name>/` (sibling of the closest existing vector)
 - [ ] `manifest.toml` written with `name`, `[[steps]]` (`operation`, `request`, `assert_*`, `capture`)
 - [ ] Request JSON files are bare payloads sourced from real vectors, using `{{var}}` for captured values
-- [ ] `test_vec_<name>` added to `crate/test_kms_server/src/vector_runner.rs` with the neighbours' `cfg`
-- [ ] `cargo test -p test_kms_server --features non-fips test_vec_<name>` passes
+- [ ] Gating set in `manifest.toml` when needed (`non_fips`, `fips_only`, `ignore`); `build.rs` generates the test
+- [ ] `cargo test -p test_kms_server --features non-fips test_vec_<path>` passes
 - [ ] `mise run docs:sync-vectors` run and README staged
 - [ ] Vector committed in the `test_data` submodule, then the gitlink
