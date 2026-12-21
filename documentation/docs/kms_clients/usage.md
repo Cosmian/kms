@@ -33,6 +33,7 @@ Commands:
   login          Login to the KMS server identity provider.
   logout         Logout from the Identity Provider
   hash           Hash arbitrary data.
+  inventory      Export the inventory of the keys and certificates managed by the KMS
   mac            MAC utilities: compute or verify a MAC value.
   rng            RNG utilities: retrieve random bytes or seed RNG
   server         Server-related commands
