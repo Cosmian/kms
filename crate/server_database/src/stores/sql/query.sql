@@ -427,9 +427,12 @@ CREATE TABLE IF NOT EXISTS gcm_invocations (
 DELETE FROM gcm_invocations;
 
 -- HSM keys (uid hsm::...) have no row in objects: their counters stay.
+-- NOT EXISTS, not NOT IN: PostgreSQL stops hashing the NOT IN subquery beyond work_mem, which
+-- makes the purge quadratic on large databases.
 -- name: purge-orphan-gcm-invocations
 DELETE FROM gcm_invocations
-WHERE object_id NOT LIKE 'hsm::%' AND object_id NOT IN (SELECT id FROM objects);
+WHERE object_id NOT LIKE 'hsm::%'
+  AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.id = gcm_invocations.object_id);
 
 -- name: reserve-gcm-invocations
 INSERT INTO gcm_invocations (object_id, count) VALUES ($1, $2)
@@ -537,17 +540,52 @@ WHERE e.object_id = $1
 
 -- Reconcile state information written by an older KMS without the derive trigger: append missing
 -- phases or compromise status, including a baseline when no live event remains.
+-- Set-based form of `kms_state_join(kms_effective_state(id), state) IS DISTINCT FROM
+-- kms_effective_state(id)`: the join keeps the highest phase and ORs the compromise status.
 -- name: backfill-object-state-events
-WITH observed AS MATERIALIZED (
-    SELECT id, kms_effective_state(id) AS effective_state FROM objects WHERE state IS NOT NULL
+WITH live AS (
+    SELECT e.object_id,
+           max(kms_state_phase(e.state)) AS phase,
+           bool_or(e.state IN ('Compromised', 'Destroyed_Compromised')) AS compromised
+    FROM object_state_events e
+    WHERE NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
+    GROUP BY e.object_id
 )
 INSERT INTO object_state_events (event_id, object_id, state, object, wrapping_key_id)
 SELECT gen_random_uuid(), o.id, o.state,
        CASE WHEN o.state IN ('Destroyed', 'Destroyed_Compromised') THEN o.object END,
        CASE WHEN o.state IN ('Destroyed', 'Destroyed_Compromised') THEN o.wrapping_key_id END
 FROM objects o
-JOIN observed e ON e.id = o.id
-WHERE kms_state_join(e.effective_state, o.state) IS DISTINCT FROM e.effective_state;
+LEFT JOIN live l ON l.object_id = o.id
+WHERE o.state IS NOT NULL
+  AND (l.object_id IS NULL
+       OR kms_state_phase(o.state) > l.phase
+       OR (o.state IN ('Compromised', 'Destroyed_Compromised') AND NOT l.compromised));
+
+-- True when this node already runs the lifecycle triggers and functions installed from the
+-- batch whose text is $1: all three triggers ENABLE ALWAYS, the join functions present, the
+-- legacy guard gone, and the batch fingerprint on `trg_objects_state_derive`. Every release
+-- re-creates that trigger, which erases the comment, so another release's batch never matches.
+-- name: select-object-state-event-log-current
+SELECT coalesce(
+    (SELECT count(*) FROM pg_trigger t
+     WHERE t.tgenabled = 'A'
+       AND ((t.tgrelid = to_regclass('objects') AND t.tgname = 'trg_objects_state_derive')
+         OR (t.tgrelid = to_regclass('object_state_events')
+             AND t.tgname = 'trg_object_state_events_apply')
+         OR (t.tgrelid = to_regclass('object_state_event_tombstones')
+             AND t.tgname = 'trg_object_state_event_tombstones_apply'))) = 3
+    AND to_regprocedure('kms_state_phase(text)') IS NOT NULL
+    AND to_regprocedure('kms_state_join(text,text)') IS NOT NULL
+    AND to_regprocedure('kms_effective_state(varchar)') IS NOT NULL
+    AND to_regprocedure('objects_state_monotonic_guard()') IS NULL
+    AND (SELECT obj_description(t.oid, 'pg_trigger') FROM pg_trigger t
+         WHERE t.tgrelid = to_regclass('objects') AND t.tgname = 'trg_objects_state_derive')
+        = encode(sha256(convert_to($1::text, 'UTF8')), 'hex'),
+    false);
+
+-- name: mark-object-state-event-log
+SELECT kms_object_state_log_mark(encode(sha256(convert_to($1::text, 'UTF8')), 'hex'));
 
 -- Events and tombstones of objects deleted by an older KMS (downgrade or rolling restart).
 -- name: purge-orphan-object-state-event-tombstones

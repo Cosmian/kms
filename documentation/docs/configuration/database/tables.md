@@ -332,11 +332,13 @@ This procedure addresses the lifecycle triggers only; it does not establish comp
 3. Start the older release. This procedure does not bypass a newer-version refusal in a binary that implements that check.
 4. Before returning to this release, stop every older node again and let replication catch up. Startup reinstalls the triggers and appends missing state information from `objects`, including a Destroyed payload snapshot.
 
+Startup re-creates the triggers and their functions only when one of the three triggers is missing or not `ENABLE ALWAYS`, a function is missing, the legacy `objects_state_monotonic_guard()` function is present, or the comment on `trg_objects_state_derive` is not the SHA-256 of this release's trigger definitions. This release writes that comment after installing the triggers, through the `kms_object_state_log_mark(text)` function, and adds the `kms_state_phase(text)` function. An older release ignores both functions and its own install re-creates `trg_objects_state_derive` without the comment, so the next start of this release reinstalls its definitions. The check reads the catalog of the node the KMS is connected to: triggers and functions are not replicated by default.
+
 **Limits.** Reconciliation preserves the join, not an arbitrary replacement: a state lowered by the older release (such as batch UNDO) cannot override surviving events. Do not delete and recreate an object with the same UID during the downgrade.
 
 If a UID is reused, surviving events can override the replacement object's state or payload. The older release's `clear_database` does not remove this risk. Use a tested backup/restore plan for these cases.
 
-The startup scan evaluates the surviving event join for every object. Its cost grows with the object and event counts; events are not compacted.
+The startup reconcile is one set-based pass over `objects` and the surviving events: its cost grows linearly with the object and event counts, and events are not compacted. Each startup step that scans data logs its duration at INFO (`PostgreSQL startup step done`), as do the trigger check (`PostgreSQL lifecycle triggers up to date` or `installed`) and the whole schema check (`PostgreSQL schema ensured`).
 
 ## `crls`
 
@@ -427,7 +429,10 @@ backend (non-FIPS builds only) keeps the count in `gcm_invocations::<uid>` keys 
 AES-GCM invocations, so after upgrading again the count under-reports those invocations: rekey
 AES-GCM keys that were used heavily while downgraded. An older KMS also deletes keys without
 deleting their counters; the upgraded server removes counters whose object no longer exists at
-every startup. To remove the counters manually, run `DROP TABLE gcm_invocations;` (SQL) or
+every startup. That purge does not rescan `objects` for each counter: on PostgreSQL and SQLite it
+is an anti-join (`NOT EXISTS`), whatever the `work_mem` setting; on MySQL and MariaDB it probes a
+keyed copy of the object UIDs, materialized once in binary collation. To remove the counters
+manually, run `DROP TABLE gcm_invocations;` (SQL) or
 `redis-cli --scan --pattern 'gcm_invocations::*' | xargs -r redis-cli DEL` (Redis).
 
 ## `derivation_reservations`
