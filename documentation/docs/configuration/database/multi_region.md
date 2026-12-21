@@ -67,11 +67,21 @@ database and is not part of this replication.
 | Table (PostgreSQL) | Replicated by Spock | Why |
 | ------------------ | ------------------- | --- |
 | `objects`, `tags`, `read_access`, `parameters` | Yes | Object store, last-update-wins |
+| `object_attributes` | Yes | Locate index derived from the object, rows keyed by object UID; added in this release, see the upgrade step below |
 | `object_state_events`, `object_state_event_tombstones` | Yes | Insert-only lifecycle log (see [Object-state conflict merge](#object-state-conflict-merge)) |
 | `crypto_officer_activations`, `crls` | Yes | Written by the leader region, read by every region |
 | `gcm_invocations` | Yes, with delta-apply | The AES-GCM counts of the regions add up |
 | `ui_session_revocations` | Yes | A Web UI logout is honored by every region |
+| `derivation_reservations` | Yes | A NIST800-108-C derivation made in one region is refused in the others |
 | `cluster_nodes` | **No** | Heartbeats and elected leader are per region |
+
+**Existing deployments.** `repset_add_all_tables` ran when the replication was set up, so `object_attributes`, created by the first start of this release, is not replicated until you run, on every node:
+
+```sql
+SELECT spock.repset_add_table('default', 'object_attributes');
+```
+
+Until then `mr_guard_replication_set_complete` fails and a Locate on custom attributes does not see the objects created in the other regions. Replication is asynchronous: an object just created in another region may not be found by its custom attributes for the replication lag.
 
 `kms_migration_lock` and `kms_cron_locks` exist on MySQL only. The full list and the purpose of each table is in
 [Database tables](tables.md).
@@ -145,11 +155,13 @@ Three rules shape everything else:
 | Data | Written by | Convergence |
 | ---- | ---------- | ----------- |
 | Object payload, attributes, tags | any region | Whole-row last-update-wins (Spock `last_update_wins`) |
+| Disabled flag (`x-cosmian-disabled`, `_disabled` tag) | any region | Part of the object row: whole-row last-update-wins; a disable and an enable of one key racing across regions keeps the later commit |
 | Object lifecycle `State` | any region | Deterministic join over an insert-only event log (see below) |
 | Grants (`read_access`) | any region | Whole-row last-update-wins; a concurrent grant and revoke on the same object and user can drop one side |
 | CRLs (`crls`) | leader only | Replicated to followers, which serve it from the public CDP endpoint |
 | Ceremony activations | leader only | Replicated; a mismatched `ceremony_secret` fails secure |
 | AES-GCM invocation counts (`gcm_invocations`) | any region | Replicated and merged by delta-apply, so the counts of the regions add up |
+| NIST800-108-C derivation reservations (`derivation_reservations`) | any region | Insert-only rows keyed by the derivation; during the replication lag two regions can derive the same key once each, then the identical rows converge |
 | Node heartbeats (`cluster_nodes`) | every region, for its own nodes | **Not replicated**: each region lists its own nodes only |
 
 The replicated tables carry real primary keys, created automatically and idempotently at startup
@@ -251,7 +263,9 @@ ALTER TABLE gcm_invocations ALTER COLUMN count
 On an existing deployment upgraded to a release that adds the `ui_session_revocations` table (Web UI logout
 revocation), `repset_add_all_tables` has already run: add the new table on every node with
 `SELECT spock.repset_add_table('default', 'ui_session_revocations');`, otherwise a logout in one region is not
-seen by the others.
+seen by the others. Likewise for the `derivation_reservations` table (HSM key derivation):
+`SELECT spock.repset_add_table('default', 'derivation_reservations');`, otherwise a derivation made in one region
+can be made again in another.
 
 ## Leader region failover
 
@@ -375,6 +389,12 @@ which the KMS already retries, so there is no last-update-wins merge to guard ag
 Operating notes:
 
 - Point all the KMS nodes of a region at the **same** database node, and run an arbitrator (`garbd`) in a third site.
+- Start the KMS servers of different regions one after the other when you can. Two servers that start at the same
+  time on two Galera nodes can make one of them stop with `ERROR 1213 (40001): Deadlock found when trying to get lock`,
+  while both create the schema and record the database version. The error is transient: the second start succeeds, so
+  run the server under a supervisor that restarts it (the packaged systemd unit has `Restart=on-failure` and
+  `RestartSec=3s`, and Kubernetes restarts a failed pod). It is most likely on an empty database or with a high latency
+  between the Galera nodes. A script or a CI job that starts several regions at once must tolerate one restart.
 - Scheduled jobs: Percona XtraDB Cluster in strict mode (and MariaDB Galera) refuses `GET_LOCK`. The KMS then takes a
   committed lease on a row of `kms_cron_leases` (300 seconds, renewed every 100 seconds while the job runs, on the clock of the database
   node: keep the nodes NTP-synchronised), which Galera replicates: a job runs once across the cluster. A rolling upgrade from a release before 6.0 is

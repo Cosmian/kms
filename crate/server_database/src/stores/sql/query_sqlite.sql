@@ -94,6 +94,11 @@ ALTER TABLE objects ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
 -- name: add-column-co-activated-by
 ALTER TABLE crypto_officer_activations ADD COLUMN activated_by VARCHAR(255);
 
+-- SQLite has no `id` column on this table (the PostgreSQL query sets a random one).
+-- name: insert-crypto-officer-activation
+INSERT INTO crypto_officer_activations (sealed_record, activated_by)
+        VALUES ($1, $2);
+
 -- name: exists-object
 SELECT 1 FROM objects WHERE id=$1 LIMIT 1;
 
@@ -120,6 +125,10 @@ PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-65536; P
 -- name: enable-wal
 PRAGMA journal_mode=WAL;
 
+-- Read transaction the background checkpointer runs first, so that its connection opens the WAL.
+-- name: read-schema-page
+SELECT count(*) FROM sqlite_schema;
+
 -- Refresh planner statistics; analysis_limit bounds ANALYZE to a sample.
 -- name: optimize-planner
 PRAGMA analysis_limit=1000; PRAGMA optimize=0x10002;
@@ -131,3 +140,6 @@ CREATE TABLE IF NOT EXISTS cluster_nodes (
     last_heartbeat  INTEGER NOT NULL,
     is_leader       INTEGER NOT NULL DEFAULT 0
 );
+
+-- name: select-object-version-for-update
+SELECT version FROM objects WHERE id = $1;

@@ -9,14 +9,17 @@
 
 # Runs the external KMIPKit verification battery (`kmipkit-verify`) against a locally-built KMS over
 # binary TTLV on a mutual-TLS socket, TTLV over HTTPS and JSON over HTTPS, for KMIP 2.0 and 2.1.
-# The battery exits 0 whatever the server supports: the task fails only when the run cannot complete
-# or leaves objects on the server. Compare the report with the 5.30.0 baseline by hand.
+# The battery exits 0 whatever the server supports. The task fails when the run cannot complete,
+# leaves objects on the server, or when a row marked OK (or FLEX) in
+# .mise/scripts/test/kmipkit/expected.tsv is no longer measured so (compare.sh). A fix that makes a
+# FAIL row pass is printed as IMPROVED: flip that row in expected.tsv in the same PR.
 
 set -euo pipefail
 
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_build.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/openssl.sh"
 
 kms_init_env "${usage_variant:-non-fips}" "${usage_link:-static}"
 setup_test_logging
@@ -24,8 +27,8 @@ REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"
 [ "$VARIANT" = non-fips ] || skip_test "non-fips only"
 
 KMIPKIT_URL="https://github.com/garaguv/KMIPKit.git"
-# tag rust-v0.4.0; to bump, move the pin to a newer rust-v* tag SHA
-KMIPKIT_SHA="afeb4ed0e5ad36b7aee945f6ab2b6a2f61c8cacb"
+# tag rust-v1.0.1; to bump, move the pin to a newer rust-v* tag SHA
+KMIPKIT_SHA="fb2c105fe6145e9a26d86c0e88cabb49ffd2dafe"
 
 require_cmd git
 require_cmd cargo
@@ -109,10 +112,15 @@ REPORT_DIR="$(get_cargo_target_dir)/kmipkit-report"
 rm -rf "${REPORT_DIR}"
 mkdir -p "${REPORT_DIR}"
 
+# KMIPKit skips the TLS rows its OpenSSL lacks (X25519MLKEM768 needs >= 3.5): link this workspace's
+# OpenSSL so the result does not depend on the runner's system OpenSSL.
+openssl_non_fips_prefix
+
 print_status "Running kmipkit-verify..."
 if ! (cd "${KMIPKIT_DIR}" &&
   RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "${REPO_ROOT}/rust-toolchain.toml")" \
-    CARGO_TARGET_DIR="$(get_cargo_target_dir)/kmipkit" \
+  CARGO_TARGET_DIR="$(get_cargo_target_dir)/kmipkit" \
+  OPENSSL_DIR="${OPENSSL_NON_FIPS_PREFIX}" OPENSSL_STATIC=1 \
     cargo run --locked --release -p kmipkit-verify -- \
     --host 127.0.0.1 --server-name localhost --tls-port "${KMIP_PORT}" --https-port "${HTTP_PORT}" \
     --ca "${CERTS_DIR}/ca.crt" --cert "${CERTS_DIR}/client.crt" --key "${CERTS_DIR}/client.key" \
@@ -123,4 +131,7 @@ if ! (cd "${KMIPKIT_DIR}" &&
   print_error "kmipkit-verify failed"
 fi
 sed -n '/^| Configuration |/,/^| \*\*Total/p' "${REPORT_DIR}/cosmian-kms-local-results.md"
-print_success "KMIPKit verification report: ${REPORT_DIR}/cosmian-kms-local-results.md"
+print_status "KMIPKit verification report: ${REPORT_DIR}/cosmian-kms-local-results.md"
+bash "${REPO_ROOT}/.mise/scripts/test/kmipkit/compare.sh" \
+  "${REPORT_DIR}/cosmian-kms-local-results.md" "${REPO_ROOT}/.mise/scripts/test/kmipkit/expected.tsv"
+print_success "KMIPKit results match the expected baseline"

@@ -53,6 +53,8 @@ agents when editing matching file types (`applyTo` in each file's YAML frontmatt
 | `database-replication.instructions.md` | `crate/server_database/**`, `crate/interfaces/src/stores/**`, `**/*.sql` |
 | `diagrams.instructions.md` | `documentation/docs/**/diagrams/*.svg`, `documentation/diagram-kit/**`, `.mise/scripts/bench/architecture/*.svg` |
 | `ship-branch.instructions.md` | `.github/skills/ship-branch/**`, `.github/skills/ci-fix/**`, `.github/skills/issue-workflow/**` |
+| `rebase-develop.instructions.md` | `.github/skills/rebase-develop/**` |
+| `algorithm-docs.instructions.md` | `documentation/docs/hsm_support/algorithm_support.md`, `documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms.md`, `crate/hsm/**/*.rs`, `crate/crypto/src/**/*.rs` |
 
 ---
 
@@ -81,6 +83,7 @@ No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds Open
 ## Cardinal coding rules
 
 - No `.unwrap()` in production code — use `?` propagation.
+- Every vendor attribute name (a `VENDOR_ATTR_*` constant or an `x-cosmian-*` name) has a row in `documentation/docs/kmip_support/vendor_attributes.md` (8 columns, in the section of its feature); the `check-vendor-attributes` hook and sync rule 4.14 enforce it.
 - `#[cfg(feature = "non-fips")]` on a function, module, `impl`, struct field, enum variant or match arm; never on statements/blocks inside a function body, never `cfg!(..)` at runtime.
 - Every `unsafe` block requires a `// SAFETY:` comment.
 - Zero Clippy warnings and zero clippy suppressions in non-test source; tests may use only `#[expect(<lint>, reason = "…")]` — fix the lint instead (see `rust.instructions.md` § Clippy and lint suppression; idioms: `.github/skills/rust-best-practices/SKILL.md`).
@@ -129,6 +132,7 @@ branch again; never rewrite shared history. Applies to every branch.
 | `/kms-test-config` | When a test/script needs a KMS or Auth Verifier config — reuse/create complete fixtures in `test_data` |
 | `/kms-db-compat` | When a change touches crate/server_database/, *.sql or persisted KMIP types — upgrade/downgrade (N-1) verdict per change |
 | `/kms-docs-verify` | After writing/editing documentation — verify ckms commands, flags, env vars, config keys, versions, links against the code |
+| `/ai-docs-audit` | After changing AI instructions or skills (sync rule 4.23) — contradictions, stale facts vs code, drift, duplicates, trigger overlap, bloat |
 | `/rust-review-all` | **Full Rust quality gate** — KMS Caveman first, then applicable reviews and reports in `./review-YYYY-MM-DD/` (report schema: `.github/skills/shared/orchestrator-contract.md` §4) |
 | `/kms-caveman [path]` | One read-only mechanical Rust triage pass before deeper Rust reviews; also the dedicated panic/brutal-exit scan. Not a substitute for semantic or security review |
 | `/meta-security` | **Comprehensive security audit** — orchestrates all 4 security skills |
@@ -147,6 +151,7 @@ branch again; never rewrite shared history. Applies to every branch.
 | `/threat-model` | STRIDE-A threat model |
 | `/ci-fix` | Fix CI failures for a supplied run/job URL, HEAD, or the last nightly on develop (`/ci-fix nightly`); reruns lost hosted runners |
 | `/ship-branch` | Local changes → branch → commit (hooks on, fixed at the cause) → push → pull request → follow and fix CI until green |
+| `/rebase-develop` | Update the branch from `origin/develop` (backup, rebase, resolve, build, test); never force-pushes |
 | `/docs-diagrams` | Introduction SVG diagram + sequence diagrams for every mdBook page; `check_svg_diagrams.py --coverage` lists the gaps |
 
 ## Automatic skill routing
@@ -159,6 +164,7 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 | `/ci-fix` | `\b(fix\|repair)\s+(the\s+)?ci\b` |
 | `/ci-fix` | `\bnightly\b.*\b(ci\|builds?\|runs?\|failures?)\b` |
 | `/ship-branch` | `\b(ship\s+(this\|the\s+branch\|my\s+changes)\|(create\|make\|new)\s+(a\s+)?(git\s+)?branch\b.*\bcommit\b.*\bpush\b)` |
+| `/rebase-develop` | `\b(rebase\s+(on\s+\|onto\s+)?(origin/)?develop\|update\s+(the\s+\|my\s+)?branch\s+from\s+develop\|git\s+rebase\s+-i)` |
 | `/issue-workflow` | `github\.com/Cosmian/kms/issues/\d+` |
 | `/issue-workflow` | `\b(resolve\|fix\|implement)\s+(github\s+)?issue\s+#?\d+` |
 | `/kms-pr-description` | `\bpr description\b` |
@@ -176,6 +182,7 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 | `/kms-db-compat` | `\b(database\|db\|schema)\s+(upgrade\|migration)\b` |
 | `/kms-db-compat` | `\b(multi[- ]region\|spock\|galera\|pgedge\|cluster mode\|replication set)\b` |
 | `/adr` | `\barchitectural decision record\b` |
+| `/ai-docs-audit` | `\b(prompt[- ]audit\|audit\s+(the\s+)?(ai\s+)?(instructions\|skills\|prompts\|skill files))\b` |
 
 ## Credit-Saving Strategies
 

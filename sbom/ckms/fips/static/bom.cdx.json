@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:ebeef588-c8c2-44b1-b6d0-c755e16358e2",
+  "serialNumber": "urn:uuid:7fe2d6f3-71be-4546-9900-89c6822ab99c",
   "metadata": {
-    "timestamp": "2026-12-17T01:15:15.821859+00:00",
+    "timestamp": "2026-12-21T01:13:45.274260+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,19 +24,19 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/jwa71cn7a3y61gmgir16id08ic6qm719-cosmian-kms-cli-5.30.0.drv",
+      "bom-ref": "/nix/store/n86460mw2qkngpzcvzlm26cxdby8ch28-cosmian-kms-cli-5.31.0.drv",
       "name": "cosmian-kms-cli",
-      "version": "5.30.0",
-      "purl": "pkg:nix/cosmian-kms-cli@5.30.0",
-      "cpe": "cpe:2.3:a:cosmian-kms-cli:cosmian-kms-cli:5.30.0:*:*:*:*:*:*:*",
+      "version": "5.31.0",
+      "purl": "pkg:nix/cosmian-kms-cli@5.31.0",
+      "cpe": "cpe:2.3:a:cosmian-kms-cli:cosmian-kms-cli:5.31.0:*:*:*:*:*:*:*",
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/z5c4kdbl1al2hzg8h7pv7b0vdv8wj9hr-cosmian-kms-cli-5.30.0"
+          "value": "/nix/store/j826xn2a0xbivzsxwhj6lbmfvn0a08jr-cosmian-kms-cli-5.31.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/jwa71cn7a3y61gmgir16id08ic6qm719-cosmian-kms-cli-5.30.0.drv"
+          "value": "/nix/store/n86460mw2qkngpzcvzlm26cxdby8ch28-cosmian-kms-cli-5.31.0.drv"
         }
       ]
     },
@@ -23797,17 +23797,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/knip@6.54.0",
+      "bom-ref": "pkg:npm/knip@6.55.0",
       "name": "knip",
-      "version": "6.54.0",
-      "purl": "pkg:npm/knip@6.54.0",
+      "version": "6.55.0",
+      "purl": "pkg:npm/knip@6.55.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:knip:knip:6.54.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:knip:knip:6.55.0:*:*:*:*:*:*:*",
       "group": "knip",
       "supplier": {
         "name": "knip"
@@ -24535,17 +24535,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/playwright@1.65.2",
+      "bom-ref": "pkg:npm/playwright@1.66.0",
       "name": "playwright",
-      "version": "1.65.2",
-      "purl": "pkg:npm/playwright@1.65.2",
+      "version": "1.66.0",
+      "purl": "pkg:npm/playwright@1.66.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:microsoft:playwright:1.65.2:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:microsoft:playwright:1.66.0:*:*:*:*:*:*:*",
       "group": "microsoft",
       "supplier": {
         "name": "microsoft"
@@ -24553,17 +24553,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/playwright-core@1.65.2",
+      "bom-ref": "pkg:npm/playwright-core@1.66.0",
       "name": "playwright-core",
-      "version": "1.65.2",
-      "purl": "pkg:npm/playwright-core@1.65.2",
+      "version": "1.66.0",
+      "purl": "pkg:npm/playwright-core@1.66.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:playwright-core:playwright-core:1.65.2:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:playwright-core:playwright-core:1.66.0:*:*:*:*:*:*:*",
       "group": "playwright-core",
       "supplier": {
         "name": "playwright-core"
@@ -26983,17 +26983,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/vite@7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)",
+      "bom-ref": "pkg:npm/vite@7.3.8(@types/node@25.9.13)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)",
       "name": "vite",
-      "version": "7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)",
-      "purl": "pkg:npm/vite@7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)",
+      "version": "7.3.8(@types/node@25.9.13)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)",
+      "purl": "pkg:npm/vite@7.3.8(@types/node@25.9.13)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:vitejs:vite:7.3.8__types_node_25.9.12__jiti_2.7.0__lightningcss_1.33.0__yaml_2.9.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:vitejs:vite:7.3.8__types_node_25.9.13__jiti_2.7.0__lightningcss_1.33.0__yaml_2.9.1:*:*:*:*:*:*:*",
       "group": "vitejs",
       "supplier": {
         "name": "vitejs"
@@ -27019,17 +27019,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/vitest@5.1.2(@types/node@25.9.12)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
+      "bom-ref": "pkg:npm/vitest@5.1.2(@types/node@25.9.13)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.13)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
       "name": "vitest",
-      "version": "5.1.2(@types/node@25.9.12)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
-      "purl": "pkg:npm/vitest@5.1.2(@types/node@25.9.12)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
+      "version": "5.1.2(@types/node@25.9.13)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.13)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
+      "purl": "pkg:npm/vitest@5.1.2(@types/node@25.9.13)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.13)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:vitest.dev:vitest:5.1.2__types_node_25.9.12__jsdom_26.1.0__vite_7.3.8__types_node_25.9.12__jiti_2.7.0__lightningcss_1.33.0__yaml_2.9.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:vitest.dev:vitest:5.1.2__types_node_25.9.13__jsdom_26.1.0__vite_7.3.8__types_node_25.9.13__jiti_2.7.0__lightningcss_1.33.0__yaml_2.9.1:*:*:*:*:*:*:*",
       "group": "vitest.dev",
       "supplier": {
         "name": "vitest.dev"
@@ -27308,7 +27308,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/jwa71cn7a3y61gmgir16id08ic6qm719-cosmian-kms-cli-5.30.0.drv"
+      "ref": "/nix/store/n86460mw2qkngpzcvzlm26cxdby8ch28-cosmian-kms-cli-5.31.0.drv"
     }
   ],
   "vulnerabilities": []

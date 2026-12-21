@@ -6,7 +6,7 @@ This page explains why HSM keysets work the way they do. The rules themselves ar
 
 ## Why the token carries the keyset state
 
-A SQL key stores its rotation state in KMIP attributes (`x-rotate-name`, `x-rotate-generation`, `x-rotate-interval`, …) next to the key in the database. An HSM key has no such place: a PKCS#11 object exposes a fixed set of attributes (`CKA_CLASS`, `CKA_KEY_TYPE`, `CKA_ID`, `CKA_LABEL`, `CKA_START_DATE`, `CKA_END_DATE`, …), and the KMS keeps no database row for it.
+A SQL key stores its rotation state in the KMIP rotation attributes (`Rotate Name`, `Rotate Generation`, `Rotate Interval`, …) next to the key in the database. An HSM key has no such place: a PKCS#11 object exposes a fixed set of attributes (`CKA_CLASS`, `CKA_KEY_TYPE`, `CKA_ID`, `CKA_LABEL`, `CKA_START_DATE`, `CKA_END_DATE`, …), and the KMS keeps no database row for it.
 
 `CKA_LABEL`, a free text field, fits the need: it carries the keyset name, the generation, the head marker and the rotation schedule (interval and anchor day), next to the key's tags. `CKA_START_DATE` and `CKA_END_DATE` are not used for that: they hold the KMIP Activation and Deactivation Dates of the key.
 

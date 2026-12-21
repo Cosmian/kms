@@ -160,12 +160,12 @@ pub struct KMS {
     /// All configured HSM instances, in the same order as `params.hsm_instances`.
     pub(crate) hsm_instances: Vec<Arc<dyn HSM + Send + Sync>>,
 
-    /// Monotonically increasing CRL sequence counter (RFC 5280 §5.2.3).
+    /// Per-node floor of the CRL Number (RFC 5280 §5.2.3).
     ///
-    /// Seeded on startup from `max(unix_timestamp, db_max_crl_number + 1)` so
-    /// that CRL Numbers are strictly greater than any previously issued number
-    /// across server restarts.  The `fetch_add` ensures uniqueness even when
-    /// two CRLs are generated within the same second.
+    /// Seeded on startup from `max(unix_timestamp, db_max_crl_number + 1)`. It alone
+    /// is not enough when several nodes share a database: `generate_crl` also takes
+    /// the highest stored CRL Number + 1 at every generation and raises this counter
+    /// to it before `fetch_add`, so numbers never go below it and stay unique per node.
     pub(crate) crl_counter: Arc<AtomicU64>,
 
     /// Unified cryptographic RNG for all KMS operations.
@@ -290,6 +290,10 @@ impl KMS {
         })?;
 
         let metrics = Self::create_otel_metrics(&server_params)?;
+        if let Some(m) = &metrics {
+            // The region role is static: a gauge keeps its last value between exports.
+            m.update_region_leader(server_params.region_role == RegionRole::Leader);
+        }
         let db_otel_recorder: Option<Arc<dyn DbMetricsRecorder>> =
             metrics.as_ref().map(|m| -> Arc<dyn DbMetricsRecorder> {
                 m.clone() // Arc clones are cheap

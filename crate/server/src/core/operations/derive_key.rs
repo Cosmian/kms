@@ -46,6 +46,7 @@ use crate::{
     core::{
         KMS,
         operations::{
+            disable_key::ensure_enabled,
             key_ops::crypto_op::ObjectLifecycleExt,
             mac::{compute_hmac, hmac_algorithm_to_hashing},
             work_budget::run_cpu_heavy,
@@ -97,6 +98,12 @@ pub(crate) async fn derive_key(
         DerivationMethod::Asymmetric_Key => kms_bail!(KmsError::NotSupported(
             "DeriveKey: asymmetric derivation is not supported in FIPS mode".to_owned(),
         )),
+        DerivationMethod::NIST800_108C => {
+            Box::pin(super::derive_key_hsm::derive_key_nist800_108c(
+                kms, request, user,
+            ))
+            .await
+        }
         _ => kms_bail!(KmsError::Kmip21Error(
             ErrorReason::Feature_Not_Supported,
             format!(
@@ -213,6 +220,7 @@ async fn derive_key_symmetric(
     }
 
     // Table 207 / §3.31: only Active objects may be used to derive keys.
+    ensure_enabled(&base_key_owm)?;
     base_key_owm.check_process_window()?;
     let base_state = base_key_owm.effective_state();
     if base_state != State::Active {
@@ -505,6 +513,8 @@ async fn derive_key_asymmetric(
         )
     })?;
 
+    ensure_enabled(&private_owm)?;
+    ensure_enabled(&peer_owm)?;
     private_owm.check_process_window()?;
     peer_owm.check_process_window()?;
 
@@ -684,7 +694,7 @@ fn decrement_usage_limits_in_attributes(attributes: &mut Attributes, data_len: u
     }
 }
 
-fn requested_derived_object_id(attributes: &Attributes) -> String {
+pub(super) fn requested_derived_object_id(attributes: &Attributes) -> String {
     attributes
         .unique_identifier
         .as_ref()

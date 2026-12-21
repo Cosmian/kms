@@ -46,24 +46,17 @@ pub struct DecryptAction {
 impl DecryptAction {
     pub async fn run(&self, kms_rest_client: KmsClient) -> KmsCliResult<()> {
         // Read the file(s) to decrypt
-        let (cryptographic_algorithm, data) = if self.input_files.len() > 1 {
-            (
-                CryptographicAlgorithm::CoverCryptBulk,
-                read_bytes_from_files_to_bulk(&self.input_files).with_context(
-                    || "Cannot read bytes from encrypted files to LEB-serialize them",
-                )?,
-            )
+        let is_bulk = self.input_files.len() > 1;
+        let data = if is_bulk {
+            read_bytes_from_files_to_bulk(&self.input_files)
+                .with_context(|| "Cannot read bytes from encrypted files to bulk-serialize them")?
         } else {
             let first_file = self
                 .input_files
                 .first()
                 .context("No input files provided")?;
-            (
-                CryptographicAlgorithm::CoverCrypt,
-                read_bytes_from_file(first_file).with_context(
-                    || "Cannot read bytes from encrypted files to LEB-serialize them",
-                )?,
-            )
+            read_bytes_from_file(first_file)
+                .with_context(|| "Cannot read bytes from the encrypted file")?
         };
 
         // Recover the unique identifier or set of tags
@@ -79,7 +72,7 @@ impl DecryptAction {
                 .as_deref()
                 .map(|s| s.as_bytes().to_vec()),
             Some(CryptographicParameters {
-                cryptographic_algorithm: Some(cryptographic_algorithm),
+                cryptographic_algorithm: Some(CryptographicAlgorithm::CoverCrypt),
                 ..Default::default()
             }),
         );
@@ -95,7 +88,7 @@ impl DecryptAction {
         let cleartext = decrypt_response.data.context("The plain data are empty")?;
 
         // Write the decrypted files
-        if cryptographic_algorithm == CryptographicAlgorithm::CoverCryptBulk {
+        if is_bulk {
             write_bulk_decrypted_data(&cleartext, &self.input_files, self.output_file.as_ref())?;
         } else {
             let first_file = self

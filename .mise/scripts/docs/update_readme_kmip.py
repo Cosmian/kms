@@ -63,6 +63,28 @@ SPEC_FILES = {
     '3.0': 'v3.0/kmip-spec-v3.0-csd01.html',
 }
 
+# The items of the KMIP 2.x "Certificate Attributes" section (2.0 §4.6). They are rows of a
+# table, not section headings, so the heading parser does not see them; KMIP 1.4 only assigns
+# them tags.
+CERTIFICATE_ATTRIBUTE_ITEMS = frozenset(
+    f'Certificate {role} {item}'
+    for role in ('Subject', 'Issuer')
+    for item in (
+        'CN',
+        'O',
+        'OU',
+        'Email',
+        'C',
+        'ST',
+        'L',
+        'UID',
+        'Serial Number',
+        'Title',
+        'DC',
+        'DN Qualifier',
+    )
+)
+
 
 def normalize_operation_name(op_name: str) -> str:
     """
@@ -173,6 +195,7 @@ def parse_kmip_spec_with_bs4(version: str) -> Dict[str, Set[str]]:
                 'Import',
                 'Join Split Key',
                 'Locate',
+                'Log',
                 'Login',
                 'Logout',
                 'MAC',
@@ -180,6 +203,7 @@ def parse_kmip_spec_with_bs4(version: str) -> Dict[str, Set[str]]:
                 'Modify Attribute',
                 'Notify',
                 'Obtain Lease',
+                'Ping',
                 'Poll',
                 'Put',
                 'Query',
@@ -217,6 +241,13 @@ def parse_kmip_spec_with_bs4(version: str) -> Dict[str, Set[str]]:
             known_op = known_ops.get(heading_key(match.group(1)))
             if known_op:
                 operations.add(normalize_operation_name(known_op))
+
+        full_text = soup.get_text()
+        # Derivation Method Asymmetric Key (0x00000008) exists since KMIP 1.4.
+        if 'DeriveKey' in operations and re.search(
+            r'Asymmetric\s+Key\s+0*8\b', full_text
+        ):
+            operations.add(DERIVE_KEY_ASYMMETRIC)
 
         if not operations:
             # A silent fallback to hard-coded data would make the support tables
@@ -270,7 +301,6 @@ def parse_kmip_spec_with_bs4(version: str) -> Dict[str, Set[str]]:
             'Opaque Data',
             'PGP Key',
         ]
-        full_text = soup.get_text()
         for obj in object_patterns:
             if obj in full_text:
                 managed_objects.add(obj)
@@ -356,6 +386,9 @@ def parse_kmip_spec_with_bs4(version: str) -> Dict[str, Set[str]]:
 def parse_kmip_spec(version: str) -> Dict[str, Set[str]]:
     """Parse KMIP specification HTML file for a specific version."""
     return parse_kmip_spec_with_bs4(version)
+
+
+DERIVE_KEY_ASYMMETRIC = 'Derive Key (Derivation Method Asymmetric Key)'
 
 
 def get_fallback_version_data(version: str) -> Dict[str, Set[str]]:
@@ -592,6 +625,15 @@ def detect_implemented_operations() -> Set[str]:
         'digest.rs',  # Utility for digest operations
     }
 
+    # Ping and Log have no module of their own: detect them from their dispatch arms.
+    dispatch_file = OPS_DIR / 'dispatch.rs'
+    if dispatch_file.exists():
+        ops.update(
+            _detect_ops_from_rust_content(
+                dispatch_file.read_text(encoding='utf-8', errors='ignore')
+            )
+        )
+
     def name_to_operation(name: str) -> str:
         """Convert a file/directory name to KMIP operation name."""
         # Remove .rs extension if present
@@ -719,12 +761,14 @@ def _detect_ops_from_rust_content(rust_source: str) -> Set[str]:
         'Hash': 'Hash',
         'Import': 'Import',
         'Locate': 'Locate',
+        'Log': 'Log',
         'Login': 'Login',
         'Logout': 'Logout',
         'MAC': 'MAC',
         'MACVerify': 'MAC Verify',
         'ModifyAttribute': 'Modify Attribute',
         'PKCS11': 'PKCS11',  # non-standard KMIP extension, may be omitted in spec-based table
+        'Ping': 'Ping',
         'Query': 'Query',
         'ReKey': 'Re-key',
         'ReCertify': 'Re-certify',
@@ -765,6 +809,7 @@ def _detect_ops_from_rust_content(rust_source: str) -> Set[str]:
         r'\bmodify_attribute\s*\(': 'Modify Attribute',
         r'\bset_attribute\s*\(': 'Set Attribute (Modify)',
         r'\bget_constraints\s*\(': 'Get Constraints',
+        r'\bderive_key_asymmetric\s*\(': DERIVE_KEY_ASYMMETRIC,
     }
     for pattern, disp in handler_map.items():
         if re.search(pattern, rust_source):
@@ -870,6 +915,8 @@ def get_attributes_in_spec_version(version: str) -> Set[str]:
                     continue
                 attrs.add(name)
             if attrs:
+                if 'Certificate Attributes' in attrs:
+                    attrs |= CERTIFICATE_ATTRIBUTE_ITEMS
                 return attrs
         except Exception as exc:
             print(f'  Warning: Failed to parse spec {version}: {exc}', file=sys.stderr)
@@ -952,6 +999,7 @@ def get_attributes_in_spec_version(version: str) -> Set[str]:
     v20: Set[str] = {
         'Key Format Type',
         'Certificate Attributes',
+        *CERTIFICATE_ATTRIBUTE_ITEMS,
         'Opaque Data Type',
         'Short Unique Identifier',
         'NIST Key Type',
@@ -1046,6 +1094,7 @@ def map_operation_support(ops: Set[str]) -> Dict[str, str]:
         'Re-key',
         'Re-key Key Pair',
         'DeriveKey',
+        DERIVE_KEY_ASYMMETRIC,
         'Certify',
         'Re-certify',
         'Locate',
@@ -1088,6 +1137,8 @@ def map_operation_support(ops: Set[str]) -> Dict[str, str]:
         'Logout',
         'Delegated Login',
         'Set Constraints',
+        'Log',
+        'Ping',
     ]
 
     return {op: '✅' if op in ops else '❌' for op in all_operations}
@@ -1159,6 +1210,11 @@ def group_version_columns(version_support: Dict[str, str]) -> List[Tuple[str, st
     return groups
 
 
+# Attributes named in operation code without being implemented: `lease_time` there is the Login
+# ticket parameter; the server never sets the Lease Time attribute and Obtain Lease is missing.
+UNSUPPORTED_ATTRIBUTES = {'Lease Time'}
+
+
 def map_attribute_support(attrs: List[str]) -> Dict[str, str]:
     """Map attributes to support status by scanning server operations for usage.
 
@@ -1224,6 +1280,9 @@ def map_attribute_support(attrs: List[str]) -> Dict[str, str]:
 
     result: Dict[str, str] = {}
     for readable in attrs:
+        if readable in UNSUPPORTED_ATTRIBUTES:
+            result[readable] = '❌'
+            continue
         snake = camel_to_snake(readable)
         supported = False
 
@@ -1279,8 +1338,9 @@ LOGIN_CONSTRAINTS_SECTION = """
   `Feature Not Supported` (without consuming `Login` tickets), since asynchronous operations
   (`Poll`, `Cancel`) are not implemented; `Optional` and `Prohibited` execute synchronously.
 - **Set Constraints** replaces the server-wide constraint set; a request without Constraints
-  clears it. **Get Constraints** returns it as set. When roles are configured, only Crypto
-  Officers may set constraints; otherwise any authenticated user may.
+  clears it. **Get Constraints** returns it as set. Set Constraints requires the Crypto Officer
+  role; when no Crypto Officer is configured the request is refused with `Permission Denied`
+  (fail-closed since 5.30.0).
 - While constraints are set, every object stored by Create, Create Key Pair, Register,
   Import, Derive Key, Re-key, Re-key Key Pair (including automatic rotation), Re-certify,
   Certify, Create Split Key and Join Split Key must satisfy at least one constraint (Object
@@ -1291,6 +1351,59 @@ LOGIN_CONSTRAINTS_SECTION = """
   between server instances.
 
 PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when both are configured.
+
+- **Ping** (KMIP 2.1 only) answers with an empty response; **Log** (KMIP 2.0 and 2.1) records
+  the message in the server log.
+- **Derive Key** with Derivation Method `Asymmetric Key` is available in non-FIPS builds only;
+  FIPS builds refuse it with `Feature Not Supported`.
+"""
+
+# Behaviours that knowingly differ from the KMIP specification. Each quote is copied from
+# kmip/v2.1/kmip-spec-v2.1-os.html or from the OASIS KMIP Profiles v2.1 HTML.
+DEVIATIONS_SECTION = """
+## Deviations from the KMIP specification
+
+- **Sign and Signature Verify without Cryptographic Parameters.** KMIP 2.1 §6.1.55 (Table 334)
+  and §6.1.56 (Table 337): "If there are no Cryptographic Parameters associated with the Managed
+  Cryptographic Object and the algorithm requires parameters then the operation SHALL return with
+  a Result Status of Operation Failed." When neither the request nor the key names a scheme, the
+  server signs with defaults instead: RSASSA-PSS for software RSA keys, ECDSA for software EC
+  keys, and PKCS#1 v1.5 for RSA keys on an HSM, with SHA-256. For pre-digested data, RSA uses the
+  hash matching the digest length, and ECDSA signs the supplied digest as given. See
+  [signature scheme selection](https://docs.cosmian.com/key_management_system/kmip_support/_signature.html#signature-scheme-selection).
+- **Rotate Automatic is modifiable by the client.** KMIP 2.1 §4.48 (Table 126) lists
+  "Modifiable by client" and "Deletable by client" as "No". The server refuses Add Attribute and
+  Delete Attribute for it, but accepts Set Attribute and Modify Attribute, which the `ckms`
+  rotation policy relies on.
+- **Rotate Name must equal the key's Unique Identifier at Create.** This is a server rule, not a
+  deviation: KMIP 2.1 §4.53 says "The key management system MAY specify rules by which the
+  client creates valid rotate names." A Create whose Rotate Name differs from the new object's
+  Unique Identifier is refused with `Invalid_Field`; set the Unique Identifier to the key set
+  name when creating the first key of a rotated set.
+- **Post-quantum algorithms use KMIP 3.0 values in KMIP 2.x.** KMIP 2.1 §11: "Values not listed
+  (outside the range 80000000 to 8FFFFFFF) are reserved for future KMIP versions." Until KMIP 3.0
+  is supported ([#952](https://github.com/Cosmian/kms/issues/952)), KMIP 2.0 and 2.1 requests use
+  the KMIP 3.0 Cryptographic Algorithm values: ML-KEM `0x00000039` to `0x0000003B`, ML-DSA
+  `0x0000003C` to `0x0000003E` and SLH-DSA `0x0000003F` to `0x0000004A`.
+- **Register of a Certificate Request is refused.** KMIP 2.1 §6.1.43 (Table 291) accepts "Any
+  Object (Section 2)", and §2.2 defines the Certificate Request as "A Managed Cryptographic Object
+  containing the Certificate Request." The server returns `Feature Not Supported`: send the
+  PKCS#10 request inline in Certify.
+- **Register of a Split Key is refused.** §2.8 defines the Split Key as "A Managed Cryptographic
+  Object that is a Split Key." The server returns `Feature Not Supported`: Split Keys come from
+  Create Split Key only.
+- **3DES Cryptographic Length 112 is accepted.** KMIP Profiles 2.1 §5.7.4 (Symmetric Key Foundry
+  Server) lists "168 (3DES)" as the only 3DES value of Cryptographic Length. Create also accepts
+  112 (two-key 3DES); any other length, including 192, returns `Invalid Attribute Value`.
+- **3DES Encrypt is refused.** NIST SP 800-131A Rev. 2 disallows Triple-DES encryption, so an
+  Encrypt with a 3DES key returns `Unsupported Cryptographic Parameters`.
+- **Set Constraints requires the Crypto Officer role.** KMIP 2.1 §6.1.52 sets no authorization
+  rule for it; requiring a configured Crypto Officer is an implementation choice.
+- **JSON mask strings are not supported yet.** KMIP Profiles 2.1 §5.5.1.6.4: "Integer mask
+  values can also be encoded as a String containing mask components. JSON uses | as the
+  separator." The server accepts only a JSON number or a `0x` hex string for Cryptographic Usage
+  Mask and Storage Status Mask; a string such as `"Encrypt|Decrypt"` fails with
+  `Invalid value for integer hex String`.
 """
 
 
@@ -1468,6 +1581,10 @@ The following table shows managed object support across all KMIP versions.
         md += row + '\n'
 
     md += """\nNotes:\n\n- Opaque Object import support is present (see `import.rs`).
+- Split Key objects are produced by Create Split Key with Split Key Method `XOR` (n-of-n) only;
+  the polynomial sharing methods return `Feature Not Supported`
+  ([#1362](https://github.com/Cosmian/kms/issues/1362)). Register of a Split Key is refused.
+- Certificate Request objects cannot be registered: send the PKCS#10 request inline in Certify.
 - PGP Key objects are supported (Create, Import, Export, Encrypt, Decrypt, Sign, SignatureVerify) in non-FIPS mode.
 - Template objects are deprecated in newer KMIP versions.
 
@@ -1852,7 +1969,10 @@ The following table shows transparent key structure support across all KMIP vers
 - A key registered without its Key Value gets `Key Value Present` = false and keeps its
   `Key Value Location` (one instance); Get returns it as registered, and a Get or Export asking
   for a Key Format Type or key wrapping fails with `Key Value Not Present`.
+- `Lease Time` is not supported: the server never sets or enforces it, and Obtain Lease is not
+  implemented. A value set by a client is only stored and returned by Get Attributes.
 """
+    md += DEVIATIONS_SECTION
 
     return md
 

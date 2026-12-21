@@ -7,6 +7,7 @@ use self::{
     database_tests::{crud, get_or_insert_parameter, tx_and_list, upsert},
     find_attributes_test::find_attributes,
     json_access_test::json_access,
+    locate_index_test::{attribute_index_reconcile_test, locate_index},
     owner_test::owner,
     permissions_test::permissions,
     tagging_tests::tags,
@@ -25,10 +26,10 @@ use crate::{
     tests::{
         database_tests::{
             atomic, block_cipher_mode_migration_after_json_deserialization, compare_and_swap_test,
-            count_non_destroyed_keys_test, create_duplicate_uid_test, find_due_for_rotation_test,
-            find_with_options_test, gcm_invocations_orphan_purge_test, gcm_invocations_test,
-            key_inventory_test, lifecycle_state_contract_test, ui_session_revocation_test,
-            update_if_version_test, wrapping_key_link_test,
+            count_non_destroyed_keys_test, create_duplicate_uid_test, derivation_reservations_test,
+            find_due_for_rotation_test, find_with_options_test, gcm_invocations_orphan_purge_test,
+            gcm_invocations_test, key_inventory_test, lifecycle_state_contract_test,
+            ui_session_revocation_test, update_if_version_test, wrapping_key_link_test,
         },
         list_uids_for_tags_test::list_uids_for_tags_test,
     },
@@ -38,6 +39,7 @@ mod database_tests;
 mod find_attributes_test;
 mod json_access_test;
 mod list_uids_for_tags_test;
+mod locate_index_test;
 mod owner_test;
 mod permissions_test;
 #[cfg(feature = "non-fips")]
@@ -124,7 +126,8 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     Box::pin(test_issue_940()).await?;
     test_protected_parameters().await?;
     Box::pin(json_access(&get_redis_with_findex().await?)).await?;
-    find_attributes(&get_redis_with_findex().await?).await?;
+    Box::pin(find_attributes(&get_redis_with_findex().await?)).await?;
+    locate_index(&get_redis_with_findex().await?).await?;
     owner(&get_redis_with_findex().await?).await?;
     permissions(&get_redis_with_findex().await?).await?;
     Box::pin(tags(&get_redis_with_findex().await?, false)).await?;
@@ -145,6 +148,25 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     gcm_invocations_orphan_purge_test(&get_redis_fixed_key(true).await?, || {
         get_redis_fixed_key(false)
     })
+    .await?;
+    derivation_reservations_test(&get_redis_fixed_key(true).await?, || {
+        get_redis_fixed_key(false)
+    })
+    .await?;
+    let redis = get_redis_fixed_key(true).await?;
+    attribute_index_reconcile_test(
+        &redis,
+        |uid| {
+            let redis = &redis;
+            async move { redis.drop_attribute_keywords(&uid).await }
+        },
+        // what `Database::instantiate` runs at every start
+        || async {
+            let reopened = get_redis_fixed_key(false).await?;
+            reopened.backfill_attribute_index().await?;
+            Ok(reopened)
+        },
+    )
     .await?;
     crate::stores::redis::redis_with_findex::tests::test_db_redis_revoked_ceremony_record_is_tombstoned()
         .await?;
@@ -175,7 +197,8 @@ pub(crate) async fn test_db_sqlite() -> DbResult<()> {
         std::fs::remove_file(&db_file)?;
     }
     Box::pin(json_access(&get_sqlite(&db_file).await?)).await?;
-    find_attributes(&get_sqlite(&db_file).await?).await?;
+    Box::pin(find_attributes(&get_sqlite(&db_file).await?)).await?;
+    locate_index(&get_sqlite(&db_file).await?).await?;
     owner(&get_sqlite(&db_file).await?).await?;
     permissions(&get_sqlite(&db_file).await?).await?;
     Box::pin(tags(&get_sqlite(&db_file).await?, true)).await?;
@@ -199,6 +222,24 @@ pub(crate) async fn test_db_sqlite() -> DbResult<()> {
     gcm_invocations_orphan_purge_test(&get_sqlite(&db_file).await?, || {
         SqlitePool::instantiate(&db_file, false, None)
     })
+    .await?;
+    derivation_reservations_test(&get_sqlite(&db_file).await?, || {
+        SqlitePool::instantiate(&db_file, false, None)
+    })
+    .await?;
+    attribute_index_reconcile_test(
+        &get_sqlite(&db_file).await?,
+        |uid| async {
+            let uid = uid;
+            rusqlite::Connection::open(&db_file)?.execute_batch(&format!(
+                "DELETE FROM object_attributes WHERE id = '{uid}'; \
+                 INSERT INTO object_attributes (id, name, inst, value) \
+                 VALUES ('orphan-{uid}', 'ObjectType', 0, 'x')"
+            ))?;
+            Ok(())
+        },
+        || SqlitePool::instantiate(&db_file, false, None),
+    )
     .await?;
     Ok(())
 }
@@ -243,7 +284,8 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
     // log_init(Some("trace"));
     Box::pin(json_access(&get_pgsql().await?)).await?;
-    find_attributes(&get_pgsql().await?).await?;
+    Box::pin(find_attributes(&get_pgsql().await?)).await?;
+    locate_index(&get_pgsql().await?).await?;
     owner(&get_pgsql().await?).await?;
     permissions(&get_pgsql().await?).await?;
     Box::pin(tags(&get_pgsql().await?, true)).await?;
@@ -273,6 +315,97 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
         .await
     })
     .await?;
+    gcm_invocations_purge_plan_test(&get_pgsql().await?).await?;
+    derivation_reservations_test(&get_pgsql().await?, || async {
+        PgPool::instantiate(
+            option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms"),
+            false,
+            None,
+        )
+        .await
+    })
+    .await?;
+    let pg_url =
+        option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms");
+    attribute_index_reconcile_test(
+        &get_pgsql().await?,
+        |uid| async move {
+            sql_migration_tests::postgres_client(pg_url)
+                .await?
+                .batch_execute(&format!(
+                    "DELETE FROM object_attributes WHERE id = '{uid}'; \
+                     INSERT INTO object_attributes (id, name, inst, value) \
+                     VALUES ('orphan-{uid}', 'ObjectType', 0, 'x')"
+                ))
+                .await?;
+            Ok(())
+        },
+        || PgPool::instantiate(pg_url, false, None),
+    )
+    .await?;
+    Ok(())
+}
+
+/// The startup purge of orphan AES-GCM counters must stay an anti-join when `objects` does not fit
+/// in `work_mem` (issue #1758): PostgreSQL runs `NOT IN (subquery)` as a per-row `SubPlan` there,
+/// which made startup quadratic in the object count.
+async fn gcm_invocations_purge_plan_test(pg: &PgPool) -> DbResult<()> {
+    let purge = crate::stores::pgsql_queries()?
+        .get("purge-orphan-gcm-invocations")
+        .ok_or_else(|| DbError::DatabaseError("purge-orphan-gcm-invocations missing".to_owned()))?;
+    let mut client = pg.raw_pool().get().await.map_err(DbError::from)?;
+    let tx = client.transaction().await.map_err(DbError::from)?;
+    tx.batch_execute("SET LOCAL work_mem = '64kB'")
+        .await
+        .map_err(DbError::from)?;
+    let plan = tx
+        .query(&format!("EXPLAIN {purge}"), &[])
+        .await
+        .map_err(DbError::from)?
+        .iter()
+        .map(|row| row.try_get::<_, String>(0))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(DbError::from)?
+        .join("\n");
+    tx.rollback().await.map_err(DbError::from)?;
+    if !plan.contains("Anti Join") || plan.contains("SubPlan") {
+        return Err(DbError::ServerError(format!(
+            "purge-orphan-gcm-invocations is not an anti-join:\n{plan}"
+        )));
+    }
+    Ok(())
+}
+
+/// MySQL/MariaDB flavour of [`gcm_invocations_purge_plan_test`]: the converted ids cannot use the
+/// `objects` primary key, so `objects` must never be read inside a dependent subquery, which
+/// MariaDB re-executes for every counter row (issue #1758).
+async fn gcm_invocations_purge_plan_test_mysql(url: &str) -> DbResult<()> {
+    use mysql_async::prelude::Queryable;
+
+    let purge = crate::stores::mysql_queries()?
+        .get("purge-orphan-gcm-invocations")
+        .ok_or_else(|| DbError::DatabaseError("purge-orphan-gcm-invocations missing".to_owned()))?;
+    let mut conn = mysql_async::Conn::new(mysql_async::Opts::from_url(url)?).await?;
+    let plan: Vec<mysql_async::Row> = conn.query(format!("EXPLAIN {purge}")).await?;
+    conn.disconnect().await?;
+    let column = |row: &mysql_async::Row, name: &str| -> DbResult<String> {
+        row.get_opt::<Option<String>, _>(name)
+            .ok_or_else(|| DbError::DatabaseError(format!("EXPLAIN has no {name} column")))?
+            .map(Option::unwrap_or_default)
+            .map_err(|e| DbError::DatabaseError(format!("EXPLAIN {name}: {e}")))
+    };
+    let steps = plan
+        .iter()
+        .map(|row| Ok((column(row, "select_type")?, column(row, "table")?)))
+        .collect::<DbResult<Vec<_>>>()?;
+    let rescans_objects = steps.iter().any(|(select_type, table)| {
+        select_type.starts_with("DEPENDENT") && matches!(table.as_str(), "objects" | "o")
+    });
+    if rescans_objects {
+        return Err(DbError::ServerError(format!(
+            "purge-orphan-gcm-invocations rescans objects per counter row: {steps:?}"
+        )));
+    }
     Ok(())
 }
 
@@ -535,6 +668,167 @@ pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
         return Err(DbError::ServerError(
             "g2: repeated startup must not append redundant events".to_owned(),
         ));
+    }
+
+    // g3) the set-based reconcile appends what the per-object join appended (issue #1758).
+    let derive_trigger = || async {
+        let row = client
+            .query_opt(
+                "SELECT t.oid::bigint, t.tgenabled::text, obj_description(t.oid, 'pg_trigger') \
+                 FROM pg_trigger t \
+                 WHERE t.tgrelid = 'objects'::regclass AND t.tgname = 'trg_objects_state_derive'",
+                &[],
+            )
+            .await
+            .map_err(DbError::from)?
+            .ok_or_else(|| DbError::ServerError("trg_objects_state_derive missing".to_owned()))?;
+        Ok::<_, DbError>((
+            row.try_get::<_, i64>(0).map_err(DbError::from)?,
+            row.try_get::<_, String>(1).map_err(DbError::from)?,
+            row.try_get::<_, Option<String>>(2).map_err(DbError::from)?,
+        ))
+    };
+    let (installed_oid, _, fingerprint) = derive_trigger().await?;
+    if !fingerprint
+        .as_deref()
+        .is_some_and(|f| f.len() == 64 && f.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(DbError::ServerError(format!(
+            "g3: trigger not marked with the batch fingerprint: {fingerprint:?}"
+        )));
+    }
+    let raised = Uuid::new_v4().to_string();
+    let lowered = Uuid::new_v4().to_string();
+    let all_tombstoned = Uuid::new_v4().to_string();
+    let stateless = Uuid::new_v4().to_string();
+    {
+        let mut legacy_client = pg.raw_pool().get().await.map_err(DbError::from)?;
+        let tx = legacy_client.transaction().await.map_err(DbError::from)?;
+        for (id, state) in [
+            (&raised, Some("Active")),
+            (&lowered, Some("Active")),
+            (&all_tombstoned, Some("Active")),
+            (&stateless, None),
+        ] {
+            tx.execute(
+                "INSERT INTO objects (id, object, attributes, state, owner) \
+                 VALUES ($1, $2, '{}'::jsonb, $3, 'backfill_owner')",
+                &[id, &key_json, &state],
+            )
+            .await
+            .map_err(DbError::from)?;
+        }
+        for (id, state) in [
+            (&raised, "Active"),
+            (&raised, "Deactivated"),
+            (&lowered, "Destroyed"),
+            (&all_tombstoned, "Active"),
+        ] {
+            tx.execute(
+                "INSERT INTO object_state_events (event_id, object_id, state) \
+                 VALUES (gen_random_uuid(), $1, $2)",
+                &[id, &state],
+            )
+            .await
+            .map_err(DbError::from)?;
+        }
+        tx.execute(
+            "INSERT INTO object_state_event_tombstones (event_id) \
+             SELECT event_id FROM object_state_events WHERE object_id = $1",
+            &[&all_tombstoned],
+        )
+        .await
+        .map_err(DbError::from)?;
+        // An older KMS wrote Compromised over Deactivated events, and Active over Destroyed ones.
+        tx.batch_execute("ALTER TABLE objects DISABLE TRIGGER trg_objects_state_derive")
+            .await
+            .map_err(DbError::from)?;
+        tx.execute(
+            "UPDATE objects SET state = CASE WHEN id = $1 THEN 'Compromised' ELSE 'Active' END \
+             WHERE id IN ($1, $2)",
+            &[&raised, &lowered],
+        )
+        .await
+        .map_err(DbError::from)?;
+        tx.batch_execute("ALTER TABLE objects ENABLE ALWAYS TRIGGER trg_objects_state_derive")
+            .await
+            .map_err(DbError::from)?;
+        tx.commit().await.map_err(DbError::from)?;
+    }
+    let _reopened = PgPool::instantiate(url, false, None).await?;
+    let compromised_events: i64 = client
+        .query_one(
+            "SELECT count(*) FROM object_state_events WHERE object_id = $1 AND state = \
+             'Compromised'",
+            &[&raised],
+        )
+        .await
+        .map_err(DbError::from)?
+        .try_get(0)
+        .map_err(DbError::from)?;
+    let counts = (
+        count_events(raised.clone()).await?,
+        compromised_events,
+        count_events(lowered).await?,
+        count_events(all_tombstoned).await?,
+        count_events(stateless).await?,
+    );
+    if counts != (3, 1, 1, 2, 0) {
+        return Err(DbError::ServerError(format!(
+            "g3: expected (raised 3 events, 1 Compromised, lowered 1, all-tombstoned 2, stateless \
+             0), got {counts:?}"
+        )));
+    }
+    expect_state("g3", state_of(raised).await?, State::Compromised)?;
+
+    // g4) an unchanged, enabled event log is not re-installed (no lock on `objects` at startup).
+    if derive_trigger().await?.0 != installed_oid {
+        return Err(DbError::ServerError(
+            "g4: startup re-created an up-to-date trigger".to_owned(),
+        ));
+    }
+
+    // g5) a dropped, disabled, foreign (stale fingerprint) or legacy-guarded install is repaired.
+    let mut oid = installed_oid;
+    for (label, ddl) in [
+        (
+            "dropped",
+            "DROP TRIGGER trg_objects_state_derive ON objects",
+        ),
+        (
+            "disabled",
+            "ALTER TABLE objects DISABLE TRIGGER trg_objects_state_derive",
+        ),
+        (
+            "stale",
+            "COMMENT ON TRIGGER trg_objects_state_derive ON objects IS 'stale'",
+        ),
+        (
+            "legacy guard",
+            "CREATE FUNCTION objects_state_monotonic_guard() RETURNS trigger LANGUAGE plpgsql \
+             AS $$BEGIN RETURN NEW; END$$",
+        ),
+    ] {
+        client.batch_execute(ddl).await.map_err(DbError::from)?;
+        let _reopened = PgPool::instantiate(url, false, None).await?;
+        let (new_oid, enabled, comment) = derive_trigger().await?;
+        let legacy_guard: bool = client
+            .query_one(
+                "SELECT to_regprocedure('objects_state_monotonic_guard()') IS NOT NULL",
+                &[],
+            )
+            .await
+            .map_err(DbError::from)?
+            .try_get(0)
+            .map_err(DbError::from)?;
+        if new_oid == oid || enabled != "A" || comment != fingerprint || legacy_guard {
+            return Err(DbError::ServerError(format!(
+                "g5 {label}: not repaired (re-created {}, tgenabled {enabled}, comment \
+                 {comment:?}, legacy guard {legacy_guard})",
+                new_oid != oid
+            )));
+        }
+        oid = new_oid;
     }
 
     // h) a UID with stale events (late replicated event, older-node delete) can be created again:
@@ -1147,6 +1441,110 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         }
     }
 
+    // S10: `derivation_reservations` replicates, so a derivation reserved in one region is
+    // refused in the other. While partitioned, both regions can reserve the same tuple (the lag
+    // window); the identical rows then converge.
+    let keyset = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    let master = format!("{keyset}@1");
+    let digest = "c".repeat(64);
+    if !pg1
+        .reserve_derivation(&master, &keyset, &digest, 256, 1)
+        .await?
+    {
+        return Err(DbError::ServerError(
+            "S10 pg1: a fresh derivation tuple was refused".to_owned(),
+        ));
+    }
+    sync_both(&pg1, &pg2).await?;
+    if pg2
+        .reserve_derivation(&master, &keyset, &digest, 256, 1)
+        .await?
+    {
+        return Err(DbError::ServerError(
+            "S10: derivation_reservations was not replicated".to_owned(),
+        ));
+    }
+    set_replication(&pg1, &pg2, false).await?;
+    pg1.reserve_derivation(&master, &keyset, &digest, 256, 2)
+        .await?;
+    pg2.reserve_derivation(&master, &keyset, &digest, 256, 2)
+        .await?;
+    set_replication(&pg1, &pg2, true).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        let max = pg.max_derivation_counter(&keyset, &digest, 256).await?;
+        if max != Some(2)
+            || pg
+                .reserve_derivation(&master, &keyset, &digest, 256, 2)
+                .await?
+        {
+            return Err(DbError::ServerError(format!(
+                "S10 {name}: concurrent reservations did not converge (max {max:?})"
+            )));
+        }
+    }
+
+    // S11: `object_attributes` replicates, so Locate on a custom attribute finds an object
+    // written in the other region, and two objects created concurrently while partitioned are
+    // both found everywhere.
+    let value = Uuid::new_v4().to_string();
+    let uid = locate_index_test::create_with_custom_attribute(&pg1, &value).await?;
+    sync_both(&pg1, &pg2).await?;
+    if locate_index_test::locate_by_custom_attribute(&pg2, &value).await? != HashSet::from([uid]) {
+        return Err(DbError::ServerError(
+            "S11: object_attributes was not replicated".to_owned(),
+        ));
+    }
+    let value = Uuid::new_v4().to_string();
+    set_replication(&pg1, &pg2, false).await?;
+    let a = locate_index_test::create_with_custom_attribute(&pg1, &value).await?;
+    let b = locate_index_test::create_with_custom_attribute(&pg2, &value).await?;
+    set_replication(&pg1, &pg2, true).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        if locate_index_test::locate_by_custom_attribute(pg, &value).await?
+            != HashSet::from([a.clone(), b.clone()])
+        {
+            return Err(DbError::ServerError(format!(
+                "S11 {name}: concurrent objects with one custom attribute value were not both found"
+            )));
+        }
+    }
+
+    // S12: Crypto Officer activation rows written in different regions never collide (#1762).
+    // Each node has its own identity sequence and Spock does not replicate sequences, so a
+    // region promoted to leader must still activate a ceremony after rows replicated from the
+    // former leader, and activations written on both sides of a partition must all survive.
+    let [alice, bob, carol, dave] =
+        ["alice", "bob", "carol", "dave"].map(|u| format!("s12-{u}-{}", Uuid::new_v4()));
+    pg1.activate_crypto_officer_ceremony("sealed-a", &alice, &alice)
+        .await?;
+    sync_both(&pg1, &pg2).await?;
+    pg2.activate_crypto_officer_ceremony("sealed-b", &bob, &bob)
+        .await?;
+    set_replication(&pg1, &pg2, false).await?;
+    pg1.activate_crypto_officer_ceremony("sealed-c", &carol, &carol)
+        .await?;
+    pg2.activate_crypto_officer_ceremony("sealed-d", &dave, &dave)
+        .await?;
+    set_replication(&pg1, &pg2, true).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        for (user, sealed) in [
+            (&alice, "sealed-a"),
+            (&bob, "sealed-b"),
+            (&carol, "sealed-c"),
+            (&dave, "sealed-d"),
+        ] {
+            let got = pg.get_crypto_officer_activation_by(user).await?;
+            if got.as_deref() != Some(sealed) {
+                return Err(DbError::ServerError(format!(
+                    "S12 {name}: activation of {user} is {got:?}, expected {sealed}"
+                )));
+            }
+        }
+    }
+
     // Grants: whole-row last-update-wins is the accepted contract; the nodes must agree and
     // the row is either gone or holds both operations.
     let uid = new_object(false).await?;
@@ -1184,7 +1582,8 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
 pub(crate) async fn test_db_mysql() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
     Box::pin(json_access(&get_mysql().await?)).await?;
-    find_attributes(&get_mysql().await?).await?;
+    Box::pin(find_attributes(&get_mysql().await?)).await?;
+    locate_index(&get_mysql().await?).await?;
     owner(&get_mysql().await?).await?;
     permissions(&get_mysql().await?).await?;
     Box::pin(tags(&get_mysql().await?, true)).await?;
@@ -1213,6 +1612,39 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
         )
         .await
     })
+    .await?;
+    gcm_invocations_purge_plan_test_mysql(
+        option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms"),
+    )
+    .await?;
+    derivation_reservations_test(&get_mysql().await?, || async {
+        MySqlPool::instantiate(
+            option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms"),
+            false,
+            None,
+        )
+        .await
+    })
+    .await?;
+    let mysql_url = option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms");
+    attribute_index_reconcile_test(
+        &get_mysql().await?,
+        |uid| async move {
+            let mut conn = mysql_async::Conn::new(mysql_async::Opts::from_url(mysql_url)?).await?;
+            mysql_async::prelude::Queryable::query_drop(
+                &mut conn,
+                format!(
+                    "DELETE FROM object_attributes WHERE id = '{uid}'; \
+                     INSERT INTO object_attributes (id, name, inst, value) \
+                     VALUES ('orphan-{uid}', 'ObjectType', 0, 'x')"
+                ),
+            )
+            .await?;
+            conn.disconnect().await?;
+            Ok(())
+        },
+        || MySqlPool::instantiate(mysql_url, false, None),
+    )
     .await?;
     Box::pin(sql_migration_tests::mysql_migration_scenarios()).await?;
     Ok(())
@@ -1408,6 +1840,32 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
         ));
     }
 
+    // G7c: a derivation tuple reserved on one node is refused on the other, and a concurrent
+    // reservation of the same tuple on both nodes is won by exactly one (certification).
+    let keyset = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    let master = format!("{keyset}@1");
+    let digest = "c".repeat(64);
+    if !my1
+        .reserve_derivation(&master, &keyset, &digest, 256, 1)
+        .await?
+        || my2
+            .reserve_derivation(&master, &keyset, &digest, 256, 1)
+            .await?
+    {
+        return Err(DbError::ServerError(
+            "G7c: derivation_reservations was not replicated".to_owned(),
+        ));
+    }
+    let (r1, r2) = tokio::join!(
+        my1.reserve_derivation(&master, &keyset, &digest, 256, 2),
+        my2.reserve_derivation(&master, &keyset, &digest, 256, 2)
+    );
+    if !(r1? ^ r2?) {
+        return Err(DbError::ServerError(
+            "G7c: a concurrent derivation reservation was not won by exactly one node".to_owned(),
+        ));
+    }
+
     // G8: grants: read-modify-write can lose one side (as on PostgreSQL), but the nodes agree.
     let uid = new_object(false).await?;
     let alice = UserId::from("alice");
@@ -1433,6 +1891,22 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
         return Err(DbError::ServerError(format!(
             "read_access did not converge: my1={perm1:?}, my2={perm2:?}"
         )));
+    }
+
+    // G10: `object_attributes` replicates synchronously: an object written on one node is found
+    // by its custom attribute on the other, and objects created concurrently on both are all found.
+    let value = Uuid::new_v4().to_string();
+    let (a, b) = tokio::join!(
+        locate_index_test::create_with_custom_attribute(&my1, &value),
+        locate_index_test::create_with_custom_attribute(&my2, &value)
+    );
+    let both = HashSet::from([a?, b?]);
+    for (name, my) in [("my1", &my1), ("my2", &my2)] {
+        if locate_index_test::locate_by_custom_attribute(my, &value).await? != both {
+            return Err(DbError::ServerError(format!(
+                "G10 {name}: object_attributes did not replicate"
+            )));
+        }
     }
 
     // G9: scheduled jobs are mutually exclusive across the two Galera nodes.

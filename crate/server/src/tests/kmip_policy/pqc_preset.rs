@@ -77,10 +77,7 @@ fn pqc_policy_denies_sha256() {
             hashing_algorithm: Some(HashingAlgorithm::SHA256),
             ..Default::default()
         },
-        data: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     });
     assert_policy_denied(enforce(&params, "Hash", &hash));
 }

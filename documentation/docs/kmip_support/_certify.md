@@ -47,7 +47,7 @@ The KMIP specification leaves several aspects of `Certify` open. In particular, 
 - how the X.509 certificate extensions (e.g. `basicConstraints`, `keyUsage`) are provided
 - how the subject name is provided when neither a CSR nor an existing certificate is given
 
-Eviden KMS fills these gaps with the conventions below, and offers 5 ways to generate a
+Eviden KMS fills these gaps with the conventions below, and offers 4 ways to generate a
 certificate:
 
 1. Providing a Certificate Signing Request (CSR)
@@ -55,7 +55,8 @@ certificate:
 3. Providing an existing certificate id to re-certify
 4. Generating a keypair then signing the public key to generate a certificate
    specifying a subject name and an algorithm
-5. Providing the Unique Identifier of a managed Certificate Request object
+
+A managed Certificate Request object cannot be used: Register and Import refuse to store one.
 
 The certificate starts `Pre-Active` unless the Activation Date of the request has passed.
 A Certificate Request Value requires a Certificate Request Type, otherwise the server returns `Invalid_Field`.
@@ -114,7 +115,7 @@ extendedKeyUsage=emailProtection
 crlDistributionPoints=URI:http://cse.example.com/crl.pem
 ```
 
-These extensions are embedded in the `Certify` request within the vendor attributes:
+These extensions are embedded in the `Certify` request within the vendor attributes. This is a KMIP vendor attribute because KMIP 2.1 `Certify` has no field for an X.509 extension file or a requested validity; see [Vendor Attributes](vendor_attributes.md).
 
 | KMIP version | Attribute | Value |
 |---|---|---|

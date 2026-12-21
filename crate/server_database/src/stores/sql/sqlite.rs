@@ -38,6 +38,7 @@ use crate::{
     error::{DbError, DbResult},
     migrate_block_cipher_mode_if_needed,
     stores::{
+        attribute_index::{IndexEntry, index_entries},
         migrate::{
             DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, STATE_SYNC_BATCH,
             certificate_serial_tag, is_last_state_sync_batch, synced_state_json,
@@ -107,6 +108,42 @@ impl Connection {
         .await
         .map_err(|e| DbError::DatabaseError(format!("sqlite task failed: {e}")))?
     }
+}
+
+/// Runs a PASSIVE checkpoint on `checkpointer` for each request the writer's WAL hook sends.
+/// The task holds only a `Weak`, so dropping the pool closes every handle, at the latest when
+/// an in-flight checkpoint returns; it ends when the writer (owner of the sender) is dropped.
+fn spawn_checkpointer(
+    checkpointer: &Connection,
+    mut requests: tokio::sync::mpsc::Receiver<()>,
+) -> DbResult<()> {
+    // A connection opened before the switch to WAL (fresh file) only opens the WAL in a read
+    // transaction; without that read the checkpoint is a no-op returning -1 frames.
+    let read_sql = sqlite_query("read-schema-page")?;
+    let conn = Arc::downgrade(&checkpointer.0);
+    tokio::spawn(async move {
+        while requests.recv().await.is_some() {
+            let Some(conn) = conn.upgrade() else { break };
+            // PASSIVE never blocks the writer or readers; a concurrent checkpoint makes it BUSY
+            match Connection(conn)
+                .call(move |c: &mut rusqlite::Connection| {
+                    c.query_row(read_sql, [], |_| Ok(()))?;
+                    c.wal_checkpoint_v2(
+                        Some(rusqlite::MAIN_DB),
+                        rusqlite::wal::CheckpointMode::PASSIVE,
+                    )
+                })
+                .await
+            {
+                Ok((log, _)) if log < 0 => {
+                    tracing::warn!("SQLite WAL checkpoint skipped: database not in WAL mode");
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("SQLite WAL checkpoint failed: {e}"),
+            }
+        }
+    });
+    Ok(())
 }
 
 /// Maps a `rusqlite` error from an object insert, turning a constraint violation into
@@ -198,6 +235,9 @@ pub(crate) struct SqlitePool {
     readers: Vec<Connection>,
     /// Round-robin counter for distributing reads across the pool.
     reader_idx: Arc<AtomicUsize>,
+    /// Dedicated connection running the WAL checkpoints the writer requests, so that a commit
+    /// never waits for a checkpoint (see `WAL_CHECKPOINT_FRAMES`). Closed with the pool.
+    _checkpointer: Connection,
     migration_lock_path: PathBuf,
 }
 
@@ -258,7 +298,7 @@ impl SqlitePool {
     ) -> DbResult<(Self, Vec<MigrationStep>)> {
         // Determine reader pool size: default to 2×CPUs capped at 32,
         // matching the MySQL/PostgreSQL backend pool sizing strategy.
-        // Note: total connections = num_readers + 1 (dedicated writer).
+        // Note: total connections = num_readers + 2 (dedicated writer and checkpointer).
         let default_readers: usize = std::thread::available_parallelism()
             .map_or(1, usize::from)
             .saturating_mul(2)
@@ -275,6 +315,39 @@ impl SqlitePool {
             .next()
             .ok_or_else(|| DbError::DatabaseError("Failed to open writer connection".to_owned()))?;
 
+        // Registered before bootstrap so the startup reindex is checkpointed off the writer too.
+        // A WAL hook replaces SQLite's auto-checkpoint on the writer: never set
+        // `PRAGMA wal_autocheckpoint`, it would remove the hook.
+        let (checkpoint_tx, checkpoint_rx) = tokio::sync::mpsc::channel::<()>(1);
+        writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                    c.wal_hook(Some(
+                        move |wal: &mut rusqlite::hooks::Wal, frames: std::ffi::c_int| {
+                            if frames >= WAL_WRITER_CHECKPOINT_FRAMES {
+                                // the commit already happened: an error here must not fail it
+                                if let Err(e) = wal.checkpoint() {
+                                    tracing::debug!("SQLite inline WAL checkpoint failed: {e}");
+                                }
+                            } else if frames >= WAL_CHECKPOINT_FRAMES {
+                                // full: a checkpoint is already pending
+                                checkpoint_tx.try_send(()).ok();
+                            }
+                            Ok(())
+                        },
+                    ))
+                },
+            )
+            .await?;
+        let checkpointer = Self::open_connections(path, 1)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                DbError::DatabaseError("Failed to open checkpointer connection".to_owned())
+            })?;
+        spawn_checkpointer(&checkpointer, checkpoint_rx)?;
+
         // Open the reader connections
         let readers = Self::open_connections(path, num_readers).await?;
 
@@ -284,10 +357,98 @@ impl SqlitePool {
             writer,
             readers,
             reader_idx: Arc::new(AtomicUsize::new(0)),
+            _checkpointer: checkpointer,
             migration_lock_path: PathBuf::from(migration_lock_path),
         };
         let applied = pool.bootstrap(clear_database, target).await?;
+        pool.reconcile_attribute_index().await?;
         Ok((pool, applied))
+    }
+
+    /// Rebuilds the `object_attributes` rows of every object whose index is missing or was
+    /// derived from another version of the row (first start after an upgrade, objects written by
+    /// an older KMS in between), and drops the rows of deleted objects.
+    ///
+    /// Deliberately outside the migration lock: the first full reindex of a large database must
+    /// not hold the cross-instance lock. Each object is rewritten in its own transaction, so
+    /// concurrent instances are safe and an interrupted run resumes at the next start.
+    async fn reconcile_attribute_index(&self) -> DbResult<()> {
+        let started = std::time::Instant::now();
+        let purge = sqlite_query("purge-orphan-object-attributes")?;
+        let stale = sqlite_query("select-objects-attribute-index-stale")?;
+        let lock = sqlite_query("select-object-version-for-update")?;
+        let index_sql = AttributeIndexSql::load()?;
+        self.writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                    c.execute(purge, [])?;
+                    Ok(())
+                },
+            )
+            .await?;
+        let mut last = String::new();
+        let mut total = 0_usize;
+        loop {
+            let after = last.clone();
+            let batch: Vec<(String, String, i64)> = self
+                .writer
+                .call(
+                    move |c: &mut rusqlite::Connection| -> Result<Vec<(String, String, i64)>, rusqlite::Error> {
+                        let mut stmt = c.prepare_cached(stale)?;
+                        stmt.query_map(
+                            rusqlite::params![after, ATTRIBUTE_INDEX_BATCH],
+                            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                        )?
+                        .collect()
+                    },
+                )
+                .await?;
+            let Some((last_uid, _, _)) = batch.last() else {
+                break;
+            };
+            last.clone_from(last_uid);
+            let count = batch.len();
+            for (uid, attributes_json, version) in batch {
+                let entries: Vec<IndexEntry> =
+                    match serde_json::from_str::<Attributes>(&attributes_json)
+                        .map_err(DbError::from)
+                        .and_then(|a| index_entries(&a))
+                    {
+                        Ok(entries) => entries.into_iter().collect(),
+                        Err(e) => {
+                            tracing::warn!("attribute index: skipping object '{uid}': {e}");
+                            continue;
+                        }
+                    };
+                let uid_for_log = uid.clone();
+                let outcome = self
+                    .writer
+                    .call(
+                        move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                            let tx = c.transaction()?;
+                            let current: Option<i64> = tx
+                                .query_row(lock, rusqlite::params![uid], |r| r.get(0))
+                                .optional()?;
+                            // rewritten or deleted since the batch was read: next start retries
+                            if current == Some(version) {
+                                index_sql.write(&tx, &uid, &entries)?;
+                            }
+                            tx.commit()
+                        },
+                    )
+                    .await;
+                if let Err(e) = outcome {
+                    tracing::warn!("attribute index: object '{uid_for_log}' not indexed: {e}");
+                }
+            }
+            total += count;
+            tracing::info!("attribute index: {count} objects reindexed ({total} so far)");
+        }
+        tracing::info!(
+            "attribute index: reconciled {total} objects in {:?}",
+            started.elapsed()
+        );
+        Ok(())
     }
 
     async fn create_schema(&self, clear_database: bool) -> DbResult<()> {
@@ -296,10 +457,13 @@ impl SqlitePool {
             sqlite_query("create-table-objects")?,
             sqlite_query("create-table-read_access")?,
             sqlite_query("create-table-tags")?,
+            sqlite_query("create-table-object_attributes")?,
             sqlite_query("create-index-objects-owner")?,
             sqlite_query("create-index-objects-state")?,
             sqlite_query("create-index-read_access-userid")?,
             sqlite_query("create-index-tags-tag-id")?,
+            sqlite_query("create-index-object_attributes-lookup")?,
+            sqlite_query("create-index-object_attributes-range")?,
             sqlite_query("create-index-objects-rotate-lookup")?,
             sqlite_query("create-index-objects-rotate-auto")?,
             sqlite_query("create-index-objects-type-state")?,
@@ -307,15 +471,19 @@ impl SqlitePool {
             sqlite_query("create-table-crls")?,
             sqlite_query("create-table-ui_session_revocations")?,
             sqlite_query("create-table-gcm_invocations")?,
+            sqlite_query("create-table-derivation_reservations")?,
+            sqlite_query("create-index-derivation_reservations-keyset")?,
             sqlite_query("create-table-cluster-nodes")?,
         ];
         let cleanup = [
             sqlite_query("clean-table-objects")?,
             sqlite_query("clean-table-read_access")?,
             sqlite_query("clean-table-tags")?,
+            sqlite_query("clean-table-object_attributes")?,
             sqlite_query("clean-table-crls")?,
             sqlite_query("clean-table-ui_session_revocations")?,
             sqlite_query("clean-table-gcm_invocations")?,
+            sqlite_query("clean-table-derivation_reservations")?,
         ];
         let purge_gcm_invocations = sqlite_query("purge-orphan-gcm-invocations")?;
         let tombstone_revoked_co = sqlite_query("tombstone-revoked-crypto-officer-activations")?;
@@ -727,6 +895,8 @@ impl ObjectsStore for SqlitePool {
         let insert_tag = sqlite_query("insert-tags")?;
 
         let tags_owned: HashSet<String> = tags.clone();
+        let index_sql = AttributeIndexSql::load()?;
+        let index: Vec<IndexEntry> = index_entries(attributes)?.into_iter().collect();
         let uid_for_closure = uid.clone();
         self.writer
             .call(move |c: &mut rusqlite::Connection| -> DbResult<()> {
@@ -750,6 +920,9 @@ impl ObjectsStore for SqlitePool {
                     )
                     .map_err(map_insert_error)?;
                 }
+                index_sql
+                    .write(&tx, &uid_for_closure, &index)
+                    .map_err(map_insert_error)?;
                 tx.commit().map_err(map_insert_error)?;
                 Ok(())
             })
@@ -835,6 +1008,8 @@ impl ObjectsStore for SqlitePool {
         let sql_update: &'static str = sqlite_query("update-object-with-object")?;
         let sql_delete_tags: &'static str = sqlite_query("delete-tags")?;
         let sql_insert_tag: &'static str = sqlite_query("insert-tags")?;
+        let index_sql = AttributeIndexSql::load()?;
+        let index: Vec<IndexEntry> = index_entries(attributes)?.into_iter().collect();
 
         let uid_s = uid.to_owned();
         let tags_owned: Option<HashSet<String>> = tags.cloned();
@@ -852,6 +1027,7 @@ impl ObjectsStore for SqlitePool {
                             tx.execute(sql_insert_tag, params_from_iter([&uid_s, tag.as_str()]))?;
                         }
                     }
+                    index_sql.write(&tx, &uid_s, &index)?;
                     tx.commit()?;
                     Ok(())
                 },
@@ -881,6 +1057,7 @@ impl ObjectsStore for SqlitePool {
         let del_obj: &'static str = sqlite_query("delete-object")?;
         let del_tags: &'static str = sqlite_query("delete-tags")?;
         let del_access: &'static str = sqlite_query("delete-read-access-for-object")?;
+        let index_sql = AttributeIndexSql::load()?;
         let uid_s = uid.to_owned();
         self.writer
             .call(
@@ -888,6 +1065,7 @@ impl ObjectsStore for SqlitePool {
                     let tx = c.transaction()?;
                     tx.execute(del_obj, params_from_iter([&uid_s]))?;
                     tx.execute(del_tags, params_from_iter([&uid_s]))?;
+                    index_sql.delete(&tx, &uid_s)?;
                     tx.execute(del_access, params_from_iter([&uid_s]))?;
                     tx.commit()?;
                     Ok(())
@@ -1048,7 +1226,7 @@ impl ObjectsStore for SqlitePool {
             user_must_be_owner,
             vendor_id,
             options,
-        );
+        )?;
         Ok(self.run_locate_query(locate).await?)
     }
 
@@ -1221,7 +1399,7 @@ impl ObjectsStore for SqlitePool {
             state,
             vendor_id,
             options,
-        );
+        )?;
         Ok(self.run_locate_query(locate).await?)
     }
 
@@ -1276,6 +1454,51 @@ impl ObjectsStore for SqlitePool {
             )
             .await?;
         Ok(())
+    }
+
+    async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> InterfaceResult<bool> {
+        let sql = sqlite_query("reserve-derivation")?;
+        let params = (
+            master_uid.to_owned(),
+            label_digest.to_owned(),
+            length_bits,
+            counter,
+            keyset_base.to_owned(),
+        );
+        let inserted = self
+            .writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<usize, rusqlite::Error> {
+                    c.execute(sql, params)
+                },
+            )
+            .await?;
+        Ok(inserted == 1)
+    }
+
+    async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> InterfaceResult<Option<u32>> {
+        let sql = sqlite_query("max-derivation-counter")?;
+        let params = (keyset_base.to_owned(), label_digest.to_owned(), length_bits);
+        Ok(self
+            .reader()
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<Option<u32>, rusqlite::Error> {
+                    c.query_row(sql, params, |row| row.get(0))
+                },
+            )
+            .await?)
     }
 
     async fn count_non_destroyed_keys(&self) -> InterfaceResult<u64> {
@@ -1905,6 +2128,60 @@ impl SqlitePool {
 
 // atomic_sqlite replaced by apply_owned_ops using an owned op representation
 
+/// Objects reindexed per query by the startup reconcile.
+const ATTRIBUTE_INDEX_BATCH: i64 = 1000;
+
+/// WAL size (frames) at which the writer asks the checkpointer for a checkpoint: `SQLite`'s
+/// default `wal_autocheckpoint`. With `synchronous=NORMAL` the WAL is fsynced only at a
+/// checkpoint, so the power-loss window stays close to the default: one background checkpoint
+/// later, bounded by `WAL_WRITER_CHECKPOINT_FRAMES`.
+const WAL_CHECKPOINT_FRAMES: std::ffi::c_int = 1000;
+
+/// Backstop: past this WAL size the writer checkpoints inline, bounding the WAL (~16 MiB) if
+/// the checkpointer falls behind or stops.
+const WAL_WRITER_CHECKPOINT_FRAMES: std::ffi::c_int = 4 * WAL_CHECKPOINT_FRAMES;
+
+/// The statements keeping `object_attributes` in step with `objects` (all `'static`, so they
+/// move into the `'static` closures of the connection thread).
+#[derive(Clone, Copy)]
+struct AttributeIndexSql {
+    delete: &'static str,
+    insert: &'static str,
+    marker: &'static str,
+}
+
+impl AttributeIndexSql {
+    fn load() -> DbResult<Self> {
+        Ok(Self {
+            delete: sqlite_query("delete-object-attributes")?,
+            insert: sqlite_query("insert-object-attribute")?,
+            marker: sqlite_query("insert-object-attributes-version-marker")?,
+        })
+    }
+
+    fn delete(self, tx: &rusqlite::Transaction<'_>, uid: &str) -> Result<(), rusqlite::Error> {
+        tx.execute(self.delete, [uid])?;
+        Ok(())
+    }
+
+    /// Replaces the rows of `uid` and records the version of its (already written) `objects`
+    /// row: call it after the object row is written, in the same transaction.
+    fn write(
+        self,
+        tx: &rusqlite::Transaction<'_>,
+        uid: &str,
+        entries: &[IndexEntry],
+    ) -> Result<(), rusqlite::Error> {
+        self.delete(tx, uid)?;
+        let mut stmt = tx.prepare_cached(self.insert)?;
+        for e in entries {
+            stmt.execute(rusqlite::params![uid, e.name, e.inst, e.value, e.num])?;
+        }
+        tx.execute(self.marker, [uid])?;
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 enum OwnedOp {
     Create {
@@ -1914,6 +2191,7 @@ enum OwnedOp {
         wrapping_key_id: Option<String>,
         state_s: String,
         tags: HashSet<String>,
+        index: Vec<IndexEntry>,
     },
     Upsert {
         uid: String,
@@ -1922,6 +2200,7 @@ enum OwnedOp {
         wrapping_key_id: Option<String>,
         tags: Option<HashSet<String>>,
         state_s: String,
+        index: Vec<IndexEntry>,
     },
     UpdateObject {
         uid: String,
@@ -1930,6 +2209,7 @@ enum OwnedOp {
         wrapping_key_id: Option<String>,
         tags: Option<HashSet<String>>,
         expected_version: Option<i64>,
+        index: Vec<IndexEntry>,
     },
     CompareAndSwapObject {
         uid: String,
@@ -1938,6 +2218,7 @@ enum OwnedOp {
         attributes_json: String,
         wrapping_key_id: Option<String>,
         tags: Option<HashSet<String>>,
+        index: Vec<IndexEntry>,
     },
     UpdateState {
         uid: String,
@@ -1967,6 +2248,7 @@ impl OwnedOp {
                     wrapping_key_id,
                     state_s,
                     tags: tags.clone(),
+                    index: index_entries(attrs)?.into_iter().collect(),
                 })
             }
             AtomicOperation::Upsert((uid, obj, attrs, tags, state)) => {
@@ -1987,6 +2269,7 @@ impl OwnedOp {
                     wrapping_key_id,
                     tags: tags.clone(),
                     state_s,
+                    index: index_entries(attrs)?.into_iter().collect(),
                 })
             }
             AtomicOperation::UpdateObject((uid, obj, attrs, tags)) => {
@@ -2024,6 +2307,7 @@ impl OwnedOp {
                     attributes_json,
                     wrapping_key_id,
                     tags: tags.clone(),
+                    index: index_entries(attributes)?.into_iter().collect(),
                 })
             }
             AtomicOperation::UpdateState((uid, state))
@@ -2055,6 +2339,7 @@ impl OwnedOp {
             wrapping_key_id: obj.wrapping_key_uid(),
             tags: tags.clone(),
             expected_version,
+            index: index_entries(attrs)?.into_iter().collect(),
         })
     }
 }
@@ -2076,6 +2361,7 @@ fn apply_owned_ops(
     let del_obj_sql = sqlite_query("delete-object")?;
     let del_acc_sql = sqlite_query("delete-read-access-for-object")?;
     let exists_obj_sql = sqlite_query("exists-object")?;
+    let index_sql = AttributeIndexSql::load()?;
 
     for op in ops {
         match op {
@@ -2086,6 +2372,7 @@ fn apply_owned_ops(
                 wrapping_key_id,
                 state_s,
                 tags,
+                index,
             } => {
                 let mut stmt = tx.prepare_cached(exists_obj_sql)?;
                 let exists = stmt.exists(params_from_iter([uid]))?;
@@ -2109,6 +2396,7 @@ fn apply_owned_ops(
                 for tag in tags {
                     tx.execute(ins_tag_sql, params_from_iter([uid, tag.as_str()]))?;
                 }
+                index_sql.write(tx, uid, index)?;
                 uids.push(uid.clone());
             }
             OwnedOp::Upsert {
@@ -2118,6 +2406,7 @@ fn apply_owned_ops(
                 wrapping_key_id,
                 tags,
                 state_s,
+                index,
             } => {
                 let rows_affected = tx.execute(
                     ups_obj_sql,
@@ -2141,6 +2430,7 @@ fn apply_owned_ops(
                         tx.execute(ins_tag_sql, params_from_iter([uid, tag.as_str()]))?;
                     }
                 }
+                index_sql.write(tx, uid, index)?;
                 uids.push(uid.clone());
             }
             OwnedOp::UpdateObject {
@@ -2150,6 +2440,7 @@ fn apply_owned_ops(
                 wrapping_key_id,
                 tags,
                 expected_version,
+                index,
             } => {
                 if let Some(expected) = expected_version {
                     let rows_affected = tx.execute(
@@ -2180,6 +2471,7 @@ fn apply_owned_ops(
                         tx.execute(ins_tag_sql, params_from_iter([uid, tag.as_str()]))?;
                     }
                 }
+                index_sql.write(tx, uid, index)?;
                 uids.push(uid.clone());
             }
             OwnedOp::CompareAndSwapObject {
@@ -2189,6 +2481,7 @@ fn apply_owned_ops(
                 attributes_json,
                 wrapping_key_id,
                 tags,
+                index,
             } => {
                 let destroyed_state = State::Destroyed.to_string();
                 let destroyed_compromised_state = State::Destroyed_Compromised.to_string();
@@ -2214,6 +2507,7 @@ fn apply_owned_ops(
                         tx.execute(ins_tag_sql, params_from_iter([uid, tag.as_str()]))?;
                     }
                 }
+                index_sql.write(tx, uid, index)?;
                 uids.push(uid.clone());
             }
             OwnedOp::UpdateState { uid, state_s } => {
@@ -2223,6 +2517,7 @@ fn apply_owned_ops(
             OwnedOp::Delete(uid) => {
                 tx.execute(del_obj_sql, params_from_iter([uid]))?;
                 tx.execute(del_tag_sql, params_from_iter([uid]))?;
+                index_sql.delete(tx, uid)?;
                 tx.execute(del_acc_sql, params_from_iter([uid]))?;
                 uids.push(uid.clone());
             }
@@ -2341,6 +2636,138 @@ mod tests {
             .await
             .expect("cleared");
         assert!(!cleared.is_ui_session_revoked("new").await.expect("lookup"));
+    }
+
+    /// A commit past `WAL_CHECKPOINT_FRAMES` (but below the inline backstop) is not checkpointed
+    /// inside the commit, but by the background connection afterwards. The current-thread test
+    /// runtime cannot run the background task until the test awaits, so the first check is
+    /// deterministic.
+    #[tokio::test]
+    async fn test_wal_checkpoint_runs_off_the_writer() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let file = dir.path().join("wal.db");
+        let pool = SqlitePool::instantiate(&file, true, Some(1)).await?;
+        let before = std::fs::metadata(&file)?.len();
+        fill_wal(&pool, 1500)?;
+        let after_commit = std::fs::metadata(&file)?.len();
+        crate::db_ensure!(
+            after_commit == before,
+            "the commit checkpointed inline ({before} -> {after_commit} bytes)"
+        );
+        for _ in 0..200 {
+            if std::fs::metadata(&file)?.len() > before {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Err(DbError::DatabaseError(
+            "the WAL was not checkpointed into the database file within 10 s".to_owned(),
+        ))
+    }
+
+    /// Past `WAL_WRITER_CHECKPOINT_FRAMES` the writer checkpoints inside its own commit: the
+    /// pages are in the main database file as soon as the commit returns.
+    #[tokio::test]
+    async fn test_wal_backstop_checkpoints_inline() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let file = dir.path().join("backstop.db");
+        let pool = SqlitePool::instantiate(&file, true, Some(1)).await?;
+        let before = std::fs::metadata(&file)?.len();
+        fill_wal(&pool, 4500)?;
+        let after = std::fs::metadata(&file)?.len();
+        crate::db_ensure!(
+            after > before,
+            "a 4500-page commit was not checkpointed inline ({before} -> {after} bytes)"
+        );
+        Ok(())
+    }
+
+    /// Commit one transaction of about `pages` pages on the writer, synchronously (no await, so
+    /// the background checkpointer cannot run meanwhile on a current-thread runtime).
+    fn fill_wal(pool: &SqlitePool, pages: u32) -> DbResult<()> {
+        let c = pool
+            .writer
+            .0
+            .lock()
+            .map_err(|e| DbError::DatabaseError(format!("writer poisoned: {e}")))?;
+        c.execute_batch("CREATE TABLE wal_fill (b BLOB);")?;
+        c.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+             INSERT INTO wal_fill SELECT zeroblob(3000) FROM n;",
+            [pages],
+        )?;
+        Ok(())
+    }
+
+    /// Numeric Locate filters (a date range and the usage-mask bit test) are served by the
+    /// partial `(name, num, id)` index.
+    #[tokio::test]
+    async fn test_locate_numeric_filters_use_partial_num_index() -> DbResult<()> {
+        use cosmian_kmip::{
+            kmip_0::kmip_types::CryptographicUsageMask,
+            kmip_2_1::{
+                extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+                kmip_operations::LocateDateRange,
+            },
+        };
+        use cosmian_kms_interfaces::FindOptions;
+        use time::OffsetDateTime;
+
+        use super::{LocateParam, SqlitePlaceholder, query_all_from_attributes};
+
+        let dir = TempDir::new()?;
+        let pool = SqlitePool::instantiate(&dir.path().join("plan.db"), true, Some(1)).await?;
+        let date_range = FindOptions {
+            date_ranges: vec![LocateDateRange {
+                attribute_name: "ActivationDate".to_owned(),
+                start: OffsetDateTime::UNIX_EPOCH,
+                end: OffsetDateTime::now_utc(),
+            }],
+            ..FindOptions::default()
+        };
+        let usage_mask = Attributes {
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
+            ..Attributes::default()
+        };
+        for (case, attributes, options) in [
+            ("date range", None, &date_range),
+            ("usage mask", Some(&usage_mask), &FindOptions::default()),
+        ] {
+            let locate = query_all_from_attributes::<SqlitePlaceholder>(
+                attributes,
+                None,
+                VENDOR_ID_COSMIAN,
+                options,
+            )?;
+            let sql = format!(
+                "EXPLAIN QUERY PLAN {}",
+                super::replace_dollars_with_qn(&locate.sql)
+            );
+            let values: Vec<rusqlite::types::Value> = locate
+                .params
+                .into_iter()
+                .map(|p| match p {
+                    LocateParam::Text(s) => rusqlite::types::Value::Text(s),
+                    LocateParam::I64(i) => rusqlite::types::Value::Integer(i),
+                })
+                .collect();
+            let plan = pool
+                .reader()
+                .call(
+                    move |c: &mut rusqlite::Connection| -> Result<Vec<String>, rusqlite::Error> {
+                        let mut stmt = c.prepare(&sql)?;
+                        stmt.query_map(rusqlite::params_from_iter(values.iter()), |r| r.get(3))?
+                            .collect()
+                    },
+                )
+                .await?;
+            crate::db_ensure!(
+                plan.iter()
+                    .any(|d| d.contains("idx_object_attributes_name_num")),
+                "{case} not served by idx_object_attributes_name_num: {plan:?}"
+            );
+        }
+        Ok(())
     }
 
     /// The database file (new or pre-existing) and its migration lock are owner-only.

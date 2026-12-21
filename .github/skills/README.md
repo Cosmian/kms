@@ -60,6 +60,7 @@ Orchestrators delegate to or reuse specialist skills; they never repeat a whole 
 ### What is actually enforced
 
 - Deterministic: the metadata/reference validator (`mise run docs:check-ai`, the pre-commit hook `check-ai-docs` with `--fix`, and the `build-documentation` CI step) and Clippy.
+- Semantic: `/ai-docs-audit`, triggered by sync rule 4.23 and by `/kms-pr-review` when a diff touches AI files; a report, not a CI gate.
 - Not deterministic: semantic correctness needs an evidence-backed review. No prompt and no green check guarantees agent behavior.
 - Where a harness does not auto-attach instruction files, read the rules explicitly; do not assume identical attachment behavior across harnesses.
 - Required-status checks and branch protection are repository admin configuration, not workflow YAML.
@@ -104,8 +105,9 @@ Orchestrators delegate to or reuse specialist skills; they never repeat a whole 
 |-------|---------|-------------|
 | **CI Fix Loop** | `/ci-fix` | Fixes a supplied run, current HEAD, or the last nightly runs on develop (`nightly` mode: fix branch + PR); reads failed jobs, batches fixes into one commit per pass, and follows only the resulting commit's CI. Stops after 3 repeated failures. |
 | **Ship Branch** | `/ship-branch` | Takes local changes to green CI: creates the branch, commits with pre-commit hooks on (fixing them, never `--no-verify`), pushes, opens or reuses the pull request, then runs `/ci-fix` until every check is green. Rules: `.github/instructions/ship-branch.instructions.md`. |
-| **KMS Sync Rules** | `/kms-sync-rules` | **Run after every code change.** Auto-detects changed files via `git diff` and maps them to the applicable sync rule numbers (4.1–4.21), pointing to the normative checklist in `.github/instructions/*.instructions.md` for each (auto-applied via `applyTo` when editing a matching file). Only rule 4.8 (non-FIPS gating) has no instruction file and is checked in full by this skill. |
-| KMS Test Vector | `/kms-test-vector` | Walk through the full test vector workflow: directory, `manifest.toml`, TTLV steps, `vector_runner.rs` registration, README count update. |
+| **Rebase on develop** | `/rebase-develop` | Brings the branch up to date with `origin/develop` using a non-interactive `git rebase -i`: backup branch first, conflicts (submodule pointers, generated files) resolved by rule, `cargo clippy-all` and tests afterwards, fixups squashed in place, comparison with the backup. Never force-pushes: a pushed branch is merged, or handed back to the user. Rules: `.github/instructions/rebase-develop.instructions.md`. |
+| **KMS Sync Rules** | `/kms-sync-rules` | **Run after every code change.** Auto-detects changed files via `git diff` and maps them to the applicable sync rule numbers (4.1–4.23), pointing to the normative checklist in `.github/instructions/*.instructions.md` for each (auto-applied via `applyTo` when editing a matching file). Only rule 4.8 (non-FIPS gating) has no instruction file and is checked in full by this skill. |
+| KMS Test Vector | `/kms-test-vector` | Walk through the full test vector workflow: directory, `manifest.toml` (steps and gating), TTLV steps, generated README. |
 | KMS Test Config | `/kms-test-config [audit]` | Reuse or create complete KMS / Auth Verifier / ckms config fixtures in the `test_data` submodule (commit in submodule, bump gitlink, verify with the real binary); `audit` flags partial inline configs. |
 | KMS Docs Verify | `/kms-docs-verify [all]` | Verify documentation claims (ckms commands, flags, KMS_* env vars, config keys, versions, links, nav, generated files) against the code; every hit is a candidate to fix or justify. |
 | KMS Changelog | `/kms-changelog` | Create or update `CHANGELOG/<branch>.md`; `/kms-changelog consolidate <version>` merges all `CHANGELOG/*.md` into the root `CHANGELOG.md` entry, regroups them and archives them into `CHANGELOG/<version>/`. |
@@ -147,6 +149,7 @@ Orchestrators delegate to or reuse specialist skills; they never repeat a whole 
 | Docs Writer | `/docs-writer` | Diátaxis expert: Tutorial / How-To / Reference / Explanation. Adapted to `documentation/docs/` + mdBook nav (`SUMMARY.md` + `nav.yml`). |
 | Docs Diagrams | `/docs-diagrams` | Introduction SVG diagram + sequence diagrams for every mdBook page; `check_svg_diagrams.py --coverage` lists the pages still missing one. |
 | ADR | `/adr` | Create an Architectural Decision Record under `documentation/adr/`. |
+| AI Docs Audit | `/ai-docs-audit [all]` | Semantic prompt audit of AGENTS.md, copilot-instructions, instruction files and skills (contradictions, stale facts vs code, drift, duplicates, trigger overlap, bloat); default scope is the AI files changed on the branch, or given paths. Triggered by sync rule 4.23. |
 
 ### UI / Frontend
 
@@ -228,7 +231,7 @@ Several skills load detailed guidance from `references/` subdirectories:
 
 | File | Purpose |
 |------|---------|
-| `references/standards-index.md` | Curated index of ~50 standards (FIPS, NIST SP, RFC, KMIP, BSI, ANSSI, OWASP) with canonical URLs |
+| `references/standards-index.md` | Curated index of standards (FIPS, NIST SP, RFC, KMIP, PKCS, BSI, ANSSI, SEC, OWASP) with canonical URLs |
 | `references/citation-rules.md` | 8-rule anti-hallucination citation discipline |
 | `references/compliance-checklist.md` | Per-algorithm cross-standard compliance matrix |
 
@@ -236,7 +239,7 @@ Several skills load detailed guidance from `references/` subdirectories:
 
 | File | Purpose |
 |------|---------|
-| `shared/anti-hallucination.md` | 8-rule anti-hallucination discipline loaded by every security skill before analysis |
+| `shared/anti-hallucination.md` | 8-rule anti-hallucination discipline loaded before analysis by `/security-review`, `/cryptography-review`, `/standards-review`, `/meta-security`, `/kms-pr-review` and `/kms-pr-description` |
 
 ---
 

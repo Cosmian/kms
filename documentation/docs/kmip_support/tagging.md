@@ -16,7 +16,7 @@ In addition, the KMS server will automatically add a system tag to objects based
 - `_azure_ekm`: for a key bound to [Azure Managed HSM EKM](#azure-ekm-tag-_azure_ekm)
 - `_kv`, `_kv::…`: for objects managed by the [Vault-compatible KV secret store](../configuration/secret_backends.md#vault-compatible-kv-secret-store) (see [KV store tags](#kv-store-tags))
 
-Since there is no provision in the KMIP 2.1 specification for tagging. The Eviden KMS server implements tagging using the following KMIP 2.1 extensions:
+Since there is no provision in the KMIP 2.1 specification for tagging (see [Vendor Attributes](vendor_attributes.md)). The Eviden KMS server implements tagging using the following KMIP 2.1 extensions:
 
 1. When `Attributes` are passed as part of the KMIP operation, such as in the `Create`, `Create Key Pair`, `Locate`, `Certify` and `Import` operations,
 the tags are passed as `VendorAttributes` with the server's configured vendor identification (default: `cosmian`, configurable via `--vendor-identification` / `KMS_VENDOR_IDENTIFICATION`) and attribute name `tag`.

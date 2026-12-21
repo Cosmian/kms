@@ -36,6 +36,7 @@ fn test_hsm_gcp_cloud_hsm_all() -> HResult<()> {
     shared::generate_aes_key(&slot)?;
     shared::aes_gcm_encrypt(&slot)?;
     shared::aes_cbc_encrypt(&slot)?;
+    shared::key_distribution_matches_capability(&hsm, &config)?;
     drop(slot);
     std::mem::forget(hsm);
     Ok(())

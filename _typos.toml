@@ -12,8 +12,9 @@ vas = "vas"
 passin = "passin"
 typ = "typ"
 TOI = "TOI"
-# Recovery time objective
+# Recovery Time Objective, Incremental State Transfer (backup and restore documentation)
 RTO = "RTO"
+IST = "IST"
 # Dell SADE (Unity log c4_sade_sm.log)
 sade = "sade"
 Hashi = "Hashi"
@@ -52,6 +53,8 @@ fpr = "fpr"
 # verbatim in pkcs11-sys as a distinct compat-alias constant.
 EDE = "EDE"
 PROBABLISTIC = "PROBABLISTIC"
+# Mermaid SVG CSS class name for composite states
+composit = "composit"
 
 [files]
 # Generated/machine-managed supply-chain data: crate names and hashes, never prose.
@@ -60,4 +63,6 @@ extend-exclude = [
   "supply-chain/",
   ".mise/scripts/test/**/requirements-*.txt",
   ".mise/scripts/docs/requirements.txt",
+  "documentation/presentation/slides_desc.md",
+  "documentation/presentation/diagrams/*.svg",
 ]

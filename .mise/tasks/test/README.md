@@ -86,7 +86,7 @@ sequenceDiagram
 
 ## 2. Database Backends
 
-**Tasks:** `test:db:sqlite`, `test:db:psql`, `test:db:mysql`, `test:db:mariadb`, `test:db:percona`, `test:db:redis`, `test:db:pgedge`, `test:db:galera`, `test:db:multi-region-guards`
+**Tasks:** `test:db:sqlite`, `test:db:psql`, `test:db:mysql`, `test:db:mariadb`, `test:db:percona`, `test:db:redis`, `test:db:pgedge`, `test:db:galera`, `test:db:multi-region-guards`, `test:db:backup-restore`
 **Orchestrator:** `test:db`
 
 All DB tests follow the same pattern: enter Nix shell (FIPS OpenSSL) → run `cargo test` against the KMS server and database crates with the target backend configured via environment variables.
@@ -99,9 +99,10 @@ All DB tests follow the same pattern: enter Nix shell (FIPS OpenSSL) → run `ca
 | `mariadb` | MariaDB | yes | — |
 | `percona` | Percona XtraDB | yes | — |
 | `redis` | Redis + Findex | **no** | Non-FIPS only. |
-| `pgedge` | Two PostgreSQL nodes with Spock | yes | Lifecycle, grants, GCM counter and local-heartbeat convergence; CRL leader gating; leader-region failover drill (second leader refused, promotion, RTO); ceremony gating in non-FIPS mode; negative scenarios (replication partition, region database stopped, restarted and paused). |
+| `pgedge` | Two PostgreSQL nodes with Spock | yes | Lifecycle, grants, GCM counter, Crypto Officer activation and local-heartbeat convergence; CRL leader gating; leader-region failover drill (second leader refused, promotion, RTO); ceremony gating and ceremony activation after a leader-region change in non-FIPS mode; negative scenarios (replication partition, region database stopped, restarted and paused). |
 | `galera` | Two Percona XtraDB Cluster nodes (Galera) | yes | Lifecycle-state merge, Destroyed payload guard, exact GCM counter and grants across two multi-primary nodes. |
 | `multi-region-guards` | Two PostgreSQL nodes with Spock, two Galera nodes | yes | Replays the behavioral proofs, then checks primary keys, lifecycle triggers, replication sets and counter delta-apply (PostgreSQL); Galera wiring and InnoDB primary keys (MySQL). CI runs non-FIPS only. |
+| `backup-restore` | SQLite, PostgreSQL, PostgreSQL with pgBackRest, MySQL, Galera, Spock | yes | Backup, wipe, restore and `ckms` verification per backend, with measured RTO and RPO. Not in the `_default` leaves: CI runs it as the `db:backup-restore` unit. |
 
 ### Architecture Overview
 
@@ -170,7 +171,7 @@ sequenceDiagram
 
 ### `test:db:pgedge`
 
-[Task](db/pgedge): accepts `--variant fips|non-fips` and `--link static|dynamic`, starts the `pgedge` Compose profile, runs the database and CRL proofs, the leader-region failover drill (region A is lost, a second leader is refused while its claim is fresh, [`promote_region.sh`](../scripts/ops/promote_region.sh) promotes region B once the claim expired, and region B generates CRLs; it prints `FAILOVER_DRILL_RTO` and takes about two minutes because the claim lasts one minute), adds the ceremony proof in non-FIPS mode, then the partition and region-outage negative tests. The outage test never calls docker: it writes `stop|start|pause|unpause` requests to a temporary directory (`KMS_MR_FAULT_DIR`) that the task serves with `docker`, and the task restores both containers afterwards. Its exit trap stops both containers.
+[Task](db/pgedge): accepts `--variant fips|non-fips` and `--link static|dynamic`, starts the `pgedge` Compose profile, runs the database and CRL proofs, the leader-region failover drill (region A is lost, a second leader is refused while its claim is fresh, [`promote_region.sh`](../scripts/ops/promote_region.sh) promotes region B once the claim expired, and region B generates CRLs; it prints `FAILOVER_DRILL_RTO` and takes about two minutes because the claim lasts one minute), adds the two ceremony proofs in non-FIPS mode (gating, then activation in a region promoted to leader, each in its own `cargo test` run because both reset the same databases), then the partition and region-outage negative tests. The outage test never calls docker: it writes `stop|start|pause|unpause` requests to a temporary directory (`KMS_MR_FAULT_DIR`) that the task serves with `docker`, and the task restores both containers afterwards. Its exit trap stops both containers.
 
 ### `test:db:galera`
 
@@ -241,6 +242,45 @@ sequenceDiagram
 
 Schema invariants are checked against the running databases, not the location of SQL text in the source tree. The live guards verify primary keys, replica identity and lifecycle trigger definitions on both nodes.
 
+### `test:db:backup-restore`
+
+[Task](db/backup-restore), backed by [run_db_backup_restore.sh](../../scripts/test/db/run_db_backup_restore.sh): accepts `--variant fips|non-fips`, `--backend sqlite|postgresql|pgbackrest|mysql|galera|spock|all` (default `all`, one process per backend in parallel), `--kms` and `--ckms` (default: the cargo-built branch binaries) and `--artifacts-dir` (default `target/db-backup-restore/<variant>`). The PostgreSQL, pgBackRest, MySQL, Galera and Spock backends need a running Docker daemon (Spock also needs GNU `timeout`, from coreutils on macOS); without one the task is skipped (exit 77). It proves the procedures of [Back up and restore](../../../documentation/docs/installation/backup_restore.md) end to end:
+
+- **SQLite**: online backup through the SQLite backup API while the server runs.
+- **PostgreSQL**: `pg_basebackup` plus continuous WAL archiving (`archive_timeout` 5 s). Three restores into a fresh data directory: the base backup alone, point-in-time recovery to a chosen time, and recovery to the end of the archive.
+- **pgBackRest**: the PostgreSQL image plus the `pgbackrest` package of its signed PGDG apt repository (a derived image built by the script and removed on exit), `archive_command = pgbackrest ... archive-push`, a full backup into a repository on a volume, then three restores with `pgbackrest restore`: `--type=immediate`, `--type=time --target=...` and the default replay of the whole archive.
+- **MySQL**: `mysqldump --single-transaction` plus the binary log streamed with `mysqlbinlog --stop-never` (run from the Percona XtraDB Cluster image, the `mysql` image has no `mysqlbinlog`). Three restores into a new server: the dump alone, replay up to a chosen position, and replay to the end of the archive.
+- **Galera**: a two-node Percona XtraDB Cluster started with `docker run` on a private network (cluster-traffic TLS from `target/galera-certs`, as the `galera` compose profile), backed up on one node with the XtraBackup bundled in the image (`--backup`, then `--prepare`). Scenarios: `node-loss` (one node removed with its data and restarted empty: it rejoins by SST and serves every object, markers included), then, after destroying both nodes, `cluster-restore` (`--copy-back` on a new volume, bootstrap of one node) and `sst-second-node` (the second node starts empty and receives the restored data by SST).
+- **Spock**: two pgEdge PostgreSQL regions started with `docker run` on a private network (region A is backed up with `pg_basebackup` and WAL archiving, as for PostgreSQL). Scenarios: `region-loss` (region B destroyed and rebuilt empty with `spock.sub_create` and `synchronize_structure`/`synchronize_data`), then, after destroying both regions, `pitr-to-end` and `base` (region A restored, its Spock metadata removed with `sub_drop`, `node_drop` and the replication origins, region B rebuilt empty from it). Each rebuild is followed by a write on B that must reach A, and by the same object count in both regions.
+- Each restore must pass `populate_db.sh verify`, and two marker objects written after the backup (the second after the recovery target) must be present or absent exactly as the scenario states. A check that `populate_db.sh verify` fails on an empty database guards the verification itself, and a missing or empty backup artifact fails the task. A `corrupt-backup` scenario per backend alters a copy of the backup and requires the documented integrity check to accept the intact backup and reject the corrupted one (SQLite `PRAGMA integrity_check`, PostgreSQL `pg_verifybackup`, pgBackRest `verify` (its report, since it exits 0 even on errors), Galera `innochecksum` of the prepared backup, MySQL dump completion marker, plus a failed verification of a database loaded from the truncated dump).
+- Timings (backup, RTO from the disaster to a verified restore, RPO) land in `<artifacts-dir>/backup-restore-<backend>.tsv` and are printed as a table.
+- CI: the `db:backup-restore` unit (`ci-paths.toml`) runs when the task, its scripts or the database crate change, and on schedule, tag and dispatch.
+
+```mermaid
+sequenceDiagram
+    participant Task as test:db:backup-restore
+    participant DB as database (container or file)
+    participant KMS as cosmian_kms
+    participant Ckms as populate_db.sh and ckms
+
+    Task->>DB: start the database
+    Task->>KMS: start on the database
+    Task->>Ckms: populate every object kind
+    Task->>DB: backup while the KMS runs
+    Task->>Ckms: create the marker objects after the backup
+    Task->>KMS: stop
+    Task->>KMS: start on an empty database
+    Task->>Ckms: verify must fail
+    Task->>DB: destroy (disaster)
+    loop each restore scenario
+        Task->>DB: restore the backup, replay the archive up to the target
+        Task->>KMS: start on the restored database
+        Task->>Ckms: verify every object, check the markers
+        Task->>Task: record RTO and RPO
+    end
+    Task->>DB: remove containers and volumes (EXIT trap)
+```
+
 ---
 
 ## 3. HSM Backends
@@ -252,7 +292,7 @@ Schema invariants are checked against the running databases, not the location of
 | Task | HSM Model | Platform | DB param |
 |------|-----------|----------|----------|
 | `softhsm2` | SoftHSM2 (software); the server `test_hsm_all` includes keyset rotation (re-key, retirement, all-generation processing; SoftHSM2 stores no key dates, so scheduling is asserted refused), the `rsa-aes-key-wrap` KEK test, which skips itself on SoftHSM2 (no RSA-OAEP `C_Encrypt`/`C_Decrypt`), and the `ecdh-aes-key-wrap` KEK test, which skips itself too (`C_DeriveKey` fails with `CKR_MECHANISM_PARAM_INVALID`); the RSA certificate transport key test is not run: SoftHSM2 has no RSA-OAEP `C_WrapKey` | All | configurable |
-| `kryoptic` | Kryoptic 1.5.2 (PKCS#11 v3.0 software token built out of tree): loader tests, the server `test_hsm_all` (which includes the `rsa-aes-key-wrap` KEK test: migration from `rsa-oaep`, and the `ecdh-aes-key-wrap` HSM EC KEK test) and the `test_kms_server` HSM vector tests, and (non-FIPS) the two-process RSA certificate transport key test (`provision`, server `test_hsm_transport_key_certificate`, `destroy`) | All | configurable |
+| `kryoptic` | Kryoptic 1.5.2 (PKCS#11 v3.0 software token built out of tree): loader tests, the server `test_hsm_all` (which includes the `rsa-aes-key-wrap` KEK test: migration from `rsa-oaep`, and the `ecdh-aes-key-wrap` HSM EC KEK test) and the `test_kms_server` HSM vector tests, the two-slot `hsm-bound` key distribution test (`test_hsm_key_distribution`: master key, in-HSM SP 800-108 derivation, wrapped import on a second slot, renewal; the task initialises the tokens of slots 1 and 2 and exports `HSM_SLOT_ID_2`), the same flow driven through the `ckms` binary (`tests::hsm::key_distribution`, after `kryoptic_provision_distribution_keks` provisions the distribution KEK on both slots in its own process), and (non-FIPS) the two-process RSA certificate transport key test (`provision`, server `test_hsm_transport_key_certificate`, `destroy`) | All | configurable |
 | `utimaco` | Utimaco simulator: loader tests, KMS startup with an HSM KEK and the server keyset rotation test, whose scheduler pass relies on the simulator storing `CKA_START_DATE` / `CKA_END_DATE`, then `test_hsm_rsa_aes_key_wrap_kek` (migration from `rsa-oaep` to `rsa-aes-key-wrap`, AES key creation, ReKey) and `test_hsm_ecdh_kek` (the `ecdh-aes-key-wrap` HSM EC KEK) | Linux only | passthrough |
 | `proteccio` | Proteccio | Linux only | passthrough |
 | `crypt2pay` | Crypt2Pay: loader tests, the `C_WrapKey` check of every wrap mechanism the slot offers (`wrap_key_through_hsm_trait`), the server `test_hsm_rsa_aes_key_wrap_kek` (`rsa-aes-key-wrap` HSM RSA KEK: migration of a plain RSA-OAEP row, AES key creation, ReKey, unwrapped cache) and `test_hsm_ecdh_kek` (the `ecdh-aes-key-wrap` HSM EC KEK created through KMIP, startup round-trip probe), BPCE scenario 3, non-FIPS only (PKCS#12 needs PKCS12KDF), in two processes (`crypt2pay_provision_transport_key` loads the public key of an RSA certificate and creates a sensitive, extractable AES key in the HSM, then the server `test_hsm_transport_key_certificate` imports the certificate as a PKCS#12 `hsm_transport_key` and checks that Encrypt/Decrypt on that AES key run in the KMS; both HSM objects are destroyed afterwards), and KMS startup with an HSM KEK | Linux only | passthrough |
@@ -514,7 +554,7 @@ sequenceDiagram
 
 All four tasks delegate to the same underlying test harness; only the target backend changes.
 
-`test:cloud:secret-cosmian-kms` registers its secret and reads the returned `UniqueIdentifier` through `.mise/scripts/lib/kmip_json.py` (`post`, `find`), the shared KMIP JSON-TTLV helper.
+`test:cloud:secret-cosmian-kms` registers its secret and reads the returned `UniqueIdentifier` through `.mise/scripts/lib/kmip_json.py` (`post`, `find`), the shared KMIP JSON-TTLV helper. `test:cloud:secret-vault` starts an isolated dev Vault service via root `docker-compose.yml` (`--profile secret-vault`, `up -d --wait`, ephemeral loopback port, `down -v --remove-orphans`).
 
 ### Architecture Overview
 
@@ -1430,7 +1470,7 @@ sequenceDiagram
 
 ## 8. Audit, SIEM, Monitoring & Observability
 
-**Tasks:** `test:obs:audit`, `test:obs:audit-fixture`, `test:obs:audit-opensearch`, `test:obs:audit-splunk`, `test:obs:audit-postgres`, `test:obs:cef-format`, `test:obs:cef-syslog`, `test:obs:cef-tcp-syslog`, `test:obs:fluent-bit`, `test:obs:filebeat`, `test:obs:monitoring`, `test:obs:otel`
+**Tasks:** `test:obs:alert-rules`, `test:obs:audit`, `test:obs:audit-fixture`, `test:obs:audit-opensearch`, `test:obs:audit-splunk`, `test:obs:audit-postgres`, `test:obs:cef-format`, `test:obs:cef-syslog`, `test:obs:cef-tcp-syslog`, `test:obs:fluent-bit`, `test:obs:filebeat`, `test:obs:monitoring`, `test:obs:otel`
 
 **Orchestrator:** `test:obs` runs every task above except `audit-fixture`, a helper that generates the JSONL fixture. In CI the four `audit*` suites share one job.
 
@@ -1533,12 +1573,13 @@ sequenceDiagram
     Fixture->>Docker: run KMS + perform ops
     Docker-->>Fixture: JSONL file
     Fixture-->>Script: /tmp/kms-audit-*.jsonl
-    Script->>Docker: start OpenSearch / Splunk container
-    Docker-->>Script: HTTP ready
+    Script->>Docker: docker compose --profile audit-opensearch|audit-splunk up -d --wait
+    Docker-->>Script: healthy + ephemeral port
     Script->>Python: validate --backend opensearch|splunk
     Python->>Docker: index / search all fields
     Docker-->>Python: mappings + hits
     Python-->>Script: PASS all fields compatible
+    Script->>Docker: docker compose down -v --remove-orphans
 ```
 
 ---
@@ -1574,7 +1615,7 @@ sequenceDiagram
     participant Receiver as syslog receiver
 
     Test->>KMS: start KMS with CEF export
-    Test->>Receiver: start Docker UDP/TCP syslog
+    Test->>Receiver: UDP listener or docker compose --profile siem-rsyslog up -d --wait
     Test->>KMS: trigger KMIP operations
     KMS->>Receiver: CEF v27 syslog messages
     Receiver-->>Test: captured lines
@@ -1660,23 +1701,72 @@ sequenceDiagram
     participant VM as VictoriaMetrics
     participant Grafana as Grafana
 
-    Test->>OTel: docker run otel-collector
-    Test->>VM: docker run victoriametrics
-    Test->>Grafana: docker run grafana
+    Test->>OTel: docker compose --profile monitoring-test up -d --wait
+    Note over OTel,Grafana: isolated project, ephemeral ports, VM + Grafana healthchecks
     Test->>KMS: start KMS with otlp URL
     KMS->>OTel: push metrics OTLP/gRPC
-    OTel->>VM: remote_write
+    OTel->>VM: remote_write via service DNS
     Test->>VM: query kms_server_uptime_seconds_total
     VM-->>Test: non-zero value
     Test->>Grafana: GET /api/health
     Grafana-->>Test: HTTP 200
+    Test->>OTel: docker compose down -v --remove-orphans
+```
+
+---
+
+### `test:obs:alert-rules`
+
+**Description:** Checks and unit-tests the alert rules of the multi-region monitoring profiles ([`monitoring/alert-rules.yml`](../../../monitoring/alert-rules.yml)) with `promtool`, run from the Prometheus image of the root `docker-compose.yml` (service `prometheus` of the `images` profile, read by `compose_image`). It does not start the stack: [`monitoring/alert-rules.test.yml`](../../../monitoring/alert-rules.test.yml) feeds synthetic series to every rule and asserts, at fixed evaluation times, which alerts fire with which labels and annotations. A rule that never fires, fires too early or too late, or reports on the wrong series fails the leaf.
+
+**Prerequisites:** Docker with a running daemon; the leaf is skipped (exit 77) otherwise outside CI. `--variant` and `--link` are accepted for the group runner and unused.
+
+#### Architecture Overview
+
+```mermaid
+graph TB
+    subgraph Repo["Repository"]
+        Rules["monitoring/alert-rules.yml"]
+        Tests["monitoring/alert-rules.test.yml<br/>synthetic series and expected alerts"]
+        Catalog["docker-compose.yml<br/>service prometheus, profile images"]
+    end
+
+    Leaf["test:obs:alert-rules"]
+
+    subgraph Container["Prometheus image, read-only mount of monitoring/"]
+        Promtool["promtool check rules<br/>promtool test rules"]
+    end
+
+    Leaf --> |compose_image prometheus| Catalog
+    Leaf --> |docker run| Promtool
+    Promtool --> |reads| Rules
+    Promtool --> |reads| Tests
+```
+
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Leaf as alert-rules leaf
+    participant Compose as root docker-compose.yml
+    participant Docker as Docker
+    participant Tool as promtool
+
+    Leaf->>Compose: compose_image prometheus
+    Compose-->>Leaf: image reference pinned by digest
+    Leaf->>Docker: docker run promtool check rules alert-rules.yml
+    Docker->>Tool: parse the rules
+    Tool-->>Leaf: rules found, syntax valid
+    Leaf->>Docker: docker run promtool test rules alert-rules.test.yml
+    Docker->>Tool: evaluate the rules on the synthetic series
+    Tool-->>Leaf: alerts match the expected ones at each evaluation time
 ```
 
 ---
 
 ### `test:obs:otel`
 
-**Description:** OTLP/OpenTelemetry export integration test. Validates KMS metrics export to an OTel collector.
+**Description:** OTLP/OpenTelemetry export integration test. Validates KMS metrics export to an OTel collector: the series asserted include the active key and object counts, the HTTP, database and cache counters, and the leader gauges `kms.cluster.is_leader` and `kms.region.is_leader` (both 1 on the single node of the test).
 
 #### Architecture Overview
 
@@ -2219,7 +2309,9 @@ sequenceDiagram
 
 ### `test:interop:kmipkit`
 
-Non-FIPS only; needs `git`, `cargo` and `openssl`. Fetches the pinned `garaguv/KMIPKit` tag `rust-v0.4.0` (skips with exit 77 when the ref cannot be fetched), generates the mTLS PKI with KMIPKit's `verifications/cosmian/certs.sh`, builds and starts the KMS (binary KMIP socket and HTTPS on free ports), then runs the verification battery `kmipkit-verify` over TTLV/TLS, TTLV/HTTPS and JSON/HTTPS for KMIP 2.0 and 2.1, with the 5.30.0 claims as comparison column. The report is written to `target/kmipkit-report/`. The battery exits 0 whatever the server supports, so the task fails only when the run is incomplete or leaves objects on the server; compare the Pass / Do not pass counts with the 5.30.0 baseline by hand.
+Non-FIPS only; needs `git`, `cargo` and `openssl`. Fetches the pinned `garaguv/KMIPKit` tag `rust-v1.0.1` (skips with exit 77 when the ref cannot be fetched), generates the mTLS PKI with KMIPKit's `verifications/cosmian/certs.sh`, builds and starts the KMS (binary KMIP socket and HTTPS on free ports), then runs the verification battery `kmipkit-verify` over TTLV/TLS, TTLV/HTTPS and JSON/HTTPS for KMIP 2.0 and 2.1, with the 5.30.0 claims as comparison column. `kmipkit-verify` is linked against this workspace's static non-FIPS OpenSSL (`openssl_non_fips_prefix` in `.mise/lib/openssl.sh`), not the system one: KMIPKit skips the TLS rows its OpenSSL lacks (X25519MLKEM768 needs 3.5), so the result would otherwise differ between hosts. The report is written to `target/kmipkit-report/`.
+
+The battery exits 0 whatever the server supports, so the task is a regression gate: [`compare.sh`](../../scripts/test/kmipkit/compare.sh) reads the "Measured" mark of every row for each of the six configurations (KMIP 2.0 / 2.1 × TTLV/TLS, TTLV/HTTPS, JSON/HTTPS; the report folds the transports of a version into one cell and lists them only when they differ) and compares it with [`expected.tsv`](../../scripts/test/kmipkit/expected.tsv) (`configuration`, `table`, `row`, `expected` ∈ `OK` ✅, `FLEX` 🔧, `N/A`, `FAIL` for ❌ ⚠️ ·). The task fails when an `OK` row is no longer ✅, a `FLEX` row is neither ✅ nor 🔧, or an expected row is missing; a row that got better is printed as `IMPROVED:` and the PR that fixed it flips it in `expected.tsv`. A row that stays `FAIL` because of a documented deviation carries a `# deviation:` comment line above it. `compare.sh --write <report.md>` prints a full `expected.tsv` from a report (baseline refresh after a KMIPKit bump).
 
 ```mermaid
 sequenceDiagram
@@ -2230,6 +2322,7 @@ sequenceDiagram
     Task->>KMS: build and start
     Task->>Kit: cargo run kmipkit-verify
     Kit->>KMS: KMIP 2.0/2.1 over TTLV/TLS, TTLV/HTTPS, JSON/HTTPS
+    Task->>Task: compare.sh report vs expected.tsv (fail on regression)
     Task->>KMS: stop
 ```
 
@@ -2461,7 +2554,7 @@ sequenceDiagram
 
 **Description:** Deploys the Helm chart as a leader region and a follower region with the shipped example values ([`values-leader.yaml` and `values-follower.yaml`](../../../charts/cosmian-kms/examples/multi-region/)), each on its own kind cluster, against the two pgEdge (Spock) nodes of the root `docker-compose.yml` (`pgedge` profile), and checks the multi-region behaviour: a key created in one region is readable in the other, and `GET /certificates/<id>/crl` is refused with HTTP 422 on the follower.
 
-**Flags:** `--variant` selects the released image, `ghcr.io/cosmian/kms-fips` (default) or `ghcr.io/cosmian/kms`, at the chart `appVersion`; the test does not build the KMS. `--link` is unused. CI runs `--variant non-fips` (job `helm-multi-region` of `packaging-kubernetes.yml`; the `ubuntu-24.04` runner image provides `helm`, `kind`, `kubectl`, `jq` and Docker Compose).
+**Flags:** `--variant` selects `ghcr.io/cosmian/kms-fips` (default) or `ghcr.io/cosmian/kms` at the chart `appVersion`; the test does not build the KMS. `--local-image <repository>:<tag>` (`KMS_LOCAL_IMAGE`) deploys an image from the local Docker daemon instead: it is loaded into both kind clusters and used with `image.pullPolicy=Never`. `--link` is unused. CI runs `--variant non-fips` in two places: on pull requests, job `helm-multi-region` of `packaging-kubernetes.yml` (released image; skipped on pull requests into `release/*`, whose `appVersion` is not published yet); on packaging runs, job `test-k8s-multi-region` of `packaging-docker.yml` with `--local-image` set to the amd64 image built by `nix-docker-image`. The `ubuntu-24.04` runner image provides `helm`, `kind`, `kubectl`, `jq` and Docker Compose.
 
 **Prerequisites:** `docker` with a running daemon, `kind`, `kubectl`, `helm`, `jq`, `curl`; the leaf is skipped (exit 77) when one is missing outside CI. It starts and removes the `pgedge1` and `pgedge2` containers of the `test:db:pgedge` task: do not run both at the same time.
 
@@ -2505,6 +2598,7 @@ sequenceDiagram
 
     Task->>Pg: compose up pgedge-1 and pgedge-2 (empty)
     Task->>Kind: kind create cluster, twice
+    Task->>Kind: kind load docker-image (with --local-image)
     Task->>Kind: connect pgedge1 and pgedge2 to the network kind
     Task->>Helm: install values-leader in a, values-follower in b, --wait
     Helm->>KMS: deploy the pods, each creates its schema
@@ -3001,7 +3095,7 @@ sequenceDiagram
 
 ### `test:db:upgrade`
 
-**Description:** Live cross-version database upgrade, restart idempotence, and pre-upgrade backup restore verification, across SQLite, PostgreSQL, MySQL and (in `non-fips` mode) Redis-findex. One gate process per backend runs in parallel.
+**Description:** Live cross-version database upgrade, restart idempotence, and pre-upgrade backup restore verification, across SQLite, PostgreSQL, MySQL and (in `non-fips` mode) Redis-findex. One gate process per backend runs in parallel. Each database and KMS container publishes a random host port; a container whose port is already held by another process (`address already in use`) is removed and started again, up to 3 times.
 
 - Default: every release >= 5.9.0 (Docker images `ghcr.io/cosmian/kms-fips:<ver>` in `fips` mode, `ghcr.io/cosmian/kms:<ver>` in `non-fips` mode) is upgraded to this branch's cargo-built server (`--old-version all`). `--old-version nightly` tests `5.9.0`, the latest release (`N-1`) and 2 deterministic round-robin middle releases.
 - `--new-image` (or `DOCKER_IMAGE_NAME`) replaces the branch build by a candidate Docker image.

@@ -44,6 +44,7 @@ use crate::{
     core::{
         KMS,
         operations::{
+            disable_key::ensure_enabled,
             export_get::resolve_pkcs12_password,
             validate::{CrlVerdict, verify_crls},
         },
@@ -169,12 +170,23 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
             "User '{user}' does not own object '{uid_str}' and cannot replace it"
         )));
     }
+    // A replacement rewrites attributes and tags, which would silently lift a disable.
+    if request.replace_existing.unwrap_or(false)
+        && let Some(uid_str) = request.unique_identifier.as_str().filter(|s| !s.is_empty())
+        && let Some(existing) = kms.database.retrieve_object_arc(uid_str).await?
+    {
+        ensure_enabled(&existing)?;
+    }
 
     let mut request = request;
     if request.object_type != request.object.object_type() {
         kms_bail!(KmsError::InconsistentOperation(
             "Specified object type does not match the type of object to import.".to_owned()
         ))
+    }
+    // A wrapped key addressed to an HSM is unwrapped by the HSM, never by the KMS.
+    if ObjectHandle::from(request.unique_identifier.as_str().unwrap_or_default()).is_hsm() {
+        return Box::pin(super::import_hsm::import_into_hsm(kms, request, user)).await;
     }
 
     // KMIP 2.1 §6.1.25: "all attributes MUST be set to the supplied values rather than any

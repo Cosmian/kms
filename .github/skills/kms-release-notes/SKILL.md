@@ -71,6 +71,10 @@ Use this structure with **themed subsections** under each top-level category:
 
 - <entry>
 
+### ⚙️ CI
+
+- <entry>
+
 ### 📚 Documentation
 
 - <entry>
@@ -82,7 +86,7 @@ Use this structure with **themed subsections** under each top-level category:
 `EDB PostgreSQL TDE`, `VAST Data / KMIP 1.4`, `Server Configuration`,
 `HSM`, `KMIP / XML`, etc.
 
-**Section ordering**: Security → Features → Bug Fixes → Refactor → Testing → Build → Documentation.
+**Section ordering**: Breaking Changes → Security → Features → Bug Fixes → Refactor → Testing → Build → CI → Documentation (canonical: `/kms-changelog` Step C2).
 
 **Rules for themed subsections (`####`):**
 

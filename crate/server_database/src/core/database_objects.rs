@@ -32,6 +32,14 @@ const RESERVED_UIDS: &[&str] = &["*"];
 /// over-counts (at most `GCM_LEASE_BLOCK - 1` per key and node run), never lets an IV be reused.
 const GCM_LEASE_BLOCK: u64 = 4096;
 
+/// The object stores a find runs on.
+enum FindScope {
+    /// Every store, the ownership requirement applying to each.
+    AllStores { user_must_be_owner: bool },
+    /// The HSM stores only, without ownership.
+    HsmStores,
+}
+
 /// Reject `uid` if it is a reserved identifier (see [`RESERVED_UIDS`]).
 fn reject_reserved_uid(uid: &str) -> DbResult<()> {
     if RESERVED_UIDS.contains(&uid) {
@@ -345,6 +353,8 @@ impl Database {
             if let Some((current_state, current_attrs)) = db.retrieve_state(uid).await?
                 && cached_owm.state() == current_state
                 && cached_owm.attributes().sensitive == current_attrs.sensitive
+                // The kill-switch flag must reach every node within the revalidation interval.
+                && cached_owm.attributes().is_disabled() == current_attrs.is_disabled()
             {
                 self.object_cache.touch_validated(uid).await;
                 return Ok(Some(cached_owm));
@@ -616,6 +626,43 @@ impl Database {
         .await
     }
 
+    /// Reserve a NIST800-108-C derivation tuple in the main database (see
+    /// [`ObjectsStore::reserve_derivation`]): the master keys live in an HSM store, which keeps
+    /// no reservations. `true` when newly reserved, `false` when already reserved.
+    pub async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> DbResult<bool> {
+        self.record("reserve_derivation", async move {
+            let db = self.get_object_store("").await?;
+            Ok(db
+                .reserve_derivation(master_uid, keyset_base, label_digest, length_bits, counter)
+                .await?)
+        })
+        .await
+    }
+
+    /// The highest derivation counter reserved in the main database for the keyset, label
+    /// digest and length (see [`ObjectsStore::max_derivation_counter`]).
+    pub async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> DbResult<Option<u32>> {
+        self.record("max_derivation_counter", async move {
+            let db = self.get_object_store("").await?;
+            Ok(db
+                .max_derivation_counter(keyset_base, label_digest, length_bits)
+                .await?)
+        })
+        .await
+    }
+
     /// Return uid, state and attributes of the object identified by its owner,
     /// and possibly by its attributes and/or its `state`
     pub async fn find(
@@ -649,10 +696,62 @@ impl Database {
         vendor_id: &str,
         options: &FindOptions,
     ) -> DbResult<Vec<(String, State, Attributes)>> {
+        self.find_in_stores(
+            FindScope::AllStores { user_must_be_owner },
+            researched_attributes,
+            state,
+            user,
+            vendor_id,
+            options,
+        )
+        .await
+    }
+
+    /// Same as [`Self::find_with_options`] without ownership, on the HSM stores only: their
+    /// keys record no owner, so `options.hsm_granted_uids` and `options.hsm_admin_prefixes`
+    /// decide which keys `user` sees. Lets a caller that already holds the database rows it
+    /// needs reach the HSM keys without running the database grant query again.
+    pub async fn find_in_hsm_stores_with_options(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        user: &UserId,
+        vendor_id: &str,
+        options: &FindOptions,
+    ) -> DbResult<Vec<(String, State, Attributes)>> {
+        self.find_in_stores(
+            FindScope::HsmStores,
+            researched_attributes,
+            state,
+            user,
+            vendor_id,
+            options,
+        )
+        .await
+    }
+
+    /// [`Self::find_with_options`] on the stores `scope` selects.
+    async fn find_in_stores(
+        &self,
+        scope: FindScope,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        user: &UserId,
+        vendor_id: &str,
+        options: &FindOptions,
+    ) -> DbResult<Vec<(String, State, Attributes)>> {
         let start = Instant::now();
+        let (user_must_be_owner, hsm_only) = match scope {
+            FindScope::AllStores { user_must_be_owner } => (user_must_be_owner, false),
+            FindScope::HsmStores => (false, true),
+        };
         let map = self.objects.read().await;
         let mut results: Vec<(String, State, Attributes)> = Vec::new();
-        for (prefix, db) in map.iter() {
+        // the main database store has the empty routing prefix
+        for (prefix, db) in map
+            .iter()
+            .filter(|(prefix, _)| !hsm_only || !prefix.is_empty())
+        {
             match db
                 .find_with_options(
                     researched_attributes,

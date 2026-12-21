@@ -35,6 +35,7 @@ _MISE_KRYOPTIC_SH_LOADED=1
 if [ -z "${_MISE_COMMON_SH_LOADED:-}" ]; then
   source "${MISE_CONFIG_ROOT:-.}/.mise/lib/common.sh"
 fi
+source "${MISE_CONFIG_ROOT:-.}/.mise/lib/openssl.sh"
 
 # Pinned version of the published `kryoptic` crate (crates.io) used as the
 # v3.0 conformance oracle. Bump deliberately, alongside re-verifying the
@@ -77,52 +78,10 @@ _kryoptic_cdylib_filename() {
 # built-in default provider (no shared module), and kryoptic is only the token
 # simulator, so its own OpenSSL flavour is irrelevant to what the KMS tests.
 _kryoptic_ensure_repo_openssl() {
-  require_cmd cargo
   require_cmd pkg-config
 
-  local repo_root target_dir
-  repo_root="$(get_repo_root "${MISE_CONFIG_ROOT:-.}")"
-  # build.rs puts the prefix in the host target dir; inside nix-shell CARGO_TARGET_DIR is that
-  # dir plus a per-variant suffix (shell.nix) and build.rs skips its own OpenSSL build.
-  target_dir="${CARGO_TARGET_DIR:-${repo_root}/target}"
-  target_dir="${target_dir%/nix-fips}"
-  target_dir="${target_dir%/nix-non-fips}"
-
-  print_status "Building this workspace's non-FIPS OpenSSL 3.6.5 (cargo build -p cosmian_kms_crypto \
---features non-fips), if not already built"
-  (cd "$repo_root" && cargo build -p cosmian_kms_crypto --features non-fips)
-
-  # Mirrors crate/crypto/build.rs's prefix naming: `openssl-<version>-<os>-<arch>`
-  # for FIPS, `openssl-non-fips-<version>-<os>-<arch>` for non-FIPS. The version is globbed so
-  # this does not track the pinned OpenSSL version; os/arch are this host's (CARGO_CFG_TARGET_*),
-  # because the target dir can also hold prefixes of other platforms (Docker builds on macOS).
-  local prefix os arch
-  os="$(uname -s | tr '[:upper:]' '[:lower:]')"
-  [ "$os" = darwin ] && os=macos
-  arch="$(uname -m)"
-  [ "$arch" = arm64 ] && arch=aarch64
-  # The newest prefix holding an openssl.pc (a stale prefix of an older OpenSSL may have none).
-  _kryoptic_find_prefix() {
-    local c
-    prefix=""
-    for c in "${target_dir}"/openssl-non-fips-*-"${os}"-"${arch}"; do
-      [ -f "${c}/lib/pkgconfig/openssl.pc" ] && prefix="$c"
-    done
-    return 0
-  }
-  _kryoptic_find_prefix
-  if [ -z "$prefix" ]; then
-    # Inside nix-shell build.rs reuses the Nix OpenSSL and builds no prefix: build it here,
-    # outside the Nix OpenSSL override, into the host target dir.
-    print_status "No usable OpenSSL prefix under ${target_dir}: building one (OPENSSL_DIR unset)"
-    (cd "$repo_root" && env -u OPENSSL_DIR CARGO_TARGET_DIR="$target_dir" \
-      cargo build -p cosmian_kms_crypto --features non-fips)
-    _kryoptic_find_prefix
-  fi
-  if [ -z "$prefix" ]; then
-    print_error "No openssl.pc found under ${target_dir}/openssl-non-fips-*-${os}-${arch}/lib/pkgconfig; \
-this workspace's OpenSSL build layout may have changed (see crate/crypto/build.rs)"
-  fi
+  openssl_non_fips_prefix
+  local prefix="${OPENSSL_NON_FIPS_PREFIX}"
 
   # Our OpenSSL is built `no-shared` (static only, see crate/crypto/build.rs). Keep
   # these values in private helper variables: shellHook exports such as PKG_CONFIG_PATH
@@ -218,7 +177,7 @@ activates the FIPS provider, kryoptic and the KMS share fips.so and the KMS RNG 
 }
 # Setup Kryoptic configuration pointing to an SQLite-backed token database.
 # Usage: kryoptic_setup <state_dir>
-# Sets: KRYOPTIC_CONF, KRYOPTIC_HSM_SLOT_ID, HSM_USER_PASSWORD (exported)
+# Sets: KRYOPTIC_CONF, KRYOPTIC_HSM_SLOT_ID, KRYOPTIC_HSM_SLOT_ID_2, HSM_USER_PASSWORD (exported)
 kryoptic_setup() {
   local state_dir="$1"
   rm -rf "$state_dir"
@@ -232,14 +191,22 @@ kryoptic_setup() {
 slot = 1
 dbtype = "sqlite"
 dbargs = "${db_path}"
+
+# second token, for the two-slot key distribution tests (HSM_SLOT_ID_2)
+[[slots]]
+slot = 2
+dbtype = "sqlite"
+dbargs = "${db_path}.2"
 EOF
 
   KRYOPTIC_CONF="$conf_path"
   KRYOPTIC_HSM_SLOT_ID=1
+  KRYOPTIC_HSM_SLOT_ID_2=2
   HSM_USER_PASSWORD="12345678"
 
   export KRYOPTIC_CONF
   export KRYOPTIC_HSM_SLOT_ID
+  export KRYOPTIC_HSM_SLOT_ID_2
   export HSM_USER_PASSWORD
   print_status "Kryoptic token configured at slot ${KRYOPTIC_HSM_SLOT_ID} with config ${KRYOPTIC_CONF}"
 }

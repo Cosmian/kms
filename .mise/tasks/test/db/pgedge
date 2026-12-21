@@ -84,6 +84,12 @@ if [ "${VARIANT}" = "non-fips" ]; then
     KMS_PGEDGE_2_URL="${PG2}" \
     cargo test -p cosmian_kms_server --lib "${FEATURES_FLAG[@]}" \
     -- --ignored --nocapture test_pgedge_crypto_officer_multi_region_activation_replication_and_fail_secure || ret=$?
+  # Separate run: both ceremony tests clear and re-wire the same two databases.
+  print_status "Running test_pgedge_crypto_officer_second_ceremony_after_leader_change..."
+  KMS_PGEDGE_1_URL="${PG1}" \
+    KMS_PGEDGE_2_URL="${PG2}" \
+    cargo test -p cosmian_kms_server --lib "${FEATURES_FLAG[@]}" \
+    -- --ignored --nocapture test_pgedge_crypto_officer_second_ceremony_after_leader_change || ret=$?
 fi
 
 print_status "Running test_pgedge_partition_negative..."

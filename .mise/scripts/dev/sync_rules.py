@@ -312,6 +312,9 @@ def self_test() -> None:
     res = run(C('.mise/tasks/test/README.md'))
     assert ids(res) == set() and '4.21' not in res[0]
     assert ids(run(C('.mise/tasks/test/db/redis'))) == {'4.21'}
+    res = run(C('.github/skills/adr/SKILL.md'))
+    assert ids(res) == set() and '4.23' in res[0]
+    assert '4.23' not in run(C('.github/workflows/main.yml'))[0]
     sql = C('crate/server_database/src/stores/sql/query.sql', 'M', 'create table foo (')
     assert ids(run(sql, CL)) == {'4.18'}
     assert ids(run(C('crate/server/src/tests/foo.rs'))) == set()
@@ -352,6 +355,32 @@ def self_test() -> None:
         '4.8'
         in run(C('crate/crypto/src/x.rs', 'M', '#[cfg(feature = "non-fips")]'), CL)[0]
     )
+    hsm_caps = C(
+        'crate/hsm/proteccio/src/lib.rs', 'M', '    supports_key_templates: true,'
+    )
+    algo_support = C('documentation/docs/hsm_support/algorithm_support.md')
+    assert ids(run(hsm_caps, CL)) == {'4.22'}
+    assert ids(run(hsm_caps, CL, algo_support)) == set()
+    assert (
+        ids(run(C('crate/hsm/proteccio/src/lib.rs', 'M', '    let x = 1;'), CL))
+        == set()
+    )
+    kdf = C(
+        'crate/hsm/base_hsm/src/session/sp800_108.rs',
+        'M',
+        '    CKM_SP800_108_COUNTER_KDF,',
+    )
+    algorithms_page = C(
+        'documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms.md'
+    )
+    assert ids(run(kdf, CL)) == {'4.22'}
+    assert ids(run(kdf, CL, algorithms_page)) == set()
+    ckm_call = C(
+        'crate/server/src/core/operations/encrypt.rs',
+        'M',
+        '    ckm_rsa_pkcs_oaep_encrypt(key)',
+    )
+    assert '4.22' not in ids(run(ckm_call, CL))
     known = {r.id for r in rules}
     assert parse_exemptions('4.2 no API change\n\nchangelog\nbogus x\n', known) == {
         '4.2': 'no API change'

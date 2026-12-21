@@ -5,6 +5,13 @@
         "deactivationDate": "Date de désactivation",
         "deactivationDateHelp": "Facultatif. Une fois cette date passée, l'objet est Deactivated et ne peut plus protéger de données."
     },
+    "vendorAttributes": {
+        "label": "Attributs personnalisés",
+        "help": "Facultatif. Un par entrée, au format FOURNISSEUR:NOM=[TYPE:]VALEUR ; TYPE vaut text, integer, long-integer, big-integer, bytes, boolean, date-time (secondes Unix), interval ou date-time-extended ; sans TYPE la valeur est en octets hexadécimaux. L'objet est créé avec tous ces attributs.",
+        "placeholder": "ex. acme:dept=text:finance",
+        "setLabel": "Attributs personnalisés supplémentaires",
+        "setHelp": "Facultatif. Autres attributs personnalisés à définir sur l'objet lors de la même soumission, un par entrée, au format FOURNISSEUR:NOM=[TYPE:]VALEUR (même syntaxe que Localiser)."
+    },
     "attribute": {
         "activation_date": "Date d'activation",
         "deactivation_date": "Date de désactivation",
@@ -74,7 +81,12 @@
         "submit": "Définir l'attribut",
         "success": "L'attribut a été défini pour {{id}}",
         "missingObjectId": "Identifiant d'objet manquant.",
-        "missingAttribute": "Attribut manquant."
+        "missingAttribute": "Attribut manquant.",
+        "vendorAttribute": "Attribut personnalisé (fournisseur)",
+        "vendorIdentification": "Identifiant du fournisseur",
+        "vendorAttributeName": "Nom de l'attribut",
+        "vendorAttributeType": "Type de valeur",
+        "vendorAttributeValueHelp": "Valeur dans le type choisi : hexadécimal pour bytes, secondes Unix pour date-time"
     },
     "form": {
         "objectIdentification": "Identification de l'objet",
@@ -487,7 +499,15 @@
         "rotateOffsetPlaceholder": "ex. 3600",
         "submit": "Créer une clé symétrique",
         "success": "{{keyId}} a été créée.",
-        "responseTitle": "Réponse de création de clés symétriques"
+        "responseTitle": "Réponse de création de clés symétriques",
+        "keyUsage": "Usage de la clé",
+        "keyUsageHelp": "Facultatif : opérations autorisées pour la clé. Laisser vide pour l'usage par défaut de l'algorithme. Choisir uniquement Dérivation de clé pour créer une clé maître de HSM. Indisponible avec des octets de clé.",
+        "selectKeyUsage": "Sélectionner l'usage",
+        "usageEncrypt": "Chiffrer",
+        "usageDecrypt": "Déchiffrer",
+        "usageWrapKey": "Envelopper une clé",
+        "usageUnwrapKey": "Ouvrir une clé enveloppée",
+        "usageDeriveKey": "Dériver une clé"
     },
     "keysExport": {
         "secretData": "Données secrètes",
@@ -605,7 +625,10 @@
         "usageDecrypt": "Déchiffrer",
         "usageWrap": "Envelopper",
         "usageUnwrap": "Désenvelopper",
-        "invalidBase64": "Format Base64 invalide"
+        "invalidBase64": "Format Base64 invalide",
+        "unwrappingKeyId": "ID de la clé d'ouverture",
+        "unwrappingKeyIdHelp": "Avec le déchiffrement à l'import : clé qui ouvre l'objet, à la place de celle nommée dans le fichier. Pour une clé enveloppée sur un autre HSM, la clé de même valeur sur le HSM cible (hsm::<modèle>::<slot>::<id>).",
+        "enterUnwrappingKeyId": "Saisir l'ID de la clé d'ouverture"
     },
     "deriveKey": {
         "title": "Dériver une clé",
@@ -672,7 +695,28 @@
         "passwordRequired": "Le mot de passe est requis",
         "importPasswordFailed": "Échec de l'import du mot de passe en tant que données secrètes",
         "keyIdRequired": "L'ID de clé est requis",
-        "success": "Clé dérivée créée avec l'ID : {{keyId}}"
+        "success": "Clé dérivée créée avec l'ID : {{keyId}}",
+        "nist800108cMethod": "NIST SP 800-108 (compteur)",
+        "introNist": "<strong>NIST SP 800-108 (compteur)</strong> : dérive une clé dans un HSM à partir d'une clé maître du HSM, avec un compteur opérateur et un libellé. La clé dérivée est stockée chiffrée par une clé de distribution et n'est jamais visible dans le KMS.",
+        "nistCard": "Dérivation dans un HSM (NIST SP 800-108, mode compteur)",
+        "nistIntro": "La clé maître doit être une clé AES-256 créée dans un HSM avec l'usage Dérivation de clé (hsm::<modèle>::<slot>::<id>). La clé d'enveloppe est la clé de distribution provisionnée sur le même slot du HSM.",
+        "masterKeyId": "ID de la clé maître",
+        "masterKeyIdHelp": "Clé maître du HSM : hsm::<modèle>::<slot>::<id>, ou hsm::<modèle>::<slot>::<id>@<génération>",
+        "pleaseEnterMasterKeyId": "Veuillez saisir l'ID de la clé maître",
+        "enterMasterKeyId": "Saisir l'ID de la clé maître",
+        "counter": "Compteur",
+        "counterHelp": "Compteur opérateur, de 0 à 4294967295. La même génération de clé maître, le même libellé, compteur, longueur et clé d'enveloppe donnent toujours la même clé : une seconde dérivation est refusée.",
+        "pleaseEnterCounter": "Veuillez saisir le compteur",
+        "label": "Libellé",
+        "labelHelp": "Facultatif, UTF-8, 64 octets au plus, sans caractère NUL",
+        "labelPlaceholder": "ex. payments",
+        "wrappingKeyId": "ID de la clé d'enveloppe",
+        "wrappingKeyIdHelp": "Clé de distribution qui chiffre la clé dérivée, sur le même slot du HSM que la clé maître",
+        "pleaseEnterWrappingKeyId": "Veuillez saisir l'ID de la clé d'enveloppe",
+        "enterWrappingKeyId": "Saisir l'ID de la clé d'enveloppe",
+        "masterKeyIdRequired": "L'ID de la clé maître est obligatoire",
+        "counterRequired": "Le compteur est obligatoire",
+        "wrappingKeyIdRequired": "L'ID de la clé d'enveloppe est obligatoire"
     },
     "cseInfo": {
         "title": "Informations CSE",
@@ -817,6 +861,25 @@
         "missingIdentifier": "Identifiant {{label}} manquant.",
         "success": "{{objectId}} a été activé(e).",
         "responseTitle": "Réponse d'activation {{labelCap}}"
+    },
+    "objectsDisable": {
+        "disableTitle": "Désactiver une clé (kill-switch)",
+        "enableTitle": "Réactiver une clé désactivée",
+        "disableIntro": "Gèle immédiatement la clé : toute utilisation cryptographique (chiffrement, déchiffrement, signature, MAC, wrap, unwrap, export du matériel de clé) et toute requête des proxys cloud sont refusées. Le matériel de clé et l'état du cycle de vie ne sont pas modifiés.",
+        "enableIntro": "Lève le gel posé par le kill-switch : la clé peut de nouveau être utilisée.",
+        "officerOnly": "Lorsqu'un Crypto Officer est configuré, seul un Crypto Officer actif peut désactiver ou réactiver des clés.",
+        "identification": "Identification de la clé (obligatoire)",
+        "objectIdLabel": "ID de la clé",
+        "objectIdHelp": "L'identifiant unique de la clé",
+        "enterObjectId": "Saisir l'ID de la clé",
+        "tagsHelp": "Alternative à l'ID de la clé : toutes les clés portant l'ensemble de ces tags sont concernées (en masse)",
+        "disableSubmit": "Désactiver la ou les clés",
+        "enableSubmit": "Réactiver la ou les clés",
+        "missingIdentifier": "Identifiant de clé ou tags manquants.",
+        "disableSuccess": "{{count}} objet(s) désactivé(s) : {{ids}}",
+        "enableSuccess": "{{count}} objet(s) réactivé(s) : {{ids}}",
+        "disableResponseTitle": "Réponse de désactivation",
+        "enableResponseTitle": "Réponse de réactivation"
     },
     "objectsReKey": {
         "titleSymmetric": "Régénérer une clé symétrique",
@@ -2247,5 +2310,31 @@
         "saveRole": "Enregistrer le rôle",
         "roleSaved": "Rôle {{name}} enregistré",
         "roleResponseTitle": "Rôle de signature"
+    },
+    "inventory": {
+        "title": "Inventaire cryptographique",
+        "intro": "Inventaire (CBOM CycloneDX) des clés et certificats visibles, avec un verdict de vulnérabilité quantique par actif (NIST IR 8547 ; CNSA 2.0 pour les clés symétriques) : vulnérable (RSA, ECC, DH), à risque (AES-128, AES-192, Covercrypt) ou sûr (ML-KEM, ML-DSA, SLH-DSA, AES-256). Le matériel de clé n'est jamais exporté.",
+        "refresh": "Actualiser",
+        "download": "Télécharger le CBOM",
+        "filterOwner": "Propriétaire",
+        "filterTags": "Étiquettes (séparées par des virgules)",
+        "filterState": "État",
+        "errorLoading": "Erreur lors du chargement de l'inventaire : {{error}}",
+        "colName": "Nom",
+        "colType": "Type",
+        "colAlgorithm": "Algorithme",
+        "colState": "État",
+        "colQuantum": "Sécurité quantique",
+        "colTags": "Étiquettes",
+        "colHsm": "HSM",
+        "yes": "Oui",
+        "no": "Non",
+        "countTotal": "Actifs",
+        "safety": {
+            "vulnerable": "Vulnérable",
+            "at-risk": "À risque",
+            "safe": "Sûr",
+            "unknown": "Inconnu"
+        }
     }
 }

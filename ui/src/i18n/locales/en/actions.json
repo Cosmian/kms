@@ -5,6 +5,13 @@
         "deactivationDate": "Deactivation Date",
         "deactivationDateHelp": "Optional. Once this date has passed, the object is Deactivated and can no longer protect data."
     },
+    "vendorAttributes": {
+        "label": "Custom Attributes",
+        "help": "Optional. One per entry, as VENDOR:NAME=[TYPE:]VALUE; TYPE is text, integer, long-integer, big-integer, bytes, boolean, date-time (Unix seconds), interval or date-time-extended; without TYPE the value is hex bytes. The object is created with all of them.",
+        "placeholder": "e.g. acme:dept=text:finance",
+        "setLabel": "Additional Custom Attributes",
+        "setHelp": "Optional. More custom attributes to set on the object in the same submission, one per entry, as VENDOR:NAME=[TYPE:]VALUE (same syntax as Locate)."
+    },
     "attribute": {
         "activation_date": "Activation Date",
         "deactivation_date": "Deactivation Date",
@@ -74,7 +81,12 @@
         "submit": "Set Attribute",
         "success": "Attribute has been set for {{id}}",
         "missingObjectId": "Missing object identifier.",
-        "missingAttribute": "Missing attribute."
+        "missingAttribute": "Missing attribute.",
+        "vendorAttribute": "Custom (Vendor) Attribute",
+        "vendorIdentification": "Vendor Identification",
+        "vendorAttributeName": "Attribute Name",
+        "vendorAttributeType": "Value Type",
+        "vendorAttributeValueHelp": "Value in the chosen type: hex for bytes, Unix seconds for date-time"
     },
     "form": {
         "objectIdentification": "Object Identification",
@@ -487,7 +499,15 @@
         "rotateOffsetPlaceholder": "e.g. 3600",
         "submit": "Create Symmetric Key",
         "success": "{{keyId}} has been created.",
-        "responseTitle": "Symmetric keys creation response"
+        "responseTitle": "Symmetric keys creation response",
+        "keyUsage": "Key usage",
+        "keyUsageHelp": "Optional: operations the key may perform. Leave empty for the default of the algorithm. Choose only Derive Key to create an HSM master key. Not available with key bytes.",
+        "selectKeyUsage": "Select key usage",
+        "usageEncrypt": "Encrypt",
+        "usageDecrypt": "Decrypt",
+        "usageWrapKey": "Wrap key",
+        "usageUnwrapKey": "Unwrap key",
+        "usageDeriveKey": "Derive key"
     },
     "keysExport": {
         "secretData": "Secret Data",
@@ -605,7 +625,10 @@
         "usageDecrypt": "Decrypt",
         "usageWrap": "Wrap",
         "usageUnwrap": "Unwrap",
-        "invalidBase64": "Invalid Base64 format"
+        "invalidBase64": "Invalid Base64 format",
+        "unwrappingKeyId": "Unwrapping key ID",
+        "unwrappingKeyIdHelp": "With unwrap: key that unwraps the object, replacing the one named in the file. For a key wrapped on another HSM, the key holding the same value on the target HSM (hsm::<model>::<slot>::<id>).",
+        "enterUnwrappingKeyId": "Enter unwrapping key ID"
     },
     "deriveKey": {
         "title": "Derive Key",
@@ -672,7 +695,28 @@
         "passwordRequired": "Password is required",
         "importPasswordFailed": "Failed to import password as secret data",
         "keyIdRequired": "Key ID is required",
-        "success": "Derived key created with ID: {{keyId}}"
+        "success": "Derived key created with ID: {{keyId}}",
+        "nist800108cMethod": "NIST SP 800-108 (counter)",
+        "introNist": "<strong>NIST SP 800-108 (counter)</strong>: derive a key inside an HSM from an HSM master key, with an operator counter and a label. The derived key is stored wrapped by a distribution key and is never visible in the KMS.",
+        "nistCard": "HSM derivation (NIST SP 800-108 counter mode)",
+        "nistIntro": "The master key must be an AES-256 key created in an HSM with the Derive Key usage (hsm::<model>::<slot>::<id>). The wrapping key is the distribution key provisioned on the same HSM slot.",
+        "masterKeyId": "Master key ID",
+        "masterKeyIdHelp": "HSM master key: hsm::<model>::<slot>::<id>, or hsm::<model>::<slot>::<id>@<generation>",
+        "pleaseEnterMasterKeyId": "Please enter the master key ID",
+        "enterMasterKeyId": "Enter master key ID",
+        "counter": "Counter",
+        "counterHelp": "Operator counter, 0 to 4294967295. The same master key generation, label, counter, length and wrapping key always give the same key, so a second derivation is refused.",
+        "pleaseEnterCounter": "Please enter the counter",
+        "label": "Label",
+        "labelHelp": "Optional, UTF-8, at most 64 bytes, no NUL character",
+        "labelPlaceholder": "e.g. payments",
+        "wrappingKeyId": "Wrapping key ID",
+        "wrappingKeyIdHelp": "Distribution key that wraps the derived key, on the same HSM slot as the master key",
+        "pleaseEnterWrappingKeyId": "Please enter the wrapping key ID",
+        "enterWrappingKeyId": "Enter wrapping key ID",
+        "masterKeyIdRequired": "The master key ID is required",
+        "counterRequired": "The counter is required",
+        "wrappingKeyIdRequired": "The wrapping key ID is required"
     },
     "cseInfo": {
         "title": "CSE Information",
@@ -817,6 +861,25 @@
         "missingIdentifier": "Missing {{label}} identifier.",
         "success": "{{objectId}} has been activated.",
         "responseTitle": "{{labelCap}} activate response"
+    },
+    "objectsDisable": {
+        "disableTitle": "Disable a key (kill-switch)",
+        "enableTitle": "Enable a disabled key",
+        "disableIntro": "Instantly freezes the key: every cryptographic use (encrypt, decrypt, sign, MAC, wrap, unwrap, export of key material) and every cloud proxy request is refused. The key material and lifecycle state are not changed.",
+        "enableIntro": "Lifts the freeze set by the kill-switch: the key can be used again.",
+        "officerOnly": "When a Crypto Officer is configured, only an active Crypto Officer can disable or enable keys.",
+        "identification": "Key identification (required)",
+        "objectIdLabel": "Key ID",
+        "objectIdHelp": "The unique identifier of the key",
+        "enterObjectId": "Enter key ID",
+        "tagsHelp": "Alternative to Key ID: every key carrying all these tags is affected (bulk)",
+        "disableSubmit": "Disable key(s)",
+        "enableSubmit": "Enable key(s)",
+        "missingIdentifier": "Missing key identifier or tags.",
+        "disableSuccess": "{{count}} object(s) disabled: {{ids}}",
+        "enableSuccess": "{{count}} object(s) enabled: {{ids}}",
+        "disableResponseTitle": "Disable response",
+        "enableResponseTitle": "Enable response"
     },
     "objectsReKey": {
         "titleSymmetric": "Re-Key a symmetric key",
@@ -2247,5 +2310,31 @@
         "saveRole": "Save role",
         "roleSaved": "Role {{name}} saved",
         "roleResponseTitle": "Signing role"
+    },
+    "inventory": {
+        "title": "Cryptographic Inventory",
+        "intro": "Inventory (CycloneDX CBOM) of the keys and certificates you can see, with a quantum-vulnerability verdict per asset (NIST IR 8547; CNSA 2.0 for symmetric keys): vulnerable (RSA, ECC, DH), at risk (AES-128, AES-192, Covercrypt) or safe (ML-KEM, ML-DSA, SLH-DSA, AES-256). Key material is never exported.",
+        "refresh": "Refresh",
+        "download": "Download CBOM",
+        "filterOwner": "Owner",
+        "filterTags": "Tags (comma-separated)",
+        "filterState": "State",
+        "errorLoading": "Error loading the inventory: {{error}}",
+        "colName": "Name",
+        "colType": "Type",
+        "colAlgorithm": "Algorithm",
+        "colState": "State",
+        "colQuantum": "Quantum safety",
+        "colTags": "Tags",
+        "colHsm": "HSM",
+        "yes": "Yes",
+        "no": "No",
+        "countTotal": "Assets",
+        "safety": {
+            "vulnerable": "Vulnerable",
+            "at-risk": "At risk",
+            "safe": "Safe",
+            "unknown": "Unknown"
+        }
     }
 }

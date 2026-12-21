@@ -58,7 +58,7 @@ redis = { workspace = true, features = [
   "tls-native-tls",
   "tokio-native-tls-comp",
 ], optional = true }
-rusqlite = { workspace = true, features = ["bundled", "fallible_uint", "serde_json"] }
+rusqlite = { workspace = true, features = ["bundled", "fallible_uint", "hooks", "serde_json"] }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
 strum = { workspace = true }
@@ -77,3 +77,8 @@ zeroize = { workspace = true, features = ["alloc"] }
 [dev-dependencies]
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+criterion = { workspace = true }
+
+[[bench]]
+name = "locate"
+harness = false

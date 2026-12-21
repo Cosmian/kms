@@ -158,12 +158,8 @@ async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> 
         ObjectType::Certificate => {
             let request = ReCertify {
                 unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
-                certificate_request_unique_identifier: None,
                 offset,
-                attributes: None,
-                certificate_request_type: None,
-                certificate_request_value: None,
-                protection_storage_masks: None,
+                ..Default::default()
             };
             Box::pin(recertify(kms, request, owner))
                 .await
@@ -1625,12 +1621,7 @@ mod tests {
                 .recertify(
                     ReCertify {
                         unique_identifier: Some(UniqueIdentifier::TextString(cert_id.clone())),
-                        certificate_request_unique_identifier: None,
-                        offset: None,
-                        attributes: None,
-                        certificate_request_type: None,
-                        certificate_request_value: None,
-                        protection_storage_masks: None,
+                        ..Default::default()
                     },
                     &owner,
                 )

@@ -29,6 +29,7 @@ use crate::{
     error::{DbError, DbResult},
     migrate_block_cipher_mode_if_needed,
     stores::{
+        attribute_index::{IndexEntry, index_entries},
         migrate::{
             DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, STATE_SYNC_BATCH,
             certificate_serial_tag, is_last_state_sync_batch, synced_state_json,
@@ -361,6 +362,74 @@ fn pgsql_query(name: &str) -> DbResult<&'static String> {
         .ok_or_else(|| db_error!("{name} SQL query can't be found"))
 }
 
+/// Objects reindexed per query by the startup reconcile.
+const ATTRIBUTE_INDEX_BATCH: i64 = 1000;
+
+/// Replace the `object_attributes` rows of `uid` by those of `attributes` and record the version
+/// of its (already written) `objects` row: call it after the object row is written, in the same
+/// transaction.
+async fn write_attribute_index(
+    tx: &deadpool_postgres::Transaction<'_>,
+    uid: &str,
+    attributes: &Attributes,
+) -> DbResult<()> {
+    write_index_entries(tx, uid, &index_entries(attributes)?).await
+}
+
+async fn write_index_entries(
+    tx: &deadpool_postgres::Transaction<'_>,
+    uid: &str,
+    entries: &std::collections::BTreeSet<IndexEntry>,
+) -> DbResult<()> {
+    delete_attribute_index(tx, uid).await?;
+    // one statement writes the rows and the `_version` marker (empty arrays: marker only)
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    let insts: Vec<i32> = entries.iter().map(|e| e.inst).collect();
+    let values: Vec<&str> = entries.iter().map(|e| e.value.as_str()).collect();
+    let nums: Vec<Option<i64>> = entries.iter().map(|e| e.num).collect();
+    let stmt = tx
+        .prepare_cached(pgsql_query("insert-object-attributes-unnest")?)
+        .await
+        .map_err(DbError::from)?;
+    tx.execute(&stmt, &[&uid, &names, &insts, &values, &nums])
+        .await
+        .map_err(DbError::from)?;
+    Ok(())
+}
+
+async fn delete_attribute_index(
+    tx: &deadpool_postgres::Transaction<'_>,
+    uid: &str,
+) -> DbResult<()> {
+    let stmt = tx
+        .prepare_cached(pgsql_query("delete-object-attributes")?)
+        .await
+        .map_err(DbError::from)?;
+    tx.execute(&stmt, &[&uid]).await.map_err(DbError::from)?;
+    Ok(())
+}
+
+/// Reindex one object in its own transaction, unless it was rewritten or deleted since its
+/// stale row was read (the next start retries it).
+async fn reindex_object(
+    client: &mut deadpool_postgres::Object,
+    uid: &str,
+    version: i64,
+    entries: &std::collections::BTreeSet<IndexEntry>,
+) -> DbResult<()> {
+    let tx = client.transaction().await.map_err(DbError::from)?;
+    let current = tx
+        .query_opt(pgsql_query("select-object-version-for-update")?, &[&uid])
+        .await
+        .map_err(DbError::from)?
+        .map(|row| row.get::<_, i64>(0));
+    if current == Some(version) {
+        write_index_entries(&tx, uid, entries).await?;
+    }
+    tx.commit().await.map_err(DbError::from)?;
+    Ok(())
+}
+
 /// Append a lifecycle event for `uid` (the new state is derived onto `objects` by trigger).
 async fn insert_state_event(
     tx: &deadpool_postgres::Transaction<'_>,
@@ -404,6 +473,51 @@ async fn delete_state_events(tx: &deadpool_postgres::Transaction<'_>, uid: &str)
 
 /// Event-log tables' triggers and functions (see the file header for why it is not a rawsql entry).
 const OBJECT_STATE_EVENT_LOG_SQL: &str = include_str!("pgsql_object_state_events.sql");
+
+/// Run a named startup step whose cost grows with the data, and log its duration so that
+/// operators can see where a slow start goes.
+async fn timed_startup_step(client: &deadpool_postgres::Object, step: &str) -> DbResult<()> {
+    let started = std::time::Instant::now();
+    client
+        .batch_execute(pgsql_query(step)?)
+        .await
+        .map_err(|e| db_error!("startup step {step}: {e}"))?;
+    tracing::info!(step, elapsed = ?started.elapsed(), "PostgreSQL startup step done");
+    Ok(())
+}
+
+/// Install the event-log triggers and functions unless this node already runs this release's
+/// batch. Re-creating a trigger locks its live table, so it is skipped when nothing changed; the
+/// check is a per-node catalog read because triggers and functions are not replicated.
+async fn install_object_state_event_log(client: &deadpool_postgres::Object) -> DbResult<()> {
+    let started = std::time::Instant::now();
+    let current: bool = client
+        .query_one(
+            pgsql_query("select-object-state-event-log-current")?,
+            &[&OBJECT_STATE_EVENT_LOG_SQL],
+        )
+        .await
+        .map_err(DbError::from)?
+        .try_get(0)
+        .map_err(DbError::from)?;
+    if current {
+        tracing::info!(elapsed = ?started.elapsed(), "PostgreSQL lifecycle triggers up to date");
+        return Ok(());
+    }
+    client
+        .batch_execute(OBJECT_STATE_EVENT_LOG_SQL)
+        .await
+        .map_err(DbError::from)?;
+    client
+        .execute(
+            pgsql_query("mark-object-state-event-log")?,
+            &[&OBJECT_STATE_EVENT_LOG_SQL],
+        )
+        .await
+        .map_err(DbError::from)?;
+    tracing::info!(elapsed = ?started.elapsed(), "PostgreSQL lifecycle triggers installed");
+    Ok(())
+}
 
 #[derive(Clone)]
 pub(crate) struct PgPool {
@@ -488,7 +602,66 @@ impl PgPool {
 
         let pool = Self { pool, lock_pool };
         let applied = pool.bootstrap(clear_database, target).await?;
+        pool.reconcile_attribute_index().await?;
         Ok((pool, applied))
+    }
+
+    /// Rebuilds the `object_attributes` rows of every object whose index is missing or was
+    /// derived from another version of the row (first start after an upgrade, objects written by
+    /// an older KMS in between), and drops the rows of deleted objects.
+    ///
+    /// Deliberately outside the migration lock: the first full reindex of a large database must
+    /// not hold the cross-instance lock. Each object is rewritten in its own transaction behind a
+    /// row lock and a version re-check, so concurrent instances are safe and an interrupted run
+    /// resumes at the next start.
+    async fn reconcile_attribute_index(&self) -> DbResult<()> {
+        let started = std::time::Instant::now();
+        let mut client = pg_get_client(&self.pool).await?;
+        client
+            .execute(pgsql_query("purge-orphan-object-attributes")?, &[])
+            .await
+            .map_err(DbError::from)?;
+        let mut last = String::new();
+        let mut total = 0_usize;
+        loop {
+            let rows = client
+                .query(
+                    pgsql_query("select-objects-attribute-index-stale")?,
+                    &[&last, &ATTRIBUTE_INDEX_BATCH],
+                )
+                .await
+                .map_err(DbError::from)?;
+            let Some(last_row) = rows.last() else {
+                break;
+            };
+            last = last_row.get(0);
+            let count = rows.len();
+            for row in rows {
+                let uid: String = row.get(0);
+                let version: i64 = row.get(2);
+                let entries = match row
+                    .try_get::<_, Json<Attributes>>(1)
+                    .map_err(DbError::from)
+                    .and_then(|Json(attributes)| index_entries(&attributes))
+                {
+                    Ok(entries) => entries,
+                    Err(e) => {
+                        tracing::warn!("attribute index: skipping object '{uid}': {e}");
+                        continue;
+                    }
+                };
+                if let Err(e) = reindex_object(&mut client, &uid, version, &entries).await {
+                    tracing::warn!("attribute index: object '{uid}' not indexed: {e}");
+                }
+            }
+            total += count;
+            tracing::info!("attribute index: {count} objects reindexed ({total} so far)");
+        }
+        tracing::info!(
+            "attribute index: reconciled {total} objects in {:?}",
+            started.elapsed()
+        );
+        Ok(())
     }
 
     /// Re-running the conversion on a `jsonb` column rebuilds every expression index on
@@ -859,6 +1032,7 @@ impl ObjectsStore for PgPool {
                         .map_err(DbError::from)?;
                 }
             }
+            write_attribute_index(tx, uid, attributes).await?;
             Ok(uid.to_owned())
         }
 
@@ -982,6 +1156,7 @@ impl ObjectsStore for PgPool {
                         .map_err(DbError::from)?;
                 }
             }
+            write_attribute_index(tx, uid, attributes).await?;
             Ok(())
         }
 
@@ -1016,6 +1191,7 @@ impl ObjectsStore for PgPool {
                 .await
                 .map_err(DbError::from)?;
             tx.execute(&d2, &[&uid]).await.map_err(DbError::from)?;
+            delete_attribute_index(tx, uid).await?;
             let d3 = tx
                 .prepare_cached(pgsql_query("delete-read-access-for-object")?)
                 .await
@@ -1079,6 +1255,7 @@ impl ObjectsStore for PgPool {
                                     .map_err(DbError::from)?;
                             }
                         }
+                        write_attribute_index(tx, uid, attributes).await?;
                         uids.push(uid.clone());
                     }
                     AtomicOperation::UpdateObject((uid, object, attributes, tags))
@@ -1142,6 +1319,7 @@ impl ObjectsStore for PgPool {
                                     .map_err(DbError::from)?;
                             }
                         }
+                        write_attribute_index(tx, uid, attributes).await?;
                         uids.push(uid.clone());
                     }
                     AtomicOperation::CompareAndSwapObject {
@@ -1199,6 +1377,7 @@ impl ObjectsStore for PgPool {
                                     .map_err(DbError::from)?;
                             }
                         }
+                        write_attribute_index(tx, uid, attributes).await?;
                         uids.push(uid.clone());
                     }
                     AtomicOperation::UpdateState((uid, state)) => {
@@ -1258,6 +1437,7 @@ impl ObjectsStore for PgPool {
                                     .map_err(DbError::from)?;
                             }
                         }
+                        write_attribute_index(tx, uid, attributes).await?;
                         uids.push(uid.clone());
                     }
                     AtomicOperation::Delete(uid) => {
@@ -1272,6 +1452,7 @@ impl ObjectsStore for PgPool {
                             .await
                             .map_err(DbError::from)?;
                         tx.execute(&d2, &[&uid]).await.map_err(DbError::from)?;
+                        delete_attribute_index(tx, uid).await?;
                         let d3 = tx
                             .prepare_cached(pgsql_query("delete-read-access-for-object")?)
                             .await
@@ -1394,7 +1575,7 @@ impl ObjectsStore for PgPool {
             user_must_be_owner,
             vendor_id,
             options,
-        );
+        )?;
         cosmian_logger::debug!("PG find query: {}", locate.sql);
         self.run_locate_query(&locate).await
     }
@@ -1535,7 +1716,7 @@ impl ObjectsStore for PgPool {
             state,
             vendor_id,
             options,
-        );
+        )?;
         cosmian_logger::debug!("PG find_all query: {}", locate.sql);
         self.run_locate_query(&locate).await
     }
@@ -1580,6 +1761,56 @@ impl ObjectsStore for PgPool {
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             Ok(())
+        })
+    }
+
+    async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> InterfaceResult<bool> {
+        let length_bits = i32::try_from(length_bits).map_err(|e| db_error!("{e}"))?;
+        let counter = i64::from(counter);
+        pg_retry!(self.pool, |client| {
+            let inserted = client
+                .execute(
+                    pgsql_query("reserve-derivation")?,
+                    &[
+                        &master_uid,
+                        &label_digest,
+                        &length_bits,
+                        &counter,
+                        &keyset_base,
+                    ],
+                )
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(inserted == 1)
+        })
+    }
+
+    async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> InterfaceResult<Option<u32>> {
+        let length_bits = i32::try_from(length_bits).map_err(|e| db_error!("{e}"))?;
+        pg_retry!(self.pool, |client| {
+            let row = client
+                .query_one(
+                    pgsql_query("max-derivation-counter")?,
+                    &[&keyset_base, &label_digest, &length_bits],
+                )
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            row.get::<_, Option<i64>>(0)
+                .map(u32::try_from)
+                .transpose()
+                .map_err(|e| InterfaceError::from(db_error!("{e}")))
         })
     }
 
@@ -1727,6 +1958,7 @@ impl Migrate for PgPool {
     }
 
     async fn ensure_schema(&self, clear_database: bool) -> DbResult<()> {
+        let started = std::time::Instant::now();
         let client = pg_get_client(&self.pool).await?;
         // Bootstrap schema if needed: create tables if they don't exist
         for name in [
@@ -1734,10 +1966,13 @@ impl Migrate for PgPool {
             "create-table-objects",
             "create-table-read_access",
             "create-table-tags",
+            "create-table-object_attributes",
             "create-table-crypto_officer_activations",
             "create-table-crls",
             "create-table-ui_session_revocations",
             "create-table-gcm_invocations",
+            "create-table-derivation_reservations",
+            "create-index-derivation_reservations-keyset",
             "create-table-cluster-nodes",
             "create-table-object_state_events",
             "create-table-object_state_event_tombstones",
@@ -1746,15 +1981,9 @@ impl Migrate for PgPool {
             client.batch_execute(sql).await.map_err(DbError::from)?;
         }
         // Drop counters orphaned by an older KMS (downgrade then upgrade).
-        client
-            .batch_execute(self.get_query("purge-orphan-gcm-invocations")?)
-            .await
-            .map_err(DbError::from)?;
+        timed_startup_step(&client, "purge-orphan-gcm-invocations").await?;
         // Erase the sealed record of ceremony activations revoked by an older KMS.
-        client
-            .batch_execute(self.get_query("tombstone-revoked-crypto-officer-activations")?)
-            .await
-            .map_err(DbError::from)?;
+        timed_startup_step(&client, "tombstone-revoked-crypto-officer-activations").await?;
         // Add wrapping_key_id column if not present (idempotent).
         client
             .batch_execute(self.get_query("add-column-wrapping-key-id")?)
@@ -1787,13 +2016,14 @@ impl Migrate for PgPool {
             "create-index-read_access-userid",
             "create-index-objects-wrapping-key-id",
             "create-index-tags-tag-id",
+            "create-index-object_attributes-lookup",
+            "create-index-object_attributes-range",
             "create-index-objects-rotate-lookup",
             "create-index-objects-rotate-auto",
             "create-index-objects-type-state",
             "create-index-object_state_events-object_id",
         ] {
-            let sql = self.get_query(name)?;
-            client.batch_execute(sql).await.map_err(DbError::from)?;
+            timed_startup_step(&client, name).await?;
         }
         // Phase 1 — Schema: real PRIMARY KEYs for logical replication (PostgreSQL only)
         // `tags` and `read_access` have UNIQUE constraints on nullable columns by default.
@@ -1804,30 +2034,16 @@ impl Migrate for PgPool {
             .map_err(DbError::from)?
             .get::<usize, bool>(0);
         if !tags_has_pk {
-            client
-                .batch_execute(self.get_query("phase1-tags-id-not-null")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-tags-tag-not-null")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-tags-pkey-index-reset")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-tags-pkey-index")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-tags-pkey")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-tags-drop-unique")?)
-                .await
-                .map_err(DbError::from)?;
+            for name in [
+                "phase1-tags-id-not-null",
+                "phase1-tags-tag-not-null",
+                "phase1-tags-pkey-index-reset",
+                "phase1-tags-pkey-index",
+                "phase1-tags-pkey",
+                "phase1-tags-drop-unique",
+            ] {
+                timed_startup_step(&client, name).await?;
+            }
         }
 
         let read_access_has_pk = client
@@ -1839,30 +2055,16 @@ impl Migrate for PgPool {
             .map_err(DbError::from)?
             .get::<usize, bool>(0);
         if !read_access_has_pk {
-            client
-                .batch_execute(self.get_query("phase1-read-access-id-not-null")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-read-access-userid-not-null")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-read-access-pkey-index-reset")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-read-access-pkey-index")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-read-access-pkey")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-read-access-drop-unique")?)
-                .await
-                .map_err(DbError::from)?;
+            for name in [
+                "phase1-read-access-id-not-null",
+                "phase1-read-access-userid-not-null",
+                "phase1-read-access-pkey-index-reset",
+                "phase1-read-access-pkey-index",
+                "phase1-read-access-pkey",
+                "phase1-read-access-drop-unique",
+            ] {
+                timed_startup_step(&client, name).await?;
+            }
         }
 
         let co_has_pk = client
@@ -1874,22 +2076,14 @@ impl Migrate for PgPool {
             .map_err(DbError::from)?
             .get::<usize, bool>(0);
         if !co_has_pk {
-            client
-                .batch_execute(self.get_query("phase1-co-activations-id")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-co-activations-pkey-index-reset")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-co-activations-pkey-index")?)
-                .await
-                .map_err(DbError::from)?;
-            client
-                .batch_execute(self.get_query("phase1-co-activations-pkey")?)
-                .await
-                .map_err(DbError::from)?;
+            for name in [
+                "phase1-co-activations-id",
+                "phase1-co-activations-pkey-index-reset",
+                "phase1-co-activations-pkey-index",
+                "phase1-co-activations-pkey",
+            ] {
+                timed_startup_step(&client, name).await?;
+            }
         }
 
         // Phase 2 — Object lifecycle state as an insert-only replicated event log.
@@ -1899,22 +2093,17 @@ impl Migrate for PgPool {
         // (and the key material of a destroyed object) is derived from them by triggers marked
         // ENABLE ALWAYS so they also fire in replication apply sessions.
         // shortcut: events are never compacted; compaction needs cross-region coordination.
-        client
-            .batch_execute(OBJECT_STATE_EVENT_LOG_SQL)
-            .await
-            .map_err(DbError::from)?;
+        install_object_state_event_log(&client).await?;
 
         // Reconcile with an older KMS (row 7): drop events of deleted objects, then give every
         // event-less object, or object whose state outran its events, one event with its state.
+        // One set-based pass each, linear in the object and event counts.
         for name in [
             "purge-orphan-object-state-event-tombstones",
             "purge-orphan-object-state-events",
             "backfill-object-state-events",
         ] {
-            client
-                .batch_execute(self.get_query(name)?)
-                .await
-                .map_err(DbError::from)?;
+            timed_startup_step(&client, name).await?;
         }
 
         // Optionally clear any existing data (useful for tests)
@@ -1923,17 +2112,20 @@ impl Migrate for PgPool {
                 // Remove dependent rows first to avoid potential constraints if present
                 "clean-table-read_access",
                 "clean-table-tags",
+                "clean-table-object_attributes",
                 "clean-table-object_state_event_tombstones",
                 "clean-table-object_state_events",
                 "clean-table-objects",
                 "clean-table-crls",
                 "clean-table-ui_session_revocations",
                 "clean-table-gcm_invocations",
+                "clean-table-derivation_reservations",
             ] {
                 let sql = self.get_query(name)?;
                 client.batch_execute(sql).await.map_err(DbError::from)?;
             }
         }
+        tracing::info!(elapsed = ?started.elapsed(), "PostgreSQL schema ensured");
         Ok(())
     }
 
