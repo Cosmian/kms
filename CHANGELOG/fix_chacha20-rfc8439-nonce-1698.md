@@ -12,6 +12,11 @@
   ([#1698](https://github.com/Cosmian/kms/issues/1698)).
 - FIPS builds refuse to create a ChaCha20 or ChaCha20-Poly1305 key with `Unsupported Cryptographic Parameters` instead
   of creating a key that can never be used ([#1698](https://github.com/Cosmian/kms/issues/1698)).
+- **Upgrade action:** a pure ChaCha20 key created before this release with a stored `IV Length` other than 64 no
+  longer encrypts or decrypts with an 8-byte nonce, and its `IV Length` can no longer be changed; data encrypted under
+  it with an 8-byte nonce must be decrypted with a new ChaCha20 key holding the same key material and no `IV Length`.
+  Pure ChaCha20 under a key of another algorithm (including ChaCha20-Poly1305) is refused on Decrypt too
+  ([#1698](https://github.com/Cosmian/kms/issues/1698)).
 
 ---
 
