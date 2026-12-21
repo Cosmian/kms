@@ -7,6 +7,7 @@ use crate::{
     Deserializer, Serializer,
     error::{KmipError, result::KmipResult},
     kmip_0::kmip_types::ErrorReason,
+    to_leb128_len,
 };
 
 /// Bulk Data is a structure that holds a list of zeroizing byte arrays
@@ -69,6 +70,24 @@ impl BulkData {
         let mut data = Vec::with_capacity(v);
         for _ in 0..v {
             data.push(Zeroizing::new(de.read_vec()?));
+        }
+        // Only the exact bytes `serialize` would produce are a BulkData: trailing bytes or an
+        // overlong LEB128 would be dropped on re-serialization, losing data of a single item.
+        let canonical_len = 2
+            + to_leb128_len(v)
+            + data
+                .iter()
+                .map(|item| to_leb128_len(item.len()) + item.len())
+                .sum::<usize>();
+        if serialized.len() != canonical_len {
+            return Err(KmipError::InvalidKmip21Object(
+                ErrorReason::Illegal_Object_Type,
+                format!(
+                    "{} bytes where the canonical BulkData encoding is {canonical_len}; not valid \
+                     BulkData",
+                    serialized.len()
+                ),
+            ));
         }
         Ok(Self(data))
     }
@@ -174,6 +193,24 @@ mod characterization_tests {
             (
                 "8787010501",
                 "Serialization error: when reading 5 bytes, readable buffer too small: 1 bytes",
+            ),
+            // trailing bytes
+            (
+                "878700FF",
+                "Invalid KMIP 2.1 Object: Illegal_Object_Type: 4 bytes where the canonical BulkData encoding is 3; not valid BulkData",
+            ),
+            (
+                "8787010102FFFF",
+                "Invalid KMIP 2.1 Object: Illegal_Object_Type: 7 bytes where the canonical BulkData encoding is 5; not valid BulkData",
+            ),
+            // overlong LEB128 count, then overlong item length
+            (
+                "87878000",
+                "Invalid KMIP 2.1 Object: Illegal_Object_Type: 4 bytes where the canonical BulkData encoding is 3; not valid BulkData",
+            ),
+            (
+                "878701810002",
+                "Invalid KMIP 2.1 Object: Illegal_Object_Type: 6 bytes where the canonical BulkData encoding is 5; not valid BulkData",
             ),
         ] {
             let err = BulkData::deserialize(&hex::decode(input).unwrap()).unwrap_err();
