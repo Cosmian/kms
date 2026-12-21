@@ -778,6 +778,42 @@ impl KmsClient {
         self.get_no_ttlv("/access/obtained", None::<&()>).await
     }
 
+    /// Disable (`disabled == true`) or enable (reversible kill-switch) one object by unique
+    /// identifier, or every object carrying all the given tags. Returns the identifiers written.
+    pub async fn set_keys_disabled(
+        &self,
+        disabled: bool,
+        unique_identifier: Option<&str>,
+        tags: Option<&[String]>,
+    ) -> Result<Vec<String>, KmsClientError> {
+        #[derive(Serialize)]
+        struct KeyDisableRequest<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            unique_identifier: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            tags: Option<&'a [String]>,
+        }
+        #[derive(serde::Deserialize)]
+        struct KeyDisableResponse {
+            unique_identifiers: Vec<String>,
+        }
+        let endpoint = if disabled {
+            "/keys/disable"
+        } else {
+            "/keys/enable"
+        };
+        let response: KeyDisableResponse = self
+            .post_no_ttlv(
+                endpoint,
+                Some(&KeyDisableRequest {
+                    unique_identifier,
+                    tags,
+                }),
+            )
+            .await?;
+        Ok(response.unique_identifiers)
+    }
+
     /// Return the Crypto Officer role configuration and ceremony activation status.
     pub async fn crypto_officer_status(&self) -> Result<serde_json::Value, KmsClientError> {
         self.get_no_ttlv("/access/crypto_officer/status", None::<&()>)

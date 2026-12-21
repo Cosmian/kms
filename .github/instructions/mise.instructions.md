@@ -270,15 +270,23 @@ Using `exec` is cleaner than `bash … && exit $?` and preserves the exit code.
 - Use `:=` to set-and-export defaults: `": ${REDIS_HOST:=127.0.0.1}"`.
 - Never `eval`; never construct commands via string concatenation.
 
-## Docker images in scripts
+## Docker images and compose profiles in scripts
 
 Third-party images are defined only in the root `docker-compose.yml` (see `docker.instructions.md` § Third-party
 image catalog). In a task or script:
 
-- Look the image up with `compose_image <service>` and assign it to a variable **before** use:
-  `IMAGE="$(compose_image opensearch)"`, then `docker run … "${IMAGE}"` or `image: ${IMAGE}` in a heredoc. A
-  plain assignment stops the script under `set -e` if the lookup fails; `$(compose_image …)` inline in a
-  command argument or heredoc does not (the image would be empty). Look it up once, not inside a retry loop.
+- Prefer a profile in the root `docker-compose.yml` (`monitoring-test`, `siem-rsyslog`, `audit-opensearch`,
+  `audit-splunk`, `secret-vault`, …) over hand-written `docker run` whenever the container only talks to sibling
+  containers or exposes ports to the host. Isolate parallel runs with `COMPOSE_PROJECT_NAME=kms-<test>-$$`,
+  ephemeral `127.0.0.1::<port>` bindings (`docker compose port <svc> <port>`), `up -d --wait <service...>`
+  (naming the services so unprofiled DB services are not started), `logs` on failure, and
+  `down -v --remove-orphans` in the EXIT trap. Keep `docker run` only for one-shot tools and
+  containers that must call back into a host-bound loopback KMS (or Filebeat targeting host Elasticsearch).
+- For `docker run` or heredoc consumers, look the image up with `compose_image <service>` and assign it to a
+  variable **before** use: `IMAGE="$(compose_image openbao)"`, then `docker run … "${IMAGE}"` or
+  `image: ${IMAGE}` in a heredoc. A plain assignment stops the script under `set -e` if the lookup fails;
+  `$(compose_image …)` inline in a command argument or heredoc does not (the image would be empty). Look it
+  up once, not inside a retry loop.
 - Keep an existing override variable by writing `X="${X:-$(compose_image svc)}"`.
 - Source `.mise/lib/common.sh` before the first `compose_image` call, and call it after the script's Docker
   check. In a sourced library, resolve the image inside the function that needs it, not at load time.
