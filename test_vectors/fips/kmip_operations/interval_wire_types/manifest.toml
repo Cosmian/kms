@@ -1,0 +1,51 @@
+name = "KMIP 2.1 Interval attributes on the binary wire"
+description = """
+Protection Period, Rotate Interval and Rotate Offset are returned as Interval; out-of-range values are refused.
+Protection Period, Rotate Interval and Rotate Offset are KMIP Intervals (KMIP 2.1 §4.43,
+§4.51, §4.54; §10.1.2: unsigned 32-bit seconds, TTLV type 0x0A). GetAttributes returns them
+as Interval (a JSON number after decoding), not LongInteger (a 0x-prefixed hex string).
+A negative Rotate Interval is refused with Invalid_Attribute_Value, on AddAttribute and Create,
+and a Rotate Interval above 4294967295 is refused the same way on Import.
+"""
+wire_format = "binary"
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+ProtectionPeriod = "86400"
+RotateInterval = "3600"
+RotateOffset = "60"
+
+[[steps]]
+operation = "AddAttribute"
+request = "step3_add_negative_protection_period.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute_Value"
+
+[[steps]]
+operation = "Create"
+request = "step4_create_negative_rotate_interval.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute_Value"
+
+[[steps]]
+operation = "Import"
+request = "step6_import_out_of_range_rotate_interval.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute_Value"
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy.json"
+assert_success = true

@@ -28,6 +28,7 @@ GH_PAGER=cat gh pr view "${PR:-$(git branch --show-current)}" --repo Cosmian/kms
 - No PR for the branch → stop and report. Do not create one here (`/issue-workflow` step 10 does).
 - Author is a bot, or state is not `OPEN` → stop.
 - Keep the existing `Fixes #<N>` / `Refs #<N>` lines and any human-written text that is still true. Replace only what the diff contradicts.
+- Issue link (required): when the branch resolves a confirmed issue (issue number in the branch name, a commit, or the body), the body carries `Fixes #<N>` for a bug or `Closes #<N>` otherwise, so GitHub links the issue and closes it on merge. Confirmed means the issue is open and the diff does everything it asks; partial work gets `Refs #<N>` instead. Never add a closing keyword on title similarity alone.
 
 ## Step 2 — Read the change, not the guess
 
@@ -95,8 +96,10 @@ BODY=$(mktemp) && cat >"$BODY" <<'EOF'
 ...
 EOF
 GH_PAGER=cat gh pr edit <N> --repo Cosmian/kms --body-file "$BODY" && rm -f -- "$BODY"
-GH_PAGER=cat gh pr view <N> --repo Cosmian/kms --json body -q .body
+GH_PAGER=cat gh pr view <N> --repo Cosmian/kms --json body,baseRefName,closingIssuesReferences
 ```
+
+- `closingIssuesReferences` must list every `Fixes`/`Closes` issue (it can take a few seconds to update). GitHub ignores closing keywords while the base is not `develop`: for a stacked PR this list stays empty until it is retargeted; say so in the report.
 
 - Rewriting an existing non-empty body: show the user the previous body in the report (it is not recoverable from `gh pr edit`).
 - Do not change the title unless asked; if it is not a Conventional Commit subject, say so.

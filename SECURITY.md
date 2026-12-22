@@ -464,7 +464,7 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 | Affected   | before 5.30.0                                                                                                                                                                                           |
 | Fixed in   | 5.30.0                                                                                                                                                                                                  |
 | Found by   | Threat model review, 14 November 2026                                                                                                                                                                  |
-| References | [#1492](https://github.com/Cosmian/kms/issues/1492), [Regression tests](crate/server/src/tests/kmip_policy/routes.rs), [Vector](test_data/vectors/negative/security/wrap_with_unusable_kek/manifest.toml) |
+| References | [#1492](https://github.com/Cosmian/kms/issues/1492), [Regression tests](crate/server/src/tests/kmip_policy/routes.rs), [Vector](test_vectors/negative/security/wrap_with_unusable_kek/manifest.toml) |
 
 **Summary:** Three authorization gaps:
 
@@ -493,7 +493,7 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 
 **Impact:** A user allowed to use a certificate (owner or `Get`/`Encrypt` grant) could wrap exported keys under a public key whose owner had restricted it to other uses, such as signature verification. No key material is disclosed to that user beyond what wrapping already allows, but the key-usage policy of the public key was not enforced.
 
-**Mitigation:** Upgrade to 5.30.0. A certificate now wraps only when its own usage mask, or, when it has none, the mask of the public key it links to with `PublicKeyLink` (owned by the certificate's owner), includes `WrapKey`. A certificate with neither is refused (`is not meant to wrap keys`); in FIPS builds, give an imported certificate a usage mask with `WrapKey` or link it to such a public key. Regression tests: `crate/server/src/tests/wrap_certificate_usage_mask.rs` and step 12 of `test_data/vectors/negative/security/wrap_with_unusable_kek`.
+**Mitigation:** Upgrade to 5.30.0. A certificate now wraps only when its own usage mask, or, when it has none, the mask of the public key it links to with `PublicKeyLink` (owned by the certificate's owner), includes `WrapKey`. A certificate with neither is refused (`is not meant to wrap keys`); in FIPS builds, give an imported certificate a usage mask with `WrapKey` or link it to such a public key. Regression tests: `crate/server/src/tests/wrap_certificate_usage_mask.rs` and step 12 of `test_vectors/negative/security/wrap_with_unusable_kek`.
 
 ---
 
@@ -1249,7 +1249,7 @@ The released exposure was in SQL keysets. HSM keyset chain-walking is new on thi
 | Affected   | from 4.19.0 before 5.29.0                                                                                                                                                                       |
 | Fixed in   | 5.29.0                                                                                                                                                                                          |
 | Found by   | Internal code review                                                                                                                                                                            |
-| References | [Regression test](crate/server/src/tests/test_set_attribute.rs), [TTLV vector](test_data/vectors/negative/set_attribute/readonly_initial_date), [Release notes](CHANGELOG.md#5290---2026-10-28) |
+| References | [Regression test](crate/server/src/tests/test_set_attribute.rs), [TTLV vector](test_vectors/negative/set_attribute/readonly_initial_date), [Release notes](CHANGELOG.md#5290---2026-10-28) |
 
 **Summary:** `SetAttribute` accepted client updates to read-only provenance attributes, including `InitialDate`, `CryptographicLength`, and `Digest`, despite the restrictions already applied by `ModifyAttribute`.
 
