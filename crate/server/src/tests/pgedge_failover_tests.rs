@@ -34,6 +34,8 @@ const REGION_A: &str = "region-a";
 const REGION_B: &str = "region-b";
 const SQL_CMD_REGION_B: &str =
     "docker exec -i -e PGPASSWORD=kms pgedge2 psql -U kms -d kms -X -A -t -q";
+/// Region A's server is dropped, so nothing listens there: a refused connection is the fence proof.
+const OLD_LEADER_URL: &str = "http://127.0.0.1:1";
 
 /// Copy the complete PostgreSQL server fixture of `test_data` to `target` and return its content.
 fn copy_config_fixture(target: &Path) -> std::io::Result<String> {
@@ -79,6 +81,8 @@ async fn run_promote(config: &Path, extra: &[&str]) -> std::io::Result<std::proc
             REGION_B,
             "--claim-ttl-minutes",
             "1",
+            "--old-leader-url",
+            OLD_LEADER_URL,
             "--config",
         ])
         .arg(config)
@@ -249,6 +253,17 @@ async fn promote_region_script_rejects_bad_arguments() -> KResult<()> {
     assert!(!out.status.success());
     let out = run_bare(&["--region-id", "r"]).await?;
     assert!(!out.status.success());
+    // No fence proof: neither --old-leader-url nor --force.
+    let out = run_bare(&["--region-id", "r", "--config", &config_str]).await?;
+    assert!(
+        !out.status.success(),
+        "a promotion without fence proof must be refused"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--old-leader-url is required"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     for bad_ttl in ["0", "1441", "99999", "abc", "-1"] {
         let out = run_bare(&[
             "--region-id",

@@ -283,6 +283,8 @@ region. A leader region with a `region_id` writes the row `region_leader = <regi
 **refuses to start** while another region holds a claim younger than the TTL, and the running leader logs an error
 when it sees such a claim. A claim of the same region, an absent claim and an expired claim do not block. A malformed
 claim blocks until an operator removes the row. Without `region_id` the check is off and the settings behave as before.
+The claim detects a second leader; it does not fence one: a running leader that sees another region's claim keeps
+acting as leader and only logs the error, so fencing stays an operator action.
 
 **Promotion.** [`promote_region.sh`](https://github.com/Cosmian/kms/blob/develop/.mise/scripts/ops/promote_region.sh)
 runs the steps in order and stops at the first failure:
@@ -297,8 +299,12 @@ runs the steps in order and stops at the first failure:
 
 1. **Fence check**: it refuses to continue while `--old-leader-url` answers on `/health`, and also when the old leader
    does not answer for a reason other than a refused connection (a timeout may be a network partition): `--force`
-   overrides that case once you have fenced the old leader.
+   overrides that case once you have fenced the old leader. Without `--old-leader-url` nothing proves that the old
+   leader is down, so the script requires `--force`.
 2. **Claim**: it waits for the claim of the old leader to expire (`--timeout`, by default the TTL plus one minute).
+   An absent `region_leader` row counts as released, and the script continues at once. The row is also absent when
+   the old leader's claim never replicated to this region, for example when replication was wired after the first
+   leader start (see **Limits**): while the leader runs, check that the row exists in every region's database.
    `--claim-ttl-minutes` (1 to 1440, default 5) must equal the `region_leader_claim_ttl_minutes` of the old leader.
    `--force` deletes the claim instead: use it only once the old leader is fenced by other means.
 3. **Configuration**: it sets `region_role = "leader"` and `region_id` in the TOML file and keeps the previous file as

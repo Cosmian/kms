@@ -41,16 +41,17 @@ pub(crate) fn validate_region_id(region_id: &str) -> KResult<()> {
     Ok(())
 }
 
-/// Accepted range of `region_leader_claim_ttl_minutes`, in minutes.
-const CLAIM_TTL_MINUTES_RANGE: std::ops::RangeInclusive<u32> = 1..=1440;
+/// Accepted range of `region_leader_claim_ttl_minutes`, in minutes. `i64` because the clap
+/// `value_parser!(u32).range(..)` of the flag takes an `i64` range.
+pub(crate) const CLAIM_TTL_MINUTES_RANGE: std::ops::RangeInclusive<i64> = 1..=1440;
 
 /// Check the claim TTL. The clap parser enforces the range for flags and environment variables
-/// only; a TTL of 0 would make every foreign claim expired and turn the fencing off.
+/// only; a TTL of 0 would make every foreign claim expired and turn the second-leader check off.
 ///
 /// # Errors
 /// Fails when `minutes` is outside 1 to 1440.
 pub(crate) fn validate_claim_ttl_minutes(minutes: u32) -> KResult<()> {
-    if CLAIM_TTL_MINUTES_RANGE.contains(&minutes) {
+    if CLAIM_TTL_MINUTES_RANGE.contains(&i64::from(minutes)) {
         return Ok(());
     }
     Err(KmsError::InvalidRequest(format!(
@@ -484,7 +485,7 @@ mod tests {
             let mut config = region_config(&path, "eu-west-1");
             config.region_leader_claim_ttl_minutes = minutes;
             crate::config::ServerParams::try_from(config)
-                .expect_err("a TTL outside 1..=1440 would disable the fencing");
+                .expect_err("a TTL outside 1..=1440 would disable the second-leader check");
         }
     }
 

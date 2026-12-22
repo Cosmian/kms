@@ -290,7 +290,7 @@ pub struct ServerParams {
     pub force_default_username: bool,
     /// The topological role of this KMS node's region in a multi-region active-active deployment
     pub region_role: RegionRole,
-    /// Identifier of this node's region; enables the leader-claim fencing when set
+    /// Identifier of this node's region; enables the second-leader check (leader claim) when set
     pub region_id: Option<String>,
     /// Validity, in minutes, of the leader claim written by a leader region
     pub region_leader_claim_ttl_minutes: u32,
@@ -877,7 +877,7 @@ impl ServerParams {
         if let Some(region_id) = region_id.as_deref() {
             crate::core::region_leader::validate_region_id(region_id)?;
         }
-        // A config file bypasses the clap range: a TTL of 0 would turn the fencing off.
+        // A config file bypasses the clap range: a TTL of 0 would turn the second-leader check off.
         crate::core::region_leader::validate_claim_ttl_minutes(
             conf.region_leader_claim_ttl_minutes,
         )?;

@@ -222,7 +222,7 @@ pub struct ClapConfig {
         long = "region-leader-claim-ttl-minutes",
         env = "KMS_REGION_LEADER_CLAIM_TTL_MINUTES",
         default_value_t = DEFAULT_REGION_LEADER_CLAIM_TTL_MINUTES,
-        value_parser = clap::value_parser!(u32).range(1..=1440),
+        value_parser = clap::value_parser!(u32).range(crate::core::region_leader::CLAIM_TTL_MINUTES_RANGE),
         verbatim_doc_comment
     )]
     pub region_leader_claim_ttl_minutes: u32,

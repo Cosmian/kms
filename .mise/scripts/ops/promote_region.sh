@@ -7,9 +7,11 @@
 # Steps, in order; any failure stops the promotion and leaves the follower untouched:
 #   1. Fence:   refuse to promote while the old leader still answers on --old-leader-url /health, or when it
 #               is unreachable for a reason other than a refused connection (possible partition) unless --force.
+#               Without --old-leader-url, nothing proves the old leader is down: --force is required.
 #   2. Claim:   wait for the replicated `region_leader` claim of the old leader to expire (the server refuses to
 #               start as a second leader while the claim is fresh), or delete it with --force once the operator
-#               has fenced the old leader by other means (stop, network isolation, power off).
+#               has fenced the old leader by other means (stop, network isolation, power off). An absent claim
+#               row counts as released: it is absent too when the claim never replicated to this region.
 #   3. Config:  set `region_role = "leader"` and `region_id = ID` in the TOML configuration file
 #               (the previous file is kept as <config>.bak).
 #   4. Restart: run --restart-cmd, which restarts the KMS with the updated file.
@@ -33,7 +35,7 @@ TIMEOUT=0
 FORCE=0
 RESTART_CMD=""
 
-usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() {
   echo "promote_region: $*" >&2
   exit 1
@@ -42,31 +44,40 @@ die() {
 while [ $# -gt 0 ]; do
   case "$1" in
     --region-id)
-      REGION_ID="${2:?--region-id needs a value}"; shift 2
+      REGION_ID="${2:?--region-id needs a value}"
+      shift 2
       ;;
     --config)
-      CONFIG="${2:?--config needs a value}"; shift 2
+      CONFIG="${2:?--config needs a value}"
+      shift 2
       ;;
     --database-url)
-      DATABASE_URL="${2:?--database-url needs a value}"; shift 2
+      DATABASE_URL="${2:?--database-url needs a value}"
+      shift 2
       ;;
     --old-leader-url)
-      OLD_LEADER_URL="${2:?--old-leader-url needs a value}"; shift 2
+      OLD_LEADER_URL="${2:?--old-leader-url needs a value}"
+      shift 2
       ;;
     --claim-ttl-minutes)
-      CLAIM_TTL_MINUTES="${2:?--claim-ttl-minutes needs a value}"; shift 2
+      CLAIM_TTL_MINUTES="${2:?--claim-ttl-minutes needs a value}"
+      shift 2
       ;;
     --timeout)
-      TIMEOUT="${2:?--timeout needs a value}"; shift 2
+      TIMEOUT="${2:?--timeout needs a value}"
+      shift 2
       ;;
     --restart-cmd)
-      RESTART_CMD="${2:?--restart-cmd needs a value}"; shift 2
+      RESTART_CMD="${2:?--restart-cmd needs a value}"
+      shift 2
       ;;
     --force)
-      FORCE=1; shift
+      FORCE=1
+      shift
       ;;
     -h | --help)
-      usage; exit 0
+      usage
+      exit 0
       ;;
     *)
       usage >&2
@@ -126,8 +137,10 @@ if [ -n "${OLD_LEADER_URL}" ]; then
   if [ "${curl_rc}" -ne 7 ] && [ "${FORCE}" != "1" ]; then
     die "cannot prove the old leader is down (curl exit ${curl_rc}); fence it and re-run with --force"
   fi
+elif [ "${FORCE}" = "1" ]; then
+  echo "  --old-leader-url not given: --force, the operator has fenced the old leader"
 else
-  echo "  --old-leader-url not given: fencing the old leader is the operator's responsibility"
+  die "--old-leader-url is required to prove the old leader is down; once it is fenced by other means, use --force"
 fi
 
 echo "[2/4] Claim: waiting for the old leader's claim to expire (timeout ${TIMEOUT}s)"

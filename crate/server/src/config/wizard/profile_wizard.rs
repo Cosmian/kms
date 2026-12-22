@@ -172,7 +172,7 @@ pub(crate) fn profile_notes(
 }
 
 /// For a leader region of a multi-region deployment, ask the optional region identifier that
-/// enables leader fencing (`region_id`): a second leader is then refused at startup.
+/// enables the second-leader check (`region_id`): a second leader is then refused at startup.
 pub(crate) fn configure_region_id(
     profile: DeploymentProfile,
     region_role: RegionRole,
@@ -181,7 +181,7 @@ pub(crate) fn configure_region_id(
         return Ok(None);
     }
     let region_id: String = Input::with_theme(&ColorfulTheme::default())
-        .with_prompt("Region identifier for leader fencing (empty to disable)")
+        .with_prompt("Region identifier for the second-leader check (empty to disable)")
         .allow_empty(true)
         .validate_with(|input: &String| -> Result<(), String> {
             if input.is_empty() {
