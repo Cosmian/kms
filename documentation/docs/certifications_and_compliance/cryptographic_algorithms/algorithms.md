@@ -211,16 +211,6 @@ The following JSON TTLV snippet shows the `CryptographicParameters` to embed in 
 
 This algorithm is compatible with the one used in Google KMS.
 
-### RSA OAEP AES 128 GCM
-
-CKM_RSA_AES_KEY_WRAP can only be used for key wrapping and not for encryption. This scheme adds
-authentication by using AES 128 in Galois Counter Mode (GCM). Combined with RSA OAEP to encapsulate
-the AES key, this scheme is compatible
-with [NIST SP 800-38F](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-38F.pdf).
-
-To request this algorithm using the KMIP `Encrypt/Decrypt` operation, specify the id/tags of an RSA
-key and set the `Cryptographic Algorithm` to `AES`.
-
 ### Salsa sealed box
 
 An ECIES scheme that uses X25519 and XSalsa20-Poly1305 and is compatible with
@@ -281,6 +271,17 @@ Starting with OpenSSL 3.5, the Eviden KMS also provides direct support for OpenS
 Cryptography algorithms standardized by NIST in August 2024. ML-KEM, ML-DSA, SLH-DSA and `X25519MLKEM768` are
 available in FIPS and non-FIPS builds (they are served by the OpenSSL FIPS provider 3.5.9); `X448MLKEM1024` is
 available in **non-FIPS builds only**.
+
+KMIP 2.0 and 2.1 do not define these algorithms. Until KMIP 3.0 is supported
+([#952](https://github.com/Cosmian/kms/issues/952)), KMIP 2.x requests use the KMIP 3.0 `Cryptographic Algorithm`
+values, a deviation from KMIP 2.1 §11, which reserves unlisted values for future KMIP versions (see the
+[deviations](../../kmip_support/support.md#deviations-from-the-kmip-specification)):
+
+| Algorithm                                | KMIP 3.0 `Cryptographic Algorithm` value |
+| ---------------------------------------- | ---------------------------------------- |
+| ML-KEM-512, ML-KEM-768, ML-KEM-1024      | `0x00000039` to `0x0000003B`             |
+| ML-DSA-44, ML-DSA-65, ML-DSA-87          | `0x0000003C` to `0x0000003E`             |
+| SLH-DSA (12 variants, SHA2 then SHAKE)   | `0x0000003F` to `0x0000004A`             |
 
 #### ML-KEM — Key Encapsulation Mechanism (NIST FIPS 203)
 
@@ -381,21 +382,34 @@ The `Sign` operation is used to perform digital signature operations on provided
 - `RSASSA-PSS` performs digital signatures using RSA keys with PSS padding and NIST-approved hash functions.
 - `ECDSA` performs digital signatures on elliptic curves `P-256`, `P-384`, `P-521` (FIPS), and `secp256k1` (non-FIPS only).
   Note: `X25519` and `X448` are Diffie-Hellman exchange curves and are **not** used for ECDSA signatures.
+- An EC `CreateKeyPair` with no Recommended Curve gets `P-224`, `P-256` or `P-521` from a Cryptographic Length of
+  224, 256 or 521, and `P-384` otherwise, in every build (FIPS and non-FIPS). `P-384` is approved for ECDSA and ECDH
+  by NIST SP 800-186 and required by NSA CNSA 1.0 ([RFC 9151](https://www.rfc-editor.org/rfc/rfc9151)); see
+  [Create Key Pair](../../kmip_support/_create_key_pair.md).
 - `EdDSA` performs digital signatures on Edwards curves `Ed25519` and `Ed448`.
 
 ## Key derivation (KMIP DeriveKey)
 
 The KMS exposes the KMIP `DeriveKey` operation, which derives a new symmetric key or secret data
-from an existing key material. Four symmetric methods are supported:
+from an existing key material. The method names are those of the KMIP 2.1 Derivation Method
+enumeration (KMIP 2.1, Section 11.14, "Derivation Method"). Five symmetric methods are supported:
 
-| Method | Hash algorithms                | FIPS mode | Notes                                                                                  |
-| ------ | ------------------------------ | --------- | -------------------------------------------------------------------------------------- |
-| PBKDF2 | SHA-{1,224,256,384,512}        | Yes       | Default: SHA-256, 600 000 iterations (OWASP). Salt is mandatory.                       |
-| HKDF   | SHA-{1,224,256,384,512}        | Yes       | Default: SHA-256. Salt is optional; info (context) is optional.                        |
-| HASH   | SHA-{1,224,256,384,512}        | Yes       | Hash of the base key, truncated. Hashing Algorithm mandatory; Derivation Data refused. |
-| HMAC   | SHA-{1,224,256,384,512}, SHA-3 | Yes       | HMAC of the mandatory Derivation Data under the base key, truncated. Default: SHA-256. |
+| Method         | Hash / PRF                     | FIPS mode              | Standard                                                                                       | Notes                                                                                                                              |
+| -------------- | ------------------------------ | ---------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| PBKDF2         | SHA-{1,224,256,384,512}        | Yes                    | NIST SP 800-132; [RFC 8018](https://www.rfc-editor.org/rfc/rfc8018) (PKCS #5 v2.1)             | Default: SHA-256, 600 000 iterations (OWASP). Salt is mandatory.                                                                   |
+| HKDF           | SHA-{1,224,256,384,512}        | Yes                    | [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869); NIST SP 800-56Cr2                           | Default: SHA-256. Salt is optional; info (context) is optional.                                                                    |
+| HASH           | SHA-{1,224,256,384,512}        | Yes                    | KMIP 2.1 Section 11.14; NIST FIPS 180-4                                                         | Hash of the base key, truncated. Hashing Algorithm mandatory; Derivation Data refused.                                             |
+| HMAC           | SHA-{1,224,256,384,512}, SHA-3 | Yes                    | KMIP 2.1 Section 11.14; NIST FIPS 198-1                                                         | HMAC of the mandatory Derivation Data under the base key, truncated. Default: SHA-256.                                             |
+| NIST800-108-C  | AES-CMAC (AES-256 base key)    | Depends on the HSM     | NIST SP 800-108r1 ("KDF in Counter Mode"); NIST SP 800-38B; PKCS#11 v3.0 `CKM_SP800_108_COUNTER_KDF` | **HSM only.** The base key is an HSM master key; the derived key (128 or 256 bits) is returned wrapped by AES-KWP ([RFC 5649](https://www.rfc-editor.org/rfc/rfc5649)) and never leaves the HSM in clear. |
 
-All derivation methods are implemented via OpenSSL.
+PBKDF2, HKDF, HASH and HMAC are implemented via OpenSSL.
+
+`NIST800-108-C` runs the counter-mode KDF of NIST SP 800-108r1 inside an HSM, with the PKCS#11 v3.0
+mechanism `CKM_SP800_108_COUNTER_KDF` and AES-CMAC (NIST SP 800-38B) as the pseudorandom function.
+There is no software path: a database key as the base key is refused. The server never holds the
+derived key: it stores and exports the wrapped blob. The models that offer it, and what each one
+stores or enforces, are listed in [Algorithms supported by each HSM model](../../hsm_support/algorithm_support.md#key-derivation-and-distribution);
+the workflow is in [Deriving and distributing keys between HSMs](../../hsm_support/hsm_key_derivation_distribution.md).
 
 ## Password-based key derivation
 
@@ -503,6 +517,33 @@ NIST FIPS 202 (SHA-3 family):
 
 - NIST.FIPS.800-135r1, Recommendation for Existing Application-Specific Key Derivation Functions,
   *December 2011*
+
+- NIST.SP.800-108r1-upd1, Key Derivation Using Pseudorandom Functions, *August 2022*
+    - Counter-mode KDF with an AES-CMAC pseudorandom function: the `NIST800-108-C` derivation method
+      run inside an HSM.
+
+- NIST.SP.800-38B, Recommendation for Block Cipher Modes of Operation: the CMAC Mode for
+  Authentication
+    - AES-CMAC, the pseudorandom function of `NIST800-108-C` and the MAC of the KMIP `MAC` operation.
+
+- NIST.FIPS.198-1, The Keyed-Hash Message Authentication Code (HMAC)
+    - HMAC, used by the HMAC derivation method and the KMIP `MAC` operation.
+
+- RFC 5649, Advanced Encryption Standard (AES) Key Wrap with Padding Algorithm
+    - AES-KWP, used to wrap a key derived in an HSM.
+
+- RFC 5869, HMAC-based Extract-and-Expand Key Derivation Function (HKDF)
+    - The HKDF derivation method.
+
+- RFC 8018, PKCS #5: Password-Based Cryptography Specification Version 2.1
+    - PBKDF2, the password-based derivation method.
+
+- OASIS PKCS #11 Cryptographic Token Interface Current Mechanisms Specification Version 3.0
+    - Defines `CKM_SP800_108_COUNTER_KDF` ("SP 800-108 Key Derivation"). PKCS #11 v2.40 has no
+      SP 800-108 mechanism.
+
+- OASIS Key Management Interoperability Protocol Specification Version 2.1, Section 11.14
+    - The Derivation Method enumeration (`PBKDF2`, `HASH`, `HMAC`, `NIST800-108-C`, ...).
 
 - OpenSSL FIPS 140-2 Security Policy, *26 January 2023*
     - OpenSSL official documentation

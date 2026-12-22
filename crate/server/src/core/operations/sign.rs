@@ -303,16 +303,13 @@ fn sign_message(owm: &ObjectWithMetadata, request: &Sign) -> KResult<Vec<u8>> {
 
     // Resolve effective cryptographic parameters: request overrides, stored attributes fill missing
     let effective = Sign {
-        unique_identifier: None,
         cryptographic_parameters: Some(CryptographicParameters::merged_with_object(
             request.cryptographic_parameters.clone(),
             owm.object(),
         )),
         data: request.data.clone(),
         digested_data: request.digested_data.clone(),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
     sign_with_pkey(&effective, &private_key)
 }

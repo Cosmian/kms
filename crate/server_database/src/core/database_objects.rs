@@ -32,6 +32,14 @@ const RESERVED_UIDS: &[&str] = &["*"];
 /// over-counts (at most `GCM_LEASE_BLOCK - 1` per key and node run), never lets an IV be reused.
 const GCM_LEASE_BLOCK: u64 = 4096;
 
+/// The object stores a find runs on.
+enum FindScope {
+    /// Every store, the ownership requirement applying to each.
+    AllStores { user_must_be_owner: bool },
+    /// The HSM stores only, without ownership.
+    HsmStores,
+}
+
 /// Reject `uid` if it is a reserved identifier (see [`RESERVED_UIDS`]).
 fn reject_reserved_uid(uid: &str) -> DbResult<()> {
     if RESERVED_UIDS.contains(&uid) {
@@ -345,6 +353,8 @@ impl Database {
             if let Some((current_state, current_attrs)) = db.retrieve_state(uid).await?
                 && cached_owm.state() == current_state
                 && cached_owm.attributes().sensitive == current_attrs.sensitive
+                // The kill-switch flag must reach every node within the revalidation interval.
+                && cached_owm.attributes().is_disabled() == current_attrs.is_disabled()
             {
                 self.object_cache.touch_validated(uid).await;
                 return Ok(Some(cached_owm));
@@ -441,6 +451,13 @@ impl Database {
         Ok(())
     }
 
+    /// The store that keeps the AES-GCM invocation counters: always the default one. A store
+    /// of a prefixed UID (an HSM) keeps no count of its own, yet its keys used by the KMS
+    /// (`hsm_transport_key`) still need the cap of NIST SP 800-38D §8.3.
+    async fn gcm_counter_store(&self) -> DbResult<Arc<dyn ObjectsStore + Sync + Send>> {
+        self.get_object_store("").await
+    }
+
     fn gcm_leases(&self) -> MutexGuard<'_, HashMap<String, u64>> {
         self.gcm_leases
             .lock()
@@ -472,7 +489,7 @@ impl Database {
         let missing = invocations - leased;
         let reserved = self
             .record("reserve_gcm_invocations", async move {
-                let db = self.get_object_store(uid).await?;
+                let db = self.gcm_counter_store().await?;
                 // Lease a whole block; near the cap, fall back to exactly what is missing.
                 if db
                     .reserve_gcm_invocations(uid, missing.saturating_add(GCM_LEASE_BLOCK - 1))
@@ -511,7 +528,7 @@ impl Database {
     /// still holds in its lease (the leases of other nodes count as handed out).
     pub async fn gcm_invocations(&self, uid: &str) -> DbResult<u64> {
         let stored = self
-            .get_object_store(uid)
+            .gcm_counter_store()
             .await?
             .reserve_gcm_invocations(uid, 0)
             .await?
@@ -522,7 +539,7 @@ impl Database {
     /// Forget the AES-GCM invocation count of a destroyed key.
     async fn delete_gcm_invocations(&self, uid: &str) -> DbResult<()> {
         self.gcm_leases().remove(uid);
-        let db = self.get_object_store(uid).await?;
+        let db = self.gcm_counter_store().await?;
         Ok(db.delete_gcm_invocations(uid).await?)
     }
 
@@ -609,6 +626,43 @@ impl Database {
         .await
     }
 
+    /// Reserve a NIST800-108-C derivation tuple in the main database (see
+    /// [`ObjectsStore::reserve_derivation`]): the master keys live in an HSM store, which keeps
+    /// no reservations. `true` when newly reserved, `false` when already reserved.
+    pub async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> DbResult<bool> {
+        self.record("reserve_derivation", async move {
+            let db = self.get_object_store("").await?;
+            Ok(db
+                .reserve_derivation(master_uid, keyset_base, label_digest, length_bits, counter)
+                .await?)
+        })
+        .await
+    }
+
+    /// The highest derivation counter reserved in the main database for the keyset, label
+    /// digest and length (see [`ObjectsStore::max_derivation_counter`]).
+    pub async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> DbResult<Option<u32>> {
+        self.record("max_derivation_counter", async move {
+            let db = self.get_object_store("").await?;
+            Ok(db
+                .max_derivation_counter(keyset_base, label_digest, length_bits)
+                .await?)
+        })
+        .await
+    }
+
     /// Return uid, state and attributes of the object identified by its owner,
     /// and possibly by its attributes and/or its `state`
     pub async fn find(
@@ -642,10 +696,62 @@ impl Database {
         vendor_id: &str,
         options: &FindOptions,
     ) -> DbResult<Vec<(String, State, Attributes)>> {
+        self.find_in_stores(
+            FindScope::AllStores { user_must_be_owner },
+            researched_attributes,
+            state,
+            user,
+            vendor_id,
+            options,
+        )
+        .await
+    }
+
+    /// Same as [`Self::find_with_options`] without ownership, on the HSM stores only: their
+    /// keys record no owner, so `options.hsm_granted_uids` and `options.hsm_admin_prefixes`
+    /// decide which keys `user` sees. Lets a caller that already holds the database rows it
+    /// needs reach the HSM keys without running the database grant query again.
+    pub async fn find_in_hsm_stores_with_options(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        user: &UserId,
+        vendor_id: &str,
+        options: &FindOptions,
+    ) -> DbResult<Vec<(String, State, Attributes)>> {
+        self.find_in_stores(
+            FindScope::HsmStores,
+            researched_attributes,
+            state,
+            user,
+            vendor_id,
+            options,
+        )
+        .await
+    }
+
+    /// [`Self::find_with_options`] on the stores `scope` selects.
+    async fn find_in_stores(
+        &self,
+        scope: FindScope,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        user: &UserId,
+        vendor_id: &str,
+        options: &FindOptions,
+    ) -> DbResult<Vec<(String, State, Attributes)>> {
         let start = Instant::now();
+        let (user_must_be_owner, hsm_only) = match scope {
+            FindScope::AllStores { user_must_be_owner } => (user_must_be_owner, false),
+            FindScope::HsmStores => (false, true),
+        };
         let map = self.objects.read().await;
         let mut results: Vec<(String, State, Attributes)> = Vec::new();
-        for (prefix, db) in map.iter() {
+        // the main database store has the empty routing prefix
+        for (prefix, db) in map
+            .iter()
+            .filter(|(prefix, _)| !hsm_only || !prefix.is_empty())
+        {
             match db
                 .find_with_options(
                     researched_attributes,
@@ -1147,6 +1253,30 @@ mod tests {
         assert_eq!(db.gcm_invocations(uid).await.expect("count"), 100);
         db.delete_gcm_invocations(uid).await.expect("delete");
         assert_eq!(db.gcm_invocations(uid).await.expect("count"), 0);
+    }
+
+    /// A key of a prefixed (HSM) store is counted in the default store and capped: the HSM store
+    /// itself keeps no count. The counter also survives the startup purge of orphan counters.
+    #[tokio::test]
+    async fn test_gcm_invocations_of_prefixed_store_are_counted_and_capped() {
+        let (db, _tmp) = test_db().await;
+        let real = db.get_object_store("").await.expect("default store");
+        db.register_objects_store("hsm::fake", Arc::new(FailingGcmCleanupStore(real, false)))
+            .await;
+        let uid = "hsm::fake::1::aes";
+        db.reserve_gcm_invocations(uid, 3).await.expect("reserve");
+        assert_eq!(db.gcm_invocations(uid).await.expect("count"), 3);
+        db.reserve_gcm_invocations(uid, super::GCM_MAX_INVOCATIONS)
+            .await
+            .expect_err("the cap must refuse");
+        let default_store = db.get_object_store("").await.expect("default store");
+        assert!(
+            default_store
+                .reserve_gcm_invocations(uid, 0)
+                .await
+                .expect("count")
+                .is_some_and(|stored| stored >= 3)
+        );
     }
 
     /// Direct unit coverage of the reserved-uid check (issue #909).

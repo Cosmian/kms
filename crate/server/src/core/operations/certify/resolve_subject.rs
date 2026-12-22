@@ -36,8 +36,10 @@ use openssl::x509::X509Req;
 use super::subject::{KeyPairData, Subject};
 use crate::{
     core::{
-        KMS, operations::create_key_pair::spawn_generate_key_pair,
-        retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
+        KMS,
+        operations::{create_key_pair::spawn_generate_key_pair, disable_key::ensure_enabled},
+        retrieve_object_utils::retrieve_object_for_operation,
+        uid_utils::ObjectHandle,
     },
     error::KmsError,
     kms_bail,
@@ -77,6 +79,8 @@ async fn authorize_destination_uid(
                 "User '{user}' does not own object '{uid_str}' and cannot certify over it"
             )));
         }
+        // Certifying over a disabled object would overwrite it and lift the disable.
+        ensure_enabled(existing)?;
     } else {
         kms.enforce_create_permission(user).await?;
     }
@@ -282,10 +286,12 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
                 ObjectType::Certificate => {
                     let certificate_id = destination_id().unwrap_or_else(|| request_id.clone());
                     authorize_destination_uid(kms, &certificate_id, user).await?;
+                    let db_tags = kms.database.retrieve_tags(owm.id()).await?;
                     return Ok(Subject::Certificate(
                         certificate_id,
                         kmip_certificate_to_openssl(owm.object())?,
                         Box::new(owm.attributes().to_owned()),
+                        db_tags,
                     ));
                 }
                 // If the user passed a public key, it is a new certificate signing this public key
@@ -380,10 +386,8 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
     let create_key_pair_request = CreateKeyPair {
         common_attributes: Some(attributes.to_owned()),
         private_key_attributes: private_attributes,
-        common_protection_storage_masks: None,
-        private_protection_storage_masks: None,
-        public_protection_storage_masks: None,
         public_key_attributes: public_attributes,
+        ..Default::default()
     };
     info!("Creating key pair for certification - private key: {sk_uid}, public key: {pk_uid}");
     let key_pair = spawn_generate_key_pair(

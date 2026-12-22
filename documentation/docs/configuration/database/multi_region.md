@@ -67,11 +67,21 @@ database and is not part of this replication.
 | Table (PostgreSQL) | Replicated by Spock | Why |
 | ------------------ | ------------------- | --- |
 | `objects`, `tags`, `read_access`, `parameters` | Yes | Object store, last-update-wins |
+| `object_attributes` | Yes | Locate index derived from the object, rows keyed by object UID; added in this release, see the upgrade step below |
 | `object_state_events`, `object_state_event_tombstones` | Yes | Insert-only lifecycle log (see [Object-state conflict merge](#object-state-conflict-merge)) |
 | `crypto_officer_activations`, `crls` | Yes | Written by the leader region, read by every region |
 | `gcm_invocations` | Yes, with delta-apply | The AES-GCM counts of the regions add up |
 | `ui_session_revocations` | Yes | A Web UI logout is honored by every region |
+| `derivation_reservations` | Yes | A NIST800-108-C derivation made in one region is refused in the others |
 | `cluster_nodes`, `kms_hsm_login_locks` | **No** | Heartbeats, elected leader, and HSM login locks are per region |
+
+**Existing deployments.** `repset_add_all_tables` ran when the replication was set up, so `object_attributes`, created by the first start of this release, is not replicated until you run, on every node:
+
+```sql
+SELECT spock.repset_add_table('default', 'object_attributes');
+```
+
+Until then `mr_guard_replication_set_complete` fails and a Locate on custom attributes does not see the objects created in the other regions. Replication is asynchronous: an object just created in another region may not be found by its custom attributes for the replication lag.
 
 `kms_migration_lock` and `kms_cron_locks` exist on MySQL only. The full list and the purpose of each table is in
 [Database tables](tables.md).
@@ -145,11 +155,13 @@ Three rules shape everything else:
 | Data | Written by | Convergence |
 | ---- | ---------- | ----------- |
 | Object payload, attributes, tags | any region | Whole-row last-update-wins (Spock `last_update_wins`) |
+| Disabled flag (`x-cosmian-disabled`, `_disabled` tag) | any region | Part of the object row: whole-row last-update-wins; a disable and an enable of one key racing across regions keeps the later commit |
 | Object lifecycle `State` | any region | Deterministic join over an insert-only event log (see below) |
 | Grants (`read_access`) | any region | Whole-row last-update-wins; a concurrent grant and revoke on the same object and user can drop one side |
 | CRLs (`crls`) | leader only | Replicated to followers, which serve it from the public CDP endpoint |
 | Ceremony activations | leader only | Replicated; a mismatched `ceremony_secret` fails secure |
 | AES-GCM invocation counts (`gcm_invocations`) | any region | Replicated and merged by delta-apply, so the counts of the regions add up |
+| NIST800-108-C derivation reservations (`derivation_reservations`) | any region | Insert-only rows keyed by the derivation; during the replication lag two regions can derive the same key once each, then the identical rows converge |
 | Node heartbeats (`cluster_nodes`) | every region, for its own nodes | **Not replicated**: each region lists its own nodes only |
 
 The replicated tables carry real primary keys, created automatically and idempotently at startup
@@ -209,6 +221,9 @@ Which region runs each job, and which features the leader region keeps to itself
 | CRL refresh | `crl-refresh` | one node at a time, **leader region only** |
 | CRL generation (`generate-crl`) | none | **leader region only**; a follower answers HTTP 422 |
 | Crypto Officer ceremony activation and revocation | none | **leader region only**; a follower answers HTTP 422 |
+| Startup row binding of KEK-wrapped objects | `bind-stored-objects` | one node at a time **per region**, at startup (see [`kek_row_bound`](tables.md#parameters)) |
+| Startup re-wrap to `rsa-aes-key-wrap` (HSM RSA KEK) | `rewrap-rsa-aes-key-wrap` | one node at a time **per region**, at startup |
+| Startup migration from the previous `key_encryption_key` | `migrate-key-encryption-key` | one node at a time **per region**, at startup |
 | Object counter reconciliation | `metrics-reconcile` | one node at a time, in every region |
 | Metrics gauges refresh (`kms.keys.active.count`, `kms.objects.total`) | none | every node of every region (each node exports its own gauges) |
 | KV secret TTL expiry | `kv-ttl` | one node at a time, in every region (repeating it converges) |
@@ -249,13 +264,83 @@ ALTER TABLE gcm_invocations ALTER COLUMN count
 On an existing deployment upgraded to a release that adds the `ui_session_revocations` table (Web UI logout
 revocation), `repset_add_all_tables` has already run: add the new table on every node with
 `SELECT spock.repset_add_table('default', 'ui_session_revocations');`, otherwise a logout in one region is not
-seen by the others.
+seen by the others. Likewise for the `derivation_reservations` table (HSM key derivation):
+`SELECT spock.repset_add_table('default', 'derivation_reservations');`, otherwise a derivation made in one region
+can be made again in another.
+
+## Leader region failover
+
+There is no election: promoting a region is an operator decision, and the one hazard is **two leaders** (two regions
+generating CRLs and activating ceremonies on the same data). Three mechanisms keep it to one.
+
+**Fencing.** Before promoting, make sure the old leader region can no longer act: stop its KMS nodes, cut its network
+path to the clients and to the other region's database, or power it off. The KMS cannot fence a region it cannot
+reach.
+
+**Leader claim.** Set `region_id` (`--region-id`, `KMS_REGION_ID`) on every region, with a different value per
+region. A leader region with a `region_id` writes the row `region_leader = <region_id>,<unix seconds>` into the
+`parameters` table, which replicates like the other data, and refreshes it three times per
+`region_leader_claim_ttl_minutes` (`--region-leader-claim-ttl-minutes`, default 5, from 1 to 1440). A leader
+**refuses to start** while another region holds a claim younger than the TTL, and the running leader logs an error
+when it sees such a claim. A claim of the same region, an absent claim and an expired claim do not block. A malformed
+claim blocks until an operator removes the row. Without `region_id` the check is off and the settings behave as before.
+The claim detects a second leader; it does not fence one: a running leader that sees another region's claim keeps
+acting as leader and only logs the error, so fencing stays an operator action.
+
+**Promotion.** [`promote_region.sh`](https://github.com/Cosmian/kms/blob/develop/.mise/scripts/ops/promote_region.sh)
+runs the steps in order and stops at the first failure:
+
+```bash
+.mise/scripts/ops/promote_region.sh \
+  --region-id region-b --config /etc/cosmian/kms.toml \
+  --database-url postgresql://kms:***@region-b-db:5432/kms \
+  --old-leader-url https://kms.region-a.example.com \
+  --claim-ttl-minutes 5 --restart-cmd 'systemctl restart cosmian_kms'
+```
+
+1. **Fence check**: it refuses to continue while `--old-leader-url` answers on `/health`, and also when the old leader
+   does not answer for a reason other than a refused connection (a timeout may be a network partition): `--force`
+   overrides that case once you have fenced the old leader. Without `--old-leader-url` nothing proves that the old
+   leader is down, so the script requires `--force`.
+2. **Claim**: it waits for the claim of the old leader to expire (`--timeout`, by default the TTL plus one minute).
+   An absent `region_leader` row counts as released, and the script continues at once. The row is also absent when
+   the old leader's claim never replicated to this region, for example when replication was wired after the first
+   leader start (see **Limits**): while the leader runs, check that the row exists in every region's database.
+   `--claim-ttl-minutes` (1 to 1440, default 5) must equal the `region_leader_claim_ttl_minutes` of the old leader.
+   `--force` deletes the claim instead: use it only once the old leader is fenced by other means.
+3. **Configuration**: it sets `region_role = "leader"` and `region_id` in the TOML file and keeps the previous file as
+   `<config>.bak`.
+4. **Restart**: it runs `--restart-cmd`, then prints `PROMOTE_REGION_OK region=<id> elapsed=<n>s`.
+
+The script reads and writes the claim with `psql "$DATABASE_URL"`; set `KMS_PROMOTE_SQL_CMD` to another SQL client that
+reads the statement on standard input (for example `mysql -N -B ...` on Galera). Restart every node of the promoted
+region, and set `region_role = "follower"` on the old leader region before it returns: it is refused as a leader while
+the new claim is fresh, and must be re-enabled as a follower.
+
+**Expected recovery time (RTO).** The detection time, plus the claim expiry (up to the TTL after the last refresh,
+5 minutes by default; use `--force` after fencing to skip it), plus the restart of the promoted region. CRLs issued by
+the old leader stay served by every region until their `nextUpdate`, so the promoted leader has that long to publish
+new ones.
+
+**Limits.** The claim read and write are not atomic across regions: two leaders that start within the replication lag
+of each other can both succeed, and the running leaders then report each other in their logs. The TTL assumes the
+clocks of the regions agree to within a fraction of it. A claim dated in the future (a fast clock) blocks the
+other regions until its date passes. A claim is a safety net against a mistaken start, not a replacement for fencing.
+When replication is wired after the first leader start, delete the `region_leader` row once so that the next refresh
+inserts it again: Spock skips the update of a row the other region never received.
+
+**Game-day drill.** `mise run test:db:pgedge` runs `test_pgedge_leader_region_failover_drill` against two pgEdge
+nodes: region A leads and generates a CRL, region A is lost, a second leader is refused, `promote_region.sh` promotes
+region B once the claim expired, region B generates CRLs, and the former leader is refused in turn. The test prints
+`FAILOVER_DRILL_RTO <seconds>`. Run the same steps in a pre-production environment before relying on them.
 
 On an existing deployment upgraded to a release that adds `kms_hsm_login_locks`, the table is not added automatically because `repset_add_all_tables` is a one-time snapshot. If it was added manually or included by rerunning that command, remove it from the replication set on every node with `SELECT spock.repset_remove_table('default', 'kms_hsm_login_locks');`. This keeps HSM login locks local to each region; it does not add cross-region login coordination.
 
 ## Operating notes
 
-- Set `region_role` once per region (`--region-role` or `KMS_REGION_ROLE`); never configure two leaders.
+- Set `region_role` once per region (`--region-role` or `KMS_REGION_ROLE`) and `region_id` (`--region-id`); never configure two leaders (see [Leader region failover](#leader-region-failover)). On Kubernetes
+  the Helm chart sets it with `kms.regionRole` (set `kms.multiRegion: true` so that an empty role is refused rather than run as a second leader) and ships example values for a leader and a follower region
+  ([Helm chart](../../integrations/kubernetes/helm.md#multi-region-active-active)).
 - Do not enable `clear_database` on a multi-region node: the deletes replicate to every region.
 - Use identical `ceremony_secret` values in every region.
 - The leader initializes the shared KV/SSH identifier key (`kv_metadata_uid_key` in `parameters`) at startup.
@@ -314,6 +399,12 @@ which the KMS already retries, so there is no last-update-wins merge to guard ag
 Operating notes:
 
 - Point all the KMS nodes of a region at the **same** database node, and run an arbitrator (`garbd`) in a third site.
+- Start the KMS servers of different regions one after the other when you can. Two servers that start at the same
+  time on two Galera nodes can make one of them stop with `ERROR 1213 (40001): Deadlock found when trying to get lock`,
+  while both create the schema and record the database version. The error is transient: the second start succeeds, so
+  run the server under a supervisor that restarts it (the packaged systemd unit has `Restart=on-failure` and
+  `RestartSec=3s`, and Kubernetes restarts a failed pod). It is most likely on an empty database or with a high latency
+  between the Galera nodes. A script or a CI job that starts several regions at once must tolerate one restart.
 - Scheduled jobs: Percona XtraDB Cluster in strict mode (and MariaDB Galera) refuses `GET_LOCK`. The KMS then takes a
   committed lease on a row of `kms_cron_leases` (300 seconds, renewed every 100 seconds while the job runs, on the clock of the database
   node: keep the nodes NTP-synchronised), which Galera replicates: a job runs once across the cluster. A rolling upgrade from a release before 6.0 is

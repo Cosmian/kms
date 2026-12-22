@@ -31,6 +31,11 @@ pub enum HError {
     #[error("Error loading the library: {0}")]
     LibLoading(#[from] libloading::Error),
 
+    /// The token refused the configured PIN (wrong, locked, expired, ...). Retrying the same PIN
+    /// only burns the token's retry counter, so the slot latches this error until restart.
+    #[error("{0}")]
+    LoginRejected(String),
+
     #[error("PKCS#11 Error: {0}")]
     Pkcs11(String),
 

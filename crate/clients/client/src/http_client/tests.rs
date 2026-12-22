@@ -111,9 +111,15 @@ mod pkcs12_tests {
 
     #[test]
     fn test_http_client_config_deserializes_tls_groups() {
-        let config: HttpClientConfig =
-            toml::from_str("server_url = \"https://kms\"\ntls_groups = \"X25519MLKEM768\"\n")
-                .unwrap();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../test_configs/client/tls_groups.toml");
+        let config: HttpClientConfig = toml::from_str::<toml::Table>(
+            &std::fs::read_to_string(path).unwrap(),
+        )
+        .unwrap()["http_config"]
+            .clone()
+            .try_into()
+            .unwrap();
         assert_eq!(config.tls_groups.as_deref(), Some("X25519MLKEM768"));
     }
 

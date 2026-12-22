@@ -1,0 +1,18 @@
+name = "HSM Resident: RSA-1024 keypair rejected (FIPS minimum key length)"
+description = """
+Attempts to create an RSA-1024 keypair with an HSM-resident UID.
+This fails because FIPS 140 mode requires a minimum RSA key length of 2048 bits.
+The error occurs at key generation time, before the HSM is even contacted.
+Tests: FIPS algorithm policy enforcement for HSM-destined keypairs.
+"""
+server_type = "hsm_kek"
+requires_env = ["HSM_SLOT_ID"]
+backends = ["sqlite"]
+fips_only = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = false
+assert_error_reason = "Cryptographic_Failure"
+assert_error_contains = "minimum key length"

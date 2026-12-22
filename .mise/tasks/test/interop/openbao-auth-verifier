@@ -31,12 +31,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# From rule://test-configs section 3: fails when the key is absent from the fixture.
-set_toml_value() { # <file> <key> <already-quoted-value>
-  grep -qE "^$2 *= " "$1" || print_error "key '$2' missing in $1"
-  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
-}
-
 require_cmd docker
 require_cmd cargo
 require_cmd curl
@@ -47,7 +41,7 @@ print_header "OpenBao CLI + Auth Verifier + KMS KV v2 integration test (${VARIAN
 # ── Auth Verifier: issues the Vault tokens ──────────────────────────────────────────────────
 AV_PORT="$(kms_pick_free_port)"
 AV_URL="http://127.0.0.1:${AV_PORT}"
-cp "${REPO_ROOT}/test_data/configs/auth_verifier/vault_kv.toml" "${WORK_DIR}/av.toml"
+cp "${REPO_ROOT}/test_configs/auth_verifier/vault_kv.toml" "${WORK_DIR}/av.toml"
 set_toml_value "${WORK_DIR}/av.toml" host_port "${AV_PORT}"
 set_toml_value "${WORK_DIR}/av.toml" connection_url "\"sqlite://${WORK_DIR}/av.db\""
 print_status "Building the Auth Verifier..."
@@ -62,9 +56,6 @@ COOKIE_JAR="${WORK_DIR}/av.cookies"
 av_curl() { # <method> <path> <json-body>
   curl -fsS -b "${COOKIE_JAR}" -c "${COOKIE_JAR}" -H "Content-Type: application/json" \
     -X "$1" "${AV_URL}$2" ${3:+-d "$3"}
-}
-json_field() { # json_field '<json>' '<python expression on d>'
-  printf '%s' "$1" | python3 -c "import sys, json; d = json.load(sys.stdin); print($2)"
 }
 
 curl -fsS -c "${COOKIE_JAR}" -u admin:change_me -H "Content-Type: application/json" \
@@ -84,7 +75,7 @@ KMS_LOG_FILE="${WORK_DIR}/kms.log"
 KMS_PORT="$(kms_pick_free_port)"
 KMS_URL="http://127.0.0.1:${KMS_PORT}"
 mkdir -p "${WORK_DIR}/kms-data" "${WORK_DIR}/workspace" "${WORK_DIR}/tmp"
-cp "${REPO_ROOT}/test_data/configs/server/auth/vault_kv.toml" "${KMS_CONFIG_FILE}"
+cp "${REPO_ROOT}/test_configs/server/auth/vault_kv.toml" "${KMS_CONFIG_FILE}"
 set_toml_value "${KMS_CONFIG_FILE}" port "${KMS_PORT}"
 set_toml_value "${KMS_CONFIG_FILE}" sqlite_path "\"${WORK_DIR}/kms-data\""
 set_toml_value "${KMS_CONFIG_FILE}" root_data_path "\"${WORK_DIR}/workspace\""

@@ -35,6 +35,7 @@ nav:
               - HSM key labels and tags: hsm_support/tagging.md
               - AES-GCM IVs with HSM keys: hsm_support/hsm_aes_gcm_iv.md
               - Running HSM AES keys in the KMS: hsm_support/hsm_transport_key.md
+              - Deriving and distributing keys between HSMs: hsm_support/hsm_key_derivation_distribution.md
               - Rotating HSM keys:
                   - Overview: kmip_support/key_rotation/hsm.md
                   - How to rotate HSM keys: kmip_support/key_rotation/hsm_keysets_how_to.md
@@ -53,6 +54,7 @@ nav:
           - Supported Formats: kmip_support/formats.md
           - Objects Tagging: kmip_support/tagging.md
           - Attributes Extensions: kmip_support/attributes.md
+          - Vendor Attributes: kmip_support/vendor_attributes.md
           - The JSON TTLV KMIP API: kmip_support/json_ttlv_api.md
           - Bulk mode with Messages: kmip_support/messages.md
           - Operations:
@@ -199,10 +201,12 @@ nav:
           - High availability and deployment profiles: installation/high_availability_mode.md
           - HAProxy and Keepalived: installation/haproxy_keepalived.md
           - Cluster coordination: installation/cluster_coordination.md
+          - Back up and restore: installation/backup_restore.md
       - Upgrading:
           - Overview: installation/upgrading/index.md
           - Upgrading with cosmian_kms upgrade: installation/upgrading/automatic_upgrade.md
           - Database Migrations: installation/upgrading/database_migrations.md
+          - Upgrading to 5.31: installation/upgrading/upgrade_to_5_31.md
           - Upgrading to 5.30: installation/upgrading/upgrade_to_5_30.md
   - Configuration:
       - Server configuration:
@@ -232,6 +236,7 @@ nav:
           - Authorizing users with access rights:
               - Ownership and access rights: configuration/authorization.md
               - Role Management and Key Ceremony: configuration/authorization/key_ceremony.md
+              - Disabling a key (kill-switch): configuration/authorization/key_disable.md
           - Enabling TLS: configuration/tls.md
           - Obtaining TLS Certificates: configuration/certificates.md
       - Web UI:
@@ -273,6 +278,7 @@ nav:
       - Audit:
           - SBOM: certifications_and_compliance/audit/sbom.md
           - CBOM: certifications_and_compliance/audit/cbom.md
+          - Cryptographic inventory: certifications_and_compliance/audit/cryptographic_inventory.md
   - Benchmarks:
       - Software (no HSM):
           - Software Baseline: benchmarks/ckms_bench/report.md
@@ -291,5 +297,9 @@ nav:
           - HSM-Delegated Crypto (Proteccio HR): benchmarks/ckms_bench_hsm_delegated_proteccio_hr/report.md
           - PKCS#11 with HSM-Delegated Crypto: benchmarks/ckms_bench_pkcs11_hsm_delegated_proteccio/report.md
           - PKCS#11 with HSM-Delegated Crypto (Proteccio HR): benchmarks/ckms_bench_pkcs11_hsm_delegated_proteccio_hr/report.md
+      - Trustway Crypt2Pay HSM:
+          - Overview: benchmarks/crypt2pay_hsms.md
+          - HSM-Delegated Crypto: benchmarks/ckms_bench_hsm_delegated_crypt2pay/report.md
       - CPU Scaling & Flamegraphs: benchmarks/cpu_scaling.md
+      - Locate Custom Attributes Index: benchmarks/locate_attribute_index.md
       - p11perftest Commands: benchmarks/p11perftest.md

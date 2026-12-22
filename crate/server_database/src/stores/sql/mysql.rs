@@ -29,6 +29,7 @@ use crate::{
     error::{DbError, DbResult, DbResultHelper},
     migrate_block_cipher_mode_if_needed,
     stores::{
+        attribute_index::{IndexEntry, index_entries},
         migrate::{
             DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, STATE_SYNC_BATCH,
             certificate_serial_tag, is_last_state_sync_batch, synced_state_json,
@@ -108,15 +109,15 @@ fn configure_client_identity(
     Ok(ssl_opts)
 }
 
+/// True for errors that a retry of the whole transaction cures. `mysql_async` renders server
+/// errors as `ERROR <code> (<sqlstate>): <message>` (wrapped in a "Server error" message on the
+/// commit path):
+/// - 1213 `ER_LOCK_DEADLOCK`: an `InnoDB` deadlock, or a Galera certification conflict
+///   ("WSREP detected deadlock/conflict and aborted the transaction");
+/// - handler error 149 (`HA_ERR_LOCK_DEADLOCK`), e.g. 1180 `ER_ERROR_DURING_COMMIT` "Got error 149 -
+///   'Lock deadlock; Retry transaction' during COMMIT": a Galera certification conflict at COMMIT.
 fn is_mysql_deadlock(msg: &str) -> bool {
-    // Match common forms from MySQL/MariaDB drivers and servers
-    // Examples:
-    // - "Deadlock found when trying to get lock; try restarting transaction"
-    // - "ERROR 40001 (1213): Deadlock found when trying to get lock; ..."
-    // - "ER_LOCK_DEADLOCK"
-    msg.contains("Deadlock found when trying to get lock")
-        || msg.contains("(1213)")
-        || msg.contains("ER_LOCK_DEADLOCK")
+    msg.contains("ERROR 1213 (") || msg.contains("Got error 149 ")
 }
 
 fn mysql_deadlock_backoff_ms(attempt: u32) -> u64 {
@@ -323,7 +324,68 @@ impl MySqlPool {
 
         let pool = Self { pool, lock_pool };
         let applied = pool.bootstrap(clear_database, target).await?;
+        pool.reconcile_attribute_index().await?;
         Ok((pool, applied))
+    }
+
+    /// Rebuilds the `object_attributes` rows of every object whose index is missing or was
+    /// derived from another version of the row (first start after an upgrade, objects written by
+    /// an older KMS in between), and drops the rows of deleted objects.
+    ///
+    /// Deliberately outside the migration lock: the first full reindex of a large database must
+    /// not hold the cross-instance lock. Each object is rewritten in its own transaction behind a
+    /// row lock and a version re-check, so concurrent instances are safe and an interrupted run
+    /// resumes at the next start.
+    async fn reconcile_attribute_index(&self) -> DbResult<()> {
+        let started = std::time::Instant::now();
+        let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
+        conn.query_drop(mysql_query("purge-orphan-object-attributes")?)
+            .await
+            .map_err(DbError::from)?;
+        let mut last = String::new();
+        let mut total = 0_usize;
+        loop {
+            let rows: Vec<mysql_async::Row> = conn
+                .exec(
+                    mysql_query("select-objects-attribute-index-stale")?,
+                    (last.as_str(), ATTRIBUTE_INDEX_BATCH),
+                )
+                .await
+                .map_err(DbError::from)?;
+            let Some(last_row) = rows.last() else {
+                break;
+            };
+            last = last_row.get(0).context("missing id")?;
+            let count = rows.len();
+            for row in rows {
+                let uid: String = row.get(0).context("missing id")?;
+                let version: i64 = row.get(2).context("missing version")?;
+                let entries = match row
+                    .get::<Value, _>(1)
+                    .context("missing attributes")
+                    .and_then(|raw| {
+                        serde_json::from_value::<Attributes>(raw).map_err(DbError::from)
+                    })
+                    .and_then(|attributes| index_entries(&attributes))
+                {
+                    Ok(entries) => entries,
+                    Err(e) => {
+                        warn!("attribute index: skipping object '{uid}': {e}");
+                        continue;
+                    }
+                };
+                if let Err(e) = reindex_object(&mut conn, &uid, version, &entries).await {
+                    warn!("attribute index: object '{uid}' not indexed: {e}");
+                }
+            }
+            total += count;
+            info!("attribute index: {count} objects reindexed ({total} so far)");
+        }
+        info!(
+            "attribute index: reconciled {total} objects in {:?}",
+            started.elapsed()
+        );
+        Ok(())
     }
 
     /// `MySQL` has no transactional DDL and the scan runs in autocommit: an interrupted run
@@ -1038,7 +1100,7 @@ impl ObjectsStore for MySqlPool {
             user_must_be_owner,
             vendor_id,
             options,
-        );
+        )?;
         trace!("find: {:?}", locate.sql);
         Ok(run_locate_query(locate, &self.pool).await?)
     }
@@ -1169,7 +1231,7 @@ impl ObjectsStore for MySqlPool {
             state,
             vendor_id,
             options,
-        );
+        )?;
         trace!("find_all: {:?}", locate.sql);
         Ok(run_locate_query(locate, &self.pool).await?)
     }
@@ -1226,6 +1288,57 @@ impl ObjectsStore for MySqlPool {
             .await
             .map_err(DbError::from)?;
         Ok(())
+    }
+
+    async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> InterfaceResult<bool> {
+        let sql = mysql_query("reserve-derivation")?;
+        for attempt in 0..MYSQL_DEADLOCK_MAX_RETRIES {
+            let mut conn = self.get_configured_conn().await?;
+            match conn
+                .exec_drop(
+                    sql,
+                    (master_uid, label_digest, length_bits, counter, keyset_base),
+                )
+                .await
+            {
+                Ok(()) => return Ok(conn.affected_rows() == 1),
+                // Galera: the other node certified the same row first; the retry sees it.
+                Err(mysql_async::Error::Server(e))
+                    if e.code == 1213 && attempt + 1 < MYSQL_DEADLOCK_MAX_RETRIES =>
+                {
+                    tokio::time::sleep(Duration::from_millis(mysql_deadlock_backoff_ms(attempt)))
+                        .await;
+                }
+                Err(e) => return Err(InterfaceError::from(DbError::from(e))),
+            }
+        }
+        Err(InterfaceError::from(DbError::DatabaseError(
+            "too much contention: too many attempts".to_owned(),
+        )))
+    }
+
+    async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> InterfaceResult<Option<u32>> {
+        let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
+        let max: Option<Option<u32>> = conn
+            .exec_first(
+                mysql_query("max-derivation-counter")?,
+                (keyset_base, label_digest, length_bits),
+            )
+            .await
+            .map_err(DbError::from)?;
+        Ok(max.flatten())
     }
 
     async fn count_non_destroyed_keys(&self) -> InterfaceResult<u64> {
@@ -1382,15 +1495,32 @@ impl Migrate for MySqlPool {
         let queries = mysql_queries()?;
         // Bootstrap: create tables if they don't exist
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
+        // object_attributes is derived from objects: a table of a development build without `seq`
+        // is dropped here, recreated below and rebuilt by reconcile_attribute_index.
+        let layout_sql = queries.get("object-attributes-layout").ok_or_else(|| {
+            DbError::DatabaseError("Missing SQL query: object-attributes-layout".to_owned())
+        })?;
+        let layout: Option<(i64, i64)> =
+            conn.query_first(layout_sql).await.map_err(DbError::from)?;
+        if let Some((total, 0)) = layout
+            && total > 0
+        {
+            let drop_sql = queries.get("drop-table-object_attributes").ok_or_else(|| {
+                DbError::DatabaseError("Missing SQL query: drop-table-object_attributes".to_owned())
+            })?;
+            conn.query_drop(drop_sql).await.map_err(DbError::from)?;
+        }
         for name in [
             "create-table-parameters",
             "create-table-objects",
             "create-table-read_access",
             "create-table-tags",
+            "create-table-object_attributes",
             "create-table-crypto_officer_activations",
             "create-table-crls",
             "create-table-ui_session_revocations",
             "create-table-gcm_invocations",
+            "create-table-derivation_reservations",
             "create-table-cluster-nodes",
             "create-table-cron-locks",
             "create-table-cron-leases",
@@ -1481,6 +1611,16 @@ impl Migrate for MySqlPool {
                 "create-index-objects-wrapping-key-id",
             ),
             ("tags", "idx_tags_tag_id", "create-index-tags-tag-id"),
+            (
+                "object_attributes",
+                "idx_object_attributes_name_value",
+                "create-index-object_attributes-lookup",
+            ),
+            (
+                "object_attributes",
+                "idx_object_attributes_name_num",
+                "create-index-object_attributes-range",
+            ),
         ] {
             let existing: Vec<mysql_async::Row> = conn
                 .exec(has_index_sql, (table, index_name))
@@ -1500,9 +1640,11 @@ impl Migrate for MySqlPool {
                 "clean-table-objects",
                 "clean-table-read_access",
                 "clean-table-tags",
+                "clean-table-object_attributes",
                 "clean-table-crls",
                 "clean-table-ui_session_revocations",
                 "clean-table-gcm_invocations",
+                "clean-table-derivation_reservations",
             ] {
                 if let Some(sql) = queries.get(name) {
                     conn.query_drop(sql).await.map_err(DbError::from)?;
@@ -1765,6 +1907,88 @@ impl PermissionsStore for MySqlPool {
     }
 }
 
+/// Reindex one object in its own transaction, unless it was rewritten or deleted since its
+/// stale row was read (the next start retries it).
+async fn reindex_object(
+    conn: &mut Conn,
+    uid: &str,
+    version: i64,
+    entries: &std::collections::BTreeSet<IndexEntry>,
+) -> DbResult<()> {
+    let mut tx = conn
+        .start_transaction(mysql_async::TxOpts::default())
+        .await
+        .map_err(DbError::from)?;
+    let current: Option<i64> = tx
+        .exec_first(mysql_query("select-object-version-for-update")?, (uid,))
+        .await
+        .map_err(DbError::from)?;
+    if current == Some(version) {
+        write_index_entries(&mut tx, uid, entries).await?;
+    }
+    tx.commit().await.map_err(DbError::from)?;
+    Ok(())
+}
+
+/// Objects reindexed per query by the startup reconcile.
+const ATTRIBUTE_INDEX_BATCH: i64 = 1000;
+
+/// Replace the `object_attributes` rows of `uid` by those of `attributes` and record the version
+/// of its (already written) `objects` row: call it after the object row is written, in the same
+/// transaction.
+async fn write_attribute_index(
+    tx: &mut Transaction<'_>,
+    uid: &str,
+    attributes: &Attributes,
+) -> DbResult<()> {
+    write_index_entries(tx, uid, &index_entries(attributes)?).await
+}
+
+async fn write_index_entries(
+    tx: &mut Transaction<'_>,
+    uid: &str,
+    entries: &std::collections::BTreeSet<IndexEntry>,
+) -> DbResult<()> {
+    delete_attribute_index(tx, uid).await?;
+    // one round trip: `exec_batch` sends one statement per row outside MariaDB bulk mode
+    let rows = serde_json::to_string(
+        &entries
+            .iter()
+            .map(|e| JsonIndexRow {
+                n: &e.name,
+                i: e.inst,
+                v: &e.value,
+                x: e.num,
+            })
+            .collect::<Vec<_>>(),
+    )?;
+    tx.exec_drop(
+        mysql_query("insert-object-attributes-json")?,
+        (uid, rows, uid),
+    )
+    .await
+    .map_err(DbError::from)?;
+    Ok(())
+}
+
+/// One `object_attributes` row as read by `JSON_TABLE` in `insert-object-attributes-json`.
+/// A `None` num leaves `$.x` absent, which `JSON_TABLE` reads as SQL NULL.
+#[derive(serde::Serialize)]
+struct JsonIndexRow<'a> {
+    n: &'a str,
+    i: i32,
+    v: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    x: Option<i64>,
+}
+
+async fn delete_attribute_index(tx: &mut Transaction<'_>, uid: &str) -> DbResult<()> {
+    tx.exec_drop(mysql_query("delete-object-attributes")?, (uid,))
+        .await
+        .map_err(DbError::from)?;
+    Ok(())
+}
+
 pub(super) async fn create_(
     uid: Option<String>,
     owner: &str,
@@ -1799,6 +2023,7 @@ pub(super) async fn create_(
             .await
             .map_err(DbError::from)?;
     }
+    write_attribute_index(tx, &uid, attributes).await?;
     trace!("Created in DB: {uid} / {owner}");
     Ok(uid)
 }
@@ -1881,6 +2106,7 @@ pub(super) async fn update_object_(
                 .map_err(DbError::from)?;
         }
     }
+    write_attribute_index(tx, uid, attributes).await?;
 
     trace!("Updated in DB: {uid}");
     Ok(())
@@ -2049,6 +2275,7 @@ pub(super) async fn delete_(uid: &str, tx: &mut Transaction<'_>) -> DbResult<()>
     tx.exec_drop(mysql_query("delete-tags")?, (uid,))
         .await
         .map_err(DbError::from)?;
+    delete_attribute_index(tx, uid).await?;
 
     tx.exec_drop(mysql_query("delete-read-access-for-object")?, (uid,))
         .await
@@ -2128,6 +2355,7 @@ pub(super) async fn upsert_(
                 .map_err(DbError::from)?;
         }
     }
+    write_attribute_index(tx, uid, attributes).await?;
 
     trace!("Upserted in DB: {uid}");
     Ok(())
@@ -2480,6 +2708,35 @@ pub(super) async fn atomic_(
 mod tests {
     use super::*;
 
+    /// Galera reports a certification conflict at COMMIT as 1180 / handler error 149 (nightly
+    /// `db:galera`, Percona `XtraDB` Cluster): the transaction must be retried, not failed.
+    #[test]
+    fn is_mysql_deadlock_matches_innodb_and_galera_conflicts() {
+        let commit_conflict = mysql_async::Error::Server(mysql_async::ServerError {
+            code: 1180,
+            state: "HY000".to_owned(),
+            message: "Got error 149 - 'Lock deadlock; Retry transaction' during COMMIT".to_owned(),
+        });
+        for retryable in [
+            "ERROR 1213 (40001): Deadlock found when trying to get lock; try restarting transaction"
+                .to_owned(),
+            "ERROR 1213 (40001): WSREP detected deadlock/conflict and aborted the transaction. \
+             Try restarting the transaction"
+                .to_owned(),
+            commit_conflict.to_string(),
+            DbError::from(commit_conflict).to_string(),
+        ] {
+            assert!(is_mysql_deadlock(&retryable), "{retryable}");
+        }
+        for fatal in [
+            "",
+            "ERROR 1062 (23000): Duplicate entry 'a' for key 'objects.PRIMARY'",
+            "ERROR 1180 (HY000): Got error 28 - 'No space left on device' during COMMIT",
+        ] {
+            assert!(!is_mysql_deadlock(fatal), "{fatal}");
+        }
+    }
+
     #[test]
     fn verify_ssl_opts_pins_the_configured_ca() {
         let opts = verify_ssl_opts(Some("/etc/kms/mysql-ca.pem"));
@@ -2533,6 +2790,71 @@ mod tests {
             .release()
             .await
             .expect_err("releasing a vanished lock must be an error, not a panic");
+    }
+
+    /// A table created by a development build without `seq` is rebuilt at the next start and
+    /// its objects are reindexed.
+    #[ignore = "Requires a running MySQL or MariaDB instance"]
+    #[tokio::test]
+    async fn test_db_mysql_object_attributes_layout_rebuilt() -> DbResult<()> {
+        use cosmian_kmip::kmip_2_1::{
+            extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+            kmip_objects::ObjectType, kmip_types::CryptographicAlgorithm,
+            requests::create_symmetric_key_kmip_object,
+        };
+
+        let url = option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms");
+        let pool = MySqlPool::instantiate(url, true, None).await?;
+        let attributes = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            object_type: Some(ObjectType::SymmetricKey),
+            ..Attributes::default()
+        };
+        let object = create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[0_u8; 32], &attributes)?;
+        let uid = pool
+            .create(
+                None,
+                &UserId::from("owner"),
+                &object,
+                object.attributes()?,
+                &HashSet::new(),
+            )
+            .await?;
+        let mut conn = pool.pool.get_conn().await.map_err(DbError::from)?;
+        for ddl in [
+            "DROP TABLE object_attributes",
+            "CREATE TABLE object_attributes (id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, name VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, inst INT NOT NULL, value VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, num BIGINT, PRIMARY KEY (id, name, inst, value))",
+            "CREATE INDEX idx_object_attributes_name_value ON object_attributes (name, value, id)",
+            "CREATE INDEX idx_object_attributes_name_num ON object_attributes (name, num, id)",
+        ] {
+            conn.query_drop(ddl).await.map_err(DbError::from)?;
+        }
+        drop(conn);
+        drop(pool);
+
+        let pool = MySqlPool::instantiate(url, false, None).await?;
+        let mut conn = pool.pool.get_conn().await.map_err(DbError::from)?;
+        let layout_sql = mysql_queries()?
+            .get("object-attributes-layout")
+            .ok_or_else(|| DbError::DatabaseError("Missing SQL query".to_owned()))?;
+        let layout: Option<(i64, i64)> =
+            conn.query_first(layout_sql).await.map_err(DbError::from)?;
+        crate::db_ensure!(
+            matches!(layout, Some((_, 1))),
+            "object_attributes not rebuilt: {layout:?}"
+        );
+        let versions: Option<i64> = conn
+            .exec_first(
+                "SELECT COUNT(*) FROM object_attributes WHERE id = ? AND name = '_version'",
+                (&uid,),
+            )
+            .await
+            .map_err(DbError::from)?;
+        crate::db_ensure!(
+            versions == Some(1),
+            "object '{uid}' not reindexed after the rebuild"
+        );
+        Ok(())
     }
 
     /// First holder gets the lock, a second one is refused, and it is free again once released

@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:195a447a-192e-4d2e-ae8d-0fdc46d98eae",
+  "serialNumber": "urn:uuid:62ec5d9d-9d9e-460a-b384-d4d6fb282974",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-11T00:29:27Z",
+    "timestamp": "2026-12-22T00:25:03Z",
     "tools": {
       "components": [
         {
@@ -19,7 +19,7 @@
       "type": "application",
       "bom-ref": "kms-server",
       "name": "cosmian-kms",
-      "version": "5.30.0",
+      "version": "5.31.0",
       "description": "Cosmian Key Management System — FIPS 140-3 compliant KMS server",
       "externalReferences": [
         {

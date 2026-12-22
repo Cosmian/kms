@@ -1,15 +1,17 @@
-import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Space } from "antd";
+import { Button, Card, Checkbox, Form, Input, InputNumber, Select, Space } from "antd";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
-import { applyRotationPolicy } from "../../utils/rotationPolicy";
+import { applyRotationPolicy, type RotationPolicyValues } from "../../utils/rotationPolicy";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import type { Dayjs } from "dayjs";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
+import VendorAttributeFields from "../../components/common/VendorAttributeFields";
+import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
-interface SymKeyCreateFormData {
+interface SymKeyCreateFormData extends RotationPolicyValues {
     keyId?: string;
     algorithm: string; // options provided by WASM get_symmetric_algorithms()
     numberOfBits?: number;
@@ -17,9 +19,7 @@ interface SymKeyCreateFormData {
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
-    enrollKeyset: boolean;
-    rotateInterval?: number;
-    rotateOffset?: number;
+    keyUsage?: string[];
     activationDate?: Dayjs;
     deactivationDate?: Dayjs;
 }
@@ -53,7 +53,7 @@ const SymKeyCreateForm: React.FC = () => {
                 values.algorithm,
                 values.sensitive,
                 values.bytesB64,
-                toCreateOptions(values),
+                { ...toCreateOptions(values), key_usage: values.keyUsage },
             );
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
@@ -127,52 +127,28 @@ const SymKeyCreateForm: React.FC = () => {
                             <Input placeholder={t("symKeysCreate.enterWrappingKeyId")} />
                         </Form.Item>
 
+                        <Form.Item name="keyUsage" label={t("symKeysCreate.keyUsage")} help={t("symKeysCreate.keyUsageHelp")}>
+                            <Select
+                                mode="multiple"
+                                data-testid="key-usage-select"
+                                placeholder={t("symKeysCreate.selectKeyUsage")}
+                                options={[
+                                    { label: t("symKeysCreate.usageEncrypt"), value: "Encrypt" },
+                                    { label: t("symKeysCreate.usageDecrypt"), value: "Decrypt" },
+                                    { label: t("symKeysCreate.usageWrapKey"), value: "WrapKey" },
+                                    { label: t("symKeysCreate.usageUnwrapKey"), value: "UnwrapKey" },
+                                    { label: t("symKeysCreate.usageDeriveKey"), value: "DeriveKey" },
+                                ]}
+                            />
+                        </Form.Item>
+
                         <Form.Item name="sensitive" valuePropName="checked" help={t("symKeysCreate.sensitiveHelp")}>
                             <Checkbox>{t("symKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
                         <ValidityDateFields />
+                        <VendorAttributeFields />
 
-                        <Divider orientation="left" plain>
-                            {t("symKeysCreate.rotationPolicy")}
-                        </Divider>
-
-                        <Form.Item name="enrollKeyset" valuePropName="checked" help={t("symKeysCreate.enrollKeysetHelp")}>
-                            <Checkbox data-testid="sym-enroll-keyset">{t("symKeysCreate.enrollKeyset")}</Checkbox>
-                        </Form.Item>
-
-                        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.enrollKeyset !== curr.enrollKeyset}>
-                            {({ getFieldValue }) =>
-                                getFieldValue("enrollKeyset") ? (
-                                    <>
-                                        <Form.Item
-                                            name="rotateInterval"
-                                            label={t("symKeysCreate.rotateInterval")}
-                                            help={t("symKeysCreate.rotateIntervalHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("symKeysCreate.rotateIntervalPlaceholder")}
-                                                data-testid="sym-rotation-interval"
-                                            />
-                                        </Form.Item>
-
-                                        <Form.Item
-                                            name="rotateOffset"
-                                            label={t("symKeysCreate.rotateOffset")}
-                                            help={t("symKeysCreate.rotateOffsetHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("symKeysCreate.rotateOffsetPlaceholder")}
-                                                data-testid="sym-rotation-offset"
-                                            />
-                                        </Form.Item>
-                                    </>
-                                ) : null
-                            }
-                        </Form.Item>
+                        <RotationPolicyFields i18nPrefix="symKeysCreate" testIdPrefix="sym" />
                     </Card>
 
                     <Form.Item>

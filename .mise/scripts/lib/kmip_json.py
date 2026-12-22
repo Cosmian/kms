@@ -611,7 +611,7 @@ _PLACEHOLDER = re.compile(r'\{\{(\$|hex:)?([^{}]+)\}\}')
 
 
 def load_vector(path: str | Path, variables: dict[str, str] | None = None) -> JSON:
-    """Load a `test_data/vectors/**` request JSON, substituting `{{name}}`,
+    """Load a `test_vectors/**` request JSON, substituting `{{name}}`,
     `{{hex:name}}` (hex of the value) and `{{$ENV}}` (environment variable)
     like the Rust vector runner. An unknown placeholder is an error."""
     variables = variables or {}

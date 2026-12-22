@@ -3,20 +3,18 @@ import React, { useMemo } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useBranding } from "../../contexts/useBranding";
 import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
-import { applyRotationPolicy } from "../../utils/rotationPolicy";
+import { applyRotationPolicy, type RotationPolicyValues } from "../../utils/rotationPolicy";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import type { Dayjs } from "dayjs";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
+import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 
-interface PqcKeyCreateFormData {
+interface PqcKeyCreateFormData extends RotationPolicyValues {
     algorithm: string;
     tags: string[];
     sensitive: boolean;
-    enrollKeyset: boolean;
-    rotateInterval?: number;
-    rotateOffset?: number;
     activationDate?: Dayjs;
     deactivationDate?: Dayjs;
 }
@@ -113,6 +111,7 @@ const PqcKeysCreateForm: React.FC = () => {
                             <Checkbox>{t("pqcKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
                         <ValidityDateFields />
+                        <VendorAttributeFields />
 
                         <Divider orientation="left" plain>
                             {t("pqcKeysCreate.rotationPolicy")}
@@ -130,6 +129,7 @@ const PqcKeysCreateForm: React.FC = () => {
                             <InputNumber
                                 className="w-[200px]"
                                 min={0}
+                                precision={0}
                                 placeholder={t("pqcKeysCreate.rotateIntervalPlaceholder")}
                                 data-testid="pqc-rotation-interval"
                             />
@@ -139,6 +139,7 @@ const PqcKeysCreateForm: React.FC = () => {
                             <InputNumber
                                 className="w-[200px]"
                                 min={0}
+                                precision={0}
                                 placeholder={t("pqcKeysCreate.rotateOffsetPlaceholder")}
                                 data-testid="pqc-rotation-offset"
                             />

@@ -37,13 +37,14 @@ use async_trait::async_trait;
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EcdhRewrap, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
     HsmKeypairAlgorithm, HsmLoginLock, HsmLoginLockGuard, HsmObject, HsmObjectFilter,
-    InterfaceError, InterfaceResult, KeyMetadata, KeyProvenance, KeyType, KeyWrapAlgorithm,
-    MacAlgorithm, MacKeyMetadata, RotationSchedule, RsaOaepRewrap, SigningAlgorithm,
-    SigningKeyMetadata,
+    InterfaceError, InterfaceResult, KeyMetadata, KeyProvenance, KeyType, KeyUsageFlags,
+    KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule, RsaOaepRewrap,
+    SigningAlgorithm, SigningKeyMetadata, Sp800108Derivation,
 };
 use cosmian_logger::debug;
 use pkcs11_sys::{
     CK_OBJECT_HANDLE, CKF_WRAP, CKM_ECDH_AES_KEY_WRAP, CKM_RSA_AES_KEY_WRAP, CKM_RSA_PKCS_OAEP,
+    CKM_SP800_108_COUNTER_KDF,
 };
 use zeroize::Zeroizing;
 
@@ -372,6 +373,171 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
         .await
     }
 
+    async fn create_key_with_usage<'a>(
+        &'a self,
+        slot_id: usize,
+        id: &'a [u8],
+        algorithm: HsmKeyAlgorithm,
+        key_length_in_bits: usize,
+        usage: KeyUsageFlags,
+        tags: &'a HashSet<String>,
+    ) -> InterfaceResult<()> {
+        let id = id.to_vec();
+        let tags = tags.clone();
+        self.with_session(slot_id, false, move |_, session| {
+            if session.get_object_handle(&id).is_ok() {
+                return Err(InterfaceError::Default(
+                    "A secret key with this id already exists".to_owned(),
+                ));
+            }
+            match algorithm {
+                HsmKeyAlgorithm::AES => {
+                    let key_length_in_bytes = match key_length_in_bits {
+                        128 => 16,
+                        256 => 32,
+                        x => {
+                            return Err(InterfaceError::Default(format!(
+                                "Invalid key length: {x} bits, for and HSM AES key"
+                            )));
+                        }
+                    };
+                    session.generate_aes_key_with_usage(&id, key_length_in_bytes, usage, &tags)?;
+                }
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    fn supports_key_templates(&self) -> bool {
+        P::capabilities().key_distribution.supports_key_templates
+    }
+
+    fn enforces_key_templates(&self) -> bool {
+        P::capabilities().key_distribution.enforces_key_templates
+    }
+
+    async fn supports_sp800_108_counter_kdf(&self, slot_id: usize) -> InterfaceResult<bool> {
+        let slot = self.get_slot(slot_id)?;
+        tokio::task::spawn_blocking(move || {
+            Ok(slot
+                .get_supported_mechanisms()?
+                .contains(&CKM_SP800_108_COUNTER_KDF))
+        })
+        .await
+        .map_err(|e| InterfaceError::Default(format!("spawn_blocking error: {e}")))?
+    }
+
+    async fn has_unwrap_template(&self, slot_id: usize, key_id: &[u8]) -> InterfaceResult<bool> {
+        let key_id = key_id.to_vec();
+        self.with_session(slot_id, false, move |_, session| {
+            let handle = session.get_object_handle(&key_id)?;
+            Ok(session.has_unwrap_template(handle)?)
+        })
+        .await
+    }
+
+    async fn check_distribution_kek(
+        &self,
+        slot_id: usize,
+        key_id: &[u8],
+        uid: &str,
+    ) -> InterfaceResult<()> {
+        let key_id = key_id.to_vec();
+        let uid = uid.to_owned();
+        self.with_session(slot_id, false, move |_, session| {
+            let handle = session.get_object_handle(&key_id)?;
+            session
+                .distribution_kek_violation(handle)?
+                .map_or(Ok(()), |violation| {
+                    Err(InterfaceError::InvalidRequest(format!(
+                        "distribution KEK {uid} does not meet the requirements: {violation}"
+                    )))
+                })
+        })
+        .await
+    }
+
+    async fn derive_and_wrap(
+        &self,
+        slot_id: usize,
+        base_key_id: &[u8],
+        wrapping_key_id: &[u8],
+        derivation: Sp800108Derivation<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        let base_key_id = base_key_id.to_vec();
+        let wrapping_key_id = wrapping_key_id.to_vec();
+        let label = derivation.label.to_vec();
+        let Sp800108Derivation {
+            counter,
+            length_in_bits,
+            ..
+        } = derivation;
+        self.with_session(slot_id, false, move |slot, session| {
+            let base = session.get_object_handle(&base_key_id)?;
+            let wrapping = session
+                .get_object_handle(&wrapping_key_id)
+                .map_err(|e| match e {
+                    HError::ObjectNotFound(_) => InterfaceError::ItemNotFound(format!(
+                        "wrapping key {} on HSM slot {slot_id}",
+                        String::from_utf8_lossy(&wrapping_key_id)
+                    )),
+                    other => other.into(),
+                })?;
+            let mechanism =
+                aes_key_wrap_mechanism(slot, slot_id, &CryptoAlgorithm::AesKeyWrapPad, false)?
+                    .mechanism;
+            Ok(session.derive_and_wrap_sp800_108(
+                base,
+                wrapping,
+                mechanism,
+                &label,
+                counter,
+                length_in_bits,
+            )?)
+        })
+        .await
+    }
+
+    async fn unwrap_key(
+        &self,
+        slot_id: usize,
+        unwrapping_key_id: &[u8],
+        key_id: &[u8],
+        wrapped: &[u8],
+        usage: KeyUsageFlags,
+        tags: &HashSet<String>,
+    ) -> InterfaceResult<()> {
+        let unwrapping_key_id = unwrapping_key_id.to_vec();
+        let key_id = key_id.to_vec();
+        let wrapped = wrapped.to_vec();
+        let tags = tags.clone();
+        self.with_session(slot_id, false, move |slot, session| {
+            if session.get_object_handle(&key_id).is_ok() {
+                return Err(InterfaceError::Default(
+                    "A secret key with this id already exists".to_owned(),
+                ));
+            }
+            let unwrapping =
+                session
+                    .get_object_handle(&unwrapping_key_id)
+                    .map_err(|e| match e {
+                        HError::ObjectNotFound(_) => InterfaceError::ItemNotFound(format!(
+                            "unwrapping key {} on HSM slot {slot_id}",
+                            String::from_utf8_lossy(&unwrapping_key_id)
+                        )),
+                        other => other.into(),
+                    })?;
+            let mechanism =
+                aes_key_wrap_mechanism(slot, slot_id, &CryptoAlgorithm::AesKeyWrapPad, true)?
+                    .mechanism;
+            session
+                .unwrap_to_token_aes_key(unwrapping, mechanism, &key_id, &wrapped, usage, &tags)?;
+            Ok(())
+        })
+        .await
+    }
+
     async fn create_keypair<'a>(
         &'a self,
         slot_id: usize,
@@ -477,9 +643,7 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
                 let m = aes_key_wrap_mechanism(slot, slot_id, &algorithm, false)?;
                 Ok(EncryptedContent {
                     ciphertext: session.aes_key_wrap(handle, m, &data)?,
-                    iv: None,
-                    tag: None,
-                    cryptographic_algorithm: None,
+                    ..Default::default()
                 })
             } else {
                 Ok(session.encrypt(

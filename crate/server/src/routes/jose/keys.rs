@@ -1163,7 +1163,13 @@ async fn import_rsa_public_key(
         Some([]) => return Err(unsupported("")),
         Some(ops) => {
             let mut mask = CryptographicUsageMask::empty();
+            // RFC 7517 §4.3: "Duplicate key operation values MUST NOT be present in the
+            // array" — the echoed `key_ops` is deduplicated, order preserved.
+            let mut unique_ops: Vec<String> = Vec::with_capacity(ops.len());
             for op in ops {
+                if !unique_ops.contains(op) {
+                    unique_ops.push(op.clone());
+                }
                 mask |= match op.as_str() {
                     "encrypt" => CryptographicUsageMask::Encrypt,
                     "wrapKey" => CryptographicUsageMask::WrapKey,
@@ -1171,7 +1177,7 @@ async fn import_rsa_public_key(
                     other => return Err(unsupported(other)),
                 };
             }
-            (mask, ops.to_vec())
+            (mask, unique_ops)
         }
     };
 

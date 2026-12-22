@@ -3,6 +3,8 @@ default_username = "admin"
 # Multi-region active-active: PostgreSQL with logical multi-master replication or MySQL Galera
 # (see documentation/docs/configuration/database/multi_region.md)
 ## region_role = "leader"   # or "follower" — exactly one region per deployment is "leader"
+## region_id = "region-a"   # enables the second-leader check (a second leader is refused at startup)
+## region_leader_claim_ttl_minutes = 5
 
 # Specifies which KMIP object types should be automatically unwrapped when retrieved.
 # Repeat this option to specify multiple object types.
@@ -42,6 +44,16 @@ default_username = "admin"
 #
 # UIDs for the above: hsm::utimaco::0::<key_id>, hsm::utimaco::1::<key_id>
 
+# UID of the key encryption key that `key_encryption_key` replaces. At startup, every
+# object it still wraps is re-wrapped once under `key_encryption_key`, and stays readable
+# until then. Startup fails while an object cannot be re-wrapped.
+# previous_key_encryption_key = "hsm::0::old_kek"
+
+# UID of the KMS key (certificate, RSA or NIST EC key, or AES key) of which the HSM holds a
+# copy, that receives the HSM symmetric keys before they are used in the KMS (Encrypt and
+# Decrypt with a sensitive HSM AES key). Env: KMS_HSM_TRANSPORT_KEY.
+# hsm_transport_key = "tk_cert"
+
 # ── Key Rotation & Keyset Management ────────────────────────────────────────
 # Background auto-rotation check interval (seconds).
 # Set to 0 (default) to disable the auto-rotation background task.
@@ -58,6 +70,33 @@ default_username = "admin"
 # kms.keys.active.count metrics; each refresh runs a full COUNT on the objects table.
 # Set to 0 to disable these counts on very large databases. Default: 30.
 # metrics_count_interval_secs = 30
+
+# Interval (seconds) between background checks for objects about to expire; each
+# check logs one WARN line per object expiring within `expiry_alert_horizon_days`.
+# Set to 0 to disable; otherwise at least 60. Default: 86400.
+# expiry_alert_check_interval_secs = 86400
+# Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+# expiry_alert_horizon_days = 30
+
+# ── TLS ──────────────────────────────────────────────────────────────────────
+# [tls]
+# Colon-separated TLS key-exchange groups, in preference order (OpenSSL syntax), for the
+# HTTPS and KMIP socket listeners. Unset: the OpenSSL default list. An unknown group name
+# makes the server fail at startup. Env: KMS_TLS_GROUPS.
+# tls_groups = "X25519MLKEM768:SecP256r1MLKEM768"
+# Directory of PEM CRLs (OpenSSL hashed-directory format) used to reject revoked mTLS
+# client certificates; fail-closed. Requires `clients_ca_cert_file`.
+# clients_crl_dir = "/etc/cosmian/client-crls"
+
+# ── Logging ──────────────────────────────────────────────────────────────────
+# [logging]
+# Directory of the daily rolling logs (<rolling_log_name>.YYYY-MM-DD). File logging is
+# enabled by default; an empty value disables it.
+# rolling_log_dir = "/var/log/cosmian"
+# rolling_log_name = "kms"
+# The number of daily rolling log files to keep; older ones are deleted at start-up and
+# then hourly. Defaults to 30. `0` keeps every file (the disk usage is then unbounded).
+# rolling_log_max_files = 30
 
 [http]
 port = 9998
@@ -85,6 +124,12 @@ hostname = "0.0.0.0"
 # [audit]
 # enabled = true
 #
+# Refuse any operation whose audit record cannot be durably stored. Default: false.
+# fail_closed = false
+# Queued writer messages at which `/health` reports the audit pipeline as down
+# (0 = `channel_capacity`). Default: 0.
+# max_backlog = 0
+#
 # [audit.file]
 # path = "/var/lib/cosmian/kms/audit.jsonl"
 # channel_capacity = 4096
@@ -97,6 +142,13 @@ hostname = "0.0.0.0"
 # load balancer. Leave it unset otherwise (client_ip then always reflects the
 # real TCP peer address).
 # trusted_proxy_cidrs = ["10.0.0.0/8"]
+#
+# Signed checkpoints of the audit hash chain.
+# [audit.checkpoint]
+# signing_key = "audit-signing-key"   # UID or keyset name of the signing private key
+# every_events = 1000                 # checkpoint after this many new events
+# every_seconds = 300                 # and at least this often when there are new events
+# tsa_url = "https://tsa.example.com/tsr"   # optional RFC 3161 time-stamping authority
 #
 # Alternative to [audit.file]: a PostgreSQL-backed audit trail. Mutually
 # exclusive at runtime with the file backend — setting url here selects
@@ -132,6 +184,9 @@ hostname = "0.0.0.0"
 # scep_enabled = true
 # scep_ca_uid = "device-ca"          # must be an RSA CA
 # scep_challenge_password = "change-me"
+# Accept RenewalReq messages signed with a still-valid certificate without the challenge
+# password (RFC 8894). Default: false.
+# scep_allow_renewal_without_challenge = false
 # scep_template = "iot_device"
 #
 # [templates.iot_device]
@@ -142,6 +197,13 @@ hostname = "0.0.0.0"
 # default_validity_days = 90
 # subject_cn_regex = "[a-z0-9-]+\\.iot\\.example"
 # san_dns_regex = "[a-z0-9-]+\\.iot\\.example"
+
+# ── Google CSE ───────────────────────────────────────────────────────────────
+# [google_cse_config]
+# Emails (IdP `email`/`google_email` claim) allowed to call privilegedwrap, privilegedunwrap
+# and privilegedprivatekeydecrypt. Empty: only whitelisted KACLS migration tokens are
+# accepted on privilegedunwrap.
+# google_cse_privileged_users = ["admin@example.com"]
 
 [kv]
 # Enable the Vault KV v2-compatible `/<kv_mount>/` scope.

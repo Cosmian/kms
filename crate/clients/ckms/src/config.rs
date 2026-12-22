@@ -306,19 +306,13 @@ mod tests {
         log_init(None);
         // valid conf
         unsafe {
-            env::set_var(
-                CKMS_CONF_ENV,
-                "../../../test_data/configs/client/default.toml",
-            );
+            env::set_var(CKMS_CONF_ENV, "../../../test_configs/client/default.toml");
         }
         ClientConfig::load(None).unwrap();
 
         // another valid conf
         unsafe {
-            env::set_var(
-                CKMS_CONF_ENV,
-                "../../../test_data/configs/client/partial.toml",
-            );
+            env::set_var(CKMS_CONF_ENV, "../../../test_configs/client/partial.toml");
         }
         ClientConfig::load(None).unwrap();
 
@@ -337,7 +331,7 @@ mod tests {
 
         // invalid conf
         unsafe {
-            env::set_var(CKMS_CONF_ENV, "../../../test_data/configs/client/bad.toml");
+            env::set_var(CKMS_CONF_ENV, "../../../test_configs/client/bad.toml");
         }
         let e = ClientConfig::load(None).err().unwrap().to_string();
         assert!(e.contains("missing field `server_url`"));
@@ -347,7 +341,7 @@ mod tests {
             env::remove_var(CKMS_CONF_ENV);
         }
         let conf_path = ClientConfig::location(Some(PathBuf::from(
-            "../../../test_data/configs/client/default.toml",
+            "../../../test_configs/client/default.toml",
         )))
         .unwrap();
 

@@ -15,4 +15,4 @@ Follow [dispatch.rs](../../../../crate/server/src/core/operations/dispatch.rs) t
 
 ## Test server configurations
 
-Read the complete fixtures in `test_data/configs/server/` at the repo's pinned `test_data` revision (initialize with `git submodule update --init test_data` if needed). Choose one that matches the authentication, TLS, and backend needed by the test. Use [the fixture rules](../../../instructions/test-configs.instructions.md) rather than creating a partial config.
+Read the complete fixtures in `test_configs/server/` at the repo's pinned `test_data` revision (initialize with `git submodule update --init test_data` if needed). Choose one that matches the authentication, TLS, and backend needed by the test. Use [the fixture rules](../../../instructions/test-configs.instructions.md) rather than creating a partial config.

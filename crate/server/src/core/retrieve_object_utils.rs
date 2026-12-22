@@ -12,11 +12,24 @@ use cosmian_logger::{trace, warn};
 use time::OffsetDateTime;
 
 use crate::{
-    core::{KMS, uid_utils::ObjectHandle},
+    config::HsmInstanceParams,
+    core::{KMS, operations::disable_key::disabled_error, uid_utils::ObjectHandle},
     error::KmsError,
     middlewares::UserId,
     result::KResult,
 };
+
+/// Whether `user` administers the HSM instance routed by `prefix`. Administration never carries
+/// over to another instance: the admin lists are per instance.
+pub(crate) fn is_hsm_admin_of(
+    hsm_instances: &[HsmInstanceParams],
+    prefix: &str,
+    user: &str,
+) -> bool {
+    hsm_instances
+        .iter()
+        .any(|inst| inst.prefix == prefix && inst.admin.iter().any(|a| a == "*" || a == user))
+}
 
 /// Retrieve a single object for a given operation type
 /// or the Get operation if not found.
@@ -48,6 +61,8 @@ pub(crate) async fn retrieve_object_for_operation(
         .into_values();
     // A snapshot re-read after persisting an automatic lifecycle transition is re-validated next.
     let mut refreshed_owm: Option<Arc<ObjectWithMetadata>> = None;
+    // A disabled match is skipped like an unauthorized one; refused only if no other candidate fits.
+    let mut disabled_refusal: Option<KmsError> = None;
     while let Some((mut owm, refreshed)) = refreshed_owm
         .take()
         .map(|owm| (owm, true))
@@ -112,6 +127,26 @@ pub(crate) async fn retrieve_object_for_operation(
                 "User {user} has permission for operation {operation_type:?} on object {}",
                 owm.id()
             );
+            // Administrative disable (kill-switch): once the caller is known to be authorized,
+            // refuse every operation but attribute reads/writes and lifecycle changes, so an
+            // officer can still inspect, enable, revoke or destroy the object. Fail closed:
+            // an operation not listed here is refused.
+            if owm.is_disabled()
+                && !matches!(
+                    operation_type,
+                    KmipOperation::GetAttributes
+                        | KmipOperation::AddAttribute
+                        | KmipOperation::ModifyAttribute
+                        | KmipOperation::SetAttribute
+                        | KmipOperation::DeleteAttribute
+                        | KmipOperation::Activate
+                        | KmipOperation::Revoke
+                        | KmipOperation::Destroy
+                )
+            {
+                disabled_refusal.get_or_insert_with(|| disabled_error(owm.id()));
+                continue;
+            }
             // Compute effective state with lifecycle precedence:
             // - If the DB marks the object as Destroyed / Destroyed_Compromised / Compromised / Deactivated,
             //   NEVER override it with attribute-level values.
@@ -185,6 +220,8 @@ pub(crate) async fn retrieve_object_for_operation(
             if !skip_unwrap
                 && let Some(defaults) = &kms.params.default_unwrap_types
                 && defaults.contains(&owm.object().object_type())
+                // An hsm-bound object can only be unwrapped inside an HSM: the default never applies.
+                && !owm.attributes().is_hsm_bound(kms.vendor_id())
                 && state != State::Destroyed
                 && state != State::Destroyed_Compromised
             {
@@ -201,10 +238,12 @@ pub(crate) async fn retrieve_object_for_operation(
         );
     }
 
-    Err(KmsError::Kmip21Error(
-        ErrorReason::Object_Not_Found,
-        format!("object not found for identifier {object_handle}"),
-    ))
+    Err(disabled_refusal.unwrap_or_else(|| {
+        KmsError::Kmip21Error(
+            ErrorReason::Object_Not_Found,
+            format!("object not found for identifier {object_handle}"),
+        )
+    }))
 }
 
 /// KMIP 2.1 §4.57 time-based transition due on an object in `state`: `PreActive` → Active once
@@ -283,16 +322,11 @@ pub(crate) async fn user_has_permission(
         return Ok(true);
     }
 
-    // HSM keys: admins have full access to all keys in their HSM instance(s).
-    if ObjectHandle::from(id).is_hsm() {
-        let is_hsm_admin = kms
-            .params
-            .hsm_instances
-            .iter()
-            .any(|inst| inst.admin.iter().any(|a| a == "*" || a == user));
-        if is_hsm_admin {
-            return Ok(true);
-        }
+    // HSM keys: admins have full access to all keys of their own HSM instance(s) only.
+    if let Some(prefix) = ObjectHandle::from(id).hsm_prefix()
+        && is_hsm_admin_of(&kms.params.hsm_instances, prefix, user)
+    {
+        return Ok(true);
     }
 
     let permissions = kms
@@ -346,10 +380,10 @@ mod tests {
     };
     use time::Duration;
 
-    use super::retrieve_object_for_operation;
+    use super::{is_hsm_admin_of, retrieve_object_for_operation};
     use crate::{
-        core::uid_utils::ObjectHandle, error::KmsError, middlewares::UserId, result::KResult,
-        tests::test_utils::test_kms,
+        config::HsmInstanceParams, core::uid_utils::ObjectHandle, error::KmsError,
+        middlewares::UserId, result::KResult, tests::test_utils::test_kms,
     };
 
     /// A time-based transition persisted during retrieval bumps the stored version: the
@@ -488,5 +522,26 @@ mod tests {
         assert_ne!(stored.attributes().rotate_interval, Some(42));
         assert_eq!(stored.version(), Some(version + 1));
         Ok(())
+    }
+
+    #[test]
+    fn hsm_admin_is_scoped_to_its_own_instance() {
+        let instance = |prefix: &str, admin: &str| HsmInstanceParams {
+            model: "m".to_owned(),
+            admin: vec![admin.to_owned()],
+            slot_passwords: std::collections::HashMap::new(),
+            prefix: prefix.to_owned(),
+        };
+        let instances = [
+            instance("hsm::a", "alice"),
+            instance("hsm::b", "carol"),
+            instance("hsm::w", "*"),
+        ];
+        assert!(is_hsm_admin_of(&instances, "hsm::a", "alice"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::b", "alice"));
+        assert!(is_hsm_admin_of(&instances, "hsm::w", "anyone"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::a", "carol"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::a", "bob"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::c", "alice"));
     }
 }

@@ -142,6 +142,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Run `docker run --detach --name <name> <args...>`. Docker picks the random published host port
+# without knowing ports held by other processes (parallel gates, host KMS servers): on
+# "address already in use" remove the created container and retry, which picks a new port.
+docker_run_detached() {
+  local name="$1" err=""
+  shift
+  for _ in 1 2 3; do
+    if err="$(docker run --detach --name "${name}" "$@" 2>&1 >/dev/null)"; then return 0; fi
+    docker rm --force "${name}" >/dev/null 2>&1 || true
+    [[ "${err}" == *"address already in use"* ]] || break
+  done
+  echo "${err}" >&2
+  return 1
+}
+
 # Pull a Docker image (if not already present locally) using retry from common.sh.
 pull_image_with_retry() {
   local image="$1"
@@ -189,21 +204,21 @@ start_db_container() {
     sqlite) return 0 ;;
     postgresql)
       port=5432
-      docker run --detach --name "${DB_CONTAINER}" --network "${NETWORK}" --publish "127.0.0.1::${port}" \
+      docker_run_detached "${DB_CONTAINER}" --network "${NETWORK}" --publish "127.0.0.1::${port}" \
         --env POSTGRES_USER=kms --env POSTGRES_PASSWORD="${DB_PASSWORD}" \
-        --env POSTGRES_DB=kms "${POSTGRES_IMAGE}" >/dev/null
+        --env POSTGRES_DB=kms "${POSTGRES_IMAGE}" || return 1
       ;;
     mysql)
       port=3306
-      docker run --detach --name "${DB_CONTAINER}" --network "${NETWORK}" --publish "127.0.0.1::${port}" \
+      docker_run_detached "${DB_CONTAINER}" --network "${NETWORK}" --publish "127.0.0.1::${port}" \
         --env MYSQL_USER=kms --env MYSQL_PASSWORD="${DB_PASSWORD}" \
         --env MYSQL_ROOT_PASSWORD="${DB_PASSWORD}" --env MYSQL_DATABASE=kms \
-        "${MYSQL_IMAGE}" >/dev/null
+        "${MYSQL_IMAGE}" || return 1
       ;;
     redis)
       port=6379
-      docker run --detach --name "${DB_CONTAINER}" --network "${NETWORK}" --publish "127.0.0.1::${port}" \
-        "${REDIS_IMAGE}" --save "" --appendonly no >/dev/null
+      docker_run_detached "${DB_CONTAINER}" --network "${NETWORK}" --publish "127.0.0.1::${port}" \
+        "${REDIS_IMAGE}" --save "" --appendonly no || return 1
       ;;
   esac
   wait_for_command 120 db_client "${backend}" ready >/dev/null 2>&1 || {
@@ -278,10 +293,10 @@ start_kms_container() {
       ;;
   esac
   docker rm --force "${KMS_CONTAINER}" >/dev/null 2>&1 || true
-  docker run --detach --name "${KMS_CONTAINER}" --network "${NETWORK}" \
+  docker_run_detached "${KMS_CONTAINER}" --network "${NETWORK}" \
     --publish 127.0.0.1::9998 "${vol_args[@]}" "${image}" "${db_args[@]}" \
     "${tls_args[@]}" \
-    --clients-ca-cert-file "${cert_dir}/ca/ca.crt" ${KEK_ACTIVE:+"${KEK_ID}"} >/dev/null
+    --clients-ca-cert-file "${cert_dir}/ca/ca.crt" ${KEK_ACTIVE:+"${KEK_ID}"} || return 1
   if ! wait_for_command 60 probe_container_kmip; then
     docker logs "${KMS_CONTAINER}" >"${log_file}" 2>&1 || true
     tail -n 30 "${log_file}" >&2 || true
@@ -411,9 +426,9 @@ prepare_restore_db() {
     mkdir -p "${cell_dir}/redis-restore"
     cp "${cell_dir}/backup.rdb" "${cell_dir}/redis-restore/dump.rdb"
     chmod 644 "${cell_dir}/redis-restore/dump.rdb"
-    docker run --detach --name "${DB_CONTAINER}" --network "${NETWORK}" \
+    docker_run_detached "${DB_CONTAINER}" --network "${NETWORK}" \
       --publish "127.0.0.1::6379" -v "${cell_dir}/redis-restore:/data" "${REDIS_IMAGE}" \
-      --dbfilename dump.rdb --dir /data >/dev/null
+      --dbfilename dump.rdb --dir /data || return 1
     DB_HOST_PORT="$(docker port "${DB_CONTAINER}" 6379/tcp | head -n1)"
     DB_HOST_PORT="${DB_HOST_PORT##*:}"
     wait_for_command 60 db_client redis ready >/dev/null 2>&1
@@ -493,7 +508,7 @@ report_coverage() {
 # Create the key encryption key (KEK) on the active, KEK-less server; every later start configures it.
 create_kek() {
   [ -n "${CKMS_BIN}" ] || return 0
-  COSMIAN_KMS_CLI_FORMAT=json "${CKMS_BIN}" -c "${REPO_ROOT}/test_data/configs/client/cert_owner.toml" \
+  COSMIAN_KMS_CLI_FORMAT=json "${CKMS_BIN}" -c "${REPO_ROOT}/test_configs/client/cert_owner.toml" \
     --url "https://127.0.0.1:${KMS_HOST_PORT}" sym keys create --number-of-bits 256 "${KEK_ID}" >/dev/null
 }
 

@@ -1,3 +1,5 @@
+use std::fs;
+
 use clap::ValueEnum;
 use cosmian_kms_cli_actions::{
     actions::{
@@ -14,7 +16,6 @@ use cosmian_kms_cli_actions::{
             kmip_operations::{Activate, Create},
             kmip_types::{CryptographicAlgorithm, KeyFormatType},
         },
-        reexport::cosmian_kms_client_utils::create_utils::SymmetricAlgorithm,
     },
 };
 use cosmian_logger::log_init;
@@ -26,7 +27,8 @@ use crate::{
     error::{CosmianError, result::CosmianResult},
     tests::{
         secret_data::create_secret::create_secret_data,
-        utils::{ckms_bin, recover_cmd_logs},
+        symmetric::create_key::create_symmetric_key,
+        utils::{ckms_bin, recover_cmd_logs, run_ckms, run_ckms_expect_error},
     },
 };
 
@@ -176,22 +178,9 @@ pub(crate) async fn test_derive_symmetric_key_pbkdf2() -> CosmianResult<()> {
         &owner_client_conf_path,
         DeriveKeyAction {
             key_id: Some(base_key_id),
-            password: None,
-            #[cfg(feature = "non-fips")]
-            x25519: false,
-            #[cfg(feature = "non-fips")]
-            private_key_id: None,
-            #[cfg(feature = "non-fips")]
-            peer_public_key_id: None,
-            derivation_method: "PBKDF2".to_owned(),
             salt: Some("0123456789abcdef0123456789abcdef".to_owned()),
-            iteration_count: 4096,
-            initialization_vector: None,
-            digest_algorithm: CHashingAlgorithm::SHA256,
-            algorithm: SymmetricAlgorithm::default(),
-            cryptographic_length: 256,
             derived_key_id: Some("test-derived-symmetric-pbkdf2".to_owned()),
-            info: None,
+            ..Default::default()
         },
     )?;
 
@@ -220,22 +209,12 @@ pub(crate) async fn test_derive_symmetric_key_hkdf() -> CosmianResult<()> {
         &owner_client_conf_path,
         DeriveKeyAction {
             key_id: Some(base_key_id),
-            password: None,
-            #[cfg(feature = "non-fips")]
-            x25519: false,
-            #[cfg(feature = "non-fips")]
-            private_key_id: None,
-            #[cfg(feature = "non-fips")]
-            peer_public_key_id: None,
             derivation_method: "HKDF".to_owned(),
             salt: Some("fedcba9876543210".to_owned()),
-            iteration_count: 4096,
             initialization_vector: Some("1122334455667788".to_owned()),
-            digest_algorithm: CHashingAlgorithm::SHA256,
-            algorithm: SymmetricAlgorithm::default(),
             cryptographic_length: 512,
             derived_key_id: Some("test-derived-symmetric-hkdf".to_owned()),
-            info: None,
+            ..Default::default()
         },
     )?;
 
@@ -267,22 +246,10 @@ pub(crate) async fn test_derive_symmetric_key_different_lengths() -> CosmianResu
             &owner_client_conf_path,
             DeriveKeyAction {
                 key_id: Some(base_key_id.clone()),
-                password: None,
-                #[cfg(feature = "non-fips")]
-                x25519: false,
-                #[cfg(feature = "non-fips")]
-                private_key_id: None,
-                #[cfg(feature = "non-fips")]
-                peer_public_key_id: None,
-                derivation_method: "PBKDF2".to_owned(),
                 salt: Some("0123456789abcdef0123456789abcdef".to_owned()),
-                iteration_count: 4096,
-                initialization_vector: None,
-                digest_algorithm: CHashingAlgorithm::SHA256,
-                algorithm: SymmetricAlgorithm::default(),
                 cryptographic_length: length,
                 derived_key_id: Some(format!("test-derived-symmetric-{length}-bits")),
-                info: None,
+                ..Default::default()
             },
         )?;
 
@@ -317,22 +284,9 @@ pub(crate) async fn test_derive_from_secret_data() -> CosmianResult<()> {
         &owner_client_conf_path,
         DeriveKeyAction {
             key_id: Some(secret_data_id),
-            password: None,
-            #[cfg(feature = "non-fips")]
-            x25519: false,
-            #[cfg(feature = "non-fips")]
-            private_key_id: None,
-            #[cfg(feature = "non-fips")]
-            peer_public_key_id: None,
-            derivation_method: "PBKDF2".to_owned(),
             salt: Some("0123456789abcdef0123456789abcdef".to_owned()),
-            iteration_count: 4096,
-            initialization_vector: None,
-            digest_algorithm: CHashingAlgorithm::SHA256,
-            algorithm: SymmetricAlgorithm::default(),
-            cryptographic_length: 256,
             derived_key_id: Some("test-derived-from-secret".to_owned()),
-            info: None,
+            ..Default::default()
         },
     )?;
 
@@ -369,22 +323,11 @@ pub(crate) async fn test_derive_key_different_algorithms() -> CosmianResult<()> 
             &owner_client_conf_path,
             DeriveKeyAction {
                 key_id: Some(base_key_id.clone()),
-                password: None,
-                #[cfg(feature = "non-fips")]
-                x25519: false,
-                #[cfg(feature = "non-fips")]
-                private_key_id: None,
-                #[cfg(feature = "non-fips")]
-                peer_public_key_id: None,
                 derivation_method: method.to_owned(),
                 salt: Some("0123456789abcdef0123456789abcdef".to_owned()),
-                iteration_count: 4096,
-                initialization_vector: None,
                 digest_algorithm: digest.clone(),
-                algorithm: SymmetricAlgorithm::default(),
-                cryptographic_length: 256,
                 derived_key_id: Some(format!("test-derived-{method}-{digest:?}")),
-                info: None,
+                ..Default::default()
             },
         )?;
 
@@ -406,23 +349,10 @@ pub(crate) async fn test_derive_key_from_password() -> CosmianResult<()> {
     let derived_key_id = derive_key(
         &owner_client_conf_path,
         DeriveKeyAction {
-            key_id: None,
             password: Some("my-secure-password-123".to_owned()),
-            #[cfg(feature = "non-fips")]
-            x25519: false,
-            #[cfg(feature = "non-fips")]
-            private_key_id: None,
-            #[cfg(feature = "non-fips")]
-            peer_public_key_id: None,
-            derivation_method: "PBKDF2".to_owned(),
             salt: Some("0123456789abcdef0123456789abcdef".to_owned()),
-            iteration_count: 4096,
-            initialization_vector: None,
-            digest_algorithm: CHashingAlgorithm::SHA256,
-            algorithm: SymmetricAlgorithm::default(),
-            cryptographic_length: 256,
             derived_key_id: Some("test-derived-from-password".to_owned()),
-            info: None,
+            ..Default::default()
         },
     )?;
 
@@ -443,23 +373,14 @@ pub(crate) async fn test_derive_key_from_unicode_password() -> CosmianResult<()>
     let derived_key_id = derive_key(
         &owner_client_conf_path,
         DeriveKeyAction {
-            key_id: None,
             password: Some("мой-пароль-🔐-密码-123".to_owned()), // my password
-            #[cfg(feature = "non-fips")]
-            x25519: false,
-            #[cfg(feature = "non-fips")]
-            private_key_id: None,
-            #[cfg(feature = "non-fips")]
-            peer_public_key_id: None,
             derivation_method: "HKDF".to_owned(),
             salt: Some("fedcba9876543210".to_owned()),
-            iteration_count: 4096,
             initialization_vector: Some("1122334455667788".to_owned()),
             digest_algorithm: CHashingAlgorithm::SHA512,
-            algorithm: SymmetricAlgorithm::default(),
             cryptographic_length: 384,
             derived_key_id: Some("test-derived-from-unicode-password".to_owned()),
-            info: None,
+            ..Default::default()
         },
     )?;
 
@@ -490,20 +411,11 @@ pub(crate) async fn test_derive_key_x25519() -> CosmianResult<()> {
     let derived_key_id = derive_key(
         &owner_client_conf_path,
         DeriveKeyAction {
-            key_id: None,
-            password: None,
             x25519: true,
             private_key_id: Some(alice_private_key_id.clone()),
             peer_public_key_id: Some(bob_public_key_id),
-            derivation_method: "PBKDF2".to_owned(),
-            salt: None,
-            iteration_count: 4096,
-            initialization_vector: None,
-            digest_algorithm: CHashingAlgorithm::SHA256,
-            algorithm: SymmetricAlgorithm::default(),
-            cryptographic_length: 256,
             derived_key_id: Some("test-derived-x25519-shared-secret".to_owned()),
-            info: None,
+            ..Default::default()
         },
     )?;
 
@@ -533,5 +445,236 @@ pub(crate) async fn test_derive_key_x25519() -> CosmianResult<()> {
         "unexpected error: {stderr}"
     );
 
+    Ok(())
+}
+
+/// Run `ckms derive-key --derivation-method nist800-108-c` and return the error message.
+fn nist800_108c_error(cli_conf_path: &str, extra_args: &[&str]) -> CosmianResult<String> {
+    let mut args = vec!["derive-key", "--derivation-method", "nist800-108-c"];
+    args.extend_from_slice(extra_args);
+    run_ckms_expect_error(cli_conf_path, &args)
+}
+
+#[tokio::test]
+pub(crate) async fn test_derive_nist800_108c_argument_errors() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+
+    let err = nist800_108c_error(
+        &conf,
+        &["--counter", "1", "--wrapping-key-id", "hsm::a::1::k"],
+    )?;
+    assert!(err.contains("--key-id"), "{err}");
+
+    let err = nist800_108c_error(
+        &conf,
+        &[
+            "--key-id",
+            "hsm::a::1::mk",
+            "--wrapping-key-id",
+            "hsm::a::1::k",
+        ],
+    )?;
+    assert!(err.contains("--counter"), "{err}");
+
+    let err = nist800_108c_error(&conf, &["--key-id", "hsm::a::1::mk", "--counter", "1"])?;
+    assert!(err.contains("--wrapping-key-id"), "{err}");
+
+    // the counter is a 32-bit unsigned integer
+    let err = nist800_108c_error(
+        &conf,
+        &[
+            "--key-id",
+            "hsm::a::1::mk",
+            "--counter",
+            "4294967296",
+            "--wrapping-key-id",
+            "hsm::a::1::k",
+        ],
+    )?;
+    assert!(err.contains("--counter"), "{err}");
+
+    // at most 64 bytes of label
+    let long_label = "x".repeat(65);
+    let err = nist800_108c_error(
+        &conf,
+        &[
+            "--key-id",
+            "hsm::a::1::mk",
+            "--counter",
+            "1",
+            "--label",
+            &long_label,
+            "--wrapping-key-id",
+            "hsm::a::1::k",
+        ],
+    )?;
+    assert!(err.contains("label"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+pub(crate) async fn test_derive_nist800_108c_refuses_database_base_key() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let kms_client = ctx.get_owner_client();
+    let conf = owner_config(ctx);
+    let base_key_id = create_derivable_symmetric_key_with_client(&kms_client, vec![], None).await?;
+
+    let err = nist800_108c_error(
+        &conf,
+        &[
+            "--key-id",
+            &base_key_id,
+            "--counter",
+            "42",
+            "--label",
+            "payments",
+            "--wrapping-key-id",
+            "hsm::a::1::k",
+        ],
+    )?;
+    assert!(err.contains("only supported for HSM base keys"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+pub(crate) async fn test_sym_key_create_key_usage() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let derive = |key_id: &str| {
+        run_ckms(
+            &conf,
+            &[
+                "derive-key",
+                "--key-id",
+                key_id,
+                "--salt",
+                "0123456789abcdef0123456789abcdef",
+            ],
+        )
+    };
+
+    // a key restricted to `derive-key` can be derived from...
+    let derivable = create_symmetric_key(&conf, &["--key-usage", "derive-key"])?;
+    derive(&derivable)?;
+    // ...a key restricted to `encrypt` cannot
+    let encrypt_only = create_symmetric_key(&conf, &["--key-usage", "encrypt"])?;
+    derive(&encrypt_only).unwrap_err();
+
+    // the usage cannot be set on a key whose bytes are supplied
+    let err = run_ckms_expect_error(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "create",
+            "--key-usage",
+            "derive-key",
+            "--bytes-b64",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        ],
+    )?;
+    assert!(err.contains("--bytes-b64"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+pub(crate) async fn test_import_unwrapping_key_id_requires_unwrap() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let err = run_ckms_expect_error(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "import",
+            "--unwrapping-key-id",
+            "hsm::a::1::k",
+            "key.json",
+        ],
+    )?;
+    assert!(err.contains("--unwrap"), "{err}");
+    Ok(())
+}
+
+/// `--unwrapping-key-id` replaces the wrapping key named in the exported file: a key wrapped
+/// under KEK1 is opened with another key holding the same bytes, and a key with other bytes
+/// fails (without the option the file's own KEK1 would open it).
+#[tokio::test]
+pub(crate) async fn test_import_unwrapping_key_id_replaces_the_wrapping_key() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let kek = |bytes_b64: &str| create_symmetric_key(&conf, &["--bytes-b64", bytes_b64]);
+    let kek_1 = kek("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")?;
+    let same_bytes = kek("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")?;
+    let other_bytes = kek("AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=")?;
+    let wrapped_key = create_symmetric_key(&conf, &["--wrapping-key-id", &kek_1])?;
+
+    let tmp_dir = tempfile::TempDir::new()?;
+    // a default export of a key created with --wrapping-key-id stays wrapped: no plaintext
+    let default_export = tmp_dir.path().join("default.json");
+    let default_export = default_export.to_str().unwrap_or_default();
+    run_ckms(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "export",
+            "--key-id",
+            &wrapped_key,
+            "--key-format",
+            "json-ttlv",
+            default_export,
+        ],
+    )?;
+    // `KMS_HSM_KEK` (set in CI) makes the default server one with `default_unwrap_type`
+    // covering symmetric keys, which unwraps on purpose: the check applies to the plain server.
+    if std::env::var_os("KMS_HSM_KEK").is_none() {
+        assert!(
+            fs::read_to_string(default_export)?.contains("KeyWrappingData"),
+            "a default export of a wrapped key must stay wrapped"
+        );
+    }
+    let file = tmp_dir.path().join("wrapped.json");
+    let file = file.to_str().unwrap_or_default();
+    run_ckms(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "export",
+            "--key-id",
+            &wrapped_key,
+            "--key-format",
+            "json-ttlv",
+            // explicit, so the file is wrapped whatever the server does for a stored key
+            "--wrap-key-id",
+            &kek_1,
+            file,
+        ],
+    )?;
+    let import = |unwrapping_key: &str| {
+        run_ckms(
+            &conf,
+            &[
+                "sym",
+                "keys",
+                "import",
+                "--key-format",
+                "json-ttlv",
+                "--unwrap",
+                "--unwrapping-key-id",
+                unwrapping_key,
+                file,
+            ],
+        )
+    };
+    import(&same_bytes)?;
+    import(&other_bytes).expect_err("a key with other bytes must not open the file");
     Ok(())
 }

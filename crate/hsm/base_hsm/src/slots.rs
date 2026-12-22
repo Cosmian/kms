@@ -14,7 +14,8 @@ use pkcs11_sys::{
     CK_FLAGS, CK_MECHANISM_INFO, CK_MECHANISM_TYPE, CK_OBJECT_HANDLE, CK_SESSION_HANDLE,
     CK_SLOT_ID, CK_TOKEN_INFO, CK_ULONG, CKF_RW_SESSION, CKF_SERIAL_SESSION,
     CKF_USER_PIN_COUNT_LOW, CKF_USER_PIN_FINAL_TRY, CKF_USER_PIN_LOCKED, CKR_ARGUMENTS_BAD, CKR_OK,
-    CKR_USER_ALREADY_LOGGED_IN, CKU_USER,
+    CKR_PIN_EXPIRED, CKR_PIN_INCORRECT, CKR_PIN_INVALID, CKR_PIN_LEN_RANGE, CKR_PIN_LOCKED,
+    CKR_USER_ALREADY_LOGGED_IN, CKR_USER_PIN_NOT_INITIALIZED, CKU_USER,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use zeroize::Zeroizing;
@@ -246,6 +247,61 @@ fn user_pin_state_from_optional_flags(
 struct LoginSessionState {
     password: Option<Zeroizing<String>>,
     session: Option<Session>,
+    /// Set once the token refused the PIN: no further `C_Login` is attempted, so requests cannot
+    /// drive the token's retry counter to `CKR_PIN_LOCKED`.
+    rejection: Option<String>,
+}
+
+impl LoginSessionState {
+    /// The PIN to log in with, `None` when no login is due, or the latched rejection.
+    fn next_attempt(&mut self) -> HResult<Option<Zeroizing<String>>> {
+        if let Some(message) = &self.rejection {
+            return Err(HError::LoginRejected(message.clone()));
+        }
+        if self.session.is_some() {
+            return Ok(None);
+        }
+        Ok(self.password.take())
+    }
+
+    /// A PIN refusal is latched; any other failure (e.g. no free session) keeps the PIN for a retry.
+    fn record_failure(&mut self, password: Zeroizing<String>, error: &HError) {
+        if let HError::LoginRejected(message) = error {
+            self.rejection = Some(message.clone());
+        } else {
+            self.password = Some(password);
+        }
+    }
+}
+
+/// `C_Login` return codes that mean the token refused the PIN itself.
+const fn is_pin_rejection(rv: pkcs11_sys::CK_RV) -> bool {
+    matches!(
+        rv,
+        CKR_PIN_INCORRECT
+            | CKR_PIN_INVALID
+            | CKR_PIN_LEN_RANGE
+            | CKR_PIN_EXPIRED
+            | CKR_PIN_LOCKED
+            | CKR_USER_PIN_NOT_INITIALIZED
+    )
+}
+
+/// Best-effort close of a session whose login failed; it is not wrapped in a `Session`, so
+/// nothing else would release the handle.
+fn close_failed_login_session(hsm_lib: &HsmLib, session_handle: CK_SESSION_HANDLE) {
+    let closed = || -> HResult<()> {
+        hsm_call!(
+            hsm_lib,
+            "Failed closing a session after a failed login",
+            C_CloseSession,
+            session_handle
+        );
+        Ok(())
+    };
+    if let Err(e) = closed() {
+        warn!("{e}");
+    }
 }
 
 /// A manager for a specific PKCS#11 slot in a Hardware Security Module (HSM).
@@ -320,6 +376,7 @@ impl SlotManager {
             login_state: Mutex::new(LoginSessionState {
                 password: login_password,
                 session: None,
+                rejection: None,
             }),
             login_pending: AtomicBool::new(login_pending),
             session_pool,
@@ -446,7 +503,9 @@ impl SlotManager {
             .login_state
             .lock()
             .map_err(|e| HError::Default(format!("Failed to lock HSM login state: {e}")))?;
-        Ok(login_state.password.is_some() || login_state.session.is_some())
+        Ok(login_state.password.is_some()
+            || login_state.session.is_some()
+            || login_state.rejection.is_some())
     }
 
     /// Report an error when the slot logs in with a PIN and the token PIN is final-try or
@@ -468,18 +527,17 @@ impl SlotManager {
             .login_state
             .lock()
             .map_err(|e| HError::Default(format!("Failed to lock HSM login state: {e}")))?;
-        if login_state.session.is_none()
-            && let Some(password) = login_state.password.take()
-        {
-            match self.open_session_(false, Some(password.as_str())) {
-                Ok(session) => {
-                    login_state.session = Some(session);
-                    self.login_pending.store(false, Ordering::SeqCst);
-                }
-                Err(error) => {
-                    login_state.password = Some(password);
-                    return Err(error);
-                }
+        let Some(password) = login_state.next_attempt()? else {
+            return Ok(());
+        };
+        match self.open_session_(false, Some(password.as_str())) {
+            Ok(session) => {
+                login_state.session = Some(session);
+                self.login_pending.store(false, Ordering::SeqCst);
+            }
+            Err(error) => {
+                login_state.record_failure(password, &error);
+                return Err(error);
             }
         }
         Ok(())
@@ -657,9 +715,16 @@ impl SlotManager {
             if rv == CKR_USER_ALREADY_LOGGED_IN {
                 warn!("user already logged in, ignoring logging");
             } else if rv != CKR_OK {
-                return Err(HError::Default(format!(
-                    "Failed logging in. Return code: {rv}"
-                )));
+                close_failed_login_session(hsm_lib, session_handle);
+                let message = format!(
+                    "Failed logging in. Return code: {rv} ({})",
+                    crate::pkcs11_return_code_name(rv)
+                );
+                return Err(if is_pin_rejection(rv) {
+                    HError::LoginRejected(message)
+                } else {
+                    HError::Default(message)
+                });
             }
         }
 
@@ -697,10 +762,18 @@ async fn acquire_with_timeout(
 mod tests {
     use std::{sync::Arc, time::Duration};
 
-    use pkcs11_sys::{CKF_USER_PIN_COUNT_LOW, CKF_USER_PIN_FINAL_TRY, CKF_USER_PIN_LOCKED};
+    use pkcs11_sys::{
+        CKF_USER_PIN_COUNT_LOW, CKF_USER_PIN_FINAL_TRY, CKF_USER_PIN_LOCKED, CKR_DEVICE_ERROR,
+        CKR_PIN_INCORRECT, CKR_PIN_LOCKED,
+    };
     use tokio::sync::Semaphore;
+    use zeroize::Zeroizing;
 
-    use super::{UserPinState, acquire_with_timeout, user_pin_state_from_optional_flags};
+    use super::{
+        LoginSessionState, UserPinState, acquire_with_timeout, is_pin_rejection,
+        user_pin_state_from_optional_flags,
+    };
+    use crate::HError;
 
     #[test]
     fn pin_state_follows_the_most_severe_token_flag() {
@@ -732,6 +805,42 @@ mod tests {
         let err = user_pin_state_from_optional_flags(None, 3)
             .expect_err("an unknown PIN counter must block login");
         assert!(err.to_string().contains("PIN counter cannot be checked"));
+    }
+
+    fn state_with_pin() -> LoginSessionState {
+        LoginSessionState {
+            password: Some(Zeroizing::new("1234".to_owned())),
+            session: None,
+            rejection: None,
+        }
+    }
+
+    #[test]
+    fn rejected_pin_is_never_retried() {
+        let mut state = state_with_pin();
+        let pin = state.next_attempt().unwrap().unwrap();
+        state.record_failure(pin, &HError::LoginRejected("PIN incorrect".to_owned()));
+        // every later request fails fast without handing out the PIN again
+        for _ in 0..3 {
+            let err = state.next_attempt().unwrap_err();
+            assert!(matches!(err, HError::LoginRejected(_)), "{err}");
+        }
+        assert!(state.password.is_none());
+    }
+
+    #[test]
+    fn transient_login_failure_keeps_the_pin_for_a_retry() {
+        let mut state = state_with_pin();
+        let pin = state.next_attempt().unwrap().unwrap();
+        state.record_failure(pin, &HError::Default("no free session".to_owned()));
+        assert!(state.next_attempt().unwrap().is_some());
+    }
+
+    #[test]
+    fn only_pin_refusals_are_latched() {
+        assert!(is_pin_rejection(CKR_PIN_INCORRECT));
+        assert!(is_pin_rejection(CKR_PIN_LOCKED));
+        assert!(!is_pin_rejection(CKR_DEVICE_ERROR));
     }
 
     #[tokio::test(start_paused = true)]

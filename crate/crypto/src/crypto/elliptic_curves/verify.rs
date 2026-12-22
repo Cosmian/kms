@@ -52,42 +52,8 @@ pub fn ecdsa_verify(
         }
     };
 
-    // secp256k1 (non-fips): `k256` is ~3x faster than OpenSSL and rejects high-S signatures
-    // (BIP-62), which OpenSSL would accept.
-    #[cfg(feature = "non-fips")]
-    {
-        if dsa == DigitalSignatureAlgorithm::ECDSAWithSHA256
-            && is_digested
-            && let Ok(ec_key) = verification_key.ec_key()
-            && ec_key.group().curve_name() == Some(openssl::nid::Nid::SECP256K1)
-        {
-            if data.len() != VERIFY_256_DATA_LENGTH {
-                return Err(CryptoError::InvalidSize(format!(
-                    "SHA-256 digest for verify must be exactly {} bytes, is {} bytes.",
-                    VERIFY_256_DATA_LENGTH,
-                    data.len()
-                )));
-            }
-            let mut ctx = BigNumContext::new()?;
-            let pub_key_sec1 = ec_key.public_key().to_bytes(
-                ec_key.group(),
-                openssl::ec::PointConversionForm::UNCOMPRESSED,
-                &mut ctx,
-            )?;
-            let verifying_key = K256VerifyingKey::from_sec1_bytes(&pub_key_sec1).map_err(|e| {
-                CryptoError::ConversionError(format!("Verify - invalid K256 public key: {e}"))
-            })?;
-            // A malformed/undecodable `signature` is attacker-controlled input, not
-            // a server-side error: per KMIP semantics (and PKCS#11's CKR_SIGNATURE_INVALID
-            // contract), it must yield ValidityIndicator::Invalid, not propagate as Err.
-            let is_valid = K256Signature::from_der(signature)
-                .is_ok_and(|sig| verifying_key.verify_prehash(data, &sig).is_ok());
-            return Ok(if is_valid {
-                ValidityIndicator::Valid
-            } else {
-                ValidityIndicator::Invalid
-            });
-        }
+    if is_secp256k1_prehashed_sha256(verification_key, dsa, is_digested) {
+        return verify_secp256k1_prehashed(verification_key, data, signature);
     }
 
     // For non-secp256k1 EC keys with prehashed data (P-256 included: OpenSSL is ~8x faster than
@@ -122,6 +88,78 @@ pub fn ecdsa_verify(
     } else {
         ValidityIndicator::Invalid
     })
+}
+
+/// A prehashed SHA-256 ECDSA verification with a secp256k1 key: only non-FIPS builds serve it.
+#[cfg(feature = "non-fips")]
+fn is_secp256k1_prehashed_sha256(
+    verification_key: &PKey<Public>,
+    dsa: DigitalSignatureAlgorithm,
+    is_digested: bool,
+) -> bool {
+    dsa == DigitalSignatureAlgorithm::ECDSAWithSHA256
+        && is_digested
+        && verification_key
+            .ec_key()
+            .is_ok_and(|ec_key| ec_key.group().curve_name() == Some(openssl::nid::Nid::SECP256K1))
+}
+
+#[cfg(not(feature = "non-fips"))]
+const fn is_secp256k1_prehashed_sha256(
+    _verification_key: &PKey<Public>,
+    _dsa: DigitalSignatureAlgorithm,
+    _is_digested: bool,
+) -> bool {
+    false
+}
+
+/// secp256k1 (non-fips): `k256` is ~3x faster than OpenSSL and rejects high-S signatures
+/// (BIP-62), which OpenSSL would accept.
+#[cfg(feature = "non-fips")]
+fn verify_secp256k1_prehashed(
+    verification_key: &PKey<Public>,
+    data: &[u8],
+    signature: &[u8],
+) -> CryptoResult<ValidityIndicator> {
+    let ec_key = verification_key.ec_key()?;
+    if data.len() != VERIFY_256_DATA_LENGTH {
+        return Err(CryptoError::InvalidSize(format!(
+            "SHA-256 digest for verify must be exactly {} bytes, is {} bytes.",
+            VERIFY_256_DATA_LENGTH,
+            data.len()
+        )));
+    }
+    let mut ctx = BigNumContext::new()?;
+    let pub_key_sec1 = ec_key.public_key().to_bytes(
+        ec_key.group(),
+        openssl::ec::PointConversionForm::UNCOMPRESSED,
+        &mut ctx,
+    )?;
+    let verifying_key = K256VerifyingKey::from_sec1_bytes(&pub_key_sec1).map_err(|e| {
+        CryptoError::ConversionError(format!("Verify - invalid K256 public key: {e}"))
+    })?;
+    // A malformed/undecodable `signature` is attacker-controlled input, not
+    // a server-side error: per KMIP semantics (and PKCS#11's CKR_SIGNATURE_INVALID
+    // contract), it must yield ValidityIndicator::Invalid, not propagate as Err.
+    let is_valid = K256Signature::from_der(signature)
+        .is_ok_and(|sig| verifying_key.verify_prehash(data, &sig).is_ok());
+    Ok(if is_valid {
+        ValidityIndicator::Valid
+    } else {
+        ValidityIndicator::Invalid
+    })
+}
+
+/// Never called in a FIPS build: [`is_secp256k1_prehashed_sha256`] is always false.
+#[cfg(not(feature = "non-fips"))]
+fn verify_secp256k1_prehashed(
+    _verification_key: &PKey<Public>,
+    _data: &[u8],
+    _signature: &[u8],
+) -> CryptoResult<ValidityIndicator> {
+    Err(CryptoError::NotSupported(
+        "secp256k1 is not available in a FIPS build".to_owned(),
+    ))
 }
 
 pub fn ed_verify(

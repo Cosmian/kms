@@ -6,7 +6,7 @@ use dialoguer::{Confirm, Input, theme::ColorfulTheme};
 
 use super::PromptResultExt;
 use crate::{
-    config::{LoggingConfig, get_default_rolling_log_dir},
+    config::{LoggingConfig, create_rolling_log_dir, get_default_rolling_log_dir},
     error::KmsError,
     result::KResult,
 };
@@ -48,7 +48,7 @@ pub(crate) fn configure_logging() -> KResult<LoggingConfig> {
         .interact()
         .prompt_err()?;
 
-    let (rolling_log_dir, rolling_log_name) = if rolling_log {
+    let (rolling_log_dir, rolling_log_name, rolling_log_max_files) = if rolling_log {
         let default_log_dir = get_default_rolling_log_dir().display().to_string();
 
         let dir: String = Input::with_theme(&theme)
@@ -59,7 +59,7 @@ pub(crate) fn configure_logging() -> KResult<LoggingConfig> {
 
         // Create the directory tree so that the server can write logs immediately.
         let dir_path = std::path::Path::new(&dir);
-        std::fs::create_dir_all(dir_path).map_err(|e| {
+        create_rolling_log_dir(dir_path).map_err(|e| {
             KmsError::ServerError(format!(
                 "Cannot create rolling log directory '{}': {e}",
                 dir_path.display()
@@ -71,10 +71,15 @@ pub(crate) fn configure_logging() -> KResult<LoggingConfig> {
             .default("kms".to_owned())
             .interact_text()
             .prompt_err()?;
-        (Some(PathBuf::from(dir)), Some(name))
+        let max_files: u32 = Input::with_theme(&theme)
+            .with_prompt("Daily log files to keep (0 keeps every file, unbounded disk usage)")
+            .default(30)
+            .interact_text()
+            .prompt_err()?;
+        (Some(PathBuf::from(dir)), Some(name), Some(max_files))
     } else {
         // An empty directory disables file logging: `None` would select the default directory.
-        (Some(PathBuf::new()), None)
+        (Some(PathBuf::new()), None, None)
     };
 
     let enable_metering: bool = Confirm::with_theme(&theme)
@@ -127,6 +132,7 @@ pub(crate) fn configure_logging() -> KResult<LoggingConfig> {
         log_to_syslog: false,
         rolling_log_dir,
         rolling_log_name,
+        rolling_log_max_files,
         enable_metering,
         environment: Some(environment),
         ansi_colors,

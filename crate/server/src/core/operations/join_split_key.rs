@@ -5,7 +5,12 @@ use cosmian_kms_server_database::reexport::{
         kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             KmipOperation,
-            extra::VENDOR_ID_COSMIAN,
+            extra::{
+                VENDOR_ID_COSMIAN,
+                tagging::{
+                    SYSTEM_TAG_OPAQUE_OBJECT, SYSTEM_TAG_SECRET_DATA, SYSTEM_TAG_SYMMETRIC_KEY,
+                },
+            },
             kmip_attributes::Attributes,
             kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
             kmip_objects::{Object, ObjectType, SymmetricKey},
@@ -28,7 +33,8 @@ use super::create_split_key::{
 };
 use crate::{
     core::{
-        KMS, retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
+        KMS, operations::disable_key::ensure_enabled,
+        retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
         wrapping::wrap_and_cache,
     },
     error::KmsError,
@@ -179,6 +185,12 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
                  Cross-key mixing is not allowed. Sources found: {sources:?}"
             )));
         }
+        // Rebuilding a disabled key from its shares would bypass the kill-switch.
+        if let Some(source) = first_source
+            && let Some(source_owm) = kms.database.retrieve_object_arc(source).await?
+        {
+            ensure_enabled(&source_owm)?;
+        }
     }
 
     // Extract raw share bytes and XOR-reconstruct the secret.
@@ -216,6 +228,7 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
                                  wrapped shares."
                             ))
                         })?;
+                    ensure_enabled(&wrap_owm)?;
                     let wrap_object = kms
                         .get_unwrapped(wrap_owm.id(), wrap_owm.object(), user)
                         .await?;
@@ -398,9 +411,22 @@ pub(crate) async fn join_split_key(
     kms.constraints
         .check(reconstructed_object.object_type(), &reconstructed_attrs)?;
 
-    // Store the reconstructed key
+    // Store the reconstructed key with protected system markers + legacy alias.
     let mut tags: HashSet<String> = requested_tags;
+    tags.insert("_reconstructed_split_key".to_owned());
     tags.insert("reconstructed-split-key".to_owned());
+    match reconstructed_object.object_type() {
+        ObjectType::SymmetricKey => {
+            tags.insert(SYSTEM_TAG_SYMMETRIC_KEY.to_owned());
+        }
+        ObjectType::SecretData => {
+            tags.insert(SYSTEM_TAG_SECRET_DATA.to_owned());
+        }
+        ObjectType::OpaqueObject => {
+            tags.insert(SYSTEM_TAG_OPAQUE_OBJECT.to_owned());
+        }
+        _ => {}
+    }
 
     // Session ID for audit-log correlation of this JoinSplitKey invocation.
     let join_session_id = Uuid::new_v4();

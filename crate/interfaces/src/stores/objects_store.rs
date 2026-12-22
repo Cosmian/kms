@@ -6,12 +6,14 @@ use std::{
 use async_trait::async_trait;
 use cosmian_kmip::{
     kmip_0::kmip_types::State,
-    kmip_2_1::{kmip_attributes::Attributes, kmip_objects::Object},
+    kmip_2_1::{
+        kmip_attributes::Attributes, kmip_objects::Object, kmip_operations::LocateDateRange,
+    },
 };
 use cosmian_logger::warn;
 use time::OffsetDateTime;
 
-use crate::{InterfaceResult, ObjectWithMetadata, UserId};
+use crate::{InterfaceError, InterfaceResult, ObjectWithMetadata, UserId};
 
 /// Maximum number of AES-GCM invocations with a random IV under one key (NIST SP 800-38D §8.3).
 pub const GCM_MAX_INVOCATIONS: u64 = 1 << 32;
@@ -105,6 +107,13 @@ pub struct FindOptions {
     /// returned row is visible to the caller. Stores that filter by user in their own query
     /// ignore it.
     pub hsm_granted_uids: Option<Arc<BTreeSet<String>>>,
+    /// Routing prefixes of the HSM instances the caller administers. Only read with
+    /// `hsm_granted_uids`: the store of such an instance lists all its keys instead of the granted
+    /// ones, because an administrator of one HSM instance holds no right on another.
+    pub hsm_admin_prefixes: Arc<BTreeSet<String>>,
+    /// Inclusive Date-attribute ranges (KMIP 2.1 §6.1.28) that every returned row must satisfy;
+    /// stores evaluate them together with the attribute filter. `apply()` does not use them.
+    pub date_ranges: Vec<LocateDateRange>,
 }
 
 impl FindOptions {
@@ -494,6 +503,40 @@ pub trait ObjectsStore {
     /// Forget the AES-GCM invocation count of the key `uid` (the key is destroyed).
     async fn delete_gcm_invocations(&self, _uid: &str) -> InterfaceResult<()> {
         Ok(())
+    }
+
+    /// Reserve, atomically and forever, the NIST800-108-C derivation of `counter` with the label
+    /// of SHA-256 hex digest `label_digest` and `length_bits` from the master key generation
+    /// `master_uid` (of keyset `keyset_base`).
+    ///
+    /// Returns `true` when this call reserved the tuple, `false` when it was already reserved.
+    /// A reservation is never released, not even when the derived key is destroyed or removed:
+    /// the HSM would derive the same key material again. The default fails closed: a store that
+    /// keeps no reservations cannot vouch for uniqueness.
+    async fn reserve_derivation(
+        &self,
+        _master_uid: &str,
+        _keyset_base: &str,
+        _label_digest: &str,
+        _length_bits: u32,
+        _counter: u32,
+    ) -> InterfaceResult<bool> {
+        Err(InterfaceError::NotSupported(
+            "this store keeps no key derivation reservations".to_owned(),
+        ))
+    }
+
+    /// The highest counter reserved by [`Self::reserve_derivation`] for the label digest and the
+    /// length on any generation of the master keyset `keyset_base`, if any.
+    async fn max_derivation_counter(
+        &self,
+        _keyset_base: &str,
+        _label_digest: &str,
+        _length_bits: u32,
+    ) -> InterfaceResult<Option<u32>> {
+        Err(InterfaceError::NotSupported(
+            "this store keeps no key derivation reservations".to_owned(),
+        ))
     }
 
     /// Return uid, state and attributes of ALL objects (bypasses all user filtering).

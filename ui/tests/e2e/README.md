@@ -61,9 +61,13 @@ graph LR
     D --> E[Destroy]
 ```
 
+Also exports a key wrapped by a second key, then imports it with "Unwrap before import": the Unwrapping key ID field appears only when the box is checked, and the import succeeds.
+
 Also covers Activate of a Pre-Active key, from the Activate page and from the Locate results table.
 
 Also creates a key with a future Activation Date picked in the create form (it is stored Pre-Active, so Activate then succeeds).
+
+Also covers Disable then Enable of a key (reversible kill-switch).
 
 ### symmetric-encrypt-decrypt
 
@@ -296,13 +300,14 @@ graph LR
     G --> H[Verify table rendering]
 ```
 
-Covers six groups of locate filters:
+Covers seven groups of locate filters:
 
 - **Basic**: filter by ObjectType (SymmetricKey), by State (Active), by tag
 - **Algorithm**: locate by AES, RSA, or EC (EC keys are stored as EC by `build_algorithm`)
 - **Cryptographic length**: locate by exact bit-length (256, 2048)
 - **Key format type**: locate by Raw, PKCS8, etc.
 - **Linked object IDs**: locate by private→public key link
+- **Attributes and date ranges**: locate by an `InitialDate` range, by a custom attribute nobody carries, and the errors shown for an unknown custom attribute type and a malformed range
 - **Combined**: ObjectType + algorithm + length simultaneously
 - **Table rendering**: columns (UID, Type, Key Format Type, State, Algorithm, Length) render correctly; UID links navigate to detail pages
 
@@ -575,13 +580,19 @@ graph LR
     F --> H[X25519 ECDH with custom output key ID]
 ```
 
-Tests create the base key directly via the KMIP API (with `CryptographicUsageMask:
-DeriveKey = 0x200`) because the standard key-creation UI form does not expose
-that mask. All three symmetric derivation paths (basic PBKDF2, PBKDF2 with
+Most tests create the base key directly via the KMIP API (with `CryptographicUsageMask:
+DeriveKey = 0x200`). All three symmetric derivation paths (basic PBKDF2, PBKDF2 with
 custom output ID, and HKDF) are exercised, plus the asymmetric X25519 ECDH
 key-agreement path (non-FIPS only): two X25519 key pairs are created via the
 EC key create page, then the local private key ID and the peer's public key
 ID are used to derive a shared secret (persisted as a Secret Data object).
+
+The NIST SP 800-108 (counter) tests check that the form shows the counter, label
+and wrapping key fields and no salt, that a database master key is refused by the
+server with "only supported for HSM base keys" (no HSM in the UI CI), and that a
+label over 64 bytes is refused by the form. One more test creates a key from the
+UI with only the Derive Key usage and derives from it, which proves the usage
+selected in the create form reaches the server.
 
 ## Other Flows
 
@@ -686,7 +697,7 @@ Run with:
 ```bash
 pnpm -C ui build
 cargo run -p cosmian_kms_server --features non-fips -- \
-  -c test_data/configs/server/rbac/crypto_officers.toml &
+  -c test_configs/server/rbac/crypto_officers.toml &
 
 cd ui
 PLAYWRIGHT_BASE_URL=https://127.0.0.1:9998 \
@@ -715,6 +726,10 @@ Covers:
 
 - Navigation to get/set/modify/delete attribute pages
 - `child_id` link: set+delete; set+modify
+- Typed custom (vendor) attribute: set as text, then locate with `VENDOR:NAME=text:VALUE`
+- Custom attribute value not fitting its type (`abc`, `2147483648` as integer) is rejected; `2147483647` is stored as Integer and not found as long-integer
+- Several custom attributes at creation: a sym key form with two attributes is found by both and by neither when one value differs; both keys of an RSA key pair carry the attribute; a malformed one is rejected
+- Several custom attributes in one Attribute Set submission (the selected attribute plus extra `VENDOR:NAME=[TYPE:]VALUE` entries)
 - Name attribute (KMIP standard, issue #746): set; set → get (not hex); set → modify → delete
 - `key_usage`: set → delete
 - Multiple link attributes on one key
@@ -778,6 +793,20 @@ graph LR
     K["Proxy 503, own body"] --> L["Red marker<br/>Layout still renders"]
 ```
 
+### inventory-flow
+
+Tests the Cryptographic Inventory page (`/ui/inventory`, `GET /v1/inventory/cbom`). The first test
+reads the real server; the
+others mock the endpoint to reach states a plain test server cannot produce (several pages, a
+quantum-vulnerable mix, a refusal).
+
+```mermaid
+graph LR
+    A[Real server] --> B["Counters shown<br/>No error alert"]
+    C["Mocked two pages"] --> D["Pages merged<br/>Verdict counts per asset"]
+    E["Mocked 401"] --> F["Error alert shown<br/>Layout still renders"]
+```
+
 ### support-bundle
 
 Tests the Support Bundle page (`/ui/support-bundle`, Crypto Officers only). `/ui/config` and
@@ -787,6 +816,21 @@ Tests the Support Bundle page (`/ui/support-bundle`, Crypto Officers only). `/ui
 graph LR
     A[Click download] --> B["Browser download<br/>kms-support-bundle-DATE.tar.gz"]
     C[Server answers 401] --> D["Error alert shows<br/>the server refusal"]
+```
+
+### locale-switch
+
+Tests the Japanese (`ja`) locale. Expected menu labels are read from the locale bundles.
+
+```mermaid
+graph LR
+    A["en-US browser"] --> B["Locate menu in English,<br/>html lang=en"]
+    B --> C["Pick 日本語 in the<br/>language switcher"]
+    C --> D["Menu in Japanese,<br/>html lang=ja"]
+    D --> E["Empty search: antd<br/>empty state in Japanese"]
+    E --> F["Reload keeps Japanese"]
+    G["ja-JP browser"] --> H["Opens in Japanese"]
+    I["ja-JP browser,<br/>stored locale=en"] --> J["Stays in English"]
 ```
 
 ### sitemap

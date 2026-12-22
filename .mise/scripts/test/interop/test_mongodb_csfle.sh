@@ -50,12 +50,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# From rule://test-configs section 3: fails when the key is absent from the fixture.
-set_toml_value() { # <file> <key> <already-quoted-value>
-  grep -qE "^$2 *= " "$1" || print_error "key '$2' missing in $1"
-  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
-}
-
 print_header "MongoDB CSFLE (KMIP) integration test (${VARIANT_NAME})"
 
 # --- Python environment: hash-pinned pymongo[encryption] -------------------------------------
@@ -85,7 +79,7 @@ KMS_PORT="$(kms_pick_free_port)"
 KMIP_PORT="$(kms_pick_free_port)"
 KMS_URL="https://127.0.0.1:${KMS_PORT}"
 mkdir -p "${WORK_DIR}/kms-data" "${WORK_DIR}/workspace" "${WORK_DIR}/tmp"
-cp "${REPO_ROOT}/test_data/configs/server/auth/cert.toml" "${KMS_CONFIG_FILE}"
+cp "${REPO_ROOT}/test_configs/server/auth/cert.toml" "${KMS_CONFIG_FILE}"
 set_toml_value "${KMS_CONFIG_FILE}" port "${KMS_PORT}"
 set_toml_value "${KMS_CONFIG_FILE}" hostname '"127.0.0.1"'
 set_toml_value "${KMS_CONFIG_FILE}" socket_server_port "${KMIP_PORT}"
@@ -100,7 +94,7 @@ set_toml_value "${KMS_CONFIG_FILE}" tls_cert_file "\"${WORK_DIR}/server.crt\""
 set_toml_value "${KMS_CONFIG_FILE}" tls_key_file "\"${WORK_DIR}/server.key\""
 set_toml_value "${KMS_CONFIG_FILE}" clients_ca_cert_file "\"${CERTS_DIR}/ca/ca.crt\""
 CKMS_CONF="${WORK_DIR}/ckms_owner.toml"
-cp "${REPO_ROOT}/test_data/configs/client/cert_owner.toml" "${CKMS_CONF}"
+cp "${REPO_ROOT}/test_configs/client/cert_owner.toml" "${CKMS_CONF}"
 set_toml_value "${CKMS_CONF}" server_url "\"${KMS_URL}\""
 set_toml_value "${CKMS_CONF}" tls_client_pem_cert_path "\"${CERTS_DIR}/owner/owner.client.acme.com.crt\""
 set_toml_value "${CKMS_CONF}" tls_client_pem_key_path "\"${CERTS_DIR}/owner/owner.client.acme.com.key\""

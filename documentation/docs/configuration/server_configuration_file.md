@@ -79,10 +79,10 @@ Configuration file loading precedence:
 
 ```bash
 # Explicit configuration file
-./cosmian-kms -c ./test_data/configs/server/auth/jwt.toml
+./cosmian-kms -c ./test_configs/server/auth/jwt.toml
 
 # Using an environment variable
-export COSMIAN_KMS_CONF=./test_data/configs/server/auth/jwt.toml
+export COSMIAN_KMS_CONF=./test_configs/server/auth/jwt.toml
 ./cosmian-kms
 ```
 
@@ -99,6 +99,18 @@ default_username = "admin"
 # A follower requires `PostgreSQL` with logical multi-master replication
 # or a `MySQL` Galera cluster.
 region_role = "leader"
+
+# Identifier of this node's region in a multi-region active-active deployment (letters,
+# digits, `.`, `_` and `-`, at most 64 characters). When set on a `leader` region, the
+# leader writes a claim to the replicated `parameters` table and refuses to start while
+# another region holds a claim younger than `region_leader_claim_ttl_minutes`: this
+# detects a second leader. Unset disables the check.
+# region_id = "<region id>"
+
+# How long, in minutes, the leader claim of another region blocks the start of a leader
+# in this region. The running leader refreshes its claim, so after a leader is lost the
+# claim expires this long after its last refresh. Only used when `region_id` is set.
+region_leader_claim_ttl_minutes = 5
 
 # When an authentication method is provided, perform the authentication
 # but always use the default username instead of the one provided by the authentication method
@@ -238,6 +250,16 @@ info = false
 # Set to 0 to disable both the startup seed and the periodic refresh.
 # Default: 30.
 # metrics_count_interval_secs = 30
+
+# Interval in seconds between background checks for objects about to expire.
+# Each check logs one WARN line per object (any type with a Deactivation Date,
+# and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+# The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+# Default: 86400 (daily).
+# expiry_alert_check_interval_secs = 86400
+
+# Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+# expiry_alert_horizon_days = 30
 
 # Check the database configuration documentation pages for more information
 [db]
@@ -454,6 +476,9 @@ log_to_syslog = false
 # The name of the rolling log file: <rolling_log_name>.YYYY-MM-DD.
 # Defaults to `kms` if not set.
 # rolling_log_name = "kms"
+# The number of daily rolling log files to keep; older ones are deleted at start-up and
+# then hourly. Defaults to 30. `0` keeps every file (the disk usage is then unbounded).
+# rolling_log_max_files = 30
 
 # Enable metering in addition to tracing when telemetry is enabled
 # enable_metering = false

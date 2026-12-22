@@ -62,6 +62,7 @@ hash chain as ordinary KMIP events, with `user` set to `"server"`.
 | `audit:size-cap-reached`     | The file backend's `--audit-file-max-size-bytes` cap was reached.                       | `Failure`                                    | `null`                                                                                             |
 | `audit:torn-write-recovered` | File backend only: an incomplete trailing row was found and discarded after an ungraceful restart. | `Success`                         | `bytes_discarded` and `offset` of the discarded fragment.                                          |
 | `audit:reanchor`             | The KMS started a fresh chain after finding the previous one corrupted (seal-and-roll). | `Success`                                    | `reason` (see [Reanchor reasons](#reanchor-reasons)) plus backend-specific evidence fields, described in [File backend](./audit-file-backend.md#startup-and-recovery) and [PostgreSQL backend](./audit-postgresql-backend.md#startup-and-recovery). |
+| `expiry:object-expiring`     | The expiry alert job found an object about to expire: one event per `object_expiring` log line, on each node and each check. | `Success`                      | JSON with `object_type`, `expiry_source`, `expires_at` and `days_left`, the same values as the log line. `object_uid` is the object. |
 
 ### Reanchor reasons
 

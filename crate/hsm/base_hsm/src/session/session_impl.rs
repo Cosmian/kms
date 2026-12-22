@@ -3380,7 +3380,7 @@ impl Session {
     /// to interpret HSM-specific error codes (e.g. [`call_get_attributes`](Self::call_get_attributes)
     /// treats most non-`CKR_OK` codes as hard failures, while
     /// [`get_key_dates`](Self::get_key_dates) tolerates only `CKR_OBJECT_HANDLE_INVALID`).
-    fn raw_get_attributes(
+    pub(crate) fn raw_get_attributes(
         &self,
         key_handle: CK_OBJECT_HANDLE,
         template: &mut [CK_ATTRIBUTE],
@@ -3508,7 +3508,7 @@ impl Session {
     }
 
     /// Read the PKCS#11 usage attributes (`CKA_ENCRYPT`, `CKA_DECRYPT`, `CKA_SIGN`, `CKA_VERIFY`,
-    /// `CKA_WRAP`, `CKA_UNWRAP`) defined for the key class.
+    /// `CKA_WRAP`, `CKA_UNWRAP`, and `CKA_DERIVE` for AES keys) defined for the key class.
     /// Returns `None` for key types other than AES/RSA, for a vanished key, or when the HSM does
     /// not expose these attributes (`CKR_ATTRIBUTE_TYPE_INVALID`).
     fn get_key_usage(
@@ -3525,6 +3525,7 @@ impl Session {
                 (CKA_VERIFY, KeyUsageFlags::VERIFY),
                 (CKA_WRAP, KeyUsageFlags::WRAP),
                 (CKA_UNWRAP, KeyUsageFlags::UNWRAP),
+                (CKA_DERIVE, KeyUsageFlags::DERIVE),
             ],
             RsaPrivateKey => &[
                 (CKA_DECRYPT, KeyUsageFlags::DECRYPT),
@@ -4267,7 +4268,7 @@ impl Session {
     }
 
     /// Read a boolean attribute of an object; `None` when the HSM does not return it.
-    fn read_bool_attribute(
+    fn read_provenance_attribute(
         &self,
         object_handle: CK_OBJECT_HANDLE,
         attribute: pkcs11_sys::CK_ATTRIBUTE_TYPE,
@@ -4289,10 +4290,11 @@ impl Session {
     /// Returns an error if the HSM call fails or an attribute read cannot be completed.
     pub fn get_key_provenance(&self, object_handle: CK_OBJECT_HANDLE) -> HResult<KeyProvenance> {
         Ok(KeyProvenance {
-            sensitive: self.read_bool_attribute(object_handle, CKA_SENSITIVE)?,
-            extractable: self.read_bool_attribute(object_handle, CKA_EXTRACTABLE)?,
-            never_extractable: self.read_bool_attribute(object_handle, CKA_NEVER_EXTRACTABLE)?,
-            local: self.read_bool_attribute(object_handle, CKA_LOCAL)?,
+            sensitive: self.read_provenance_attribute(object_handle, CKA_SENSITIVE)?,
+            extractable: self.read_provenance_attribute(object_handle, CKA_EXTRACTABLE)?,
+            never_extractable: self
+                .read_provenance_attribute(object_handle, CKA_NEVER_EXTRACTABLE)?,
+            local: self.read_provenance_attribute(object_handle, CKA_LOCAL)?,
             local_is_reliable: self.hsm_capabilities.reports_key_local_attribute,
         })
     }

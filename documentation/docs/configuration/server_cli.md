@@ -45,6 +45,23 @@ Options:
           [env: KMS_REGION_ROLE=]
           [default: leader]
 
+      --region-id <REGION_ID>
+          Identifier of this node's region in a multi-region active-active deployment (letters,
+          digits, `.`, `_` and `-`, at most 64 characters). When set on a `leader` region, the
+          leader writes a claim to the replicated `parameters` table and refuses to start while
+          another region holds a claim younger than `region_leader_claim_ttl_minutes`: this
+          detects a second leader. Unset disables the check.
+
+          [env: KMS_REGION_ID=]
+
+      --region-leader-claim-ttl-minutes <REGION_LEADER_CLAIM_TTL_MINUTES>
+          How long, in minutes, the leader claim of another region blocks the start of a leader
+          in this region. The running leader refreshes its claim, so after a leader is lost the
+          claim expires this long after its last refresh. Only used when `region_id` is set.
+
+          [env: KMS_REGION_LEADER_CLAIM_TTL_MINUTES=]
+          [default: 5]
+
       --ms-dke-service-url <MS_DKE_SERVICE_URL>
           This setting enables the Microsoft Double Key Encryption service feature of this server.
 
@@ -584,7 +601,7 @@ Options:
           Product Name and Version of the EKMS to report in the /info endpoint
 
           [env: KMS_AZURE_EKM_PRODUCT=]
-          [default: "Cosmian KMS v5.30.0"]
+          [default: "Cosmian KMS v5.31.0"]
 
       --root-data-path <ROOT_DATA_PATH>
           The root folder where the KMS will store its data A relative path is taken relative to the user's HOME directory
@@ -647,6 +664,12 @@ Options:
           Defaults to `kms` if not set.
 
           [env: KMS_ROLLING_LOG_NAME=]
+
+      --rolling-log-max-files <ROLLING_LOG_MAX_FILES>
+          The number of daily rolling log files to keep; older ones are deleted at start-up and
+          then hourly. Defaults to 30. `0` keeps every file (the disk usage is then unbounded).
+
+          [env: KMS_ROLLING_LOG_MAX_FILES=]
 
       --enable-metering
           Enable metering in addition to tracing when telemetry is enabled
@@ -786,6 +809,20 @@ Options:
           objects table, which is expensive on very large databases.
           Set to 0 to disable both the startup seed and the periodic refresh.
           Default: 30.
+
+          [default: 30]
+
+      --expiry-alert-check-interval-secs <EXPIRY_ALERT_CHECK_INTERVAL_SECS>
+          Interval in seconds between background checks for objects about to expire.
+          Each check logs one WARN line per object (any type with a Deactivation Date,
+          and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+          The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+          Default: 86400 (daily).
+
+          [default: 86400]
+
+      --expiry-alert-horizon-days <EXPIRY_ALERT_HORIZON_DAYS>
+          Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
 
           [default: 30]
 

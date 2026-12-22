@@ -8,8 +8,8 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             ResponseMessage, ResponseMessageBatchItemVersioned,
         },
         kmip_types::{
-            Authentication, BatchErrorContinuationOption, Credential, CredentialType,
-            CredentialValue, CryptographicUsageMask, ErrorReason, MessageExtension,
+            AsynchronousIndicator, Authentication, BatchErrorContinuationOption, Credential,
+            CredentialType, CredentialValue, CryptographicUsageMask, ErrorReason, MessageExtension,
             ProtocolVersion, ResultStatusEnumeration,
         },
     },
@@ -498,4 +498,54 @@ fn test_hashed_password_credential_is_rejected_2_1_binary() {
         v21(&response, 0).result_reason,
         Some(ErrorReason::Feature_Not_Supported)
     );
+}
+
+#[test]
+fn test_asynchronous_indicator_mandatory_refused_with_unsupported_item_2_1_binary() {
+    log_init(option_env!("RUST_LOG"));
+    let mut ttlv = to_ttlv(&RequestMessage {
+        request_header: RequestMessageHeader {
+            asynchronous_indicator: Some(AsynchronousIndicator::Mandatory),
+            ..header(2, None)
+        },
+        batch_item: vec![item(query()), item(query())],
+    })
+    .expect("Failed to serialize request");
+    let TTLValue::Structure(children) = &mut ttlv.value else {
+        panic!("Expected RequestMessage structure");
+    };
+    let Some(TTLValue::Structure(second_item)) = children
+        .iter_mut()
+        .filter(|child| &*child.tag == "BatchItem")
+        .nth(1)
+        .map(|child| &mut child.value)
+    else {
+        panic!("Expected second BatchItem structure");
+    };
+    for child in second_item.iter_mut() {
+        if &*child.tag == "Operation" {
+            child.value = TTLValue::Enumeration(KmipEnumerationVariant {
+                value: 0x0000_001A, // Poll
+                name: "Poll".into(),
+            });
+        }
+    }
+    let response = send_bytes(&ttlv.to_bytes(KmipFlavor::Kmip2).expect("encode"));
+    assert_eq!(response.response_header.batch_count, 2);
+    assert_eq!(response.batch_item.len(), 2);
+    for (idx, expected_op) in [
+        (0, OperationEnumeration::Query),
+        (1, OperationEnumeration::Poll),
+    ] {
+        let batch_item = v21(&response, idx);
+        assert_eq!(batch_item.operation, Some(expected_op));
+        assert_eq!(
+            batch_item.result_status,
+            ResultStatusEnumeration::OperationFailed
+        );
+        assert_eq!(
+            batch_item.result_reason,
+            Some(ErrorReason::Feature_Not_Supported)
+        );
+    }
 }

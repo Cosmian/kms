@@ -64,17 +64,11 @@ generate_keys() {
     -keyout "${SAML_SSO_DIR}/saml-sp.key.pem" -out "${SAML_SSO_DIR}/saml-sp.cert.pem" 2>/dev/null
 }
 
-# Set the value of a key that already exists in a copied fixture; fails when the key is absent.
-set_toml_value() { # <file> <key> <already-quoted-value>
-  grep -qE "^$2 *= " "$1" || print_error "key '$2' missing in $1"
-  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
-}
-
 # Auth Verifier and KMS configs: copies of the test_data fixtures with this run's host and paths.
 # Keycloak realm: rendered from its template.
 write_configs() {
   local av_toml="${SAML_SSO_DIR}/auth_verifier.toml" kms_toml="${SAML_SSO_DIR}/kms.toml"
-  cp "${REPO_ROOT}/test_data/configs/auth_verifier/saml_sso.toml" "${av_toml}"
+  cp "${REPO_ROOT}/test_configs/auth_verifier/saml_sso.toml" "${av_toml}"
   set_toml_value "${av_toml}" host_name "\"${BIND_HOST}\""
   set_toml_value "${av_toml}" server_private_key "\"${SAML_SSO_DIR}/tls.key.pem\""
   set_toml_value "${av_toml}" server_certificate "\"${SAML_SSO_DIR}/tls.cert.pem\""
@@ -89,7 +83,7 @@ write_configs() {
     envsubst "\${PUBLIC_ORIGIN} \${SAML_REALM} \${SP_CERT}" \
     <"${SCRIPT_DIR}/keycloak-realm.json.tmpl" >"${SAML_SSO_DIR}/keycloak-realm.json"
 
-  cp "${REPO_ROOT}/test_data/configs/server/auth/saml_sso.toml" "${kms_toml}"
+  cp "${REPO_ROOT}/test_configs/server/auth/saml_sso.toml" "${kms_toml}"
   set_toml_value "${kms_toml}" hostname "\"${BIND_HOST}\""
   set_toml_value "${kms_toml}" sqlite_path "\"${SAML_SSO_DIR}/kms-data\""
   set_toml_value "${kms_toml}" auth_verifier_url "\"${AV_URL}\""

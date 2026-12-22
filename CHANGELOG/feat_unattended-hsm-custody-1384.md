@@ -1,6 +1,6 @@
 ## Security
 
-- Require HTTPS for remote Vault endpoints, allow HTTP only on loopback, and reject redirects on token-bearing Vault requests (COSMIAN-2026-086).
+- Require HTTPS for remote Vault endpoints, allow HTTP only on loopback, and reject redirects on token-bearing Vault requests (COSMIAN-2026-091).
 
 ## Features
 

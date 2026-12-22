@@ -221,10 +221,8 @@ pub(super) async fn test_hsm_kek_wrap_modes() -> KResult<()> {
 async fn export_unwrapped(kms: &Arc<KMS>, owner: &str, uid: &str) -> KResult<Object> {
     let request = Export {
         unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
-        key_format_type: None,
-        key_compression_type: None,
         key_wrap_type: Some(KeyWrapType::NotWrapped),
-        key_wrapping_specification: None,
+        ..Default::default()
     };
     Ok(kms.export(request, &UserId::from(owner)).await?.object)
 }
@@ -271,9 +269,6 @@ async fn export_wrapped(
 ) -> KResult<Object> {
     let request = Export {
         unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
-        key_format_type: None,
-        key_compression_type: None,
-        key_wrap_type: None,
         key_wrapping_specification: Some(KeyWrappingSpecification {
             wrapping_method: WrappingMethod::Encrypt,
             encryption_key_information: Some(EncryptionKeyInformation {
@@ -287,6 +282,7 @@ async fn export_wrapped(
             encoding_option: Some(EncodingOption::NoEncoding),
             ..Default::default()
         }),
+        ..Default::default()
     };
     Ok(kms.export(request, &UserId::from(owner)).await?.object)
 }

@@ -7,6 +7,7 @@ import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import type { Dayjs } from "dayjs";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
+import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 
 interface PgpKeyCreateFormData {
     keyId?: string;
@@ -121,6 +122,7 @@ const PgpKeyCreateForm: React.FC = () => {
                             <Checkbox>{t("pgpKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
                         <ValidityDateFields />
+                        <VendorAttributeFields />
 
                         <Form.Item
                             name="wrappingKeyId"

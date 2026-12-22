@@ -2,7 +2,7 @@
 # ============================================================================
 # test_ui_oidc.sh – TRUE end-to-end Playwright tests for the KMS Web UI OIDC
 # login flow against the real Auth0 IdP configured in
-# test_data/configs/server/test/auth_ui.toml (demo-kms.eu.auth0.com).
+# test_configs/server/test/auth_ui.toml (demo-kms.eu.auth0.com).
 #
 # Requires (skips cleanly if unset):
 #   OIDC_CLIENT_SECRET   Auth0 application client secret (server-side).
@@ -48,10 +48,6 @@ OIDC_LOGOUT_URL="${OIDC_LOGOUT_URL:-https://demo-kms.eu.auth0.com/v2/logout}"
 
 KMS_HOST="127.0.0.1"
 KMS_PORT="9998" # must match the Auth0-registered redirect URI
-
-run_pnpm() {
-  env -u LD_PRELOAD -u OPENSSL_CONF -u OPENSSL_MODULES pnpm "$@"
-}
 
 # ── 1. Build WASM ────────────────────────────────────────────────────────────
 echo "==> Building WASM (${VARIANT}, web target) …"

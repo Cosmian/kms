@@ -20,13 +20,13 @@ global mutexes or single-threaded database queues), we measure:
 
 ### Server worker count
 
-The KMS exposes a `--server-workers N` / `KMS_SERVER_WORKERS` configuration option that pins
+The KMS exposes a `--http-workers N` / `KMS_HTTP_WORKERS` configuration option that pins
 the number of actix-web OS threads. Setting it explicitly makes the bench deterministic regardless
 of the host's logical CPU count.
 
 ```toml
 # kms.toml  – leave unset to default to one thread per logical CPU
-# server_workers = 8
+# http_workers = 8
 ```
 
 ### Benchmark design
@@ -42,7 +42,7 @@ The `http_throughput` Criterion bench (located at
 
 For each worker count in `{1, 2, 4, 8}`:
 
-1. A fresh in-process KMS is started with `server_workers = N` and SQLite on `/dev/shm` (tmpfs).
+1. A fresh in-process KMS is started with `http_workers = N` and SQLite on `/dev/shm` (tmpfs).
 2. Cryptographic keys are pre-created (not timed).
 3. **16 concurrent** `reqwest` HTTP tasks are dispatched per Criterion iteration via
    `iter_custom + join_all`, so the server is always saturated.

@@ -1,45 +1,38 @@
 #!/usr/bin/env bash
-#MISE description="KMIPKit (Rust KMIP 2.1 client) live interop tests over binary TTLV + mTLS"
+#MISE description="KMIPKit verification battery (kmipkit-verify) against the local KMS: TTLV/TLS, TTLV/HTTPS, JSON/HTTPS, KMIP 2.0+2.1"
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="non-fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }
 #USAGE flag "-l --link <link>" env="LINK" help="Linkage type" default="static" {
 #USAGE   choices "static" "dynamic"
 #USAGE }
-#USAGE flag "--full" help="Run every KMIPKit live family (~2h; matrix runners fail on unsupported cases by design) instead of the fast gate"
 
-# Runs the external KMIPKit Rust client's live tests against a locally-built KMS
-# over binary KMIP 2.1 TTLV on a mutual-TLS socket (port 5696).
-#
-# Fast gate (default): the 20 single-operation `cosmian_kms_*` tests plus the
-# `lifecycle::` family. `--full` runs every live family (local only).
+# Runs the external KMIPKit verification battery (`kmipkit-verify`) against a locally-built KMS over
+# binary TTLV on a mutual-TLS socket, TTLV over HTTPS and JSON over HTTPS, for KMIP 2.0 and 2.1.
+# The battery exits 0 whatever the server supports. The task fails when the run cannot complete,
+# leaves objects on the server, or when a row marked OK (or FLEX) in
+# .mise/scripts/test/kmipkit/expected.tsv is no longer measured so (compare.sh). A fix that makes a
+# FAIL row pass is printed as IMPROVED: flip that row in expected.tsv in the same PR.
 
 set -euo pipefail
 
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_build.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/openssl.sh"
 
 kms_init_env "${usage_variant:-non-fips}" "${usage_link:-static}"
 setup_test_logging
 REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"
 [ "$VARIANT" = non-fips ] || skip_test "non-fips only"
-if [ "${CI:-}" != true ]; then
-  docker_ready || skip_test "Docker is not running"
-fi
 
-KMIPKIT_URL="https://github.com/vgarcia-gradiant/KMIPKit.git"
-# head of PR #56 (feature/KMIPKIT-0015-cosmian-kms-integration) of the deleted NeverWe1come/KMIPKit, mirrored by the fork above
-KMIPKIT_SHA="21fa97fc712aa5922d2bba12fa596f9dfd5be2e0"
-# same image as KMIPKit compose test-pki
-PKI_IMAGE="$(compose_image alpine-pki)"
-# hardcoded in KMIPKit's client()
-KMIP_PORT=5696
+KMIPKIT_URL="https://github.com/garaguv/KMIPKit.git"
+# main at 960bb2e5, the ref the KMIPKit author names for conformance runs (Cosmian/kms#1674); to bump, move the pin to a newer main or rust-v* tag SHA
+KMIPKIT_SHA="960bb2e5521118bae3a589826212e1aa2f9421a9"
 
-require_cmd docker
 require_cmd git
 require_cmd cargo
-require_cmd lsof
+require_cmd openssl
 
 _TMP_DIR=""
 cleanup() {
@@ -47,10 +40,6 @@ cleanup() {
   [ -n "${_TMP_DIR}" ] && rm -rf "${_TMP_DIR}" 2>/dev/null || true
 }
 trap cleanup EXIT
-
-if wait_for_port 127.0.0.1 "${KMIP_PORT}" 0; then
-  print_error "port ${KMIP_PORT} is already in use; KMIPKit cannot target another port"
-fi
 
 _TMP_DIR=$(mktemp -d /tmp/kmipkit-XXXXXX)
 KMIPKIT_DIR="${_TMP_DIR}/kmipkit"
@@ -60,25 +49,25 @@ mkdir -p "${KMIPKIT_DIR}" "${CERTS_DIR}"
 print_status "Fetching KMIPKit ${KMIPKIT_SHA}..."
 git -C "${KMIPKIT_DIR}" init -q
 git -C "${KMIPKIT_DIR}" remote add origin "${KMIPKIT_URL}"
-git -C "${KMIPKIT_DIR}" fetch -q --depth 1 origin "${KMIPKIT_SHA}"
+# The pinned revision comes from a repository we do not own. An unreachable source is an
+# environment fault, not a defect of the KMS: skip, loudly.
+if ! git -C "${KMIPKIT_DIR}" fetch -q --depth 1 origin "${KMIPKIT_SHA}"; then
+  skip_test "KMIPKit ${KMIPKIT_SHA} is not fetchable from ${KMIPKIT_URL}"
+fi
 git -C "${KMIPKIT_DIR}" checkout -q FETCH_HEAD
 
-# Fixes in the pinned KMIPKit tests: Sign/Verify usage masks, Sensitive tag (0x420120, not IV Length 0x4200CD), wrapped key-pair targets default to the row algorithm.
-git -C "${KMIPKIT_DIR}" apply --unidiff-zero "${REPO_ROOT}/.mise/scripts/kmipkit-fixes.patch"
-
 print_status "Generating mTLS PKI with KMIPKit's generator..."
-# Container files are root-owned with mode 600: chown them back to the caller.
-docker run --rm -v "${CERTS_DIR}:/output" -v "${KMIPKIT_DIR}/tests/integration/cosmian:/scripts:ro" \
-  "${PKI_IMAGE}" sh -c "sh /scripts/generate-pki.sh && chown -R $(id -u):$(id -g) /output"
+sh "${KMIPKIT_DIR}/verifications/cosmian/certs.sh" "${CERTS_DIR}"
 
 print_status "Building KMS server (${VARIANT})..."
 kms_build_server "${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"}"
 
 HTTP_PORT=$(kms_pick_free_port)
+KMIP_PORT=$(kms_pick_free_port)
 KMS_CONF="${_TMP_DIR}/kms.toml"
 KMS_LOG_FILE="${_TMP_DIR}/kms.log"
 cat >"${KMS_CONF}" <<TOML
-default_username = "kmipkit-integration"
+default_username = "admin"
 
 [db]
 database_type  = "sqlite"
@@ -90,12 +79,12 @@ hostname = "127.0.0.1"
 port     = ${HTTP_PORT}
 
 [tls]
-tls_cert_file        = "${CERTS_DIR}/server/server.crt"
-tls_key_file         = "${CERTS_DIR}/server/server.key"
-clients_ca_cert_file = "${CERTS_DIR}/server/clients-ca.crt"
+tls_cert_file        = "${CERTS_DIR}/server.crt"
+tls_key_file         = "${CERTS_DIR}/server.key"
+clients_ca_cert_file = "${CERTS_DIR}/ca.crt"
 
 [roles]
-crypto_officer_users            = ["kmipkit-integration-client"]
+crypto_officer_users            = ["kmipkit"]
 crypto_officer_require_ceremony = false
 
 [socket_server]
@@ -108,40 +97,41 @@ rust_log    = "warn,cosmian_kms_server=info"
 ansi_colors = false
 TOML
 
-print_status "Starting KMS (binary KMIP + mTLS on port ${KMIP_PORT})..."
+print_status "Starting KMS (binary KMIP + mTLS on port ${KMIP_PORT}, HTTPS on ${HTTP_PORT})..."
 "$(get_kms_bin)" --config "${KMS_CONF}" >"${KMS_LOG_FILE}" 2>&1 &
 # shellcheck disable=SC2034 # read by kms_stop in .mise/lib/kms_server.sh
 KMS_PID=$!
-if ! wait_for_port 127.0.0.1 "${KMIP_PORT}" 120; then
-  tail -n 100 "${KMS_LOG_FILE}" || true
-  print_error "KMS KMIP socket did not open on ${KMIP_PORT}"
-fi
+for _port in "${KMIP_PORT}" "${HTTP_PORT}"; do
+  if ! wait_for_port 127.0.0.1 "${_port}" 120; then
+    tail -n 100 "${KMS_LOG_FILE}" || true
+    print_error "KMS did not open port ${_port}"
+  fi
+done
 
-# KMIPKit hardcodes 127.0.0.1:${KMIP_PORT}: make sure the listener is our freshly built
-# local binary (not a released/containerised KMS that grabbed the port instead).
-_listener_pid=$(lsof -nP -iTCP:"${KMIP_PORT}" -sTCP:LISTEN -t 2>/dev/null | sort -u | tr '\n' ' ')
-if [ "${_listener_pid% }" != "${KMS_PID}" ] || ! kill -0 "${KMS_PID}" 2>/dev/null; then
-  tail -n 100 "${KMS_LOG_FILE}" || true
-  print_error "port ${KMIP_PORT} is not served by the local KMS (pid ${KMS_PID}; listener: ${_listener_pid:-none})"
-fi
-print_info "KMIPKit targets local KMS $("$(get_kms_bin)" --version 2>&1 | head -n1) (pid ${KMS_PID})"
+REPORT_DIR="$(get_cargo_target_dir)/kmipkit-report"
+rm -rf "${REPORT_DIR}"
+mkdir -p "${REPORT_DIR}"
 
-TEST_FILTERS=(cosmian_kms_ lifecycle::)
-if [ "${usage_full:-false}" = "true" ]; then
-  TEST_FILTERS=()
-fi
-# Known mismatch, not a server bug: #1317 makes Revoke follow the KMIP 2.1 state table, and an Opaque Object stays
-# Pre-Active (Activate rejects it), so the pinned fixture's Revoke of a fresh one gets Wrong Key Lifecycle State.
-SKIP_CASES=(--skip lifecycle::cosmian_528_revoke_opaqueobject)
+# KMIPKit skips the TLS rows its OpenSSL lacks (X25519MLKEM768 needs >= 3.5): link this workspace's
+# OpenSSL so the result does not depend on the runner's system OpenSSL.
+openssl_non_fips_prefix
 
-print_status "Running KMIPKit live tests..."
+print_status "Running kmipkit-verify..."
 if ! (cd "${KMIPKIT_DIR}" &&
   RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "${REPO_ROOT}/rust-toolchain.toml")" \
   CARGO_TARGET_DIR="$(get_cargo_target_dir)/kmipkit" \
-  KMIPKIT_COSMIAN_CERT_DIR="${CERTS_DIR}" \
-    cargo test --locked -p kmipkit-client --test cosmian_kms -- --ignored --test-threads=1 \
-    "${TEST_FILTERS[@]+"${TEST_FILTERS[@]}"}" "${SKIP_CASES[@]}"); then
+  OPENSSL_DIR="${OPENSSL_NON_FIPS_PREFIX}" OPENSSL_STATIC=1 \
+    cargo run --locked --release -p kmipkit-verify -- \
+    --host 127.0.0.1 --server-name localhost --tls-port "${KMIP_PORT}" --https-port "${HTTP_PORT}" \
+    --ca "${CERTS_DIR}/ca.crt" --cert "${CERTS_DIR}/client.crt" --key "${CERTS_DIR}/client.key" \
+    --transports ttlv-tls,ttlv-https,json-https --versions 2.0,2.1 --vendor cosmian \
+    --claims verifications/claims/cosmian-kms-5.30.0.claims \
+    --name cosmian-kms-local --output "${REPORT_DIR}"); then
   tail -n 100 "${KMS_LOG_FILE}" || true
-  print_error "KMIPKit live tests failed"
+  print_error "kmipkit-verify failed"
 fi
-print_success "KMIPKit live tests passed"
+sed -n '/^| Configuration |/,/^| \*\*Total/p' "${REPORT_DIR}/cosmian-kms-local-results.md"
+print_status "KMIPKit verification report: ${REPORT_DIR}/cosmian-kms-local-results.md"
+bash "${REPO_ROOT}/.mise/scripts/test/kmipkit/compare.sh" \
+  "${REPORT_DIR}/cosmian-kms-local-results.md" "${REPO_ROOT}/.mise/scripts/test/kmipkit/expected.tsv"
+print_success "KMIPKit results match the expected baseline"

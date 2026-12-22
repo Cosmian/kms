@@ -17,7 +17,7 @@ use cosmian_kms_server_database::reexport::{
             },
             kmip_types::{BlockCipherMode, ErrorReason, ProtocolVersion},
         },
-        kmip_1_4::kmip_attributes::Attribute as Kmip14Attribute,
+        kmip_1_4::{kmip_attributes::Attribute as Kmip14Attribute, kmip_types::ResultReason},
         ttlv::{
             KmipEnumerationVariant, KmipFlavor, TTLV, TTLValue, UNKNOWN_ENUMERATION, UNKNOWN_TAG,
             to_ttlv,
@@ -810,6 +810,68 @@ mod tests {
     }
 
     #[test]
+    fn kmip1_result_reasons_are_mapped_to_the_client_minor_version() {
+        use cosmian_kmip::kmip_1_4::kmip_types::ResultReason as R;
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::Sensitive, 3),
+            R::PermissionDenied
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::Sensitive, 4),
+            R::Sensitive
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::ObjectAlreadyExists, 3),
+            R::InvalidField
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::KeyValueNotPresent, 1),
+            R::IllegalOperation
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::KeyValueNotPresent, 2),
+            R::KeyValueNotPresent
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::EncodingOptionError, 0),
+            R::InvalidField
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::EncodingOptionError, 1),
+            R::EncodingOptionError
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::ItemNotFound, 0),
+            R::ItemNotFound
+        );
+    }
+
+    #[test]
+    fn kmip1_query_operations_are_gated_by_minor_version() {
+        use cosmian_kmip::kmip_1_4::kmip_types::OperationEnumeration as Op;
+        assert_eq!(
+            super::kmip1_minor_version_introduced_operation(Op::Create),
+            0
+        );
+        assert_eq!(
+            super::kmip1_minor_version_introduced_operation(Op::DiscoverVersions),
+            1
+        );
+        assert_eq!(
+            super::kmip1_minor_version_introduced_operation(Op::Encrypt),
+            2
+        );
+        assert_eq!(
+            super::kmip1_minor_version_introduced_operation(Op::CreateSplitKey),
+            2
+        );
+        assert_eq!(
+            super::kmip1_minor_version_introduced_operation(Op::Import),
+            4
+        );
+    }
+
+    #[test]
     fn json_error_response_preserves_protocol_reason() {
         let (reason, message) = super::kmip_error_response_fields(&super::KmsError::Kmip21Error(
             cosmian_kmip::kmip_0::kmip_types::ErrorReason::Unsupported_Protocol_Version,
@@ -1131,17 +1193,8 @@ mod tests {
                         protocol_version_major: 2,
                         protocol_version_minor: 1,
                     },
-                    maximum_response_size: None,
-                    client_correlation_value: None,
-                    server_correlation_value: None,
-                    asynchronous_indicator: None,
-                    attestation_capable_indicator: None,
-                    attestation_type: None,
-                    authentication: None,
-                    batch_error_continuation_option: None,
-                    batch_order_option: None,
-                    time_stamp: None,
                     batch_count: 1,
+                    ..Default::default()
                 },
                 batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
                     RequestMessageBatchItem::new(Operation::Create(Box::new(Create {
@@ -1216,17 +1269,8 @@ mod tests {
                     protocol_version_major: 2,
                     protocol_version_minor: 1,
                 },
-                maximum_response_size: None,
-                client_correlation_value: None,
-                server_correlation_value: None,
-                asynchronous_indicator: None,
-                attestation_capable_indicator: None,
-                attestation_type: None,
-                authentication: None,
-                batch_error_continuation_option: None,
-                batch_order_option: None,
-                time_stamp: None,
                 batch_count: 1,
+                ..Default::default()
             },
             batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
                 RequestMessageBatchItem::new(Operation::GetAttributes(GetAttributes {
@@ -1278,6 +1322,90 @@ mod tests {
 
         Ok(())
     }
+
+    #[tokio::test]
+    async fn handle_ttlv_strips_2_0_request_message_but_keeps_bare_2_1_operation()
+    -> crate::result::KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_0::kmip_messages::{
+                RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+            },
+            kmip_2_1::{
+                kmip_attributes::Attributes,
+                kmip_messages::RequestMessageBatchItem,
+                kmip_objects::ObjectType,
+                kmip_operations::{Create, GetAttributes, GetAttributesResponse, Operation},
+                kmip_types::{CryptographicAlgorithm, RotateName, UniqueIdentifier},
+            },
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = crate::middlewares::UserId::from("handle-ttlv-20@example.com");
+        let uid = format!("ttlv-20-{}", uuid::Uuid::new_v4().simple());
+        kms.create(
+            Create {
+                object_type: ObjectType::SymmetricKey,
+                attributes: Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(256),
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                    rotate_name: Some(RotateName::text(&uid)),
+                    ..Attributes::default()
+                },
+                protection_storage_masks: None,
+            },
+            &user,
+        )
+        .await?;
+
+        let req_20 = RequestMessage {
+            request_header: RequestMessageHeader {
+                protocol_version: cosmian_kmip::kmip_0::kmip_types::ProtocolVersion {
+                    protocol_version_major: 2,
+                    protocol_version_minor: 0,
+                },
+                batch_count: 1,
+                ..Default::default()
+            },
+            batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
+                RequestMessageBatchItem::new(Operation::GetAttributes(GetAttributes {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                    attribute_reference: None,
+                })),
+            ))],
+        };
+        let resp_20_ttlv = super::handle_ttlv(&kms, super::to_ttlv(&req_20)?, &user, 2, 1).await?;
+        let resp_20: ResponseMessage = cosmian_kmip::ttlv::from_ttlv(&resp_20_ttlv)?;
+        let Some(ResponseMessageBatchItemVersioned::V21(batch_item)) = resp_20.batch_item.first()
+        else {
+            return Err(super::KmsError::Default(
+                "expected V21 batch item".to_owned(),
+            ));
+        };
+        let Some(Operation::GetAttributesResponse(ga_20)) = &batch_item.response_payload else {
+            return Err(super::KmsError::Default(
+                "expected GetAttributesResponse".to_owned(),
+            ));
+        };
+        if ga_20.attributes.rotate_name.is_some() || ga_20.attributes.rotate_generation.is_some() {
+            return Err(super::KmsError::Default(
+                "2.0 RequestMessage on /kmip/2_1 leaked Rotate* attributes".to_owned(),
+            ));
+        }
+
+        let bare_ttlv = super::to_ttlv(&GetAttributes {
+            unique_identifier: Some(UniqueIdentifier::TextString(uid)),
+            attribute_reference: None,
+        })?;
+        let bare_resp_ttlv = super::handle_ttlv(&kms, bare_ttlv, &user, 2, 1).await?;
+        let bare_resp: GetAttributesResponse = cosmian_kmip::ttlv::from_ttlv(&bare_resp_ttlv)?;
+        if bare_resp.attributes.rotate_name.is_none() {
+            return Err(super::KmsError::Default(
+                "bare /kmip/2_1 operation unexpectedly stripped RotateName".to_owned(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1303,11 +1431,18 @@ mod local_tests {
     }
 }
 
-/// Perform response tweaks for KMIP 1.1 and 1.2 since we only support structures for KMIP 1.4 and 2.1
+/// KMIP 1.x response shaping: only fields and values defined by the client's minor version
+/// (structures are only implemented for KMIP 1.4 and 2.1).
 fn perform_response_tweaks(response: &mut ResponseMessage, major: i32, minor: i32) {
-    if major == 1 && minor <= 2 {
+    if major != 1 {
+        return;
+    }
+    // The Authenticated Encryption Tag field exists only from KMIP 1.4 (§2.1.23).
+    if minor <= 3 {
         append_auth_tag_to_encrypt_response(response);
-        // Located Items was introduced in KMIP 1.3
+    }
+    // Located Items was introduced in KMIP 1.3
+    if minor <= 2 {
         for item in &mut response.batch_item {
             if let ResponseMessageBatchItemVersioned::V14(item) = item
                 && let Some(cosmian_kmip::kmip_1_4::kmip_operations::Operation::LocateResponse(
@@ -1318,17 +1453,17 @@ fn perform_response_tweaks(response: &mut ResponseMessage, major: i32, minor: i3
             }
         }
     }
-    if major == 1 {
-        strip_asymmetric_key_value_attributes(response);
-        strip_kmip1_version_unsupported_attrs(response, minor);
-    }
-    if major == 1 && minor == 0 {
+    strip_asymmetric_key_value_attributes(response);
+    strip_kmip1_version_unsupported_attrs(response, minor);
+    filter_kmip1_query_response(response, minor);
+    map_kmip1_result_reasons(response, minor);
+    if minor == 0 {
         strip_kmip_10_initial_date(response);
     }
 }
 
-/// KMIP 1.1/1.2: concatenate the AE tag into the Encrypt response `data` field,
-/// because those versions have no dedicated `authenticated_encryption_tag` field.
+/// KMIP 1.0–1.3: concatenate the AE tag into the Encrypt response `data` field,
+/// because those versions have no dedicated `authenticated_encryption_tag` field (added in 1.4).
 fn append_auth_tag_to_encrypt_response(response: &mut ResponseMessage) {
     use cosmian_kmip::kmip_1_4::kmip_operations::Operation::EncryptResponse;
     for batch_item in &mut response.batch_item {
@@ -1340,6 +1475,83 @@ fn append_auth_tag_to_encrypt_response(response: &mut ResponseMessage) {
             && let Some(data) = resp.data.as_mut()
         {
             data.extend_from_slice(&auth_tag);
+        }
+    }
+}
+
+/// Minimum KMIP 1.x *minor* version whose Operation Enumeration defines `operation`
+/// (KMIP 1.1 added Re-key Key Pair and Discover Versions; 1.2 the cryptographic, RNG and
+/// split-key operations; 1.4 Import and Export).
+const fn kmip1_minor_version_introduced_operation(
+    operation: cosmian_kmip::kmip_1_4::kmip_types::OperationEnumeration,
+) -> i32 {
+    use cosmian_kmip::kmip_1_4::kmip_types::OperationEnumeration as Op;
+    match operation {
+        Op::ReKeyKeyPair | Op::DiscoverVersions => 1,
+        Op::Encrypt
+        | Op::Decrypt
+        | Op::Sign
+        | Op::SignatureVerify
+        | Op::MAC
+        | Op::MACVerify
+        | Op::RNGRetrieve
+        | Op::RNGSeed
+        | Op::Hash
+        | Op::CreateSplitKey
+        | Op::JoinSplitKey => 2,
+        Op::Import | Op::Export => 4,
+        _ => 0,
+    }
+}
+
+/// KMIP 1.x: drop the Query operations and object types (PGP Key: 1.2) that the client's
+/// minor version does not define.
+fn filter_kmip1_query_response(response: &mut ResponseMessage, minor: i32) {
+    use cosmian_kmip::kmip_1_4::{
+        kmip_operations::Operation::QueryResponse, kmip_types::ObjectType,
+    };
+    for batch_item in &mut response.batch_item {
+        let ResponseMessageBatchItemVersioned::V14(item) = batch_item else {
+            continue;
+        };
+        let Some(QueryResponse(query)) = item.response_payload.as_mut() else {
+            continue;
+        };
+        if let Some(operations) = query.operation.as_mut() {
+            operations.retain(|op| kmip1_minor_version_introduced_operation(*op) <= minor);
+        }
+        if minor < 2
+            && let Some(object_types) = query.object_type.as_mut()
+        {
+            object_types.retain(|ot| !matches!(ot, ObjectType::PGPKey));
+        }
+    }
+}
+
+/// KMIP 1.x: the closest KMIP 1.0 Result Reason for a value the client's minor version does not
+/// define (Result Reason Enumeration: 1.1 added Encoding Option Error; 1.2 Key Value Not Present,
+/// Attestation Required/Failed; 1.4 Sensitive, Not Extractable, Object Already Exists).
+const fn kmip1_result_reason_for_minor(reason: ResultReason, minor: i32) -> ResultReason {
+    match reason {
+        ResultReason::EncodingOptionError if minor < 1 => ResultReason::InvalidField,
+        ResultReason::KeyValueNotPresent if minor < 2 => ResultReason::IllegalOperation,
+        ResultReason::AttestationRequired | ResultReason::AttestationFailed if minor < 2 => {
+            ResultReason::AuthenticationNotSuccessful
+        }
+        ResultReason::Sensitive | ResultReason::NotExtractable if minor < 4 => {
+            ResultReason::PermissionDenied
+        }
+        ResultReason::ObjectAlreadyExists if minor < 4 => ResultReason::InvalidField,
+        other => other,
+    }
+}
+
+fn map_kmip1_result_reasons(response: &mut ResponseMessage, minor: i32) {
+    for batch_item in &mut response.batch_item {
+        if let ResponseMessageBatchItemVersioned::V14(item) = batch_item
+            && let Some(reason) = item.result_reason.as_mut()
+        {
+            *reason = kmip1_result_reason_for_minor(*reason, minor);
         }
     }
 }
@@ -1486,9 +1698,10 @@ fn retain_kmip1_response_attributes(
     }
 }
 
-/// Perform response tweaks for KMIP 1.1 and 1.2 since we only support structures for KMIP 1.4 and 2.1
+/// KMIP 1.0–1.3 have no Authenticated Encryption Tag field: split the tag off the end of the
+/// Decrypt `Data`.
 fn perform_request_tweaks(request: &mut DecodedRequestMessage, major: i32, minor: i32) {
-    if major == 1 && minor <= 2 {
+    if major == 1 && minor <= 3 {
         for batch_item in &mut request.batch_item {
             let BatchItemInput::Item(item) = batch_item else {
                 continue;
@@ -1499,6 +1712,11 @@ fn perform_request_tweaks(request: &mut DecodedRequestMessage, major: i32, minor
             if let cosmian_kmip::kmip_1_4::kmip_operations::Operation::Decrypt(decrypt) =
                 &mut item.request_payload
             {
+                // The AES-GCM default below predates KMIP 1.3; a 1.3 Decrypt without parameters
+                // (ECB/CBC, OASIS CS-BC-M-*-13) must keep its whole Data.
+                if minor == 3 && decrypt.cryptographic_parameters.is_none() {
+                    continue;
+                }
                 let cryptographic_parameters =
                     decrypt.cryptographic_parameters.clone().unwrap_or_else(|| {
                         cosmian_kmip::kmip_1_4::kmip_data_structures::CryptographicParameters {
@@ -1529,6 +1747,7 @@ fn perform_request_tweaks(request: &mut DecodedRequestMessage, major: i32, minor
                         }
                     };
                     if len > 0
+                        && decrypt.authenticated_encryption_tag.is_none()
                         && let Some(data) = &mut decrypt.data
                         && data.len() >= len
                     {

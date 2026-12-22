@@ -399,9 +399,7 @@ async fn test_bind_stored_objects_skips_destroyed_objects() -> KResult<()> {
     kms.destroy(
         Destroy {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-            expected_object_type: None,
-            cascade: false,
-            remove: false,
+            ..Default::default()
         },
         &owner,
     )

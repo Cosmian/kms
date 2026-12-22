@@ -1,0 +1,30 @@
+{
+  "tag": "GetAttributes",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key0_id}}"
+    },
+    {
+      "tag": "AttributeName",
+      "type": "TextString",
+      "value": "State"
+    },
+    {
+      "tag": "AttributeName",
+      "type": "TextString",
+      "value": "Activation Date"
+    },
+    {
+      "tag": "AttributeName",
+      "type": "TextString",
+      "value": "Protect Stop Date"
+    },
+    {
+      "tag": "AttributeName",
+      "type": "TextString",
+      "value": "Deactivation Date"
+    }
+  ]
+}

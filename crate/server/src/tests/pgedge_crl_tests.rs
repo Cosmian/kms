@@ -49,7 +49,11 @@ async fn make_pgedge_kms(pg_url: &str, region_role: RegionRole) -> KResult<Arc<K
 }
 
 /// Poll until `kms.get(...)` for `uid` succeeds (object has replicated), or time out.
-async fn wait_for_object_replication(kms: &Arc<KMS>, owner: &UserId, uid: &str) -> KResult<()> {
+pub(super) async fn wait_for_object_replication(
+    kms: &Arc<KMS>,
+    owner: &UserId,
+    uid: &str,
+) -> KResult<()> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         let ok = kms

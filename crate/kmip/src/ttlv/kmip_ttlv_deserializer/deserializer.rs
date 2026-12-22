@@ -20,6 +20,7 @@ use crate::{
             offset_date_time_deserializer::OffsetDateTimeDeserializer, peek_structure_child,
             untagged_enum_walker::UntaggedEnumWalker,
         },
+        normalize_locate_date_ranges,
         tags::BYTE_LIKE_TAGS,
     },
 };
@@ -36,7 +37,8 @@ where
     T: Deserialize<'a>,
 {
     trace!("from_ttlv: {s:?}");
-    let mut deserializer = TtlvDeserializer::from_ttlv(s);
+    let s = normalize_locate_date_ranges(s)?;
+    let mut deserializer = TtlvDeserializer::from_ttlv(&s);
     T::deserialize(&mut deserializer)
 }
 
@@ -123,6 +125,19 @@ impl<'a> TtlvDeserializer<'a> {
     }
 }
 
+/// Tags whose value is a KMIP 2.1 Unique Identifier (Text String, Enumeration or Integer).
+fn is_unique_identifier_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "UniqueIdentifier"
+            | "LinkedObjectIdentifier"
+            | "PrivateKeyUniqueIdentifier"
+            | "PublicKeyUniqueIdentifier"
+            | "CertificateRequestUniqueIdentifier"
+            | "ReplacedUniqueIdentifier"
+    )
+}
+
 impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
     type Error = TtlvError;
 
@@ -187,15 +202,13 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
                     at_root: RwLock::new(false),
                 }))
             }
-            // A Linked Object Identifier is a Text String, an Enumeration or an Integer (KMIP 2.1
-            // Unique Identifier encodings). The untagged enum cannot tell them apart from what
-            // `deserialize_any` offers: an Integer is an index (possibly negative), never an
-            // enumeration code, and a named Enumeration is not a Text String.
-            TTLValue::Integer(v) if element.tag == "LinkedObjectIdentifier" => {
-                visitor.visit_i32(*v)
-            }
+            // A Unique Identifier is a Text String, an Enumeration or an Integer (KMIP 2.1
+            // §4.58). The untagged enum cannot tell them apart from what `deserialize_any`
+            // offers: an Integer is an index (possibly negative), never an enumeration code,
+            // and a named Enumeration (e.g. `IDPlaceholder`) is not a Text String.
+            TTLValue::Integer(v) if is_unique_identifier_tag(&element.tag) => visitor.visit_i32(*v),
             TTLValue::Enumeration(e)
-                if element.tag == "LinkedObjectIdentifier" && !e.name.is_empty() =>
+                if is_unique_identifier_tag(&element.tag) && !e.name.is_empty() =>
             {
                 use std::str::FromStr;
                 type Designator = kmip_2_1::kmip_types::UniqueIdentifierEnumeration;

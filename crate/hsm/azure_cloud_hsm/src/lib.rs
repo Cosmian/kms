@@ -49,3 +49,23 @@ impl HsmProvider for AzureCloudHsmCapabilityProvider {
 
 /// Azure Cloud HSM is supported by the generic `BaseHsm` implementation.
 pub type AzureCloudHsm = cosmian_kms_base_hsm::BaseHsm<AzureCloudHsmCapabilityProvider>;
+
+#[cfg(test)]
+mod key_distribution_status_tests {
+    use cosmian_kms_base_hsm::hsm_capabilities::HsmProvider;
+
+    use super::AzureCloudHsmCapabilityProvider;
+
+    /// Key distribution is validated on Kryoptic and Proteccio only. This model has not been
+    /// measured, so it stays disabled (fail closed) and the KMS refuses it. Enable it only after
+    /// `tests_shared::key_distribution_matches_capability` reports it as working on the hardware.
+    #[test]
+    fn key_distribution_is_disabled_until_validated() {
+        assert!(
+            !AzureCloudHsmCapabilityProvider::capabilities()
+                .key_distribution
+                .supports_key_templates,
+            "Azure Cloud HSM must keep key distribution disabled until it is validated on hardware"
+        );
+    }
+}

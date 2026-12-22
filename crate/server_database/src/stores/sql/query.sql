@@ -75,6 +75,22 @@ CREATE TABLE IF NOT EXISTS tags (
         UNIQUE (id, tag)
 );
 
+-- Generic attribute index: one row per leaf of an object's attributes (see
+-- stores/attribute_index.rs). `inst` correlates the leaves of one multi-instance attribute;
+-- the `_version` row records the `objects.version` the rows were derived from.
+-- name: create-table-object_attributes
+CREATE TABLE IF NOT EXISTS object_attributes (
+        id VARCHAR(128) NOT NULL,
+        name VARCHAR(255) NOT NULL,
+        inst INTEGER NOT NULL,
+        value VARCHAR(191) NOT NULL,
+        num BIGINT,
+        CONSTRAINT object_attributes_pkey PRIMARY KEY (id, name, inst, value)
+);
+
+-- name: clean-table-object_attributes
+DELETE FROM object_attributes;
+
 -- name: clean-table-objects
 DELETE FROM objects;
 
@@ -199,6 +215,59 @@ CREATE INDEX IF NOT EXISTS idx_objects_wrapping_key_id ON objects (wrapping_key_
 -- name: create-index-tags-tag-id
 CREATE INDEX IF NOT EXISTS idx_tags_tag_id ON tags (tag, id);
 
+-- PostgreSQL (>= 12) orders B-tree entries with equal keys by heap TID, so a new object appends to
+-- the last leaf of each (name, value) instead of landing at its random UUID; `INCLUDE (id)` keeps
+-- Locate index-only (#1777). SQLite and MySQL override both queries.
+-- name: create-index-object_attributes-lookup
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_value ON object_attributes (name, value) INCLUDE (id);
+
+-- name: create-index-object_attributes-range
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_num ON object_attributes (name, num) INCLUDE (id) WHERE num IS NOT NULL;
+
+-- Attribute indexes created by a development build before they used INCLUDE (id).
+-- name: select-object-attributes-indexes-without-include
+SELECT indexname FROM pg_indexes
+WHERE schemaname = current_schema() AND tablename = 'object_attributes'
+  AND indexname IN ('idx_object_attributes_name_value', 'idx_object_attributes_name_num')
+  AND indexdef NOT LIKE '%INCLUDE%';
+
+-- name: drop-index-object_attributes-lookup
+DROP INDEX IF EXISTS idx_object_attributes_name_value;
+
+-- name: drop-index-object_attributes-range
+DROP INDEX IF EXISTS idx_object_attributes_name_num;
+
+-- name: insert-object-attribute
+INSERT INTO object_attributes (id, name, inst, value, num) VALUES ($1, $2, $3, $4, $5);
+
+-- name: insert-object-attributes-unnest
+INSERT INTO object_attributes (id, name, inst, value, num)
+SELECT $1::text, n, i, v, x FROM UNNEST($2::text[], $3::int[], $4::text[], $5::bigint[]) AS t(n, i, v, x)
+UNION ALL SELECT id, '_version', 0, '', version FROM objects WHERE id = $1;
+
+-- name: insert-object-attributes-version-marker
+INSERT INTO object_attributes (id, name, inst, value, num)
+SELECT id, '_version', 0, '', version FROM objects WHERE id = $1;
+
+-- name: delete-object-attributes
+DELETE FROM object_attributes WHERE id = $1;
+
+-- NOT EXISTS, not NOT IN: PostgreSQL stops hashing the NOT IN subquery beyond work_mem, which
+-- makes the purge quadratic on large databases.
+-- name: purge-orphan-object-attributes
+DELETE FROM object_attributes WHERE NOT EXISTS (SELECT 1 FROM objects o WHERE o.id = object_attributes.id);
+
+-- name: select-objects-attribute-index-stale
+SELECT o.id, o.attributes, o.version
+FROM objects o
+LEFT JOIN object_attributes m ON m.id = o.id AND m.name = '_version'
+WHERE (m.id IS NULL OR m.num <> o.version) AND o.id > $1
+ORDER BY o.id
+LIMIT $2;
+
+-- name: select-object-version-for-update
+SELECT version FROM objects WHERE id = $1 FOR UPDATE;
+
 -- name: create-index-objects-rotate-lookup
 CREATE INDEX IF NOT EXISTS idx_objects_rotate_name ON objects ((attributes ->> 'RotateName'), owner) WHERE (attributes ->> 'RotateName') IS NOT NULL;
 
@@ -247,9 +316,10 @@ CREATE TABLE IF NOT EXISTS crypto_officer_activations (
         revoked_by VARCHAR(255)
 );
 
+-- Random id: every node has its own identity sequence and Spock does not replicate sequences (#1762).
 -- name: insert-crypto-officer-activation
-INSERT INTO crypto_officer_activations (sealed_record, activated_by)
-        VALUES ($1, $2);
+INSERT INTO crypto_officer_activations (id, sealed_record, activated_by)
+        VALUES (('x' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 16))::bit(64)::bigint, $1, $2);
 
 -- name: select-active-crypto-officer-activation-by
 SELECT sealed_record FROM crypto_officer_activations
@@ -373,8 +443,13 @@ CREATE TABLE IF NOT EXISTS gcm_invocations (
 -- name: clean-table-gcm_invocations
 DELETE FROM gcm_invocations;
 
+-- HSM keys (uid hsm::...) have no row in objects: their counters stay.
+-- NOT EXISTS, not NOT IN: PostgreSQL stops hashing the NOT IN subquery beyond work_mem, which
+-- makes the purge quadratic on large databases.
 -- name: purge-orphan-gcm-invocations
-DELETE FROM gcm_invocations WHERE object_id NOT IN (SELECT id FROM objects);
+DELETE FROM gcm_invocations
+WHERE object_id NOT LIKE 'hsm::%'
+  AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.id = gcm_invocations.object_id);
 
 -- name: reserve-gcm-invocations
 INSERT INTO gcm_invocations (object_id, count) VALUES ($1, $2)
@@ -384,6 +459,37 @@ RETURNING count;
 
 -- name: delete-gcm-invocations
 DELETE FROM gcm_invocations WHERE object_id = $1;
+
+-- ── NIST800-108-C derivation reservations (issue #1715) ──────────────────────────
+-- The HSM derives the same key from the same (master key generation, label, length, counter):
+-- one row per tuple ever derived, so that a tuple is derived at most once. Rows are never deleted,
+-- not by Destroy and not by a purge. Insert-only: a concurrent cross-region insert of the same row
+-- is a duplicate of an identical reservation, harmless.
+
+-- name: create-table-derivation_reservations
+CREATE TABLE IF NOT EXISTS derivation_reservations (
+    master_uid   VARCHAR(255) NOT NULL,
+    label_digest CHAR(64)     NOT NULL,
+    length_bits  INTEGER      NOT NULL,
+    counter      BIGINT       NOT NULL,
+    keyset_base  VARCHAR(255) NOT NULL,
+    PRIMARY KEY (master_uid, label_digest, length_bits, counter)
+);
+
+-- name: create-index-derivation_reservations-keyset
+CREATE INDEX IF NOT EXISTS idx_derivation_reservations_keyset
+    ON derivation_reservations (keyset_base, label_digest, length_bits);
+
+-- name: clean-table-derivation_reservations
+DELETE FROM derivation_reservations;
+
+-- name: reserve-derivation
+INSERT INTO derivation_reservations (master_uid, label_digest, length_bits, counter, keyset_base)
+VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING;
+
+-- name: max-derivation-counter
+SELECT MAX(counter) FROM derivation_reservations
+WHERE keyset_base = $1 AND label_digest = $2 AND length_bits = $3;
 
 -- name: create-table-cluster-nodes
 CREATE TABLE IF NOT EXISTS cluster_nodes (
@@ -465,17 +571,52 @@ WHERE e.object_id = $1
 
 -- Reconcile state information written by an older KMS without the derive trigger: append missing
 -- phases or compromise status, including a baseline when no live event remains.
+-- Set-based form of `kms_state_join(kms_effective_state(id), state) IS DISTINCT FROM
+-- kms_effective_state(id)`: the join keeps the highest phase and ORs the compromise status.
 -- name: backfill-object-state-events
-WITH observed AS MATERIALIZED (
-    SELECT id, kms_effective_state(id) AS effective_state FROM objects WHERE state IS NOT NULL
+WITH live AS (
+    SELECT e.object_id,
+           max(kms_state_phase(e.state)) AS phase,
+           bool_or(e.state IN ('Compromised', 'Destroyed_Compromised')) AS compromised
+    FROM object_state_events e
+    WHERE NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
+    GROUP BY e.object_id
 )
 INSERT INTO object_state_events (event_id, object_id, state, object, wrapping_key_id)
 SELECT gen_random_uuid(), o.id, o.state,
        CASE WHEN o.state IN ('Destroyed', 'Destroyed_Compromised') THEN o.object END,
        CASE WHEN o.state IN ('Destroyed', 'Destroyed_Compromised') THEN o.wrapping_key_id END
 FROM objects o
-JOIN observed e ON e.id = o.id
-WHERE kms_state_join(e.effective_state, o.state) IS DISTINCT FROM e.effective_state;
+LEFT JOIN live l ON l.object_id = o.id
+WHERE o.state IS NOT NULL
+  AND (l.object_id IS NULL
+       OR kms_state_phase(o.state) > l.phase
+       OR (o.state IN ('Compromised', 'Destroyed_Compromised') AND NOT l.compromised));
+
+-- True when this node already runs the lifecycle triggers and functions installed from the
+-- batch whose text is $1: all three triggers ENABLE ALWAYS, the join functions present, the
+-- legacy guard gone, and the batch fingerprint on `trg_objects_state_derive`. Every release
+-- re-creates that trigger, which erases the comment, so another release's batch never matches.
+-- name: select-object-state-event-log-current
+SELECT coalesce(
+    (SELECT count(*) FROM pg_trigger t
+     WHERE t.tgenabled = 'A'
+       AND ((t.tgrelid = to_regclass('objects') AND t.tgname = 'trg_objects_state_derive')
+         OR (t.tgrelid = to_regclass('object_state_events')
+             AND t.tgname = 'trg_object_state_events_apply')
+         OR (t.tgrelid = to_regclass('object_state_event_tombstones')
+             AND t.tgname = 'trg_object_state_event_tombstones_apply'))) = 3
+    AND to_regprocedure('kms_state_phase(text)') IS NOT NULL
+    AND to_regprocedure('kms_state_join(text,text)') IS NOT NULL
+    AND to_regprocedure('kms_effective_state(varchar)') IS NOT NULL
+    AND to_regprocedure('objects_state_monotonic_guard()') IS NULL
+    AND (SELECT obj_description(t.oid, 'pg_trigger') FROM pg_trigger t
+         WHERE t.tgrelid = to_regclass('objects') AND t.tgname = 'trg_objects_state_derive')
+        = encode(sha256(convert_to($1::text, 'UTF8')), 'hex'),
+    false);
+
+-- name: mark-object-state-event-log
+SELECT kms_object_state_log_mark(encode(sha256(convert_to($1::text, 'UTF8')), 'hex'));
 
 -- Events and tombstones of objects deleted by an older KMS (downgrade or rolling restart).
 -- name: purge-orphan-object-state-event-tombstones
