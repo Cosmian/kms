@@ -1,0 +1,50 @@
+{
+  "tag": "Locate",
+  "value": [
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "VendorIdentification",
+              "type": "TextString",
+              "value": "cosmian"
+            },
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "tag"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "TextString",
+              "value": "[\"vec-locate-vendor-1680\"]"
+            }
+          ]
+        },
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "VendorIdentification",
+              "type": "TextString",
+              "value": "kmipkit"
+            },
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "interop"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "TextString",
+              "value": "a vendor value"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -163,9 +163,12 @@ replays the steps sequentially.
 | KMIP Operations | `import_key` | Imports an AES-256 key with explicit UID, gets it, revokes, and destroys | 4 |
 | KMIP Operations | `interval_wire_types` | Protection Period, Rotate Interval and Rotate Offset are KMIP Intervals (KMIP 2.1 §4.43, | 6 |
 | KMIP Operations | `locate` | Creates two AES keys with distinct names, then locates them by ObjectType and Name | 3 |
+| KMIP Operations | `locate_by_deactivation_date` | Regression for #1680: Locate by a Deactivation Date (equality, then a two-instance range) returns the matching key only. | 6 |
+| KMIP Operations | `locate_by_sensitive` | Regression for #1680: Locate by Sensitive = true returns the sensitive key only. | 5 |
 | KMIP Operations | `locate_by_state` | Creates two keys (one activated, one pre-active), locates only the active one by state filter | 4 |
 | KMIP Operations | `locate_by_tag` | Creates a key with a Cosmian vendor tag, then locates it using the tag filter | 3 |
 | KMIP Operations | `locate_by_usage_mask` | Creates keys with different usage masks (encrypt-only vs sign-only), locates by CryptographicUsageMask | 3 |
+| KMIP Operations | `locate_by_vendor_attribute` | Regression for #1680: Locate by a non-tag Vendor Attribute returns the matching key only; the PKCS#11-style tag filter is unchanged, and a filter tag that is no attribute is refused. | 8 |
 | KMIP Operations | `locate_custom_attributes_date_range` | Non-regression for Locate on Vendor Attributes (KMIP 2.1 §6.1.28: every requested attribute must match; the value type is part of the match) and on an inclusive Date range given as two instances of OriginalCreationDate, which the server sets at Create (KMIP 1.4 §3.43). A third instance is rejected. | 10 |
 | KMIP Operations | `mac_and_verify` | Creates an HMAC key, computes a MAC, verifies it, then verifies an invalid MAC fails | 6 |
 | KMIP Operations | `mac_hmac_sha384` | Creates an HMACSHA384 HMAC key, computes a MAC over data | 2 |
@@ -475,6 +478,7 @@ replays the steps sequentially.
 | Negative / Lifecycle | `negative/lifecycle/double_activate` | Tests that activating an already-active key fails | 3 |
 | Negative / Lifecycle | `negative/lifecycle/encrypt_pre_active_key` | Tests that encryption fails when using a key that has not been activated (no ActivationDate) | 2 |
 | Negative / Lifecycle | `negative/lifecycle/reactivate_deactivated` | Tests that activating a deactivated (revoked) key fails | 4 |
+| Negative / Locate | `negative/locate/unknown_attribute` | Regression for #1680: a Locate filter on an attribute name that is not a KMIP attribute is refused with Invalid_Attribute. | 5 |
 | Negative / MAC | `negative/mac/item_not_found` | Tests that MAC expects Item_Not_Found | 1 |
 | Negative / MAC | `negative/mac/mac_verify_wrong_data` | Tests that MAC verification returns Invalid when data does not match the MAC | 3 |
 | Negative / MAC | `negative/mac/mac_with_non_hmac_key` | Tests that MAC operation fails when using an AES key without proper HMAC algorithm parameters | 2 |

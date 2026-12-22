@@ -7,8 +7,10 @@ use cosmian_kms_server_database::{
     DbError,
     reexport::{
         cosmian_kmip::{
-            KmipError, kmip_0::kmip_types::ErrorReason, kmip_1_4::kmip_types::ResultReason,
-            ttlv::TtlvError,
+            KmipError,
+            kmip_0::kmip_types::ErrorReason,
+            kmip_1_4::kmip_types::ResultReason,
+            ttlv::{TtlvError, UNKNOWN_LOCATE_ATTRIBUTE},
         },
         cosmian_kms_crypto::CryptoError,
         cosmian_kms_interfaces::InterfaceError,
@@ -119,7 +121,12 @@ impl KmsError {
 
 impl From<TtlvError> for KmsError {
     fn from(e: TtlvError) -> Self {
-        Self::Kmip21Error(ErrorReason::Codec_Error, e.to_string())
+        let reason = if e.error.contains(UNKNOWN_LOCATE_ATTRIBUTE) {
+            ErrorReason::Invalid_Attribute
+        } else {
+            ErrorReason::Codec_Error
+        };
+        Self::Kmip21Error(reason, e.to_string())
     }
 }
 

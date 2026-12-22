@@ -1,0 +1,42 @@
+name = "Locate by Sensitive (binary TTLV)"
+description = """
+Regression for #1680: Locate by Sensitive = true returns the sensitive key only.
+KMIPKit item 3: Locate by Sensitive = true was ignored and returned every object. KMIP 2.1 §6.1.28: returned objects SHALL match all of the attributes in the request.
+"""
+wire_format = "binary"
+
+[[steps]]
+operation = "Create (Sensitive)"
+request = "step1_create_sensitive.json"
+assert_success = true
+[steps.capture]
+sensitive_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Create (not Sensitive)"
+request = "step2_create_plain.json"
+assert_success = true
+[steps.capture]
+plain_id = "UniqueIdentifier"
+
+# The singleton server is shared between runs and backends: assertions check membership
+# (assert_any_field) or absence (assert_none_field), never the whole result.
+
+[[steps]]
+operation = "Locate (Sensitive = true)"
+request = "step3_locate_sensitive.json"
+assert_success = true
+[steps.assert_any_field]
+UniqueIdentifier = "{{sensitive_id}}"
+[steps.assert_none_field]
+UniqueIdentifier = "{{plain_id}}"
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy_sensitive.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy_plain.json"
+assert_success = true
