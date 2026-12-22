@@ -432,10 +432,9 @@ const VALIDITY_14: &str = "KMIP 1.4 Table 236 (Signature Verify) and Table 240 (
                            the Validity Indicator REQUIRED; the 1.4 draft omits it from the \
                            intermediate multi-part responses (only 2.x makes it 'No for \
                            multi-part'), so the 1.4 response cannot be parsed";
-const RSA_DIGEST_16: &str = "Sign of 16-byte Digested Data with no Cryptographic Parameters: the \
-                             server signs RSA-PSS/SHA-256 and OpenSSL rejects the 16-byte digest, \
-                             Cryptographic Failure \"invalid digest length\" (as \
-                             TC-RSA-SIGN-DIGESTEDDATA-1-21)";
+const RSA_DIGEST_16: &str = "Sign of 16-byte Digested Data with no Cryptographic Parameters: no \
+                             signature hash has a 16-byte output, so the server cannot infer one, \
+                             Bad Cryptographic Parameters \"cannot infer the hashing algorithm\"";
 const ECDSA_DIGEST_16: &str = "Sign of 16-byte Digested Data on a P-256 key: Sign accepts it, but \
                               Signature Verify of that digest is refused, Cryptographic Failure \
                               \"SHA-256 digest for verify must be exactly 32 bytes\" (a shorter \
@@ -679,9 +678,8 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     ),
     (
         "TC-RSA-SIGN-DIGESTEDDATA-1-21",
-        "invalid digest length",
-        "Sign of 16-byte Digested Data with no Cryptographic Parameters: the server signs \
-         RSA-PSS/SHA-256 and OpenSSL rejects it, Cryptographic Failure \"invalid digest length\"",
+        "cannot infer the hashing algorithm",
+        RSA_DIGEST_16,
     ),
     ("CS-RNG-O-2-13", "RNGSeedResponse", RNG_PARTIAL),
     ("CS-RNG-O-2-14", "RNGSeedResponse", RNG_PARTIAL),
@@ -960,12 +958,12 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     ),
     (
         "TC-RSA-SIGN-DIGESTEDDATA-1-14",
-        "invalid digest length",
+        "cannot infer the hashing algorithm",
         RSA_DIGEST_16,
     ),
     (
         "TC-RSA-SIGN-DIGESTEDDATA-1-20",
-        "invalid digest length",
+        "cannot infer the hashing algorithm",
         RSA_DIGEST_16,
     ),
     (

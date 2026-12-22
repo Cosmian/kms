@@ -1271,48 +1271,48 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-512	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-512	OK
 2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-512	FLEX
-2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	FAIL
-2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	FAIL
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	FAIL
-2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	FAIL
-2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	FAIL
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	FAIL
-2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	FAIL
-2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	FAIL
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	FAIL
-2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	FAIL
-2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	FAIL
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	FAIL
-2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	FAIL
-2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	FAIL
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	FAIL
-2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	FAIL
-2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	FAIL
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	FAIL
-2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	FAIL
-2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	FAIL
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	FAIL
-2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	FAIL
-2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	FAIL
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	FAIL
+2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	OK
+2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	OK
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	FLEX
+2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	OK
+2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	OK
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	FLEX
+2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	OK
+2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	OK
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	FLEX
+2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	OK
+2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	OK
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	FLEX
+2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	OK
+2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	OK
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	FLEX
+2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	OK
+2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	OK
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	FLEX
+2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	OK
+2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	OK
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	FLEX
+2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	OK
+2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	OK
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	FLEX
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	OK
 2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	FLEX
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	OK
 2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	FLEX
-2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	FAIL
-2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	FAIL
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	FAIL
-2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	FAIL
-2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	FAIL
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	FAIL
-2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	FAIL
-2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	FAIL
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	FAIL
-2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	FAIL
-2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	FAIL
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	FAIL
+2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	OK
+2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	OK
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	FLEX
+2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	OK
+2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	OK
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	FLEX
+2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	OK
+2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	OK
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	FLEX
+2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	OK
+2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	OK
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	FLEX
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA secp256k1, SHA-256	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA secp256k1, SHA-256	OK
 2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA secp256k1, SHA-256	FLEX
