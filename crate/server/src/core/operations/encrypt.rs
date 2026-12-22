@@ -1988,17 +1988,77 @@ mod chacha20_tests {
         );
     }
 
-    /// Create, Import, Register and Import-replace refuse a `ChaCha20` key whose `IV Length` is
-    /// not 64 or 96 bits: every Encrypt would fail, and the lock would stop anyone fixing it.
+    /// Create, Import, Register, Import-replace, Re-Key and Derive Key refuse a `ChaCha20` key
+    /// whose `IV Length` is not 64 or 96 bits: every Encrypt would fail, and the lock would stop
+    /// anyone fixing it.
     #[tokio::test]
     async fn test_chacha20_iv_length_validated_at_creation() {
-        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-            kmip_objects::ObjectType, kmip_operations::Register,
-            requests::symmetric_key_create_request,
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_0::kmip_types::HashingAlgorithm,
+            kmip_2_1::{
+                kmip_data_structures::DerivationParameters,
+                kmip_objects::ObjectType,
+                kmip_operations::{DeriveKey, Register},
+                kmip_types::{DerivationMethod, KeyFormatType},
+                requests::symmetric_key_create_request,
+            },
+            time_normalize,
         };
 
         let kms = test_kms().await.unwrap();
         let user = UserId::from("user");
+        let rekey = |uid: &UniqueIdentifier, iv_length: Option<i32>| ReKey {
+            unique_identifier: Some(uid.clone()),
+            attributes: Some(Attributes {
+                cryptographic_parameters: iv_length.map(params),
+                ..Attributes::default()
+            }),
+            ..ReKey::default()
+        };
+        let base = {
+            let attributes = Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(CryptographicUsageMask::DeriveKey),
+                ..Attributes::default()
+            };
+            let object =
+                create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[9; 32], &attributes).unwrap();
+            let import = import_object_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                object,
+                Some(attributes),
+                false,
+                false,
+                EMPTY_TAGS,
+            )
+            .unwrap();
+            kms.import(import, &user).await.unwrap().unique_identifier
+        };
+        let derive = |iv_length: Option<i32>| {
+            DeriveKey::new_single_base(
+                ObjectType::SymmetricKey,
+                base.clone(),
+                DerivationMethod::HKDF,
+                DerivationParameters {
+                    cryptographic_parameters: Some(CryptographicParameters {
+                        hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                        ..CryptographicParameters::default()
+                    }),
+                    derivation_data: Some(b"info".to_vec().into()),
+                    salt: Some(b"salt".to_vec().into()),
+                    iteration_count: None,
+                    initialization_vector: None,
+                },
+                Attributes {
+                    object_type: Some(ObjectType::SymmetricKey),
+                    key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+                    activation_date: Some(time_normalize().unwrap()),
+                    ..chacha20_attributes(iv_length)
+                },
+            )
+        };
         let create = |iv_length: Option<i32>| {
             let mut request = symmetric_key_create_request(
                 VENDOR_ID_COSMIAN,
@@ -2016,9 +2076,7 @@ mod chacha20_tests {
         let register = |iv_length: Option<i32>| {
             let attributes = Attributes {
                 // Active at once, as the Create and Import keys are, for the round trip below.
-                activation_date: Some(
-                    cosmian_kms_server_database::reexport::cosmian_kmip::time_normalize().unwrap(),
-                ),
+                activation_date: Some(time_normalize().unwrap()),
                 ..chacha20_attributes(iv_length)
             };
             Register {
@@ -2050,8 +2108,14 @@ mod chacha20_tests {
                     .await
                     .map(|_| ()),
             );
+            refused(
+                kms.rekey(rekey(&pinned, Some(bits)), &user)
+                    .await
+                    .map(|_| ()),
+            );
+            refused(kms.derive_key(derive(Some(bits)), &user).await.map(|_| ()));
         }
-        // The refused replacement left the key and its pin in place.
+        // The refused replacements left the key and its pin in place.
         assert_eq!(round_trip(&kms, &user, &pinned, None, None).await.len(), 12);
 
         for (iv_length, nonce_len) in [(None, 8), (Some(64), 8), (Some(96), 12)] {
@@ -2065,12 +2129,30 @@ mod chacha20_tests {
                 .await
                 .unwrap()
                 .unique_identifier;
-            for uid in [&created, &registered] {
+            let derived = kms
+                .derive_key(derive(iv_length), &user)
+                .await
+                .unwrap()
+                .unique_identifier;
+            for uid in [&created, &registered, &derived] {
                 assert_eq!(
                     round_trip(&kms, &user, uid, None, None).await.len(),
                     nonce_len
                 );
             }
+            // Re-Key takes the request's IV Length, else the old key's (here 96 bits).
+            let old = chacha20_key(&kms, &user, &[7; 32], Some(96)).await;
+            let replacement = kms
+                .rekey(rekey(&old, iv_length), &user)
+                .await
+                .unwrap()
+                .unique_identifier;
+            assert_eq!(
+                round_trip(&kms, &user, &replacement, None, None)
+                    .await
+                    .len(),
+                if iv_length.is_none() { 12 } else { nonce_len }
+            );
         }
     }
 

@@ -363,8 +363,8 @@ Notes:
   pure ChaCha20 key (non-FIPS builds), the server refuses an Add, Set, Modify or Delete Attribute
   that would change its `IV Length` with `Invalid Attribute Value`: an 8-byte nonce and the
   12-byte nonce made of 4 zero bytes and that nonce share one keystream, and only an unchanging
-  `IV Length` keeps them apart. Create, Register and Import accept only `IV Length` 64 or 96 for
-  such a key. See [Encrypt](./_encrypt.md).
+  `IV Length` keeps them apart. Create, Register, Import, Re-Key and Derive Key accept only
+  `IV Length` 64 or 96 for such a key. See [Encrypt](./_encrypt.md).
 - **Set Constraints requires the Crypto Officer role.** KMIP 2.1 §6.1.52 sets no authorization
   rule for it; requiring a configured Crypto Officer is an implementation choice.
 - **JSON mask strings are not supported yet.** KMIP Profiles 2.1 §5.5.1.6.4: "Integer mask

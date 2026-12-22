@@ -64,8 +64,9 @@ IV and tag rules:
   (or, for a legacy key, unset); any other key fails with `Bad Cryptographic Parameters` ("ChaCha20 requires a
   ChaCha20 key"). Encrypt and Decrypt apply the same rules:
     - The key's stored `IV Length` (in its Cryptographic Parameters) pins the nonce: `64` accepts only 8-byte nonces,
-    `96` only 12-byte nonces. Create, Register and Import refuse any other value with `Invalid Attribute Value`, and
-    a key stored with one before this check fails Encrypt and Decrypt with `Invalid Field`. The pin (or its absence)
+    `96` only 12-byte nonces. Create, Register, Import, Re-Key and Derive Key refuse any other value with
+    `Invalid Attribute Value`, and a key stored with one before this check fails Encrypt and Decrypt with
+    `Invalid Field`. The pin (or its absence)
     is fixed when the key is created, registered or imported: an Add, Set, Modify or Delete Attribute that would
     change it fails with `Invalid Attribute Value` ("the IV Length of a ChaCha20 key is fixed at creation"; a
     [deviation](./support.md#deviations-from-the-kmip-specification) from KMIP 2.1 §4.16); other Cryptographic
