@@ -118,6 +118,50 @@ pub(super) async fn locate_by_custom_attribute<DB: ObjectsStore>(
     .await
 }
 
+/// 32 concurrent creates and one concurrent duplicate: the duplicate alone fails, and Locate
+/// finds exactly the 32 objects (no write or index entry lost under concurrency).
+pub(super) async fn concurrent_creates_are_all_located<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    let run = Uuid::new_v4().simple().to_string();
+    let owner = UserId::from(format!("concurrent-{run}"));
+    let dup_uid = format!("dup-{run}");
+    let filter = vendor_filter(vec![vendor("batch", text(&run))]);
+    let dup_attributes = Attributes {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+        object_type: Some(ObjectType::SymmetricKey),
+        ..Attributes::default()
+    };
+    let dup_object =
+        create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[0_u8; 32], &dup_attributes)?;
+    let dup_object_attributes = dup_object.attributes()?;
+    let no_tags = HashSet::new();
+    let create_dup = || {
+        db.create(
+            Some(dup_uid.clone()),
+            &owner,
+            &dup_object,
+            dup_object_attributes,
+            &no_tags,
+        )
+    };
+    create_dup().await?;
+
+    let (created, duplicate) = tokio::join!(
+        futures::future::join_all((0..32).map(|_| create(db, &owner, filter.clone()))),
+        create_dup()
+    );
+    crate::db_ensure!(duplicate.is_err(), "duplicate UID '{dup_uid}' accepted");
+    let created = created.into_iter().collect::<DbResult<HashSet<String>>>()?;
+    crate::db_ensure!(created.len() == 32, "{} objects created", created.len());
+    let found = locate(db, &owner, &filter, vec![]).await?;
+    crate::db_ensure!(
+        found == created,
+        "Locate found {} of the 32 objects, plus {} others",
+        found.intersection(&created).count(),
+        found.difference(&created).count()
+    );
+    Ok(())
+}
+
 fn set<const N: usize>(uids: [&String; N]) -> HashSet<String> {
     uids.into_iter().cloned().collect()
 }

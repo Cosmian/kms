@@ -4,8 +4,8 @@ use std::{
     fs::{File, TryLockError},
     path::{Path, PathBuf},
     sync::{
-        Arc, OnceLock,
-        atomic::{AtomicUsize, Ordering},
+        Arc, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -108,6 +108,73 @@ impl Connection {
         .await
         .map_err(|e| DbError::DatabaseError(format!("sqlite task failed: {e}")))?
     }
+}
+
+/// A write run in its own savepoint of a shared transaction (see `SqlitePool::group_write`).
+type GroupedWrite = Box<dyn FnOnce(&rusqlite::Connection) -> DbResult<Vec<String>> + Send>;
+
+/// A write waiting for the next group commit, with the channel its result is sent on.
+struct QueuedWrite {
+    run: GroupedWrite,
+    done: tokio::sync::oneshot::Sender<DbResult<Vec<String>>>,
+}
+
+/// Runs every queued write in one transaction (see `SqlitePool::group_write`) and sends each
+/// caller its own result.
+fn commit_group(c: &mut rusqlite::Connection, queue: &std::sync::Mutex<Vec<QueuedWrite>>) {
+    // push and take cannot leave the queue half-updated, so a poisoned lock is still usable
+    let writes = std::mem::take(&mut *queue.lock().unwrap_or_else(PoisonError::into_inner));
+    let (runs, dones): (Vec<_>, Vec<_>) = writes.into_iter().map(|w| (w.run, w.done)).unzip();
+    for (done, result) in dones.into_iter().zip(run_group(c, runs)) {
+        // a caller that went away still has its write committed, as with a plain `call`
+        done.send(result).ok();
+    }
+}
+
+/// Runs `runs` in one deferred transaction, each in its own savepoint so that a failing write
+/// rolls back alone, and commits once.
+/// shortcut: no cap on group size, add one if a single commit's latency becomes visible under very high concurrency
+fn run_group(c: &mut rusqlite::Connection, runs: Vec<GroupedWrite>) -> Vec<DbResult<Vec<String>>> {
+    let fail_all = |n: usize, msg: &str| {
+        (0..n)
+            .map(|_| Err(DbError::DatabaseError(msg.to_owned())))
+            .collect()
+    };
+    let n = runs.len();
+    let mut tx = match c.transaction() {
+        Ok(tx) => tx,
+        Err(e) => return fail_all(n, &e.to_string()),
+    };
+    let mut results = Vec::with_capacity(n);
+    for run in runs {
+        let result = run_in_savepoint(&mut tx, run);
+        if let Err(e) = &result
+            && tx.is_autocommit()
+        {
+            // SQLite rolled the whole transaction back (I/O error, disk full)
+            return fail_all(n, &format!("sqlite group commit rolled back: {e}"));
+        }
+        results.push(result);
+    }
+    if let Err(e) = tx.commit() {
+        let msg = format!("sqlite group commit failed: {e}");
+        for result in &mut results {
+            if result.is_ok() {
+                *result = Err(DbError::DatabaseError(msg.clone()));
+            }
+        }
+    }
+    results
+}
+
+fn run_in_savepoint(
+    tx: &mut rusqlite::Transaction<'_>,
+    run: GroupedWrite,
+) -> DbResult<Vec<String>> {
+    let sp = tx.savepoint()?;
+    let uids = run(&sp)?;
+    sp.commit()?;
+    Ok(uids)
 }
 
 /// Runs a PASSIVE checkpoint on `checkpointer` for each request the writer's WAL hook sends.
@@ -239,6 +306,8 @@ pub(crate) struct SqlitePool {
     /// never waits for a checkpoint (see `WAL_CHECKPOINT_FRAMES`). Closed with the pool.
     _checkpointer: Connection,
     migration_lock_path: PathBuf,
+    /// Writes waiting for the next group commit on `writer`.
+    write_queue: Arc<std::sync::Mutex<Vec<QueuedWrite>>>,
 }
 
 /// Closing the owned handle releases the OS lock without deleting the shared sidecar.
@@ -359,10 +428,64 @@ impl SqlitePool {
             reader_idx: Arc::new(AtomicUsize::new(0)),
             _checkpointer: checkpointer,
             migration_lock_path: PathBuf::from(migration_lock_path),
+            write_queue: Arc::default(),
         };
         let applied = pool.bootstrap(clear_database, target).await?;
         pool.reconcile_attribute_index().await?;
         Ok((pool, applied))
+    }
+
+    /// Runs `run` on the writer in a group commit: one transaction for every write queued while
+    /// the writer was busy, each write in its own savepoint (see `run_group`).
+    ///
+    /// Invariant: the queue is non-empty only while exactly one leader task has not drained it
+    /// yet. The write pushed into an empty queue becomes the leader; writes pushed while it
+    /// waits for the writer join its group. No `.await` separates the push from the spawn of the
+    /// leader's blocking task, so a cancelled caller cannot leave the queue without a leader.
+    async fn group_write(&self, run: GroupedWrite) -> DbResult<Vec<String>> {
+        let (done, result) = tokio::sync::oneshot::channel();
+        let leader = {
+            let mut queue = self
+                .write_queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            queue.push(QueuedWrite { run, done });
+            queue.len() == 1
+        };
+        if leader {
+            let queue = Arc::clone(&self.write_queue);
+            let ran = Arc::new(AtomicBool::new(false));
+            let ran_in_writer = Arc::clone(&ran);
+            let drained = self
+                .writer
+                .call(move |c: &mut rusqlite::Connection| -> DbResult<()> {
+                    ran_in_writer.store(true, Ordering::Relaxed);
+                    commit_group(c, &queue);
+                    Ok(())
+                })
+                .await;
+            if let Err(e) = &drained
+                && !ran.load(Ordering::Relaxed)
+            {
+                // the writer never ran the group (poisoned, shut down): fail it rather than strand
+                // it without a leader
+                let writes = std::mem::take(
+                    &mut *self
+                        .write_queue
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner),
+                );
+                for write in writes {
+                    write
+                        .done
+                        .send(Err(DbError::DatabaseError(e.to_string())))
+                        .ok();
+                }
+            }
+        }
+        result.await.map_err(|_| {
+            DbError::DatabaseError("sqlite group commit dropped the write".to_owned())
+        })?
     }
 
     /// Rebuilds the `object_attributes` rows of every object whose index is missing or was
@@ -910,10 +1033,9 @@ impl ObjectsStore for SqlitePool {
         let index_sql = AttributeIndexSql::load()?;
         let index: Vec<IndexEntry> = index_entries(attributes)?.into_iter().collect();
         let uid_for_closure = uid.clone();
-        self.writer
-            .call(move |c: &mut rusqlite::Connection| -> DbResult<()> {
-                let tx = c.transaction().map_err(map_insert_error)?;
-                tx.execute(
+        self.group_write(Box::new(
+            move |c: &rusqlite::Connection| -> DbResult<Vec<String>> {
+                c.execute(
                     insert_object,
                     rusqlite::params![
                         uid_for_closure,
@@ -926,19 +1048,19 @@ impl ObjectsStore for SqlitePool {
                 )
                 .map_err(map_insert_error)?;
                 for tag in &tags_owned {
-                    tx.execute(
+                    c.execute(
                         insert_tag,
                         params_from_iter([&uid_for_closure, tag.as_str()]),
                     )
                     .map_err(map_insert_error)?;
                 }
                 index_sql
-                    .write(&tx, &uid_for_closure, &index)
+                    .write(c, &uid_for_closure, &index)
                     .map_err(map_insert_error)?;
-                tx.commit().map_err(map_insert_error)?;
-                Ok(())
-            })
-            .await?;
+                Ok(Vec::new())
+            },
+        ))
+        .await?;
         Ok(uid)
     }
 
@@ -1098,15 +1220,9 @@ impl ObjectsStore for SqlitePool {
             ops_owned.push(OwnedOp::from_atomic(op)?);
         }
         let v = self
-            .writer
-            .call(
-                move |c: &mut rusqlite::Connection| -> DbResult<Vec<String>> {
-                    let tx = c.transaction().map_err(DbError::from)?;
-                    let uids = apply_owned_ops(&tx, &user_s, &ops_owned)?;
-                    tx.commit().map_err(DbError::from)?;
-                    Ok(uids)
-                },
-            )
+            .group_write(Box::new(move |c: &rusqlite::Connection| {
+                apply_owned_ops(c, &user_s, &ops_owned)
+            }))
             .await?;
         Ok(v)
     }
@@ -2171,7 +2287,7 @@ impl AttributeIndexSql {
         })
     }
 
-    fn delete(self, tx: &rusqlite::Transaction<'_>, uid: &str) -> Result<(), rusqlite::Error> {
+    fn delete(self, tx: &rusqlite::Connection, uid: &str) -> Result<(), rusqlite::Error> {
         tx.execute(self.delete, [uid])?;
         Ok(())
     }
@@ -2180,7 +2296,7 @@ impl AttributeIndexSql {
     /// row: call it after the object row is written, in the same transaction.
     fn write(
         self,
-        tx: &rusqlite::Transaction<'_>,
+        tx: &rusqlite::Connection,
         uid: &str,
         entries: &[IndexEntry],
     ) -> Result<(), rusqlite::Error> {
@@ -2357,7 +2473,7 @@ impl OwnedOp {
 }
 
 fn apply_owned_ops(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     owner: &str,
     ops: &[OwnedOp],
 ) -> DbResult<Vec<String>> {
@@ -2711,36 +2827,38 @@ mod tests {
         Ok(())
     }
 
-    /// Creates an AES key under `uid` (a fresh UUID when `None`).
-    async fn create_key(
-        pool: &SqlitePool,
-        uid: Option<String>,
-    ) -> cosmian_kms_interfaces::InterfaceResult<String> {
+    /// An AES key object and its attributes.
+    fn key_object() -> DbResult<(
+        cosmian_kmip::kmip_2_1::kmip_objects::Object,
+        cosmian_kmip::kmip_2_1::kmip_attributes::Attributes,
+    )> {
         use cosmian_kmip::kmip_2_1::{
             extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
             kmip_objects::ObjectType, kmip_types::CryptographicAlgorithm,
             requests::create_symmetric_key_kmip_object,
         };
-        use cosmian_kms_interfaces::{InterfaceError, ObjectsStore, UserId};
-
         let attributes = Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             object_type: Some(ObjectType::SymmetricKey),
             ..Attributes::default()
         };
-        let object = create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[0_u8; 32], &attributes)
-            .map_err(|e| InterfaceError::Db(e.to_string()))?;
-        let attributes = object
-            .attributes()
-            .map_err(|e| InterfaceError::Db(e.to_string()))?;
-        pool.create(
+        let object = create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[0_u8; 32], &attributes)?;
+        let attributes = object.attributes()?.clone();
+        Ok((object, attributes))
+    }
+
+    /// Creates an AES key under `uid` (a fresh UUID when `None`).
+    async fn create_key(pool: &SqlitePool, uid: Option<String>) -> DbResult<String> {
+        let (object, attributes) = key_object()?;
+        Ok(cosmian_kms_interfaces::ObjectsStore::create(
+            pool,
             uid,
-            &UserId::from("owner"),
+            &cosmian_kms_interfaces::UserId::from("owner"),
             &object,
-            attributes,
+            &attributes,
             &std::collections::HashSet::new(),
         )
-        .await
+        .await?)
     }
 
     /// Number of `_version` rows (0 or 1) of `uid` in `object_attributes`.
@@ -2755,6 +2873,88 @@ mod tests {
                 )
             })
             .await
+    }
+
+    /// A failing write inside a group commit rolls back alone, the statements it already ran
+    /// included (an `atomic` creating a fresh object, then a duplicate UID); the other writes of
+    /// its group are committed and indexed.
+    #[tokio::test]
+    async fn test_group_commit_isolates_a_failing_write() -> DbResult<()> {
+        use cosmian_kms_interfaces::{AtomicOperation, ObjectsStore, UserId};
+        let dir = TempDir::new()?;
+        let pool = SqlitePool::instantiate(&dir.path().join("group.db"), true, Some(1)).await?;
+        create_key(&pool, Some("dup".to_owned())).await?;
+
+        // Hold the writer until all 32 writes are queued, so that they commit in one group.
+        let (locked_tx, locked_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let writer = std::sync::Arc::clone(&pool.writer.0);
+        let holder = tokio::task::spawn_blocking(move || {
+            let _guard = writer.lock();
+            locked_tx.send(()).ok();
+            release_rx.recv().ok();
+        });
+        locked_rx
+            .await
+            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+
+        let uids: Vec<String> = (0..31).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+        let (object, attributes) = key_object()?;
+        let owner = UserId::from("owner");
+        let failing = [
+            AtomicOperation::Create((
+                "partial".to_owned(),
+                owner.clone(),
+                object.clone(),
+                attributes.clone(),
+                std::collections::HashSet::new(),
+            )),
+            AtomicOperation::Create((
+                "dup".to_owned(),
+                owner.clone(),
+                object,
+                attributes,
+                std::collections::HashSet::new(),
+            )),
+        ];
+        let creates =
+            futures::future::join_all(uids.iter().map(|uid| create_key(&pool, Some(uid.clone()))));
+        let (created, failed, ()) = tokio::join!(creates, pool.atomic(&owner, &failing), async {
+            while pool
+                .write_queue
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len()
+                < 32
+            {
+                tokio::task::yield_now().await;
+            }
+            release_tx.send(()).ok();
+        });
+        holder
+            .await
+            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+
+        crate::db_ensure!(
+            matches!(&failed, Err(e) if e.to_string().contains("already exist")),
+            "duplicate UID not rejected: {failed:?}"
+        );
+        crate::db_ensure!(
+            pool.retrieve("partial").await?.is_none(),
+            "the failed write was partially committed"
+        );
+        for (uid, result) in uids.iter().zip(created) {
+            crate::db_ensure!(result.is_ok(), "write '{uid}' failed: {result:?}");
+            crate::db_ensure!(
+                pool.retrieve(uid).await?.is_some(),
+                "object '{uid}' not committed"
+            );
+            crate::db_ensure!(
+                version_rows(&pool, uid).await? == 1,
+                "object '{uid}' not indexed"
+            );
+        }
+        Ok(())
     }
 
     /// A table created by a development build without `seq` is rebuilt at startup and its
