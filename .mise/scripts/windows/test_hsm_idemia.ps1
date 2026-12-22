@@ -130,13 +130,11 @@ Start-NumberedStep "Loader tests"
 Invoke-Cargo @("test", "-p", "idemia_sphere_pkcs11_loader", "--features", $LoaderFeatures, "--",
     "--nocapture", "tests::test_hsm_idemia_sphere_all", "--ignored", "--exact")
 
-# Skipped in both shared-server launches: the two tests running the `hsm_kek` Synology vector (it
-# runs as soon as HSM_SLOT_ID is set) fail on their Register step with a KMIP parse error, before
+# Skipped in both shared-server launches: the test running the `hsm_kek` Synology vector (it
+# runs as soon as HSM_SLOT_ID is set) fails on its Register step with a KMIP parse error, before
 # any HSM call (`Unknown enumeration value: 0x004200a1 for SecretDataType`); the Linux SoftHSM2
-# replay (.mise/lib/softhsm2.sh, run_db_softhsm2_tests) skips them too. Tracked as a separate bug.
-$SynologySkips = @(
-    "--skip", "vector_runner::tests::test_integration_synology_dsm",
-    "--skip", "vector_runner::tests::test_vec_synology_dsm")
+# replay (.mise/lib/softhsm2.sh, run_db_softhsm2_tests) skips it too. Tracked as a separate bug.
+$SynologySkips = @("--skip", "vector_runner::tests::test_vec_fips_integrations_synology_dsm")
 
 # The KMS steps. A FIPS build runs them behind the IV-generating shim; a non-FIPS build directly.
 # HSM_GENERATES_GCM_IV is read at compile time by the server's own tests (hsm_cannot_generate_gcm_iv)

@@ -73,8 +73,20 @@ macro_rules! impl_try_from_with_error {
 #[kmip_enum]
 pub enum KeyCompressionType {
     ECPublicKeyTypeUncompressed = 0x1,
+    #[strum(
+        to_string = "ECPublicKeyTypeX962CompressedPrime",
+        serialize = "ECPublicKeyTypeX9_62CompressedPrime"
+    )]
     ECPublicKeyTypeX962CompressedPrime = 0x2,
+    #[strum(
+        to_string = "ECPublicKeyTypeX962CompressedChar2",
+        serialize = "ECPublicKeyTypeX9_62CompressedChar2"
+    )]
     ECPublicKeyTypeX962CompressedChar2 = 0x3,
+    #[strum(
+        to_string = "ECPublicKeyTypeX962Hybrid",
+        serialize = "ECPublicKeyTypeX9_62Hybrid"
+    )]
     ECPublicKeyTypeX962Hybrid = 0x4,
 }
 
@@ -109,8 +121,11 @@ impl TryFrom<kmip_2_1::kmip_types::KeyCompressionType> for KeyCompressionType {
 pub enum KeyFormatType {
     Raw = 0x1,
     Opaque = 0x2,
+    #[strum(to_string = "PKCS1", serialize = "PKCS_1")]
     PKCS1 = 0x3,
+    #[strum(to_string = "PKCS8", serialize = "PKCS_8")]
     PKCS8 = 0x4,
+    #[strum(to_string = "X509", serialize = "X_509")]
     X509 = 0x5,
     ECPrivateKey = 0x6,
     TransparentSymmetricKey = 0x7,
@@ -128,6 +143,7 @@ pub enum KeyFormatType {
     TransparentECMQVPublicKey = 0x13,
     TransparentECPrivateKey = 0x14,
     TransparentECPublicKey = 0x15,
+    #[strum(to_string = "PKCS12", serialize = "PKCS_12")]
     PKCS12 = 0x16,
     // Extensions
     ConfigurableKEMSecretKey = 0x8880_0003,
@@ -243,6 +259,7 @@ pub enum WrappingMethod {
     MACSign = 0x2,
     EncryptThenMACSign = 0x3,
     MACSignThenEncrypt = 0x4,
+    #[strum(to_string = "TR31", serialize = "TR_31")]
     TR31 = 0x5,
 }
 
@@ -259,10 +276,20 @@ impl_try_from_infallible!(kmip_2_1::kmip_types::WrappingMethod => WrappingMethod
 pub enum SplitKeyMethod {
     XOR = 0x0000_0001,
     // #[serde(rename = "Polynomial Sharing GF (2^16)")]
+    #[strum(
+        to_string = "PolynomialSharingGf216",
+        serialize = "PolynomialSharingGF2_16",
+        serialize = "PolynomialSharingGF216"
+    )]
     PolynomialSharingGf216 = 0x0000_0002,
     // #[serde(rename = "Polynomial Sharing Prime Field")]
     PolynomialSharingPrimeField = 0x0000_0003,
     // #[serde(rename = "Polynomial Sharing GF (2^8)")]
+    #[strum(
+        to_string = "PolynomialSharingGf28",
+        serialize = "PolynomialSharingGF2_8",
+        serialize = "PolynomialSharingGF28"
+    )]
     PolynomialSharingGf28 = 0x0000_0004,
 }
 
@@ -352,17 +379,23 @@ impl TryFrom<u32> for ObjectType {
 #[kmip_enum]
 pub enum CryptographicAlgorithm {
     DES = 0x1,
-    #[strum(serialize = "THREE_DES", serialize = "THREEDES")]
+    #[strum(to_string = "THREE_DES", serialize = "THREEDES", serialize = "DES3")]
     THREE_DES = 0x2,
     AES = 0x3,
     RSA = 0x4,
     DSA = 0x5,
     ECDSA = 0x6,
+    #[strum(to_string = "HMACSHA1", serialize = "HMAC_SHA1")]
     HMACSHA1 = 0x7,
+    #[strum(to_string = "HMACSHA224", serialize = "HMAC_SHA224")]
     HMACSHA224 = 0x8,
+    #[strum(to_string = "HMACSHA256", serialize = "HMAC_SHA256")]
     HMACSHA256 = 0x9,
+    #[strum(to_string = "HMACSHA384", serialize = "HMAC_SHA384")]
     HMACSHA384 = 0xA,
+    #[strum(to_string = "HMACSHA512", serialize = "HMAC_SHA512")]
     HMACSHA512 = 0xB,
+    #[strum(to_string = "HMACMD5", serialize = "HMAC_MD5")]
     HMACMD5 = 0xC,
     DH = 0xD,
     ECDH = 0xE,
@@ -382,15 +415,25 @@ pub enum CryptographicAlgorithm {
     ChaCha20 = 0x1C,
     Poly1305 = 0x1D,
     ChaCha20Poly1305 = 0x1E,
+    #[strum(to_string = "SHA3224", serialize = "SHA3_224")]
     SHA3224 = 0x1F,
+    #[strum(to_string = "SHA3256", serialize = "SHA3_256")]
     SHA3256 = 0x20,
+    #[strum(to_string = "SHA3384", serialize = "SHA3_384")]
     SHA3384 = 0x21,
+    #[strum(to_string = "SHA3512", serialize = "SHA3_512")]
     SHA3512 = 0x22,
+    #[strum(to_string = "HMACSHA3224", serialize = "HMAC_SHA3_224")]
     HMACSHA3224 = 0x23,
+    #[strum(to_string = "HMACSHA3256", serialize = "HMAC_SHA3_256")]
     HMACSHA3256 = 0x24,
+    #[strum(to_string = "HMACSHA3384", serialize = "HMAC_SHA3_384")]
     HMACSHA3384 = 0x25,
+    #[strum(to_string = "HMACSHA3512", serialize = "HMAC_SHA3_512")]
     HMACSHA3512 = 0x26,
+    #[strum(to_string = "SHAKE128", serialize = "SHAKE_128")]
     SHAKE128 = 0x27,
+    #[strum(to_string = "SHAKE256", serialize = "SHAKE_256")]
     SHAKE256 = 0x28,
 }
 
@@ -432,7 +475,12 @@ pub enum LinkType {
     ChildLink = 0x109,
     PreviousLink = 0x10A,
     NextLink = 0x10B,
+    #[strum(
+        to_string = "PKCS12CertificateLink",
+        serialize = "PKCS_12CertificateLink"
+    )]
     PKCS12CertificateLink = 0x10C,
+    #[strum(to_string = "PKCS12PasswordLink", serialize = "PKCS_12PasswordLink")]
     PKCS12PasswordLink = 0x10D,
 }
 
@@ -530,6 +578,7 @@ impl TryFrom<kmip_2_1::kmip_types::DerivationMethod> for DerivationMethod {
 #[kmip_enum]
 pub enum CertificateRequestType {
     CRMF = 0x1,
+    #[strum(to_string = "PKCS10", serialize = "PKCS_10")]
     PKCS10 = 0x2,
     PEM = 0x3,
 }
@@ -1109,20 +1158,35 @@ pub use crate::kmip_2_1::kmip_types::StorageStatusMask;
 /// KMIP 1.4 Recommended Curve Enumeration (KMIP 1.4 §9.1.3.2.5, Table 293)
 #[kmip_enum]
 pub enum RecommendedCurve {
+    #[strum(to_string = "P192", serialize = "P_192")]
     P192 = 0x1,
+    #[strum(to_string = "K163", serialize = "K_163")]
     K163 = 0x2,
+    #[strum(to_string = "B163", serialize = "B_163")]
     B163 = 0x3,
+    #[strum(to_string = "P224", serialize = "P_224")]
     P224 = 0x4,
+    #[strum(to_string = "K233", serialize = "K_233")]
     K233 = 0x5,
+    #[strum(to_string = "B233", serialize = "B_233")]
     B233 = 0x6,
+    #[strum(to_string = "P256", serialize = "P_256")]
     P256 = 0x7,
+    #[strum(to_string = "K283", serialize = "K_283")]
     K283 = 0x8,
+    #[strum(to_string = "B283", serialize = "B_283")]
     B283 = 0x9,
+    #[strum(to_string = "P384", serialize = "P_384")]
     P384 = 0xA,
+    #[strum(to_string = "K409", serialize = "K_409")]
     K409 = 0xB,
+    #[strum(to_string = "B409", serialize = "B_409")]
     B409 = 0xC,
+    #[strum(to_string = "P521", serialize = "P_521")]
     P521 = 0xD,
+    #[strum(to_string = "K571", serialize = "K_571")]
     K571 = 0xE,
+    #[strum(to_string = "B571", serialize = "B_571")]
     B571 = 0xF,
     SECP112R1 = 0x10,
     SECP112R2 = 0x11,
@@ -1210,22 +1274,57 @@ impl_try_from_with_error!(kmip_2_1::kmip_types::RecommendedCurve => RecommendedC
 pub enum DigitalSignatureAlgorithm {
     MD2WithRSAEncryption = 0x1,
     MD5WithRSAEncryption = 0x2,
+    #[strum(
+        to_string = "SHA1WithRSAEncryption",
+        serialize = "SHA_1WithRSAEncryption"
+    )]
     SHA1WithRSAEncryption = 0x3,
+    #[strum(
+        to_string = "SHA224WithRSAEncryption",
+        serialize = "SHA_224WithRSAEncryption"
+    )]
     SHA224WithRSAEncryption = 0x4,
+    #[strum(
+        to_string = "SHA256WithRSAEncryption",
+        serialize = "SHA_256WithRSAEncryption"
+    )]
     SHA256WithRSAEncryption = 0x5,
+    #[strum(
+        to_string = "SHA384WithRSAEncryption",
+        serialize = "SHA_384WithRSAEncryption"
+    )]
     SHA384WithRSAEncryption = 0x6,
+    #[strum(
+        to_string = "SHA512WithRSAEncryption",
+        serialize = "SHA_512WithRSAEncryption"
+    )]
     SHA512WithRSAEncryption = 0x7,
+    #[strum(to_string = "RSASSAPSS", serialize = "RSASSA_PSS")]
     RSASSAPSS = 0x8,
+    #[strum(to_string = "DSAWithSHA1", serialize = "DSAWithSHA_1")]
     DSAWithSHA1 = 0x9,
     DSAWithSHA224 = 0xA,
     DSAWithSHA256 = 0xB,
+    #[strum(to_string = "ECDSAWithSHA1", serialize = "ECDSAWithSHA_1")]
     ECDSAWithSHA1 = 0xC,
     ECDSAWithSHA224 = 0xD,
     ECDSAWithSHA256 = 0xE,
     ECDSAWithSHA384 = 0xF,
     ECDSAWithSHA512 = 0x10,
+    #[strum(
+        to_string = "SHA3256WithRSAEncryption",
+        serialize = "SHA3_256WithRSAEncryption"
+    )]
     SHA3256WithRSAEncryption = 0x11,
+    #[strum(
+        to_string = "SHA3384WithRSAEncryption",
+        serialize = "SHA3_384WithRSAEncryption"
+    )]
     SHA3384WithRSAEncryption = 0x12,
+    #[strum(
+        to_string = "SHA3512WithRSAEncryption",
+        serialize = "SHA3_512WithRSAEncryption"
+    )]
     SHA3512WithRSAEncryption = 0x13,
 }
 

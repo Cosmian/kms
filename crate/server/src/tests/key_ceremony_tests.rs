@@ -125,7 +125,7 @@ async fn config_only_co_kms(co_users: Vec<String>) -> KResult<Arc<KMS>> {
 }
 
 /// Create a `PreActive` symmetric key owned by `owner` and return its UID.
-async fn create_key(kms: &KMS, owner: &str) -> KResult<String> {
+pub(super) async fn create_key(kms: &KMS, owner: &str) -> KResult<String> {
     let no_tags: &[&str] = &[];
     let mut req = symmetric_key_create_request(
         VENDOR_ID_COSMIAN,
@@ -142,7 +142,7 @@ async fn create_key(kms: &KMS, owner: &str) -> KResult<String> {
 }
 
 /// Split `key_uid` into `total_parts` XOR shares; return share UIDs.
-async fn split_key(
+pub(super) async fn split_key(
     kms: &KMS,
     owner: &str,
     key_uid: &str,
@@ -806,7 +806,7 @@ async fn test_self_participation_analysis_creating_user_owns_share_zero() -> KRe
 
 // ─── Test 14: full 4-phase ceremony with production test users ────────────────
 
-/// Full ceremony using the real test users from `test_data/configs/server/rbac/crypto_officers.toml`.
+/// Full ceremony using the real test users from `test_configs/server/rbac/crypto_officers.toml`.
 ///   - user.client@acme.com  → CO candidate (owns share 0)
 ///   - owner.client@acme.com → CO candidate (owns share 1)
 ///   - co3.client@acme.com   → CO candidate (owns share 2)

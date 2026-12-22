@@ -1907,6 +1907,7 @@ dependencies = [
  "cosmian_sse_memories",
  "criterion",
  "deadpool-postgres",
+ "futures",
  "hex",
  "moka",
  "mysql_async",

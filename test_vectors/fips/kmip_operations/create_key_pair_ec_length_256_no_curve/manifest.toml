@@ -1,0 +1,36 @@
+name = "EC CreateKeyPair, length 256, no curve"
+description = "CreateKeyPair EC with CryptographicLength 256, Sign/Verify usage and no RecommendedCurve creates a P-256 key pair that signs and verifies (#1685, KMIPKit item 19)"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+RecommendedCurve = "P256"
+CryptographicLength = "256"
+
+[[steps]]
+operation = "Sign"
+request = "step3_sign.json"
+assert_success = true
+
+[steps.capture]
+signature = "SignatureData"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step4_verify.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Valid"

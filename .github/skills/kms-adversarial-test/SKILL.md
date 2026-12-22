@@ -11,10 +11,10 @@ description: Acts as the final quality gate for Eviden KMS PRs. Assumes all auto
 
 ```bash
 # non-FIPS (most common — all algorithms enabled)
-pnpm -C ui build && cargo run -p cosmian_kms_server --features non-fips -- -c test_data/configs/server/auth/none.toml
+pnpm -C ui build && cargo run -p cosmian_kms_server --features non-fips -- -c test_configs/server/auth/none.toml
 
 # FIPS only
-pnpm -C ui build && cargo run -p cosmian_kms_server -- -c test_data/configs/server/auth/none.toml
+pnpm -C ui build && cargo run -p cosmian_kms_server -- -c test_configs/server/auth/none.toml
 ```
 
 Adapt config to the PR: TLS → `tls/non_fips.toml`, JWT → `auth/jwt.toml`, PostgreSQL → `db/postgres.toml` (start DB with `docker compose up -d` first). Full config reference: `reference/kmip-ops-and-configs.md`.
@@ -85,7 +85,7 @@ See [UI route, form, and test guidance](reference/ui-routes.md).
 | **TCP socket server** | Changes to socket handling                     | Enable `socket_server_start = true` under `[socket_server]` (port 5696), send raw TTLV bytes  |
 | **Database backends** | Changes to `crate/server_database/`            | `docker compose up -d`, use appropriate config                                                |
 | **OpenSSL/crypto**    | Changes to `crate/crypto/`                     | `cargo test -p cosmian_kms_crypto`                                                            |
-| **HSM integrations**  | Changes to `crate/hsm/`                        | Requires HSM hardware or SoftHSM2 (`test_data/configs/server/hsm/softhsm2.toml`)              |
+| **HSM integrations**  | Changes to `crate/hsm/`                        | Requires HSM hardware or SoftHSM2 (`test_configs/server/hsm/softhsm2.toml`)              |
 | **Middleware/auth**   | Changes to `crate/server/src/middlewares/`     | Test with JWT, mTLS, API token configs                                                        |
 | **Build system**      | Changes to `Cargo.toml`, `build.rs`, Nix files | `cargo build && cargo build --features non-fips`                                              |
 | **Documentation**     | Changes to `documentation/`, `README.md`       | `cd documentation && mdbook build`                                                            |
@@ -206,8 +206,8 @@ Choose the channel that most closely matches how a real user would reach the bro
 **Example: Antisocial Tour for a key lifecycle PR**
 
 ```bash
-# Create a key (starts in PreActive state — no auto-activation unless configured)
-KEY_ID=$(cargo run -p ckms --features non-fips -- sym keys create --algorithm aes --number-of-bits 256 2>&1 | grep -oP '[0-9a-f-]{36}')
+# Create a PreActive key: a future activation date (the default is now, i.e. Active)
+KEY_ID=$(cargo run -p ckms --features non-fips -- sym keys create --algorithm aes --number-of-bits 256 --activation-date $(( $(date +%s) + 3600 )) 2>&1 | grep -oP '[0-9a-f-]{36}')
 
 # Try to encrypt before activation — should fail if key is PreActive
 cargo run -p ckms --features non-fips -- sym encrypt -k "$KEY_ID" test_data/plain.txt
@@ -296,7 +296,7 @@ The tester agent **must be aware** of which feature flags are active and test ac
 **JOSE REST API feature-flag specifics:**
 
 - All `/v1/crypto/*` endpoints are available in both FIPS and non-FIPS builds.
-- `kty=OKP` (Ed25519/`EdDSA`) key creation and signing is gated behind `non-fips`. In a FIPS build, `POST /v1/crypto/keys` with `kty=OKP` must return `400 Bad Request`.
+- `kty=OKP` with `crv=X25519` (ECDH-ES) is rejected in a FIPS build with `400 Bad Request`, at creation and import; `crv=Ed25519` (`EdDSA`) works in both builds.
 - `/.well-known/jwks.json` is always compiled in but only **registered** when `jwks_endpoint_enabled = true`. Feature flag does not affect this — it is a runtime config toggle.
 
 **Testing rule**: If the PR introduces code guarded by `#[cfg(feature = "non-fips")]`, the tester must verify:
@@ -383,4 +383,4 @@ PR Review Progress:
 | KMIP 2.1 specification (`kmip/v2.1/kmip-spec-v2.1-os.html`; `git submodule update --init kmip`) | Normative reference for all KMIP operations, object types, attributes                  |
 | FIPS 140-3 / NIST SP 800-175B                                                              | Approved algorithms, key management requirements                                            |
 | Eviden KMS AGENTS.md                                                                       | Canonical project instructions, build commands, CI workflows                                |
-| `test_data/configs/server/`                                                                | All available server configurations for different test scenarios                            |
+| `test_configs/server/`                                                                | All available server configurations for different test scenarios                            |

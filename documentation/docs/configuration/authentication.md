@@ -45,6 +45,8 @@ When multiple authentication methods are configured, the server follows this pro
 3. If API Token authentication is enabled and a valid token is presented, the user is authenticated
 4. If all configured authentication methods fail, access is denied with a 401 Unauthorized response
 
+One exception: when a request presents a bearer token and the API token key cannot be read from the database (for example because it is unreachable), the server answers `503 Service Unavailable` and tries no further method (see [API Token Authentication](#api-token-authentication)).
+
 A successful authentication at any step will grant access and subsequent authentication methods will be skipped.
 
 ## Configuring Authentication Methods
@@ -298,6 +300,8 @@ API Token authentication uses a symmetric key stored in the KMS as the authentic
 ![API token setup: a KMS symmetric key becomes the authentication token](diagrams/authentication_api-token-setup.svg)
 
 When using API token authentication, the authenticated user will be the default username.
+
+If the KMS cannot read the API token key from its database (for example during a database outage), it answers `503 Service Unavailable` with the body `Service unavailable` instead of `401`, so that clients and load balancers fail over rather than treat the outage as bad credentials. A missing or wrong token still gets `401`.
 
 ### Choosing `default_username`
 

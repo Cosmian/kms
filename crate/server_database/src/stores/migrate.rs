@@ -535,7 +535,9 @@ async fn apply_pending_steps(
                 version = step.version(),
                 "Applying database migration step"
             );
+            let started = std::time::Instant::now();
             database.apply_step(step).await?;
+            tracing::info!(?step, elapsed = ?started.elapsed(), "Database migration step applied");
             database.set_parameter(step.marker(), "true").await?;
             applied.push(step);
         }

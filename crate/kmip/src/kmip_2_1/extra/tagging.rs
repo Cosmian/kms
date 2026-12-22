@@ -29,6 +29,10 @@ pub const SYSTEM_TAG_OPAQUE_OBJECT: &str = "_oo";
 pub const SYSTEM_TAG_PGP_KEY: &str = "_pgp";
 /// System tag automatically added by the KMS server to `CoverCrypt` user decryption keys
 pub const SYSTEM_TAG_COVER_CRYPT_USER_KEY: &str = "_uk";
+/// System tag the KMS server keeps on administratively disabled objects (kill-switch), so that
+/// `Locate` by tag lists them. The authoritative flag is the [`super::VENDOR_ATTR_DISABLED`]
+/// vendor attribute.
+pub const SYSTEM_TAG_DISABLED: &str = "_disabled";
 /// System tag stamped by the KMS server on keys bound to Azure Managed HSM EKM
 pub const SYSTEM_TAG_AZURE_EKM: &str = "_azure_ekm";
 /// System tag automatically added by the KMS server to DSA keys

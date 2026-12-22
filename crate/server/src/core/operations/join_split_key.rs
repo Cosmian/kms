@@ -33,7 +33,8 @@ use super::create_split_key::{
 };
 use crate::{
     core::{
-        KMS, retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
+        KMS, operations::disable_key::ensure_enabled,
+        retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
         wrapping::wrap_and_cache,
     },
     error::KmsError,
@@ -205,6 +206,12 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
                  Cross-key mixing is not allowed. Sources found: {sources:?}"
             )));
         }
+        // Rebuilding a disabled key from its shares would bypass the kill-switch.
+        if let Some(source) = first_source
+            && let Some(source_owm) = kms.database.retrieve_object_arc(source).await?
+        {
+            ensure_enabled(&source_owm)?;
+        }
     }
 
     // Extract raw share bytes and reconstruct the secret.
@@ -242,6 +249,7 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
                                  wrapped shares."
                             ))
                         })?;
+                    ensure_enabled(&wrap_owm)?;
                     let wrap_object = kms
                         .get_unwrapped(wrap_owm.id(), wrap_owm.object(), user)
                         .await?;

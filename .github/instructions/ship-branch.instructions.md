@@ -33,6 +33,7 @@ Normative rules behind `/ship-branch` (`.github/skills/ship-branch/SKILL.md`). T
 ## Pull request and CI
 
 - `main.yml` runs on `pull_request`, `workflow_dispatch` and a schedule, never on a branch push. A pushed branch without a pull request has no CI: open one against `develop` (`gh pr create --repo Cosmian/kms --base develop --head <branch>`), or reuse the existing one. Never merge it.
+- The pull request body carries `Fixes #<N>` (bug) or `Closes #<N>` for the confirmed issue the branch resolves, `Refs #<N>` for partial work; `/kms-pr-description` owns the procedure and the `closingIssuesReferences` check.
 - Follow CI on the pull request head SHA only, with `GH_PAGER=cat gh` and `--repo Cosmian/kms`. Repair with `/ci-fix` (one batched commit per pass, local checks before every push, no Nix hash renewal).
 - Done means every check of the head SHA is green. Stop and report after the same failure category recurs three times without a distinct fix, or when a failure needs a human decision (secrets, runner quota, an unreproducible infrastructure failure).
 - Report the PR URL, the final head SHA, the check counts and each fix commit.

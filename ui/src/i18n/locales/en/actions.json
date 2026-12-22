@@ -862,6 +862,25 @@
         "success": "{{objectId}} has been activated.",
         "responseTitle": "{{labelCap}} activate response"
     },
+    "objectsDisable": {
+        "disableTitle": "Disable a key (kill-switch)",
+        "enableTitle": "Enable a disabled key",
+        "disableIntro": "Instantly freezes the key: every cryptographic use (encrypt, decrypt, sign, MAC, wrap, unwrap, export of key material) and every cloud proxy request is refused. The key material and lifecycle state are not changed.",
+        "enableIntro": "Lifts the freeze set by the kill-switch: the key can be used again.",
+        "officerOnly": "When a Crypto Officer is configured, only an active Crypto Officer can disable or enable keys.",
+        "identification": "Key identification (required)",
+        "objectIdLabel": "Key ID",
+        "objectIdHelp": "The unique identifier of the key",
+        "enterObjectId": "Enter key ID",
+        "tagsHelp": "Alternative to Key ID: every key carrying all these tags is affected (bulk)",
+        "disableSubmit": "Disable key(s)",
+        "enableSubmit": "Enable key(s)",
+        "missingIdentifier": "Missing key identifier or tags.",
+        "disableSuccess": "{{count}} object(s) disabled: {{ids}}",
+        "enableSuccess": "{{count}} object(s) enabled: {{ids}}",
+        "disableResponseTitle": "Disable response",
+        "enableResponseTitle": "Enable response"
+    },
     "objectsReKey": {
         "titleSymmetric": "Re-Key a symmetric key",
         "descSymmetric": "Refresh an existing symmetric key, generating a new key value.",
@@ -2293,5 +2312,31 @@
         "saveRole": "Save role",
         "roleSaved": "Role {{name}} saved",
         "roleResponseTitle": "Signing role"
+    },
+    "inventory": {
+        "title": "Cryptographic Inventory",
+        "intro": "Inventory (CycloneDX CBOM) of the keys and certificates you can see, with a quantum-vulnerability verdict per asset (NIST IR 8547; CNSA 2.0 for symmetric keys): vulnerable (RSA, ECC, DH), at risk (AES-128, AES-192, Covercrypt) or safe (ML-KEM, ML-DSA, SLH-DSA, AES-256). Key material is never exported.",
+        "refresh": "Refresh",
+        "download": "Download CBOM",
+        "filterOwner": "Owner",
+        "filterTags": "Tags (comma-separated)",
+        "filterState": "State",
+        "errorLoading": "Error loading the inventory: {{error}}",
+        "colName": "Name",
+        "colType": "Type",
+        "colAlgorithm": "Algorithm",
+        "colState": "State",
+        "colQuantum": "Quantum safety",
+        "colTags": "Tags",
+        "colHsm": "HSM",
+        "yes": "Yes",
+        "no": "No",
+        "countTotal": "Assets",
+        "safety": {
+            "vulnerable": "Vulnerable",
+            "at-risk": "At risk",
+            "safe": "Safe",
+            "unknown": "Unknown"
+        }
     }
 }
