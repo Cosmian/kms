@@ -28,12 +28,20 @@ response header.
 
 Encryption is supported for symmetric keys, public keys, certificates, and OpenPGP keys (`PGPKey`, non-FIPS mode). To see the list of supported cryptographic algorithms, please refer to [Supported Algorithms](../certifications_and_compliance/cryptographic_algorithms/algorithms.md).
 
+3DES encryption is refused (NIST SP 800-131A): an Encrypt with a 3DES key returns `Unsupported_Cryptographic_Parameters`.
+
 Symmetric encryption can be split into parts (`Init Indicator`, `Correlation Value`, `Final Indicator`); see
 [multi-part decryption](./_decrypt.md#multi-part-decryption) for the rules and limits. Each part returns its own
 ciphertext; a server-generated IV comes with the first part and the authentication tag with the final part. Only
 symmetric keys can be used for multi-part encryption (`Feature Not Supported` otherwise). Bulk encryption of several
 items always uses a fresh random IV per item: a request that supplies an IV for several items is rejected with
 `Invalid Field`.
+
+Covercrypt (non-FIPS) uses the same bulk format. When the plaintext that follows the encryption policy in the
+request data is a serialized `BulkData`, the server encapsulates once for the whole request and returns a `BulkData`
+of ciphertexts, each made of the shared encapsulation followed by its own encrypted payload, so every ciphertext
+can also be decrypted on its own. Decrypting a `BulkData` of such ciphertexts opens the shared encapsulation once
+instead of once per item.
 
 ![Multi-part encryption: init, correlation value and final part](diagrams/encrypt_multi-part.svg)
 

@@ -1,0 +1,28 @@
+name = "RSA-2048 RSASSA-PSS SHA-256 Sign and Verify"
+description = "Creates an RSA-2048 key pair, signs data with RSASSA-PSS (SHA-256), verifies the signature"
+non_fips = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Sign"
+request = "step2_sign.json"
+assert_success = true
+
+[steps.capture]
+signature = "SignatureData"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step3_verify.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Valid"

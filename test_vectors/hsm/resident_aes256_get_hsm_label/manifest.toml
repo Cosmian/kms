@@ -1,0 +1,33 @@
+name = "HSM Resident: GetAttributes exposes the raw CKA_LABEL as the hsm-label vendor attribute"
+description = """
+Creates an AES-256 key directly on the HSM, then calls GetAttributes without an attribute
+reference. The response carries the read-only vendor attribute `hsm-label` that holds the raw
+PKCS#11 CKA_LABEL of the key.
+"""
+server_type = "hsm_kek"
+requires_env = ["HSM_SLOT_ID"]
+backends = ["sqlite"]
+fips_excluded_hsm_models = ["softhsm2", "kryoptic"]
+
+# Cleanup: destroy key from any prior run (may not exist)
+[[steps]]
+operation = "Destroy"
+request = "step3_destroy.json"
+allow_failure = true
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attrs.json"
+assert_success = true
+[steps.assert_fields]
+AttributeName = "hsm-label"
+
+[[steps]]
+operation = "Destroy"
+request = "step3_destroy.json"
+assert_success = true

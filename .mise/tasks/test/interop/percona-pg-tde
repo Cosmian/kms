@@ -48,7 +48,7 @@ trap 'exit 1' INT TERM
 # only scalar values change (rule://test-configs §3).
 KMS_TOML="${WORK_DIR}/kms.toml"
 mkdir -p "${WORK_DIR}/workspace"
-cp "${MISE_CONFIG_ROOT}/test_data/configs/server/auth/cert.toml" "${KMS_TOML}"
+cp "${MISE_CONFIG_ROOT}/test_configs/server/auth/cert.toml" "${KMS_TOML}"
 set_toml_value "${KMS_TOML}" port "${HTTP_PORT}"
 set_toml_value "${KMS_TOML}" sqlite_path "\"${WORK_DIR}/data\""
 set_toml_value "${KMS_TOML}" root_data_path "\"${WORK_DIR}/workspace\""

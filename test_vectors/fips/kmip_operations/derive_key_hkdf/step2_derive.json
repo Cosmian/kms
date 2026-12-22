@@ -1,0 +1,80 @@
+{
+  "tag": "DeriveKey",
+  "value": [
+    {
+      "tag": "ObjectType",
+      "type": "Enumeration",
+      "value": "SymmetricKey"
+    },
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{base_key_id}}"
+    },
+    {
+      "tag": "DerivationMethod",
+      "type": "Enumeration",
+      "value": "HKDF"
+    },
+    {
+      "tag": "DerivationParameters",
+      "value": [
+        {
+          "tag": "CryptographicParameters",
+          "value": [
+            {
+              "tag": "HashingAlgorithm",
+              "type": "Enumeration",
+              "value": "SHA256"
+            }
+          ]
+        },
+        {
+          "tag": "DerivationData",
+          "type": "ByteString",
+          "value": "696E666F726D6174696F6E"
+        },
+        {
+          "tag": "Salt",
+          "type": "ByteString",
+          "value": "746573742073616C74"
+        }
+      ]
+    },
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "CryptographicAlgorithm",
+          "type": "Enumeration",
+          "value": "AES"
+        },
+        {
+          "tag": "CryptographicLength",
+          "type": "Integer",
+          "value": 128
+        },
+        {
+          "tag": "CryptographicUsageMask",
+          "type": "Integer",
+          "value": 12
+        },
+        {
+          "tag": "KeyFormatType",
+          "type": "Enumeration",
+          "value": "TransparentSymmetricKey"
+        },
+        {
+          "tag": "ObjectType",
+          "type": "Enumeration",
+          "value": "SymmetricKey"
+        },
+        {
+          "tag": "ActivationDate",
+          "type": "DateTime",
+          "value": "2024-01-01T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

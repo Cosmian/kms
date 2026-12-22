@@ -11,7 +11,7 @@ use base64::{
 use clap::crate_version;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{BlockCipherMode, KeyWrapType},
+        kmip_0::kmip_types::{BlockCipherMode, ErrorReason, KeyWrapType},
         kmip_2_1::{
             kmip_data_structures::{KeyMaterial, KeyValue},
             kmip_objects::ObjectType,
@@ -1146,6 +1146,58 @@ where
     })?;
     record_cse_user(req_http, &user, kms);
 
+    // Google may name this KACLS as the original one: unwrap locally, as `privileged_unwrap`
+    // would, instead of calling ourselves with a migration token we do not whitelist.
+    let unwrapped_key = if request.original_kacls_url.trim_end_matches('/') == google_cse_kacls_url
+    {
+        debug!("original KACLS is this KACLS: unwrapping locally");
+        general_purpose::STANDARD.encode(
+            cse_wrapped_key_decrypt(
+                request.wrapped_key,
+                UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned()),
+                kms.params.default_username.clone(),
+                Some(resource_name.as_bytes().to_vec()),
+                kms,
+            )
+            .await?,
+        )
+    } else {
+        unwrap_on_original_kacls(request, kacls_url, &resource_name, kms, connect).await?
+    };
+
+    // Wrap with current KMS (KACLS2)
+    debug!("re-wrapping key with current KMS");
+    let resource_name_bytes = resource_name.as_bytes().to_vec();
+    let re_wrapped_key =
+        cse_key_encrypt(unwrapped_key.clone(), user, Some(resource_name_bytes), kms).await?;
+
+    // Compute resource key hash
+    debug!("computing resource_key_hash");
+    let resource_key_hash = compute_resource_key_hash(
+        &resource_name,
+        &perimeter_id,
+        &general_purpose::STANDARD.decode(&unwrapped_key)?.into(),
+    )?;
+
+    debug!("success");
+    Ok(RewrapResponse {
+        resource_key_hash,
+        wrapped_key: re_wrapped_key,
+    })
+}
+
+/// Ask the original KACLS to `privilegedunwrap` the DEK with a migration token signed by this
+/// KACLS, and return the base64 DEK.
+async fn unwrap_on_original_kacls<F>(
+    request: RewrapRequest,
+    kacls_url: &str,
+    resource_name: &str,
+    kms: &KMS,
+    connect: F,
+) -> KResult<String>
+where
+    F: AsyncFnOnce(&str) -> KResult<Client>,
+{
     // Fetch RSA private key from current KMS
     debug!("retrieving RSA private key from KMS");
     let get_request = Get {
@@ -1187,7 +1239,7 @@ where
         private_key_bytes,
         kacls_url,
         &request.original_kacls_url,
-        &resource_name,
+        resource_name,
     )?;
     debug!("Generated JWT for original KACLS");
 
@@ -1197,12 +1249,12 @@ where
     let client = connect(&request.original_kacls_url).await?;
     let unwrap_request = PrivilegedUnwrapRequest {
         authentication: jwt,
-        wrapped_key: request.wrapped_key.clone(),
-        reason: request.reason.clone(),
-        resource_name: resource_name.clone(),
+        wrapped_key: request.wrapped_key,
+        reason: request.reason,
+        resource_name: resource_name.to_owned(),
     };
 
-    let unwrapped_key = client
+    Ok(client
         .post(format!("{}/privilegedunwrap", request.original_kacls_url))
         .json(&unwrap_request)
         .send()
@@ -1210,27 +1262,7 @@ where
         .error_for_status()?
         .json::<PrivilegedUnwrapResponse>()
         .await?
-        .key;
-
-    // Wrap with current KMS (KACLS2)
-    debug!("re-wrapping key with current KMS");
-    let resource_name_bytes = resource_name.as_bytes().to_vec();
-    let re_wrapped_key =
-        cse_key_encrypt(unwrapped_key.clone(), user, Some(resource_name_bytes), kms).await?;
-
-    // Compute resource key hash
-    debug!("computing resource_key_hash");
-    let resource_key_hash = compute_resource_key_hash(
-        &resource_name,
-        &perimeter_id,
-        &general_purpose::STANDARD.decode(&unwrapped_key)?.into(),
-    )?;
-
-    debug!("success");
-    Ok(RewrapResponse {
-        resource_key_hash,
-        wrapped_key: re_wrapped_key,
-    })
+        .key)
 }
 /// Decrypts a wrapped key
 /// Tries to decrypt it, using the `resource_name` if present. If it fails, key might be wrapped without it,
@@ -1298,7 +1330,21 @@ async fn cse_wrapped_key_decrypt(
         authenticated_encryption_tag: Some(authenticated_tag.into()),
         ..Default::default()
     };
-    let key = decrypt(kms, decryption_request, &UserId::from(user.as_str())).await?;
+    let key = decrypt(kms, decryption_request, &UserId::from(user.as_str()))
+        .await
+        .map_err(|e| match e {
+            // An AES-GCM tag mismatch only says "OpenSSL error. ErrorStack([])"
+            KmsError::Kmip21Error(ErrorReason::Cryptographic_Failure, details) => {
+                KmsError::Kmip21Error(
+                    ErrorReason::Cryptographic_Failure,
+                    format!(
+                        "Invalid wrapped key - authentication failed: it was not wrapped by this \
+                         KACLS key for this resource_name ({details})"
+                    ),
+                )
+            }
+            other => other,
+        })?;
 
     let data = key.data.ok_or_else(|| {
         KmsError::InvalidRequest("Invalid decrypted key - missing data.".to_owned())

@@ -28,6 +28,7 @@ pub const VENDOR_ATTR_AAD: &str = "aad";
 #[kmip_enum]
 pub enum CertificateRequestType {
     CRMF = 0x01,
+    #[strum(to_string = "PKCS10", serialize = "PKCS_10")]
     PKCS10 = 0x02,
     PEM = 0x03,
 }
@@ -43,10 +44,20 @@ pub enum OpaqueDataType {
 pub enum SplitKeyMethod {
     XOR = 0x0000_0001,
     // #[serde(rename = "Polynomial Sharing GF (2^16)")]
+    #[strum(
+        to_string = "PolynomialSharingGf216",
+        serialize = "PolynomialSharingGF2_16",
+        serialize = "PolynomialSharingGF216"
+    )]
     PolynomialSharingGf216 = 0x0000_0002,
     // #[serde(rename = "Polynomial Sharing Prime Field")]
     PolynomialSharingPrimeField = 0x0000_0003,
     // #[serde(rename = "Polynomial Sharing GF (2^8)")]
+    #[strum(
+        to_string = "PolynomialSharingGf28",
+        serialize = "PolynomialSharingGF2_8",
+        serialize = "PolynomialSharingGF28"
+    )]
     PolynomialSharingGf28 = 0x0000_0004,
 }
 
@@ -83,8 +94,11 @@ pub enum SplitKeyMethod {
 pub enum KeyFormatType {
     Raw = 0x01,
     Opaque = 0x02,
+    #[strum(to_string = "PKCS1", serialize = "PKCS_1")]
     PKCS1 = 0x03,
+    #[strum(to_string = "PKCS8", serialize = "PKCS_8")]
     PKCS8 = 0x04,
+    #[strum(to_string = "X509", serialize = "X_509")]
     X509 = 0x05,
     ECPrivateKey = 0x06,
     TransparentSymmetricKey = 0x07,
@@ -96,7 +110,9 @@ pub enum KeyFormatType {
     TransparentDHPublicKey = 0x0D,
     TransparentECPrivateKey = 0x14,
     TransparentECPublicKey = 0x15,
+    #[strum(to_string = "PKCS12", serialize = "PKCS_12")]
     PKCS12 = 0x16,
+    #[strum(to_string = "PKCS10", serialize = "PKCS_10")]
     PKCS10 = 0x17,
     /// This mode is to support legacy, but common, PKCS#12 formats that use
     /// `PBE_WITHSHA1AND40BITRC2_CBC` for the encryption algorithm of certificate,
@@ -126,6 +142,7 @@ pub enum KeyFormatType {
 #[kmip_enum]
 pub enum CryptographicAlgorithm {
     DES = 0x0000_0001,
+    #[strum(to_string = "THREE_DES", serialize = "DES3")]
     THREE_DES = 0x0000_0002,
     AES = 0x0000_0003,
     /// This is `CKM_RSA_PKCS_OAEP` from PKCS#11
@@ -135,11 +152,17 @@ pub enum CryptographicAlgorithm {
     RSA = 0x0000_0004,
     DSA = 0x0000_0005,
     ECDSA = 0x0000_0006,
+    #[strum(to_string = "HMACSHA1", serialize = "HMAC_SHA1")]
     HMACSHA1 = 0x0000_0007,
+    #[strum(to_string = "HMACSHA224", serialize = "HMAC_SHA224")]
     HMACSHA224 = 0x0000_0008,
+    #[strum(to_string = "HMACSHA256", serialize = "HMAC_SHA256")]
     HMACSHA256 = 0x0000_0009,
+    #[strum(to_string = "HMACSHA384", serialize = "HMAC_SHA384")]
     HMACSHA384 = 0x0000_000A,
+    #[strum(to_string = "HMACSHA512", serialize = "HMAC_SHA512")]
     HMACSHA512 = 0x0000_000B,
+    #[strum(to_string = "HMACMD5", serialize = "HMAC_MD5")]
     HMACMD5 = 0x0000_000C,
     DH = 0x0000_000D,
     ECDH = 0x0000_000E,
@@ -159,56 +182,90 @@ pub enum CryptographicAlgorithm {
     ChaCha20 = 0x0000_001C,
     Poly1305 = 0x0000_001D,
     ChaCha20Poly1305 = 0x0000_001E,
+    #[strum(to_string = "SHA3224", serialize = "SHA3_224")]
     SHA3224 = 0x0000_001F,
+    #[strum(to_string = "SHA3256", serialize = "SHA3_256")]
     SHA3256 = 0x0000_0020,
+    #[strum(to_string = "SHA3384", serialize = "SHA3_384")]
     SHA3384 = 0x0000_0021,
+    #[strum(to_string = "SHA3512", serialize = "SHA3_512")]
     SHA3512 = 0x0000_0022,
+    #[strum(to_string = "HMACSHA3224", serialize = "HMAC_SHA3_224")]
     HMACSHA3224 = 0x0000_0023,
+    #[strum(to_string = "HMACSHA3256", serialize = "HMAC_SHA3_256")]
     HMACSHA3256 = 0x0000_0024,
+    #[strum(to_string = "HMACSHA3384", serialize = "HMAC_SHA3_384")]
     HMACSHA3384 = 0x0000_0025,
+    #[strum(to_string = "HMACSHA3512", serialize = "HMAC_SHA3_512")]
     HMACSHA3512 = 0x0000_0026,
+    #[strum(to_string = "SHAKE128", serialize = "SHAKE_128")]
     SHAKE128 = 0x0000_0027,
+    #[strum(to_string = "SHAKE256", serialize = "SHAKE_256")]
     SHAKE256 = 0x0000_0028,
     ARIA = 0x0000_0029,
     SEED = 0x0000_002A,
     SM2 = 0x0000_002B,
     SM3 = 0x0000_002C,
     SM4 = 0x0000_002D,
+    #[strum(to_string = "GOSTR34102012", serialize = "GOSTR34_10_2012")]
     GOSTR34102012 = 0x0000_002E,
+    #[strum(to_string = "GOSTR34112012", serialize = "GOSTR34_11_2012")]
     GOSTR34112012 = 0x0000_002F,
+    #[strum(to_string = "GOSTR34132015", serialize = "GOSTR34_13_2015")]
     GOSTR34132015 = 0x0000_0030,
+    #[strum(to_string = "GOST2814789", serialize = "GOST28147_89")]
     GOST2814789 = 0x0000_0031,
     XMSS = 0x0000_0032,
     SPHINCS_256 = 0x0000_0033,
     #[strum(to_string = "McEliece", serialize = "Page166Of230McEliece")]
     McEliece = 0x0000_0034,
+    #[strum(to_string = "McEliece6960119", serialize = "McEliece_6960119")]
     McEliece6960119 = 0x0000_0035,
+    #[strum(to_string = "McEliece8192128", serialize = "McEliece_8192128")]
     McEliece8192128 = 0x0000_0036,
     Ed25519 = 0x0000_0037,
     Ed448 = 0x0000_0038,
+    #[strum(to_string = "MLKEM_512", serialize = "ML_KEM_512")]
     MLKEM_512 = 0x0000_0039,
+    #[strum(to_string = "MLKEM_768", serialize = "ML_KEM_768")]
     MLKEM_768 = 0x0000_003A,
+    #[strum(to_string = "MLKEM_1024", serialize = "ML_KEM_1024")]
     MLKEM_1024 = 0x0000_003B,
+    #[strum(to_string = "MLDSA_44", serialize = "ML_DSA_44")]
     MLDSA_44 = 0x0000_003C,
+    #[strum(to_string = "MLDSA_65", serialize = "ML_DSA_65")]
     MLDSA_65 = 0x0000_003D,
+    #[strum(to_string = "MLDSA_87", serialize = "ML_DSA_87")]
     MLDSA_87 = 0x0000_003E,
+    #[strum(to_string = "SLHDSA_SHA2_128s", serialize = "SLH_DSA_SHA2_128s")]
     SLHDSA_SHA2_128s = 0x0000_003F,
+    #[strum(to_string = "SLHDSA_SHA2_128f", serialize = "SLH_DSA_SHA2_128f")]
     SLHDSA_SHA2_128f = 0x0000_0040,
+    #[strum(to_string = "SLHDSA_SHA2_192s", serialize = "SLH_DSA_SHA2_192s")]
     SLHDSA_SHA2_192s = 0x0000_0041,
+    #[strum(to_string = "SLHDSA_SHA2_192f", serialize = "SLH_DSA_SHA2_192f")]
     SLHDSA_SHA2_192f = 0x0000_0042,
+    #[strum(to_string = "SLHDSA_SHA2_256s", serialize = "SLH_DSA_SHA2_256s")]
     SLHDSA_SHA2_256s = 0x0000_0043,
+    #[strum(to_string = "SLHDSA_SHA2_256f", serialize = "SLH_DSA_SHA2_256f")]
     SLHDSA_SHA2_256f = 0x0000_0044,
+    #[strum(to_string = "SLHDSA_SHAKE_128s", serialize = "SLH_DSA_SHAKE_128s")]
     SLHDSA_SHAKE_128s = 0x0000_0045,
+    #[strum(to_string = "SLHDSA_SHAKE_128f", serialize = "SLH_DSA_SHAKE_128f")]
     SLHDSA_SHAKE_128f = 0x0000_0046,
+    #[strum(to_string = "SLHDSA_SHAKE_192s", serialize = "SLH_DSA_SHAKE_192s")]
     SLHDSA_SHAKE_192s = 0x0000_0047,
+    #[strum(to_string = "SLHDSA_SHAKE_192f", serialize = "SLH_DSA_SHAKE_192f")]
     SLHDSA_SHAKE_192f = 0x0000_0048,
+    #[strum(to_string = "SLHDSA_SHAKE_256s", serialize = "SLH_DSA_SHAKE_256s")]
     SLHDSA_SHAKE_256s = 0x0000_0049,
+    #[strum(to_string = "SLHDSA_SHAKE_256f", serialize = "SLH_DSA_SHAKE_256f")]
     SLHDSA_SHAKE_256f = 0x0000_004A,
     FPE_FF1 = 0x8880_0001,
     // Available slot 0x8880_0002,
     ConfigurableKEM = 0x8880_0003,
     CoverCrypt = 0x8880_0004,
-    CoverCryptBulk = 0x8880_0005,
+    // Available slot 0x8880_0005 (was CoverCryptBulk, merged into the generic `BulkData` path),
     X25519MLKEM768 = 0x8880_0006,
     X448MLKEM1024 = 0x8880_0007,
     // SecP256r1MLKEM768 (0x8880_0008) and SecP384r1MLKEM1024 (0x8880_0009)
@@ -291,10 +348,18 @@ pub enum DerivationMethod {
     HASH = 0x0000_0002,
     HMAC = 0x0000_0003,
     ENCRYPT = 0x0000_0004,
+    #[strum(to_string = "NIST800_108C", serialize = "NIST800_108_C")]
     NIST800_108C = 0x0000_0005,
+    #[strum(to_string = "NIST800_108F", serialize = "NIST800_108_F")]
     NIST800_108F = 0x0000_0006,
+    #[strum(to_string = "NIST800_108DPI", serialize = "NIST800_108_DPI")]
     NIST800_108DPI = 0x0000_0007,
+    #[strum(to_string = "Asymmetric_Key", serialize = "AsymmetricKey")]
     Asymmetric_Key = 0x0000_0008,
+    #[strum(
+        to_string = "AWS_Signature_Version_4",
+        serialize = "AWSSignatureVersion4"
+    )]
     AWS_Signature_Version_4 = 0x0000_0009,
     HKDF = 0x0000_000A,
     // Extensions items available at values 8XXX_XXXX.
@@ -302,20 +367,35 @@ pub enum DerivationMethod {
 
 #[kmip_enum]
 pub enum RecommendedCurve {
+    #[strum(to_string = "P192", serialize = "P_192")]
     P192 = 0x0000_0001,
+    #[strum(to_string = "K163", serialize = "K_163")]
     K163 = 0x0000_0002,
+    #[strum(to_string = "B163", serialize = "B_163")]
     B163 = 0x0000_0003,
+    #[strum(to_string = "P224", serialize = "P_224")]
     P224 = 0x0000_0004,
+    #[strum(to_string = "K233", serialize = "K_233")]
     K233 = 0x0000_0005,
+    #[strum(to_string = "B233", serialize = "B_233")]
     B233 = 0x0000_0006,
+    #[strum(to_string = "P256", serialize = "P_256")]
     P256 = 0x0000_0007,
+    #[strum(to_string = "K283", serialize = "K_283")]
     K283 = 0x0000_0008,
+    #[strum(to_string = "B283", serialize = "B_283")]
     B283 = 0x0000_0009,
+    #[strum(to_string = "P384", serialize = "P_384")]
     P384 = 0x0000_000A,
+    #[strum(to_string = "K409", serialize = "K_409")]
     K409 = 0x0000_000B,
+    #[strum(to_string = "B409", serialize = "B_409")]
     B409 = 0x0000_000C,
+    #[strum(to_string = "P521", serialize = "P_521")]
     P521 = 0x0000_000D,
+    #[strum(to_string = "K571", serialize = "K_571")]
     K571 = 0x0000_000E,
+    #[strum(to_string = "B571", serialize = "B_571")]
     B571 = 0x0000_000F,
     SECP112R1 = 0x0000_0010,
     SECP112R2 = 0x0000_0011,
@@ -378,23 +458,30 @@ pub enum RecommendedCurve {
 }
 
 impl Default for RecommendedCurve {
-    /// Defaulting to highest security FIPS compliant curve.
-    #[cfg(not(feature = "non-fips"))]
+    /// P-384 in every build: approved for ECDSA and ECDH (NIST SP 800-186), required by
+    /// NSA CNSA 1.0 (RFC 9151), and the `ckms` / Web UI default.
     fn default() -> Self {
-        Self::P521
-    }
-
-    #[cfg(feature = "non-fips")]
-    fn default() -> Self {
-        Self::CURVE25519
+        Self::P384
     }
 }
 
 #[kmip_enum]
 pub enum KeyCompressionType {
     ECPublicKeyTypeUncompressed = 0x0000_0001,
+    #[strum(
+        to_string = "ECPublicKeyTypeX962CompressedPrime",
+        serialize = "ECPublicKeyTypeX9_62CompressedPrime"
+    )]
     ECPublicKeyTypeX962CompressedPrime = 0x0000_0002,
+    #[strum(
+        to_string = "ECPublicKeyTypeX962CompressedChar2",
+        serialize = "ECPublicKeyTypeX9_62CompressedChar2"
+    )]
     ECPublicKeyTypeX962CompressedChar2 = 0x0000_0003,
+    #[strum(
+        to_string = "ECPublicKeyTypeX962Hybrid",
+        serialize = "ECPublicKeyTypeX9_62Hybrid"
+    )]
     ECPublicKeyTypeX962Hybrid = 0x0000_0004,
     // Extensions 8XXXXXXX
 }
@@ -491,7 +578,9 @@ impl<'de> Deserialize<'de> for ProtectionStorageMasks {
 
 #[kmip_enum]
 pub enum ObjectGroupMember {
+    #[strum(to_string = "Group_Member_Fresh", serialize = "GroupMemberFresh")]
     Group_Member_Fresh = 0x0000_0001,
+    #[strum(to_string = "Group_Member_Default", serialize = "GroupMemberDefault")]
     Group_Member_Default = 0x0000_0002,
     // Extensions 8XXXXXXX
 }
@@ -583,7 +672,12 @@ pub enum LinkType {
     PreviousLink = 0x0000_010A,
     /// For all object types: the next object to this object.
     NextLink = 0x0000_010B,
+    #[strum(
+        to_string = "PKCS12CertificateLink",
+        serialize = "PKCS_12CertificateLink"
+    )]
     PKCS12CertificateLink = 0x0000_010C,
+    #[strum(to_string = "PKCS12PasswordLink", serialize = "PKCS_12PasswordLink")]
     PKCS12PasswordLink = 0x0000_010D,
     /// For wrapped objects: the object that was used to wrap this object.
     WrappingKeyLink = 0x0000_010E,
@@ -608,10 +702,21 @@ pub enum UniqueIdentifierEnumeration {
     JoinSplitKey = 0x0000_000A,
     Locate = 0x0000_000B,
     Register = 0x0000_000C,
+    #[strum(to_string = "Rekey", serialize = "ReKey")]
     Rekey = 0x0000_000D,
+    #[strum(to_string = "Recertify", serialize = "ReCertify")]
     Recertify = 0x0000_000E,
+    #[strum(to_string = "RekeyKeyPair", serialize = "ReKeyKeyPair")]
     RekeyKeyPair = 0x0000_000F,
+    #[strum(
+        to_string = "RekeyKeyPairPrivateKey",
+        serialize = "ReKeyKeyPairPrivateKey"
+    )]
     RekeyKeyPairPrivateKey = 0x0000_0010,
+    #[strum(
+        to_string = "RekeyKeyPairPublicKey",
+        serialize = "ReKeyKeyPairPublicKey"
+    )]
     RekeyKeyPairPublicKey = 0x0000_0011,
     // Extensions 8XXXXXXX
 }
@@ -1162,8 +1267,20 @@ pub enum Tag {
     IssuerDistinguishedName = 0x42_00B2,
     SubjectAlternativeName = 0x42_00B3,
     SubjectDistinguishedName = 0x42_00B4,
+    #[strum(
+        to_string = "X509CertificateIdentifier",
+        serialize = "X_509CertificateIdentifier"
+    )]
     X509CertificateIdentifier = 0x42_00B5,
+    #[strum(
+        to_string = "X509CertificateIssuer",
+        serialize = "X_509CertificateIssuer"
+    )]
     X509CertificateIssuer = 0x42_00B6,
+    #[strum(
+        to_string = "X509CertificateSubject",
+        serialize = "X_509CertificateSubject"
+    )]
     X509CertificateSubject = 0x42_00B7,
     KeyValueLocation = 0x42_00B8,
     KeyValueLocationValue = 0x42_00B9,
@@ -1232,6 +1349,7 @@ pub enum Tag {
     KeyWrapType = 0x42_00F8,
     BatchUndoCapability = 0x42_00F9,
     BatchContinueCapability = 0x42_00FA,
+    #[strum(to_string = "PKCS12FriendlyName", serialize = "PKCS_12FriendlyName")]
     PKCS12FriendlyName = 0x42_00FB,
     Description = 0x42_00FC,
     Comment = 0x42_00FD,
@@ -1324,10 +1442,21 @@ pub enum Tag {
     OneTimePassword = 0x42_0156,
     HashedPassword = 0x42_0157,
     AdjustmentType = 0x42_0158,
+    #[strum(to_string = "PKCS11Interface", serialize = "PKCS_11Interface")]
     PKCS11Interface = 0x42_0159,
+    #[strum(to_string = "PKCS11Function", serialize = "PKCS_11Function")]
     PKCS11Function = 0x42_015A,
+    #[strum(
+        to_string = "PKCS11InputParameters",
+        serialize = "PKCS_11InputParameters"
+    )]
     PKCS11InputParameters = 0x42_015B,
+    #[strum(
+        to_string = "PKCS11OutputParameters",
+        serialize = "PKCS_11OutputParameters"
+    )]
     PKCS11OutputParameters = 0x42_015C,
+    #[strum(to_string = "PKCS11ReturnCode", serialize = "PKCS_11ReturnCode")]
     PKCS11ReturnCode = 0x42_015D,
     ProtectionStorageMask = 0x42_015E,
     ProtectionStorageMasks = 0x42_015F,
@@ -1370,6 +1499,7 @@ pub enum WrappingMethod {
     MACSign = 0x0000_0002,
     EncryptThenMACSign = 0x0000_0003,
     MACSignThenEncrypt = 0x0000_0004,
+    #[strum(to_string = "TR31", serialize = "TR_31")]
     TR31 = 0x0000_0005,
 }
 
@@ -1377,22 +1507,57 @@ pub enum WrappingMethod {
 pub enum DigitalSignatureAlgorithm {
     MD2WithRSAEncryption = 0x0000_0001,
     MD5WithRSAEncryption = 0x0000_0002,
+    #[strum(
+        to_string = "SHA1WithRSAEncryption",
+        serialize = "SHA_1WithRSAEncryption"
+    )]
     SHA1WithRSAEncryption = 0x0000_0003,
+    #[strum(
+        to_string = "SHA224WithRSAEncryption",
+        serialize = "SHA_224WithRSAEncryption"
+    )]
     SHA224WithRSAEncryption = 0x0000_0004,
+    #[strum(
+        to_string = "SHA256WithRSAEncryption",
+        serialize = "SHA_256WithRSAEncryption"
+    )]
     SHA256WithRSAEncryption = 0x0000_0005,
+    #[strum(
+        to_string = "SHA384WithRSAEncryption",
+        serialize = "SHA_384WithRSAEncryption"
+    )]
     SHA384WithRSAEncryption = 0x0000_0006,
+    #[strum(
+        to_string = "SHA512WithRSAEncryption",
+        serialize = "SHA_512WithRSAEncryption"
+    )]
     SHA512WithRSAEncryption = 0x0000_0007,
+    #[strum(to_string = "RSASSAPSS", serialize = "RSASSA_PSS")]
     RSASSAPSS = 0x0000_0008,
+    #[strum(to_string = "DSAWithSHA1", serialize = "DSAWithSHA_1")]
     DSAWithSHA1 = 0x0000_0009,
     DSAWithSHA224 = 0x0000_000A,
     DSAWithSHA256 = 0x0000_000B,
+    #[strum(to_string = "ECDSAWithSHA1", serialize = "ECDSAWithSHA_1")]
     ECDSAWithSHA1 = 0x0000_000C,
     ECDSAWithSHA224 = 0x0000_000D,
     ECDSAWithSHA256 = 0x0000_000E,
     ECDSAWithSHA384 = 0x0000_000F,
     ECDSAWithSHA512 = 0x0000_0010,
+    #[strum(
+        to_string = "SHA3256WithRSAEncryption",
+        serialize = "SHA3_256WithRSAEncryption"
+    )]
     SHA3256WithRSAEncryption = 0x0000_0011,
+    #[strum(
+        to_string = "SHA3384WithRSAEncryption",
+        serialize = "SHA3_384WithRSAEncryption"
+    )]
     SHA3384WithRSAEncryption = 0x0000_0012,
+    #[strum(
+        to_string = "SHA3512WithRSAEncryption",
+        serialize = "SHA3_512WithRSAEncryption"
+    )]
     SHA3512WithRSAEncryption = 0x0000_0013,
 }
 
@@ -1857,6 +2022,7 @@ pub enum OperationEnumeration {
     AdjustAttribute = 0x0000_0030,
     SetAttribute = 0x0000_0031,
     SetEndpointRole = 0x0000_0032,
+    #[strum(to_string = "PKCS11", serialize = "PKCS_11")]
     PKCS11 = 0x0000_0033,
     Interop = 0x0000_0034,
     ReProvision = 0x0000_0035,
@@ -2256,6 +2422,10 @@ pub enum ClientRegistrationMethod {
 #[kmip_enum]
 pub enum ProfileName {
     CompleteServerBasic = 0x0000_0104,
+    #[strum(
+        to_string = "CompleteServerTLSv12",
+        serialize = "CompleteServerTLSV1_2"
+    )]
     CompleteServerTLSv12 = 0x0000_0105,
     TapeLibraryClient = 0x0000_0106,
     TapeLibraryServer = 0x0000_0107,
@@ -2299,7 +2469,9 @@ pub enum ProfileName {
     AESXTSServer = 0x0000_0125,
     QuantumSafeClient = 0x0000_0126,
     QuantumSafeServer = 0x0000_0127,
+    #[strum(to_string = "PKCS11Client", serialize = "PKCS_11Client")]
     PKCS11Client = 0x0000_0128,
+    #[strum(to_string = "PKCS11Server", serialize = "PKCS_11Server")]
     PKCS11Server = 0x0000_0129,
     BaselineClient = 0x0000_012A,
     BaselineServer = 0x0000_012B,

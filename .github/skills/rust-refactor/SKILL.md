@@ -1,6 +1,6 @@
 ---
 name: rust-refactor
-description: 'Review Rust duplication and structural complexity while preserving behavior; use for Rust refactoring or simplification.'
+description: 'Review Rust duplication and structural complexity while preserving behavior. Use when refactoring or simplifying Rust.'
 ---
 
 # Rust Refactor

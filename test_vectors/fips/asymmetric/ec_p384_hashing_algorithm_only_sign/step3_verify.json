@@ -1,0 +1,30 @@
+{
+  "tag": "SignatureVerify",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{public_key_id}}"
+    },
+    {
+      "tag": "CryptographicParameters",
+      "value": [
+        {
+          "tag": "DigitalSignatureAlgorithm",
+          "type": "Enumeration",
+          "value": "ECDSAWithSHA384"
+        }
+      ]
+    },
+    {
+      "tag": "Data",
+      "type": "ByteString",
+      "value": "746865206D65737361676520626F746820656E6473207369676E"
+    },
+    {
+      "tag": "SignatureData",
+      "type": "ByteString",
+      "value": "{{signature}}"
+    }
+  ]
+}

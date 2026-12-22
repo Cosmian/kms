@@ -20,7 +20,7 @@ applyTo: 'crate/kmip/**/*.rs'
 
 ## Type conventions
 
-- KMIP enumerations → Rust `#[repr(u32)] pub enum` annotated with `#[kmip_enum]` and `#[derive(KmipEnumSerialize, KmipEnumDeserialize, ...)]` (`crate/kmip-derive`).
+- KMIP enumerations → `pub enum` annotated with `#[kmip_enum]` only (`crate/kmip-derive`). It adds `#[repr(u32)]`, `KmipEnumSerialize`/`KmipEnumDeserialize` and the std/strum derives; do not repeat them.
 - KMIP structures → Rust `pub struct` with `#[derive(Serialize, Deserialize, ...)]` and `#[serde(rename_all = "PascalCase")]` (plus `#[serde(rename = "...")]` when the KMIP tag name contains acronyms like `PKCS11` or `IVCounterNonce`).
 - Optional fields → `Option<T>` with `#[serde(skip_serializing_if = "Option::is_none")]`.
 - KMIP `TextString` → `String`, `ByteString` → `Vec<u8>`, or `cosmian_kmip::SensitiveBytes` for secrets (see `rust-security.instructions.md` § Secret memory).

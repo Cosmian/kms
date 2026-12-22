@@ -137,6 +137,8 @@ for the HSM, overflow and Redis-findex specifics, and for tagging keys with vend
 | Metric | Type | Description | Labels |
 |--------|------|-------------|--------|
 | `kms.cluster.nodes` | gauge | Number of KMS nodes with a heartbeat in the last 15 s (see [Cluster coordination](../installation/cluster_coordination.md)); refreshed every 5 s | — |
+| `kms.cluster.is_leader` | gauge | `1` on the node shown as leader by `GET /cluster/status` (display only), `0` on the others; refreshed every 5 s | — |
+| `kms.region.is_leader` | gauge | `1` when the server runs in the leader region (`region_role = leader`, the default), `0` in a follower region | — |
 
 ### Cache
 

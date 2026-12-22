@@ -49,7 +49,9 @@ use crate::{
     core::{
         KMS,
         operations::{
-            algorithm_policy::enforce_kmip_algorithm_policy_for_retrieved_key, digest::digest,
+            algorithm_policy::enforce_kmip_algorithm_policy_for_retrieved_key,
+            digest::digest,
+            disable_key::{disabled_error, ensure_enabled},
             rekey::versioned_update_op,
         },
         otel_metrics::outcome_label,
@@ -439,6 +441,8 @@ impl KMS {
         let mut wrong_state: Option<(String, State)> = None;
         // The caller is authorized on these keys, so telling why one is unusable leaks nothing.
         let mut ineligible: Option<(String, ErrorReason)> = None;
+        // Same reasoning for a key an administrator disabled (reversible kill-switch).
+        let mut disabled: Option<String> = None;
 
         for candidate in candidates {
             let owm = candidate.borrow();
@@ -470,7 +474,13 @@ impl KMS {
                 continue;
             }
 
-            // 2. State filter
+            // 2. Administrative disable: refused whatever the operation or state.
+            if owm.is_disabled() {
+                disabled.get_or_insert_with(|| owm.id().to_owned());
+                continue;
+            }
+
+            // 3. State filter
             let effective = owm.effective_state();
             if !Spec::accepted_states().contains(&effective) {
                 // Track live-but-wrong-state for a useful error message.
@@ -481,7 +491,7 @@ impl KMS {
                 continue;
             }
 
-            // 3. Eligibility (object type + usage mask)
+            // 4. Eligibility (object type + usage mask)
             if !Spec::is_key_eligible(owm, self.vendor_id()) {
                 if let Some(reason) = ineligibility_reason(Spec::KMIP_OP, owm) {
                     ineligible.get_or_insert_with(|| (owm.id().to_owned(), reason));
@@ -489,7 +499,7 @@ impl KMS {
                 continue;
             }
 
-            // 4. Extra validation (hard error on failure — not skipped)
+            // 5. Extra validation (hard error on failure — not skipped)
             extra_validation(owm)?;
 
             eligible.push(candidate);
@@ -505,6 +515,8 @@ impl KMS {
                     "{}: user {user} does not have permission to use key: {uid_display}",
                     Spec::OP_NAME,
                 ))
+            } else if let Some(uid) = disabled {
+                disabled_error(&uid)
             } else if let Some((uid, state)) = wrong_state {
                 KmsError::Kmip21Error(
                     ErrorReason::Wrong_Key_Lifecycle_State,
@@ -715,6 +727,12 @@ impl KMS {
                 continue;
             }
 
+            // A disabled member is never used; keep the reason in case no other member works.
+            if owm.is_disabled() {
+                last_err = Some(disabled_error(owm.id()));
+                continue;
+            }
+
             // Eligibility check. Like on the standard oracle path, HSM members skip it: their
             // usage mask is derived from the key type, not read from the token, and the HSM
             // enforces key usage itself.
@@ -878,6 +896,8 @@ impl KMS {
         for _ in 0..USAGE_LIMITS_MAX_ATTEMPTS {
             // `Database::atomic` invalidates the cache on `Conflict`, so a re-read is fresh.
             let current: &ObjectWithMetadata = fresh.as_deref().unwrap_or(owm);
+            // The conflict may come from a concurrent disable: re-check the fresh copy.
+            ensure_enabled(current)?;
             current.enforce_usage_limits(data_len)?;
             // The limit may have been deleted concurrently.
             let Some(mut limits) = current.attributes().usage_limits.clone() else {
@@ -1001,6 +1021,7 @@ impl KMS {
                 not_found()
             });
         }
+        ensure_enabled(&owm)?;
         owm.check_process_window()?;
         // KMIP §4.57: enforce state requirements for keyset-addressed keys
         let mut effective = owm.effective_state();

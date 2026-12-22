@@ -1,0 +1,10 @@
+name = "KMIP 3.0 Hash (binary)"
+description = "Computes SHA-256 hash using KMIP 3.0 binary wire format"
+wire_format = "binary"
+kmip_version = [3, 0]
+ignore = "not run before auto-discovery: enable once verified"
+
+[[steps]]
+operation = "Hash"
+request = "step1_hash.json"
+assert_success = true

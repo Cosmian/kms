@@ -47,7 +47,7 @@ server_url = "https://kms.example.com:9998"
 access_token = "<JWT_BEARER_TOKEN>"
 ```
 
-> See [`test_data/configs/client/jwt.toml`](https://github.com/Cosmian/test_data/blob/develop/configs/client/jwt.toml)
+> See [`test_configs/client/jwt.toml`](https://github.com/Cosmian/kms/blob/develop/test_configs/client/jwt.toml)
 > for a full example combining `access_token`, `oauth2_conf`, and `database_secret`.
 
 When the server enforces an API token (a symmetric key registered server-side via
@@ -78,7 +78,7 @@ tls_client_pem_cert_path = "/path/to/client.crt"
 tls_client_pem_key_path = "/path/to/client.key"
 ```
 
-> Full example: [`test_data/configs/client/pem_cert.toml`](https://github.com/Cosmian/test_data/blob/develop/configs/client/pem_cert.toml)
+> Full example: [`test_configs/client/pem_cert.toml`](https://github.com/Cosmian/kms/blob/develop/test_configs/client/pem_cert.toml)
 
 Combined with a bearer token (multi-factor authentication):
 
@@ -94,7 +94,7 @@ tls_client_pem_key_path = "/path/to/client.key"
 access_token = "<JWT_BEARER_TOKEN>"
 ```
 
-> Full example: `test_data/configs/client/pem_cert_and_token_auth.toml`
+> Full example: `test_configs/client/pem_cert_and_token_auth.toml`
 
 ### PKCS#12 format (non-FIPS only)
 
@@ -113,7 +113,7 @@ tls_client_pkcs12_path = "/path/to/client.p12"
 tls_client_pkcs12_password = "changeit"
 ```
 
-> Full example: `test_data/configs/client/pkcs12_cert_auth.toml`
+> Full example: `test_configs/client/pkcs12_cert_auth.toml`
 
 ### Using the `ckms configure` wizard
 
