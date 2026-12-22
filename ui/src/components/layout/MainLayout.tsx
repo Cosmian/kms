@@ -7,6 +7,7 @@ import { useAuth } from "../../contexts/useAuth";
 import { useCreateAccess } from "../../hooks/useCreateAccess";
 import Footer from "./Footer";
 import Header, { ServerInfo } from "./Header";
+import QuickJump from "./QuickJump";
 import Sidebar from "./Sidebar";
 import type { LayoutOutletContext } from "./NonFipsRoute";
 import { fetchUiConfig, type UiFeatures } from "../../utils/uiConfig";
@@ -140,8 +141,15 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
         <Layout>
             <Layout.Header className="fixed w-full z-10 p-0 h-16 border-b flex items-center justify-between border-gray-300 dark:border-gray-700">
                 <div className="flex items-center w-full h-full">
-                    <Header isDarkMode={isDarkMode} serverInfo={serverInfo} />
-                    <div className="flex items-center h-full ml-auto" style={{ gap: "16px" }}>
+                    {/* Brand and actions share the free width equally, which centers the search field; neither
+                        shrinks below its content, the search field gives way instead. */}
+                    <div className="flex min-w-max flex-1 basis-0 items-center h-full">
+                        <Header isDarkMode={isDarkMode} serverInfo={serverInfo} />
+                    </div>
+                    <div className="mx-3 flex min-w-0 shrink items-center">
+                        <QuickJump isFips={isFips} features={features} hasCreateAccess={hasCreateAccess} />
+                    </div>
+                    <div className="flex min-w-max flex-1 basis-0 items-center justify-end h-full" style={{ gap: "16px" }}>
                         <LanguageSwitcher />
                         <Switch
                             className="w-20"

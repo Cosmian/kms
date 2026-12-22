@@ -42,5 +42,17 @@
         "spiffeGatewayNotice": "Ce serveur authentifie les sessions du navigateur avec des JWT-SVID SPIFFE. La session est établie par la passerelle d'entrée placée devant le KMS ; ouvrez l'interface web via cette passerelle.",
         "accessKms": "ACCÉDER AU KMS",
         "certErrorDescription": "Aucun certificat client n'a été fourni ou il est invalide. Si le problème persiste, fermez toutes les instances de votre navigateur et relancez-le avec le certificat client correct préalablement chargé."
+    },
+    "quickJump": {
+        "triggerLabel": "Accès rapide à une page ou un outil…",
+        "dialogTitle": "Accès rapide",
+        "inputLabel": "Rechercher une page ou un outil",
+        "inputPlaceholder": "Saisissez une action ou un outil, par exemple chiffrer, rekey ou csr",
+        "resultsLabel": "Pages et outils correspondants",
+        "resultsCount_one": "{{count}} résultat",
+        "resultsCount_other": "{{count}} résultats",
+        "noResults": "Aucune page ou aucun outil correspondant.",
+        "truncated": "Affichage des {{count}} premiers résultats. Affinez la recherche pour en voir plus.",
+        "hint": "↑ ↓ pour naviguer · Entrée pour ouvrir · Échap pour fermer"
     }
 }
