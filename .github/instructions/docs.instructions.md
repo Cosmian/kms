@@ -54,7 +54,7 @@ Regenerate with `mise run docs:sync-all`; the `generate-docs` / `gen-vector-read
 - Every `ckms` command, `--flag`, `KMS_*` environment variable and `kms.toml` key in a page is copied from `documentation/docs/kms_clients/cli/main_commands.md`, `documentation/docs/configuration/server_cli.md` or `crate/server/kms_template.toml` — never recalled. Run `/kms-docs-verify` before finishing any docs change.
 - Credentials in examples are placeholders (`<PASSWORD>`, `<TOKEN>`) or read from an environment variable; never `changeme`, `password`, `kms_password`. Database URLs show TLS (`sslmode=verify-full`) unless the page is about disabling it. Use `--cacert` / `--tls-ca-cert`, never `curl -k`.
 - Features that exist only in the non-FIPS build (ML-KEM, ML-DSA, SLH-DSA, Covercrypt, AES-XTS, ChaCha20-Poly1305, Redis-findex) are labelled "non-FIPS only" wherever they are advertised.
-- Hard-code a release number only in files that `.mise/scripts/release/release.sh` bumps (`index.md`, `installation_getting_started.md`, `marketplace_guide.md`, `fips.md`, `oracle_tde.md`, `kms_clients/installation.md`, `kms_clients/index.md`, `README.md`); elsewhere write "the current release".
+- Hard-code a release number only in files that `.mise/scripts/release/release.sh` bumps (`index.md`, `installation_getting_started.md`, `marketplace_guide.md`, `fips.md`, `oracle_tde.md`, `kms_clients/installation.md`, `kms_clients/index.md`, `monitoring-setup.md`, `windows_cng_ksp.md`, `README.md`); elsewhere write "the current release".
 
 ## Specification references
 

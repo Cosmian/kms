@@ -52,7 +52,7 @@ Identify every cryptographic algorithm used in the scanned code. For each:
 |----------|--------------------|--------------------|
 | Symmetric encryption | AES-128, AES-192, AES-256 (GCM, CCM, CBC, CTR, KW, KWP, XTS*) | FIPS 197, SP 800-38A/D/F |
 | Asymmetric encryption | RSA-2048+, EC P-256, P-384, P-521 | FIPS 186-5, SP 800-56A r3 |
-| Digital signatures | ECDSA (P-256/384/521), RSA-PSS, RSA-PKCS1v15, ML-DSA (FIPS 204), SLH-DSA (FIPS 205) | FIPS 186-5, FIPS 204, FIPS 205 |
+| Digital signatures | ECDSA (P-256/384/521), EdDSA (Ed25519, Ed448), RSA-PSS, RSA-PKCS1v15, ML-DSA (FIPS 204), SLH-DSA (FIPS 205) | FIPS 186-5, FIPS 204, FIPS 205 |
 | Key encapsulation | ML-KEM (FIPS 203) | FIPS 203 |
 | Hash functions | SHA-256, SHA-384, SHA-512, SHA-3 variants | FIPS 180-4, FIPS 202 |
 | MAC | HMAC-SHA-256/384/512, AES-GMAC, CMAC | FIPS 198-1, SP 800-38B |
@@ -98,7 +98,7 @@ Cross-check each algorithm against ANSSI requirements:
 - AES-XTS (not in FIPS 140-3 approved mode list for this provider)
 - Covercrypt, Redis-findex (non-standard, non-FIPS)
 - PQC algorithms beyond ML-KEM/ML-DSA/SLH-DSA (pre-standardization)
-- EC curves outside P-256/P-384/P-521 (e.g. Curve25519, secp256k1)
+- EC curves outside P-256/P-384/P-521 for ECDSA/ECDH (e.g. X25519, X448, secp256k1); Ed25519/Ed448 signatures are approved (FIPS 186-5)
 
 ## Step 3 — Feature Flag Gating Audit
 
@@ -106,7 +106,7 @@ For every non-approved algorithm found:
 
 - [ ] Is it gated at the **function or module level** with `#[cfg(feature = "non-fips")]`? (correct)
 - [ ] Is the gate **inline inside a function body**? (wrong — must be at function level)
-- [ ] Is the corresponding route registration in `start_kms_server.rs` wrapped in `#[cfg(feature = "non-fips")] { ... }`?
+- [ ] Is the corresponding route registration in `start_kms_server.rs` compiled only in the `non-fips` build, through functions with opposite `#[cfg]` (a `#[cfg] { ... }` block is a legacy violation)?
 - [ ] Is the dispatch arm in `dispatch.rs` gated if the operation is non-FIPS-only?
 - [ ] Are CLI actions gated in `crate/clients/clap/src/`?
 - [ ] Are WASM bindings gated in `crate/clients/wasm/src/wasm.rs`?
@@ -155,7 +155,7 @@ Review `crate/server/src/openssl_providers.rs` and `crate/crypto/build.rs`:
 
 ## Step 6 — Entropy / RNG
 
-- [ ] Is `rand::rngs::OsRng` (or OpenSSL's CSPRNG) used for all key generation? Flag any use of `rand::thread_rng()` or `rand::random()` for security-sensitive operations.
+- [ ] Does every random byte come from `KmsRng` (`crate/crypto/src/crypto/rng/mod.rs`)? Flag any entropy source banned in `clippy.toml` (e.g. `rand::rngs::OsRng`, `rand::thread_rng()`, `openssl::rand::rand_bytes`) and any `#[allow]`/`#[expect]` of `clippy::disallowed_methods` or `clippy::disallowed_types`.
 - [ ] Are IVs / nonces generated from the CSPRNG, not hardcoded or derived from deterministic sources?
 - [ ] Are salts for KDFs randomly generated per operation?
 

@@ -22,10 +22,10 @@ When CI reports a hash mismatch:
 
 ## CI entry point
 
-All CI runs go through Nix:
+All CI runs go through MISE (Nix builds are MISE tasks such as `build:docker`, `package:deb`):
 
 ```bash
-mise run [--variant fips|non-fips] [--link static|dynamic] <task>
+mise run <task> [--variant fips|non-fips] [--link static|dynamic]
 ```
 
 ## OpenSSL bootstrap

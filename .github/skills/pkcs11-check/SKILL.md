@@ -22,7 +22,7 @@ The task always runs both suites in order:
 1. HSM-KEK `pkcs11-tool` and raw-ABI regression tests.
 2. A fresh plain KMS server with `pkcs11-check`'s `smoke` marker.
 
-The task defaults to non-FIPS because the external corpus includes PQC mechanisms. Run the full
+The task runs only in the non-FIPS variant (FIPS is skipped) because the external corpus includes PQC mechanisms. Run the full
 available corpus only after fetching its data:
 
 ```bash
