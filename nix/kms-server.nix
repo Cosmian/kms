@@ -61,6 +61,9 @@ let
     "test_vectors"
     "test_configs"
     "documentation"
+    # Run (with the library it sources) by crate/server/src/tests/pgedge_failover_tests.rs in the static checkPhase.
+    ".mise/scripts/ops/promote_region.sh"
+    ".mise/lib/common.sh"
   ];
 
   installCheckPhase = ''
