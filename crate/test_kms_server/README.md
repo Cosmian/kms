@@ -149,6 +149,7 @@ replays the steps sequentially.
 | KMIP Operations | `derive_key_pbkdf2` | Creates a base symmetric key, derives a new AES-128 key using PBKDF2-SHA256, retrieves the derived key | 3 |
 | KMIP Operations | `derive_key_pbkdf2_sha512` | Creates a base symmetric key, derives a new AES-128 key using PBKDF2-SHA512 | 3 |
 | KMIP Operations | `destroy` | Creates a symmetric key, destroys it, then verifies Get fails | 4 |
+| KMIP Operations | `destroy_key_pair_by_tags` | Revokes then destroys both keys of a key pair through their shared tag (the cascade from the private key already destroys the public key), checks both are Destroyed, then checks a second destroy by the same tags fails | 7 |
 | KMIP Operations | `discover_versions` | Queries supported KMIP protocol versions from the server | 1 |
 | KMIP Operations | `get_attribute_list` | Creates a key and retrieves the list of its attribute names | 4 |
 | KMIP Operations | `get_attributes` | Creates a symmetric key, retrieves its attributes, then cleans up | 4 |

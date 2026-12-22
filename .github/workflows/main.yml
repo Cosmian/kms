@@ -89,6 +89,7 @@ jobs:
         run: |
           mise run dev:sync-rules --self-test
           mise run dev:sync-rules --base HEAD^1 --enforce
+          python3 .mise/scripts/docs/check_readme.py
 
   test: # Every CI unit as a leg of one matrix (PRs, tags and the nightly schedule / manual dispatch)
     permissions:
