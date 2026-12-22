@@ -34,7 +34,7 @@ Record: which crates changed, whether crypto/KMIP/auth/UI was touched, whether a
 
 Invoke `/kms-sync-rules` with the full diff since the last tag.
 
-Verify every applicable sub-rule (4.1–4.22) is satisfied. Block on any open item.
+Verify every applicable sub-rule (4.1–4.23) is satisfied. Block on any open item.
 
 ## Step 2 — Security review
 
@@ -130,7 +130,7 @@ Produce this exact report:
 
 | Check | Status | Blocking findings |
 |-------|--------|-------------------|
-| Sync rules (4.1–4.22) | ✅ PASS / ❌ BLOCK | [list open items] |
+| Sync rules (4.1–4.23) | ✅ PASS / ❌ BLOCK | [list open items] |
 | Security review | ✅ PASS / ❌ BLOCK | [HIGH/CRITICAL findings] |
 | FIPS audit | ✅ PASS / ⏭ SKIPPED / ❌ BLOCK | [violations] |
 | KMIP compliance | ✅ PASS / ⏭ SKIPPED / ❌ BLOCK | [spec deviations] |

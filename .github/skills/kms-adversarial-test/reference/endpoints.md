@@ -38,7 +38,7 @@
 | `/access/create`      | GET    | Yes  | Check create permission        |
 | `/access/privileged`  | GET    | Yes  | Check privileged access        |
 
-Other: `/download-cli` (GET/HEAD, Yes), `/ui/**` (GET, Varies), UI auth under `/ui`: `GET /ui/login_flow`, `GET /ui/callback`, `GET /ui/logout`, `GET /ui/whoami`, `GET /ui/auth_method`, `GET /ui/login_saml`, `POST /ui/login_as`, `POST /ui/login_svid`.
+Other: `/download-cli` (GET/HEAD, Yes), `/ui/**` (GET, Varies), UI auth under `/ui`: `GET /ui/login_flow`, `GET /ui/callback`, `POST /ui/logout`, `GET /ui/whoami`, `GET /ui/auth_method`, `GET /ui/login_saml`, `POST /ui/login_as`, `POST /ui/login_svid`.
 
 ---
 
@@ -136,7 +136,7 @@ All `POST`, auth varies:
 | `PS256/384/512`   | Signature          | `RSA`     | Yes   | RSA-PSS (JWS)                   |
 | `ES256/384/512`   | Signature          | `EC`      | Yes   | ECDSA P-256/P-384/P-521 (JWS)   |
 | `HS256/384/512`   | MAC                | `oct`     | Yes   | HMAC-SHA-256/384/512            |
-| `EdDSA`           | Signature          | `OKP`     | No    | Ed25519 — `non-fips` only       |
+| `EdDSA`           | Signature          | `OKP`     | Yes   | Ed25519 (FIPS 186-5); X25519 OKP keys are `non-fips` only |
 | `A128/192/256GCM` | Content encryption | `oct`     | Yes   | AES-GCM `enc` algorithms (JWE)  |
 
 ---

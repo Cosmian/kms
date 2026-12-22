@@ -185,7 +185,7 @@ mod tests {
     #[test]
     fn mounts_are_read_from_toml_and_legacy_keys_are_untouched() {
         let config: ClapConfig = toml::from_str(include_str!(
-            "../../../../../test_data/configs/server/test/vault_pki_mounts.toml"
+            "../../../../../test_configs/server/test/vault_pki_mounts.toml"
         ))
         .unwrap();
         assert_eq!(config.vault.pki_ca_key_label, "legacy");
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn unknown_mount_keys_are_refused() {
         let error = toml::from_str::<ClapConfig>(include_str!(
-            "../../../../../test_data/configs/server/test/vault_pki_mounts_unknown_key.toml"
+            "../../../../../test_configs/server/test/vault_pki_mounts_unknown_key.toml"
         ))
         .unwrap_err();
         assert!(error.to_string().contains("typo"), "{error}");

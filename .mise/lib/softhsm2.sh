@@ -252,6 +252,5 @@ run_db_softhsm2_tests() {
     ${REDIS_PORT:+REDIS_PORT="$REDIS_PORT"} \
     cargo test --lib "${KMS_SHARED_SERVER_TEST_PACKAGES[@]}" \
     ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
-    -- --nocapture --skip vector_runner::tests::test_integration_synology_dsm \
-    --skip vector_runner::tests::test_vec_synology_dsm
+    -- --nocapture --skip vector_runner::tests::test_vec_fips_integrations_synology_dsm
 }

@@ -1,0 +1,27 @@
+name = "KMIP 2.1 JSON hexadecimal tags"
+description = """
+Non-regression for #1681 item 8b: KMIP Profiles 2.1 §5.5.1.3 tags sent as "0x" + 3 hex bytes \
+(upper or lower case) decode as the named tags.
+"""
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+CryptographicLength = "256"
+CryptographicAlgorithm = "AES"
+
+[[steps]]
+operation = "Destroy"
+request = "step3_destroy.json"
+assert_success = true

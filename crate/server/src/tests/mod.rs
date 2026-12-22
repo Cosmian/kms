@@ -19,6 +19,7 @@ mod jose;
 mod jwks_endpoint;
 #[cfg(feature = "non-fips")]
 mod key_ceremony_tests;
+mod key_disable_tests;
 mod kmip_endpoints;
 #[cfg(feature = "non-fips")]
 mod kmip_messages;
@@ -31,6 +32,7 @@ mod mtls_db;
 #[cfg(feature = "non-fips")]
 mod pgedge_ceremony_tests;
 mod pgedge_crl_tests;
+mod pgedge_failover_tests;
 mod pgedge_negative_tests;
 mod pqc_import_tests;
 mod revocation_authority_tests;

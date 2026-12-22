@@ -66,8 +66,11 @@ pub enum AsynchronousIndicator {
 /// Types of attestation supported by the server
 #[kmip_enum]
 pub enum AttestationType {
+    #[strum(to_string = "TPM_Quote", serialize = "TPMQuote")]
     TPM_Quote = 0x0000_0001,
+    #[strum(to_string = "TCG_Integrity_Report", serialize = "TCGIntegrityReport")]
     TCG_Integrity_Report = 0x0000_0002,
+    #[strum(to_string = "SAML_Assertion", serialize = "SAMLAssertion")]
     SAML_Assertion = 0x0000_0003,
 }
 
@@ -76,26 +79,38 @@ pub enum HashingAlgorithm {
     MD2 = 0x0000_0001,
     MD4 = 0x0000_0002,
     MD5 = 0x0000_0003,
+    #[strum(to_string = "SHA1", serialize = "SHA_1")]
     SHA1 = 0x0000_0004,
+    #[strum(to_string = "SHA224", serialize = "SHA_224")]
     SHA224 = 0x0000_0005,
+    #[strum(to_string = "SHA256", serialize = "SHA_256")]
     SHA256 = 0x0000_0006,
+    #[strum(to_string = "SHA384", serialize = "SHA_384")]
     SHA384 = 0x0000_0007,
+    #[strum(to_string = "SHA512", serialize = "SHA_512")]
     SHA512 = 0x0000_0008,
     // #[serde(rename = "RIPEMD-160")]
+    #[strum(to_string = "RIPEMD160", serialize = "RIPEMD_160")]
     RIPEMD160 = 0x0000_0009,
     Tiger = 0x0000_000A,
     Whirlpool = 0x0000_000B,
     // #[serde(rename = "SHA-512/224")]
+    #[strum(to_string = "SHA512224", serialize = "SHA_512_224")]
     SHA512224 = 0x0000_000C,
     // #[serde(rename = "SHA-512/256")]
+    #[strum(to_string = "SHA512256", serialize = "SHA_512_256")]
     SHA512256 = 0x0000_000D,
     // #[serde(rename = "SHA-3-224")]
+    #[strum(to_string = "SHA3224", serialize = "SHA3_224")]
     SHA3224 = 0x0000_000E,
     // #[serde(rename = "SHA-3-256")]
+    #[strum(to_string = "SHA3256", serialize = "SHA3_256")]
     SHA3256 = 0x0000_000F,
     // #[serde(rename = "SHA-3-384")]
+    #[strum(to_string = "SHA3384", serialize = "SHA3_384")]
     SHA3384 = 0x0000_0010,
     // #[serde(rename = "SHA-3-512")]
+    #[strum(to_string = "SHA3512", serialize = "SHA3_512")]
     SHA3512 = 0x0000_0011,
 }
 
@@ -621,77 +636,243 @@ pub struct Nonce {
 #[kmip_enum]
 #[derive(Default)]
 pub enum ErrorReason {
+    #[strum(to_string = "Item_Not_Found", serialize = "ItemNotFound")]
     Item_Not_Found = 0x0000_0001,
+    #[strum(to_string = "Response_Too_Large", serialize = "ResponseTooLarge")]
     Response_Too_Large = 0x0000_0002,
+    #[strum(
+        to_string = "Authentication_Not_Successful",
+        serialize = "AuthenticationNotSuccessful"
+    )]
     Authentication_Not_Successful = 0x0000_0003,
+    #[strum(to_string = "Invalid_Message", serialize = "InvalidMessage")]
     Invalid_Message = 0x0000_0004,
+    #[strum(
+        to_string = "Operation_Not_Supported",
+        serialize = "OperationNotSupported"
+    )]
     Operation_Not_Supported = 0x0000_0005,
+    #[strum(to_string = "Missing_Data", serialize = "MissingData")]
     Missing_Data = 0x0000_0006,
+    #[strum(to_string = "Invalid_Field", serialize = "InvalidField")]
     Invalid_Field = 0x0000_0007,
+    #[strum(to_string = "Feature_Not_Supported", serialize = "FeatureNotSupported")]
     Feature_Not_Supported = 0x0000_0008,
+    #[strum(
+        to_string = "Operation_Canceled_By_Requester",
+        serialize = "OperationCanceledByRequester"
+    )]
     Operation_Canceled_By_Requester = 0x0000_0009,
+    #[strum(
+        to_string = "Cryptographic_Failure",
+        serialize = "CryptographicFailure"
+    )]
     Cryptographic_Failure = 0x0000_000A,
+    #[strum(to_string = "Permission_Denied", serialize = "PermissionDenied")]
     Permission_Denied = 0x0000_000C,
+    #[strum(to_string = "Object_Archived", serialize = "ObjectArchived")]
     Object_Archived = 0x0000_000D,
+    #[strum(
+        to_string = "Application_Namespace_Not_Supported",
+        serialize = "ApplicationNamespaceNotSupported"
+    )]
     Application_Namespace_Not_Supported = 0x0000_000F,
+    #[strum(
+        to_string = "Key_Format_Type_Not_Supported",
+        serialize = "KeyFormatTypeNotSupported"
+    )]
     Key_Format_Type_Not_Supported = 0x0000_0010,
+    #[strum(
+        to_string = "Key_Compression_Type_Not_Supported",
+        serialize = "KeyCompressionTypeNotSupported"
+    )]
     Key_Compression_Type_Not_Supported = 0x0000_0011,
+    #[strum(to_string = "Encoding_Option_Error", serialize = "EncodingOptionError")]
     Encoding_Option_Error = 0x0000_0012,
+    #[strum(to_string = "Key_Value_Not_Present", serialize = "KeyValueNotPresent")]
     Key_Value_Not_Present = 0x0000_0013,
+    #[strum(to_string = "Attestation_Required", serialize = "AttestationRequired")]
     Attestation_Required = 0x0000_0014,
+    #[strum(to_string = "Attestation_Failed", serialize = "AttestationFailed")]
     Attestation_Failed = 0x0000_0015,
     Sensitive = 0x0000_0016,
+    #[strum(to_string = "Not_Extractable", serialize = "NotExtractable")]
     Not_Extractable = 0x0000_0017,
+    #[strum(to_string = "Object_Already_Exists", serialize = "ObjectAlreadyExists")]
     Object_Already_Exists = 0x0000_0018,
+    #[strum(to_string = "Invalid_Ticket", serialize = "InvalidTicket")]
     Invalid_Ticket = 0x0000_0019,
+    #[strum(to_string = "Usage_Limit_Exceeded", serialize = "UsageLimitExceeded")]
     Usage_Limit_Exceeded = 0x0000_001A,
+    #[strum(to_string = "Numeric_Range", serialize = "NumericRange")]
     Numeric_Range = 0x0000_001B,
+    #[strum(to_string = "Invalid_Data_Type", serialize = "InvalidDataType")]
     Invalid_Data_Type = 0x0000_001C,
+    #[strum(to_string = "Read_Only_Attribute", serialize = "ReadOnlyAttribute")]
     Read_Only_Attribute = 0x0000_001D,
+    #[strum(
+        to_string = "Multi_Valued_Attribute",
+        serialize = "MultiValuedAttribute"
+    )]
     Multi_Valued_Attribute = 0x0000_001E,
+    #[strum(
+        to_string = "Unsupported_Attribute",
+        serialize = "UnsupportedAttribute"
+    )]
     Unsupported_Attribute = 0x0000_001F,
+    #[strum(
+        to_string = "Attribute_Instance_Not_Found",
+        serialize = "AttributeInstanceNotFound"
+    )]
     Attribute_Instance_Not_Found = 0x0000_0020,
+    #[strum(to_string = "Attribute_Not_Found", serialize = "AttributeNotFound")]
     Attribute_Not_Found = 0x0000_0021,
+    #[strum(to_string = "Attribute_Read_Only", serialize = "AttributeReadOnly")]
     Attribute_Read_Only = 0x0000_0022,
+    #[strum(
+        to_string = "Attribute_Single_Valued",
+        serialize = "AttributeSingleValued"
+    )]
     Attribute_Single_Valued = 0x0000_0023,
+    #[strum(
+        to_string = "Bad_Cryptographic_Parameters",
+        serialize = "BadCryptographicParameters"
+    )]
     Bad_Cryptographic_Parameters = 0x0000_0024,
+    #[strum(to_string = "Bad_Password", serialize = "BadPassword")]
     Bad_Password = 0x0000_0025,
+    #[strum(to_string = "Codec_Error", serialize = "CodecError")]
     Codec_Error = 0x0000_0026,
+    #[strum(to_string = "Illegal_Object_Type", serialize = "IllegalObjectType")]
     Illegal_Object_Type = 0x0000_0028,
+    #[strum(
+        to_string = "Incompatible_Cryptographic_Usage_Mask",
+        serialize = "IncompatibleCryptographicUsageMask"
+    )]
     Incompatible_Cryptographic_Usage_Mask = 0x0000_0029,
+    #[strum(to_string = "Internal_Server_Error", serialize = "InternalServerError")]
     Internal_Server_Error = 0x0000_002A,
+    #[strum(
+        to_string = "Invalid_Asynchronous_Correlation_Value",
+        serialize = "InvalidAsynchronousCorrelationValue"
+    )]
     Invalid_Asynchronous_Correlation_Value = 0x0000_002B,
+    #[strum(to_string = "Invalid_Attribute", serialize = "InvalidAttribute")]
     Invalid_Attribute = 0x0000_002C,
+    #[strum(
+        to_string = "Invalid_Attribute_Value",
+        serialize = "InvalidAttributeValue"
+    )]
     Invalid_Attribute_Value = 0x0000_002D,
+    #[strum(
+        to_string = "Invalid_Correlation_Value",
+        serialize = "InvalidCorrelationValue"
+    )]
     Invalid_Correlation_Value = 0x0000_002E,
+    #[strum(to_string = "Invalid_CSR", serialize = "InvalidCSR")]
     Invalid_CSR = 0x0000_002F,
+    #[strum(to_string = "Invalid_Object_Type", serialize = "InvalidObjectType")]
     Invalid_Object_Type = 0x0000_0030,
+    #[strum(
+        to_string = "Key_Wrap_Type_Not_Supported",
+        serialize = "KeyWrapTypeNotSupported"
+    )]
     Key_Wrap_Type_Not_Supported = 0x0000_0032,
+    #[strum(
+        to_string = "Missing_Initialization_Vector",
+        serialize = "MissingInitializationVector"
+    )]
     Missing_Initialization_Vector = 0x0000_0034,
+    #[strum(
+        to_string = "Non_Unique_Name_Attribute",
+        serialize = "NonUniqueNameAttribute"
+    )]
     Non_Unique_Name_Attribute = 0x0000_0035,
+    #[strum(to_string = "Object_Destroyed", serialize = "ObjectDestroyed")]
     Object_Destroyed = 0x0000_0036,
+    #[strum(to_string = "Object_Not_Found", serialize = "ObjectNotFound")]
     Object_Not_Found = 0x0000_0037,
+    #[strum(to_string = "Not_Authorised", serialize = "NotAuthorised")]
     Not_Authorised = 0x0000_0039,
+    #[strum(to_string = "Server_Limit_Exceeded", serialize = "ServerLimitExceeded")]
     Server_Limit_Exceeded = 0x0000_003A,
+    #[strum(to_string = "Unknown_Enumeration", serialize = "UnknownEnumeration")]
     Unknown_Enumeration = 0x0000_003B,
+    #[strum(
+        to_string = "Unknown_Message_Extension",
+        serialize = "UnknownMessageExtension"
+    )]
     Unknown_Message_Extension = 0x0000_003C,
+    #[strum(to_string = "Unknown_Tag", serialize = "UnknownTag")]
     Unknown_Tag = 0x0000_003D,
+    #[strum(
+        to_string = "Unsupported_Cryptographic_Parameters",
+        serialize = "UnsupportedCryptographicParameters"
+    )]
     Unsupported_Cryptographic_Parameters = 0x0000_003E,
+    #[strum(
+        to_string = "Unsupported_Protocol_Version",
+        serialize = "UnsupportedProtocolVersion"
+    )]
     Unsupported_Protocol_Version = 0x0000_003F,
+    #[strum(
+        to_string = "Wrapping_Object_Archived",
+        serialize = "WrappingObjectArchived"
+    )]
     Wrapping_Object_Archived = 0x0000_0040,
+    #[strum(
+        to_string = "Wrapping_Object_Destroyed",
+        serialize = "WrappingObjectDestroyed"
+    )]
     Wrapping_Object_Destroyed = 0x0000_0041,
+    #[strum(
+        to_string = "Wrapping_Object_Not_Found",
+        serialize = "WrappingObjectNotFound"
+    )]
     Wrapping_Object_Not_Found = 0x0000_0042,
+    #[strum(
+        to_string = "Wrong_Key_Lifecycle_State",
+        serialize = "WrongKeyLifecycleState"
+    )]
     Wrong_Key_Lifecycle_State = 0x0000_0043,
+    #[strum(
+        to_string = "Protection_Storage_Unavailable",
+        serialize = "ProtectionStorageUnavailable"
+    )]
     Protection_Storage_Unavailable = 0x0000_0044,
+    #[strum(to_string = "PKCS_11_Codec_Error", serialize = "PKCS_11CodecError")]
     PKCS_11_Codec_Error = 0x0000_0045,
+    #[strum(
+        to_string = "PKCS_11_Invalid_Function",
+        serialize = "PKCS_11InvalidFunction"
+    )]
     PKCS_11_Invalid_Function = 0x0000_0046,
+    #[strum(
+        to_string = "PKCS_11_Invalid_Interface",
+        serialize = "PKCS_11InvalidInterface"
+    )]
     PKCS_11_Invalid_Interface = 0x0000_0047,
+    #[strum(
+        to_string = "Private_Protection_Storage_Unavailable",
+        serialize = "PrivateProtectionStorageUnavailable"
+    )]
     Private_Protection_Storage_Unavailable = 0x0000_0048,
+    #[strum(
+        to_string = "Public_Protection_Storage_Unavailable",
+        serialize = "PublicProtectionStorageUnavailable"
+    )]
     Public_Protection_Storage_Unavailable = 0x0000_0049,
+    #[strum(to_string = "Unknown_Object_Group", serialize = "UnknownObjectGroup")]
     Unknown_Object_Group = 0x0000_004A,
+    #[strum(to_string = "Constraint_Violation", serialize = "ConstraintViolation")]
     Constraint_Violation = 0x0000_004B,
+    #[strum(
+        to_string = "Duplicate_Process_Request",
+        serialize = "DuplicateProcessRequest"
+    )]
     Duplicate_Process_Request = 0x0000_004C,
     #[default]
+    #[strum(to_string = "General_Failure", serialize = "GeneralFailure")]
     General_Failure = 0x0000_0100,
 }
 
@@ -801,6 +982,7 @@ pub enum FIPS186Variation {
 pub enum DRBGAlgorithm {
     Unspecified = 0x1,
     // #[serde(rename = "Dual-EC")]
+    #[strum(to_string = "DualEC", serialize = "Dual_EC")]
     DualEC = 0x2,
     Hash = 0x3,
     HMAC = 0x4,
@@ -814,7 +996,9 @@ pub enum RNGAlgorithm {
     FIPS186_2 = 0x2,
     DRBG = 0x3,
     NRBG = 0x4,
+    #[strum(to_string = "ANSI_X931", serialize = "ANSIX9_31")]
     ANSI_X931 = 0x5,
+    #[strum(to_string = "ANSI_X962", serialize = "ANSIX9_62")]
     ANSI_X962 = 0x6,
 }
 
@@ -875,13 +1059,18 @@ pub enum BlockCipherMode {
     CMAC = 0x0000_0007,
     CCM = 0x0000_0008,
     GCM = 0x0000_0009,
+    #[strum(to_string = "CBCMAC", serialize = "CBC_MAC")]
     CBCMAC = 0x0000_000A,
     XTS = 0x0000_000B,
     AESKeyWrapPadding = 0x0000_000C, // RFC 5649
     NISTKeyWrap = 0x0000_000D,       // RFC 3394
+    #[strum(to_string = "X9102AESKW", serialize = "X9_102AESKW")]
     X9102AESKW = 0x0000_000E,
+    #[strum(to_string = "X9102TDKW", serialize = "X9_102TDKW")]
     X9102TDKW = 0x0000_000F,
+    #[strum(to_string = "X9102AKW1", serialize = "X9_102AKW1")]
     X9102AKW1 = 0x0000_0010,
+    #[strum(to_string = "X9102AKW2", serialize = "X9_102AKW2")]
     X9102AKW2 = 0x0000_0011,
     AEAD = 0x0000_0012,
     // Extensions - 8XXXXXXX
@@ -902,12 +1091,15 @@ pub enum PaddingMethod {
     SSL3 = 0x4,
     Zeros = 0x5,
     // #[serde(rename = "ANSI X9.23")]
+    #[strum(to_string = "ANSI_X923", serialize = "ANSIX9_23")]
     ANSI_X923 = 0x6,
     // #[serde(rename = "ISO 10126")]
     ISO10126 = 0x7,
     // #[serde(rename = "PKCS1 v1.5")]
+    #[strum(to_string = "PKCS1v15", serialize = "PKCS1V1_5")]
     PKCS1v15 = 0x8,
     // #[serde(rename = "X9.31")]
+    #[strum(to_string = "X931", serialize = "X9_31")]
     X931 = 0x9,
     PSS = 0xA,
 }
@@ -1103,6 +1295,7 @@ pub(crate) fn deserialize_u32_mask<'de, D: serde::Deserializer<'de>>(
 /// The PKCS7 format is a Cosmian extension from KMIP.
 #[kmip_enum]
 pub enum CertificateType {
+    #[strum(to_string = "X509", serialize = "X_509")]
     X509 = 0x01,
     PGP = 0x02,
     // Cosmian extension used to export a X509 certificate in PKCS#7 format
@@ -1228,7 +1421,11 @@ pub enum AlternativeNameType {
     ObjectSerialNumber = 0x3,
     EmailAddress = 0x4,
     DNSName = 0x5,
-    #[strum(to_string = "X500DistinguishedName", serialize = "X500DirectoryName")]
+    #[strum(
+        to_string = "X500DistinguishedName",
+        serialize = "X500DirectoryName",
+        serialize = "X_500DistinguishedName"
+    )]
     X500DistinguishedName = 0x6,
     IPAddress = 0x7,
 }
@@ -1361,6 +1558,10 @@ pub enum State {
     Destroyed = 0x0000_0005,
     /// Destroyed Compromised: The object SHALL NOT be used for any cryptographic purpose; however
     /// its compromised status SHOULD be retained for audit or security purposes.
+    #[strum(
+        to_string = "Destroyed_Compromised",
+        serialize = "DestroyedCompromised"
+    )]
     Destroyed_Compromised = 0x0000_0006,
 }
 

@@ -1,0 +1,33 @@
+# Test KMS server — plain HTTP, dedicated to the issuance profile vector
+# (vectors/fips/kmip_operations/certify_issuer_profile). `[issuer_profiles]` is server-wide, so
+# this vector gets its own server. Ports and storage paths are overridden by the test runner.
+
+default_username = "tech@cosmian.com"
+
+[http]
+insecure_allow_unauthenticated = true
+port = 9998
+hostname = "0.0.0.0"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms_test_issuer_profile"
+clear_database = true
+
+[workspace]
+root_data_path = "/tmp/kms_test_workspace_issuer_profile"
+tmp_path = "/tmp"
+
+# A CA whose key or certificate carries this tag signs only what the profile allows.
+[issuer_profiles]
+"vector-profiled-ca" = "web"
+
+[templates.web]
+allowed_ekus = ["serverAuth"]
+max_validity_days = 30
+default_validity_days = 30
+subject_cn_regex = "[a-z0-9.-]+"
+san_dns_regex = "[a-z0-9-]+\\.example\\.org"
+
+[ui_config]
+ui_index_html_folder = "ui/dist"
