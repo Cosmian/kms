@@ -4,11 +4,12 @@
         "apiDocumentation": "API Documentation"
     },
     "header": {
-        "hsmSlot": "slot"
+        "hsmSlot": "slot",
+        "shortTitle": "KMS"
     },
     "main": {
         "devUnrestricted": "DEV unrestricted mode running",
-        "devUiConfigUnavailable": "Server feature settings unavailable. The default menu is shown.",
+        "devUiConfigUnavailable": "Server feature settings (/ui/config) unavailable: the default menu is shown. The server may be older than this UI.",
         "downloadCli": "Download CLI",
         "logout": "Logout",
         "authDisabledTitle": "Authentication is disabled on this KMS server",

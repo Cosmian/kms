@@ -1,5 +1,5 @@
 import { DownloadOutlined, MoonOutlined, SunOutlined } from "@ant-design/icons";
-import { Alert, Button, Layout, Spin, Switch, Tag, Tooltip } from "antd";
+import { Alert, Button, Layout, Spin, Switch, Tag } from "antd";
 import React, { useCallback, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, Outlet } from "react-router-dom";
@@ -141,19 +141,6 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
             <Layout.Header className="fixed w-full z-10 p-0 h-16 border-b flex items-center justify-between border-gray-300 dark:border-gray-700">
                 <div className="flex items-center w-full h-full">
                     <Header isDarkMode={isDarkMode} serverInfo={serverInfo} />
-                    {import.meta.env.VITE_DEV_MODE === "true" && (
-                        <Tooltip title={features === undefined ? t("main.devUiConfigUnavailable") : undefined}>
-                            <span className="ml-5 inline-flex whitespace-nowrap" data-testid="dev-mode-banner">
-                                <Alert
-                                    message={t("main.devUnrestricted")}
-                                    type="info"
-                                    showIcon
-                                    closable
-                                    className="py-0 px-3 text-sm leading-tight"
-                                />
-                            </span>
-                        </Tooltip>
-                    )}
                     <div className="flex items-center h-full ml-auto" style={{ gap: "16px" }}>
                         <LanguageSwitcher />
                         <Switch
@@ -206,6 +193,20 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                 <Sidebar isFips={isFips} isDarkMode={isDarkMode} features={features} hasCreateAccess={hasCreateAccess} />
                 <Layout id="main-center" className="flex flex-col overflow-hidden">
                     <Layout.Content id="main-content" className="flex-grow overflow-auto p-4">
+                        {import.meta.env.VITE_DEV_MODE === "true" && (
+                            <Alert
+                                message={
+                                    features === undefined
+                                        ? `${t("main.devUnrestricted")} · ${t("main.devUiConfigUnavailable")}`
+                                        : t("main.devUnrestricted")
+                                }
+                                type="info"
+                                showIcon
+                                closable
+                                className="mb-4"
+                                data-testid="dev-mode-banner"
+                            />
+                        )}
                         {authMethod === "None" && (
                             <Alert
                                 type="warning"

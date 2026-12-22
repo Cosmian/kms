@@ -63,13 +63,26 @@ const Header: React.FC<HeaderProps> = ({ isDarkMode, serverInfo }) => {
     }));
 
     return (
-        <div className="flex items-center h-full">
+        <div className="flex shrink-0 items-center h-full">
             {logoUrl && (
-                <a href={DOCS_BASE_URL} target="_blank" rel="noreferrer">
-                    <img src={logoUrl} alt={branding.logoAlt} className="h-16 mr-4 transition-opacity duration-300 hover:opacity-80" />
+                <a href={DOCS_BASE_URL} target="_blank" rel="noreferrer" className="flex shrink-0 items-center">
+                    <img
+                        src={logoUrl}
+                        alt={branding.logoAlt}
+                        className="h-14 transition-opacity duration-300 hover:opacity-80 wide:h-16 wide:mr-4"
+                    />
                 </a>
             )}
-            <h1 className="text-xl font-bold pl-10">{branding.logoAlt}</h1>
+            {/* Compact brand "logo | KMS" up to the `wide` breakpoint, the full product name beyond it. */}
+            <h1 className="m-0 flex items-center text-xl font-bold">
+                <span className="wide:hidden flex items-center" data-testid="header-title-short">
+                    <span aria-hidden="true" className="mx-4 inline-block h-6 w-px bg-current opacity-25" />
+                    {t("header.shortTitle")}
+                </span>
+                <span className="hidden wide:inline pl-10" data-testid="header-title-full">
+                    {branding.logoAlt}
+                </span>
+            </h1>
             {instances.length > 0 && (
                 <div className="ml-6 flex items-center gap-2">
                     <Select

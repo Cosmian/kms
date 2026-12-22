@@ -5,6 +5,12 @@
    theme switch (not the OS `prefers-color-scheme`). */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Screens wide enough for the full product name next to the logo in the header
+   (compact "logo | KMS" brand below it). */
+@theme {
+    --breakpoint-wide: 120rem;
+}
+
 /* ── Cosmian design tokens — mirrors documentation/theme/css/eviden.css ─────── */
 :root {
     --cosmian-accent: #f14611; /* Cosmian primary orange */

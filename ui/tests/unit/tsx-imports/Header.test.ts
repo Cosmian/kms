@@ -10,6 +10,19 @@ test("renders Header", () => {
     expect(screen.getByText("Key Management System")).toBeInTheDocument();
 });
 
+test("renders the compact KMS title next to the full product name, left to CSS to pick by screen width", () => {
+    smokeRender(React.createElement(Header, { isDarkMode: false }));
+    const short = screen.getByTestId("header-title-short");
+    const full = screen.getByTestId("header-title-full");
+    expect(short).toHaveTextContent("KMS");
+    expect(full).toHaveTextContent("Key Management System");
+    // One heading only, so assistive technologies read a single title.
+    expect(screen.getAllByRole("heading", { level: 1, hidden: true })).toHaveLength(1);
+    expect(short.className).toContain("wide:hidden");
+    expect(full.className).toContain("hidden");
+    expect(full.className).toContain("wide:inline");
+});
+
 test("renders Header with single HSM instance and verifies minWidth calculation", () => {
     const serverInfo: ServerInfo = {
         version: "4.15.0",
