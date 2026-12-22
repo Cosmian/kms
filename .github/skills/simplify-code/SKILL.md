@@ -1,6 +1,6 @@
 ---
 name: simplify-code
-description: "Simplify recently changed code for clarity, reuse, quality, and efficiency while preserving behavior. Use for tidy/refactor passes; not for bug fixing."
+description: "Simplify recently changed code for clarity, reuse, quality, and efficiency while preserving behavior. Use after a change for tidy/refactor passes; not for bug fixing."
 argument-hint: "[blank to simplify current branch changes, or describe what to simplify]"
 ---
 

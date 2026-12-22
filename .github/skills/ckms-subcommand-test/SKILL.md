@@ -60,7 +60,7 @@ The convention is one directory per CLI feature area:
 
 ```
 crate/clients/ckms/src/tests/
-  <feature>/        ← e.g. split_key/, rsa/, ec/
+  <feature>/        ← e.g. symmetric/, rsa/, elliptic_curve/
     mod.rs
     <operation>.rs  ← e.g. create_split_key.rs, join_split_key.rs
 ```
@@ -111,7 +111,7 @@ pub(crate) fn create_split_key(
 ) -> CosmianResult<Vec<String>> {
     let n_str = n.to_string();
     let mut args = vec!["sym", "keys", "create-split-key", "--key-id", source_uid,
-                        "--split-key-parts", &n_str];
+                        "--total-parts", &n_str];
     args.extend_from_slice(extra_args);
     let stdout = run_ckms(cli_conf_path, &args)?;
     // Parse UIDs from stdout — adapt to actual output format.
@@ -238,7 +238,7 @@ cargo test -p ckms --features non-fips -- <feature>
 cargo test -p ckms --features non-fips
 ```
 
-`crate/clients/ckms/src/lib.rs` compiles `mod tests` only with `--features non-fips`. Without the flag cargo builds no integration test, matches 0 tests and still reports success: never run the commands above without it, and never treat "0 failures" as proof. Check that the `test result` line reports `N passed` with `N` at least the number of tests you wrote. Fix every failure before proceeding. Never mark tests `#[ignore]`.
+`crate/clients/ckms/src/tests/mod.rs` gates many test modules with `#[cfg(feature = "non-fips")]`: without the flag they are not compiled, and a filter that only matches them runs 0 tests yet reports success. Never run the commands above without it, and never treat "0 failures" as proof. Check that the `test result` line reports `N passed` with `N` at least the number of tests you wrote. Fix every failure before proceeding. Never mark tests `#[ignore]`.
 
 ---
 
@@ -265,8 +265,8 @@ Verify before closing the task:
 | `run_ckms_expect_error(conf, args)` | `tests/utils/run.rs` | Run ckms, return stderr; fail if command succeeds |
 | `ckms_bin()` | `tests/utils/run.rs` | Raw `Command` for ckms (use when building multi-step commands) |
 | `recover_cmd_logs(cmd)` | `tests/utils/cmd_logs.rs` | Run a `Command`, capture stdout+stderr |
-| `owner_config(ctx)` | `tests/utils/mod.rs` | Path to `owner.client.acme.com.toml` config |
-| `load_client_config(name, ctx)` | `tests/utils/mod.rs` | Path to any test-cert config file |
+| `owner_config(ctx)` | `tests/utils/config.rs` | Path to `owner.client.acme.com.toml` config |
+| `load_client_config(name, ctx)` | `tests/utils/config.rs` | Path to any test-cert config file |
 | `extract_uid(stdout, label)` | `tests/utils/extract_uids.rs` | Parse a UID from a line like `Unique identifier: <uid>` |
 | `start_default_test_kms_server()` | `test_kms_server` crate | Shared singleton KMS: SQLite, plain HTTP, no auth (`auth/plain.toml`) |
 | `start_default_test_kms_server_with_crypto_officer_users(users)` | `test_kms_server` crate | Start KMS with CO role enabled |
