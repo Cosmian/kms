@@ -1,0 +1,41 @@
+name = "Negative security: locate_cross_tenant"
+description = "Locate by Name does not reveal another user's object"
+server_config = "test_configs/server/auth/cert.toml"
+
+[identities.owner]
+client_cert = "test_data/certificates/client_server/owner/owner.client.acme.com.crt"
+client_key = "test_data/certificates/client_server/owner/owner.client.acme.com.key"
+
+[identities.user]
+client_cert = "test_data/certificates/client_server/user/user.client.acme.com.crt"
+client_key = "test_data/certificates/client_server/user/user.client.acme.com.key"
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Locate"
+request = "step2_user_locate.json"
+identity = "user"
+assert_success = true
+
+[steps.assert_count]
+UniqueIdentifier = 0
+
+[[steps]]
+operation = "Locate"
+request = "step3_owner_locate.json"
+assert_success = true
+
+[steps.assert_any_field]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step4_owner_integrity.json"
+assert_success = true

@@ -31,8 +31,12 @@ tags:
     description: KMIP 2.1 and 1.4 protocol over JSON/TTLV — create, get, destroy, encrypt, decrypt, and all other KMIP operations
   - name: Access
     description: Access-control and permission management for KMS objects
+  - name: Keys
+    description: Reversible key disable (emergency kill-switch) and enable
   - name: Server
     description: Server information and HSM status
+  - name: Inventory
+    description: Cryptographic inventory (CycloneDX CBOM) of the keys and certificates held by the KMS
   - name: Certificates
     description: X.509 certificate lifecycle — CRL generation, OCSP status (RFC 6960)
   - name: SSH Certificates
@@ -1966,6 +1970,31 @@ components:
       example:
         target_user: alice@example.com
 
+    KeyDisableRequest:
+      type: object
+      description: Exactly one of `unique_identifier` or `tags` must be given.
+      properties:
+        unique_identifier:
+          type: string
+          description: The object to disable or enable.
+        tags:
+          type: array
+          items:
+            type: string
+          description: Every object carrying all these tags is disabled or enabled.
+      example:
+        tags: [project-x]
+
+    KeyDisableResponse:
+      type: object
+      required: [unique_identifiers]
+      properties:
+        unique_identifiers:
+          type: array
+          items:
+            type: string
+          description: The objects whose flag was written (already in the requested state - still listed).
+
     CeremonyActivateRequest:
       type: object
       required: [share_ids]
@@ -2501,6 +2530,79 @@ paths:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
 
+  /keys/disable:
+    post:
+      tags: [Keys]
+      summary: Disable (freeze) objects - reversible kill-switch
+      description: >
+        Freezes one object by `unique_identifier`, or every object carrying all the given `tags`
+        (bulk kill-switch). A disabled object is refused by every cryptographic use (Encrypt,
+        Decrypt, Sign, MAC, wrap/unwrap, derive, Get/Export of key material, Covercrypt user-key
+        creation) and by the AWS XKS, Azure EKM, Google CSE and MS DKE proxies; its key
+        material and lifecycle state are untouched. Attribute reads/writes and Activate, Revoke
+        and Destroy remain available. The state survives restarts, is mirrored by the `_disabled`
+        system tag (`Locate` by tag) and is audit-logged. When a Crypto Officer list is
+        configured, only an active Crypto Officer may call; otherwise the object owner or a
+        holder of the `Revoke` right.
+      operationId: disableKeys
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeyDisableRequest'
+      responses:
+        '200':
+          description: The flag was written on every listed object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KeyDisableResponse'
+        '401':
+          description: A Crypto Officer is configured and the caller is not an active Crypto Officer
+        '409':
+          description: Concurrent updates kept changing a target; retry the request
+        '422':
+          description: >
+            Neither or both of `unique_identifier` and `tags` were given, no object was found
+            (or none the caller may act on), or a target is an HSM key, which cannot store the flag
+
+  /keys/enable:
+    post:
+      tags: [Keys]
+      summary: Enable objects frozen by disable
+      description: >
+        Undoes `/keys/disable` for one object or every object carrying all the given `tags`.
+        Same authorization as `/keys/disable`.
+      operationId: enableKeys
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeyDisableRequest'
+      responses:
+        '200':
+          description: The flag was written on every listed object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KeyDisableResponse'
+        '401':
+          description: A Crypto Officer is configured and the caller is not an active Crypto Officer
+        '409':
+          description: Concurrent updates kept changing a target; retry the request
+        '422':
+          description: >
+            Neither or both of `unique_identifier` and `tags` were given, no object was found
+            (or none the caller may act on), or a target is an HSM key, which cannot store the flag
+
   /access/crypto_officer/ceremony/activate:
     post:
       tags: [Access]
@@ -2538,6 +2640,89 @@ paths:
                 $ref: '#/components/schemas/SuccessResponse'
 
   # ── Server ───────────────────────────────────────────────────────────────────
+
+  /v1/inventory/cbom:
+    get:
+      tags: [Inventory]
+      summary: Export the cryptographic inventory (CycloneDX 1.6 CBOM)
+      description: >
+        Returns one page of the keys and certificates the caller may see (every object for an
+        active Crypto Officer) as CycloneDX 1.6 `cryptographic-asset` components: algorithm,
+        size or curve, state, dates, tags, HSM residency, certificate subject, issuer and
+        validity, and a quantum-vulnerability verdict per asset (`cosmian:quantum-safety`:
+        `vulnerable`, `at-risk`, `safe` or `unknown`, per NIST IR 8547 for public-key algorithms
+        and NSA CNSA 2.0 for symmetric keys; `cosmian:quantum-vulnerable`
+        is `true` for `vulnerable` and `at-risk`). Key material is never returned. When a Crypto
+        Officer role is configured, only an active Crypto Officer may call this endpoint. The page
+        is described by the `cosmian:cbom-*` metadata properties; `cosmian:cbom-next-offset` is
+        present while more assets follow.
+      operationId: getCryptographicInventoryCbom
+      security:
+        - bearerAuth: []
+        - mtls: []
+      parameters:
+        - name: owner
+          in: query
+          description: Only objects owned by this user. Another owner than the caller requires the Crypto Officer role.
+          schema:
+            type: string
+        - name: tags
+          in: query
+          description: Comma-separated tags; the objects must carry all of them.
+          schema:
+            type: string
+        - name: state
+          in: query
+          description: Only objects in this stored KMIP state (an object whose Activation or Deactivation Date has passed but that nobody has used since
+            still matches its previous state; the document reports its effective state). Destroyed objects are omitted otherwise.
+          schema:
+            type: string
+            enum: [PreActive, Active, Deactivated, Compromised, Destroyed, Destroyed_Compromised]
+        - name: offset
+          in: query
+          description: Number of assets to skip (at most 1000000).
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          description: Page size.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 1000
+      responses:
+        '200':
+          description: One page of the CycloneDX 1.6 CBOM
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bomFormat, specVersion, version, components]
+                properties:
+                  bomFormat:
+                    type: string
+                    enum: [CycloneDX]
+                  specVersion:
+                    type: string
+                    enum: ['1.6']
+                  version:
+                    type: integer
+                  metadata:
+                    type: object
+                  components:
+                    type: array
+                    items:
+                      type: object
+        '400':
+          description: Malformed query string (non-integer or negative `limit` or `offset`)
+        '401':
+          description: Unauthorized — missing credentials, caller is not an active Crypto Officer while the role is configured, or a non-Crypto-Officer
+            filters on another owner
+        '422':
+          description: Out-of-range `limit` or `offset`, or unknown `state`
 
   /server-info:
     get:

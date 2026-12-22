@@ -1,0 +1,45 @@
+name = "KMIP 2.1 JSON PKCS_12FriendlyName tag"
+description = """
+Non-regression for #1681 item 12: the KMIP Profiles 2.1 §5.5.1.1 normalized tag \
+PKCS_12FriendlyName is accepted in Create attributes, AddAttribute and as a GetAttributes \
+Attribute Reference.
+"""
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+PKCS12FriendlyName = "created"
+
+[[steps]]
+operation = "DeleteAttribute"
+request = "step3_delete_attribute.json"
+assert_success = true
+
+[[steps]]
+operation = "AddAttribute"
+request = "step4_add_attribute.json"
+assert_success = true
+
+[[steps]]
+operation = "GetAttributes"
+request = "step5_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+PKCS12FriendlyName = "added"
+
+[[steps]]
+operation = "Destroy"
+request = "step6_destroy.json"
+assert_success = true

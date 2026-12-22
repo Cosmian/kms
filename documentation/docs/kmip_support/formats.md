@@ -13,7 +13,7 @@ When requesting the export of an Object without specifying the Key Format Type, 
 | Type                | Default Key Format Type     | Available Key Format Types Import/Export                  |
 |---------------------|-----------------------------|-----------------------------------------------------------|
 | Certificate         | X.509                       | X.509                                                     |
-| Certificate Request | PKCS#10                     | PKCS#10                                                   |
+| Certificate Request | PKCS#10                     | PKCS#10 (Register: not supported; send the request inline in Certify) |
 | Opaque Object       | Opaque                      |                                                           |
 | PGP Key             | Raw                         | Raw, OpenPgpSecretKey, OpenPgpPublicKey                   |
 | Secret Data         | Raw                         |                                                           |

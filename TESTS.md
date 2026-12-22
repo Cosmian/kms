@@ -29,10 +29,10 @@ flowchart TD
     end
 
     subgraph TestData["Test Data"]
-        TOML["test_data/configs/server/*.toml\n(server configs)"]
+        TOML["test_configs/server/*.toml\n(server configs)"]
         CERT["test_data/certificates/\n(TLS certs)"]
         XML["kmip/v*/XML/\n(KMIP normative XML vectors)"]
-        VEC["test_data/vectors/\n(176 vectors: FIPS/non-FIPS regression + KAT + TLS + integration + negative)"]
+        VEC["test_vectors/\n(176 vectors: FIPS/non-FIPS regression + KAT + TLS + integration + negative)"]
         PROP["crate/kmip/src/.../proptest\n(random TTLV roundtrip)"]
     end
 
@@ -145,7 +145,7 @@ sequenceDiagram
 | `cover_crypt_tests/integration_tests` | 2 | non-fips | Covercrypt lifecycle with IDs, access policy parsing |
 | `cover_crypt_tests/integration_tests_bulk` | 1 | non-fips | Covercrypt bulk operations |
 | `cover_crypt_tests/integration_tests_tags` | 2 | non-fips | Covercrypt re-key, tag-based tests |
-| `cover_crypt_tests/unit_tests` | 5 | non-fips | Covercrypt key creation, encrypt/decrypt, JSON access, import |
+| `cover_crypt_tests/unit_tests` | 6 | non-fips | Covercrypt key creation, encrypt/decrypt, bulk encrypt/decrypt, JSON access, import |
 | `curve_25519_tests` | 2 | non-fips | Curve25519 keypair, multiple operations |
 | `derive_key_tests` | 8 | — | PBKDF2, HKDF, error cases, missing params |
 | `google_cse` | 12 | mixed | Google CSE signing, encryption, JWT (8 ignored: require OAuth) |
@@ -291,7 +291,7 @@ cargo test -p test_kms_server --features non-fips --lib vector_runner
 
 ## Server Configurations for Tests
 
-30 TOML config files in `test_data/configs/server/`:
+30 TOML config files in `test_configs/server/`:
 
 | Config File | Port | Auth | DB | TLS | Description |
 |-------------|------|------|-----|-----|-------------|
@@ -471,7 +471,7 @@ if std::env::var("KMS_POSTGRES_URL").is_err() {
 
 ### Multi-backend regression vectors
 
-Regression test vectors (in `test_data/vectors/`) run against multiple database
+Regression test vectors (in `test_vectors/`) run against multiple database
 backends via the `KMS_TEST_BACKENDS` environment variable. Each manifest declares
 which backends it supports in a `backends` field:
 
@@ -492,7 +492,7 @@ KMS_MYSQL_URL=mysql://kms:kms@localhost:3306/kms \
   cargo test -p test_kms_server --features non-fips --lib vector_runner
 ```
 
-Backend configuration files live in `test_data/configs/server/`:
+Backend configuration files live in `test_configs/server/`:
 
 | Backend | Config file | Required env var |
 |---------|-------------|------------------|

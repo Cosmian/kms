@@ -1,0 +1,25 @@
+{
+  "tag": "AddAttribute",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key1_id}}"
+    },
+    {
+      "tag": "Attribute",
+      "value": [
+        {
+          "tag": "AttributeName",
+          "type": "TextString",
+          "value": "x-VAST-Version"
+        },
+        {
+          "tag": "AttributeValue",
+          "type": "TextString",
+          "value": "5.6.0.2.dd57fc8f62522534"
+        }
+      ]
+    }
+  ]
+}

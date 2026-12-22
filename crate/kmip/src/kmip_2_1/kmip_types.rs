@@ -265,7 +265,7 @@ pub enum CryptographicAlgorithm {
     // Available slot 0x8880_0002,
     ConfigurableKEM = 0x8880_0003,
     CoverCrypt = 0x8880_0004,
-    CoverCryptBulk = 0x8880_0005,
+    // Available slot 0x8880_0005 (was CoverCryptBulk, merged into the generic `BulkData` path),
     X25519MLKEM768 = 0x8880_0006,
     X448MLKEM1024 = 0x8880_0007,
     // SecP256r1MLKEM768 (0x8880_0008) and SecP384r1MLKEM1024 (0x8880_0009)
@@ -458,15 +458,10 @@ pub enum RecommendedCurve {
 }
 
 impl Default for RecommendedCurve {
-    /// Defaulting to highest security FIPS compliant curve.
-    #[cfg(not(feature = "non-fips"))]
+    /// P-384 in every build: approved for ECDSA and ECDH (NIST SP 800-186), required by
+    /// NSA CNSA 1.0 (RFC 9151), and the `ckms` / Web UI default.
     fn default() -> Self {
-        Self::P521
-    }
-
-    #[cfg(feature = "non-fips")]
-    fn default() -> Self {
-        Self::CURVE25519
+        Self::P384
     }
 }
 

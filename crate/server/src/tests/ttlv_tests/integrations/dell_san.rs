@@ -18,7 +18,7 @@ use crate::tests::ttlv_tests::{get_client, socket_client::SocketClient};
 
 fn send_vector_step(client: &SocketClient, file: &str) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test_data/vectors/fips/integrations/dell_san_ktp")
+        .join("../../test_vectors/fips/integrations/dell_san_ktp")
         .join(file);
     let json = std::fs::read_to_string(&path).expect("read vector request");
     let mut request: TTLV = serde_json::from_str(&json).expect("parse request JSON");
