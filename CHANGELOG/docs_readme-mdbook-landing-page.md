@@ -13,7 +13,7 @@
 - Add logos for the integrations that had none (Simple Icons, or generic icons from the diagram kit).
 - The KMIP support tables are generated only into `documentation/docs/kmip_support/support.md`; the README links to it.
 
-### Build
+## Build
 
 - New `check-readme` pre-commit hook, also run in CI: fails on a broken relative link in `README.md`,
   `REPOSITORY.md` or the integrations overview, on an integration page missing from the overview, and on an

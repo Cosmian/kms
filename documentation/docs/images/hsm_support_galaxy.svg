@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="560" viewBox="0 0 820 560" role="img" aria-labelledby="t d" class="d">
-  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md; README-only image, so the AWS and Google Cloud logos (Simple Icons) are an intended exception to its no-product-logo rule -->
   <title id="t">HSM support: the Eviden KMS safe at the center of a galaxy of supported HSMs</title>
   <desc id="d">The Eviden KMS is a security safe at the center of a spiral galaxy. Six hardware HSMs orbit on the inner ring: Trustway Proteccio, Trustway Crypt2pay, Utimaco, Thales Luna, Idemia SPHERE and SmartCard-HSM. Six cloud, software and generic PKCS#11 HSMs orbit on the outer ring: AWS CloudHSM, Azure Cloud HSM, GCP Cloud HSM, SoftHSMv2, Kryoptic and other PKCS#11 HSMs.</desc>
   <defs>
