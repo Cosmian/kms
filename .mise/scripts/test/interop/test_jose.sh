@@ -149,7 +149,7 @@ SQLITE_PATH="$(mktemp -d -t kms-jose-test-XXXXXX)"
 KMS_CONF_PATH="$(mktemp -t kms-jose-test-conf-XXXXXX.toml)"
 
 # Complete fixture (rule 4.20); only scalar values of existing keys vary.
-cp "${REPO_ROOT}/test_data/configs/server/auth/none.toml" "${KMS_CONF_PATH}"
+cp "${REPO_ROOT}/test_configs/server/auth/none.toml" "${KMS_CONF_PATH}"
 set_toml_value "${KMS_CONF_PATH}" hostname "\"${KMS_HTTP_HOST}\""
 set_toml_value "${KMS_CONF_PATH}" port "${KMS_HTTP_PORT}"
 set_toml_value "${KMS_CONF_PATH}" sqlite_path "\"${SQLITE_PATH}\""

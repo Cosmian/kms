@@ -7,7 +7,10 @@ use self::{
     database_tests::{crud, get_or_insert_parameter, tx_and_list, upsert},
     find_attributes_test::find_attributes,
     json_access_test::json_access,
-    locate_index_test::{attribute_index_reconcile_test, locate_each_attribute, locate_index},
+    locate_index_test::{
+        attribute_index_reconcile_test, concurrent_creates_are_all_located, locate_each_attribute,
+        locate_index,
+    },
     owner_test::owner,
     permissions_test::permissions,
     tagging_tests::tags,
@@ -129,6 +132,7 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     Box::pin(find_attributes(&get_redis_with_findex().await?)).await?;
     locate_index(&get_redis_with_findex().await?).await?;
     locate_each_attribute(&get_redis_with_findex().await?).await?;
+    concurrent_creates_are_all_located(&get_redis_with_findex().await?).await?;
     owner(&get_redis_with_findex().await?).await?;
     permissions(&get_redis_with_findex().await?).await?;
     Box::pin(tags(&get_redis_with_findex().await?, false)).await?;
@@ -201,6 +205,7 @@ pub(crate) async fn test_db_sqlite() -> DbResult<()> {
     Box::pin(find_attributes(&get_sqlite(&db_file).await?)).await?;
     locate_index(&get_sqlite(&db_file).await?).await?;
     locate_each_attribute(&get_sqlite(&db_file).await?).await?;
+    concurrent_creates_are_all_located(&get_sqlite(&db_file).await?).await?;
     owner(&get_sqlite(&db_file).await?).await?;
     permissions(&get_sqlite(&db_file).await?).await?;
     Box::pin(tags(&get_sqlite(&db_file).await?, true)).await?;
@@ -289,6 +294,7 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     Box::pin(find_attributes(&get_pgsql().await?)).await?;
     locate_index(&get_pgsql().await?).await?;
     locate_each_attribute(&get_pgsql().await?).await?;
+    concurrent_creates_are_all_located(&get_pgsql().await?).await?;
     owner(&get_pgsql().await?).await?;
     permissions(&get_pgsql().await?).await?;
     Box::pin(tags(&get_pgsql().await?, true)).await?;
@@ -1588,6 +1594,7 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
     Box::pin(find_attributes(&get_mysql().await?)).await?;
     locate_index(&get_mysql().await?).await?;
     locate_each_attribute(&get_mysql().await?).await?;
+    concurrent_creates_are_all_located(&get_mysql().await?).await?;
     owner(&get_mysql().await?).await?;
     permissions(&get_mysql().await?).await?;
     Box::pin(tags(&get_mysql().await?, true)).await?;

@@ -1,0 +1,15 @@
+{
+  "tag": "Encrypt",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{public_key_id}}"
+    },
+    {
+      "tag": "Data",
+      "type": "ByteString",
+      "value": "0F4465706172746D656E743A3A46494E8787020F66697273742062756C6B206974656D00"
+    }
+  ]
+}

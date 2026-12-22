@@ -178,10 +178,23 @@ Index of the attributes of every object, used by `Locate` to apply *all* the att
 | `inst` | `INTEGER` | Instance number of a multi-instance attribute, so the leaves of one requested structure match the same stored instance. |
 | `value` | `VARCHAR(191)` | The leaf as text. A longer value, or one starting with `#` or ending with a space, is stored as `#` and its SHA-256 in hex. |
 | `num` | `BIGINT` | The leaf as an integer when it is one (dates in seconds, masks), for range, bit-mask and `>=` tests. |
+| `seq` | `INTEGER` (SQLite, row id) / `BIGINT AUTO_INCREMENT` (MySQL, MariaDB, Percona) | Insertion order of the row. Not present on PostgreSQL. |
 
 A `name` longer than 255 bytes, starting with `#` or ending with a space is hashed the same way. Hashing a trailing space keeps comparisons exact on MySQL and MariaDB, whose `utf8mb4_bin` collation ignores trailing spaces (`'a' = 'a '`).
 
-The primary key is (`id`, `name`, `inst`, `value`). The secondary indexes `idx_object_attributes_name_value` on (`name`, `value`, `id`) and `idx_object_attributes_name_num` on (`name`, `num`, `id`) serve equality and range probes. On PostgreSQL and SQLite, `idx_object_attributes_name_num` covers only the rows that have a `num` (it is created with `WHERE num IS NOT NULL`); MySQL, MariaDB and Percona have no partial indexes, so there it covers every row. A database created by a development build before this change keeps its full index, which stays correct. A `_version` row per object records the `objects.version` the rows were derived from.
+On PostgreSQL, the primary key is (`id`, `name`, `inst`, `value`). On SQLite it is `seq` and (`id`, `name`, `inst`, `value`) is a unique constraint; on MySQL, MariaDB and Percona it stays (`id`, `name`, `inst`, `value`), with an extra key on `seq`.
+
+The secondary indexes `idx_object_attributes_name_value` and `idx_object_attributes_name_num` serve equality and range probes, and hold `id` so that Locate reads only the index. Their entries are kept in insertion order, so a new object adds its entries at the end of each (`name`, `value`) instead of at a random place keyed by its UUID; this keeps object creation fast on large databases:
+
+| Backend | `idx_object_attributes_name_value` | `idx_object_attributes_name_num` |
+| ------- | ---------------------------------- | -------------------------------- |
+| PostgreSQL | (`name`, `value`) `INCLUDE (id)` | (`name`, `num`) `INCLUDE (id)` `WHERE num IS NOT NULL` |
+| SQLite | (`name`, `value`, `seq`, `id`) | (`name`, `num`, `seq`, `id`) `WHERE num IS NOT NULL` |
+| MySQL, MariaDB, Percona | (`name`, `value`, `seq`, `id`) | (`name`, `num`, `seq`, `id`) |
+
+PostgreSQL orders the entries of equal keys by their physical row location, which is close to insertion order. MySQL, MariaDB and Percona have no partial indexes, so there `idx_object_attributes_name_num` covers every row.
+
+At startup, a table or indexes created by a development build with the previous layout are rebuilt: on SQLite, MySQL, MariaDB and Percona the table is dropped, recreated and reindexed from `objects`; on PostgreSQL only the two indexes are dropped and recreated. A `_version` row per object records the `objects.version` the rows were derived from.
 
 The table is created, and rebuilt for the objects whose `_version` row is missing or stale, at startup; the first start after an upgrade reindexes every object once.
 
@@ -192,7 +205,7 @@ The startup rebuild does not detect a change of the row format: rows written by 
 **Replication.** Derived data written in the same transaction as the object, read by every instance that locates objects.
 *Cluster (several KMS instances on one database):* shared, nothing is kept in process memory.
 *PostgreSQL multi-region (Spock):* replicated with the other `public` tables, as insert and delete of rows keyed by object UID. An object created in one region is found by its custom attributes in the others once its rows have replicated (asynchronous lag). Two regions that update the same object while partitioned each replace the index rows of that object: the object row is last-update-wins, but the index rows of both updates can remain until the object is next updated, so a Locate on a value of the losing update can return the object in the meantime. The primary key gives `REPLICA IDENTITY DEFAULT`. On a deployment wired before this release, run `SELECT spock.repset_add_table('default', 'object_attributes');` on every node (see [Which tables are replicated](multi_region.md#which-tables-are-replicated)).
-*MySQL / Galera:* replicated synchronously like every InnoDB table with a primary key.
+*MySQL / Galera:* replicated synchronously like every InnoDB table with a primary key. `seq` values are interleaved per node (`wsrep_auto_increment_control`); they only order index entries, so gaps and interleaving are harmless.
 *Redis with Findex:* there is no table; the same leaves are Findex keywords (`attr::` prefix) in the shared Redis database, indexed in the same write as the object. The backfill of the keywords of objects written by an older KMS runs at every start, so a restart repairs the objects an older release wrote in the meantime.
 
 ## parameters

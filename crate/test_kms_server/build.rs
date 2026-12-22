@@ -1,6 +1,6 @@
-//! Generates one `#[tokio::test]` per test vector (`manifest.toml` directory under `test_data/vectors`) into
+//! Generates one `#[tokio::test]` per test vector (`manifest.toml` directory under `test_vectors`) into
 //! `$OUT_DIR/vector_tests.rs`, included by `vector_runner::tests`: adding a vector touches no shared file.
-//! The test name is `test_vec_<path under test_data/vectors, every non-alphanumeric character replaced by _>`;
+//! The test name is `test_vec_<path under test_vectors, every non-alphanumeric character replaced by _>`;
 //! gating comes from the manifest (`non_fips`, `fips_only`, `ignore`, `custom_test`, see `TestManifest`).
 
 use std::{
@@ -52,17 +52,17 @@ fn walk(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let root = Path::new(&env::var("CARGO_MANIFEST_DIR")?).join("../../test_data/vectors");
+    let root = Path::new(&env::var("CARGO_MANIFEST_DIR")?).join("../../test_vectors");
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "cargo:rerun-if-changed=build.rs")?;
-    writeln!(stdout, "cargo:rerun-if-changed=../../test_data/vectors")?; // cargo scans a directory recursively
+    writeln!(stdout, "cargo:rerun-if-changed=../../test_vectors")?; // cargo scans a directory recursively
     let mut vectors = BTreeMap::new();
     if root.is_dir() {
         walk(&root, &root, &mut vectors)?;
     } else {
         writeln!(
             stdout,
-            "cargo:warning=test_data/vectors not found (submodule not checked out): no vector tests generated"
+            "cargo:warning=test_vectors not found: no vector tests generated"
         )?;
     }
     let mut code = String::new();
@@ -102,7 +102,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         writeln!(
             code,
             "#[tokio::test]\nasync fn {ident}() -> Result<(), KmsClientError> {{\n    crate::init_test_logging();\n    \
-             run_test_vector(\"test_data/vectors/{rel}\").await\n}}\n"
+             run_test_vector(\"test_vectors/{rel}\").await\n}}\n"
         )?;
     }
     fs::write(

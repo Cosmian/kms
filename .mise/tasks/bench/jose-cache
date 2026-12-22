@@ -54,7 +54,7 @@ run_cache_state() {
   [ "${state}" = off ] && disabled=true
   local work="${TMP_DIR}/${state}"
   mkdir -p "${work}/kms-data"
-  cp "${MISE_CONFIG_ROOT}/test_data/configs/server/test/bench_jose_cache.toml" "${work}/kms.toml"
+  cp "${MISE_CONFIG_ROOT}/test_configs/server/test/bench_jose_cache.toml" "${work}/kms.toml"
 
   KMS_PORT="$(kms_pick_free_port)"
   # shellcheck disable=SC2034  # read by kms_start_from_bin/kms_stop (sourced .mise/lib/kms_server.sh)
