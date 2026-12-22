@@ -111,6 +111,20 @@ describe("searchQuickJump", () => {
         expect(keysFor("rekey")).toEqual(["sym/keys/rekey"]);
     });
 
+    test("ranks a word start in any field above a match inside a word", () => {
+        const menu: MenuItem[] = [
+            { key: "sym", label: "Symmetric", children: [{ key: "sym/decrypt", label: "Decrypt" }] },
+            { key: "ec", label: "Elliptic Curve", children: [{ key: "ec/keys/create", label: "Create" }] },
+            { key: "recertify", label: "ReCertify" },
+            { key: "certificates", label: "Certificates", children: [{ key: "certificates/certs/export", label: "Export" }] },
+        ];
+        const ranked = (query: string) => searchQuickJump(buildQuickJumpEntries(menu, identity), query).entries.map((entry) => entry.key);
+        // "ec" starts the route key of the Elliptic Curve pages but sits inside "Decrypt".
+        expect(ranked("ec")).toEqual(["ec/keys/create", "sym/decrypt", "recertify"]);
+        // "cert" starts the "Certificates" breadcrumb but sits inside "ReCertify".
+        expect(ranked("cert")).toEqual(["certificates/certs/export", "recertify"]);
+    });
+
     test("keeps menu order between equal scores", () => {
         expect(keysFor("symmetric")).toEqual(["sym/keys/create", "sym/keys/rekey", "sym/encrypt"]);
     });

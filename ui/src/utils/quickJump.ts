@@ -99,39 +99,51 @@ export function buildQuickJumpEntries(
     return entries;
 }
 
-const isWordChar = (char: string | undefined): boolean => char !== undefined && /[\p{L}\p{N}]/u.test(char);
+/** True when no letter or digit comes right before `at` (a whole code point, not half a surrogate pair). */
+const startsWord = (field: string, at: number): boolean => !/[\p{L}\p{N}]$/u.test(field.slice(0, at));
+
+/** Index of `token` in `field`: the first occurrence at a word start, else the first one; -1 when absent. */
+function findToken(field: string, token: string): number {
+    if (!token) return -1;
+    let first = -1;
+    for (let at = field.indexOf(token); at !== -1; at = field.indexOf(token, at + 1)) {
+        if (startsWord(field, at)) return at;
+        if (first === -1) first = at;
+    }
+    return first;
+}
 
 /** Position class of `token` in `field`: 2 = at a word start, 1 = elsewhere, 0 = absent. */
 function matchKind(field: string, token: string): 0 | 1 | 2 {
-    let from = 0;
-    let found = false;
-    for (;;) {
-        const at = field.indexOf(token, from);
-        if (at === -1) return found ? 1 : 0;
-        if (!isWordChar(field[at - 1])) return 2;
-        found = true;
-        from = at + 1;
-    }
+    const at = findToken(field, token);
+    if (at === -1) return 0;
+    return startsWord(field, at) ? 2 : 1;
 }
+
+// [at a word start, inside a word] per field, label first. Any word start outranks any match
+// inside a word: "ec" lists the Elliptic Curve pages (route key "ec/...") before "Decrypt".
+const FIELD_SCORES = [
+    [80, 40],
+    [70, 30],
+    [60, 20],
+    [50, 10],
+] as const;
 
 function scoreToken(entry: QuickJumpEntry, token: string): number {
     if (entry.labelSearch === token) return 120;
-    const label = matchKind(entry.labelSearch, token);
-    if (label === 2) return entry.labelSearch.startsWith(token) ? 100 : 80;
-    if (label === 1) return 60;
-    const breadcrumb = matchKind(entry.breadcrumbSearch, token);
-    if (breadcrumb > 0) return breadcrumb === 2 ? 40 : 30;
-    const key = matchKind(entry.keySearch, token);
-    if (key > 0) return key === 2 ? 25 : 20;
-    const alias = matchKind(entry.aliasSearch, token);
-    if (alias > 0) return alias === 2 ? 15 : 10;
-    return 0;
+    if (entry.labelSearch.startsWith(token)) return 100;
+    let best = 0;
+    [entry.labelSearch, entry.breadcrumbSearch, entry.keySearch, entry.aliasSearch].forEach((field, index) => {
+        const kind = matchKind(field, token);
+        if (kind > 0) best = Math.max(best, FIELD_SCORES[index][kind === 2 ? 0 : 1]);
+    });
+    return best;
 }
 
 /**
  * Ranks `entries` for `query`. Every whitespace-separated token must match somewhere
- * (accent- and case-insensitive); a word-start match in the label beats a match in the
- * breadcrumb, route key or aliases. Ties keep menu order. An empty query lists the top-level pages
+ * (accent- and case-insensitive); a match at a word start beats one inside a word, and the label
+ * beats the breadcrumb, route key and aliases. Ties keep menu order. An empty query lists the top-level pages
  * (entries without breadcrumb), a short starting point rather than hundreds of nested actions.
  */
 export function searchQuickJump(entries: readonly QuickJumpEntry[], query: string, limit = QUICK_JUMP_MAX_RESULTS): QuickJumpResults {
