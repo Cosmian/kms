@@ -1,0 +1,120 @@
+---
+name: Python client
+
+# Builds the `cosmian-kms` wheels (crate/clients/python) and publishes them to PyPI.
+# Runs only for release tags (and on demand, without publication): the pytest suite of the client runs on
+# every pull request as the `interop:python-client` unit of test-all.yml.
+
+on:
+  push:
+    tags:
+      - v*
+  workflow_dispatch:
+
+jobs:
+  build-wheels:
+    name: Wheel - ${{ matrix.target }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # manylinux_2_28 (glibc 2.28: RHEL 8+, Debian 10+, Ubuntu 20.04+) images, pinned by digest
+          - target: linux-x86_64
+            runner: ubuntu-24.04
+            container: quay.io/pypa/manylinux_2_28_x86_64@sha256:70ef1f19865cfe172f19bc340a8937d119f29a00822803ae3f1880a6e5ae4de7
+          - target: linux-aarch64
+            runner: ubuntu-24.04-arm
+            container: quay.io/pypa/manylinux_2_28_aarch64@sha256:1f465d74b21124b939ef162897c89b92d97d287e3e82480618edd5a9ae5126a6
+          - target: macos-arm64
+            runner: macos-14
+          - target: windows-x86_64
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/setup/install-rust
+        if: runner.os != 'Linux'
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.os != 'Linux'
+        with:
+          python-version: '3.12'
+
+      - name: Install maturin (hash-locked)
+        if: runner.os != 'Linux'
+        run: >-
+          python -m pip install --require-hashes
+          -r .mise/scripts/test/interop/requirements-python-client.txt
+
+      - name: Build static OpenSSL
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/windows/build-static-openssl
+
+      # Linux: built in the manylinux container so the wheel installs on any glibc >= 2.28.
+      # The image has no OpenSSL 3: the pinned one (crate/crypto/openssl_versions.json) is built
+      # static and linked into the wheel. The OpenSSL builds (this one and crate/crypto/build.rs,
+      # which also builds the FIPS provider) need the Perl modules the image lacks.
+      - name: Build wheel (Linux, manylinux_2_28)
+        if: runner.os == 'Linux'
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: 1.16.0
+          manylinux: 2_28
+          container: ${{ matrix.container }}
+          before-script-linux: |
+            dnf install -y perl-IPC-Cmd perl-Time-Piece perl-Digest-SHA
+            source .mise/lib/openssl.sh
+            curl -fsSL -o /tmp/openssl.tar.gz "$(openssl_url main)"
+            echo "$(openssl_sha256 main)  /tmp/openssl.tar.gz" | sha256sum -c -
+            mkdir /tmp/openssl && tar -xzf /tmp/openssl.tar.gz -C /tmp/openssl --strip-components=1
+            (cd /tmp/openssl && ./Configure no-shared --prefix=/opt/openssl --libdir=lib && make -j"$(nproc)" && make install_sw)
+            export OPENSSL_DIR=/opt/openssl OPENSSL_STATIC=1
+          args: --release --manifest-path crate/clients/python/Cargo.toml --out dist
+
+      - name: Build wheel (macOS)
+        if: runner.os == 'macOS'
+        run: maturin build --release --manifest-path crate/clients/python/Cargo.toml --out dist
+
+      - name: Build wheel (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\.mise\scripts\windows\cargo_build.ps1
+          Initialize-BuildEnvironment
+          maturin build --release --manifest-path crate/clients/python/Cargo.toml --out dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload wheel
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wheel-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  # Publication is isolated from the jobs that build third-party code: it holds the only OIDC token
+  # (PyPI trusted publishing, no stored credential) and runs for release tags only.
+  publish-pypi:
+    name: Publish to PyPI
+    needs: build-wheels
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist
