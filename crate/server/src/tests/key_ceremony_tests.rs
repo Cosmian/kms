@@ -806,7 +806,7 @@ async fn test_self_participation_analysis_creating_user_owns_share_zero() -> KRe
 
 // ─── Test 14: full 4-phase ceremony with production test users ────────────────
 
-/// Full ceremony using the real test users from `test_data/configs/server/rbac/crypto_officers.toml`.
+/// Full ceremony using the real test users from `test_configs/server/rbac/crypto_officers.toml`.
 ///   - user.client@acme.com  → CO candidate (owns share 0)
 ///   - owner.client@acme.com → CO candidate (owns share 1)
 ///   - co3.client@acme.com   → CO candidate (owns share 2)

@@ -30,8 +30,8 @@ The following files in `.github/instructions/` are automatically applied by agen
 | `wasm.instructions.md` | `crate/clients/wasm/**/*.rs` | Sync rule 4.5 — WASM exports ⇔ regenerated TS types ⇔ UI consumers |
 | `server-config.instructions.md` | `crate/server/src/config/**/*.rs` | Sync rules 4.6 + 4.7 — clap flags ⇔ wizard ⇔ TOML templates ⇔ client wizard |
 | `middlewares.instructions.md` | `crate/server/src/middlewares/**/*.rs`, `crate/server/src/config/wizard/auth_wizard.rs` | Sync rule 4.9 — auth config ⇔ wizard ⇔ middleware ⇔ scope wiring |
-| `test-vectors.instructions.md` | `test_data/vectors/**`, `crate/test_kms_server/**/*.rs` | Sync rule 4.10 — test vector directory ⇔ runner ⇔ README |
-| `test-configs.instructions.md` | `**/*.sh`, `.mise/**`, `crate/test_kms_server/**/*.rs`, `crate/**/tests/**/*.rs`, `crate/server/src/config/**/*.rs`, `test_data/configs/**`, `test_data/spire/config/**` | Sync rule 4.20 — KMS / Auth Verifier configs are complete fixtures in `test_data`, never partial inline configs |
+| `test-vectors.instructions.md` | `test_vectors/**`, `crate/test_kms_server/**/*.rs` | Sync rule 4.10 — test vector directory ⇔ runner ⇔ README |
+| `test-configs.instructions.md` | `**/*.sh`, `.mise/**`, `crate/test_kms_server/**/*.rs`, `crate/**/tests/**/*.rs`, `crate/server/src/config/**/*.rs`, `test_configs/**`, `test_data/spire/config/**` | Sync rule 4.20 — KMS / Auth Verifier configs are complete fixtures in `test_configs`, never partial inline configs |
 | `lockfile-hashes.instructions.md` | `Cargo.lock`, `ui/pnpm-lock.yaml` | Sync rule 4.11 — do not renew Nix vendor hashes after lock file changes (nightly does it) |
 | `cloud-providers.instructions.md` | `crate/server/src/routes/aws_xks/**`, `crate/server/src/routes/azure_ekm/**`, `crate/server/src/routes/google_cse/**`, `crate/server/src/routes/ms_dke/**` | Sync rule 4.12 — cloud provider routes ⇔ config ⇔ wizard ⇔ CLI ⇔ UI |
 | `hsm.instructions.md` | `crate/hsm/**/*.rs` | Sync rule 4.13 — PKCS#11 loader ⇔ HSM model enum ⇔ wizard ⇔ test vectors ⇔ CI matrix |
@@ -40,7 +40,7 @@ The following files in `.github/instructions/` are automatically applied by agen
 | `rust-cli.instructions.md` | `crate/clients/**/*.rs` | CLI actions, WASM bindings, PKCS#11 |
 | `ffi-exports.instructions.md` | `crate/clients/pkcs11/**/*.rs`, `crate/clients/cng/**/*.rs` | Panic containment, unwind profile, pointer preconditions, and `Once`-guarded tables for cdylibs loaded into foreign hosts |
 | `typescript-ui.instructions.md` | `ui/src/**/*.{ts,tsx}` | React 19, Ant Design 5, Tailwind 4, WASM |
-| `i18n.instructions.md` | `ui/src/i18n/**/*.{ts,json}` | Locale bundles, en/zh-CN parity, useTranslation/Trans |
+| `i18n.instructions.md` | `ui/src/i18n/**/*.{ts,json}` | Locale bundles, parity across every shipped locale, useTranslation/Trans |
 | `playwright.instructions.md` | `ui/tests/e2e/**/*.ts` | Playwright E2E test conventions; sync rule 4.16 — E2E test documentation |
 | `bash.instructions.md` | `**/*.sh` | Shell scripts, MISE tasks, reusable scripts |
 | `mise.instructions.md` | `.mise/**, .github/reusable_scripts/**` | MISE task headers, lib usage, variant flags |
@@ -220,7 +220,7 @@ Use `--features non-fips` to enable all non-approved algorithms.
 - **Tests**: unit tests go in a `#[cfg(test)]` submodule in the same file.
 - **Public API**: all public items that are not trivial require `///` doc comments that explain _why_, _constraints_, _non obvious behaviors_, etc. Comments should not be a paraphrase of the code.
 - **Pre-commit hooks**: must pass before every commit — never use `--no-verify`.
-- **Shipping**: never commit on `develop`/`main`; branch, commit (hooks fixed at the cause, `SKIP` forbidden), push, open the pull request (CI runs only on `pull_request`) and follow CI until green with `/ship-branch` — rules in `.github/instructions/ship-branch.instructions.md`.
+- **Shipping**: never commit on `develop`/`main`; branch, commit (hooks fixed at the cause, `SKIP` forbidden), push, open the pull request (CI runs only on `pull_request`) and follow CI until green with `/ship-branch` — rules in `.github/instructions/ship-branch.instructions.md`. The PR body carries `Fixes #N` (bug) or `Closes #N` for the confirmed issue it resolves, `Refs #N` for partial work.
 - **Commit scope**: minimal, focused changes — don't refactor surrounding code alongside a bug fix.
 - **Live DB tests**: `docker compose up -d <service>` before running tests that need a backend (postgres :5432, mysql :3306, redis :6379, etc.).
 - **Broad feature rollout**: for any feature that spans server + CLI/UI, deliver it in one branch/PR but as independent, separately buildable commits (server, then CLI, then Web UI) — see "Feature rollout order & commit layering" below.
@@ -229,7 +229,7 @@ Use `--features non-fips` to enable all non-approved algorithms.
 - **Reuse before writing**: before generating code, verify that the implementation does not already exist — first in this workspace (crates, helpers, MISE libs, UI components), then in dependencies already in `Cargo.lock` / `ui/pnpm-lock.yaml`, then in maintained open-source libraries (crates.io, npm, PyPI, Go). Reuse it; write new code only when none fits, and state in the PR/commit why. Adding a new dependency requires the vetting in `.github/instructions/dependencies.instructions.md` (sync rule 4.19). Never reimplement cryptographic primitives, parsers, or protocols that a vetted library provides.
 - **Regression test**: every bug fix ships a test that fails before the fix (or the commit message says why that is impossible) — see `rust.instructions.md` § Testing.
 - **Positive, negative and edge tests**: every new or changed behavior ships a positive test, a negative test (rejection asserted with the expected error) and edge tests (empty, boundary, malformed, NUL, wrong case, absent versus empty) — see `rust.instructions.md` § Positive, negative and edge tests.
-- **KMIP test vectors**: every KMIP behavior change (`crate/kmip/src/`, `crate/server/src/core/operations/`, `crate/server/src/routes/kmip/`) and every integration bug fix ships a non-regression test vector in `test_data/vectors/` (`/kms-test-vector`); sync rule 4.10 enforces it — see `test-vectors.instructions.md`.
+- **KMIP test vectors**: every KMIP behavior change (`crate/kmip/src/`, `crate/server/src/core/operations/`, `crate/server/src/routes/kmip/`) and every integration bug fix ships a non-regression test vector in `test_vectors/` (`/kms-test-vector`); sync rule 4.10 enforces it — see `test-vectors.instructions.md`.
 - **CLI tests**: no clap action (subcommand, flag, accepted value or default) is added or changed without Rust integration tests that run the `ckms` binary in `crate/clients/ckms/src/tests/`, committed with the action — see `.github/instructions/rust-cli.instructions.md` § Mandatory and `/ckms-subcommand-test`.
 - **SQL**: follow the [SQL placement rules and exceptions](.github/instructions/rust-database.instructions.md#sql-statements-live-in-sql-files).
 - **Secrets**: compare in constant time, keep in `Zeroizing`, never log — see `rust-security.instructions.md`.

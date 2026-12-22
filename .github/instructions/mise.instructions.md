@@ -211,7 +211,7 @@ source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
 KMS_PORT="$(kms_pick_free_port)"
 WORK_DIR="$(mktemp -d)"
 trap 'kms_stop; rm -rf -- "${WORK_DIR:?}"' EXIT
-cp "${MISE_CONFIG_ROOT}/test_data/configs/server/auth/plain.toml" "${WORK_DIR}/kms.toml"
+cp "${MISE_CONFIG_ROOT}/test_configs/server/auth/plain.toml" "${WORK_DIR}/kms.toml"
 set_toml_value "${WORK_DIR}/kms.toml" port "${KMS_PORT}"
 KMS_URL="http://127.0.0.1:${KMS_PORT}"
 KMS_LOG_FILE="${WORK_DIR}/kms.log"

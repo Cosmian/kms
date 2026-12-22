@@ -54,7 +54,8 @@ where
     }
 }
 
-/// Publish this node's heartbeat and elect a leader, shown by `/cluster/status` only.
+/// Publish this node's heartbeat and elect a leader, shown by `/cluster/status` only. Also
+/// refreshes the leader-region claim of a leader region that has a `region_id`.
 pub fn spawn_cluster_heartbeat_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
 
@@ -74,11 +75,19 @@ pub fn spawn_cluster_heartbeat_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(
                 CLUSTER_HEARTBEAT_INTERVAL_SECS,
             ));
+            let claim_period =
+                std::time::Duration::from_secs(kms.region_leader_refresh_interval_secs());
+            // The claim was just written at startup: first refresh one period later.
+            let mut claim_interval =
+                tokio::time::interval_at(tokio::time::Instant::now() + claim_period, claim_period);
             let mut shutdown_rx = shutdown_rx;
             loop {
                 tokio::select! {
                     _ = interval.tick() => {
                         update_cluster_heartbeat(&kms).await;
+                    }
+                    _ = claim_interval.tick() => {
+                        kms.refresh_region_leader_claim().await;
                     }
                     _ = &mut shutdown_rx => {
                         debug!("[cluster-heartbeat] Shutdown signal received; stopping");

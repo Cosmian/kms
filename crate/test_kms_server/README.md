@@ -61,7 +61,7 @@ CI scripts set `KMS_TEST_DB` to select a single backend:
 ## Regression Test Vectors (TTLV-JSON)
 
 All regression vectors use a uniform **TTLV-JSON** format. Each vector is a directory
-under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
+under `test_vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 
@@ -136,6 +136,7 @@ replays the steps sequentially.
 | KMIP Operations | `certify_revoke_validate` | Creates a self-signed certificate, validates it (valid), revokes it, then re-validates (invalid) | 10 |
 | KMIP Operations | `certify_validate` | Creates an EC key pair, self-signs a certificate, validates it, then cleans up | 9 |
 | KMIP Operations | `check` | Creates a key, checks its usage mask, activates it, checks again | 4 |
+| KMIP Operations | `create_key_pair_ec_length_256_no_curve` | CreateKeyPair EC with CryptographicLength 256, Sign/Verify usage and no RecommendedCurve creates a P-256 key pair that signs and verifies (#1685, KMIPKit item 19) | 4 |
 | KMIP Operations | `create_split_key_sensitive` | A share created with Sensitive=false reports Sensitive=false; with Sensitive omitted the share stays Sensitive=true (KMIP 2.1 section 4.55: initially set by Client or Server). | 6 |
 | KMIP Operations | `create_split_key_sss` | Creates an AES-256 symmetric key, splits it into 2 shares using XOR-based split knowledge | 14 |
 | KMIP Operations | `create_split_key_xor` | Creates an AES-256 symmetric key, splits it into 2 shares using XOR splitting (both shares | 12 |
@@ -603,7 +604,7 @@ replays the steps sequentially.
 
 ---
 
-## Known-Answer Test (KAT) Vectors (`test_data/vectors/kat/`)
+## Known-Answer Test (KAT) Vectors (`test_vectors/kat/`)
 
 KAT vectors use **published reference values** from NIST FIPS and RFC specifications to
 verify bit-exact outputs. Each vector imports a known key and asserts exact ciphertext,
@@ -714,7 +715,7 @@ description = "Creates an AES-256 symmetric key and retrieves it via Get"
 # Optional: override default server config (defaults to auth_plain.toml)
 # Vectors with server_config start a dedicated server instance instead of
 # using the shared singleton.
-# server_config = "test_data/configs/server/cert_auth.toml"
+# server_config = "test_configs/server/cert_auth.toml"
 
 # Optional: wire format — "json" (default) or "binary"
 # "json" sends TTLV-JSON to /kmip/2_1

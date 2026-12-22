@@ -383,24 +383,18 @@ async fn write_index_entries(
     entries: &std::collections::BTreeSet<IndexEntry>,
 ) -> DbResult<()> {
     delete_attribute_index(tx, uid).await?;
-    if !entries.is_empty() {
-        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-        let insts: Vec<i32> = entries.iter().map(|e| e.inst).collect();
-        let values: Vec<&str> = entries.iter().map(|e| e.value.as_str()).collect();
-        let nums: Vec<Option<i64>> = entries.iter().map(|e| e.num).collect();
-        let stmt = tx
-            .prepare_cached(pgsql_query("insert-object-attributes-unnest")?)
-            .await
-            .map_err(DbError::from)?;
-        tx.execute(&stmt, &[&uid, &names, &insts, &values, &nums])
-            .await
-            .map_err(DbError::from)?;
-    }
-    let marker = tx
-        .prepare_cached(pgsql_query("insert-object-attributes-version-marker")?)
+    // one statement writes the rows and the `_version` marker (empty arrays: marker only)
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    let insts: Vec<i32> = entries.iter().map(|e| e.inst).collect();
+    let values: Vec<&str> = entries.iter().map(|e| e.value.as_str()).collect();
+    let nums: Vec<Option<i64>> = entries.iter().map(|e| e.num).collect();
+    let stmt = tx
+        .prepare_cached(pgsql_query("insert-object-attributes-unnest")?)
         .await
         .map_err(DbError::from)?;
-    tx.execute(&marker, &[&uid]).await.map_err(DbError::from)?;
+    tx.execute(&stmt, &[&uid, &names, &insts, &values, &nums])
+        .await
+        .map_err(DbError::from)?;
     Ok(())
 }
 
@@ -2016,6 +2010,23 @@ impl Migrate for PgPool {
             .batch_execute(self.get_query("create-unique-index-co-activations-active")?)
             .await
             .map_err(DbError::from)?;
+        // Attribute indexes of a development build without INCLUDE (id): dropped here, recreated
+        // by the loop below (the rows are kept, so no reindex).
+        for row in client
+            .query(
+                self.get_query("select-object-attributes-indexes-without-include")?,
+                &[],
+            )
+            .await
+            .map_err(DbError::from)?
+        {
+            let drop = match row.get::<usize, &str>(0) {
+                "idx_object_attributes_name_value" => "drop-index-object_attributes-lookup",
+                "idx_object_attributes_name_num" => "drop-index-object_attributes-range",
+                _ => continue,
+            };
+            timed_startup_step(&client, drop).await?;
+        }
         // Create the read-path indexes (idempotent). PostgreSQL supports
         // `CREATE INDEX IF NOT EXISTS`, so these are safe to run on every start.
         // They are built synchronously: on a large existing table, the first start
@@ -2946,6 +2957,45 @@ mod tests {
             )));
         }
 
+        Ok(())
+    }
+
+    /// Attribute indexes created by a development build without `INCLUDE (id)` are recreated
+    /// with it at the next start.
+    #[ignore = "Requires a running PostgreSQL instance"]
+    #[tokio::test]
+    async fn test_db_postgresql_object_attributes_indexes_upgraded() -> DbResult<()> {
+        let postgres_url =
+            option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms");
+        let pg = PgPool::instantiate(postgres_url, true, Some(1)).await?;
+        pg_get_client(&pg.pool)
+            .await?
+            .batch_execute(
+                "DROP INDEX idx_object_attributes_name_value; \
+                 DROP INDEX idx_object_attributes_name_num; \
+                 CREATE INDEX idx_object_attributes_name_value ON object_attributes (name, value, id); \
+                 CREATE INDEX idx_object_attributes_name_num ON object_attributes (name, num, id) WHERE num IS NOT NULL;",
+            )
+            .await
+            .map_err(DbError::from)?;
+        drop(pg);
+        let pg = PgPool::instantiate(postgres_url, false, Some(1)).await?;
+        let client = pg_get_client(&pg.pool).await?;
+        for name in [
+            "idx_object_attributes_name_value",
+            "idx_object_attributes_name_num",
+        ] {
+            let def: String = client
+                .query_one(
+                    "SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() \
+                     AND tablename = 'object_attributes' AND indexname = $1",
+                    &[&name],
+                )
+                .await
+                .map_err(DbError::from)?
+                .get(0);
+            crate::db_ensure!(def.contains("INCLUDE (id)"), "{name} not upgraded: {def}");
+        }
         Ok(())
     }
 

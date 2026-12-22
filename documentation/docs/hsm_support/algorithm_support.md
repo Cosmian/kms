@@ -82,7 +82,7 @@ Legend:
     fix to the OAEP empty-label source pointer described in the quirks table below — confirmed
     by an explicit code comment in `crate/hsm/softhsm2/src/tests.rs`'s `test_hsm_softhsm2_all`,
     which skips `rsa_oaep_encrypt`/`multi_threaded_rsa` entirely for this reason, and by the
-    KMIP-level test vectors `test_data/vectors/hsm/resident_rsa2048_encrypt_oaep_sha{256,1}`.
+    KMIP-level test vectors `test_vectors/hsm/resident_rsa2048_encrypt_oaep_sha{256,1}`.
     RSA-OAEP **key wrap** (`C_WrapKey`/`C_UnwrapKey`, a separate mechanism/code path) is
     unaffected by this and genuinely does not support it either
     (`rsa.supports_oaep_key_wrap: false`, already reflected in the quirks table).

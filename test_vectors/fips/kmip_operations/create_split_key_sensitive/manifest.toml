@@ -1,0 +1,47 @@
+name = "CreateSplitKey honours client Sensitive, defaults shares to Sensitive"
+description = """
+A share created with Sensitive=false reports Sensitive=false; with Sensitive omitted the share \
+stays Sensitive=true (KMIP 2.1 section 4.55: initially set by Client or Server).
+"""
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Create (second key)"
+request = "step1b_create_key.json"
+assert_success = true
+[steps.capture]
+key2_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "CreateSplitKey (Sensitive=false)"
+request = "step2_split_sensitive_false.json"
+assert_success = true
+[steps.capture]
+share_a = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step3_attrs_a.json"
+assert_success = true
+[steps.assert_fields]
+Sensitive = "false"
+
+[[steps]]
+operation = "CreateSplitKey (Sensitive omitted)"
+request = "step4_split_default.json"
+assert_success = true
+[steps.capture]
+share_b = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step5_attrs_b.json"
+assert_success = true
+[steps.assert_fields]
+Sensitive = "true"

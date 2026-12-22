@@ -230,8 +230,10 @@ What differs from profiles 2 to 5:
   default `region_role = "leader"`. The replication setup of the new region is in
   [Multi-region active-active deployment](../configuration/database/multi_region.md).
 - **If the leader region is lost**, the followers keep serving reads and writes, but CRL generation, Crypto Officer
-  ceremonies and auto-rotation stop. There is no automatic election: set `region_role = "leader"` on one surviving
-  region and restart its nodes, and make sure the lost region cannot come back as a leader (never two leaders).
+  ceremonies and auto-rotation stop. There is no automatic election: an operator fences the lost region, then promotes
+  one surviving region with `promote_region.sh`. Set `region_id` on every leader so that a second leader is refused
+  at startup. The steps, the expected recovery time and the drill are in
+  [Leader region failover](../configuration/database/multi_region.md#leader-region-failover).
 - **Objects in an HSM do not replicate**: each region needs the same HSM keys.
 
 The full list of operating notes and limits is in

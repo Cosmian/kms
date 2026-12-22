@@ -457,6 +457,7 @@ impl KMS {
             internal_uid_key: OnceCell::new(),
         };
         if kms.params.region_role == RegionRole::Leader {
+            Box::pin(kms.claim_region_leadership()).await?;
             kms.internal_uid_key().await?;
         }
         Ok(kms)

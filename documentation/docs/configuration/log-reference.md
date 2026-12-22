@@ -873,6 +873,10 @@ Crate path: `crate/server`
 | `debug` | `[expiry-alert-cron] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
 | `debug` | `[expiry-alert] Skipping expiry check on follower region` | `src/cron.rs` | - | - |
 | `warn` | `[expiry-alert] Failed to write {n} expiry event(s) to the audit trail` | `src/cron.rs` | `n` | - |
+| `error` | `` [region-leader] failed to refresh the claim of region `{region_id}`: {e} `` | `src/core/region_leader.rs` | `region_id`, `e` | - |
+| `error` | `` [region-leader] two leaders: region `{holder}` claimed the leadership {age_secs}s ago while this region `{region_id}` is leader. Stop and fence one of the two regions `` | `src/core/region_leader.rs` | `holder`, `age_secs`, `region_id` | - |
+| `info` | `` [region-leader] the claim of region `{holder}` is {age_secs}s old and expired: region `{region_id}` takes the leadership `` | `src/core/region_leader.rs` | `holder`, `age_secs`, `region_id` | - |
+| `debug` | `` [region-leader] claim of region `{region_id}` refreshed `` | `src/core/region_leader.rs` | `region_id` | - |
 | `warn` | `cannot delete the old log file {old}: {e}` | `src/startup.rs` | `old`, `e` | - |
 | `warn` | `cannot prune the rolling log files in {}: {e}` | `src/startup.rs` | `e` | - |
 | `warn` | `` JWT provider `{issuer}` has no audience: any token it issued for another application is accepted. Append the expected audience to `jwt_auth_provider` (`issuer,jwks_uri,audience`). `` | `src/config/params/server_params.rs` | `issuer` | - |
@@ -975,6 +979,9 @@ Crate path: `crate/server_database`
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
+| `warn` | `SQLite WAL checkpoint failed: {e}` | `src/stores/sql/sqlite.rs` | `e` | - |
+| `warn` | `SQLite WAL checkpoint skipped: database not in WAL mode` | `src/stores/sql/sqlite.rs` | - | - |
+| `debug` | `SQLite inline WAL checkpoint failed: {e}` | `src/stores/sql/sqlite.rs` | `e` | - |
 | `info` | `Database migration step applied` | `src/stores/migrate.rs` | `step`, `elapsed` | Duration of one one-time migration step at startup. |
 | `info` | `PostgreSQL lifecycle triggers installed` | `src/stores/sql/pgsql.rs` | `elapsed` | The lifecycle triggers were missing, disabled or installed by another release and were re-created (takes a lock on `objects`). |
 | `info` | `PostgreSQL lifecycle triggers up to date` | `src/stores/sql/pgsql.rs` | `elapsed` | The lifecycle triggers already match this release: startup skipped their re-creation. |

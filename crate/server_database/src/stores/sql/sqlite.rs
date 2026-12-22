@@ -4,7 +4,7 @@ use std::{
     fs::{File, TryLockError},
     path::{Path, PathBuf},
     sync::{
-        Arc, OnceLock,
+        Arc, OnceLock, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -111,6 +111,109 @@ impl Connection {
     }
 }
 
+/// A write run in its own savepoint of a shared transaction (see `SqlitePool::group_write`).
+type GroupedWrite = Box<dyn FnOnce(&rusqlite::Connection) -> DbResult<Vec<String>> + Send>;
+
+/// A write waiting for the next group commit, with the channel its result is sent on.
+struct QueuedWrite {
+    run: GroupedWrite,
+    done: tokio::sync::oneshot::Sender<DbResult<Vec<String>>>,
+}
+
+/// Runs every queued write in one transaction (see `SqlitePool::group_write`) and sends each
+/// caller its own result.
+fn commit_group(c: &mut rusqlite::Connection, queue: &std::sync::Mutex<Vec<QueuedWrite>>) {
+    // push and take cannot leave the queue half-updated, so a poisoned lock is still usable
+    let writes = std::mem::take(&mut *queue.lock().unwrap_or_else(PoisonError::into_inner));
+    let (runs, dones): (Vec<_>, Vec<_>) = writes.into_iter().map(|w| (w.run, w.done)).unzip();
+    for (done, result) in dones.into_iter().zip(run_group(c, runs)) {
+        // a caller that went away still has its write committed, as with a plain `call`
+        done.send(result).ok();
+    }
+}
+
+/// Runs `runs` in one deferred transaction, each in its own savepoint so that a failing write
+/// rolls back alone, and commits once.
+/// shortcut: no cap on group size, add one if a single commit's latency becomes visible under very high concurrency
+fn run_group(c: &mut rusqlite::Connection, runs: Vec<GroupedWrite>) -> Vec<DbResult<Vec<String>>> {
+    let fail_all = |n: usize, msg: &str| {
+        (0..n)
+            .map(|_| Err(DbError::DatabaseError(msg.to_owned())))
+            .collect()
+    };
+    let n = runs.len();
+    let mut tx = match c.transaction() {
+        Ok(tx) => tx,
+        Err(e) => return fail_all(n, &e.to_string()),
+    };
+    let mut results = Vec::with_capacity(n);
+    for run in runs {
+        let result = run_in_savepoint(&mut tx, run);
+        if let Err(e) = &result
+            && tx.is_autocommit()
+        {
+            // SQLite rolled the whole transaction back (I/O error, disk full)
+            return fail_all(n, &format!("sqlite group commit rolled back: {e}"));
+        }
+        results.push(result);
+    }
+    if let Err(e) = tx.commit() {
+        let msg = format!("sqlite group commit failed: {e}");
+        for result in &mut results {
+            if result.is_ok() {
+                *result = Err(DbError::DatabaseError(msg.clone()));
+            }
+        }
+    }
+    results
+}
+
+fn run_in_savepoint(
+    tx: &mut rusqlite::Transaction<'_>,
+    run: GroupedWrite,
+) -> DbResult<Vec<String>> {
+    let sp = tx.savepoint()?;
+    let uids = run(&sp)?;
+    sp.commit()?;
+    Ok(uids)
+}
+
+/// Runs a PASSIVE checkpoint on `checkpointer` for each request the writer's WAL hook sends.
+/// The task holds only a `Weak`, so dropping the pool closes every handle, at the latest when
+/// an in-flight checkpoint returns; it ends when the writer (owner of the sender) is dropped.
+fn spawn_checkpointer(
+    checkpointer: &Connection,
+    mut requests: tokio::sync::mpsc::Receiver<()>,
+) -> DbResult<()> {
+    // A connection opened before the switch to WAL (fresh file) only opens the WAL in a read
+    // transaction; without that read the checkpoint is a no-op returning -1 frames.
+    let read_sql = sqlite_query("read-schema-page")?;
+    let conn = Arc::downgrade(&checkpointer.0);
+    tokio::spawn(async move {
+        while requests.recv().await.is_some() {
+            let Some(conn) = conn.upgrade() else { break };
+            // PASSIVE never blocks the writer or readers; a concurrent checkpoint makes it BUSY
+            match Connection(conn)
+                .call(move |c: &mut rusqlite::Connection| {
+                    c.query_row(read_sql, [], |_| Ok(()))?;
+                    c.wal_checkpoint_v2(
+                        Some(rusqlite::MAIN_DB),
+                        rusqlite::wal::CheckpointMode::PASSIVE,
+                    )
+                })
+                .await
+            {
+                Ok((log, _)) if log < 0 => {
+                    tracing::warn!("SQLite WAL checkpoint skipped: database not in WAL mode");
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("SQLite WAL checkpoint failed: {e}"),
+            }
+        }
+    });
+    Ok(())
+}
+
 /// Maps a `rusqlite` error from an object insert, turning a constraint violation into
 /// an "already exists" KMIP error.
 fn map_insert_error(error: rusqlite::Error) -> DbError {
@@ -200,7 +303,12 @@ pub(crate) struct SqlitePool {
     readers: Vec<Connection>,
     /// Round-robin counter for distributing reads across the pool.
     reader_idx: Arc<AtomicUsize>,
+    /// Dedicated connection running the WAL checkpoints the writer requests, so that a commit
+    /// never waits for a checkpoint (see `WAL_CHECKPOINT_FRAMES`). Closed with the pool.
+    _checkpointer: Connection,
     migration_lock_path: PathBuf,
+    /// Writes waiting for the next group commit on `writer`.
+    write_queue: Arc<std::sync::Mutex<Vec<QueuedWrite>>>,
 }
 
 /// Closing the owned handle releases the OS lock without deleting the shared sidecar.
@@ -260,7 +368,7 @@ impl SqlitePool {
     ) -> DbResult<(Self, Vec<MigrationStep>)> {
         // Determine reader pool size: default to 2×CPUs capped at 32,
         // matching the MySQL/PostgreSQL backend pool sizing strategy.
-        // Note: total connections = num_readers + 1 (dedicated writer).
+        // Note: total connections = num_readers + 2 (dedicated writer and checkpointer).
         let default_readers: usize = std::thread::available_parallelism()
             .map_or(1, usize::from)
             .saturating_mul(2)
@@ -277,6 +385,39 @@ impl SqlitePool {
             .next()
             .ok_or_else(|| DbError::DatabaseError("Failed to open writer connection".to_owned()))?;
 
+        // Registered before bootstrap so the startup reindex is checkpointed off the writer too.
+        // A WAL hook replaces SQLite's auto-checkpoint on the writer: never set
+        // `PRAGMA wal_autocheckpoint`, it would remove the hook.
+        let (checkpoint_tx, checkpoint_rx) = tokio::sync::mpsc::channel::<()>(1);
+        writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                    c.wal_hook(Some(
+                        move |wal: &mut rusqlite::hooks::Wal, frames: std::ffi::c_int| {
+                            if frames >= WAL_WRITER_CHECKPOINT_FRAMES {
+                                // the commit already happened: an error here must not fail it
+                                if let Err(e) = wal.checkpoint() {
+                                    tracing::debug!("SQLite inline WAL checkpoint failed: {e}");
+                                }
+                            } else if frames >= WAL_CHECKPOINT_FRAMES {
+                                // full: a checkpoint is already pending
+                                checkpoint_tx.try_send(()).ok();
+                            }
+                            Ok(())
+                        },
+                    ))
+                },
+            )
+            .await?;
+        let checkpointer = Self::open_connections(path, 1)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                DbError::DatabaseError("Failed to open checkpointer connection".to_owned())
+            })?;
+        spawn_checkpointer(&checkpointer, checkpoint_rx)?;
+
         // Open the reader connections
         let readers = Self::open_connections(path, num_readers).await?;
 
@@ -286,11 +427,56 @@ impl SqlitePool {
             writer,
             readers,
             reader_idx: Arc::new(AtomicUsize::new(0)),
+            _checkpointer: checkpointer,
             migration_lock_path: PathBuf::from(migration_lock_path),
+            write_queue: Arc::default(),
         };
         let applied = pool.bootstrap(clear_database, target).await?;
         pool.reconcile_attribute_index().await?;
         Ok((pool, applied))
+    }
+
+    /// Runs `run` on the writer in a group commit: one transaction for every write queued while
+    /// the writer was busy, each write in its own savepoint (see `run_group`).
+    ///
+    /// Invariant: the queue is non-empty only while exactly one leader task has not drained it
+    /// yet. The write pushed into an empty queue becomes the leader; writes pushed while it
+    /// waits for the writer join its group. No `.await` separates the push from the spawn of the
+    /// leader's blocking task, so a cancelled caller cannot leave the queue without a leader.
+    async fn group_write(&self, run: GroupedWrite) -> DbResult<Vec<String>> {
+        let (done, result) = tokio::sync::oneshot::channel();
+        let leader = {
+            let mut queue = self
+                .write_queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            queue.push(QueuedWrite { run, done });
+            queue.len() == 1
+        };
+        if leader {
+            let conn = Arc::clone(&self.writer.0);
+            let queue = Arc::clone(&self.write_queue);
+            // the blocking task drains the queue on every path, even if this caller is dropped
+            tokio::task::spawn_blocking(move || match conn.lock() {
+                Ok(mut c) => commit_group(&mut c, &queue),
+                Err(e) => {
+                    let msg = format!("sqlite connection poisoned: {e}");
+                    let writes =
+                        std::mem::take(&mut *queue.lock().unwrap_or_else(PoisonError::into_inner));
+                    for write in writes {
+                        write
+                            .done
+                            .send(Err(DbError::DatabaseError(msg.clone())))
+                            .ok();
+                    }
+                }
+            })
+            .await
+            .map_err(|e| DbError::DatabaseError(format!("sqlite task failed: {e}")))?;
+        }
+        result.await.map_err(|e| {
+            DbError::DatabaseError(format!("sqlite group commit dropped the write: {e}"))
+        })?
     }
 
     /// Rebuilds the `object_attributes` rows of every object whose index is missing or was
@@ -422,12 +608,24 @@ impl SqlitePool {
         let purge_gcm_invocations = sqlite_query("purge-orphan-gcm-invocations")?;
         let tombstone_revoked_co = sqlite_query("tombstone-revoked-crypto-officer-activations")?;
         let table_info_objects_sql = sqlite_query("table-info-objects")?;
+        let table_info_attributes_sql = sqlite_query("table-info-object_attributes")?;
+        let drop_attributes_sql = sqlite_query("drop-table-object_attributes")?;
         let add_version_sql = sqlite_query("add-column-version")?;
         retry_on_transient_lock(|| async {
             self.writer
                 .call(
                     move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
                         let tx = c.transaction()?;
+                        // object_attributes is derived from objects: rebuilt by reconcile_attribute_index
+                        let attribute_columns: Vec<String> = tx
+                            .prepare(table_info_attributes_sql)?
+                            .query_map([], |row| row.get(1))?
+                            .collect::<Result<_, _>>()?;
+                        if !attribute_columns.is_empty()
+                            && !attribute_columns.iter().any(|c| c == "seq")
+                        {
+                            tx.execute_batch(drop_attributes_sql)?;
+                        }
                         for query in ddl {
                             tx.execute(query, [])?;
                         }
@@ -832,10 +1030,9 @@ impl ObjectsStore for SqlitePool {
         let index_sql = AttributeIndexSql::load()?;
         let index: Vec<IndexEntry> = index_entries(attributes)?.into_iter().collect();
         let uid_for_closure = uid.clone();
-        self.writer
-            .call(move |c: &mut rusqlite::Connection| -> DbResult<()> {
-                let tx = c.transaction().map_err(map_insert_error)?;
-                tx.execute(
+        self.group_write(Box::new(
+            move |c: &rusqlite::Connection| -> DbResult<Vec<String>> {
+                c.execute(
                     insert_object,
                     rusqlite::params![
                         uid_for_closure,
@@ -848,19 +1045,19 @@ impl ObjectsStore for SqlitePool {
                 )
                 .map_err(map_insert_error)?;
                 for tag in &tags_owned {
-                    tx.execute(
+                    c.execute(
                         insert_tag,
                         params_from_iter([&uid_for_closure, tag.as_str()]),
                     )
                     .map_err(map_insert_error)?;
                 }
                 index_sql
-                    .write(&tx, &uid_for_closure, &index)
+                    .write(c, &uid_for_closure, &index)
                     .map_err(map_insert_error)?;
-                tx.commit().map_err(map_insert_error)?;
-                Ok(())
-            })
-            .await?;
+                Ok(Vec::new())
+            },
+        ))
+        .await?;
         Ok(uid)
     }
 
@@ -1020,15 +1217,9 @@ impl ObjectsStore for SqlitePool {
             ops_owned.push(OwnedOp::from_atomic(op)?);
         }
         let v = self
-            .writer
-            .call(
-                move |c: &mut rusqlite::Connection| -> DbResult<Vec<String>> {
-                    let tx = c.transaction().map_err(DbError::from)?;
-                    let uids = apply_owned_ops(&tx, &user_s, &ops_owned)?;
-                    tx.commit().map_err(DbError::from)?;
-                    Ok(uids)
-                },
-            )
+            .group_write(Box::new(move |c: &rusqlite::Connection| {
+                apply_owned_ops(c, &user_s, &ops_owned)
+            }))
             .await?;
         Ok(v)
     }
@@ -2218,6 +2409,16 @@ impl SqlitePool {
 /// Objects reindexed per query by the startup reconcile.
 const ATTRIBUTE_INDEX_BATCH: i64 = 1000;
 
+/// WAL size (frames) at which the writer asks the checkpointer for a checkpoint: `SQLite`'s
+/// default `wal_autocheckpoint`. With `synchronous=NORMAL` the WAL is fsynced only at a
+/// checkpoint, so the power-loss window stays close to the default: one background checkpoint
+/// later, bounded by `WAL_WRITER_CHECKPOINT_FRAMES`.
+const WAL_CHECKPOINT_FRAMES: std::ffi::c_int = 1000;
+
+/// Backstop: past this WAL size the writer checkpoints inline, bounding the WAL (~16 MiB) if
+/// the checkpointer falls behind or stops.
+const WAL_WRITER_CHECKPOINT_FRAMES: std::ffi::c_int = 4 * WAL_CHECKPOINT_FRAMES;
+
 /// The statements keeping `object_attributes` in step with `objects` (all `'static`, so they
 /// move into the `'static` closures of the connection thread).
 #[derive(Clone, Copy)]
@@ -2236,7 +2437,7 @@ impl AttributeIndexSql {
         })
     }
 
-    fn delete(self, tx: &rusqlite::Transaction<'_>, uid: &str) -> Result<(), rusqlite::Error> {
+    fn delete(self, tx: &rusqlite::Connection, uid: &str) -> Result<(), rusqlite::Error> {
         tx.execute(self.delete, [uid])?;
         Ok(())
     }
@@ -2245,7 +2446,7 @@ impl AttributeIndexSql {
     /// row: call it after the object row is written, in the same transaction.
     fn write(
         self,
-        tx: &rusqlite::Transaction<'_>,
+        tx: &rusqlite::Connection,
         uid: &str,
         entries: &[IndexEntry],
     ) -> Result<(), rusqlite::Error> {
@@ -2422,7 +2623,7 @@ impl OwnedOp {
 }
 
 fn apply_owned_ops(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     owner: &str,
     ops: &[OwnedOp],
 ) -> DbResult<Vec<String>> {
@@ -2713,6 +2914,329 @@ mod tests {
             .await
             .expect("cleared");
         assert!(!cleared.is_ui_session_revoked("new").await.expect("lookup"));
+    }
+
+    /// A commit past `WAL_CHECKPOINT_FRAMES` (but below the inline backstop) is not checkpointed
+    /// inside the commit, but by the background connection afterwards. The current-thread test
+    /// runtime cannot run the background task until the test awaits, so the first check is
+    /// deterministic.
+    #[tokio::test]
+    async fn test_wal_checkpoint_runs_off_the_writer() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let file = dir.path().join("wal.db");
+        let pool = SqlitePool::instantiate(&file, true, Some(1)).await?;
+        let before = std::fs::metadata(&file)?.len();
+        fill_wal(&pool, 1500)?;
+        let after_commit = std::fs::metadata(&file)?.len();
+        crate::db_ensure!(
+            after_commit == before,
+            "the commit checkpointed inline ({before} -> {after_commit} bytes)"
+        );
+        for _ in 0..200 {
+            if std::fs::metadata(&file)?.len() > before {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Err(DbError::DatabaseError(
+            "the WAL was not checkpointed into the database file within 10 s".to_owned(),
+        ))
+    }
+
+    /// Past `WAL_WRITER_CHECKPOINT_FRAMES` the writer checkpoints inside its own commit: the
+    /// pages are in the main database file as soon as the commit returns.
+    #[tokio::test]
+    async fn test_wal_backstop_checkpoints_inline() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let file = dir.path().join("backstop.db");
+        let pool = SqlitePool::instantiate(&file, true, Some(1)).await?;
+        let before = std::fs::metadata(&file)?.len();
+        fill_wal(&pool, 4500)?;
+        let after = std::fs::metadata(&file)?.len();
+        crate::db_ensure!(
+            after > before,
+            "a 4500-page commit was not checkpointed inline ({before} -> {after} bytes)"
+        );
+        Ok(())
+    }
+
+    /// Commit one transaction of about `pages` pages on the writer, synchronously (no await, so
+    /// the background checkpointer cannot run meanwhile on a current-thread runtime).
+    fn fill_wal(pool: &SqlitePool, pages: u32) -> DbResult<()> {
+        let c = pool
+            .writer
+            .0
+            .lock()
+            .map_err(|e| DbError::DatabaseError(format!("writer poisoned: {e}")))?;
+        c.execute_batch("CREATE TABLE wal_fill (b BLOB);")?;
+        c.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+             INSERT INTO wal_fill SELECT zeroblob(3000) FROM n;",
+            [pages],
+        )?;
+        Ok(())
+    }
+
+    /// An AES key object and its attributes.
+    fn key_object() -> DbResult<(
+        cosmian_kmip::kmip_2_1::kmip_objects::Object,
+        cosmian_kmip::kmip_2_1::kmip_attributes::Attributes,
+    )> {
+        use cosmian_kmip::kmip_2_1::{
+            extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+            kmip_objects::ObjectType, kmip_types::CryptographicAlgorithm,
+            requests::create_symmetric_key_kmip_object,
+        };
+        let attributes = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            object_type: Some(ObjectType::SymmetricKey),
+            ..Attributes::default()
+        };
+        let object = create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[0_u8; 32], &attributes)?;
+        let attributes = object.attributes()?.clone();
+        Ok((object, attributes))
+    }
+
+    /// Creates an AES key under `uid` (a fresh UUID when `None`).
+    async fn create_key(pool: &SqlitePool, uid: Option<String>) -> DbResult<String> {
+        let (object, attributes) = key_object()?;
+        Ok(cosmian_kms_interfaces::ObjectsStore::create(
+            pool,
+            uid,
+            &cosmian_kms_interfaces::UserId::from("owner"),
+            &object,
+            &attributes,
+            &std::collections::HashSet::new(),
+        )
+        .await?)
+    }
+
+    /// Number of `_version` rows (0 or 1) of `uid` in `object_attributes`.
+    async fn version_rows(pool: &SqlitePool, uid: &str) -> DbResult<i64> {
+        let uid = uid.to_owned();
+        pool.writer
+            .call(move |c: &mut rusqlite::Connection| {
+                c.query_row(
+                    "SELECT COUNT(*) FROM object_attributes WHERE id = ?1 AND name = '_version'",
+                    [uid],
+                    |r| r.get(0),
+                )
+            })
+            .await
+    }
+
+    /// A failing write inside a group commit rolls back alone, the statements it already ran
+    /// included (an `atomic` creating a fresh object, then a duplicate UID); the other writes of
+    /// its group are committed and indexed.
+    #[tokio::test]
+    async fn test_group_commit_isolates_a_failing_write() -> DbResult<()> {
+        use cosmian_kms_interfaces::{AtomicOperation, ObjectsStore, UserId};
+        let dir = TempDir::new()?;
+        let pool = SqlitePool::instantiate(&dir.path().join("group.db"), true, Some(1)).await?;
+        create_key(&pool, Some("dup".to_owned())).await?;
+
+        // Hold the writer until all 32 writes are queued, so that they commit in one group.
+        let (locked_tx, locked_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let writer = std::sync::Arc::clone(&pool.writer.0);
+        let holder = tokio::task::spawn_blocking(move || {
+            let _guard = writer.lock();
+            locked_tx.send(()).ok();
+            release_rx.recv().ok();
+        });
+        locked_rx
+            .await
+            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+
+        let uids: Vec<String> = (0..31).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+        let (object, attributes) = key_object()?;
+        let owner = UserId::from("owner");
+        let failing = [
+            AtomicOperation::Create((
+                "partial".to_owned(),
+                owner.clone(),
+                object.clone(),
+                attributes.clone(),
+                std::collections::HashSet::new(),
+            )),
+            AtomicOperation::Create((
+                "dup".to_owned(),
+                owner.clone(),
+                object,
+                attributes,
+                std::collections::HashSet::new(),
+            )),
+        ];
+        let creates =
+            futures::future::join_all(uids.iter().map(|uid| create_key(&pool, Some(uid.clone()))));
+        let (created, failed, ()) = tokio::join!(creates, pool.atomic(&owner, &failing), async {
+            while pool
+                .write_queue
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len()
+                < 32
+            {
+                tokio::task::yield_now().await;
+            }
+            release_tx.send(()).ok();
+        });
+        holder
+            .await
+            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+
+        crate::db_ensure!(
+            matches!(&failed, Err(e) if e.to_string().contains("already exist")),
+            "duplicate UID not rejected: {failed:?}"
+        );
+        crate::db_ensure!(
+            pool.retrieve("partial").await?.is_none(),
+            "the failed write was partially committed"
+        );
+        for (uid, result) in uids.iter().zip(created) {
+            crate::db_ensure!(result.is_ok(), "write '{uid}' failed: {result:?}");
+            crate::db_ensure!(
+                pool.retrieve(uid).await?.is_some(),
+                "object '{uid}' not committed"
+            );
+            crate::db_ensure!(
+                version_rows(&pool, uid).await? == 1,
+                "object '{uid}' not indexed"
+            );
+        }
+        Ok(())
+    }
+
+    /// A table created by a development build without `seq` is rebuilt at startup and its
+    /// objects are reindexed.
+    #[tokio::test]
+    async fn test_old_object_attributes_layout_is_rebuilt() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let file = dir.path().join("layout.db");
+        let uid = {
+            let pool = SqlitePool::instantiate(&file, true, Some(1)).await?;
+            let uid = create_key(&pool, None).await?;
+            pool.writer
+                .call(|c: &mut rusqlite::Connection| {
+                    c.execute_batch(
+                        "DROP TABLE object_attributes;
+                         CREATE TABLE object_attributes (id VARCHAR(128) NOT NULL, name VARCHAR(255) NOT NULL, inst INTEGER NOT NULL, value VARCHAR(191) NOT NULL, num BIGINT, CONSTRAINT object_attributes_pkey PRIMARY KEY (id, name, inst, value));
+                         CREATE INDEX idx_object_attributes_name_value ON object_attributes (name, value, id);",
+                    )
+                })
+                .await?;
+            uid
+        };
+        let pool = SqlitePool::instantiate(&file, false, Some(1)).await?;
+        let columns: Vec<String> = pool
+            .writer
+            .call(|c: &mut rusqlite::Connection| {
+                c.prepare("PRAGMA table_info(object_attributes)")?
+                    .query_map([], |r| r.get(1))?
+                    .collect::<Result<Vec<String>, _>>()
+            })
+            .await?;
+        crate::db_ensure!(
+            columns.iter().any(|c| c == "seq"),
+            "object_attributes not rebuilt: {columns:?}"
+        );
+        crate::db_ensure!(
+            version_rows(&pool, &uid).await? == 1,
+            "object '{uid}' not reindexed after the rebuild"
+        );
+        Ok(())
+    }
+
+    /// Numeric Locate filters (a date range and the usage-mask bit test) are served by the
+    /// partial `(name, num, seq, id)` index, and an equality filter by the covering
+    /// `(name, value, seq, id)` index.
+    #[tokio::test]
+    async fn test_locate_numeric_filters_use_partial_num_index() -> DbResult<()> {
+        use cosmian_kmip::{
+            kmip_0::kmip_types::CryptographicUsageMask,
+            kmip_2_1::{
+                extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+                kmip_operations::LocateDateRange, kmip_types::CryptographicAlgorithm,
+            },
+        };
+        use cosmian_kms_interfaces::FindOptions;
+        use time::OffsetDateTime;
+
+        use super::{LocateParam, SqlitePlaceholder, query_all_from_attributes};
+
+        let dir = TempDir::new()?;
+        let pool = SqlitePool::instantiate(&dir.path().join("plan.db"), true, Some(1)).await?;
+        let date_range = FindOptions {
+            date_ranges: vec![LocateDateRange {
+                attribute_name: "ActivationDate".to_owned(),
+                start: OffsetDateTime::UNIX_EPOCH,
+                end: OffsetDateTime::now_utc(),
+            }],
+            ..FindOptions::default()
+        };
+        let usage_mask = Attributes {
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
+            ..Attributes::default()
+        };
+        let algorithm = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Attributes::default()
+        };
+        for (case, attributes, options, index) in [
+            (
+                "date range",
+                None,
+                &date_range,
+                "idx_object_attributes_name_num",
+            ),
+            (
+                "usage mask",
+                Some(&usage_mask),
+                &FindOptions::default(),
+                "idx_object_attributes_name_num",
+            ),
+            // index-only: `id` must stay in the insertion-ordered equality index
+            (
+                "equality",
+                Some(&algorithm),
+                &FindOptions::default(),
+                "COVERING INDEX idx_object_attributes_name_value",
+            ),
+        ] {
+            let locate = query_all_from_attributes::<SqlitePlaceholder>(
+                attributes,
+                None,
+                VENDOR_ID_COSMIAN,
+                options,
+            )?;
+            let sql = format!(
+                "EXPLAIN QUERY PLAN {}",
+                super::replace_dollars_with_qn(&locate.sql)
+            );
+            let values: Vec<rusqlite::types::Value> = locate
+                .params
+                .into_iter()
+                .map(|p| match p {
+                    LocateParam::Text(s) => rusqlite::types::Value::Text(s),
+                    LocateParam::I64(i) => rusqlite::types::Value::Integer(i),
+                })
+                .collect();
+            let plan = pool
+                .reader()
+                .call(
+                    move |c: &mut rusqlite::Connection| -> Result<Vec<String>, rusqlite::Error> {
+                        let mut stmt = c.prepare(&sql)?;
+                        stmt.query_map(rusqlite::params_from_iter(values.iter()), |r| r.get(3))?
+                            .collect()
+                    },
+                )
+                .await?;
+            crate::db_ensure!(
+                plan.iter().any(|d| d.contains(index)),
+                "{case} not served by {index}: {plan:?}"
+            );
+        }
+        Ok(())
     }
 
     /// The database file (new or pre-existing) and its migration lock are owner-only.
