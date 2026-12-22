@@ -1,0 +1,107 @@
+name = "Synology DSM Volume Lifecycle"
+description = """
+Replays the exact KMIP 1.2 operation sequence observed from Synology DSM 7.x during \
+encrypted volume creation: Query ×4 → Locate (empty) → Register (SecretData/Password \
+with OperationPolicyName) → ModifyAttribute (rename to volume UUID) → Locate (find) \
+→ Activate → GetAttributeList → GetAttributes → Get → Revoke → Destroy. \
+Mirrors crate/server/src/tests/ttlv_tests/integrations/synology_dsm.rs exactly.
+"""
+wire_format = "binary"
+kmip_version = [1, 2]
+server_type = "hsm_kek"
+requires_env = ["HSM_SLOT_ID"]
+
+# Operations 1-3: three parallel capability-discovery Queries from DSM startup
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+
+# Operation 4: Locate by volume UUID — must find nothing (new volume)
+
+[[steps]]
+operation = "Locate"
+request = "step2_locate_empty.json"
+assert_success = true
+
+# Operation 5: another Query right before Register
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+
+# Operation 6: Register the passphrase with OperationPolicyName("default")
+
+[[steps]]
+operation = "Register"
+request = "step3_register.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+# Operation 7: ModifyAttribute — rename initial SHA-512 name to volume UUID
+
+[[steps]]
+operation = "ModifyAttribute"
+request = "step4_modify_attribute.json"
+assert_success = true
+
+# Operation 8: Locate by volume UUID — must now find the renamed key
+
+[[steps]]
+operation = "Locate"
+request = "step5_locate_found.json"
+assert_success = true
+
+# Operation 9: Activate — transitions key from PreActive → Active
+
+[[steps]]
+operation = "Activate"
+request = "step6_activate.json"
+assert_success = true
+
+# Operation 10: GetAttributeList — DSM retrieves list of available attributes
+
+[[steps]]
+operation = "GetAttributeList"
+request = "step7_get_attribute_list.json"
+assert_success = true
+
+# Operation 11: GetAttributes — DSM retrieves State and ObjectType
+
+[[steps]]
+operation = "GetAttributes"
+request = "step8_get_attributes.json"
+assert_success = true
+
+# Operation 12: Get — DSM retrieves the key material (auto-unwrapped via default_unwrap_type)
+
+[[steps]]
+operation = "Get"
+request = "step9_get.json"
+assert_success = true
+
+# Cleanup (not in original DSM sequence but needed for test isolation)
+
+[[steps]]
+operation = "Revoke"
+request = "step10_revoke.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step11_destroy.json"
+assert_success = true

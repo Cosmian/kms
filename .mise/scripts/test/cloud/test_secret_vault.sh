@@ -11,6 +11,7 @@ set -x
 # Feature flag:   secret-vault
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=.mise/scripts/common.sh
 source "${SCRIPT_DIR}/../../common.sh"
 
 init_build_env "$@"
@@ -25,9 +26,9 @@ echo "Running secret backend test: HashCorp Vault"
 echo "Variant: ${VARIANT_NAME}"
 echo "========================================="
 
-VAULT_CONTAINER="kms-ci-vault-$$"
-VAULT_PORT=18200
-VAULT_ADDR="http://127.0.0.1:${VAULT_PORT}"
+REPO_ROOT="$(get_repo_root "${SCRIPT_DIR}")"
+COMPOSE_FILE="${REPO_ROOT}/docker-compose.yml"
+VAULT_PROJECT="kms-secret-vault-$$"
 VAULT_TOKEN="ci-root-token"
 
 # Test secret parameters
@@ -36,39 +37,30 @@ VAULT_PATH="kms-ci/db"
 VAULT_FIELD="password"
 SECRET_VALUE="ci-secret-value"
 
+vault_compose() {
+  COMPOSE_PROJECT_NAME="${VAULT_PROJECT}" VAULT_TOKEN="${VAULT_TOKEN}" \
+    docker compose -f "${COMPOSE_FILE}" --profile secret-vault "$@"
+}
+
 cleanup() {
+  local rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    echo "--- Vault container logs ---" >&2
+    vault_compose logs --tail=50 vault >&2 || true
+  fi
   echo "Stopping Vault container..."
-  docker rm -f "${VAULT_CONTAINER}" 2>/dev/null || true
+  vault_compose down -v --remove-orphans >/dev/null 2>&1 || true
+  exit "${rc}"
 }
 trap cleanup EXIT
 
-VAULT_IMAGE="$(compose_image vault)"
-echo "Starting Vault dev container on port ${VAULT_PORT}..."
-docker run -d \
-  --name "${VAULT_CONTAINER}" \
-  -p "${VAULT_PORT}:8200" \
-  -e "VAULT_DEV_ROOT_TOKEN_ID=${VAULT_TOKEN}" \
-  -e "VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200" \
-  "${VAULT_IMAGE}" \
-  vault server -dev
+echo "Starting Vault dev service via docker compose (--profile secret-vault)..."
+vault_compose up -d --wait vault
 
-echo "Waiting for Vault to be ready..."
-for i in $(seq 1 60); do
-  # Accept any HTTP response (200=active, 429=standby, 501=not init, 503=sealed)
-  # curl without -f so it doesn't fail on non-2xx; we just need the server to respond.
-  STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${VAULT_ADDR}/v1/sys/health" 2>/dev/null || true)
-  if [ "${STATUS}" = "200" ] || [ "${STATUS}" = "429" ]; then
-    echo "Vault is ready (attempt ${i}, status ${STATUS})"
-    break
-  fi
-  if [ "${i}" -eq 60 ]; then
-    echo "ERROR: Vault did not become ready in time (last status: ${STATUS})" >&2
-    echo "--- Vault container logs ---" >&2
-    docker logs "${VAULT_CONTAINER}" >&2 || true
-    exit 1
-  fi
-  sleep 2
-done
+VAULT_PORT="$(vault_compose port vault 8200 | head -n1 | sed 's/.*://')"
+[ -n "${VAULT_PORT}" ] || print_error "Could not resolve published Vault port"
+VAULT_ADDR="http://127.0.0.1:${VAULT_PORT}"
+echo "Vault is ready at ${VAULT_ADDR}"
 
 echo "Enabling KV-v2 secrets engine at mount '${VAULT_MOUNT}'..."
 curl -sf -X POST \

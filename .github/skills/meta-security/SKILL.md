@@ -1,6 +1,6 @@
 ---
 name: meta-security
-description: 'Run a full KMS security audit before a release or major change. Use incremental mode only for an explicitly requested follow-up.'
+description: 'Run a full KMS security audit that orchestrates the four security skills. Use before a release or a major change; use incremental mode only for an explicitly requested follow-up.'
 ---
 
 # Meta-Security — Comprehensive Security Audit

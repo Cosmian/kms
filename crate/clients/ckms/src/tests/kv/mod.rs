@@ -305,7 +305,7 @@ fn test_kv_rejects_invalid_input_without_a_server() -> CosmianResult<()> {
     // Validation happens before any request, so the fixture's unreachable server is fine.
     let conf = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../test_data/configs/client/default.toml"
+        "/../../../test_configs/client/default.toml"
     );
     let err = run_ckms_expect_error(conf, &["kv", "put", "a/b", "not-a-pair"])?;
     assert!(err.contains("not a KEY=VALUE pair"), "{err}");

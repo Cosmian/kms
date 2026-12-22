@@ -1,0 +1,108 @@
+name = "CreateSplitKey + JoinSplitKey: XOR n-of-n round-trip (via PolynomialSharingGf28 method)"
+description = """
+Creates an AES-256 symmetric key, splits it into 2 shares using XOR-based split knowledge
+(requested via the PolynomialSharingGf28 KMIP method, which the server maps to XOR).
+Threshold must equal total_parts. Joins all shares to reconstruct the key and verifies
+the reconstructed object is a SymmetricKey.
+"""
+
+# Uses the default SQLite backend (single user, no cert auth required).
+ignore = "test vector data not yet generated — run with RECORD_VECTORS=1"
+non_fips = true
+
+[[steps]]
+operation      = "Create"
+request        = "step1_create_key.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+# ── Split the key into 3 shares (threshold = 2) ──────────────────────────────
+
+[[steps]]
+operation      = "CreateSplitKey"
+request        = "step2_create_split_key.json"
+assert_success = true
+
+[steps.assert_count]
+PrivateKeyUniqueIdentifier = 2
+
+[steps.capture]
+share1_id = "PrivateKeyUniqueIdentifier"
+
+[steps.capture_nth.share2_id]
+tag   = "PrivateKeyUniqueIdentifier"
+index = 1
+
+# ── Join 2 of the 3 shares to reconstruct the key ───────────────────────────
+
+[[steps]]
+operation      = "JoinSplitKey"
+request        = "step3_join_split_key.json"
+assert_success = true
+
+[steps.capture]
+reconstructed_id = "UniqueIdentifier"
+
+# ── Verify the reconstructed key is retrievable ──────────────────────────────
+
+[[steps]]
+operation      = "Get"
+request        = "step4_get_reconstructed.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "SymmetricKey"
+
+# ── Cleanup: revoke + destroy all objects (best-effort) ──────────────────────
+
+[[steps]]
+operation    = "Revoke"
+request      = "cleanup_revoke_key_id.json"
+allow_failure = true
+
+[[steps]]
+operation    = "Destroy"
+request      = "cleanup_destroy_key_id.json"
+allow_failure = true
+
+[[steps]]
+operation    = "Revoke"
+request      = "cleanup_revoke_share1_id.json"
+allow_failure = true
+
+[[steps]]
+operation    = "Destroy"
+request      = "cleanup_destroy_share1_id.json"
+allow_failure = true
+
+[[steps]]
+operation    = "Revoke"
+request      = "cleanup_revoke_share2_id.json"
+allow_failure = true
+
+[[steps]]
+operation    = "Destroy"
+request      = "cleanup_destroy_share2_id.json"
+allow_failure = true
+
+[[steps]]
+operation    = "Revoke"
+request      = "cleanup_revoke_share3_id.json"
+allow_failure = true
+
+[[steps]]
+operation    = "Destroy"
+request      = "cleanup_destroy_share3_id.json"
+allow_failure = true
+
+[[steps]]
+operation    = "Revoke"
+request      = "cleanup_revoke_reconstructed_id.json"
+allow_failure = true
+
+[[steps]]
+operation    = "Destroy"
+request      = "cleanup_destroy_reconstructed_id.json"
+allow_failure = true

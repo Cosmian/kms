@@ -312,6 +312,9 @@ def self_test() -> None:
     res = run(C('.mise/tasks/test/README.md'))
     assert ids(res) == set() and '4.21' not in res[0]
     assert ids(run(C('.mise/tasks/test/db/redis'))) == {'4.21'}
+    res = run(C('.github/skills/adr/SKILL.md'))
+    assert ids(res) == set() and '4.23' in res[0]
+    assert '4.23' not in run(C('.github/workflows/main.yml'))[0]
     sql = C('crate/server_database/src/stores/sql/query.sql', 'M', 'create table foo (')
     assert ids(run(sql, CL)) == {'4.18'}
     assert ids(run(C('crate/server/src/tests/foo.rs'))) == set()
@@ -327,14 +330,14 @@ def self_test() -> None:
     assert ids(run(rng, CL)) == {'4.4'}
     op = C('crate/server/src/core/operations/foo.rs', 'A')
     assert ids(run(op, CL)) == {'4.10'}
-    assert ids(run(op, CL, C('test_data'))) == set()
+    assert ids(run(op, CL, C('test_vectors/x/manifest.toml'))) == set()
     kmip = C(
         'crate/kmip/src/kmip_1_4/kmip_data_structures.rs',
         'M',
         '    Ok(Attribute::RandomNumberGenerator(_))',
     )
     assert ids(run(kmip, CL)) == {'4.10'}
-    assert ids(run(kmip, CL, C('test_data'))) == set()
+    assert ids(run(kmip, CL, C('test_vectors/x/manifest.toml'))) == set()
     assert (
         ids(
             run(

@@ -17,7 +17,7 @@ use cosmian_kms_access::audit::AuditResult;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{BlockCipherMode, ErrorReason, ResultStatusEnumeration},
     kmip_2_1::kmip_types::{CryptographicAlgorithm, OperationEnumeration},
-    ttlv::{TTLV, TTLValue},
+    ttlv::{TTLV, TTLValue, enum_lookup::lookup_enum_code_for_tag},
 };
 use cosmian_logger::debug;
 
@@ -50,8 +50,17 @@ fn enum_field_name<'a>(
     if variant.name.is_empty() {
         resolve(variant.value).map(Cow::Borrowed)
     } else {
-        Some(Cow::Borrowed(variant.name.as_ref()))
+        Some(canonical_name(&variant.name, tag))
     }
+}
+
+/// The Rust variant name of an enumeration sent by name, so a KMIP Profiles normalized
+/// spelling (`SHA_256`, `DES3`) is logged as the name the server uses; an unknown name is
+/// logged as sent.
+fn canonical_name<'a>(name: &'a str, tag: &str) -> Cow<'a, str> {
+    lookup_enum_code_for_tag(name, tag).map_or(Cow::Borrowed(name), |(_, canonical)| {
+        Cow::Borrowed(canonical)
+    })
 }
 
 /// Extracts the specific KMIP operation name from a TTLV for audit purposes.
@@ -288,7 +297,7 @@ fn extract_algorithm<'a>(ttlv: &'a TTLV, op_name: &str) -> Option<Cow<'a, str>> 
                 CryptographicAlgorithm::from_repr(ev.value)
                     .map(|a| Cow::Borrowed(<&'static str>::from(a)))
             } else {
-                Some(Cow::Borrowed(ev.name.as_ref()))
+                Some(canonical_name(&ev.name, "CryptographicAlgorithm"))
             }
         } else {
             None
@@ -643,6 +652,29 @@ mod extraction_tests {
         let contexts = extract_batch_audit_contexts(&batch);
         assert_eq!(contexts.len(), 1);
         assert_eq!(contexts[0].object_uid.as_deref(), Some("key-abc"));
+    }
+
+    /// KMIP Profiles JSON input (hex tags, normalized enumeration names) is logged with the
+    /// names the server uses.
+    #[test]
+    fn extract_batch_contexts_from_profiles_json() {
+        use super::extract_batch_audit_contexts;
+        let batch: TTLV = serde_json::from_value(serde_json::json!({
+            "tag": "RequestMessage", "value": [{"tag": "0x42000F", "value": [
+                {"tag": "0x42005C", "type": "Enumeration", "value": "Create"},
+                {"tag": "RequestPayload", "value": [
+                    {"tag": "ObjectType", "type": "Enumeration", "value": "SymmetricKey"},
+                    {"tag": "Attributes", "value": [
+                        {"tag": "0x420028", "type": "Enumeration", "value": "DES3"}
+                    ]}
+                ]}
+            ]}]
+        }))
+        .unwrap();
+        let contexts = extract_batch_audit_contexts(&batch);
+        assert_eq!(contexts.len(), 1);
+        assert_eq!(contexts[0].operation, "Create");
+        assert_eq!(contexts[0].algorithm.as_deref(), Some("THREE_DES"));
     }
 
     /// `RequestMessage` with no `BatchItem` children → empty vec.

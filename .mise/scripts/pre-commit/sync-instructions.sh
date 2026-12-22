@@ -85,11 +85,14 @@ check_hook() {
 
   # Check types-based gating
   if [[ "$gating_type" == "types" ]]; then
+    local specific=0
     for t in ${gating//,/ }; do
       t="${t// /}"
+      [[ "$t" == file || "$t" == directory ]] && continue # generic tags: the hook's files: check covers it
+      specific=1
       [[ -n "${TYPE_TO_INST[$t]:-}" ]] && found=1 && break
     done
-    [[ $found -eq 0 ]] && {
+    [[ $found -eq 0 && $specific -eq 1 ]] && {
       echo "  UNCOVERED $hook_id (types: $gating)"
       ((GAPS++))
     }

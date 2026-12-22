@@ -15,12 +15,13 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_data_structures::KeyWrappingSpecification,
         kmip_objects::ObjectType,
         kmip_operations::{
-            Decrypt, Encrypt, Export, Get, GetAttributes, Import, Locate, MAC, SetAttribute, Sign,
+            CreateSplitKey, Decrypt, Encrypt, Export, Get, GetAttributes, Import, JoinSplitKey,
+            Locate, MAC, SetAttribute, Sign,
         },
         kmip_types::{
             CryptographicAlgorithm, CryptographicParameters, EncodingOption,
-            EncryptionKeyInformation, UniqueIdentifier, VendorAttribute, VendorAttributeValue,
-            WrappingMethod,
+            EncryptionKeyInformation, SplitKeyMethod, UniqueIdentifier, VendorAttribute,
+            VendorAttributeValue, WrappingMethod,
         },
         requests::{create_rsa_key_pair_request, symmetric_key_create_request},
     },
@@ -595,5 +596,42 @@ async fn import_cannot_replace_a_disabled_key() -> KResult<()> {
 
     set_disabled(&kms, &key, false, OWNER).await?;
     kms.import(replace(), &owner).await?;
+    Ok(())
+}
+
+/// Shares made before the disable cannot rebuild the disabled key as a new, enabled key.
+#[tokio::test]
+async fn disabled_key_cannot_be_rebuilt_from_its_shares_until_enabled() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from(OWNER);
+    let key = create_key(&kms, CryptographicAlgorithm::AES, &[]).await?;
+    let shares = Box::pin(kms.create_split_key(
+        CreateSplitKey {
+            object_type: ObjectType::SymmetricKey,
+            unique_identifier: Some(key.clone()),
+            split_key_parts: 2,
+            split_key_threshold: 2,
+            split_key_method: SplitKeyMethod::XOR,
+            prime_field_size: None,
+            attributes: None,
+            protection_storage_masks: None,
+        },
+        &owner,
+    ))
+    .await?
+    .unique_identifier;
+    let join = || JoinSplitKey {
+        unique_identifier: shares.clone(),
+        object_type: ObjectType::SymmetricKey,
+        secret_data_type: None,
+        attributes: None,
+        protection_storage_masks: None,
+    };
+
+    set_disabled(&kms, &key, true, OWNER).await?;
+    assert!(is_disabled_error(&kms.join_split_key(join(), &owner).await));
+
+    set_disabled(&kms, &key, false, OWNER).await?;
+    kms.join_split_key(join(), &owner).await?;
     Ok(())
 }

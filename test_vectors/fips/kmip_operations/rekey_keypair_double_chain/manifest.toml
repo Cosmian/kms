@@ -1,0 +1,85 @@
+name = "ReKeyKeyPair Double Chain"
+description = """
+Verifies that re-keying a key pair twice creates a proper chain. \
+KP1 -> KP2 -> KP3 with correct link attributes.
+"""
+non_fips = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "ReKeyKeyPair"
+request = "step2_rekey_first.json"
+assert_success = true
+[steps.capture]
+new_sk_1 = "PrivateKeyUniqueIdentifier"
+new_pk_1 = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "ReKeyKeyPair"
+request = "step3_rekey_second.json"
+assert_success = true
+[steps.capture]
+new_sk_2 = "PrivateKeyUniqueIdentifier"
+new_pk_2 = "PublicKeyUniqueIdentifier"
+
+# KP1 SK has ReplacementObjectLink -> KP2 SK
+[[steps]]
+operation = "GetAttributes"
+request = "step4_get_attrs_kp1.json"
+assert_success = true
+[steps.assert_any_field]
+LinkedObjectIdentifier = "{{new_sk_1}}"
+
+# KP2 SK has ReplacementObjectLink -> KP3 SK
+[[steps]]
+operation = "GetAttributes"
+request = "step5_get_attrs_kp2.json"
+assert_success = true
+[steps.assert_any_field]
+LinkedObjectIdentifier = "{{new_sk_2}}"
+
+# KP3 SK has ReplacedObjectLink -> KP2 SK
+[[steps]]
+operation = "GetAttributes"
+request = "step6_get_attrs_kp3.json"
+assert_success = true
+[steps.assert_any_field]
+LinkedObjectIdentifier = "{{new_sk_1}}"
+
+# Cleanup (only SKs)
+[[steps]]
+operation = "Revoke"
+request = "step7_revoke_kp1.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step8_destroy_kp1_sk.json"
+assert_success = true
+
+[[steps]]
+operation = "Revoke"
+request = "step9_revoke_kp2.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step10_destroy_kp2_sk.json"
+assert_success = true
+
+[[steps]]
+operation = "Revoke"
+request = "step11_revoke_kp3.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step12_destroy_kp3_sk.json"
+assert_success = true
