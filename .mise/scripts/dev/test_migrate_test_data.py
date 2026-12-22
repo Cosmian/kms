@@ -93,15 +93,15 @@ class MigrateTestDataTest(unittest.TestCase):
         _git(self.repo, 'switch', '-q', '-c', 'pr')
         _git(self.sub, 'checkout', '-q', self.f)
 
-    def _pr(self, files: dict[str, str]) -> None:
-        """Commit `files` in the submodule on top of F, point the PR at it, then start `git merge develop`."""
+    def _pr(self, files: dict[str, str], how: str = 'merge') -> None:
+        """Commit `files` in the submodule on top of F, point the PR at it, then start `git <how> develop`."""
         for rel, text in files.items():
             _write(self.sub / rel, text)
         _git(self.sub, 'add', '.')
         _git(self.sub, 'commit', '-q', '-m', 'PR')
         _git(self.repo, 'add', 'test_data')
         _git(self.repo, 'commit', '-q', '-m', 'PR')
-        _git(self.repo, 'merge', '-q', 'develop', check=False)
+        _git(self.repo, how, '-q', 'develop', check=False)
         self.assertIn('test_data', _git(self.repo, 'ls-files', '-u'))
 
     def _run(self) -> subprocess.CompletedProcess:
@@ -134,6 +134,15 @@ class MigrateTestDataTest(unittest.TestCase):
         )
         self._assert_pointer_resolved()
         self.assertEqual(_git(self.repo, 'ls-files', '-u'), '')
+
+    def test_rebase_takes_the_replayed_commit_side(self) -> None:
+        self._pr({'vectors/new/m.toml': 'x\n'}, how='rebase')
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(
+            (self.repo / 'test_vectors' / 'new' / 'm.toml').read_text(), 'x\n'
+        )
+        self._assert_pointer_resolved()
 
     def test_modifications_on_both_sides_merge(self) -> None:
         self._pr({'vectors/a.json': 'L1-pr\nL2\nL3\n'})
