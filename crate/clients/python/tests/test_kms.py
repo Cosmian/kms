@@ -11,7 +11,7 @@ import pytest
 from cosmian_kms import CertificateOptions, KmsClient, SignatureOptions
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
-CLIENT_FIXTURE = REPO_ROOT / 'test_data' / 'configs' / 'client' / 'default.toml'
+CLIENT_FIXTURE = REPO_ROOT / 'test_configs' / 'client' / 'default.toml'
 
 
 def run(coroutine):

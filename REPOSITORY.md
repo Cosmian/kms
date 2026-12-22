@@ -33,6 +33,7 @@ Main Cosmian-only crate dependencies of the server crate (`crate/server`), simpl
 - **`clients/clap`** - Actions (clap subcommands) of the `ckms` CLI
 - **`clients/ckms`** - The `ckms` CLI binary
 - **`clients/wasm`** - WebAssembly bindings used by the web UI
+- **`clients/python`** - Python bindings (PyO3), published on PyPI as `cosmian-kms`
 - **`clients/pkcs11/module`** - Cross-platform PKCS#11 module, originally forked from Google `native_pkcs11`
 - **`clients/pkcs11/provider`** - PKCS#11 provider backed by the KMS
 - **`clients/cng`** - Windows CNG Key Storage Provider (KSP)
