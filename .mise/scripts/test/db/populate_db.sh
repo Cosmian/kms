@@ -58,10 +58,10 @@ CERTS="test_data/certificates/client_server"
 LAST=""
 
 owner_ckms() {
-  COSMIAN_KMS_CLI_FORMAT=json "${CKMS}" -c test_data/configs/client/cert_owner.toml --url "${URL}" "$@" 2>>"${STATE}/ckms.log" </dev/null
+  COSMIAN_KMS_CLI_FORMAT=json "${CKMS}" -c test_configs/client/cert_owner.toml --url "${URL}" "$@" 2>>"${STATE}/ckms.log" </dev/null
 }
 user_ckms() {
-  COSMIAN_KMS_CLI_FORMAT=json "${CKMS}" -c test_data/configs/client/cert_user.toml --url "${URL}" "$@" 2>>"${STATE}/ckms.log" </dev/null
+  COSMIAN_KMS_CLI_FORMAT=json "${CKMS}" -c test_configs/client/cert_user.toml --url "${URL}" "$@" 2>>"${STATE}/ckms.log" </dev/null
 }
 
 # kmip_raw OP JSON_FILE: POST a raw KMIP 2.1 JSON-TTLV request; succeed only on the matching response tag.
@@ -144,7 +144,7 @@ raw_file() {
 }
 # raw_tpl NAME TEMPLATE KEY VALUE: copy a test-vector request replacing {{KEY}}.
 raw_tpl() {
-  sed "s|{{$3}}|$4|g" "test_data/vectors/fips/kmip_operations/$2" >"${STATE}/raw/$1.json"
+  sed "s|{{$3}}|$4|g" "test_vectors/fips/kmip_operations/$2" >"${STATE}/raw/$1.json"
   echo "${STATE}/raw/$1.json"
 }
 
