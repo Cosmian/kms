@@ -2174,6 +2174,59 @@
         "responseTitle": "タイムスタンプの結果",
         "success": "タイムスタンプ応答を {{filename}} としてダウンロードしました"
     },
+    "certificateCms": {
+        "title": "CMS (RFC 5652)",
+        "intro": "KMS が保持する鍵で CMS SignedData の署名と検証、CMS EnvelopedData の暗号化と復号を行います。鍵がサーバーの外に出ることはありません。'openssl cms' と相互運用できます。",
+        "uploadText": "クリックまたはファイルをこの領域にドラッグ",
+        "responseTitle": "CMS の結果",
+        "sign": {
+            "tab": "署名",
+            "intro": "KMS の秘密鍵でファイルに署名します。その証明書は SignedData に埋め込まれます。",
+            "keyId": "署名用秘密鍵 ID",
+            "pleaseEnterKeyId": "秘密鍵 ID を入力してください",
+            "inputFile": "署名するファイル",
+            "pleaseSelectFile": "ファイルを選択してください",
+            "detached": "分離署名",
+            "detachedHelp": "コンテンツを埋め込みません。検証時にコンテンツを指定する必要があります。",
+            "hashAlgorithm": "ハッシュアルゴリズム",
+            "submit": "署名",
+            "success": "SignedData を {{filename}} としてダウンロードしました"
+        },
+        "verify": {
+            "tab": "検証",
+            "intro": "KMS の信頼された CA 証明書に対して SignedData を検証します。失効は確認されません。",
+            "caCertificateId": "信頼された CA 証明書 ID",
+            "pleaseEnterCaCertificateId": "CA 証明書 ID を入力してください",
+            "inputFile": "SignedData ファイル (DER)",
+            "pleaseSelectFile": "ファイルを選択してください",
+            "contentFile": "署名済みコンテンツ (分離署名の場合のみ)",
+            "submit": "検証",
+            "valid": "署名を検証しました。署名者: {{signer}}。署名日時: {{time}}。",
+            "invalid": "署名が無効か、署名者が信頼されていません。"
+        },
+        "envelope": {
+            "tab": "エンベロープ",
+            "intro": "KMS の 1 つまたは複数の証明書宛てにファイルを暗号化します (EnvelopedData)。",
+            "certificateIds": "受信者の証明書 ID",
+            "certificateIdsHelp": "複数の識別子はカンマまたはスペースで区切ります",
+            "contentEncryptionAlgorithm": "コンテンツ暗号化アルゴリズム",
+            "pleaseEnterCertificateIds": "証明書 ID を少なくとも 1 つ入力してください",
+            "inputFile": "暗号化するファイル",
+            "pleaseSelectFile": "ファイルを選択してください",
+            "submit": "暗号化",
+            "success": "EnvelopedData を {{filename}} としてダウンロードしました"
+        },
+        "open": {
+            "tab": "開く",
+            "intro": "KMS の RSA 秘密鍵で EnvelopedData を復号します。",
+            "keyId": "受信者の秘密鍵 ID",
+            "pleaseEnterKeyId": "秘密鍵 ID を入力してください",
+            "inputFile": "EnvelopedData ファイル (DER)",
+            "pleaseSelectFile": "ファイルを選択してください",
+            "submit": "復号",
+            "success": "コンテンツを {{filename}} としてダウンロードしました"
+        }
+    },
     "certificateGenerateCrl": {
         "title": "CRL のダウンロード",
         "alertMessage": "CRL は公開配布ポイントからダウンロードされます。",
