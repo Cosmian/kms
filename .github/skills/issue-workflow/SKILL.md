@@ -126,8 +126,8 @@ Nothing is committed or pushed until every item below is done. A skill counts as
 - `git push -u origin <branch>`. Never force-push (`AGENTS.md` "Force-push prohibition").
 - Confirm that `CHANGELOG/<branch with / replaced by _>.md` exists and is committed.
 - `gh pr create --repo Cosmian/kms --base develop --head <branch> --title "<conventional subject>" --body-file <file>`. The title uses the step 9 Conventional Commits format.
-- Then run `/kms-pr-description` on the new PR so the body matches the pushed diff; it keeps `Fixes #<N>`.
-- The body (`CONTRIBUTING.md` "Pull Requests") contains: `Fixes #<N>`; **What / How / Why**; **Tests**, listing the step 6 commands and smoke output; and **Docs**, listing the pages changed.
+- Then run `/kms-pr-description` on the new PR so the body matches the pushed diff; it keeps the `Fixes`/`Closes #<N>` line.
+- The body (`CONTRIBUTING.md` "Pull Requests") contains: `Fixes #<N>` (bug) or `Closes #<N>`; **What / How / Why**; **Tests**, listing the step 6 commands and smoke output; and **Docs**, listing the pages changed.
 - It also contains the `/kms-pr-review` verdict from `review-YYYY-MM-DD/final.md` (the file is gitignored, so do not commit it).
 - External contributors: sign the CLA when the CLA Assistant bot asks.
 
