@@ -38,6 +38,21 @@ test.describe("Quick jump dialog", () => {
         await expect(input(page)).toBeHidden();
     });
 
+    test("the search field takes the focus at once, so keys typed right after Ctrl+K are kept", async ({ page }) => {
+        await expect(trigger(page)).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        await page.keyboard.press("Control+k");
+        // Focusing only after antd's 0.3 s opening zoom lost the first keys typed.
+        await expect(input(page)).toBeFocused({ timeout: 250 });
+    });
+
+    test("reopening during the closing animation still focuses the search field", async ({ page }) => {
+        await openFromKeyboard(page);
+        // A click on the backdrop closes the dialog; Ctrl+K reopens it before it is gone.
+        await page.mouse.click(10, 10);
+        await page.keyboard.press("Control+k");
+        await expect(input(page)).toBeFocused();
+    });
+
     test("typing a tool name and pressing Enter opens that page", async ({ page }) => {
         await openFromKeyboard(page);
         await input(page).fill("csr");

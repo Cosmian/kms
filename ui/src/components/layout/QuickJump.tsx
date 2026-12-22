@@ -15,7 +15,7 @@ type QuickJumpProps = {
 };
 
 type PanelProps = QuickJumpProps & {
-    inputRef: React.Ref<InputRef>;
+    inputRef: React.RefObject<InputRef | null>;
     onClose: () => void;
 };
 
@@ -33,6 +33,17 @@ const QuickJumpPanel: React.FC<PanelProps> = ({ isFips, features, hasCreateAcces
     const [selectedIndex, setSelectedIndex] = useState(0);
     // Only keyboard moves scroll the list: scrolling on hover would make rows slide under the pointer.
     const scrollToActive = useRef(false);
+
+    // antd shows the dialog a frame or two after mounting it and focuses it only after its 0.3 s
+    // zoom: take the focus as soon as possible so keys typed right after Ctrl+K count.
+    useEffect(() => {
+        let tries = 0;
+        let frame = requestAnimationFrame(function focusInput() {
+            inputRef.current?.focus();
+            if (document.activeElement !== inputRef.current?.input && ++tries < 30) frame = requestAnimationFrame(focusInput);
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [inputRef]);
 
     const entries = useMemo(() => {
         const items = getMenuItems({ enableCovercrypt: branding.enableCovercrypt, pqcLabel: branding.pqcLabel, isFips, features });
@@ -83,7 +94,6 @@ const QuickJumpPanel: React.FC<PanelProps> = ({ isFips, features, hasCreateAcces
         <div data-testid="quick-jump-panel">
             <Input
                 ref={inputRef}
-                autoFocus
                 allowClear
                 size="large"
                 prefix={<SearchOutlined />}
@@ -204,6 +214,8 @@ const QuickJump: React.FC<QuickJumpProps> = (props) => {
             <Modal
                 open={open}
                 onCancel={close}
+                // Reopened during its closing animation, the dialog keeps its frozen content mounted:
+                // the panel does not remount, so focus the field once the dialog is shown.
                 afterOpenChange={(isOpen) => {
                     if (isOpen) inputRef.current?.focus();
                 }}
