@@ -30,7 +30,7 @@ cd "${REPO_ROOT}"
 readonly DB_PASSWORD="kms-backup-restore"
 readonly TAG_AFTER_BACKUP="bkr-after-backup" TAG_AFTER_TARGET="bkr-after-target"
 readonly CERT_DIR="${REPO_ROOT}/test_data/certificates/client_server"
-readonly OWNER_CONF="${REPO_ROOT}/test_data/configs/client/cert_owner.toml"
+readonly OWNER_CONF="${REPO_ROOT}/test_configs/client/cert_owner.toml"
 
 BACKEND="" KMS_BIN="" CKMS_BIN="" VARIANT="fips" ARTIFACTS_DIR="${REPO_ROOT}/target/db-backup-restore"
 KMS_PID="" KMS_PORT="" KMS_RUNS=0 DB="kms-bkr-db-$$" DB_PORT="" DB_IMAGE="" BINLOG_IMAGE="" BUILT_IMAGE=""

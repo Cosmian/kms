@@ -45,4 +45,4 @@ Output **only** the triggered rules and their checklists.
 - [ ] WASM bindings — `#[cfg(feature = "non-fips")]` on exported function
 - [ ] UI — menu items hidden via the `isFips` option in `getMenuItems` (`ui/src/menuItems.tsx`) and routes guarded with `<NonFipsRoute />` (`ui/src/components/layout/NonFipsRoute.tsx`)
 - [ ] E2E tests — `test.skip(FIPS_MODE, "non-fips only")` with `const FIPS_MODE = process.env.PLAYWRIGHT_FIPS_MODE === "true"` in Playwright specs
-- [ ] Test vectors — placed in `test_data/vectors/non-fips/` or runner gated with `#[cfg(feature = "non-fips")]`
+- [ ] Test vectors — placed in `test_vectors/non-fips/` or runner gated with `#[cfg(feature = "non-fips")]`

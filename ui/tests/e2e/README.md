@@ -697,7 +697,7 @@ Run with:
 ```bash
 pnpm -C ui build
 cargo run -p cosmian_kms_server --features non-fips -- \
-  -c test_data/configs/server/rbac/crypto_officers.toml &
+  -c test_configs/server/rbac/crypto_officers.toml &
 
 cd ui
 PLAYWRIGHT_BASE_URL=https://127.0.0.1:9998 \

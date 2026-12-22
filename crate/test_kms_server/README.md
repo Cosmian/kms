@@ -61,7 +61,7 @@ CI scripts set `KMS_TEST_DB` to select a single backend:
 ## Regression Test Vectors (TTLV-JSON)
 
 All regression vectors use a uniform **TTLV-JSON** format. Each vector is a directory
-under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
+under `test_vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 
@@ -604,7 +604,7 @@ replays the steps sequentially.
 
 ---
 
-## Known-Answer Test (KAT) Vectors (`test_data/vectors/kat/`)
+## Known-Answer Test (KAT) Vectors (`test_vectors/kat/`)
 
 KAT vectors use **published reference values** from NIST FIPS and RFC specifications to
 verify bit-exact outputs. Each vector imports a known key and asserts exact ciphertext,
@@ -715,7 +715,7 @@ description = "Creates an AES-256 symmetric key and retrieves it via Get"
 # Optional: override default server config (defaults to auth_plain.toml)
 # Vectors with server_config start a dedicated server instance instead of
 # using the shared singleton.
-# server_config = "test_data/configs/server/cert_auth.toml"
+# server_config = "test_configs/server/cert_auth.toml"
 
 # Optional: wire format — "json" (default) or "binary"
 # "json" sends TTLV-JSON to /kmip/2_1
