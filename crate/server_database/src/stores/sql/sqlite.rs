@@ -488,12 +488,24 @@ impl SqlitePool {
         let purge_gcm_invocations = sqlite_query("purge-orphan-gcm-invocations")?;
         let tombstone_revoked_co = sqlite_query("tombstone-revoked-crypto-officer-activations")?;
         let table_info_objects_sql = sqlite_query("table-info-objects")?;
+        let table_info_attributes_sql = sqlite_query("table-info-object_attributes")?;
+        let drop_attributes_sql = sqlite_query("drop-table-object_attributes")?;
         let add_version_sql = sqlite_query("add-column-version")?;
         retry_on_transient_lock(|| async {
             self.writer
                 .call(
                     move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
                         let tx = c.transaction()?;
+                        // object_attributes is derived from objects: rebuilt by reconcile_attribute_index
+                        let attribute_columns: Vec<String> = tx
+                            .prepare(table_info_attributes_sql)?
+                            .query_map([], |row| row.get(1))?
+                            .collect::<Result<_, _>>()?;
+                        if !attribute_columns.is_empty()
+                            && !attribute_columns.iter().any(|c| c == "seq")
+                        {
+                            tx.execute_batch(drop_attributes_sql)?;
+                        }
                         for query in ddl {
                             tx.execute(query, [])?;
                         }
@@ -2699,15 +2711,102 @@ mod tests {
         Ok(())
     }
 
+    /// Creates an AES key under `uid` (a fresh UUID when `None`).
+    async fn create_key(
+        pool: &SqlitePool,
+        uid: Option<String>,
+    ) -> cosmian_kms_interfaces::InterfaceResult<String> {
+        use cosmian_kmip::kmip_2_1::{
+            extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+            kmip_objects::ObjectType, kmip_types::CryptographicAlgorithm,
+            requests::create_symmetric_key_kmip_object,
+        };
+        use cosmian_kms_interfaces::{InterfaceError, ObjectsStore, UserId};
+
+        let attributes = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            object_type: Some(ObjectType::SymmetricKey),
+            ..Attributes::default()
+        };
+        let object = create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[0_u8; 32], &attributes)
+            .map_err(|e| InterfaceError::Db(e.to_string()))?;
+        let attributes = object
+            .attributes()
+            .map_err(|e| InterfaceError::Db(e.to_string()))?;
+        pool.create(
+            uid,
+            &UserId::from("owner"),
+            &object,
+            attributes,
+            &std::collections::HashSet::new(),
+        )
+        .await
+    }
+
+    /// Number of `_version` rows (0 or 1) of `uid` in `object_attributes`.
+    async fn version_rows(pool: &SqlitePool, uid: &str) -> DbResult<i64> {
+        let uid = uid.to_owned();
+        pool.writer
+            .call(move |c: &mut rusqlite::Connection| {
+                c.query_row(
+                    "SELECT COUNT(*) FROM object_attributes WHERE id = ?1 AND name = '_version'",
+                    [uid],
+                    |r| r.get(0),
+                )
+            })
+            .await
+    }
+
+    /// A table created by a development build without `seq` is rebuilt at startup and its
+    /// objects are reindexed.
+    #[tokio::test]
+    async fn test_old_object_attributes_layout_is_rebuilt() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let file = dir.path().join("layout.db");
+        let uid = {
+            let pool = SqlitePool::instantiate(&file, true, Some(1)).await?;
+            let uid = create_key(&pool, None).await?;
+            pool.writer
+                .call(|c: &mut rusqlite::Connection| {
+                    c.execute_batch(
+                        "DROP TABLE object_attributes;
+                         CREATE TABLE object_attributes (id VARCHAR(128) NOT NULL, name VARCHAR(255) NOT NULL, inst INTEGER NOT NULL, value VARCHAR(191) NOT NULL, num BIGINT, CONSTRAINT object_attributes_pkey PRIMARY KEY (id, name, inst, value));
+                         CREATE INDEX idx_object_attributes_name_value ON object_attributes (name, value, id);",
+                    )
+                })
+                .await?;
+            uid
+        };
+        let pool = SqlitePool::instantiate(&file, false, Some(1)).await?;
+        let columns: Vec<String> = pool
+            .writer
+            .call(|c: &mut rusqlite::Connection| {
+                c.prepare("PRAGMA table_info(object_attributes)")?
+                    .query_map([], |r| r.get(1))?
+                    .collect::<Result<Vec<String>, _>>()
+            })
+            .await?;
+        crate::db_ensure!(
+            columns.iter().any(|c| c == "seq"),
+            "object_attributes not rebuilt: {columns:?}"
+        );
+        crate::db_ensure!(
+            version_rows(&pool, &uid).await? == 1,
+            "object '{uid}' not reindexed after the rebuild"
+        );
+        Ok(())
+    }
+
     /// Numeric Locate filters (a date range and the usage-mask bit test) are served by the
-    /// partial `(name, num, id)` index.
+    /// partial `(name, num, seq, id)` index, and an equality filter by the covering
+    /// `(name, value, seq, id)` index.
     #[tokio::test]
     async fn test_locate_numeric_filters_use_partial_num_index() -> DbResult<()> {
         use cosmian_kmip::{
             kmip_0::kmip_types::CryptographicUsageMask,
             kmip_2_1::{
                 extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
-                kmip_operations::LocateDateRange,
+                kmip_operations::LocateDateRange, kmip_types::CryptographicAlgorithm,
             },
         };
         use cosmian_kms_interfaces::FindOptions;
@@ -2729,9 +2828,30 @@ mod tests {
             cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
             ..Attributes::default()
         };
-        for (case, attributes, options) in [
-            ("date range", None, &date_range),
-            ("usage mask", Some(&usage_mask), &FindOptions::default()),
+        let algorithm = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Attributes::default()
+        };
+        for (case, attributes, options, index) in [
+            (
+                "date range",
+                None,
+                &date_range,
+                "idx_object_attributes_name_num",
+            ),
+            (
+                "usage mask",
+                Some(&usage_mask),
+                &FindOptions::default(),
+                "idx_object_attributes_name_num",
+            ),
+            // index-only: `id` must stay in the insertion-ordered equality index
+            (
+                "equality",
+                Some(&algorithm),
+                &FindOptions::default(),
+                "COVERING INDEX idx_object_attributes_name_value",
+            ),
         ] {
             let locate = query_all_from_attributes::<SqlitePlaceholder>(
                 attributes,
@@ -2762,9 +2882,8 @@ mod tests {
                 )
                 .await?;
             crate::db_ensure!(
-                plan.iter()
-                    .any(|d| d.contains("idx_object_attributes_name_num")),
-                "{case} not served by idx_object_attributes_name_num: {plan:?}"
+                plan.iter().any(|d| d.contains(index)),
+                "{case} not served by {index}: {plan:?}"
             );
         }
         Ok(())
