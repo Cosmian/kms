@@ -146,7 +146,9 @@ class MigrateTestDataTest(unittest.TestCase):
 
     def test_modifications_on_both_sides_merge(self) -> None:
         self._pr({'vectors/a.json': 'L1-pr\nL2\nL3\n'})
+        (self.repo / 'test_vectors' / 'a.json').chmod(0o755)
         r = self._run()
+        self.assertTrue(os.access(self.repo / 'test_vectors' / 'a.json', os.X_OK))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(
             (self.repo / 'test_vectors' / 'a.json').read_text(), 'L1-pr\nL2\nL3-dev\n'

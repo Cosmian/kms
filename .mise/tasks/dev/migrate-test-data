@@ -28,7 +28,8 @@ fi
 # ── 2. Both commits must exist in the submodule ──
 for c in "$P" "$D"; do
   if ! git -C test_data cat-file -e "$c^{commit}" 2>/dev/null; then
-    git -C test_data fetch -q origin
+    # by SHA first: GitHub serves commits reachable from refs/pull/* even after the branch is deleted
+    git -C test_data fetch -q origin "$c" 2>/dev/null || git -C test_data fetch -q origin
     git -C test_data cat-file -e "$c^{commit}" 2>/dev/null || print_error "test_data commit $c not found on origin"
   fi
 done
@@ -66,7 +67,7 @@ merge3() {
   local rc=0
   git merge-file -p -L PR -L base -L develop "$tmp/ours" "$2" "$1" >"$tmp/merged" || rc=$?
   [ "$rc" -le 127 ] || print_error "git merge-file failed on $1"
-  mv "$tmp/merged" "$1"
+  cat "$tmp/merged" >"$1" # keeps the file mode
   if [ "$rc" -eq 0 ]; then WRITTEN+=("$1"); else CONFLICTS+=("$1"); fi
 }
 
@@ -122,6 +123,10 @@ git add test_data
 
 # ── 8. Result ──
 print_info "test_data → ${D}: ${added} added, ${merged} merged, ${deleted} deleted"
+while IFS= read -r -d '' f; do
+  [ -f "$f" ] && grep -qIE 'test_data/(vectors|configs)' "$f" || continue
+  print_warning "$f is still conflicted: after resolving it, rewrite test_data/vectors → test_vectors and test_data/configs → test_configs"
+done < <(git diff -z --name-only --diff-filter=U)
 if [ ${#CONFLICTS[@]} -gt 0 ]; then
   printf '  %s\n' "${CONFLICTS[@]}" >&2
   print_error "resolve the conflicts above (left unstaged), then git add them"
