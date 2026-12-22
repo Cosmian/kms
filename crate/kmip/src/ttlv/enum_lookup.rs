@@ -68,6 +68,21 @@ pub fn lookup_enum_name(code: u32) -> Option<&'static str> {
     REVERSE_TABLE.get(&code).copied()
 }
 
+/// KMIP Profiles 2.1 §5.5.1.1 name of the enumeration value `code` carried by the TTLV tag
+/// `tag` (e.g. `PaddingMethod` `0x08` → `PKCS1V1_5`), `None` when the tag is not an
+/// enumeration the library knows or the value is not one of its variants.
+#[must_use]
+pub fn lookup_normalized_name(tag: &str, code: u32) -> Option<&'static str> {
+    NORMALIZED_TABLE.get(tag)?.get(&code).copied()
+}
+
+/// KMIP Profiles 2.1 §5.5.1.1 name of the TTLV tag the server names `tag`, `None` when they
+/// are the same or the tag is unknown (e.g. `PKCS12FriendlyName` → `PKCS_12FriendlyName`).
+#[must_use]
+pub fn lookup_normalized_tag(tag: &str) -> Option<&'static str> {
+    NORMALIZED_TAGS.get(tag).copied()
+}
+
 // ─── Table construction macros ───────────────────────────────────────────────
 
 /// Insert all variants of one or more enums into the forward table, and queue their
@@ -102,6 +117,69 @@ macro_rules! insert_reverse {
         )+
     };
 }
+
+/// Insert, under each TTLV tag, the KMIP Profiles name of every variant of its enumeration:
+/// the first `#[strum]` name other than the variant's own (persisted) name and the legacy
+/// spellings, else the variant's own name.
+macro_rules! insert_normalized {
+    ($map:expr, $($tag:literal => $enum_type:ty),+ $(,)?) => {
+        $(
+            let names = $map.entry($tag).or_default();
+            for variant in <$enum_type>::iter() {
+                names.insert(u32::from(variant), variant.into());
+            }
+            // reversed: the first qualifying name is inserted last and wins
+            for &(variant, alias) in <$enum_type>::KMIP_NAME_ALIASES.iter().rev() {
+                let own: &'static str = variant.into();
+                if alias != own && !LEGACY_NAMES.contains(&alias) {
+                    names.insert(u32::from(variant), alias);
+                }
+            }
+        )+
+    };
+}
+
+/// `#[strum]` names that are not KMIP Profiles names: earlier releases persisted them (or
+/// took them from a misread spec table), and they are still decoded. Checked against the
+/// KMIP 2.1 spec tables by `normalize_enumerations_uses_kmip_2_1_spec_names`.
+const LEGACY_NAMES: &[&str] = &[
+    // AlternativeNameType
+    "X500DirectoryName",
+    // CryptographicAlgorithm
+    "Page166Of230McEliece",
+    // KeyValueLocationType
+    "Unspecified",
+    "OnPremise",
+    "OffPremise",
+    "OnPremiseOffPremise",
+    // NistKeyType
+    "AESP1",
+    "AESP2",
+    "AESP3",
+    "AESP4",
+    "AESP5",
+    "TDES2",
+    "TDES3",
+    "DESRW128",
+    "DESRW192",
+    "DESRW256",
+    "HMACSHA1",
+    "HMACSHA224",
+    "HMACSHA256",
+    "HMACSHA384",
+    "HMACSHA512",
+    // ProfileName
+    "OpaqueMangedObjectStoreClient",
+    "OpaqueMangedObjectStoreServer",
+    // ShreddingAlgorithm
+    "Unsupervised",
+    // UnwrapMode
+    "UsingWrappingKey",
+    "UsingTransportKey",
+    // UsageLimitsUnit
+    "Block",
+    "Operation",
+];
 
 // ─── Forward table ───────────────────────────────────────────────────────────
 
@@ -365,6 +443,96 @@ static REVERSE_TABLE: LazyLock<HashMap<u32, &'static str>> = LazyLock::new(|| {
 
     map
 });
+
+// ─── Normalized names ────────────────────────────────────────────────────────
+
+/// Server tag name → §5.5.1.1 name, for the tags where they differ. A server name is a `Tag`
+/// name, or a forward-table alias the binary serializer resolves to a tag (the `PascalCase`
+/// `CertificateSubjectCn` of `CertificateAttributes`); either takes the `Tag` enumeration's
+/// normalized name, checked against the KMIP 2.1 Tag table like every other enumeration.
+static NORMALIZED_TAGS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
+    let own_names = k21::Tag::iter().map(|tag| (<&'static str>::from(tag), u32::from(tag)));
+    let aliases = FORWARD_TABLE.iter().map(|(&name, &(code, _))| (name, code));
+    own_names
+        .chain(aliases)
+        .filter_map(|(name, code)| {
+            k21::Tag::from_repr(code)?;
+            lookup_normalized_name("Tag", code)
+                .filter(|normalized| *normalized != name)
+                .map(|normalized| (name, normalized))
+        })
+        .collect()
+});
+
+/// TTLV tag → enumeration value → KMIP Profiles 2.1 §5.5.1.1 name, for the KMIP 2.1
+/// enumerations (KMIP 1.x shares their values).
+static NORMALIZED_TABLE: LazyLock<HashMap<&'static str, HashMap<u32, &'static str>>> =
+    LazyLock::new(|| {
+        let mut map: HashMap<&'static str, HashMap<u32, &'static str>> = HashMap::with_capacity(64);
+        insert_normalized!(
+            map,
+            "AlternativeNameType" => k0::AlternativeNameType,
+            "AsynchronousIndicator" => k0::AsynchronousIndicator,
+            "AttestationType" => k0::AttestationType,
+            "AttributeReference" => k21::Tag,
+            "BatchErrorContinuationOption" => k21::BatchErrorContinuationOption,
+            "BlockCipherMode" => k0::BlockCipherMode,
+            "CertificateRequestType" => k21::CertificateRequestType,
+            "CertificateType" => k0::CertificateType,
+            "ClientRegistrationMethod" => k21::ClientRegistrationMethod,
+            "CredentialType" => k0::CredentialType,
+            "CryptographicAlgorithm" => k21::CryptographicAlgorithm,
+            "DerivationMethod" => k21::DerivationMethod,
+            "DestroyAction" => k0::DestroyAction,
+            "DigitalSignatureAlgorithm" => k21::DigitalSignatureAlgorithm,
+            "DRBGAlgorithm" => k0::DRBGAlgorithm,
+            "EncodingOption" => k21::EncodingOption,
+            "FIPS186Variation" => k0::FIPS186Variation,
+            "HashingAlgorithm" => k0::HashingAlgorithm,
+            "ItemType" => k21::ItemType,
+            "KeyCompressionType" => k21::KeyCompressionType,
+            "KeyFormatType" => k21::KeyFormatType,
+            "KeyRoleType" => k0::KeyRoleType,
+            "KeyValueLocationType" => k0::KeyValueLocationType,
+            "KeyWrapType" => k0::KeyWrapType,
+            "LinkType" => k21::LinkType,
+            "MaskGenerator" => k0::MaskGenerator,
+            "MaskGeneratorHashingAlgorithm" => k0::HashingAlgorithm,
+            "NameType" => k21::NameType,
+            "NISTKeyType" => k21::NistKeyType,
+            "ObjectGroupMember" => k21::ObjectGroupMember,
+            "ObjectType" => k21_obj::ObjectType,
+            "OpaqueDataType" => k21::OpaqueDataType,
+            "Operation" => k21::OperationEnumeration,
+            "PaddingMethod" => k0::PaddingMethod,
+            "PKCS11Function" => k21_ops::PKCS11Function,
+            "PKCS11ReturnCode" => k21_ops::PKCS11ReturnCode,
+            "ProfileName" => k21::ProfileName,
+            "ProtectionLevel" => k21::ProtectionLevel,
+            "QueryFunction" => k21::QueryFunction,
+            "RecommendedCurve" => k21::RecommendedCurve,
+            "ResultReason" => k0::ErrorReason,
+            "ResultStatus" => k0::ResultStatusEnumeration,
+            "RevocationReasonCode" => k0::RevocationReasonCode,
+            "RNGAlgorithm" => k0::RNGAlgorithm,
+            "RNGMode" => k21::RNGMode,
+            "RotateNameType" => k21::RotateNameType,
+            "SecretDataType" => k0::SecretDataType,
+            "ShreddingAlgorithm" => k0::ShreddingAlgorithm,
+            "SplitKeyMethod" => k21::SplitKeyMethod,
+            "State" => k0::State,
+            "Tag" => k21::Tag,
+            "TicketType" => k0::TicketType,
+            "UniqueIdentifier" => k21::UniqueIdentifierEnumeration,
+            "UnwrapMode" => k0::UnwrapMode,
+            "UsageLimitsUnit" => k21::UsageLimitsUnit,
+            "ValidationAuthorityType" => k0::ValidationAuthorityType,
+            "ValidationType" => k0::ValidationType,
+            "ValidityIndicator" => k21::ValidityIndicator,
+            "WrappingMethod" => k21::WrappingMethod,
+        );
+        map
+    });
 
 #[cfg(test)]
 mod tests {
