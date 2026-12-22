@@ -44,7 +44,7 @@ agents when editing matching file types (`applyTo` in each file's YAML frontmatt
 | `toml.instructions.md` | `**/*.toml` |
 | `python.instructions.md` | `**/*.py` |
 | `markdown.instructions.md` | `**/*.md` |
-| `docs.instructions.md` | `documentation/**/*.md`, `README.md` |
+| `docs.instructions.md` | `documentation/**/*.md`, `README.md`, `REPOSITORY.md` |
 | `nix.instructions.md` | `nix/**/*.nix` |
 | `docker.instructions.md` | `nix/docker.nix`, `nix/k8s-images.nix`, `docker-compose.yml`, `.mise/scripts/docker-compose.yml`, `.mise/scripts/test/pkg/test_docker_image.sh`, `.mise/lib/k8s.sh`, `.mise/tasks/build/docker`, `.mise/tasks/test/pkg/docker`, `.mise/tasks/test/k8s/**`, `charts/cosmian-kms/**/*`, `.github/workflows/packaging-docker.yml` |
 | `mermaid.instructions.md` | `**/*.md` |

@@ -11,7 +11,8 @@ matrix.
 
 ## Checklist
 
-- [ ] PKCS#11 loader crate in `crate/hsm/<model>/`
+- [ ] PKCS#11 loader crate in `crate/hsm/<model>/`, listed in `REPOSITORY.md` (HSM crates)
+- [ ] The HSM added to `documentation/docs/images/hsm_support_galaxy.svg` (README "HSM support"), and its setup guide linked from `documentation/docs/hsm_support/introduction/index.md`
 - [ ] HSM model enum updated in `crate/server/src/config/` or `crate/hsm/base_hsm/`
 - [ ] Wizard step in `crate/server/src/config/wizard/hsm_wizard.rs`
 - [ ] Test vectors in `test_data/vectors/hsm/<scenario>/`
