@@ -1016,6 +1016,85 @@ async fn rewrap_migrates_dek_between_two_kacls() {
 /// Google names this KACLS as the original one: the DEK is unwrapped locally, without any
 /// call to the original KACLS (`connect` fails if reached).
 #[actix_web::test]
+async fn rewrap_from_self_unwraps_locally() {
+    let rsa = Rsa::generate(2048).unwrap();
+    let two_kacls = Box::pin(two_kacls(&rsa)).await;
+    let wrapped_on_a = wrap_dek(&two_kacls.app_a, &rsa, "").await;
+    let cse_config_a = Arc::new(Some(two_kacls.config_a));
+
+    // with and without a trailing slash
+    for original_kacls_url in [LOCAL_KACLS_URL.to_owned(), format!("{LOCAL_KACLS_URL}/")] {
+        let rewrapped = rewrap_with_client(
+            &actix_web::test::TestRequest::default().to_http_request(),
+            RewrapRequest {
+                authorization: migration_authz_token(&rsa, Some(USER), "migrator", DRIVE_RESOURCE),
+                original_kacls_url,
+                reason: String::new(),
+                wrapped_key: wrapped_on_a.clone(),
+            },
+            LOCAL_KACLS_URL,
+            &cse_config_a,
+            &two_kacls.kms_a,
+            async |url: &str| Err(KmsError::ServerError(format!("unexpected call to {url}"))),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(rewrapped.resource_key_hash, expected_hash(""));
+        let (status, body) = post_json_raw(
+            &two_kacls.app_a,
+            unwrap_request(
+                authn_token(&rsa, Some(USER), None),
+                authz(&rsa, Some(USER), "reader"),
+                rewrapped.wrapped_key,
+            ),
+            "/google_cse/unwrap",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(field(&body, "key"), DEK);
+    }
+}
+
+/// A self rewrap of a DEK that this KACLS did not wrap for this resource fails with an
+/// explicit authentication-failure message, still without calling any original KACLS.
+#[actix_web::test]
+async fn rewrap_from_self_rejects_foreign_wrapped_key() {
+    let rsa = Rsa::generate(2048).unwrap();
+    let two_kacls = Box::pin(two_kacls(&rsa)).await;
+    let cse_config_a = Arc::new(Some(two_kacls.config_a));
+
+    let result = rewrap_with_client(
+        &actix_web::test::TestRequest::default().to_http_request(),
+        RewrapRequest {
+            authorization: migration_authz_token(&rsa, Some(USER), "migrator", DRIVE_RESOURCE),
+            original_kacls_url: LOCAL_KACLS_URL.to_owned(),
+            reason: String::new(),
+            // wrapped by KMS-B's key: KMS-A's key cannot authenticate it
+            wrapped_key: two_kacls.wrapped_on_b,
+        },
+        LOCAL_KACLS_URL,
+        &cse_config_a,
+        &two_kacls.kms_a,
+        async |url: &str| Err(KmsError::ServerError(format!("unexpected call to {url}"))),
+    )
+    .await;
+
+    let error = result.unwrap_err();
+    assert_eq!(
+        error.status_code(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{error}"
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("Invalid wrapped key - authentication failed"),
+        "{error}"
+    );
+}
+
+#[actix_web::test]
 async fn rewrap_fails_when_original_kacls_refuses() {
     let rsa = Rsa::generate(2048).unwrap();
     let two_kacls = Box::pin(two_kacls(&rsa)).await;
