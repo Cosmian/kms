@@ -869,6 +869,10 @@ Crate path: `crate/server`
 | `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
 | `debug` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
 | `debug` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
+| `error` | `KEY_{}: object {action}d by an administrator` | `src/core/operations/disable_key.rs` | `action` | - |
+| `info` | `POST /keys/disable` | `src/routes/key_disable.rs` | - | - |
+| `info` | `POST /keys/enable` | `src/routes/key_disable.rs` | - | - |
+| `debug` | `{action}d key {id}` | `src/core/operations/disable_key.rs` | `action`, `id` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -954,6 +958,9 @@ Crate path: `crate/server_database`
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
+| `warn` | `SQLite WAL checkpoint failed: {e}` | `src/stores/sql/sqlite.rs` | `e` | - |
+| `warn` | `SQLite WAL checkpoint skipped: database not in WAL mode` | `src/stores/sql/sqlite.rs` | - | - |
+| `debug` | `SQLite inline WAL checkpoint failed: {e}` | `src/stores/sql/sqlite.rs` | `e` | - |
 | `info` | `Database migration step applied` | `src/stores/migrate.rs` | `step`, `elapsed` | Duration of one one-time migration step at startup. |
 | `info` | `PostgreSQL lifecycle triggers installed` | `src/stores/sql/pgsql.rs` | `elapsed` | The lifecycle triggers were missing, disabled or installed by another release and were re-created (takes a lock on `objects`). |
 | `info` | `PostgreSQL lifecycle triggers up to date` | `src/stores/sql/pgsql.rs` | `elapsed` | The lifecycle triggers already match this release: startup skipped their re-creation. |

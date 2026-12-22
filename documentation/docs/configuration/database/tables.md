@@ -179,7 +179,7 @@ Index of the attributes of every object, used by `Locate` to apply *all* the att
 | `value` | `VARCHAR(191)` | The leaf as text (longer values are hashed). |
 | `num` | `BIGINT` | The leaf as an integer when it is one (dates in seconds, masks), for range, bit-mask and `>=` tests. |
 
-The primary key is (`id`, `name`, `inst`, `value`). The secondary indexes `idx_object_attributes_name_value` on (`name`, `value`, `id`) and `idx_object_attributes_name_num` on (`name`, `num`, `id`) serve equality and range probes. A `_version` row per object records the `objects.version` the rows were derived from.
+The primary key is (`id`, `name`, `inst`, `value`). The secondary indexes `idx_object_attributes_name_value` on (`name`, `value`, `id`) and `idx_object_attributes_name_num` on (`name`, `num`, `id`) serve equality and range probes. On PostgreSQL and SQLite, `idx_object_attributes_name_num` covers only the rows that have a `num` (it is created with `WHERE num IS NOT NULL`); MySQL, MariaDB and Percona have no partial indexes, so there it covers every row. A database created by a development build before this change keeps its full index, which stays correct. A `_version` row per object records the `objects.version` the rows were derived from.
 
 The table is created, and rebuilt for the objects whose `_version` row is missing or stale, at startup; the first start after an upgrade reindexes every object once.
 

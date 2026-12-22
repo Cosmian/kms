@@ -382,24 +382,18 @@ async fn write_index_entries(
     entries: &std::collections::BTreeSet<IndexEntry>,
 ) -> DbResult<()> {
     delete_attribute_index(tx, uid).await?;
-    if !entries.is_empty() {
-        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-        let insts: Vec<i32> = entries.iter().map(|e| e.inst).collect();
-        let values: Vec<&str> = entries.iter().map(|e| e.value.as_str()).collect();
-        let nums: Vec<Option<i64>> = entries.iter().map(|e| e.num).collect();
-        let stmt = tx
-            .prepare_cached(pgsql_query("insert-object-attributes-unnest")?)
-            .await
-            .map_err(DbError::from)?;
-        tx.execute(&stmt, &[&uid, &names, &insts, &values, &nums])
-            .await
-            .map_err(DbError::from)?;
-    }
-    let marker = tx
-        .prepare_cached(pgsql_query("insert-object-attributes-version-marker")?)
+    // one statement writes the rows and the `_version` marker (empty arrays: marker only)
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    let insts: Vec<i32> = entries.iter().map(|e| e.inst).collect();
+    let values: Vec<&str> = entries.iter().map(|e| e.value.as_str()).collect();
+    let nums: Vec<Option<i64>> = entries.iter().map(|e| e.num).collect();
+    let stmt = tx
+        .prepare_cached(pgsql_query("insert-object-attributes-unnest")?)
         .await
         .map_err(DbError::from)?;
-    tx.execute(&marker, &[&uid]).await.map_err(DbError::from)?;
+    tx.execute(&stmt, &[&uid, &names, &insts, &values, &nums])
+        .await
+        .map_err(DbError::from)?;
     Ok(())
 }
 
