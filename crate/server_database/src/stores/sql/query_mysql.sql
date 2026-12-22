@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS tags
 -- collated: Locate matches are case sensitive, like the JSON comparisons they replace. `id` is
 -- binary collated too: it is compared with `objects.id`, whose collation may differ from the
 -- database default (ERROR 1267), and MySQL then coerces to the binary side.
+-- `seq` orders the index entries of a new object after the existing ones (#1777).
 -- name: create-table-object_attributes
 CREATE TABLE IF NOT EXISTS object_attributes
 (
@@ -119,8 +120,19 @@ CREATE TABLE IF NOT EXISTS object_attributes
     inst  INT NOT NULL,
     value VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
     num   BIGINT,
-    PRIMARY KEY (id, name, inst, value)
+    seq   BIGINT NOT NULL AUTO_INCREMENT,
+    PRIMARY KEY (id, name, inst, value),
+    KEY idx_object_attributes_seq (seq)
 );
+
+-- Columns of object_attributes: a table without `seq` was created by a development build before #1777.
+-- name: object-attributes-layout
+SELECT COUNT(*) AS total, COUNT(CASE WHEN column_name = 'seq' THEN 1 END) AS with_seq
+FROM information_schema.columns
+WHERE table_schema = DATABASE() AND table_name = 'object_attributes';
+
+-- name: drop-table-object_attributes
+DROP TABLE IF EXISTS object_attributes;
 
 -- name: clean-table-object_attributes
 DELETE
@@ -347,10 +359,10 @@ CREATE INDEX idx_objects_wrapping_key_id ON objects (wrapping_key_id);
 CREATE INDEX idx_tags_tag_id ON tags (tag, id);
 
 -- name: create-index-object_attributes-lookup
-CREATE INDEX idx_object_attributes_name_value ON object_attributes (name, value, id);
+CREATE INDEX idx_object_attributes_name_value ON object_attributes (name, value, seq, id);
 
 -- name: create-index-object_attributes-range
-CREATE INDEX idx_object_attributes_name_num ON object_attributes (name, num, id);
+CREATE INDEX idx_object_attributes_name_num ON object_attributes (name, num, seq, id);
 
 -- Rows of one object (a JSON array) and its version marker in one statement.
 -- name: insert-object-attributes-json

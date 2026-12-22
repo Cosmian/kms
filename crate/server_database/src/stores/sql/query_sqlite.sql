@@ -143,3 +143,31 @@ CREATE TABLE IF NOT EXISTS cluster_nodes (
 
 -- name: select-object-version-for-update
 SELECT version FROM objects WHERE id = $1;
+
+-- ── Attribute index: insertion-ordered keys ──
+-- `seq` (rowid alias, assigned in insertion order) is the third key of both indexes, so a new
+-- object appends to the last leaf of each (name, value) instead of a random leaf keyed by its
+-- UUID; `id` stays in the indexes so Locate remains index-only (#1777).
+-- name: create-table-object_attributes
+CREATE TABLE IF NOT EXISTS object_attributes (
+        seq INTEGER PRIMARY KEY,
+        id VARCHAR(128) NOT NULL,
+        name VARCHAR(255) NOT NULL,
+        inst INTEGER NOT NULL,
+        value VARCHAR(191) NOT NULL,
+        num BIGINT,
+        CONSTRAINT object_attributes_pkey UNIQUE (id, name, inst, value)
+);
+
+-- name: create-index-object_attributes-lookup
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_value ON object_attributes (name, value, seq, id);
+
+-- name: create-index-object_attributes-range
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_num ON object_attributes (name, num, seq, id) WHERE num IS NOT NULL;
+
+-- name: table-info-object_attributes
+PRAGMA table_info(object_attributes);
+
+-- A table without `seq` was created by a development build before the insertion-ordered keys.
+-- name: drop-table-object_attributes
+DROP TABLE object_attributes;

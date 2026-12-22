@@ -112,7 +112,7 @@ it and apply the layering to subsequent commits.
 
 ## Shipping (branch → commit → push → CI)
 
-Never commit on `develop`/`main`; never bypass pre-commit or pre-push hooks (`--no-verify`, `SKIP`): fix them at the cause. CI runs only on `pull_request`, so open the PR and follow it until green. Use `/ship-branch`; rules in `.github/instructions/ship-branch.instructions.md`.
+Never commit on `develop`/`main`; never bypass pre-commit or pre-push hooks (`--no-verify`, `SKIP`): fix them at the cause. CI runs only on `pull_request`, so open the PR and follow it until green. The PR body carries `Fixes #N` (bug) or `Closes #N` for the confirmed issue it resolves, `Refs #N` for partial work. Use `/ship-branch`; rules in `.github/instructions/ship-branch.instructions.md`.
 
 ## Force-push prohibition
 
