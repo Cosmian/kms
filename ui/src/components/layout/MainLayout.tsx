@@ -202,18 +202,20 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                 <Layout id="main-center" className="flex flex-col overflow-hidden">
                     <Layout.Content id="main-content" className="flex-grow overflow-auto p-4">
                         {import.meta.env.VITE_DEV_MODE === "true" && (
-                            <Alert
-                                message={
-                                    features === undefined
-                                        ? `${t("main.devUnrestricted")} · ${t("main.devUiConfigUnavailable")}`
-                                        : t("main.devUnrestricted")
-                                }
-                                type="info"
-                                showIcon
-                                closable
-                                className="mb-4"
-                                data-testid="dev-mode-banner"
-                            />
+                            // antd resets the Alert margin, so the spacing lives on a wrapper.
+                            <div className="mb-4" data-testid="dev-mode-banner">
+                                <Alert
+                                    message={
+                                        <>
+                                            {t("main.devUnrestricted")}
+                                            {features === undefined && <span className="block">{t("main.devUiConfigUnavailable")}</span>}
+                                        </>
+                                    }
+                                    type="info"
+                                    showIcon
+                                    closable
+                                />
+                            </div>
                         )}
                         {authMethod === "None" && (
                             <Alert
