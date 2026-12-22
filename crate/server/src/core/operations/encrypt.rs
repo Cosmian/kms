@@ -319,23 +319,26 @@ pub(super) fn encrypt_bulk(
                         .to_owned(),
                 ));
             }
+            let (key_bytes, cipher) = get_key_and_cipher(request, owm)?;
+            // Key parameters and the nonce prefix length (which bulk decryption reads back) are
+            // the same for every item.
+            let chacha20 = if cipher.is_chacha20() {
+                let stored = chacha20_key_parameters(owm.object(), owm.attributes())?;
+                let prefix =
+                    chacha20_nonce_length(request.cryptographic_parameters.as_ref(), stored, None)?;
+                Some((stored, prefix))
+            } else {
+                None
+            };
             for plaintext in <BulkData as Into<Vec<Zeroizing<Vec<u8>>>>>::into(bulk_data) {
-                let (key_bytes, cipher) = get_key_and_cipher(request, owm)?;
                 let nonce = if cipher.iv_generated_by_module() {
                     ensure_no_caller_gcm_iv(
                         cipher,
                         request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
                     )?;
                     Cow::Borrowed(EMPTY_SLICE)
-                } else if cipher.is_chacha20() {
-                    let stored = chacha20_key_parameters(owm.object(), owm.attributes())?;
+                } else if let Some((stored, prefix)) = chacha20 {
                     let nonce = chacha20_encryption_nonce(request, stored, rng)?.0;
-                    // Bulk decryption reads a prefix of this length back.
-                    let prefix = chacha20_nonce_length(
-                        request.cryptographic_parameters.as_ref(),
-                        stored,
-                        None,
-                    )?;
                     if nonce.len() != prefix {
                         return Err(KmsError::Kmip21Error(
                             ErrorReason::Invalid_Field,
@@ -1594,12 +1597,12 @@ mod chacha20_tests {
         invalid_field(
             kms.encrypt(encrypt(&uid, b"m", Some(&N8), None), &user)
                 .await,
-            "",
+            "a 8-byte ChaCha20 nonce does not match IV Length 96 bits",
         );
         invalid_field(
             kms.encrypt(encrypt(&uid, b"m", None, Some(64)), &user)
                 .await,
-            "",
+            "ChaCha20 IV Length of 64 bits conflicts with the key's IV Length of 96 bits",
         );
         // A server-generated nonce is 12 bytes with a non-zero prefix.
         let generated = round_trip(&kms, &user, &uid, None, None).await;
@@ -1947,7 +1950,7 @@ mod chacha20_tests {
         invalid_field(
             kms.encrypt(encrypt(&uid, b"m", Some(&N8), Some(96)), &user)
                 .await,
-            "",
+            "a 8-byte ChaCha20 nonce does not match IV Length 96 bits",
         );
         invalid_field(
             kms.encrypt(encrypt(&uid, b"m", None, Some(128)), &user)
@@ -1972,16 +1975,16 @@ mod chacha20_tests {
         invalid_field(
             kms.encrypt(encrypt(&uid, b"m", Some(&N12), None), &user)
                 .await,
-            "",
+            "a 12-byte ChaCha20 nonce does not match IV Length 64 bits",
         );
         invalid_field(
             kms.decrypt(decrypt(&uid, b"m", &N12, None), &user).await,
-            "",
+            "a 12-byte ChaCha20 nonce does not match IV Length 64 bits",
         );
         invalid_field(
             kms.encrypt(encrypt(&uid, b"m", None, Some(96)), &user)
                 .await,
-            "",
+            "ChaCha20 IV Length of 96 bits conflicts with the key's IV Length of 64 bits",
         );
     }
 
