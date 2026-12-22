@@ -1,4 +1,5 @@
 name = "CreateSplitKey + JoinSplitKey: Shamir 2-of-3 round-trip (PolynomialSharingPrimeField)"
+non_fips = true
 description = """
 Creates an AES-256 symmetric key and splits it into 3 shares with Shamir secret sharing
 over the P-256 scalar field (PolynomialSharingPrimeField, threshold 2). Joining a single share is refused;
@@ -7,8 +8,6 @@ a SymmetricKey.
 """
 
 # Uses the default SQLite backend (single user, no cert auth required).
-ignore = "test vector data not yet generated — run with RECORD_VECTORS=1"
-non_fips = true
 
 [[steps]]
 operation      = "Create"
