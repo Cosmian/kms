@@ -108,6 +108,9 @@ pub enum RegionRole {
 
 const DEFAULT_USERNAME: &str = "admin";
 
+/// Default validity, in minutes, of a leader-region claim.
+const DEFAULT_REGION_LEADER_CLAIM_TTL_MINUTES: u32 = 5;
+
 impl Default for ClapConfig {
     fn default() -> Self {
         Self {
@@ -127,6 +130,8 @@ impl Default for ClapConfig {
             default_username: DEFAULT_USERNAME.to_owned(),
             force_default_username: false,
             region_role: RegionRole::default(),
+            region_id: None,
+            region_leader_claim_ttl_minutes: DEFAULT_REGION_LEADER_CLAIM_TTL_MINUTES,
             ms_dke_service_url: None,
             logging: LoggingConfig::default(),
             info: false,
@@ -201,6 +206,26 @@ pub struct ClapConfig {
         verbatim_doc_comment
     )]
     pub region_role: RegionRole,
+
+    /// Identifier of this node's region in a multi-region active-active deployment (letters,
+    /// digits, `.`, `_` and `-`, at most 64 characters). When set on a `leader` region, the
+    /// leader writes a claim to the replicated `parameters` table and refuses to start while
+    /// another region holds a claim younger than `region_leader_claim_ttl_minutes`: this
+    /// detects a second leader. Unset disables the check.
+    #[clap(long = "region-id", env = "KMS_REGION_ID", verbatim_doc_comment)]
+    pub region_id: Option<String>,
+
+    /// How long, in minutes, the leader claim of another region blocks the start of a leader
+    /// in this region. The running leader refreshes its claim, so after a leader is lost the
+    /// claim expires this long after its last refresh. Only used when `region_id` is set.
+    #[clap(
+        long = "region-leader-claim-ttl-minutes",
+        env = "KMS_REGION_LEADER_CLAIM_TTL_MINUTES",
+        default_value_t = DEFAULT_REGION_LEADER_CLAIM_TTL_MINUTES,
+        value_parser = clap::value_parser!(u32).range(crate::core::region_leader::CLAIM_TTL_MINUTES_RANGE),
+        verbatim_doc_comment
+    )]
+    pub region_leader_claim_ttl_minutes: u32,
 
     /// This setting enables the Microsoft Double Key Encryption service feature of this server.
     ///
@@ -874,6 +899,7 @@ impl fmt::Debug for ClapConfig {
         let x = x.field("default username", &self.default_username);
         let x = x.field("force default username", &self.force_default_username);
         let x = x.field("region_role", &self.region_role);
+        let x = x.field("region_id", &self.region_id);
         let x = if self.google_cse_config.enable {
             x.field("google_cse_enable", &self.google_cse_config.enable)
                 .field(

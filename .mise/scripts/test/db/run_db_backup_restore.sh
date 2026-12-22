@@ -258,7 +258,8 @@ PY
 
 # The documented check of the SQLite backup: the file is a database that passes integrity_check.
 sqlite_backup_ok() {
-  [ "$(python3 - "$1" <<'PY'
+  [ "$(
+    python3 - "$1" <<'PY'
 import sqlite3, sys
 print(sqlite3.connect(sys.argv[1]).execute("PRAGMA integrity_check").fetchone()[0])
 PY
@@ -749,9 +750,9 @@ run_galera() {
   docker run --rm --user mysql --volume "${volume_a}:/var/lib/mysql" --volume "${BACKUP_VOLUME}:/backup" \
     --entrypoint "${XTRABACKUP}" "${DB_IMAGE}" --copy-back --target-dir=/backup/base --datadir=/var/lib/mysql \
     >"${WORK_DIR}/copy-back.log" 2>&1 || {
-      cat "${WORK_DIR}/copy-back.log" >&2
-      print_error "xtrabackup --copy-back failed"
-    }
+    cat "${WORK_DIR}/copy-back.log" >&2
+    print_error "xtrabackup --copy-back failed"
+  }
   galera_node "${DB}" "${volume_a}"
   galera_wait "${DB}" 1
   DB_PORT="$(galera_port "${DB}")"
@@ -811,9 +812,9 @@ spock_subscribe() {
     timeout 60 docker exec --user postgres "${container}" psql --username kms --dbname kms --quiet --no-align --tuples-only \
       --variable ON_ERROR_STOP=1 -c "SELECT spock.sub_create(subscription_name := '${sub}', provider_dsn := 'host=${provider} ${SPOCK_DSN_SUFFIX}', synchronize_structure := ${sync}, synchronize_data := ${sync})" \
       >/dev/null && {
-        spock_sql "${container}" "SELECT spock.sub_wait_for_sync('${sub}')" >/dev/null
-        return 0
-      }
+      spock_sql "${container}" "SELECT spock.sub_wait_for_sync('${sub}')" >/dev/null
+      return 0
+    }
     spock_sql "${container}" "SELECT spock.sub_drop('${sub}', true)" >/dev/null 2>&1 || true
   done
   print_error "Spock subscription ${sub} on ${container} could not be created"
