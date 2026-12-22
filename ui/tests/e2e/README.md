@@ -818,6 +818,21 @@ graph LR
     C[Server answers 401] --> D["Error alert shows<br/>the server refusal"]
 ```
 
+### locale-switch
+
+Tests the Japanese (`ja`) locale. Expected menu labels are read from the locale bundles.
+
+```mermaid
+graph LR
+    A["en-US browser"] --> B["Locate menu in English,<br/>html lang=en"]
+    B --> C["Pick 日本語 in the<br/>language switcher"]
+    C --> D["Menu in Japanese,<br/>html lang=ja"]
+    D --> E["Empty search: antd<br/>empty state in Japanese"]
+    E --> F["Reload keeps Japanese"]
+    G["ja-JP browser"] --> H["Opens in Japanese"]
+    I["ja-JP browser,<br/>stored locale=en"] --> J["Stays in English"]
+```
+
 ### sitemap
 
 ```mermaid
