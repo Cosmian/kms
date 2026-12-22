@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Find and remove JSON files in test_data/vectors/ that are not referenced by any
+Find and remove JSON files in test_vectors/ that are not referenced by any
 non-regression test vector manifest.
 
 Rules:
-  - test_data/vectors/jose/ : all JSON files are used (auto-discovered at runtime).
+  - test_vectors/jose/ : all JSON files are used (auto-discovered at runtime).
   - Every other sub-directory that contains a manifest.toml:
       Used JSON files = those listed as `request = "..."` in the manifest steps.
       Unused JSON files = any *.json file in the directory NOT in that set.
@@ -17,7 +17,7 @@ import sys
 import re
 from pathlib import Path
 
-VECTORS_DIR = Path(__file__).resolve().parents[4] / 'test_data' / 'vectors'
+VECTORS_DIR = Path(__file__).resolve().parents[4] / 'test_vectors'
 # jose/ uses runtime discovery — skip it entirely
 SKIP_DIRS = {'jose'}
 

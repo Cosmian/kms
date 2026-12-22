@@ -536,7 +536,7 @@ pub(crate) fn prepare_ops(
     // advertises the `CKM_SHA256` digest mechanism generally — a false positive
     // on providers (e.g. SoftHSM2) whose OAEP implementation rejects SHA-256 as
     // the OAEP hash/MGF parameter specifically (documented in
-    // `test_data/vectors/hsm/resident_rsa2048_encrypt_oaep_sha256`). A failed
+    // `test_vectors/hsm/resident_rsa2048_encrypt_oaep_sha256`). A failed
     // probe here skips both `EncryptRsaOaep` and `DecryptRsaOaep` for this run.
     let rsa_oaep_probe = if modes.iter().any(|mode| {
         matches!(

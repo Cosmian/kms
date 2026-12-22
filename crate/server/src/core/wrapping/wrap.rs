@@ -35,6 +35,7 @@ use zeroize::Zeroizing;
 use crate::{
     core::{
         KMS,
+        operations::disable_key::ensure_enabled,
         otel_metrics::outcome_label,
         uid_utils::ObjectHandle,
         wrapping::{
@@ -1080,6 +1081,7 @@ async fn authorized_local_wrapping_key(
             return Err(not_accessible());
         }
     }
+    ensure_enabled(&wrapping_key)?;
     if wrapping_key.state() != State::Active {
         return Err(KmsError::NotSupported(format!(
             "The wrapping key {wrapping_key_uid} is not active"

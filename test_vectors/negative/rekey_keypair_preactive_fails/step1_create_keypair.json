@@ -1,0 +1,60 @@
+{
+  "tag": "CreateKeyPair",
+  "value": [
+    {
+      "tag": "CommonAttributes",
+      "value": [
+        {
+          "tag": "CryptographicAlgorithm",
+          "type": "Enumeration",
+          "value": "EC"
+        },
+        {
+          "tag": "CryptographicLength",
+          "type": "Integer",
+          "value": 256
+        },
+        {
+          "tag": "KeyFormatType",
+          "type": "Enumeration",
+          "value": "ECPrivateKey"
+        },
+        {
+          "tag": "CryptographicParameters",
+          "value": [
+            {
+              "tag": "CryptographicAlgorithm",
+              "type": "Enumeration",
+              "value": "EC"
+            },
+            {
+              "tag": "RecommendedCurve",
+              "type": "Enumeration",
+              "value": "P-256"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "PrivateKeyAttributes",
+      "value": [
+        {
+          "tag": "CryptographicUsageMask",
+          "type": "Integer",
+          "value": 1063425
+        }
+      ]
+    },
+    {
+      "tag": "PublicKeyAttributes",
+      "value": [
+        {
+          "tag": "CryptographicUsageMask",
+          "type": "Integer",
+          "value": 1051138
+        }
+      ]
+    }
+  ]
+}

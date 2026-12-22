@@ -39,7 +39,7 @@ repos:
             # MD041 (first heading must be #) and MD025 (only one # per file) are intentionally enabled
           ]
         exclude: >-
-          documentation/docs/kms_clients/cli/main_commands.md|documentation/presentation/|\.github/skills/|crate/|^CHANGELOG/|^\.cargo/|documentation/docs/SUMMARY\.md|documentation/docs/kms_clients/cli/main_commands\.md|SECURITY.md
+          documentation/docs/kms_clients/cli/main_commands.md|documentation/presentation/|\.github/skills/|crate/|^CHANGELOG/|^\.cargo/|documentation/docs/SUMMARY\.md|documentation/docs/kms_clients/cli/main_commands\.md|SECURITY.md|^test_vectors/|^test_configs/
 
   # ── YAML ──────────────────────────────────────────────────────────────
   - repo: https://github.com/jumanjihouse/pre-commit-hook-yamlfmt
@@ -54,7 +54,7 @@ repos:
     rev: v1.31.1
     hooks:
       - id: typos
-        exclude: ui/src/i18n/locales/fr/|ui/src/i18n/locales/zh-CN/|crate/test_server/src/test_jwt.rs|crate/pkcs11/documentation/veracrypt_ckms.svg|crate/server/src/tests/google_cse/|documentation/docs/pkcs11/images|documentation/docs/kms_clients/pkcs11/images|crate/server/resources|documentation/docs/algorithms.md|crate/server/src/tests/certificates/chain/root/ca/|documentation/docs/pki/smime.md|documentation/docs/hsms/proteccio.md|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/ckms/src/tests/shared/export_import.rs|ui/src/Locate.tsx|kmip/|.mise/scripts/oracle/README_HSM.md|crate/pkcs11/documentation/veracrypt_ckms.svg|documentation/docs/pkcs11/images|nix/signing-keys/cosmian-kms-public.asc|crate/server/src/upgrade/signing_key.asc|sbom/|documentation/docs/certifications_and_compliance/cryptographic_algorithms/benchmarks/|crate/clients/clap/src/tests/shared/export_import.rs|crate/crypto/src/crypto/fpe/ff1.rs|documentation/docs/benchmarks/|.mise/scripts/bench/bench_run_flamegraph.sh|docs.instructions.md|crate/server/src/tests/jose/rfc_vectors.rs|crate/clients/cng/src/key.rs
+        exclude: ui/src/i18n/locales/fr/|ui/src/i18n/locales/zh-CN/|ui/src/i18n/locales/ja/|crate/test_server/src/test_jwt.rs|crate/pkcs11/documentation/veracrypt_ckms.svg|crate/server/src/tests/google_cse/|documentation/docs/pkcs11/images|documentation/docs/kms_clients/pkcs11/images|crate/server/resources|documentation/docs/algorithms.md|crate/server/src/tests/certificates/chain/root/ca/|documentation/docs/pki/smime.md|documentation/docs/hsms/proteccio.md|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/ckms/src/tests/shared/export_import.rs|ui/src/Locate.tsx|kmip/|.mise/scripts/oracle/README_HSM.md|crate/pkcs11/documentation/veracrypt_ckms.svg|documentation/docs/pkcs11/images|nix/signing-keys/cosmian-kms-public.asc|crate/server/src/upgrade/signing_key.asc|sbom/|documentation/docs/certifications_and_compliance/cryptographic_algorithms/benchmarks/|crate/clients/clap/src/tests/shared/export_import.rs|crate/crypto/src/crypto/fpe/ff1.rs|documentation/docs/benchmarks/|.mise/scripts/bench/bench_run_flamegraph.sh|docs.instructions.md|crate/server/src/tests/jose/rfc_vectors.rs|crate/clients/cng/src/key.rs|^test_vectors/|^test_configs/
 
   # ── Whitespace / line-endings ─────────────────────────────────────────
   - repo: https://github.com/Lucas-C/pre-commit-hooks
@@ -93,6 +93,7 @@ repos:
         args: [-w, -i, "2", -ci]
         language: system
         types: [shell]
+        exclude: ^(test_vectors|test_configs)/
 
   # ── Python ────────────────────────────────────────────────────────────
   - repo: https://github.com/psf/black
@@ -141,7 +142,7 @@ repos:
     rev: v5.0.0
     hooks:
       - id: check-added-large-files
-        exclude: ui/public|documentation/docs/integrations/disk_encryption/images|documentation/docs/benchmarks/
+        exclude: ui/public|documentation/docs/integrations/disk_encryption/images|documentation/docs/benchmarks/|^test_vectors/kat/sources/
       - id: check-ast
       - id: check-byte-order-marker
       - id: check-builtin-literals
@@ -161,15 +162,16 @@ repos:
       - id: debug-statements
       - id: destroyed-symlinks
       - id: detect-private-key
-        exclude: test_data|documentation/docs|crate/clients/clap/src/tests/google_cmd/identities.rs|crate/clients/ckms/src/tests/google_cmd/identities.rs|crate/server/src/tests|crate/clients/clap/src/tests/shared/export_import.rs|crate/clients/ckms/src/tests/shared/export_import.rs|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/cng/src/key.rs|crate/crypto/src/crypto/openpgp/mod.rs|crate/clients/client_utils/src/openpgp_format.rs|crate/test_kms_server/src/pgp_tests.rs|crate/clients/ckms/src/tests/pgp/|crate/crypto/src/crypto/elliptic_curves/sign.rs
+        exclude: test_data|test_vectors/|test_configs/|documentation/docs|crate/clients/clap/src/tests/google_cmd/identities.rs|crate/clients/ckms/src/tests/google_cmd/identities.rs|crate/server/src/tests|crate/clients/clap/src/tests/shared/export_import.rs|crate/clients/ckms/src/tests/shared/export_import.rs|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/cng/src/key.rs|crate/crypto/src/crypto/openpgp/mod.rs|crate/clients/client_utils/src/openpgp_format.rs|crate/test_kms_server/src/pgp_tests.rs|crate/clients/ckms/src/tests/pgp/|crate/crypto/src/crypto/elliptic_curves/sign.rs
       - id: double-quote-string-fixer
       - id: end-of-file-fixer
-        exclude: documentation/docs/cli/main_commands.md|documentation/docs|^sbom/
+        exclude: documentation/docs/cli/main_commands.md|documentation/docs|^sbom/|^test_vectors/|^test_configs/
       - id: file-contents-sorter
       - id: fix-byte-order-marker
       - id: fix-encoding-pragma
       - id: mixed-line-ending
         args: [--fix=lf]
+        exclude: ^(test_vectors|test_configs)/
       - id: name-tests-test
         args: [--pytest-test-first]
       - id: requirements-txt-fixer
@@ -177,7 +179,7 @@ repos:
         exclude: ^\.mise/scripts/(test(/[a-z0-9_-]+)?|docs)/requirements.*\.txt$
       - id: sort-simple-yaml
       - id: trailing-whitespace
-        exclude: crate/crypto/src/openssl/x509_extensions.rs|documentation/docs/cli/main_commands.md|documentation/docs/configuration/server_cli.md
+        exclude: crate/crypto/src/openssl/x509_extensions.rs|documentation/docs/cli/main_commands.md|documentation/docs/configuration/server_cli.md|^test_vectors/|^test_configs/
 
   # ── Rust linting ──────────────────────────────────────────────────────
   - repo: local
@@ -745,14 +747,19 @@ repos:
         name: Regenerate test_kms_server vector README
         description: |
           Syncs crate/test_kms_server/README.md with vector_runner.rs and
-          test_data/vectors manifests. Exits 1 when the README is updated so
+          test_vectors manifests. Exits 1 when the README is updated so
           the developer must re-stage the file before committing.
         entry: mise docs:sync-vectors
         language: system
         pass_filenames: false
-        files: crate/test_kms_server/src/vector_runner\.rs|\.mise/scripts/docs/gen_vector_readme\.py|\.mise/tasks/docs/vector-readme|^test_data$
-        types: []  # test_data is a submodule gitlink, which pre-commit types as a directory, not a file
-        types_or: [file, directory]
+        files: crate/test_kms_server/src/vector_runner\.rs|\.mise/scripts/docs/gen_vector_readme\.py|\.mise/tasks/docs/vector-readme|^test_vectors/
+
+      - id: check-vendor-attributes
+        name: Vendor attributes documented in vendor_attributes.md
+        entry: python3 .mise/scripts/docs/check_vendor_attributes.py
+        language: system
+        pass_filenames: false
+        files: ^crate/.*\.rs$|^documentation/docs/kmip_support/vendor_attributes\.md$
 
   - repo: https://github.com/lycheeverse/lychee
     rev: v0.15.1

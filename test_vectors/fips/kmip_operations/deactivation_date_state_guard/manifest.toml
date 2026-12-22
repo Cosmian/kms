@@ -1,0 +1,46 @@
+name = "Deactivation Date change refused on a Deactivated object"
+description = """
+KMIP 2.1 section 4.18: Deactivation Date can be set on a Pre-Active or Active object only. \
+SetAttribute succeeds while Active; after Revoke (Deactivated) SetAttribute and ModifyAttribute \
+fail with Wrong_Key_Lifecycle_State.
+"""
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step2_activate.json"
+assert_success = true
+
+[[steps]]
+operation = "SetAttribute (Active)"
+request = "step3_set_active.json"
+assert_success = true
+
+[[steps]]
+operation = "Revoke"
+request = "step4_revoke.json"
+assert_success = true
+
+[[steps]]
+operation = "SetAttribute (Deactivated)"
+request = "step5_set_deactivated.json"
+assert_success = false
+assert_error_reason = "Wrong_Key_Lifecycle_State"
+assert_error_contains = "DeactivationDate can only be changed"
+
+[[steps]]
+operation = "ModifyAttribute (Deactivated)"
+request = "step6_modify_deactivated.json"
+assert_success = false
+assert_error_reason = "Wrong_Key_Lifecycle_State"
+
+[[steps]]
+operation = "Destroy"
+request = "step7_destroy.json"
+assert_success = true

@@ -1,0 +1,36 @@
+name = "Add NIST Key Type once"
+description = "KMIP 2.1 §4.34: NIST Key Type MAY be set by the client. Add Attribute sets it on a key that has none; a second Add is Attribute_Single_Valued and Set Attribute is Read_Only_Attribute (#1686)"
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "AddAttribute"
+request = "step2_add_nist_key_type.json"
+assert_success = true
+
+[[steps]]
+operation = "GetAttributes"
+request = "step3_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+NISTKeyType = "SymmetricDataEncryptionKey"
+
+[[steps]]
+operation = "AddAttribute"
+request = "step2_add_nist_key_type.json"
+assert_success = false
+assert_error_reason = "Attribute_Single_Valued"
+
+[[steps]]
+operation = "SetAttribute"
+request = "step5_set_nist_key_type.json"
+assert_success = false
+assert_error_reason = "Read_Only_Attribute"
+assert_error_contains = "read-only and cannot be set by a client"

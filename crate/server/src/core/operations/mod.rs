@@ -13,6 +13,7 @@ pub(crate) mod derive_key;
 pub(crate) mod derive_key_hsm;
 mod destroy;
 pub(crate) mod digest;
+pub(crate) mod disable_key;
 mod discover_versions;
 mod dispatch;
 mod encrypt;
@@ -70,7 +71,7 @@ pub(crate) use get::get_with_protocol_version;
 pub(crate) use hash::hash_operation;
 pub(crate) use import::import;
 pub(crate) use join_split_key::{join_split_key, perform_crypto_officer_ceremony_activation};
-pub(crate) use locate::locate;
+pub(crate) use locate::{hsm_admin_prefixes, hsm_visibility, locate};
 pub(crate) use mac::{mac, mac_verify};
 #[cfg(test)]
 pub(crate) use message::message;

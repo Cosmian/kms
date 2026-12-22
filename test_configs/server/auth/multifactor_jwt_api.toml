@@ -1,0 +1,10 @@
+# Multi-factor: JWT + API Token from authentication.md (updated idp_auth format)
+[idp_auth]
+jwt_auth_provider = ["https://accounts.google.com,https://www.googleapis.com/oauth2/v3/certs,"]
+
+[http]
+insecure_allow_unauthenticated = true
+api_token_id = "test-symmetric-key-id"
+
+[ui_config]
+ui_index_html_folder = "ui/dist"

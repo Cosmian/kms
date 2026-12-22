@@ -508,7 +508,7 @@ report_coverage() {
 # Create the key encryption key (KEK) on the active, KEK-less server; every later start configures it.
 create_kek() {
   [ -n "${CKMS_BIN}" ] || return 0
-  COSMIAN_KMS_CLI_FORMAT=json "${CKMS_BIN}" -c "${REPO_ROOT}/test_data/configs/client/cert_owner.toml" \
+  COSMIAN_KMS_CLI_FORMAT=json "${CKMS_BIN}" -c "${REPO_ROOT}/test_configs/client/cert_owner.toml" \
     --url "https://127.0.0.1:${KMS_HOST_PORT}" sym keys create --number-of-bits 256 "${KEK_ID}" >/dev/null
 }
 

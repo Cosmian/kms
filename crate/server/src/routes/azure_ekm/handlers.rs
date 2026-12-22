@@ -242,6 +242,11 @@ async fn resolve_key_lineage(
         }
         lineage.push(next);
     }
+    // Kill-switch (#1363): the stored keys are read directly, bypassing the KMIP retrieval that
+    // refuses disabled objects, so refuse here. Fail closed on any disabled generation.
+    if lineage.iter().any(|k| k.is_disabled()) {
+        return Err(AzureEkmErrorReply::key_disabled(key_name));
+    }
     if let Some(head) = lineage.last().filter(|h| h.id() != key_name) {
         cosmian_logger::debug!(
             "Azure EKM: key '{key_name}' resolved to '{}' for user {user}",

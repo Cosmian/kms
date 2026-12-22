@@ -1,0 +1,21 @@
+{
+  "_comment": "RFC 7516 \u2014 Tampered authentication tag must be rejected",
+  "_source": "https://www.rfc-editor.org/rfc/rfc7516#section-5.2",
+  "type": "encrypt_decrypt_tamper_reject",
+  "algorithm": "dir",
+  "enc": "A256GCM",
+  "subtype": "tamper_tag",
+  "request": {
+    "alg": "dir",
+    "enc": "A256GCM",
+    "data_plaintext": "This message tests that a tampered GCM authentication tag is rejected"
+  },
+  "tamper": {
+    "field": "tag",
+    "_comment": "After encryption, flip the last byte of the base64url-encoded tag"
+  },
+  "key": {
+    "kty": "oct",
+    "alg": "A256GCM"
+  }
+}
