@@ -1786,13 +1786,15 @@ impl CryptographicParameters {
     ///
     /// If `request_params` is `None`, the parameters stored on `object` are returned
     /// as-is. If `request_params` partially specifies parameters, the stored values
-    /// fill in any `None` fields.
+    /// fill in any `None` fields, except the signature scheme: when the request sets any of
+    /// Digital Signature Algorithm, Padding Method and Hashing Algorithm, none of the three
+    /// is taken from the stored values (KMIP 2.1 §4.16).
     #[must_use]
     pub fn merged_with_object(
         request_params: Option<Self>,
         object: &crate::kmip_2_1::kmip_objects::Object,
     ) -> Self {
-        let stored_cp = object
+        let mut stored_cp = object
             .attributes()
             .ok()
             .and_then(|a| a.cryptographic_parameters.clone())
@@ -1800,6 +1802,14 @@ impl CryptographicParameters {
         match request_params {
             None => stored_cp,
             Some(mut req_cp) => {
+                if req_cp.digital_signature_algorithm.is_some()
+                    || req_cp.padding_method.is_some()
+                    || req_cp.hashing_algorithm.is_some()
+                {
+                    stored_cp.digital_signature_algorithm = None;
+                    stored_cp.padding_method = None;
+                    stored_cp.hashing_algorithm = None;
+                }
                 req_cp.fill_missing_fields(&stored_cp);
                 req_cp
             }

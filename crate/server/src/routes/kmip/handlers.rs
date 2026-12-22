@@ -20,7 +20,7 @@ use cosmian_kms_server_database::reexport::{
         kmip_1_4::{kmip_attributes::Attribute as Kmip14Attribute, kmip_types::ResultReason},
         ttlv::{
             KmipEnumerationVariant, KmipFlavor, LOCATE_UNSUPPORTED_FILTER, TTLV, TTLValue,
-            UNKNOWN_ENUMERATION, UNKNOWN_TAG, to_ttlv,
+            UNKNOWN_ENUMERATION, UNKNOWN_LOCATE_ATTRIBUTE, UNKNOWN_TAG, to_ttlv,
         },
     },
     cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::AES_128_GCM_MAC_LENGTH,
@@ -315,6 +315,9 @@ fn decoding_error_reason(error_message: &str) -> ErrorReason {
         ErrorReason::Unknown_Tag
     } else if error_message.contains(UNKNOWN_ENUMERATION) {
         ErrorReason::Unknown_Enumeration
+    } else if error_message.contains(UNKNOWN_LOCATE_ATTRIBUTE) {
+        // starts with LOCATE_UNSUPPORTED_FILTER: tested first
+        ErrorReason::Invalid_Attribute
     } else if error_message.contains(LOCATE_UNSUPPORTED_FILTER) {
         ErrorReason::Feature_Not_Supported
     } else {
@@ -395,7 +398,8 @@ pub(crate) async fn kmip(
 
 /// Handle KMIP requests with JSON content type
 pub(crate) async fn kmip_json(req_http: HttpRequest, body: Bytes, kms: Data<KMS>) -> HttpResponse {
-    let json =
+    let spec_names = kms.params.kmip_policy.json_spec_names;
+    let mut json =
         kmip_json_inner(req_http, body, kms)
             .await
             .unwrap_or_else(|(error, (major, minor))| {
@@ -404,6 +408,11 @@ pub(crate) async fn kmip_json(req_http: HttpRequest, body: Bytes, kms: Data<KMS>
                 error!(target: "kmip", "Failed to process request: {error_message}");
                 error_response_ttlv_with_reason(major, minor, reason, &error_message)
             });
+    // KMIP Profiles 2.1 §5.5.1 JSON encoding, opt-in: clients up to 5.31 decode `/kmip` JSON
+    // responses with the server names; `/kmip/2_1` always keeps them
+    if spec_names {
+        json.normalize_spec_names();
+    }
     let mut buf = Vec::with_capacity(512);
     if let Err(e) = serde_json::to_writer(&mut buf, &json) {
         error!(target: "kmip", "Failed to serialize response to JSON: {e}");
@@ -827,6 +836,42 @@ mod tests {
                 if batch_item.result_reason
                     == Some(cosmian_kmip::kmip_0::kmip_types::ErrorReason::Feature_Not_Supported)
         ));
+    }
+
+    /// A Locate in a `/kmip` Request Message that filters on a name that is not an attribute is
+    /// refused with Invalid Attribute instead of the name being dropped (#1680).
+    #[test]
+    fn locate_on_an_unknown_attribute_fails_the_message_with_invalid_attribute() {
+        let message: super::TTLV = serde_json::from_value(serde_json::json!({
+            "tag": "RequestMessage",
+            "value": [
+                {"tag": "RequestHeader", "value": [
+                    {"tag": "ProtocolVersion", "value": [
+                        {"tag": "ProtocolVersionMajor", "type": "Integer", "value": 2},
+                        {"tag": "ProtocolVersionMinor", "type": "Integer", "value": 1}
+                    ]},
+                    {"tag": "BatchCount", "type": "Integer", "value": 1}
+                ]},
+                {"tag": "BatchItem", "value": [
+                    {"tag": "Operation", "type": "Enumeration", "value": "Locate"},
+                    {"tag": "RequestPayload", "value": [
+                        {"tag": "Attributes", "value": [
+                            {"tag": "NotAKmipAttribute", "type": "TextString", "value": "x"}
+                        ]}
+                    ]}
+                ]}
+            ]
+        }))
+        .expect("test");
+        let error = super::decode_request_message(&message)
+            .err()
+            .map(|e| e.to_string())
+            .expect("an unknown attribute must be refused");
+        assert_eq!(
+            super::decoding_error_reason(&error),
+            cosmian_kmip::kmip_0::kmip_types::ErrorReason::Invalid_Attribute,
+            "{error}"
+        );
     }
 
     #[test]

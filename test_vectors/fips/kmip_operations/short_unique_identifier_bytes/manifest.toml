@@ -1,6 +1,5 @@
 name = "KMIP 2.1 Short Unique Identifier as a 32-byte Byte String"
 description = """
-Get Attributes returns the Short Unique Identifier as a 32-byte Byte String.
 KMIP 2.1 §4.56: the Short Unique Identifier SHALL be a 32 byte Byte String. The server
 derives it as SHA-256 of the Unique Identifier; GetAttributes over binary TTLV returns it as
 a Byte String (upper-case hex after decoding), not as a Text String of lower-case hex.

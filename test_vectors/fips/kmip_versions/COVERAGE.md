@@ -49,6 +49,7 @@ and `test_vectors/non-fips/`).
 | 35 | `json_pkcs12_friendly_name` | JSON | 6 | — | — | — | — | — | — | ✓ |
 | 36 | `json_hex_tags` | JSON | 3 | — | — | — | — | — | — | ✓ |
 | 37 | `json_integer_uid_counts_get` | JSON | 5 | — | — | — | — | — | — | ✓ |
+| 38 | `json_normalized_response_enums` | JSON | 8 | — | — | — | — | — | — | ✓ |
 
 > **Categories:** Gen = Generic lifecycle | Sym = Symmetric encrypt/decrypt | AsymS = Asymmetric sign/verify | AsymE = Asymmetric encrypt/decrypt | MAC | Hash | Derive
 > **St** = step count per vector (JSON request files)

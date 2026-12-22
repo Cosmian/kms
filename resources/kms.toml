@@ -237,3 +237,11 @@ database_url = "redis://0.0.0.0:6379"
 # preventing forgery via direct database writes and protecting participant identities.
 # Generate with: openssl rand -hex 32
 ## ceremony_secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+# ── KMIP JSON encoding ────────────────────────────────────────────────────────
+[kmip]
+# Name tags and enumerations in `POST /kmip` JSON responses with the KMIP Profiles 2.1 §5.5.1.1
+# names (`PKCS_12FriendlyName`, `PKCS1V1_5`, `SHA_256`, extension values as `0x80000001`).
+# Off by default for one release: Rust clients up to 5.31 (e.g. the PKCS#11 provider) post
+# JSON to `/kmip` and cannot decode them.
+## json_spec_names = true

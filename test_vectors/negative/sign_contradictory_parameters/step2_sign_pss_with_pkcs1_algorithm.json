@@ -1,0 +1,30 @@
+{
+  "tag": "Sign",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{private_key_id}}"
+    },
+    {
+      "tag": "CryptographicParameters",
+      "value": [
+        {
+          "tag": "PaddingMethod",
+          "type": "Enumeration",
+          "value": "PSS"
+        },
+        {
+          "tag": "DigitalSignatureAlgorithm",
+          "type": "Enumeration",
+          "value": "SHA256WithRSAEncryption"
+        }
+      ]
+    },
+    {
+      "tag": "Data",
+      "type": "ByteString",
+      "value": "746865206D65737361676520626F746820656E6473207369676E"
+    }
+  ]
+}

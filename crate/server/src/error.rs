@@ -10,7 +10,7 @@ use cosmian_kms_server_database::{
             KmipError,
             kmip_0::kmip_types::ErrorReason,
             kmip_1_4::kmip_types::ResultReason,
-            ttlv::{LOCATE_UNSUPPORTED_FILTER, TtlvError},
+            ttlv::{LOCATE_UNSUPPORTED_FILTER, TtlvError, UNKNOWN_LOCATE_ATTRIBUTE},
         },
         cosmian_kms_crypto::CryptoError,
         cosmian_kms_interfaces::InterfaceError,
@@ -121,13 +121,15 @@ impl KmsError {
 
 impl From<TtlvError> for KmsError {
     fn from(e: TtlvError) -> Self {
-        let message = e.to_string();
-        let reason = if message.contains(LOCATE_UNSUPPORTED_FILTER) {
+        // UNKNOWN_LOCATE_ATTRIBUTE starts with LOCATE_UNSUPPORTED_FILTER: test it first.
+        let reason = if e.error.contains(UNKNOWN_LOCATE_ATTRIBUTE) {
+            ErrorReason::Invalid_Attribute
+        } else if e.error.contains(LOCATE_UNSUPPORTED_FILTER) {
             ErrorReason::Feature_Not_Supported
         } else {
             ErrorReason::Codec_Error
         };
-        Self::Kmip21Error(reason, message)
+        Self::Kmip21Error(reason, e.to_string())
     }
 }
 
@@ -321,6 +323,9 @@ impl From<CryptoError> for KmsError {
             // but unsupported by this server (KMIP 2.1 §11.17 "Unsupported Cryptographic Parameters").
             CryptoError::NotSupported(s) => {
                 Self::Kmip21Error(ErrorReason::Unsupported_Cryptographic_Parameters, s)
+            }
+            CryptoError::BadCryptographicParameters(s) => {
+                Self::Kmip21Error(ErrorReason::Bad_Cryptographic_Parameters, s)
             }
             // Object lookup failures
             CryptoError::ObjectNotFound(s) => Self::Kmip21Error(ErrorReason::Item_Not_Found, s),

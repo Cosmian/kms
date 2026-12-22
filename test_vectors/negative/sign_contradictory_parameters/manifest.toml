@@ -1,0 +1,23 @@
+name = "Negative: Sign with contradictory Cryptographic Parameters"
+description = "Sign refuses with Bad_Cryptographic_Parameters a Padding Method that contradicts the Digital Signature Algorithm, and a Hashing Algorithm whose output length differs from the Digested Data length"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Sign"
+request = "step2_sign_pss_with_pkcs1_algorithm.json"
+assert_success = false
+assert_error_reason = "Bad_Cryptographic_Parameters"
+
+[[steps]]
+operation = "Sign"
+request = "step3_sign_digest_length_mismatch.json"
+assert_success = false
+assert_error_reason = "Bad_Cryptographic_Parameters"

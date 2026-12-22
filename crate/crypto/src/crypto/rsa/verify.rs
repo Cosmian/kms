@@ -1,11 +1,9 @@
 use cosmian_kmip::{
-    kmip_0::kmip_types::{HashingAlgorithm as KmipHash, PaddingMethod},
-    kmip_2_1::kmip_types::{CryptographicParameters, DigitalSignatureAlgorithm, ValidityIndicator},
+    kmip_0::kmip_types::HashingAlgorithm as KmipHash,
+    kmip_2_1::kmip_types::{CryptographicParameters, ValidityIndicator},
 };
 use cosmian_logger::error;
 use openssl::{
-    hash::MessageDigest,
-    md::MdRef,
     pkey::{PKey, Public},
     pkey_ctx::PkeyCtx,
     rsa::Padding,
@@ -13,79 +11,17 @@ use openssl::{
 };
 
 use crate::{
-    error::{CryptoError, result::CryptoResult},
+    crypto::{
+        rsa::sign::{
+            map_kmip_hash_to_openssl, pss_saltlen, rsa_scheme_parts, sha1_signatures_allowed,
+        },
+        signature_scheme::{KeyFamily, SignInput, resolve_signature_scheme},
+    },
+    error::result::CryptoResult,
     openssl::hashing_algorithm_to_openssl_ref,
 };
 
-fn kmip_hash_to_message_digest(hash: KmipHash) -> CryptoResult<MessageDigest> {
-    Ok(match hash {
-        KmipHash::SHA1 => MessageDigest::sha1(),
-        KmipHash::SHA256 => MessageDigest::sha256(),
-        KmipHash::SHA384 => MessageDigest::sha384(),
-        KmipHash::SHA512 => MessageDigest::sha512(),
-        KmipHash::SHA3256 => MessageDigest::sha3_256(),
-        KmipHash::SHA3384 => MessageDigest::sha3_384(),
-        KmipHash::SHA3512 => MessageDigest::sha3_512(),
-        other => {
-            return Err(CryptoError::NotSupported(format!(
-                "Hash not supported: {other:?}"
-            )));
-        }
-    })
-}
-
-fn default_digest_for_signature_algorithm(
-    signature_algorithm: DigitalSignatureAlgorithm,
-) -> CryptoResult<MessageDigest> {
-    Ok(match signature_algorithm {
-        // Mirrors sign_rsa_with_pkey's hash inference (crate/crypto/src/crypto/rsa/sign.rs):
-        // non-FIPS builds support SHA-1 RSA-PKCS1v1.5 verification (FIPS providers reject
-        // SHA-1 at the OpenSSL layer regardless).
-        DigitalSignatureAlgorithm::SHA1WithRSAEncryption => MessageDigest::sha1(),
-        DigitalSignatureAlgorithm::RSASSAPSS
-        | DigitalSignatureAlgorithm::SHA256WithRSAEncryption => MessageDigest::sha256(),
-        DigitalSignatureAlgorithm::SHA384WithRSAEncryption => MessageDigest::sha384(),
-        DigitalSignatureAlgorithm::SHA512WithRSAEncryption => MessageDigest::sha512(),
-        DigitalSignatureAlgorithm::SHA3256WithRSAEncryption => MessageDigest::sha3_256(),
-        DigitalSignatureAlgorithm::SHA3384WithRSAEncryption => MessageDigest::sha3_384(),
-        DigitalSignatureAlgorithm::SHA3512WithRSAEncryption => MessageDigest::sha3_512(),
-        other => {
-            return Err(CryptoError::NotSupported(format!(
-                "RSA verify not supported: {other:?}"
-            )));
-        }
-    })
-}
-
-fn message_digest_to_md_ref(digest: MessageDigest) -> CryptoResult<&'static MdRef> {
-    // `hashing_algorithm_to_openssl_ref` is the canonical mapping to OpenSSL's `MdRef`.
-    // Convert from MessageDigest by re-mapping from KMIP where possible.
-    // Since this module already reasons in KMIP hashes, we keep a small bridge.
-    //
-    // Note: `MessageDigest` doesn't expose a safe way to obtain an `&MdRef`.
-    // Use the existing safe helper by mapping via KMIP.
-    let kmip = if digest == MessageDigest::sha1() {
-        KmipHash::SHA1
-    } else if digest == MessageDigest::sha256() {
-        KmipHash::SHA256
-    } else if digest == MessageDigest::sha384() {
-        KmipHash::SHA384
-    } else if digest == MessageDigest::sha512() {
-        KmipHash::SHA512
-    } else if digest == MessageDigest::sha3_256() {
-        KmipHash::SHA3256
-    } else if digest == MessageDigest::sha3_384() {
-        KmipHash::SHA3384
-    } else if digest == MessageDigest::sha3_512() {
-        KmipHash::SHA3512
-    } else {
-        return Err(CryptoError::NotSupported(
-            "Unsupported OpenSSL digest in RSA verify".to_owned(),
-        ));
-    };
-    hashing_algorithm_to_openssl_ref(kmip)
-}
-
+/// Verify an RSA signature; the scheme follows [`resolve_signature_scheme`].
 pub fn rsa_verify(
     verification_key: &PKey<Public>,
     data: &[u8],
@@ -93,52 +29,33 @@ pub fn rsa_verify(
     crypto_params: &CryptographicParameters,
     is_digested: bool,
 ) -> CryptoResult<ValidityIndicator> {
-    let signature_algorithm = crypto_params
-        .digital_signature_algorithm
-        .unwrap_or_else(|| {
-            if crypto_params.padding_method == Some(PaddingMethod::PSS) {
-                DigitalSignatureAlgorithm::RSASSAPSS
-            } else {
-                match crypto_params.hashing_algorithm {
-                    Some(KmipHash::SHA256) => DigitalSignatureAlgorithm::SHA256WithRSAEncryption,
-                    Some(KmipHash::SHA384) => DigitalSignatureAlgorithm::SHA384WithRSAEncryption,
-                    Some(KmipHash::SHA512) => DigitalSignatureAlgorithm::SHA512WithRSAEncryption,
-                    Some(KmipHash::SHA3256) => DigitalSignatureAlgorithm::SHA3256WithRSAEncryption,
-                    Some(KmipHash::SHA3384) => DigitalSignatureAlgorithm::SHA3384WithRSAEncryption,
-                    Some(KmipHash::SHA3512) => DigitalSignatureAlgorithm::SHA3512WithRSAEncryption,
-                    _ => DigitalSignatureAlgorithm::RSASSAPSS,
-                }
-            }
-        });
-
-    let message_digest = match crypto_params.hashing_algorithm {
-        Some(h) => kmip_hash_to_message_digest(h)?,
-        None => default_digest_for_signature_algorithm(signature_algorithm)?,
+    let input = if is_digested {
+        SignInput::Digested { len: data.len() }
+    } else {
+        SignInput::Raw
     };
+    let scheme = resolve_signature_scheme(crypto_params, KeyFamily::Rsa, input)?;
+    let (hash, pss) = rsa_scheme_parts(scheme)?;
+    let message_digest = map_kmip_hash_to_openssl(hash)?;
 
-    let mgf1_digest = match crypto_params.mask_generator_hashing_algorithm {
-        Some(h) => kmip_hash_to_message_digest(h)?,
-        None => message_digest,
-    };
-
-    let is_valid = if signature_algorithm == DigitalSignatureAlgorithm::RSASSAPSS {
+    let is_valid = if let Some((mgf1_hash, salt_len)) = pss {
         // Try primary MGF1, then fallback to SHA-1
-        let try_verify = |mgf: MessageDigest| -> CryptoResult<bool> {
+        let try_verify = |mgf: KmipHash| -> CryptoResult<bool> {
             if is_digested {
                 let mut ctx = PkeyCtx::new(verification_key)?;
                 ctx.verify_init()?;
                 // Set signature digest first so OpenSSL doesn't initialize PSS with SHA-1 defaults
                 // (disallowed in FIPS provider).
-                ctx.set_signature_md(message_digest_to_md_ref(message_digest)?)?;
+                ctx.set_signature_md(hashing_algorithm_to_openssl_ref(hash)?)?;
                 ctx.set_rsa_padding(Padding::PKCS1_PSS)?;
-                ctx.set_rsa_mgf1_md(message_digest_to_md_ref(mgf)?)?;
-                ctx.set_rsa_pss_saltlen(openssl::sign::RsaPssSaltlen::DIGEST_LENGTH)?;
+                ctx.set_rsa_mgf1_md(hashing_algorithm_to_openssl_ref(mgf)?)?;
+                ctx.set_rsa_pss_saltlen(pss_saltlen(salt_len))?;
                 match ctx.verify(data, signature) {
                     Ok(verified) => Ok(verified),
                     Err(err) => {
                         error!(
                             "Error verifying digest ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}",
-                            signature_algorithm,
+                            scheme,
                             signature.len(),
                             data.len()
                         );
@@ -148,13 +65,13 @@ pub fn rsa_verify(
             } else {
                 let mut v = Verifier::new(message_digest, verification_key)?;
                 v.set_rsa_padding(Padding::PKCS1_PSS)?;
-                v.set_rsa_mgf1_md(mgf)?;
+                v.set_rsa_mgf1_md(map_kmip_hash_to_openssl(mgf)?)?;
                 match v.verify_oneshot(signature, data) {
                     Ok(verified) => Ok(verified),
                     Err(err) => {
                         error!(
                             "Error verifying raw ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}",
-                            signature_algorithm,
+                            scheme,
                             signature.len(),
                             data.len()
                         );
@@ -163,25 +80,11 @@ pub fn rsa_verify(
                 }
             }
         };
-        let primary = try_verify(mgf1_digest)?;
-        if primary {
-            true
-        } else {
-            #[cfg(not(feature = "non-fips"))]
-            {
-                // In FIPS mode, don't attempt SHA-1 fallback
-                false
-            }
-            #[cfg(feature = "non-fips")]
-            {
-                let mgf1_sha1 = MessageDigest::sha1();
-                if mgf1_sha1 == mgf1_digest {
-                    false
-                } else {
-                    try_verify(mgf1_sha1)?
-                }
-            }
-        }
+        // Non-FIPS builds also try an MGF1 over SHA-1 (the KMIP default).
+        try_verify(mgf1_hash)?
+            || (sha1_signatures_allowed()
+                && mgf1_hash != KmipHash::SHA1
+                && try_verify(KmipHash::SHA1)?)
     } else {
         // RSASSA-PKCS1 v1.5
         if is_digested {
@@ -189,13 +92,13 @@ pub fn rsa_verify(
             let mut ctx = PkeyCtx::new(verification_key)?;
             ctx.verify_init()?;
             ctx.set_rsa_padding(Padding::PKCS1)?;
-            ctx.set_signature_md(message_digest_to_md_ref(message_digest)?)?;
+            ctx.set_signature_md(hashing_algorithm_to_openssl_ref(hash)?)?;
             match ctx.verify(data, signature) {
                 Ok(verified) => verified,
                 Err(err) => {
                     error!(
                         "Error verifying digest ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}",
-                        signature_algorithm,
+                        scheme,
                         signature.len(),
                         data.len()
                     );
@@ -211,7 +114,7 @@ pub fn rsa_verify(
                 Err(err) => {
                     error!(
                         "Error verifying ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}",
-                        signature_algorithm,
+                        scheme,
                         signature.len(),
                         data.len()
                     );
@@ -238,6 +141,37 @@ mod tests {
 
     use super::rsa_verify;
 
+    /// A prehashed RSASSA-PSS verification uses the request's Salt Length, not the digest
+    /// length.
+    #[test]
+    fn rsa_verify_prehashed_pss_honours_salt_length() {
+        use cosmian_kmip::kmip_0::kmip_types::HashingAlgorithm;
+        use openssl::{hash::MessageDigest, pkey_ctx::PkeyCtx, rsa::Padding, sign::RsaPssSaltlen};
+
+        let pkey = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let digest = openssl::hash::hash(MessageDigest::sha256(), b"salted").unwrap();
+        let mut ctx = PkeyCtx::new(&pkey).unwrap();
+        ctx.sign_init().unwrap();
+        ctx.set_signature_md(openssl::md::Md::sha256()).unwrap();
+        ctx.set_rsa_padding(Padding::PKCS1_PSS).unwrap();
+        ctx.set_rsa_mgf1_md(openssl::md::Md::sha256()).unwrap();
+        ctx.set_rsa_pss_saltlen(RsaPssSaltlen::custom(0)).unwrap();
+        let mut signature = Vec::new();
+        ctx.sign_to_vec(&digest, &mut signature).unwrap();
+
+        let public_key = PKey::public_key_from_der(&pkey.public_key_to_der().unwrap()).unwrap();
+        let params = CryptographicParameters {
+            padding_method: Some(PaddingMethod::PSS),
+            hashing_algorithm: Some(HashingAlgorithm::SHA256),
+            salt_length: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(
+            rsa_verify(&public_key, &digest, &signature, &params, true).unwrap(),
+            ValidityIndicator::Valid
+        );
+    }
+
     /// RSA PKCS#1 v1.5 and RSASSA-PSS verification against Wycheproof and NIST ACVP vectors.
     #[test]
     fn test_rsa_verify_official_vectors() {
@@ -254,7 +188,11 @@ mod tests {
             )
             .unwrap();
             let params = CryptographicParameters {
-                padding_method: g.pss.then_some(PaddingMethod::PSS),
+                padding_method: Some(if g.pss {
+                    PaddingMethod::PSS
+                } else {
+                    PaddingMethod::PKCS1v15
+                }),
                 hashing_algorithm: Some(g.hash),
                 mask_generator_hashing_algorithm: g.pss.then_some(g.hash),
                 ..Default::default()

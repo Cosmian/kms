@@ -552,3 +552,243 @@ fn enum_lookup_resolves_normalized_names() {
         ))
     );
 }
+
+/// Every value of every KMIP 2.1 §11 enumeration table the library holds is named by its
+/// §5.5.1.1 normalized spec name, under the tag named after the table.
+#[test]
+fn normalize_enumerations_uses_kmip_2_1_spec_names() {
+    use crate::ttlv::enum_lookup::lookup_normalized_name;
+    // windows-1252 file: read as Latin-1 so a 0xA0 no-break space stays white space
+    let html: String = std::fs::read("../../kmip/v2.1/kmip-spec-v2.1-os.html")
+        .expect("kmip/ submodule: run `git submodule update --init kmip`")
+        .into_iter()
+        .map(char::from)
+        .collect();
+    let mut checked = 0_usize;
+    let mut failures = Vec::new();
+    for (title, rows) in spec_enumeration_tables(&html) {
+        let tag: String = title.chars().filter(char::is_ascii_alphanumeric).collect();
+        for (spec_name, code) in rows {
+            // `None`: no library variant holds this value
+            let Some(name) = lookup_normalized_name(&tag, code) else {
+                continue;
+            };
+            checked += 1;
+            let expected = normalize(&spec_name);
+            if name != expected {
+                failures.push(format!("{tag} {code:#x}: {name}, expected {expected}"));
+            }
+        }
+    }
+    assert!(checked > 900, "{checked} rows");
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// The name a `/kmip` JSON response gives each KMIP 1.4 enumeration value decodes back to
+/// that value, so Rust clients (`KmsClient::message`, the XML runner) read 1.x responses.
+#[test]
+fn normalized_names_decode_into_kmip_1_4_enums() {
+    use crate::ttlv::enum_lookup::lookup_normalized_name;
+    let mut failures = Vec::new();
+    macro_rules! check {
+        ($($tag:literal => $ty:ty),+ $(,)?) => {$(
+            for variant in <$ty>::iter() {
+                let code = u32::from(variant);
+                if let Some(name) = lookup_normalized_name($tag, code) {
+                    let decoded = decode::<$ty>($tag, &json!(name));
+                    if decoded != Ok(variant) {
+                        failures.push(format!("{} {name}: {decoded:?}", $tag));
+                    }
+                }
+            }
+        )+};
+    }
+    check!(
+        "CertificateRequestType" => k14::CertificateRequestType,
+        "ClientRegistrationMethod" => k14::ClientRegistrationMethod,
+        "CryptographicAlgorithm" => k14::CryptographicAlgorithm,
+        "DerivationMethod" => k14::DerivationMethod,
+        "DigitalSignatureAlgorithm" => k14::DigitalSignatureAlgorithm,
+        "EncodingOption" => k14::EncodingOption,
+        "KeyCompressionType" => k14::KeyCompressionType,
+        "KeyFormatType" => k14::KeyFormatType,
+        "LinkType" => k14::LinkType,
+        "NameType" => k14::NameType,
+        "ObjectGroupMember" => k14::ObjectGroupMember,
+        "ObjectType" => k14::ObjectType,
+        "OpaqueDataType" => k14::OpaqueDataType,
+        "Operation" => k14::OperationEnumeration,
+        "ProfileName" => k14::ProfileName,
+        "QueryFunction" => k14::QueryFunction,
+        "RecommendedCurve" => k14::RecommendedCurve,
+        "ResultReason" => k14::ResultReason,
+        "SplitKeyMethod" => k14::SplitKeyMethod,
+        "Tag" => k14::Tag,
+        "ValidityIndicator" => k14::ValidityIndicator,
+        "WrappingMethod" => k14::WrappingMethod,
+    );
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// Extension values become `0x%08X` in JSON, standard ones their normalized name, at any
+/// depth; tags that are not KMIP enumerations keep their name.
+#[test]
+fn normalize_enumerations_names_and_extension_values() {
+    use crate::{
+        kmip_0::kmip_types::PaddingMethod,
+        kmip_2_1::kmip_types::{KeyFormatType, RecommendedCurve},
+        ttlv::{KmipEnumerationVariant, TTLValue},
+    };
+    let enumeration = |tag: &'static str, value: u32, name: &'static str| TTLV {
+        tag: tag.into(),
+        value: TTLValue::Enumeration(KmipEnumerationVariant {
+            value,
+            name: name.into(),
+        }),
+    };
+    let mut ttlv = TTLV {
+        tag: "ResponseMessage".into(),
+        value: TTLValue::Structure(vec![
+            enumeration(
+                "PaddingMethod",
+                u32::from(PaddingMethod::PKCS1v15),
+                "PKCS1v15",
+            ),
+            TTLV {
+                tag: "KeyBlock".into(),
+                value: TTLValue::Structure(vec![
+                    enumeration(
+                        "RecommendedCurve",
+                        u32::from(RecommendedCurve::CURVEED25519),
+                        "CURVEED25519",
+                    ),
+                    enumeration(
+                        "KeyFormatType",
+                        u32::from(KeyFormatType::OpenPgpSecretKey),
+                        "OpenPgpSecretKey",
+                    ),
+                ]),
+            },
+            enumeration("AttributeValue", 0x08, "PKCS1v15"),
+            // extension range bounds, then the first value past it and an unknown value
+            enumeration("KeyFormatType", 0x8000_0000, "Low"),
+            enumeration("KeyFormatType", 0x8FFF_FFFF, "High"),
+            enumeration("KeyFormatType", 0x9000_0000, "Past"),
+            enumeration("PaddingMethod", 0x7FFF_FFFF, "Unknown"),
+        ]),
+    };
+    ttlv.normalize_spec_names();
+    let json = serde_json::to_value(&ttlv).unwrap();
+    let values: Vec<&Value> = [
+        &json["value"][0]["value"],
+        &json["value"][1]["value"][0]["value"],
+        &json["value"][1]["value"][1]["value"],
+        &json["value"][2]["value"],
+        &json["value"][3]["value"],
+        &json["value"][4]["value"],
+        &json["value"][5]["value"],
+        &json["value"][6]["value"],
+    ]
+    .into();
+    assert_eq!(
+        values,
+        [
+            &json!("PKCS1V1_5"),
+            &json!("0x80000001"),
+            &json!("0x88800007"),
+            &json!("PKCS1v15"),
+            &json!("0x80000000"),
+            &json!("0x8FFFFFFF"),
+            &json!("Past"),
+            &json!("Unknown"),
+        ]
+    );
+    // the hex form of an extension value decodes back to its variant
+    assert_eq!(
+        decode::<RecommendedCurve>("RecommendedCurve", &json!("0x80000001")),
+        Ok(RecommendedCurve::CURVEED25519)
+    );
+    assert_eq!(
+        decode::<KeyFormatType>("KeyFormatType", &json!("0x88800007")),
+        Ok(KeyFormatType::OpenPgpSecretKey)
+    );
+}
+
+/// Tags whose server name differs from their §5.5.1.1 normalized name (`X509…`, `PKCS12…`,
+/// the `CertificateSubjectCn` spellings) take the normalized name at any depth; the JSON
+/// decodes back into the same `Attributes`.
+#[test]
+fn normalize_spec_names_renames_tags() {
+    use crate::{
+        kmip_0::kmip_types::X509CertificateIdentifier,
+        kmip_2_1::{kmip_attributes::Attributes, kmip_types::CertificateAttributes},
+        ttlv::{TTLValue, to_ttlv},
+    };
+    let attributes = Attributes {
+        certificate_attributes: Some(Box::new(CertificateAttributes {
+            certificate_subject_cn: "cn".to_owned(),
+            certificate_issuer_dn_qualifier: "dnq".to_owned(),
+            ..CertificateAttributes::default()
+        })),
+        pkcs_12_friendly_name: Some("alice".to_owned()),
+        x_509_certificate_identifier: Some(X509CertificateIdentifier {
+            issuer_distinguished_name: vec![0x30, 0x00],
+            certificate_serial_number: vec![0x01],
+        }),
+        x_509_certificate_issuer: Some("CN=issuer".to_owned()),
+        x_509_certificate_subject: Some("CN=subject".to_owned()),
+        ..Attributes::default()
+    };
+    let mut ttlv = TTLV {
+        tag: "ResponsePayload".into(),
+        value: TTLValue::Structure(vec![to_ttlv(&attributes).unwrap()]),
+    };
+    ttlv.normalize_spec_names();
+    let json = serde_json::to_string(&ttlv).unwrap();
+    for tag in [
+        "PKCS_12FriendlyName",
+        "X_509CertificateIdentifier",
+        "X_509CertificateIssuer",
+        "X_509CertificateSubject",
+        "CertificateSubjectCN",
+        "CertificateIssuerDNQualifier",
+        // children keep their names
+        "IssuerDistinguishedName",
+        "CertificateSerialNumber",
+        "CertificateSubjectO",
+    ] {
+        assert!(
+            json.contains(&format!(r#""tag":"{tag}""#)),
+            "{tag} not in {json}"
+        );
+    }
+    for tag in [
+        "PKCS12",
+        "X509",
+        "CertificateSubjectCn",
+        "CertificateIssuerDnQ",
+    ] {
+        assert!(
+            !json.contains(&format!(r#""tag":"{tag}"#)),
+            "{tag} in {json}"
+        );
+    }
+    let decoded: TTLV = serde_json::from_str(&json).unwrap();
+    let TTLValue::Structure(children) = decoded.value else {
+        panic!("not a structure: {json}");
+    };
+    let [child] = children.as_slice() else {
+        panic!("one child expected: {json}");
+    };
+    assert_eq!(from_ttlv::<Attributes>(child).unwrap(), attributes);
+}

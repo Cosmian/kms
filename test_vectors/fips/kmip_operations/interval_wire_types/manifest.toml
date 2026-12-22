@@ -1,6 +1,5 @@
 name = "KMIP 2.1 Interval attributes on the binary wire"
 description = """
-Protection Period, Rotate Interval and Rotate Offset are returned as Interval; out-of-range values are refused.
 Protection Period, Rotate Interval and Rotate Offset are KMIP Intervals (KMIP 2.1 §4.43,
 §4.51, §4.54; §10.1.2: unsigned 32-bit seconds, TTLV type 0x0A). GetAttributes returns them
 as Interval (a JSON number after decoding), not LongInteger (a 0x-prefixed hex string).

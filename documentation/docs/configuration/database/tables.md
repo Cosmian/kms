@@ -176,11 +176,13 @@ Index of the attributes of every object, used by `Locate` to apply *all* the att
 | Column | Type | Description |
 | ------ | ---- | ----------- |
 | `id` | `VARCHAR(128)` | The object UID. References `objects.id`. |
-| `name` | `VARCHAR(255)` | Dotted path of the attribute leaf (`Name.NameValue`, `ActivationDate`), or `Attribute:<vendor>:<name>` for a custom attribute. |
+| `name` | `VARCHAR(255)` | Dotted path of the attribute leaf (`Name.NameValue`, `ActivationDate`), or `Attribute:<vendor byte length>:<vendor>:<name>` for a custom attribute. |
 | `inst` | `INTEGER` | Instance number of a multi-instance attribute, so the leaves of one requested structure match the same stored instance. |
-| `value` | `VARCHAR(191)` | The leaf as text (longer values are hashed). |
+| `value` | `VARCHAR(191)` | The leaf as text. A longer value, or one starting with `#` or ending with a space, is stored as `#` and its SHA-256 in hex. |
 | `num` | `BIGINT` | The leaf as an integer when it is one (dates in seconds, masks), for range, bit-mask and `>=` tests. |
 | `seq` | `INTEGER` (SQLite, row id) / `BIGINT AUTO_INCREMENT` (MySQL, MariaDB, Percona) | Insertion order of the row. Not present on PostgreSQL. |
+
+A `name` longer than 255 bytes, starting with `#` or ending with a space is hashed the same way. Hashing a trailing space keeps comparisons exact on MySQL and MariaDB, whose `utf8mb4_bin` collation ignores trailing spaces (`'a' = 'a '`).
 
 On PostgreSQL, the primary key is (`id`, `name`, `inst`, `value`). On SQLite it is `seq` and (`id`, `name`, `inst`, `value`) is a unique constraint; on MySQL, MariaDB and Percona it stays (`id`, `name`, `inst`, `value`), with an extra key on `seq`.
 
@@ -197,6 +199,8 @@ PostgreSQL orders the entries of equal keys by their physical row location, whic
 At startup, a table or indexes created by a development build with the previous layout are rebuilt: on SQLite, MySQL, MariaDB and Percona the table is dropped, recreated and reindexed from `objects`; on PostgreSQL only the two indexes are dropped and recreated. A `_version` row per object records the `objects.version` the rows were derived from.
 
 The table is created, and rebuilt for the objects whose `_version` row is missing or stale, at startup; the first start after an upgrade reindexes every object once.
+
+The startup rebuild does not detect a change of the row format: rows written by an unreleased development build from before the current `name` and `value` encoding (the vendor byte length in a custom attribute name, the hashing of a value starting with `#` or ending with a space) are kept until their object is updated. Until then, a Locate by a Vendor Attribute, or by such a value, misses those objects. No release wrote the older format. Recover with `DELETE FROM object_attributes;` and a restart, which reindexes every object.
 
 **Downgrade.** DEGRADED. A previous KMS ignores the table; objects it writes or updates have no current `_version` row and are reindexed at the next start of this release. While a previous release still shares the database (rolling upgrade, cluster), a Locate served by this release does not find those objects by their attributes, and may still match their previous attributes, until this release restarts; internal lookups that filter by attribute, such as CRL generation (certificates and their links), miss them too, so do not generate CRLs while releases are mixed. Residual: an object deleted then re-created under the same UID by a previous release can keep stale rows; recover with `DELETE FROM object_attributes;` and a restart.
 

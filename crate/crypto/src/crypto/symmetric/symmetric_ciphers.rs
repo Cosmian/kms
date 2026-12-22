@@ -151,6 +151,9 @@ pub const CHACHA20_KEY_LENGTH: usize = 32;
 /// `ChaCha20` (pure stream cipher) nonce length in bytes (original variant uses 64-bit nonce).
 pub const CHACHA20_IV_LENGTH: usize = 8;
 #[cfg(feature = "non-fips")]
+/// `ChaCha20` (pure stream cipher) RFC 8439 nonce length in bytes (96-bit nonce).
+pub const CHACHA20_RFC8439_IV_LENGTH: usize = 12;
+#[cfg(feature = "non-fips")]
 /// `ChaCha20` (pure stream cipher) has no authentication tag.
 pub const CHACHA20_MAC_LENGTH: usize = 0;
 
@@ -353,6 +356,20 @@ impl SymCipher {
     #[must_use]
     pub const fn is_aes_gcm(&self) -> bool {
         matches!(self, Self::Aes128Gcm | Self::Aes192Gcm | Self::Aes256Gcm)
+    }
+
+    /// Whether this cipher is pure `ChaCha20` (no Poly1305); never in a FIPS build.
+    #[cfg(feature = "non-fips")]
+    #[must_use]
+    pub const fn is_chacha20(&self) -> bool {
+        matches!(self, Self::Chacha20)
+    }
+
+    /// Whether this cipher is pure `ChaCha20` (no Poly1305); never in a FIPS build.
+    #[cfg(not(feature = "non-fips"))]
+    #[must_use]
+    pub const fn is_chacha20(&self) -> bool {
+        false
     }
 
     /// Whether this cipher is AES-XTS (any key size); never in a FIPS build.
@@ -764,23 +781,7 @@ pub fn encrypt(
                 nonce.len(),
                 plaintext.len()
             );
-            if key.len() != CHACHA20_KEY_LENGTH {
-                crypto_bail!(CryptoError::InvalidSize(format!(
-                    "ChaCha20 key must be {} bytes. Got {}",
-                    CHACHA20_KEY_LENGTH,
-                    key.len()
-                )));
-            }
-            if nonce.len() != CHACHA20_IV_LENGTH {
-                crypto_bail!(CryptoError::InvalidSize(format!(
-                    "ChaCha20 nonce must be {} bytes. Got {}",
-                    CHACHA20_IV_LENGTH,
-                    nonce.len()
-                )));
-            }
-            let mut out = vec![0_u8; plaintext.len()];
-            chacha20_xor(key, nonce, 0, plaintext, &mut out)?;
-            Ok((out, vec![]))
+            Ok((chacha20_xor(key, nonce, 0, plaintext)?, vec![]))
         }
         _ => {
             // Create buffer for the tag
@@ -910,25 +911,7 @@ pub fn decrypt(
             rfc5649_unwrap(ciphertext, key)?
         }
         #[cfg(feature = "non-fips")]
-        SymCipher::Chacha20 => {
-            if key.len() != CHACHA20_KEY_LENGTH {
-                crypto_bail!(CryptoError::InvalidSize(format!(
-                    "ChaCha20 key must be {} bytes. Got {}",
-                    CHACHA20_KEY_LENGTH,
-                    key.len()
-                )));
-            }
-            if nonce.len() != CHACHA20_IV_LENGTH {
-                crypto_bail!(CryptoError::InvalidSize(format!(
-                    "ChaCha20 nonce must be {} bytes. Got {}",
-                    CHACHA20_IV_LENGTH,
-                    nonce.len()
-                )));
-            }
-            let mut out = vec![0_u8; ciphertext.len()];
-            chacha20_xor(key, nonce, 0, ciphertext, &mut out)?;
-            Zeroizing::from(out)
-        }
+        SymCipher::Chacha20 => Zeroizing::from(chacha20_xor(key, nonce, 0, ciphertext)?),
         _ => {
             // AEAD (GCM, ChaCha20-Poly1305): OpenSSL accepts any tag length from 1 byte.
             sym_cipher.check_tag_length(tag.len())?;
@@ -1000,57 +983,131 @@ pub struct StreamCipher {
     buffer: Vec<u8>,
 }
 
-// --- Pure ChaCha20 (original 64-bit nonce variant) implementation -----------------------------
-// Implementation notes:
-// - Original ChaCha20 state layout (16 words):
-//   constants (4) | key (8) | block counter (1) | nonce (3)  (IETF 96-bit nonce variant)
-//   The earlier, "original" 64-bit nonce form instead uses: constants | key (8) | block counter (2) | nonce (2)
-// - The mandatory KMIP vectors provide an 8-byte nonce. We implement the original variant
-//   with a 64-bit block counter composed of two u32 words and a 64-bit nonce (two u32 words).
-// - For simplicity we keep a 64-bit block counter but expose only the lower 32-bit starting value (counter_low).
-// - This function XORs the keystream with input into output; input and output may alias.
+/// Pure `ChaCha20` keystream XOR (`ChaCha20` with no Poly1305), starting at block `counter`.
+///
+/// OpenSSL takes a 16-byte IV: the 32-bit little-endian block counter, then a 12-byte nonce
+/// (RFC 8439 §2.4). A 12-byte nonce `N12` gives `counter ‖ N12`; an 8-byte nonce `N8` (the
+/// KMIP mandatory vectors) gives `counter ‖ 0⁴ ‖ N8`.
 #[cfg(feature = "non-fips")]
 fn chacha20_xor(
     key: &[u8],
     nonce: &[u8],
-    counter_low: u32,
+    counter: u32,
     input: &[u8],
-    output: &mut [u8],
-) -> Result<(), CryptoError> {
-    // Switch to OpenSSL-backed ChaCha20. OpenSSL expects a 16-byte IV for ChaCha20:
-    // 4-byte little-endian counter followed by a 12-byte nonce (IETF layout).
-    // Our API (KMIP vectors) provides an 8-byte nonce; we map it to the 12-byte nonce
-    // by zero-padding the leading 4 bytes. This preserves external expectations while
-    // using OpenSSL for the cipher core.
-    debug_assert_eq!(key.len(), CHACHA20_KEY_LENGTH);
-    debug_assert_eq!(nonce.len(), CHACHA20_IV_LENGTH);
-    debug_assert_eq!(input.len(), output.len());
-
+) -> Result<Vec<u8>, CryptoError> {
+    if key.len() != CHACHA20_KEY_LENGTH {
+        crypto_bail!(CryptoError::InvalidSize(format!(
+            "ChaCha20 key must be {CHACHA20_KEY_LENGTH} bytes. Got {}",
+            key.len()
+        )));
+    }
     let mut iv = [0_u8; 16];
-    // 4-byte counter (little-endian)
-    iv[0..4].copy_from_slice(&counter_low.to_le_bytes());
-    // Next 4 bytes zero-padded to expand 8-byte nonce to 12 bytes
-    iv[4..8].copy_from_slice(&[0_u8; 4]);
-    // Last 8 bytes are the provided 64-bit nonce
-    iv[8..16].copy_from_slice(nonce);
+    iv[0..4].copy_from_slice(&counter.to_le_bytes());
+    match nonce.len() {
+        CHACHA20_IV_LENGTH => iv[8..16].copy_from_slice(nonce),
+        CHACHA20_RFC8439_IV_LENGTH => iv[4..16].copy_from_slice(nonce),
+        n => crypto_bail!(CryptoError::InvalidSize(format!(
+            "ChaCha20 nonce must be {CHACHA20_IV_LENGTH} or {CHACHA20_RFC8439_IV_LENGTH} bytes. \
+             Got {n}"
+        ))),
+    }
+    check_chacha20_block_count(u64::try_from(input.len()).unwrap_or(u64::MAX), counter)?;
+    Ok(openssl_encrypt(Cipher::chacha20(), key, Some(&iv), input)?)
+}
 
-    let result = openssl_encrypt(Cipher::chacha20(), key, Some(&iv), input)?;
-    output.copy_from_slice(&result);
+/// One (key, nonce) has a 32-bit block counter (RFC 8439 §2.4): at most `2^32 - counter` blocks
+/// of 64 bytes, so the counter never carries into the nonce words and two nonces never share
+/// keystream.
+#[cfg(feature = "non-fips")]
+fn check_chacha20_block_count(len: u64, counter: u32) -> Result<(), CryptoError> {
+    if len.div_ceil(64) > (1_u64 << 32) - u64::from(counter) {
+        crypto_bail!(CryptoError::InvalidSize(format!(
+            "ChaCha20 input of {len} bytes exceeds the 2^32 blocks of one nonce"
+        )));
+    }
     Ok(())
 }
 
 #[cfg(all(test, feature = "non-fips"))]
 mod chacha_tests {
-    use super::{CHACHA20_IV_LENGTH, CHACHA20_KEY_LENGTH, chacha20_xor};
+    use super::{
+        CHACHA20_IV_LENGTH, CHACHA20_KEY_LENGTH, SymCipher, chacha20_xor,
+        check_chacha20_block_count, decrypt, encrypt,
+    };
     use crate::CryptoError;
+
+    // RFC 8439 §2.4.2 test vector (initial counter 1).
+    const RFC8439_KEY: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    const RFC8439_NONCE: &str = "000000000000004a00000000";
+    const RFC8439_PLAINTEXT: &str = "4c616469657320616e642047656e746c656d656e206f662074686520636c617373206f66202739393a204966204920636f756c64206f6666657220796f75206f6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73637265656e20776f756c642062652069742e";
+    const RFC8439_CIPHERTEXT: &str = "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d";
+
+    #[test]
+    fn chacha20_rfc8439_2_4_2_counter_1() {
+        let key = hex::decode(RFC8439_KEY).unwrap();
+        let nonce = hex::decode(RFC8439_NONCE).unwrap();
+        let plaintext = hex::decode(RFC8439_PLAINTEXT).unwrap();
+        let ciphertext = chacha20_xor(&key, &nonce, 1, &plaintext).unwrap();
+        assert_eq!(hex::encode(ciphertext), RFC8439_CIPHERTEXT);
+    }
+
+    /// The public API starts at counter 0: block 0 encrypts the 64-byte prefix, so the RFC
+    /// plaintext that follows is encrypted from counter 1, as in the RFC vector.
+    #[test]
+    fn chacha20_12_byte_nonce_iv_layout() {
+        let key = hex::decode(RFC8439_KEY).unwrap();
+        let nonce = hex::decode(RFC8439_NONCE).unwrap();
+        let mut plaintext = vec![0_u8; 64];
+        plaintext.extend(hex::decode(RFC8439_PLAINTEXT).unwrap());
+        let (ciphertext, _) =
+            encrypt(SymCipher::Chacha20, &key, &nonce, &[], &plaintext, None).unwrap();
+        assert_eq!(hex::encode(&ciphertext[64..]), RFC8439_CIPHERTEXT);
+        let decrypted = decrypt(
+            SymCipher::Chacha20,
+            &key,
+            &nonce,
+            &[],
+            &ciphertext,
+            &[],
+            None,
+        )
+        .unwrap();
+        assert_eq!(decrypted.as_slice(), plaintext.as_slice());
+        // An 8-byte nonce N8 and the 12-byte nonce 0^4 || N8 share one keystream: the server
+        // keeps them apart by refusing a zero prefix on keys not pinned to IV Length 96.
+        let n8 = [1_u8, 2, 3, 4, 5, 6, 7, 8];
+        let n12 = [0_u8, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+        assert_eq!(
+            encrypt(SymCipher::Chacha20, &key, &n8, &[], &plaintext, None).unwrap(),
+            encrypt(SymCipher::Chacha20, &key, &n12, &[], &plaintext, None).unwrap()
+        );
+    }
+
+    #[test]
+    fn chacha20_block_counter_bound() {
+        let max = 64_u64 << 32;
+        for (len, counter, accepted) in [
+            (max, 0, true),
+            (max - 63, 0, true),
+            (max + 1, 0, false),
+            (max, 1, false),
+            (max - 64, 1, true),
+        ] {
+            assert_eq!(
+                check_chacha20_block_count(len, counter).is_ok(),
+                accepted,
+                "{len} bytes from counter {counter}"
+            );
+        }
+    }
+
     // Test vector adapted: 32-byte zero key, 8-byte zero nonce, zero plaintext -> keystream first 64 bytes per original variant.
     #[test]
     fn chacha20_zero_key_nonce_block0() -> Result<(), CryptoError> {
         let key = [0_u8; CHACHA20_KEY_LENGTH];
         let nonce = [0_u8; CHACHA20_IV_LENGTH];
         let inp = [0_u8; 64];
-        let mut out = [0_u8; 64];
-        chacha20_xor(&key, &nonce, 0, &inp, &mut out)?; // XOR with zeros -> keystream directly
+        let out = chacha20_xor(&key, &nonce, 0, &inp)?; // XOR with zeros -> keystream directly
         // Expected first 16 bytes (original variant) differ from IETF 96-bit nonce vector; we assert internal consistency (non-zero mix) and length.
         if out.len() != 64 {
             return Err(CryptoError::Default("unexpected output length".to_owned()));

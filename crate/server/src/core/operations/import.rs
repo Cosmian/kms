@@ -400,6 +400,9 @@ pub(super) async fn process_symmetric_key(
     // force the usage mask to unrestricted if not in FIPS mode
     default_usage_mask_unrestricted(&mut attributes);
 
+    // Import and Register (which shares this path) of a ChaCha20 key.
+    super::attributes::policy::check_chacha20_iv_length_valid(&object, &attributes)?;
+
     // Replace updated attributes in the object structure.
     if let Ok(key_block) = object.key_block_mut()
         && let Some(KeyValue::Structure {
