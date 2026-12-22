@@ -215,11 +215,27 @@ CREATE INDEX IF NOT EXISTS idx_objects_wrapping_key_id ON objects (wrapping_key_
 -- name: create-index-tags-tag-id
 CREATE INDEX IF NOT EXISTS idx_tags_tag_id ON tags (tag, id);
 
+-- PostgreSQL (>= 12) orders B-tree entries with equal keys by heap TID, so a new object appends to
+-- the last leaf of each (name, value) instead of landing at its random UUID; `INCLUDE (id)` keeps
+-- Locate index-only (#1777). SQLite and MySQL override both queries.
 -- name: create-index-object_attributes-lookup
-CREATE INDEX IF NOT EXISTS idx_object_attributes_name_value ON object_attributes (name, value, id);
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_value ON object_attributes (name, value) INCLUDE (id);
 
 -- name: create-index-object_attributes-range
-CREATE INDEX IF NOT EXISTS idx_object_attributes_name_num ON object_attributes (name, num, id) WHERE num IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_num ON object_attributes (name, num) INCLUDE (id) WHERE num IS NOT NULL;
+
+-- Attribute indexes created by a development build before they used INCLUDE (id).
+-- name: select-object-attributes-indexes-without-include
+SELECT indexname FROM pg_indexes
+WHERE schemaname = current_schema() AND tablename = 'object_attributes'
+  AND indexname IN ('idx_object_attributes_name_value', 'idx_object_attributes_name_num')
+  AND indexdef NOT LIKE '%INCLUDE%';
+
+-- name: drop-index-object_attributes-lookup
+DROP INDEX IF EXISTS idx_object_attributes_name_value;
+
+-- name: drop-index-object_attributes-range
+DROP INDEX IF EXISTS idx_object_attributes_name_num;
 
 -- name: insert-object-attribute
 INSERT INTO object_attributes (id, name, inst, value, num) VALUES ($1, $2, $3, $4, $5);
