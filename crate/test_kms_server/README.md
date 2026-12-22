@@ -147,6 +147,7 @@ replays the steps sequentially.
 | KMIP Operations | `derive_key_pbkdf2` | Creates a base symmetric key, derives a new AES-128 key using PBKDF2-SHA256, retrieves the derived key | 3 |
 | KMIP Operations | `derive_key_pbkdf2_sha512` | Creates a base symmetric key, derives a new AES-128 key using PBKDF2-SHA512 | 3 |
 | KMIP Operations | `destroy` | Creates a symmetric key, destroys it, then verifies Get fails | 4 |
+| KMIP Operations | `destroy_key_pair_by_tags` | Revokes then destroys both keys of a key pair through their shared tag (the cascade from the private key already destroys the public key), checks both are Destroyed, then checks a second destroy by the same tags fails | 7 |
 | KMIP Operations | `discover_versions` | Queries supported KMIP protocol versions from the server | 1 |
 | KMIP Operations | `get_attribute_list` | Creates a key and retrieves the list of its attribute names | 4 |
 | KMIP Operations | `get_attributes` | Creates a symmetric key, retrieves its attributes, then cleans up | 4 |
@@ -158,6 +159,7 @@ replays the steps sequentially.
 | KMIP Operations | `hash_sha3_512` | Computes a SHA3_512 hash of data | 1 |
 | KMIP Operations | `hash_sha512` | Computes a SHA512 hash of data | 1 |
 | KMIP Operations | `import_key` | Imports an AES-256 key with explicit UID, gets it, revokes, and destroys | 4 |
+| KMIP Operations | `interval_wire_types` | Protection Period, Rotate Interval and Rotate Offset are KMIP Intervals (KMIP 2.1 §4.43, | 6 |
 | KMIP Operations | `locate` | Creates two AES keys with distinct names, then locates them by ObjectType and Name | 3 |
 | KMIP Operations | `locate_by_state` | Creates two keys (one activated, one pre-active), locates only the active one by state filter | 4 |
 | KMIP Operations | `locate_by_tag` | Creates a key with a Cosmian vendor tag, then locates it using the tag filter | 3 |
@@ -233,6 +235,7 @@ replays the steps sequentially.
 | KMIP Operations | `rng_retrieve` | Retrieves 32 random bytes from the server RNG | 1 |
 | KMIP Operations | `rng_seed` | Seeds the server RNG with entropy and verifies the response | 1 |
 | KMIP Operations | `secret_data` | Registers a password as SecretData, retrieves it with Get, then destroys | 5 |
+| KMIP Operations | `short_unique_identifier_bytes` | KMIP 2.1 §4.56: the Short Unique Identifier SHALL be a 32 byte Byte String. The server | 3 |
 | KMIP Operations | `validate_norevavail_with_crldp` | RFC 9608 section 3: a certificate carrying id-ce-noRevAvail MUST NOT carry CRL Distribution Points; the relying party MUST consider it invalid. The imported self-signed certificate has both extensions, so Validate must report it Invalid (not skip the CRL check). | 3 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_covercrypt` | Verifies that ReKeyKeyPair on a Covercrypt master secret key with a RekeyAccessPolicy action performs an in-place attribute-level rekey, returning the same UIDs (no new key pair is created). | 6 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_secp256k1` | Verifies that ReKeyKeyPair succeeds for secp256k1. | 6 |
@@ -392,6 +395,8 @@ replays the steps sequentially.
 | Negative / Certify | `negative/certify/invalid_object_type` | Tests that Certify expects Invalid_Object_Type | 2 |
 | Negative / Certify | `negative/certify/item_not_found` | Tests that Certify expects Item_Not_Found | 1 |
 | Negative / Certify | `negative/certify/policy_oid_two_arcs` | A certificatePolicies extension whose policy OID has fewer than 3 arcs is refused instead of | 3 |
+| Negative / Protocol | `negative/chacha20_invalid_iv_length_at_creation` | Create, Register, Import and ReKey refuse a ChaCha20 key whose IV Length is not 64 or 96 bits with Invalid_Attribute_Value (every Encrypt would fail and the IV Length is fixed at creation); a key with IV Length 96 is accepted | 5 |
+| Negative / Protocol | `negative/chacha20_nonce_mode_mismatch` | A 12-byte ChaCha20 nonce whose first 4 bytes are zero is refused on a key without IV Length 96 (it would replay the 8-byte-nonce keystream), and a 12-byte nonce is refused on a key pinned to IV Length 64; both with Invalid_Field; changing the IV Length of a ChaCha20 key with SetAttribute is refused with Invalid_Attribute_Value | 5 |
 | Negative / Check | `negative/check/item_not_found` | Tests that Check expects Object_Not_Found | 1 |
 | Negative / Create | `negative/create/feature_not_supported` | Tests that Create rejects an unsupported algorithm (Blowfish) with Feature_Not_Supported, listed in the KMIP 2.1 Create error table | 1 |
 | Negative / Create | `negative/create/invalid_attribute` | Tests that Create rejects an attribute that does not apply to the requested object type (Cryptographic Domain Parameters on a Symmetric Key, KMIP 2.1 §4.14) with Invalid_Attribute | 1 |
@@ -405,7 +410,9 @@ replays the steps sequentially.
 | Negative / Protocol | `negative/create_split_key_object_type_mismatch` | A CreateSplitKey request whose Object Type is neither Split Key nor the type of the key to split fails with Invalid_Object_Type (KMIP 2.1 Table 195) | 2 |
 | Negative / Protocol | `negative/create_split_key_parts_less_than_threshold` | A CreateSplitKey request where split_key_parts < split_key_threshold must be rejected. | 3 |
 | Negative / Protocol | `negative/create_split_key_threshold_too_low` | A CreateSplitKey request with split_key_threshold = 1 must be rejected by the server. | 3 |
+| Negative / CryptoParams | `negative/crypto_params/create_chacha20_fips` | A FIPS build refuses to create ChaCha20-Poly1305 and pure ChaCha20 symmetric keys (not FIPS-approved) instead of creating keys that could never be used | 2 |
 | Negative / CryptoParams | `negative/crypto_params/decrypt_wrong_mode` | Tests that decryption fails when using CBC mode to decrypt data that was encrypted with GCM | 3 |
+| Negative / CryptoParams | `negative/crypto_params/encrypt_chacha20_with_aes_key` | Encrypt and Decrypt naming pure ChaCha20 in their CryptographicParameters are refused on an AES-256 key: pure ChaCha20 runs only under a ChaCha20 key (key-usage separation, and the IV Length lock only covers ChaCha20 keys) | 3 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_chacha20_with_gcm_mode` | Documents that ChaCha20Poly1305 key with BlockCipherMode GCM succeeds — server routes to AES-256-GCM since GCM mode overrides the key's algorithm | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_caller_iv_fips` | A FIPS build generates every AES-GCM IV inside the FIPS module (SP 800-38D 9.1, FIPS 140-3 IG C.H) and refuses an IV supplied by the caller | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_invalid_tag_length` | Tests that AES-GCM encryption fails with an invalid authentication tag length | 2 |
@@ -568,6 +575,7 @@ replays the steps sequentially.
 | non-FIPS / GCM-SIV | `non-fips/aes128_gcm_siv_with_explicit_nonce` | Creates an AES-128 key, encrypts with a client-provided 12-byte nonce using AES-GCM-SIV, then decrypts and verifies the plaintext | 3 |
 | non-FIPS / GCM-SIV | `non-fips/aes256_gcm_siv_with_aad` | Creates an AES-256 key, encrypts with additional authenticated data (AAD) using AES-GCM-SIV (server-generated nonce), then decrypts with the same AAD and verifies the plaintext | 3 |
 | non-FIPS / GCM-SIV | `non-fips/aes256_gcm_siv_with_explicit_nonce` | Creates an AES-256 key, encrypts with a client-provided 12-byte nonce using AES-GCM-SIV, then decrypts and verifies the plaintext | 3 |
+| non-FIPS / ChaCha20 | `non-fips/chacha20_12_byte_nonce` | Imports the RFC 8439 §2.4.2 key pinned to IV Length 96, encrypts 64 zero bytes then the RFC plaintext with nonce 000000000000004a00000000 (block 1 onward equals the RFC ciphertext) and decrypts it; then encrypts and decrypts with a 12-byte non-zero-prefix nonce on an unpinned ChaCha20 key | 6 |
 | non-FIPS / Poly1305 | `non-fips/chacha20_poly1305_with_aad` | Creates a ChaCha20-Poly1305 key, encrypts with additional authenticated data (AAD) using AEAD mode (server-generated nonce), then decrypts with the same AAD and verifies the plaintext | 3 |
 | non-FIPS / Poly1305 | `non-fips/chacha20_poly1305_with_explicit_nonce` | Creates a ChaCha20-Poly1305 key, encrypts with a client-provided 12-byte nonce using AEAD mode, then decrypts and verifies the plaintext | 3 |
 | non-FIPS / ChaCha20 | `non-fips/chacha20_server_generated_nonce` | Creates a ChaCha20 key, encrypts without specifying a nonce (server generates an 8-byte nonce), captures the nonce from the response, then decrypts and verifies the plaintext | 3 |

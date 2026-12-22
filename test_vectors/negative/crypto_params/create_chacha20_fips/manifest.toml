@@ -1,0 +1,17 @@
+name = "Negative (FIPS): Create ChaCha20-Poly1305 And ChaCha20 Keys"
+description = "A FIPS build refuses to create ChaCha20-Poly1305 and pure ChaCha20 symmetric keys (not FIPS-approved) instead of creating keys that could never be used"
+fips_only = true
+
+[[steps]]
+operation = "Create"
+request = "step1_create_chacha20_poly1305.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "ChaCha20-Poly1305 is not available in FIPS mode"
+
+[[steps]]
+operation = "Create"
+request = "step2_create_chacha20.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "ChaCha20 is not available in FIPS mode"

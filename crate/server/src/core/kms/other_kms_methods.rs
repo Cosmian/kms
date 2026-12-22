@@ -28,6 +28,8 @@ use zeroize::Zeroizing;
 
 #[cfg(feature = "non-fips")]
 use crate::core::cover_crypt::create_user_decryption_key;
+#[cfg(not(feature = "non-fips"))]
+use crate::core::operations::chacha20_not_in_fips;
 use crate::{
     core::{
         KMS,
@@ -215,14 +217,8 @@ impl KMS {
             )
         })?;
 
-        // FPE-FF1 is a non-standard extension not approved for FIPS mode.
-        // Reject it explicitly so that FIPS-mode clients receive a clear error
-        // instead of silently creating a key that can never be used for encryption.
-        #[cfg(not(feature = "non-fips"))]
-        if *cryptographic_algorithm == CryptographicAlgorithm::FPE_FF1 {
-            return Err(KmsError::NotSupported(
-                "FPE_FF1 key creation is not supported in FIPS mode".to_owned(),
-            ));
+        if let Some(error) = fips_create_refusal(*cryptographic_algorithm) {
+            return Err(error);
         }
 
         match cryptographic_algorithm {
@@ -663,6 +659,77 @@ impl KMS {
         if let Some(metrics) = &self.metrics {
             metrics.record_kmip_operation(op_name, user, outcome);
             metrics.record_kmip_operation_duration(op_name, op_start.elapsed().as_secs_f64());
+        }
+    }
+}
+
+/// FPE-FF1, `ChaCha20` and `ChaCha20-Poly1305` are not approved in FIPS mode: refuse creating a
+/// key that could never be used, with a clear error.
+#[cfg(not(feature = "non-fips"))]
+fn fips_create_refusal(algorithm: CryptographicAlgorithm) -> Option<KmsError> {
+    match algorithm {
+        CryptographicAlgorithm::FPE_FF1 => Some(KmsError::NotSupported(
+            "FPE_FF1 key creation is not supported in FIPS mode".to_owned(),
+        )),
+        CryptographicAlgorithm::ChaCha20 => Some(chacha20_not_in_fips()),
+        CryptographicAlgorithm::ChaCha20Poly1305 => Some(KmsError::Kmip21Error(
+            ErrorReason::Unsupported_Cryptographic_Parameters,
+            "ChaCha20-Poly1305 is not available in FIPS mode".to_owned(),
+        )),
+        _ => None,
+    }
+}
+
+/// Every symmetric algorithm may be created in a non-FIPS build.
+#[cfg(feature = "non-fips")]
+const fn fips_create_refusal(_algorithm: CryptographicAlgorithm) -> Option<KmsError> {
+    None
+}
+
+#[cfg(test)]
+#[cfg(not(feature = "non-fips"))]
+mod fips_tests {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::ErrorReason,
+        kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_types::CryptographicAlgorithm,
+            requests::symmetric_key_create_request,
+        },
+    };
+
+    use crate::{error::KmsError, middlewares::UserId, tests::test_utils::test_kms};
+
+    #[tokio::test]
+    async fn test_fips_create_chacha20_refused() {
+        let kms = test_kms().await.unwrap();
+        for (algorithm, expected) in [
+            (
+                CryptographicAlgorithm::ChaCha20,
+                "ChaCha20 is not available in FIPS mode",
+            ),
+            (
+                CryptographicAlgorithm::ChaCha20Poly1305,
+                "ChaCha20-Poly1305 is not available in FIPS mode",
+            ),
+        ] {
+            let create = symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                algorithm,
+                EMPTY_TAGS,
+                false,
+                None,
+            )
+            .unwrap();
+            match kms.create(create, &UserId::from("user")).await {
+                Err(KmsError::Kmip21Error(
+                    ErrorReason::Unsupported_Cryptographic_Parameters,
+                    message,
+                )) => assert_eq!(message, expected),
+                other => panic!("expected Unsupported_Cryptographic_Parameters, got {other:?}"),
+            }
         }
     }
 }

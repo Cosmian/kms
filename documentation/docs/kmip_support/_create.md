@@ -25,6 +25,8 @@ Any other value, including 192, returns `Invalid_Attribute_Value`. KMIP Profiles
 an extension (see the [deviations](./support.md#deviations-from-the-kmip-specification)).
 
 A request that breaches the server constraints (see Set Constraints) returns `Constraint_Violation`.
+In FIPS mode, a ChaCha20 symmetric key returns `Unsupported_Cryptographic_Parameters` ("ChaCha20 is not available in
+FIPS mode"), and a ChaCha20-Poly1305 key returns it too ("ChaCha20-Poly1305 is not available in FIPS mode").
 
 ## Example - Symmetric Key
 

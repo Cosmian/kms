@@ -116,6 +116,7 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     let attributes =
         object.setup_with_lifecycle(request.object_type, request.attributes.activation_date)?;
     let mut attributes = attributes;
+    super::attributes::policy::check_chacha20_iv_length_valid(&object, &attributes)?;
 
     // The server SHALL create the AlwaysSensitive attribute at creation time
     // (KMIP 2.1 §4.3): it is True iff the object is created Sensitive.

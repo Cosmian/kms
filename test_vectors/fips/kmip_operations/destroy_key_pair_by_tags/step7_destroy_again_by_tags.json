@@ -1,0 +1,15 @@
+{
+  "tag": "Destroy",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "[\"{{tag_id}}\"]"
+    },
+    {
+      "tag": "Cascade",
+      "type": "Boolean",
+      "value": true
+    }
+  ]
+}

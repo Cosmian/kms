@@ -1,0 +1,27 @@
+[package]
+name = "cosmian_kms_python"
+version.workspace = true
+authors.workspace = true
+categories.workspace = true
+edition.workspace = true
+keywords = ["python", "kms", "cosmian", "pyo3"]
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Python bindings (cosmian_kms) of the Cosmian KMS Rust client, built with maturin"
+
+[lints]
+workspace = true
+
+[lib]
+name = "cosmian_kms"
+crate-type = ["cdylib"]
+# doc test linking as a separate binary is extremely slow
+doctest = false
+
+[dependencies]
+ckms = { workspace = true }
+cosmian_kms_client = { workspace = true }
+pyo3 = { workspace = true, features = ["abi3-py39", "generate-import-lib"] }
+pyo3-async-runtimes = { workspace = true }
+serde_json = { workspace = true }
