@@ -149,7 +149,10 @@ pub(super) async fn concurrent_creates_are_all_located<DB: ObjectsStore>(db: &DB
         futures::future::join_all((0..32).map(|_| create(db, &owner, filter.clone()))),
         create_dup()
     );
-    crate::db_ensure!(duplicate.is_err(), "duplicate UID '{dup_uid}' accepted");
+    crate::db_ensure!(
+        matches!(&duplicate, Err(e) if e.to_string().contains("already exist")),
+        "duplicate UID '{dup_uid}' not rejected as existing: {duplicate:?}"
+    );
     let created = created.into_iter().collect::<DbResult<HashSet<String>>>()?;
     crate::db_ensure!(created.len() == 32, "{} objects created", created.len());
     let found = locate(db, &owner, &filter, vec![]).await?;

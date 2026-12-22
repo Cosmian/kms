@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, OnceLock, PoisonError,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
 };
 
@@ -453,38 +453,28 @@ impl SqlitePool {
             queue.len() == 1
         };
         if leader {
+            let conn = Arc::clone(&self.writer.0);
             let queue = Arc::clone(&self.write_queue);
-            let ran = Arc::new(AtomicBool::new(false));
-            let ran_in_writer = Arc::clone(&ran);
-            let drained = self
-                .writer
-                .call(move |c: &mut rusqlite::Connection| -> DbResult<()> {
-                    ran_in_writer.store(true, Ordering::Relaxed);
-                    commit_group(c, &queue);
-                    Ok(())
-                })
-                .await;
-            if let Err(e) = &drained
-                && !ran.load(Ordering::Relaxed)
-            {
-                // the writer never ran the group (poisoned, shut down): fail it rather than strand
-                // it without a leader
-                let writes = std::mem::take(
-                    &mut *self
-                        .write_queue
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner),
-                );
-                for write in writes {
-                    write
-                        .done
-                        .send(Err(DbError::DatabaseError(e.to_string())))
-                        .ok();
+            // the blocking task drains the queue on every path, even if this caller is dropped
+            tokio::task::spawn_blocking(move || match conn.lock() {
+                Ok(mut c) => commit_group(&mut c, &queue),
+                Err(e) => {
+                    let msg = format!("sqlite connection poisoned: {e}");
+                    let writes =
+                        std::mem::take(&mut *queue.lock().unwrap_or_else(PoisonError::into_inner));
+                    for write in writes {
+                        write
+                            .done
+                            .send(Err(DbError::DatabaseError(msg.clone())))
+                            .ok();
+                    }
                 }
-            }
+            })
+            .await
+            .map_err(|e| DbError::DatabaseError(format!("sqlite task failed: {e}")))?;
         }
-        result.await.map_err(|_| {
-            DbError::DatabaseError("sqlite group commit dropped the write".to_owned())
+        result.await.map_err(|e| {
+            DbError::DatabaseError(format!("sqlite group commit dropped the write: {e}"))
         })?
     }
 
