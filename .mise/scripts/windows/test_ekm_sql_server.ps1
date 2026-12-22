@@ -40,7 +40,7 @@ $KMS_PORT = 9998
 $FEATURES = "non-fips"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $KmsExe = Join-Path $RepoRoot "target\debug\cosmian_kms.exe"
-$KmsConfig = Join-Path $RepoRoot "test_data\configs\server\test\ekm_sql_server_mtls.toml"
+$KmsConfig = Join-Path $RepoRoot "test_configs\server\test\ekm_sql_server_mtls.toml"
 $ClientCert = Join-Path $RepoRoot "test_data\certificates\client_server\user\user.client.acme.com.crt"
 $ClientKey = Join-Path $RepoRoot "test_data\certificates\client_server\user\user.client.acme.com.key"
 
