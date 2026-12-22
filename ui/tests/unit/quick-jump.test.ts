@@ -1,7 +1,14 @@
 import { describe, expect, test } from "vitest";
 
 import type { MenuItem } from "../../src/menuItems";
-import { buildQuickJumpEntries, isQuickJumpHotkey, normalizeSearchText, searchQuickJump } from "../../src/utils/quickJump";
+import {
+    buildQuickJumpEntries,
+    isQuickJumpHotkey,
+    matchRanges,
+    normalizeSearchText,
+    queryTokens,
+    searchQuickJump,
+} from "../../src/utils/quickJump";
 
 const MENU: MenuItem[] = [
     { key: "locate", label: "Locate" },
@@ -184,5 +191,49 @@ describe("isQuickJumpHotkey", () => {
         expect(isQuickJumpHotkey(press({ key: "k", code: "KeyV" }), false)).toBe(true);
         // A Latin letter on the physical K position (Dvorak "v") is not K.
         expect(isQuickJumpHotkey(press({ key: "v", code: "KeyK" }), false)).toBe(false);
+    });
+});
+
+describe("matchRanges", () => {
+    const slices = (text: string, query: string) => matchRanges(text, queryTokens(query)).map(([start, end]) => text.slice(start, end));
+
+    test("marks the typed text wherever it shows, even the whole label or inside a word", () => {
+        expect(slices("Elliptic Curve › Keys", "Ellip")).toEqual(["Ellip"]);
+        expect(slices("Hyperscalers › AWS", "aws")).toEqual(["AWS"]);
+        expect(slices("Import", "import")).toEqual(["Import"]);
+        expect(slices("Encrypt", "cryp")).toEqual(["cryp"]);
+    });
+
+    test("prefers the occurrence at a word start, as the ranking does", () => {
+        expect(matchRanges("Recertify certs", ["cert"])).toEqual([[10, 14]]);
+    });
+
+    test("maps folded matches back to accented text, combining accents included", () => {
+        expect(slices("Générer une clé", "generer cle")).toEqual(["Générer", "clé"]);
+        const decomposed = "Ge\u0301ne\u0301rer";
+        expect(slices(decomposed, "gen")).toEqual(["Ge\u0301n"]);
+        expect(slices(decomposed, "genere")).toEqual(["Ge\u0301ne\u0301re"]);
+    });
+
+    test("folds like the search: whole-string lowercase, astral letters, empty tokens", () => {
+        // Word-final capital sigma lowercases to "ς" only in context, as the search folds it.
+        expect(slices("ΟΣ", "ΟΣ")).toEqual(["ΟΣ"]);
+        // "b" right after the astral letter 𝐀 (two UTF-16 units) is inside a word: the word start is the second "b".
+        expect(matchRanges("𝐀bc bc", ["b"])).toEqual([[5, 6]]);
+        expect(matchRanges("Keys", [""])).toEqual([]);
+    });
+
+    test("merges overlapping tokens and keeps separate ones apart", () => {
+        expect(matchRanges("Keys", ["key", "keys"])).toEqual([[0, 4]]);
+        expect(matchRanges("Symmetric › Keys", ["keys", "sym"])).toEqual([
+            [0, 3],
+            [12, 16],
+        ]);
+    });
+
+    test("marks nothing for a hidden match, an empty query or an empty text", () => {
+        expect(matchRanges("Encapsulate", queryTokens("ml-kem"))).toEqual([]);
+        expect(matchRanges("Encrypt", queryTokens("   "))).toEqual([]);
+        expect(matchRanges("", ["a"])).toEqual([]);
     });
 });

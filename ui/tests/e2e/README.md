@@ -50,8 +50,9 @@ field of `/server-info`, so they run against any server variant.
 
 ```mermaid
 graph LR
-    A[Ctrl+K or header button] --> B[Dialog opens, search field focused]
+    A[Ctrl+K or header button] --> B[Dialog opens, search field focused within 250 ms]
     B --> C[Type a tool, algorithm alias or CSR]
+    C --> K[Typed text highlighted in the results]
     C --> D[Enter or click opens the page]
     B --> E[Escape or Ctrl+K closes without navigating]
     C --> F[No match shows the empty state]

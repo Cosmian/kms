@@ -53,6 +53,12 @@ test.describe("Quick jump dialog", () => {
         await expect(input(page)).toBeFocused();
     });
 
+    test("the typed text is highlighted where it matched", async ({ page }) => {
+        await openFromKeyboard(page);
+        await input(page).fill("AWS");
+        await expect(page.getByTestId("quick-jump-option-aws/import-kek").getByTestId("quick-jump-match")).toHaveText("AWS");
+    });
+
     test("typing a tool name and pressing Enter opens that page", async ({ page }) => {
         await openFromKeyboard(page);
         await input(page).fill("csr");

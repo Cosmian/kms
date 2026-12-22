@@ -6,7 +6,16 @@ import { useNavigate } from "react-router-dom";
 import { useBranding } from "../../contexts/useBranding";
 import { MenuItem, getMenuItems, isCreateOrImportItem } from "../../menuItems";
 import type { UiFeatures } from "../../utils/uiConfig";
-import { QUICK_JUMP_MAX_RESULTS, buildQuickJumpEntries, isApplePlatform, isQuickJumpHotkey, searchQuickJump } from "../../utils/quickJump";
+import {
+    QUICK_JUMP_MAX_RESULTS,
+    buildQuickJumpEntries,
+    isApplePlatform,
+    isQuickJumpHotkey,
+    matchRanges,
+    queryTokens,
+    searchQuickJump,
+    type MatchRange,
+} from "../../utils/quickJump";
 
 type QuickJumpProps = {
     isFips: boolean;
@@ -21,6 +30,23 @@ type PanelProps = QuickJumpProps & {
 
 const KBD_CLASS =
     "inline-flex min-w-5 items-center justify-center rounded border border-slate-300 bg-white px-1 font-mono text-[11px] font-semibold leading-5 text-slate-600 dark:border-slate-600 dark:bg-[#1c2030] dark:text-slate-300";
+
+/** `text` with its matched parts in bold blue, the VS Code Quick Open convention (bold is the non-color cue). */
+const Highlighted: React.FC<{ text: string; ranges: readonly MatchRange[] }> = ({ text, ranges }) => {
+    const parts: React.ReactNode[] = [];
+    let at = 0;
+    for (const [start, end] of ranges) {
+        parts.push(
+            text.slice(at, start),
+            <mark key={start} className="bg-transparent font-bold text-blue-700 dark:text-blue-300" data-testid="quick-jump-match">
+                {text.slice(start, end)}
+            </mark>,
+        );
+        at = end;
+    }
+    parts.push(text.slice(at));
+    return <>{parts}</>;
+};
 
 /** Search field and result list. Mounted only while the dialog is open so every opening starts clean. */
 const QuickJumpPanel: React.FC<PanelProps> = ({ isFips, features, hasCreateAccess, inputRef, onClose }) => {
@@ -53,6 +79,7 @@ const QuickJumpPanel: React.FC<PanelProps> = ({ isFips, features, hasCreateAcces
     }, [branding.enableCovercrypt, branding.pqcLabel, features, hasCreateAccess, isFips, tMenu]);
 
     const { entries: results, total } = useMemo(() => searchQuickJump(entries, query), [entries, query]);
+    const tokens = useMemo(() => queryTokens(query), [query]);
     // The entry list can shrink while the dialog is open (late features or create-right answers).
     const activeIndex = Math.min(selectedIndex, Math.max(results.length - 1, 0));
     const optionId = (index: number) => `${listId}-option-${index}`;
@@ -144,9 +171,14 @@ const QuickJumpPanel: React.FC<PanelProps> = ({ isFips, features, hasCreateAcces
                                 }`}
                                 data-testid={`quick-jump-option-${entry.key}`}
                             >
-                                <span className="font-semibold">{entry.label}</span>
+                                <span className="font-medium">
+                                    <Highlighted text={entry.label} ranges={matchRanges(entry.label, tokens)} />
+                                </span>
+                                {/* Gray fails 4.5:1 on the tinted active row: the breadcrumb takes the label color there. */}
                                 {entry.breadcrumb && (
-                                    <span className="truncate text-xs text-slate-500 dark:text-slate-400">{entry.breadcrumb}</span>
+                                    <span className={`truncate text-xs ${active ? "" : "text-slate-500 dark:text-slate-400"}`}>
+                                        <Highlighted text={entry.breadcrumb} ranges={matchRanges(entry.breadcrumb, tokens)} />
+                                    </span>
                                 )}
                             </li>
                         );

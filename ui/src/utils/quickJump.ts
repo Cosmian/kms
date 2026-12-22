@@ -140,6 +140,11 @@ function scoreToken(entry: QuickJumpEntry, token: string): number {
     return best;
 }
 
+/** The query split into folded tokens, as the search matches them. */
+export function queryTokens(query: string): string[] {
+    return normalizeSearchText(query).split(/\s+/).filter(Boolean);
+}
+
 /**
  * Ranks `entries` for `query`. Every whitespace-separated token must match somewhere
  * (accent- and case-insensitive); a match at a word start beats one inside a word, and the label
@@ -147,7 +152,7 @@ function scoreToken(entry: QuickJumpEntry, token: string): number {
  * (entries without breadcrumb), a short starting point rather than hundreds of nested actions.
  */
 export function searchQuickJump(entries: readonly QuickJumpEntry[], query: string, limit = QUICK_JUMP_MAX_RESULTS): QuickJumpResults {
-    const tokens = normalizeSearchText(query).split(/\s+/).filter(Boolean);
+    const tokens = queryTokens(query);
     if (tokens.length === 0) {
         const topLevel = entries.filter((entry) => entry.breadcrumb === "");
         const start = topLevel.length > 0 ? topLevel : entries;
@@ -169,6 +174,59 @@ export function searchQuickJump(entries: readonly QuickJumpEntry[], query: strin
     // Array.prototype.sort is stable, so equal scores keep the menu order.
     ranked.sort((a, b) => b.score - a.score);
     return { entries: ranked.slice(0, limit).map((r) => r.entry), total: ranked.length };
+}
+
+/** `[start, end)` of a displayed string, in UTF-16 units. */
+export type MatchRange = readonly [start: number, end: number];
+
+/**
+ * Folds `text` exactly like {@link normalizeSearchText} and keeps for every folded unit the bounds
+ * of the displayed character it comes from, so a match found in the folded text can be shown on
+ * the displayed one ("gen" on "Gén" of "Générer").
+ */
+function foldWithBounds(text: string): { folded: string; starts: number[]; ends: number[] } {
+    let stripped = "";
+    const starts: number[] = [];
+    const ends: number[] = [];
+    let at = 0;
+    for (const char of text) {
+        const piece = char.normalize("NFD").replace(/\p{M}/gu, "");
+        // A combining accent folds to nothing: it stays with the letter before it.
+        if (piece === "" && ends.length > 0) ends[ends.length - 1] = at + char.length;
+        for (let i = 0; i < piece.length; i++) {
+            starts.push(at);
+            ends.push(at + char.length);
+        }
+        stripped += piece;
+        at += char.length;
+    }
+    // Lowercased as a whole, like the search (final sigma); without accents it keeps its length.
+    return { folded: stripped.toLowerCase(), starts, ends };
+}
+
+function mergeRanges(ranges: MatchRange[]): MatchRange[] {
+    const merged: [number, number][] = [];
+    for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {
+        const last = merged[merged.length - 1];
+        if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+        else merged.push([start, end]);
+    }
+    return merged;
+}
+
+/**
+ * The parts of a displayed `text` (a label or a breadcrumb) that match the query `tokens`: for
+ * every token, its first occurrence at a word start, else its first occurrence, as the ranking
+ * counts it. Tokens matched only by hidden text (route key, aliases, English labels) show nothing.
+ */
+export function matchRanges(text: string, tokens: readonly string[]): MatchRange[] {
+    const { folded, starts, ends } = foldWithBounds(text);
+    const ranges: MatchRange[] = [];
+    for (const token of tokens) {
+        const at = findToken(folded, token);
+        if (at !== -1) ranges.push([starts[at], ends[at + token.length - 1]]);
+    }
+    return mergeRanges(ranges);
 }
 
 interface HotkeyEvent {

@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import React, { useState } from "react";
 import { useLocation } from "react-router-dom";
 import { describe, expect, test } from "vitest";
@@ -191,6 +191,27 @@ describe("QuickJump", () => {
         fireEvent.keyDown(input, { key: "Enter" });
         const target = last.getAttribute("data-testid")?.replace("quick-jump-option-", "");
         await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(`/${target}`));
+    });
+
+    test("highlights the typed text in the label or the breadcrumb, and nothing for a hidden match", async () => {
+        renderQuickJump();
+        const input = await openWithShortcut();
+        const matches = (key: string) =>
+            within(screen.getByTestId(`quick-jump-option-${key}`))
+                .queryAllByTestId("quick-jump-match")
+                .map((mark) => mark.textContent);
+
+        type(input, "ellip");
+        await screen.findByTestId("quick-jump-option-ec/keys/create");
+        expect(matches("ec/keys/create")).toEqual(["Ellip"]);
+
+        type(input, "import");
+        await screen.findByTestId("quick-jump-option-sym/keys/import");
+        expect(matches("sym/keys/import")).toEqual(["Import"]);
+
+        type(input, "ml-kem");
+        await screen.findByTestId("quick-jump-option-pqc/encapsulate");
+        expect(matches("pqc/encapsulate")).toEqual([]);
     });
 
     test("removes the global shortcut listener when unmounted", async () => {
