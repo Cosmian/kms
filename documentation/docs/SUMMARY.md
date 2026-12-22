@@ -91,7 +91,7 @@
     - [Device enrollment](use_cases/pki-enrollment.md)
       - [EST (RFC 7030)](use_cases/pki-enrollment-est.md)
       - [SCEP (RFC 8894)](use_cases/pki-enrollment-scep.md)
-  - [Integrations]()
+  - [Integrations](integrations/index.md)
     - [API Overview & Security]()
       - [API Endpoints](integrations/api.md)
       - [OpenAPI Specification and Swagger UI](integrations/openapi.md)
