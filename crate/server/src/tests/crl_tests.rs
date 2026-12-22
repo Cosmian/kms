@@ -49,7 +49,9 @@ use crate::{
     core::{KMS, operations::generate_crl::get_cached_crl},
     middlewares::UserId,
     result::KResult,
-    tests::test_utils::{https_clap_config_opts, setup_app, test_kms, test_kms_with_config},
+    tests::test_utils::{
+        https_clap_config, https_clap_config_opts, setup_app, test_kms, test_kms_with_config,
+    },
 };
 
 trait TestUserIdExt {
@@ -233,6 +235,15 @@ fn big_uint_to_u64(n: &x509_parser::num_bigint::BigUint) -> u64 {
     u64::from_be_bytes(arr)
 }
 
+/// Return the CRL Number extension of a DER-encoded CRL.
+fn crl_number(der: &[u8]) -> u64 {
+    let (_, crl) = CertificateRevocationList::from_der(der).expect("parse CRL");
+    big_uint_to_u64(
+        crl.crl_number()
+            .expect("CRL Number extension must be present"),
+    )
+}
+
 /// Parse DER CRL with `x509_parser` and return the serial numbers of revoked entries.
 pub(crate) fn revoked_serials(crl_der: &[u8]) -> Vec<Vec<u8>> {
     let (_, parsed) = CertificateRevocationList::from_der(crl_der).expect("parse CRL DER");
@@ -370,16 +381,8 @@ async fn test_crl_number_strictly_increases() -> KResult<()> {
     let crl_der_1 = generate_crl_der(&kms, &owner, &ca_id).await;
     let crl_der_2 = generate_crl_der(&kms, &owner, &ca_id).await;
 
-    let parse_crl_number = |der: &[u8]| -> u64 {
-        let (_, crl) = CertificateRevocationList::from_der(der).expect("parse CRL");
-        big_uint_to_u64(
-            crl.crl_number()
-                .expect("CRL Number extension must be present"),
-        )
-    };
-
-    let n1 = parse_crl_number(&crl_der_1);
-    let n2 = parse_crl_number(&crl_der_2);
+    let n1 = crl_number(&crl_der_1);
+    let n2 = crl_number(&crl_der_2);
     assert!(
         n2 > n1,
         "CRL Number must be strictly greater on each successive call ({n1} ≥ {n2})"
@@ -716,6 +719,46 @@ async fn test_crl_number_monotonicity_seed_exceeds_db_max() -> KResult<()> {
         seed > db_max,
         "CRL counter seed {seed} must be > DB max {db_max} (RFC 5280 §5.2.3 non-regression)"
     );
+    Ok(())
+}
+
+/// Two KMS instances sharing one database (cluster nodes, or the old and new leader of a
+/// multi-region setup) must never issue a CRL Number lower than one already stored
+/// (RFC 5280 §5.2.3, issue #1760). B starts after A, so B's startup seed is ≥ A's: without
+/// reading the database max at each generation, A would number below B.
+#[tokio::test]
+async fn test_crl_number_increases_across_instances_sharing_database() -> KResult<()> {
+    let conf_a = https_clap_config();
+    let sqlite_path = conf_a.db.sqlite_path.clone();
+    let kms_a = test_kms_with_config(conf_a).await?;
+    let mut conf_b = https_clap_config();
+    conf_b.db.sqlite_path = sqlite_path;
+    let kms_b = test_kms_with_config(conf_b).await?;
+
+    let owner = UserId::new("crl_owner");
+    let (ca1, _) = certify(&kms_a, &owner, "Shared DB CA 1", None, None, CA_EXT).await?;
+    let (ca2, _) = certify(&kms_a, &owner, "Shared DB CA 2", None, None, CA_EXT).await?;
+
+    // B, A, B, A alternate between nodes; A, A checks the node's own counter stays ahead of
+    // the database; B on CA2 then A on CA1 checks numbering across issuers never goes back.
+    let steps = [
+        (&kms_b, &ca1),
+        (&kms_a, &ca1),
+        (&kms_b, &ca1),
+        (&kms_a, &ca1),
+        (&kms_a, &ca1),
+        (&kms_b, &ca2),
+        (&kms_a, &ca1),
+    ];
+    let mut previous = 0;
+    for (i, (kms, ca)) in steps.into_iter().enumerate() {
+        let n = crl_number(&generate_crl_der(kms, &owner, ca).await);
+        assert!(
+            n > previous,
+            "step {i}: CRL Number {n} must be greater than the previous one {previous}"
+        );
+        previous = n;
+    }
     Ok(())
 }
 

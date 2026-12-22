@@ -1,13 +1,14 @@
 ---
 name: 'Test Configuration Fixtures'
-description: 'Never write partial KMS or Auth Verifier configs; reuse or add complete fixtures in the test_data submodule'
-applyTo: '**/*.sh, .mise/**, crate/test_kms_server/**/*.rs, crate/**/tests/**/*.rs, crate/server/src/config/**/*.rs, test_data/configs/**, test_data/spire/config/**'
+description: 'Never write partial KMS or Auth Verifier configs; reuse or add complete fixtures under test_configs/'
+applyTo: '**/*.sh, .mise/**, crate/test_kms_server/**/*.rs, crate/**/tests/**/*.rs, crate/server/src/config/**/*.rs, test_configs/**, test_data/spire/config/**'
 ---
 
 # Test configuration fixtures
 
 A KMS server config (`kms.toml`), an Auth Verifier config (`auth_verifier.toml`) or a `ckms` client
-config used by a test, script or smoke run is a **complete file in the `test_data` submodule**.
+config used by a test, script or smoke run is a **complete file under `test_configs/`** in this
+repository (SPIRE harness configs: `test_data/spire/config/`).
 Never assemble one from fragments.
 
 ## What counts as partial (forbidden)
@@ -16,7 +17,7 @@ Never assemble one from fragments.
   to a config (`[audit]`, `[ocsp]`, `[auth_verifier]`, …).
 - A Rust string literal, `format!`, or `toml::to_string` that builds TOML sections for a KMS /
   Auth Verifier / ckms config.
-- `sed` / copy of a config that lives outside `test_data` (e.g. `authentication/server/auth_verifier.dev.toml`).
+- `sed` / copy of a config that lives outside `test_configs/` (e.g. `authentication/server/auth_verifier.dev.toml`).
 - New callers of `kms_write_config` (`.mise/lib/kms_server.sh`) or its "extra TOML lines" arguments.
 - An `[auth_verifier]` section without its matching Auth Verifier fixture, or vice versa.
 
@@ -26,30 +27,30 @@ Legacy offenders exist. Do not add new ones; when you touch a file that has one,
 
 | Config | Location |
 |---|---|
-| KMS server | `test_data/configs/server/{auth,db,hsm,rbac,tls,test}/<name>.toml` |
-| Auth Verifier | `test_data/configs/auth_verifier/<name>.toml` |
-| `ckms` client | `test_data/configs/client/<name>.toml` |
+| KMS server | `test_configs/server/{auth,db,hsm,rbac,tls,test}/<name>.toml` |
+| Auth Verifier | `test_configs/auth_verifier/<name>.toml` |
+| `ckms` client | `test_configs/client/<name>.toml` |
 | SPIRE harness (Docker-coupled) | `test_data/spire/config/` |
 | Negative / malformed configs | same directories (precedent: `client/bad.toml`) |
 
 ## 1. Reuse first
 
 ```bash
-ls test_data/configs/server/* test_data/configs/auth_verifier test_data/spire/config
-grep -rln '\[auth_verifier\]' test_data          # fixtures that already wire an Auth Verifier
+ls test_configs/server/* test_configs/auth_verifier test_data/spire/config
+grep -rln '\[auth_verifier\]' test_configs       # fixtures that already wire an Auth Verifier
 ```
 
 Load by path, never by copy-paste:
 
 - Rust server tests: `test_kms_server::test_config_path("auth/auth_verifier.toml")` (`hsm_config_path` for `hsm/`).
 - Rust `ckms` tests: `load_client_config("<template>.toml", ctx)` in `crate/clients/ckms/src/tests/utils/config.rs`.
-- Shell: `"${REPO_ROOT}/test_data/configs/server/<area>/<name>.toml"`.
+- Shell: `"${REPO_ROOT}/test_configs/server/<area>/<name>.toml"`.
 
 ## 2. Create a fixture only when none fits
 
 1. Start from a whole existing fixture (closest scenario); for Auth Verifier use
-   `test_data/spire/config/auth_verifier.toml` or `test_data/configs/auth_verifier/test_auth_verifier.toml`.
-   If you must import a config from another repo (e.g. `authentication/`), copy it whole into `test_data` first.
+   `test_data/spire/config/auth_verifier.toml` or `test_configs/auth_verifier/test_auth_verifier.toml`.
+   If you must import a config from another repo (e.g. `authentication/`), copy it whole into `test_configs/` first.
 2. Complete for the scenario: every section the scenario exercises, on **both** sides of a pair.
    Auth Verifier needs `host_name`, `host_port`, `[tls_params]`, `[session_jwt_params]`, `[database_params]`.
    KMS needs `[http]`, `[db]` plus feature sections.
@@ -57,7 +58,7 @@ Load by path, never by copy-paste:
    set `auth_verifier_realm` whenever the Web UI login is exercised (`ui_login_enabled()` needs url **and** realm);
    `auth_verifier_accept_invalid_certs = true` only in test fixtures. Name the pair in both headers.
 4. Header comment: purpose, bound port, which test/script loads it, paired fixture.
-5. Unique port: `grep -rn 'port *= *<N>' test_data/configs test_data/spire/config` must return only your file.
+5. Unique port: `grep -rn 'port *= *<N>' test_configs test_data/spire/config` must return only your file.
 6. Cert/key/DB paths: repo-root-relative paths to material already in `test_data` (`test_data/certificates`,
    `test_data/spire/certs`); run the process with cwd = repo root, or resolve to absolute in Rust.
 
@@ -69,26 +70,27 @@ Copy the **complete** fixture to a temp file and substitute scalar **values of k
 ```bash
 # set_toml_value from .mise/lib/common.sh fails when the key is absent.
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
-cp "${REPO_ROOT}/test_data/configs/auth_verifier/<name>.toml" "${WORK_DIR}/auth_verifier.toml"
+cp "${REPO_ROOT}/test_configs/auth_verifier/<name>.toml" "${WORK_DIR}/auth_verifier.toml"
 set_toml_value "${WORK_DIR}/auth_verifier.toml" host_port "${AUTH_PORT}"
 ```
 
 Rust: parse the fixture into its typed struct, patch fields, write to `std::env::temp_dir()` — exactly like `load_client_config`.
 A needed variation that is not a scalar value ⇒ it is a new fixture (section 2), not a patch.
 
-## 4. Submodule workflow
+## 4. Committing the fixture
 
-`test_data` is a separate repo (`Cosmian/test_data`). Commit the fixture **inside `test_data/` first**
-(never leave it untracked/uncommitted — CI checks out the pinned gitlink), then commit the gitlink bump in
-the parent repo as its own commit in the same PR (sync rule 4.19 applies to the bump). Never force-push.
+Fixtures under `test_configs/` are plain files of this repository: commit them with the code that uses them.
+Only SPIRE configs (`test_data/spire/config/`) live in the `test_data` submodule (`Cosmian/test_data`): commit
+those **inside `test_data/` first** (CI checks out the pinned gitlink), then the gitlink bump in the parent repo
+as its own commit in the same PR (sync rule 4.19 applies to the bump). Never force-push.
 
 ## 5. Verify the fixture with the real binary
 
 ```bash
 # KMS fixture — unknown/misspelled keys make the server refuse to start
-cargo run -p cosmian_kms_server --bin cosmian_kms -- --config test_data/configs/server/<area>/<name>.toml
+cargo run -p cosmian_kms_server --bin cosmian_kms -- --config test_configs/server/<area>/<name>.toml
 # Auth Verifier fixture — from the repo root; build: cargo build --manifest-path authentication/Cargo.toml --bin auth_verifier
-authentication/target/debug/auth_verifier test_data/configs/auth_verifier/<name>.toml &
+authentication/target/debug/auth_verifier test_configs/auth_verifier/<name>.toml &
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:<host_port>/.well-known/jwks.json   # expect 200
 ```
 

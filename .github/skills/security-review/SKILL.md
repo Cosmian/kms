@@ -89,7 +89,7 @@ Review each file in `crate/server/src/core/operations/`:
 
 - Scan for `#[cfg(feature = "non-fips")]` usage — verify it is at function/module level, never inline inside function bodies
 - Scan for non-FIPS algorithms (MD5, SHA1, DES, RC4, Blowfish) used outside `#[cfg(feature = "non-fips")]` gates
-- Verify `crate/server/src/start_kms_server.rs` scope registrations for non-FIPS routes are wrapped in `#[cfg(feature = "non-fips")] { ... }`
+- Verify `crate/server/src/start_kms_server.rs` registers non-FIPS routes only in the `non-fips` build, through functions with opposite `#[cfg]` (a `#[cfg(feature = "non-fips")] { ... }` block is a legacy violation of `AGENTS.md` §4)
 - Check that `insecure` feature does not bypass FIPS algorithm enforcement
 
 #### Data Handling
@@ -103,7 +103,7 @@ Review each file in `crate/server/src/core/operations/`:
 
 - Use of deprecated algorithms: MD5, SHA1 for security-sensitive purposes
 - Hardcoded IVs or salts in `crate/crypto/src/`
-- Weak RNG: `rand::thread_rng()` used for key generation instead of `rand::rngs::OsRng`
+- Weak or bypassing RNG: any random byte not drawn from `KmsRng` (`crate/crypto/src/crypto/rng/mod.rs`), e.g. `rand::thread_rng()`, `rand::rngs::OsRng`, `openssl::rand::rand_bytes` (all banned in `clippy.toml`), or an `#[allow]`/`#[expect]` of `clippy::disallowed_methods`/`disallowed_types`
 - OpenSSL provider init: verify production KMS server initialization uses `init_openssl_providers()` in `crate/server/src/openssl_providers.rs` rather than direct provider loads. Test setup is outside this rule.
 
 #### UI / TypeScript
@@ -145,7 +145,7 @@ Critical for Rust `unsafe` blocks and FFI to OpenSSL / PKCS#11 / HSM libraries:
 
 #### Side-Channel Attacks (CWE-208, CWE-385)
 
-- **Timing attacks**: non-constant-time comparisons of secrets, MACs, or password hashes — search for `==` on `&[u8]` secrets instead of `constant_time_eq`
+- **Timing attacks**: non-constant-time comparisons of secrets, MACs, or password hashes — search for `==` on `&[u8]` secrets instead of `openssl::memcmp::eq` (equal lengths first) or `secrets_equal` (`rust-security.instructions.md` § 1)
 - **Marvin Attack / ROBOT Attack**: RSA PKCS#1 v1.5 decryption with observable error differences (see `RUSTSEC-2023-0071` in `SECURITY.md`)
 - **Lucky13 / CBC padding oracle**: any CBC-mode decryption path where error messages distinguish "bad padding" from "bad MAC"
 - **Cache-timing**: AES table-lookup implementations (should use OpenSSL/AES-NI, not pure-Rust table-based AES)
@@ -265,11 +265,13 @@ For every 🔴 CRITICAL and 🟠 HIGH finding, generate a concrete patch:
 
 > State explicitly: "Review each patch before applying. Nothing has been changed yet."
 
-### Step 9 — Update SECURITY.md for confirmed fixed vulnerabilities
+### Step 9 — Propose SECURITY.md entries for fixed vulnerabilities that shipped
 
-For every 🔴 CRITICAL and 🟠 HIGH finding where the fix is already present in the codebase
-(i.e., the vulnerability existed before and is now resolved), add a new entry to
-`SECURITY.md` under the current year using this format:
+Only for a 🔴 CRITICAL or 🟠 HIGH finding whose fix is already in the codebase **and** whose
+vulnerable code shipped in a tagged release (`git tag --contains <commit that introduced it>`
+lists a `vX.Y.Z` tag). A vulnerability that never shipped gets no entry (`AGENTS.md` §5 step 5).
+Present the entry in the report for human review; do not edit `SECURITY.md` (see Output rules).
+Format:
 
 ```markdown
 #### COSMIAN-<YYYY>-<NNN> — <Short title matching the finding title>
@@ -293,10 +295,10 @@ For every 🔴 CRITICAL and 🟠 HIGH finding where the fix is already present i
 Numbering: read the highest existing `COSMIAN-<YYYY>-NNN` in `SECURITY.md` for the current
 year and increment by 1. If no entry exists for the current year, start at `001`.
 
-Also add the entry to the table of contents and the summary table at the bottom of `SECURITY.md`.
+The entry also needs a row in the table of contents and the summary table at the bottom of `SECURITY.md`.
 
-If the finding is **not yet fixed** (i.e., it is a new finding requiring a patch), do **not**
-add it to `SECURITY.md` yet — it will be added after the fix is merged and verified.
+If the finding is **not yet fixed** (i.e., it is a new finding requiring a patch), propose no
+entry — it is added after the fix is merged and verified.
 
 ### Architectural findings — when to recommend `/threat-model`
 

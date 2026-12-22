@@ -241,7 +241,7 @@ error, not a diagram error).
 
 ```bash
 # Find literal \n inside Mermaid blocks (should return nothing):
-python3 - <<'EOF'
+python3 - $(git ls-files '*.md' ':!documentation/docs') <<'EOF'
 import re, sys
 for path in sys.argv[1:]:
     with open(path) as f:
@@ -253,5 +253,5 @@ for path in sys.argv[1:]:
         if in_mermaid and s.strip() == '```': in_mermaid = False; continue
         if in_mermaid and r'\n' in s:
             print(f"{path}:{i}: {s}")
-EOF documentation/docs/**/*.md
+EOF
 ```

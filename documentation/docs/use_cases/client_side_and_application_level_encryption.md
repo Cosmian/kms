@@ -77,8 +77,10 @@ item 1 length = leb128 encoded length of item 1
 ```
 
 When the server receives an `Encrypt` or `Decrypt` operation and detects the header `0x87 0x87`, it
-attempts to decode the data as a `BulkData` array. If the decoding is unsuccessful, the server
-returns to the standard KMIP protocol (i.e., single item encryption or decryption).
+attempts to decode the data as a `BulkData` array. The decoding succeeds only when the data is
+exactly one complete `BulkData` encoding, with every LEB128 value in its shortest form and no byte
+left after the last item. If the decoding is unsuccessful, the server returns to the standard KMIP
+protocol (i.e., single item encryption or decryption).
 
 If the decoding is successful, the server processes each item in the array as a separate encryption
 or decryption request and re-encodes the results.

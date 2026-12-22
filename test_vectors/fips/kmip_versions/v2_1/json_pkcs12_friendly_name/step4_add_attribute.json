@@ -1,0 +1,20 @@
+{
+  "tag": "AddAttribute",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key_id}}"
+    },
+    {
+      "tag": "NewAttribute",
+      "value": [
+        {
+          "tag": "PKCS_12FriendlyName",
+          "type": "TextString",
+          "value": "added"
+        }
+      ]
+    }
+  ]
+}

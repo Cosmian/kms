@@ -1,0 +1,3 @@
+## Documentation
+
+- AI instructions and skills: corrected 11 high-severity audit findings. Skills no longer prescribe `#[cfg(feature = "non-fips")] { … }` blocks, `rand::rngs::OsRng` or `constant_time_eq`; SECURITY.md entries are proposed only for vulnerabilities that shipped in a release; sensitive data is a finding at any log level; Ed25519 (`EdDSA`) is documented as FIPS-approved (only X25519 OKP keys are non-FIPS); the database-compatibility rules describe the `bootstrap` version check and `MIN_COMPATIBLE_VERSION`; `#[kmip_enum]` needs no extra derives; CONTRIBUTING.md no longer asks contributors to renew Nix hashes.

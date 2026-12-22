@@ -1,5 +1,5 @@
 //! Data-driven JOSE test runner that loads JSON vector files from
-//! `test_data/vectors/jose/` and exercises the REST crypto endpoints.
+//! `test_vectors/jose/` and exercises the REST crypto endpoints.
 //!
 //! The runner auto-discovers all `.json` files in the vectors directory,
 //! provisions keys via `POST /v1/crypto/keys` (dogfooding the new endpoint),
@@ -39,7 +39,7 @@ fn vectors_dir() -> PathBuf {
         .expect("parent of server crate")
         .parent()
         .expect("workspace root")
-        .join("test_data/vectors/jose")
+        .join("test_vectors/jose")
 }
 
 /// Discover all `.json` vector files in the vectors directory.
