@@ -877,7 +877,7 @@ mod mutation_regressions {
             (
                 key.as_slice(),
                 [0; 7].as_slice(),
-                "ChaCha20 nonce must be 8 bytes. Got 7",
+                "ChaCha20 nonce must be 8 or 12 bytes. Got 7",
             ),
         ] {
             assert!(matches!(

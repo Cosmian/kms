@@ -9,6 +9,10 @@ use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::fpe::encr
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::rsa::ckm_rsa_pkcs::ckm_rsa_pkcs_encrypt;
 #[cfg(feature = "non-fips")]
+use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::{
+    CHACHA20_IV_LENGTH, CHACHA20_RFC8439_IV_LENGTH,
+};
+#[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kms_crypto::{
     crypto::cover_crypt::encryption::CoverCryptEncryption,
     reexport::cosmian_cover_crypt::api::Covercrypt,
@@ -315,14 +319,35 @@ pub(super) fn encrypt_bulk(
                         .to_owned(),
                 ));
             }
+            let (key_bytes, cipher) = get_key_and_cipher(request, owm)?;
+            // Key parameters and the nonce prefix length (which bulk decryption reads back) are
+            // the same for every item.
+            let chacha20 = if cipher.is_chacha20() {
+                let stored = chacha20_key_parameters(owm.object(), owm.attributes())?;
+                let prefix =
+                    chacha20_nonce_length(request.cryptographic_parameters.as_ref(), stored, None)?;
+                Some((stored, prefix))
+            } else {
+                None
+            };
             for plaintext in <BulkData as Into<Vec<Zeroizing<Vec<u8>>>>>::into(bulk_data) {
-                let (key_bytes, cipher) = get_key_and_cipher(request, owm)?;
                 let nonce = if cipher.iv_generated_by_module() {
                     ensure_no_caller_gcm_iv(
                         cipher,
                         request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
                     )?;
                     Cow::Borrowed(EMPTY_SLICE)
+                } else if let Some((stored, prefix)) = chacha20 {
+                    let nonce = chacha20_encryption_nonce(request, stored, rng)?.0;
+                    if nonce.len() != prefix {
+                        return Err(KmsError::Kmip21Error(
+                            ErrorReason::Invalid_Field,
+                            format!(
+                                "a bulk ChaCha20 nonce must be {prefix} bytes, as set by IV Length"
+                            ),
+                        ));
+                    }
+                    nonce
                 } else {
                     match request.i_v_counter_nonce.as_deref().map(Vec::as_slice) {
                         Some(n) => Cow::Borrowed(n),
@@ -331,6 +356,7 @@ pub(super) fn encrypt_bulk(
                 };
                 if cipher.nonce_size() > 0
                     && !cipher.iv_generated_by_module()
+                    && !cipher.is_chacha20()
                     && nonce.len() != cipher.nonce_size()
                     && !cipher.allows_variable_nonce()
                 {
@@ -414,6 +440,39 @@ fn request_without_data(request: &Encrypt) -> Encrypt {
     }
 }
 
+/// Encrypt with the FPE-FF1 algorithm.
+#[cfg(feature = "non-fips")]
+fn encrypt_fpe_ff1(owm: &ObjectWithMetadata, request: &Encrypt) -> KResult<EncryptResponse> {
+    let plaintext = request.data.as_ref().ok_or_else(|| {
+        KmsError::InvalidRequest("Encrypt: data to encrypt must be provided".to_owned())
+    })?;
+    let ciphertext = encrypt_fpe(
+        owm.object().key_block()?.key_bytes_ref()?,
+        plaintext,
+        request
+            .authenticated_encryption_additional_data
+            .as_deref()
+            .map(Vec::as_slice),
+        request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
+    )
+    .map_err(|e| KmsError::CryptographicError(format!("FPE encrypt failed: {e}")))?;
+    Ok(EncryptResponse {
+        unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+        data: Some(ciphertext.into()),
+        i_v_counter_nonce: None,
+        correlation_value: request.correlation_value.clone(),
+        authenticated_encryption_tag: None,
+    })
+}
+
+/// FPE-FF1 is not an approved algorithm: refused in FIPS mode.
+#[cfg(not(feature = "non-fips"))]
+fn encrypt_fpe_ff1(_owm: &ObjectWithMetadata, _request: &Encrypt) -> KResult<EncryptResponse> {
+    Err(KmsError::NotSupported(
+        "FPE_FF1 encryption is not supported in FIPS mode".to_owned(),
+    ))
+}
+
 fn encrypt_with_symmetric_key(
     request: &Encrypt,
     owm: &ObjectWithMetadata,
@@ -430,42 +489,20 @@ fn encrypt_with_symmetric_key(
         .or_else(|| key_block.cryptographic_algorithm().copied())
         .unwrap_or(CryptographicAlgorithm::AES);
 
-    #[cfg(not(feature = "non-fips"))]
     if cryptographic_algorithm == CryptographicAlgorithm::FPE_FF1 {
-        return Err(KmsError::NotSupported(
-            "FPE_FF1 encryption is not supported in FIPS mode".to_owned(),
-        ));
-    }
-
-    #[cfg(feature = "non-fips")]
-    if cryptographic_algorithm == CryptographicAlgorithm::FPE_FF1 {
-        let plaintext = request.data.as_ref().ok_or_else(|| {
-            KmsError::InvalidRequest("Encrypt: data to encrypt must be provided".to_owned())
-        })?;
-        let ciphertext = encrypt_fpe(
-            key_block.key_bytes_ref()?,
-            plaintext,
-            request
-                .authenticated_encryption_additional_data
-                .as_deref()
-                .map(Vec::as_slice),
-            request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
-        )
-        .map_err(|e| KmsError::CryptographicError(format!("FPE encrypt failed: {e}")))?;
-        return Ok(EncryptResponse {
-            unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
-            data: Some(ciphertext.into()),
-            i_v_counter_nonce: None,
-            correlation_value: request.correlation_value.clone(),
-            authenticated_encryption_tag: None,
-        });
+        return encrypt_fpe_ff1(owm, request);
     }
     let (key_bytes, aead) = get_key_and_cipher(request, owm)?;
     let plaintext = request.data.as_ref().ok_or_else(|| {
         KmsError::InvalidRequest("Encrypt: data to encrypt must be provided".to_owned())
     })?;
+    let nonce_cp = if aead.is_chacha20() {
+        chacha20_key_parameters(owm.object(), owm.attributes())?
+    } else {
+        stored_cp
+    };
     // ECB (nonce_size == 0) MUST NOT output or require a nonce; do not generate one.
-    let (nonce, generated_nonce) = encryption_nonce(request, stored_cp, aead, rng)?;
+    let (nonce, generated_nonce) = encryption_nonce(request, nonce_cp, aead, rng)?;
     let tag_length = encryption_tag_length(request.cryptographic_parameters.as_ref(), aead)?;
     let aad = request
         .authenticated_encryption_additional_data
@@ -548,6 +585,9 @@ pub(super) fn encryption_nonce<'a>(
             ));
         }
     }
+    if cipher.is_chacha20() {
+        return chacha20_encryption_nonce(request, stored, rng);
+    }
     // `IV Length` is in bits: a multiple of 8, at most 1024 (OpenSSL's 128-byte IV limit),
     // validated before anything is allocated.
     let invalid_iv_length = |bits: i32| {
@@ -619,6 +659,162 @@ pub(super) fn encryption_nonce<'a>(
             Ok((Cow::Owned(nonce), true))
         }
     }
+}
+
+/// Nonce of a pure `ChaCha20` encryption: the request's, checked by [`chacha20_nonce_length`],
+/// or a server-generated random one of that length (flagged by the returned boolean).
+#[cfg(feature = "non-fips")]
+pub(super) fn chacha20_encryption_nonce<'a>(
+    request: &'a Encrypt,
+    stored: Option<&CryptographicParameters>,
+    rng: &KmsRng,
+) -> KResult<(Cow<'a, [u8]>, bool)> {
+    let req_cp = request.cryptographic_parameters.as_ref();
+    let supplied = request
+        .i_v_counter_nonce
+        .as_deref()
+        .map(Vec::as_slice)
+        .filter(|iv| !iv.is_empty());
+    let len = chacha20_nonce_length(req_cp, stored, supplied)?;
+    if let Some(iv) = supplied {
+        return Ok((Cow::Borrowed(iv), false));
+    }
+    if parameter(req_cp, stored, |cp| cp.random_iv) == Some(false) {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Missing_Initialization_Vector,
+            "missing-iv".to_owned(),
+        ));
+    }
+    let mut nonce = vec![0; len];
+    // A 12-byte nonce with a zero prefix would replay the keystream of an 8-byte one.
+    loop {
+        rng.fill_bytes(&mut nonce)?;
+        if len == CHACHA20_IV_LENGTH || !nonce.starts_with(&[0; 4]) {
+            return Ok((Cow::Owned(nonce), true));
+        }
+    }
+}
+
+/// Stored Cryptographic Parameters that pin the nonce mode of a pure `ChaCha20` operation.
+///
+/// - A key whose stored algorithm is not `ChaCha20` is refused (`Bad Cryptographic
+///   Parameters`): key-usage separation, and the `IV Length` lock only covers `ChaCha20` keys.
+/// - A key without a stored algorithm (a legacy row) is unpinned: its `IV Length` is not locked.
+#[cfg(feature = "non-fips")]
+pub(super) fn chacha20_key_parameters<'a>(
+    object: &Object,
+    attributes: &'a Attributes,
+) -> KResult<Option<&'a CryptographicParameters>> {
+    match super::attributes::policy::key_material_algorithm(object, attributes) {
+        Some(CryptographicAlgorithm::ChaCha20) => Ok(attributes.cryptographic_parameters.as_ref()),
+        None => Ok(None),
+        Some(_) => Err(KmsError::Kmip21Error(
+            ErrorReason::Bad_Cryptographic_Parameters,
+            "ChaCha20 requires a ChaCha20 key".to_owned(),
+        )),
+    }
+}
+
+/// Pure `ChaCha20` does not exist in a FIPS build.
+#[cfg(not(feature = "non-fips"))]
+pub(super) fn chacha20_key_parameters<'a>(
+    _object: &Object,
+    _attributes: &'a Attributes,
+) -> KResult<Option<&'a CryptographicParameters>> {
+    Err(chacha20_not_in_fips())
+}
+
+/// Pure `ChaCha20` does not exist in a FIPS build.
+#[cfg(not(feature = "non-fips"))]
+pub(super) fn chacha20_encryption_nonce<'a>(
+    _request: &'a Encrypt,
+    _stored: Option<&CryptographicParameters>,
+    _rng: &KmsRng,
+) -> KResult<(Cow<'a, [u8]>, bool)> {
+    Err(chacha20_not_in_fips())
+}
+
+/// Pure `ChaCha20` nonce rules (RFC 8439 §2.4), shared by Encrypt and Decrypt.
+///
+/// - The key's stored `IV Length` pins the nonce: 64 bits → 8 bytes, 96 bits → 12 bytes.
+/// - An 8-byte nonce `N8` runs as `0⁴ ‖ N8`, so a 12-byte nonce with a zero 4-byte prefix shares
+///   its keystream: it is only accepted on a key pinned to 96 bits.
+/// - A request `IV Length` must agree with the pin and with the supplied nonce.
+///
+/// Returns the nonce length: the supplied nonce's, else the request's or the key's `IV Length`,
+/// else 8 bytes (the length of a server-generated nonce or of a bulk item's nonce prefix).
+#[cfg(feature = "non-fips")]
+pub(super) fn chacha20_nonce_length(
+    request: Option<&CryptographicParameters>,
+    stored: Option<&CryptographicParameters>,
+    nonce: Option<&[u8]>,
+) -> KResult<usize> {
+    let invalid_field =
+        |message: String| KmsError::Kmip21Error(ErrorReason::Invalid_Field, message);
+    let length_of = |bits: i32| match bits {
+        64 => Ok(CHACHA20_IV_LENGTH),
+        96 => Ok(CHACHA20_RFC8439_IV_LENGTH),
+        _ => Err(invalid_field(
+            "ChaCha20 IV Length must be 64 or 96 bits".to_owned(),
+        )),
+    };
+    let pinned_bits = stored.and_then(|cp| cp.iv_length);
+    let requested_bits = request.and_then(|cp| cp.iv_length);
+    let pinned = pinned_bits.map(length_of).transpose()?;
+    let requested = requested_bits.map(length_of).transpose()?;
+    if let (Some(pin), Some(req)) = (pinned_bits, requested_bits)
+        && pin != req
+    {
+        return Err(invalid_field(format!(
+            "ChaCha20 IV Length of {req} bits conflicts with the key's IV Length of {pin} bits"
+        )));
+    }
+    let Some(nonce) = nonce else {
+        return Ok(requested.or(pinned).unwrap_or(CHACHA20_IV_LENGTH));
+    };
+    let len = nonce.len();
+    if len != CHACHA20_IV_LENGTH && len != CHACHA20_RFC8439_IV_LENGTH {
+        return Err(invalid_field(format!(
+            "expected 8 or 12 bytes for ChaCha20, got {len}"
+        )));
+    }
+    if let Some(bits) = requested_bits.or(pinned_bits)
+        && requested.or(pinned) != Some(len)
+    {
+        return Err(invalid_field(format!(
+            "a {len}-byte ChaCha20 nonce does not match IV Length {bits} bits"
+        )));
+    }
+    if pinned != Some(CHACHA20_RFC8439_IV_LENGTH)
+        && len == CHACHA20_RFC8439_IV_LENGTH
+        && nonce.starts_with(&[0; 4])
+    {
+        return Err(invalid_field(
+            "a 12-byte ChaCha20 nonce whose first 4 bytes are zero is only accepted on a key with \
+             IV Length 96"
+                .to_owned(),
+        ));
+    }
+    Ok(len)
+}
+
+/// Pure `ChaCha20` does not exist in a FIPS build.
+#[cfg(not(feature = "non-fips"))]
+pub(super) fn chacha20_nonce_length(
+    _request: Option<&CryptographicParameters>,
+    _stored: Option<&CryptographicParameters>,
+    _nonce: Option<&[u8]>,
+) -> KResult<usize> {
+    Err(chacha20_not_in_fips())
+}
+
+/// Refusal of pure `ChaCha20` in a FIPS build.
+#[cfg(not(feature = "non-fips"))]
+pub(crate) fn chacha20_not_in_fips() -> KmsError {
+    KmsError::Kmip21Error(
+        ErrorReason::Unsupported_Cryptographic_Parameters,
+        "ChaCha20 is not available in FIPS mode".to_owned(),
+    )
 }
 
 /// An AES-GCM IV is generated inside the FIPS module (NIST SP 800-38D §9.1, FIPS 140-3 IG C.H):
@@ -1164,6 +1360,33 @@ fn encrypt_with_rsa(
     Ok(ciphertext)
 }
 
+/// No key `Attributes` are available when encrypting with a raw certificate: an ECIES-capable
+/// certificate key falls back to strict `PKey`-id enforcement.
+#[cfg(feature = "non-fips")]
+fn certificate_ecies_refusal(
+    server_params: &ServerParams,
+    key_id: &str,
+    public_key: &PKey<Public>,
+) -> Option<KmsError> {
+    match public_key.id() {
+        Id::EC | Id::X25519 | Id::ED25519 => {
+            enforce_ecies_fixed_suite_for_pkey_id(server_params, "Encrypt", key_id, public_key.id())
+                .err()
+        }
+        _ => None,
+    }
+}
+
+/// ECIES does not exist in a FIPS build.
+#[cfg(not(feature = "non-fips"))]
+const fn certificate_ecies_refusal(
+    _server_params: &ServerParams,
+    _key_id: &str,
+    _public_key: &PKey<Public>,
+) -> Option<KmsError> {
+    None
+}
+
 fn encrypt_with_certificate(
     request: &Encrypt,
     server_params: &ServerParams,
@@ -1179,21 +1402,8 @@ fn encrypt_with_certificate(
     let public_key = cert.public_key().map_err(|e| {
         KmipError::ConversionError(format!("invalid certificate public key: error: {e:?}"))
     })?;
-    // No key `Attributes` are available when encrypting with a raw certificate.
-    // If the certificate key is an ECIES-capable key type, fall back to strict PKey-id enforcement.
-    #[cfg(feature = "non-fips")]
-    {
-        match public_key.id() {
-            Id::EC | Id::X25519 | Id::ED25519 => {
-                enforce_ecies_fixed_suite_for_pkey_id(
-                    server_params,
-                    "Encrypt",
-                    key_id,
-                    public_key.id(),
-                )?;
-            }
-            _ => {}
-        }
+    if let Some(error) = certificate_ecies_refusal(server_params, key_id, &public_key) {
+        return Err(error);
     }
     encrypt_with_pkey(
         request,
@@ -1204,4 +1414,782 @@ fn encrypt_with_certificate(
         &public_key,
         rng,
     )
+}
+
+#[cfg(test)]
+#[cfg(feature = "non-fips")]
+mod chacha20_tests {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason},
+        kmip_2_1::{
+            extra::{
+                BulkData,
+                tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            },
+            kmip_attributes::{Attribute, Attributes},
+            kmip_operations::{
+                AddAttribute, Decrypt, DeleteAttribute, Encrypt, ModifyAttribute, ReKey,
+                SetAttribute,
+            },
+            kmip_types::{
+                AttributeReference, CryptographicAlgorithm, CryptographicParameters, Tag,
+                UniqueIdentifier,
+            },
+            requests::{create_symmetric_key_kmip_object, import_object_request},
+        },
+    };
+
+    use crate::{
+        core::KMS, error::KmsError, middlewares::UserId, result::KResult,
+        tests::test_utils::test_kms,
+    };
+
+    // RFC 8439 §2.4.2 test vector (initial counter 1).
+    const RFC8439_KEY: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    const RFC8439_NONCE: &str = "000000000000004a00000000";
+    const RFC8439_PLAINTEXT: &str = "4c616469657320616e642047656e746c656d656e206f662074686520636c617373206f66202739393a204966204920636f756c64206f6666657220796f75206f6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73637265656e20776f756c642062652069742e";
+    const RFC8439_CIPHERTEXT: &str = "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d";
+    const N8: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    const N12_ZERO_PREFIX: [u8; 12] = [0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+    const N12: [u8; 12] = [9, 9, 9, 9, 1, 2, 3, 4, 5, 6, 7, 8];
+
+    fn params(iv_length: i32) -> CryptographicParameters {
+        CryptographicParameters {
+            iv_length: Some(iv_length),
+            ..CryptographicParameters::default()
+        }
+    }
+
+    /// Import a `ChaCha20` key whose stored Cryptographic Parameters carry `iv_length` (the pin).
+    async fn chacha20_key(
+        kms: &KMS,
+        user: &UserId,
+        key: &[u8],
+        iv_length: Option<i32>,
+    ) -> UniqueIdentifier {
+        import_chacha20(kms, user, None, key, iv_length)
+            .await
+            .unwrap()
+    }
+
+    /// Import (replacing `uid` when given) a `ChaCha20` key whose `IV Length` is `iv_length`.
+    async fn import_chacha20(
+        kms: &KMS,
+        user: &UserId,
+        uid: Option<&UniqueIdentifier>,
+        key: &[u8],
+        iv_length: Option<i32>,
+    ) -> KResult<UniqueIdentifier> {
+        let attributes = chacha20_attributes(iv_length);
+        let object = create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, key, &attributes).unwrap();
+        let import = import_object_request(
+            VENDOR_ID_COSMIAN,
+            uid.map(ToString::to_string),
+            object,
+            Some(attributes),
+            false,
+            uid.is_some(),
+            EMPTY_TAGS,
+        )
+        .unwrap();
+        Ok(kms.import(import, user).await?.unique_identifier)
+    }
+
+    fn chacha20_attributes(iv_length: Option<i32>) -> Attributes {
+        Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::ChaCha20),
+            cryptographic_length: Some(256),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+            ),
+            cryptographic_parameters: iv_length.map(params),
+            ..Attributes::default()
+        }
+    }
+
+    fn encrypt(
+        uid: &UniqueIdentifier,
+        data: &[u8],
+        nonce: Option<&[u8]>,
+        iv_length: Option<i32>,
+    ) -> Encrypt {
+        Encrypt {
+            unique_identifier: Some(uid.clone()),
+            cryptographic_parameters: iv_length.map(params),
+            data: Some(data.to_vec().into()),
+            i_v_counter_nonce: nonce.map(|n| n.to_vec().into()),
+            ..Encrypt::default()
+        }
+    }
+
+    fn decrypt(
+        uid: &UniqueIdentifier,
+        data: &[u8],
+        nonce: &[u8],
+        iv_length: Option<i32>,
+    ) -> Decrypt {
+        Decrypt {
+            unique_identifier: Some(uid.clone()),
+            cryptographic_parameters: iv_length.map(params),
+            data: Some(data.to_vec()),
+            i_v_counter_nonce: Some(nonce.to_vec().into()),
+            ..Decrypt::default()
+        }
+    }
+
+    fn invalid_field<T: std::fmt::Debug>(r: KResult<T>, message: &str) {
+        match r {
+            Err(KmsError::Kmip21Error(ErrorReason::Invalid_Field, m)) => {
+                assert!(m.contains(message), "{m}");
+            }
+            other => panic!("expected Invalid_Field `{message}`, got {other:?}"),
+        }
+    }
+
+    async fn round_trip(
+        kms: &KMS,
+        user: &UserId,
+        uid: &UniqueIdentifier,
+        nonce: Option<&[u8]>,
+        iv_length: Option<i32>,
+    ) -> Vec<u8> {
+        let response = kms
+            .encrypt(encrypt(uid, b"plaintext", nonce, iv_length), user)
+            .await
+            .unwrap();
+        let used = response
+            .i_v_counter_nonce
+            .map_or_else(|| nonce.unwrap().to_vec(), |n| n.to_vec());
+        let decrypted = kms
+            .decrypt(
+                decrypt(uid, &response.data.unwrap(), &used, iv_length),
+                user,
+            )
+            .await
+            .unwrap();
+        assert_eq!(decrypted.data.unwrap().as_slice(), b"plaintext");
+        used
+    }
+
+    #[tokio::test]
+    async fn test_chacha20_rfc8439_pinned_96_key() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let uid = chacha20_key(&kms, &user, &hex::decode(RFC8439_KEY).unwrap(), Some(96)).await;
+        // Server encryption starts at counter 0: block 0 covers the 64-byte prefix, the RFC
+        // plaintext then runs from counter 1 as in RFC 8439 §2.4.2.
+        let mut plaintext = vec![0_u8; 64];
+        plaintext.extend(hex::decode(RFC8439_PLAINTEXT).unwrap());
+        let nonce = hex::decode(RFC8439_NONCE).unwrap();
+        let response = kms
+            .encrypt(encrypt(&uid, &plaintext, Some(&nonce), None), &user)
+            .await
+            .unwrap();
+        let ciphertext = response.data.unwrap();
+        assert_eq!(hex::encode(&ciphertext[64..]), RFC8439_CIPHERTEXT);
+        let decrypted = kms
+            .decrypt(decrypt(&uid, &ciphertext, &nonce, None), &user)
+            .await
+            .unwrap();
+        assert_eq!(decrypted.data.unwrap().as_slice(), plaintext.as_slice());
+
+        // The pin refuses an 8-byte nonce and a conflicting request IV Length.
+        invalid_field(
+            kms.encrypt(encrypt(&uid, b"m", Some(&N8), None), &user)
+                .await,
+            "a 8-byte ChaCha20 nonce does not match IV Length 96 bits",
+        );
+        invalid_field(
+            kms.encrypt(encrypt(&uid, b"m", None, Some(64)), &user)
+                .await,
+            "ChaCha20 IV Length of 64 bits conflicts with the key's IV Length of 96 bits",
+        );
+        // A server-generated nonce is 12 bytes with a non-zero prefix.
+        let generated = round_trip(&kms, &user, &uid, None, None).await;
+        assert_eq!(generated.len(), 12);
+        assert_ne!(generated[..4], [0; 4]);
+        // Decrypt applies the pin too.
+        invalid_field(
+            kms.decrypt(decrypt(&uid, b"m", &N8, None), &user).await,
+            "a 8-byte ChaCha20 nonce does not match IV Length 96 bits",
+        );
+    }
+
+    fn iv_length_fixed<T: std::fmt::Debug>(r: KResult<T>) {
+        match r {
+            Err(KmsError::Kmip21Error(ErrorReason::Invalid_Attribute_Value, m)) => {
+                assert_eq!(m, "the IV Length of a ChaCha20 key is fixed at creation");
+            }
+            other => panic!("expected the fixed IV Length refusal, got {other:?}"),
+        }
+    }
+
+    fn set(uid: &UniqueIdentifier, cp: CryptographicParameters) -> SetAttribute {
+        SetAttribute {
+            unique_identifier: Some(uid.clone()),
+            new_attribute: Attribute::CryptographicParameters(cp),
+        }
+    }
+
+    fn modify(uid: &UniqueIdentifier, cp: CryptographicParameters) -> ModifyAttribute {
+        ModifyAttribute {
+            unique_identifier: Some(uid.clone()),
+            new_attribute: Attribute::CryptographicParameters(cp),
+            current_attribute: None,
+        }
+    }
+
+    fn delete_cryptographic_parameters(uid: &UniqueIdentifier) -> DeleteAttribute {
+        DeleteAttribute {
+            unique_identifier: Some(uid.clone()),
+            current_attribute: None,
+            attribute_references: Some(vec![AttributeReference::Standard(
+                Tag::CryptographicParameters,
+            )]),
+        }
+    }
+
+    /// The nonce mode (`IV Length`) of a `ChaCha20` key is fixed at creation: changing it
+    /// would let an 8-byte and a 12-byte nonce share one keystream.
+    #[tokio::test]
+    async fn test_chacha20_iv_length_fixed_at_creation() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+
+        // Unpinned key: once N8 is used, pinning it to 96 would unlock 0⁴ ‖ N8.
+        let unpinned = chacha20_key(&kms, &user, &[7; 32], None).await;
+        round_trip(&kms, &user, &unpinned, Some(&N8), None).await;
+        iv_length_fixed(kms.set_attribute(set(&unpinned, params(96)), &user).await);
+        iv_length_fixed(
+            kms.add_attribute(
+                AddAttribute {
+                    unique_identifier: unpinned.clone(),
+                    new_attribute: Attribute::CryptographicParameters(params(96)),
+                },
+                &user,
+            )
+            .await,
+        );
+        invalid_field(
+            kms.encrypt(
+                encrypt(&unpinned, b"m", Some(&N12_ZERO_PREFIX), None),
+                &user,
+            )
+            .await,
+            "first 4 bytes are zero",
+        );
+
+        // Pinned key: the pin can be neither deleted, nor changed, nor dropped.
+        let pinned = chacha20_key(&kms, &user, &[8; 32], Some(96)).await;
+        iv_length_fixed(
+            kms.delete_attribute(delete_cryptographic_parameters(&pinned), &user)
+                .await,
+        );
+        iv_length_fixed(
+            kms.modify_attribute(modify(&pinned, params(64)), &user)
+                .await,
+        );
+        iv_length_fixed(
+            kms.set_attribute(set(&pinned, CryptographicParameters::default()), &user)
+                .await,
+        );
+        // Other Cryptographic Parameters fields may change while the IV Length stays.
+        let kept = CryptographicParameters {
+            tag_length: Some(16),
+            ..params(96)
+        };
+        kms.modify_attribute(modify(&pinned, kept.clone()), &user)
+            .await
+            .unwrap();
+        kms.set_attribute(set(&pinned, kept), &user).await.unwrap();
+        assert_eq!(round_trip(&kms, &user, &pinned, None, None).await.len(), 12);
+
+        // Re-Key copies the pin to the replacement key.
+        let replacement = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(pinned.clone()),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await
+            .unwrap()
+            .unique_identifier;
+        invalid_field(
+            kms.encrypt(encrypt(&replacement, b"m", Some(&N8), None), &user)
+                .await,
+            "does not match IV Length 96 bits",
+        );
+    }
+
+    /// Pure `ChaCha20` only runs under a `ChaCha20` key: an AES key's `IV Length` is not
+    /// locked, so it cannot act as a nonce-mode pin.
+    #[tokio::test]
+    async fn test_chacha20_requires_chacha20_key() {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::symmetric_key_create_request;
+
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let create = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )
+        .unwrap();
+        let aes = kms.create(create, &user).await.unwrap().unique_identifier;
+        let chacha20 = CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::ChaCha20),
+            ..CryptographicParameters::default()
+        };
+        let bad = |r: KResult<_>| match r {
+            Err(KmsError::Kmip21Error(ErrorReason::Bad_Cryptographic_Parameters, m)) => {
+                assert_eq!(m, "ChaCha20 requires a ChaCha20 key");
+            }
+            other => panic!("expected Bad_Cryptographic_Parameters, got {other:?}"),
+        };
+        let mut request = encrypt(&aes, b"m", Some(&N8), None);
+        request.cryptographic_parameters = Some(chacha20.clone());
+        bad(kms.encrypt(request, &user).await.map(|_| ()));
+        let bulk = BulkData::from(vec![b"m".to_vec()])
+            .serialize()
+            .unwrap()
+            .to_vec();
+        let mut request = encrypt(&aes, &bulk, None, None);
+        request.cryptographic_parameters = Some(chacha20.clone());
+        bad(kms.encrypt(request, &user).await.map(|_| ()));
+        let mut request = decrypt(&aes, b"m", &N8, None);
+        request.cryptographic_parameters = Some(chacha20);
+        bad(kms.decrypt(request, &user).await.map(|_| ()));
+    }
+
+    /// Imports a Raw 256-bit key naming `algorithm` only in its key block, as the OASIS
+    /// `CS-BC-M-CHACHA20-*` Register does; the server then stores AES in its attributes.
+    async fn key_block_only_key(
+        kms: &KMS,
+        user: &UserId,
+        algorithm: Option<CryptographicAlgorithm>,
+    ) -> UniqueIdentifier {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
+            kmip_objects::{Object, SymmetricKey},
+            kmip_types::KeyFormatType,
+        };
+
+        let attributes = Attributes {
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+            ),
+            cryptographic_parameters: Some(params(96)),
+            ..Attributes::default()
+        };
+        let object = Object::SymmetricKey(SymmetricKey {
+            key_block: KeyBlock {
+                key_format_type: KeyFormatType::Raw,
+                key_compression_type: None,
+                key_value: Some(KeyValue::Structure {
+                    key_material: KeyMaterial::ByteString(vec![7_u8; 32].into()),
+                    attributes: None,
+                }),
+                cryptographic_algorithm: algorithm,
+                cryptographic_length: Some(256),
+                key_wrapping_data: None,
+            },
+        });
+        let import = import_object_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            object,
+            Some(attributes),
+            false,
+            false,
+            EMPTY_TAGS,
+        )
+        .unwrap();
+        kms.import(import, user).await.unwrap().unique_identifier
+    }
+
+    /// A key registered with `ChaCha20` only in its key block is a `ChaCha20` key: it runs pure
+    /// `ChaCha20`, its `IV Length` pin applies, and the pin is locked.
+    #[tokio::test]
+    async fn test_chacha20_key_block_algorithm_is_authoritative() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let uid = key_block_only_key(&kms, &user, Some(CryptographicAlgorithm::ChaCha20)).await;
+        round_trip(&kms, &user, &uid, Some(&N12), None).await;
+        invalid_field(
+            kms.encrypt(encrypt(&uid, b"m", Some(&N8), None), &user)
+                .await,
+            "does not match IV Length 96 bits",
+        );
+        iv_length_fixed(kms.set_attribute(set(&uid, params(64)), &user).await);
+    }
+
+    /// A key with no stored algorithm (a legacy row: Import and Register now default it to AES)
+    /// may run `ChaCha20`, as an unpinned key: its `IV Length` is not locked, so it is ignored.
+    #[tokio::test]
+    async fn test_chacha20_key_without_algorithm_is_unpinned() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let uid = key_block_only_key(&kms, &user, None).await;
+        let (id, mut object, mut stored) = kms
+            .database
+            .retrieve_object(&uid.to_string())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_parts();
+        stored.cryptographic_algorithm = None;
+        object.key_block_mut().unwrap().cryptographic_algorithm = None;
+        object.attributes_mut().unwrap().cryptographic_algorithm = None;
+        kms.database
+            .update_object(&id, &object, &stored, None)
+            .await
+            .unwrap();
+        let chacha20 = Some(CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::ChaCha20),
+            ..CryptographicParameters::default()
+        });
+        let mut request = encrypt(&uid, b"m", Some(&N8), None);
+        request.cryptographic_parameters.clone_from(&chacha20);
+        kms.encrypt(request, &user).await.unwrap();
+        let mut request = encrypt(&uid, b"m", Some(&N12_ZERO_PREFIX), None);
+        request.cryptographic_parameters = chacha20;
+        invalid_field(kms.encrypt(request, &user).await, "first 4 bytes are zero");
+    }
+
+    /// Decrypt applies the zero-prefix rule to an empty IV (read as all-zero) and to bulk items.
+    #[tokio::test]
+    async fn test_chacha20_unpinned_decrypt_zero_prefix_paths() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let uid = chacha20_key(&kms, &user, &[7; 32], None).await;
+        invalid_field(
+            kms.decrypt(decrypt(&uid, b"m", &[], Some(96)), &user).await,
+            "first 4 bytes are zero",
+        );
+        let mut item = N12_ZERO_PREFIX.to_vec();
+        item.extend_from_slice(b"ciphertext");
+        let bulk = BulkData::from(vec![item]).serialize().unwrap().to_vec();
+        let request = Decrypt {
+            unique_identifier: Some(uid.clone()),
+            cryptographic_parameters: Some(params(96)),
+            data: Some(bulk),
+            ..Decrypt::default()
+        };
+        invalid_field(kms.decrypt(request, &user).await, "first 4 bytes are zero");
+    }
+
+    /// A bulk item's nonce prefix length is fixed by IV Length: a supplied nonce of another
+    /// length would make the item undecryptable.
+    #[tokio::test]
+    async fn test_chacha20_bulk_supplied_nonce_length() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let uid = chacha20_key(&kms, &user, &[7; 32], None).await;
+        let bulk = BulkData::from(vec![b"only".to_vec()])
+            .serialize()
+            .unwrap()
+            .to_vec();
+        invalid_field(
+            kms.encrypt(encrypt(&uid, &bulk, Some(&N12), None), &user)
+                .await,
+            "bulk ChaCha20 nonce must be 8 bytes",
+        );
+        let encrypted = kms
+            .encrypt(encrypt(&uid, &bulk, Some(&N8), None), &user)
+            .await
+            .unwrap()
+            .data
+            .unwrap();
+        let request = Decrypt {
+            unique_identifier: Some(uid.clone()),
+            data: Some(encrypted.to_vec()),
+            ..Decrypt::default()
+        };
+        let decrypted = kms.decrypt(request, &user).await.unwrap().data.unwrap();
+        assert_eq!(decrypted.as_slice(), bulk.as_slice());
+    }
+
+    #[tokio::test]
+    async fn test_chacha20_unpinned_key_nonce_rules() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let uid = chacha20_key(&kms, &user, &[7; 32], None).await;
+
+        // 8-byte nonce: today's path; 12-byte nonce with a non-zero prefix: RFC 8439.
+        round_trip(&kms, &user, &uid, Some(&N8), None).await;
+        round_trip(&kms, &user, &uid, Some(&N12), None).await;
+        // A zero prefix would replay the keystream of the 8-byte nonce N8.
+        invalid_field(
+            kms.encrypt(encrypt(&uid, b"m", Some(&N12_ZERO_PREFIX), None), &user)
+                .await,
+            "a 12-byte ChaCha20 nonce whose first 4 bytes are zero is only accepted on a key \
+             with IV Length 96",
+        );
+        invalid_field(
+            kms.decrypt(decrypt(&uid, b"m", &N12_ZERO_PREFIX, None), &user)
+                .await,
+            "first 4 bytes are zero",
+        );
+        invalid_field(
+            kms.encrypt(encrypt(&uid, b"m", Some(&[1; 10]), None), &user)
+                .await,
+            "expected 8 or 12 bytes for ChaCha20, got 10",
+        );
+        // A request IV Length of 96 does not unlock the zero prefix, and must match the nonce.
+        invalid_field(
+            kms.encrypt(encrypt(&uid, b"m", Some(&N12_ZERO_PREFIX), Some(96)), &user)
+                .await,
+            "first 4 bytes are zero",
+        );
+        invalid_field(
+            kms.encrypt(encrypt(&uid, b"m", Some(&N8), Some(96)), &user)
+                .await,
+            "a 8-byte ChaCha20 nonce does not match IV Length 96 bits",
+        );
+        invalid_field(
+            kms.encrypt(encrypt(&uid, b"m", None, Some(128)), &user)
+                .await,
+            "ChaCha20 IV Length must be 64 or 96 bits",
+        );
+        // Server-generated nonces: 8 bytes by default, 12 with a non-zero prefix for IV Length 96.
+        assert_eq!(round_trip(&kms, &user, &uid, None, None).await.len(), 8);
+        assert_eq!(round_trip(&kms, &user, &uid, None, Some(64)).await.len(), 8);
+        let generated = round_trip(&kms, &user, &uid, None, Some(96)).await;
+        assert_eq!(generated.len(), 12);
+        assert_ne!(generated[..4], [0; 4]);
+    }
+
+    #[tokio::test]
+    async fn test_chacha20_pinned_64_key() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let uid = chacha20_key(&kms, &user, &[7; 32], Some(64)).await;
+        round_trip(&kms, &user, &uid, Some(&N8), None).await;
+        assert_eq!(round_trip(&kms, &user, &uid, None, None).await.len(), 8);
+        invalid_field(
+            kms.encrypt(encrypt(&uid, b"m", Some(&N12), None), &user)
+                .await,
+            "a 12-byte ChaCha20 nonce does not match IV Length 64 bits",
+        );
+        invalid_field(
+            kms.decrypt(decrypt(&uid, b"m", &N12, None), &user).await,
+            "a 12-byte ChaCha20 nonce does not match IV Length 64 bits",
+        );
+        invalid_field(
+            kms.encrypt(encrypt(&uid, b"m", None, Some(96)), &user)
+                .await,
+            "ChaCha20 IV Length of 96 bits conflicts with the key's IV Length of 64 bits",
+        );
+    }
+
+    /// Create, Import, Register, Import-replace, Re-Key and Derive Key refuse a `ChaCha20` key
+    /// whose `IV Length` is not 64 or 96 bits: every Encrypt would fail, and the lock would stop
+    /// anyone fixing it.
+    #[tokio::test]
+    async fn test_chacha20_iv_length_validated_at_creation() {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_0::kmip_types::HashingAlgorithm,
+            kmip_2_1::{
+                kmip_data_structures::DerivationParameters,
+                kmip_objects::ObjectType,
+                kmip_operations::{DeriveKey, Register},
+                kmip_types::{DerivationMethod, KeyFormatType},
+                requests::symmetric_key_create_request,
+            },
+            time_normalize,
+        };
+
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let rekey = |uid: &UniqueIdentifier, iv_length: Option<i32>| ReKey {
+            unique_identifier: Some(uid.clone()),
+            attributes: Some(Attributes {
+                cryptographic_parameters: iv_length.map(params),
+                ..Attributes::default()
+            }),
+            ..ReKey::default()
+        };
+        let base = {
+            let attributes = Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(CryptographicUsageMask::DeriveKey),
+                ..Attributes::default()
+            };
+            let object =
+                create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[9; 32], &attributes).unwrap();
+            let import = import_object_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                object,
+                Some(attributes),
+                false,
+                false,
+                EMPTY_TAGS,
+            )
+            .unwrap();
+            kms.import(import, &user).await.unwrap().unique_identifier
+        };
+        let derive = |iv_length: Option<i32>| {
+            DeriveKey::new_single_base(
+                ObjectType::SymmetricKey,
+                base.clone(),
+                DerivationMethod::HKDF,
+                DerivationParameters {
+                    cryptographic_parameters: Some(CryptographicParameters {
+                        hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                        ..CryptographicParameters::default()
+                    }),
+                    derivation_data: Some(b"info".to_vec().into()),
+                    salt: Some(b"salt".to_vec().into()),
+                    iteration_count: None,
+                    initialization_vector: None,
+                },
+                Attributes {
+                    object_type: Some(ObjectType::SymmetricKey),
+                    key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+                    activation_date: Some(time_normalize().unwrap()),
+                    ..chacha20_attributes(iv_length)
+                },
+            )
+        };
+        let create = |iv_length: Option<i32>| {
+            let mut request = symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::ChaCha20,
+                EMPTY_TAGS,
+                false,
+                None,
+            )
+            .unwrap();
+            request.attributes.cryptographic_parameters = iv_length.map(params);
+            request
+        };
+        let register = |iv_length: Option<i32>| {
+            let attributes = Attributes {
+                // Active at once, as the Create and Import keys are, for the round trip below.
+                activation_date: Some(time_normalize().unwrap()),
+                ..chacha20_attributes(iv_length)
+            };
+            Register {
+                object_type: ObjectType::SymmetricKey,
+                object: create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[7; 32], &attributes)
+                    .unwrap(),
+                attributes,
+                protection_storage_masks: None,
+            }
+        };
+        let pinned = chacha20_key(&kms, &user, &[7; 32], Some(96)).await;
+        for bits in [i32::MIN, -96, 0, 8, 63, 65, 95, 97, 128, i32::MAX] {
+            let refused = |r: KResult<()>| match r {
+                Err(KmsError::Kmip21Error(ErrorReason::Invalid_Attribute_Value, m)) => assert_eq!(
+                    m,
+                    format!("the IV Length of a ChaCha20 key must be 64 or 96 bits, got {bits}")
+                ),
+                other => panic!("expected Invalid_Attribute_Value for {bits}, got {other:?}"),
+            };
+            refused(kms.create(create(Some(bits)), &user).await.map(|_| ()));
+            refused(kms.register(register(Some(bits)), &user).await.map(|_| ()));
+            refused(
+                import_chacha20(&kms, &user, None, &[7; 32], Some(bits))
+                    .await
+                    .map(|_| ()),
+            );
+            refused(
+                import_chacha20(&kms, &user, Some(&pinned), &[8; 32], Some(bits))
+                    .await
+                    .map(|_| ()),
+            );
+            refused(
+                kms.rekey(rekey(&pinned, Some(bits)), &user)
+                    .await
+                    .map(|_| ()),
+            );
+            refused(kms.derive_key(derive(Some(bits)), &user).await.map(|_| ()));
+        }
+        // The refused replacements left the key and its pin in place.
+        assert_eq!(round_trip(&kms, &user, &pinned, None, None).await.len(), 12);
+
+        for (iv_length, nonce_len) in [(None, 8), (Some(64), 8), (Some(96), 12)] {
+            let created = kms
+                .create(create(iv_length), &user)
+                .await
+                .unwrap()
+                .unique_identifier;
+            let registered = kms
+                .register(register(iv_length), &user)
+                .await
+                .unwrap()
+                .unique_identifier;
+            let derived = kms
+                .derive_key(derive(iv_length), &user)
+                .await
+                .unwrap()
+                .unique_identifier;
+            for uid in [&created, &registered, &derived] {
+                assert_eq!(
+                    round_trip(&kms, &user, uid, None, None).await.len(),
+                    nonce_len
+                );
+            }
+            // Re-Key takes the request's IV Length, else the old key's (here 96 bits).
+            let old = chacha20_key(&kms, &user, &[7; 32], Some(96)).await;
+            let replacement = kms
+                .rekey(rekey(&old, iv_length), &user)
+                .await
+                .unwrap()
+                .unique_identifier;
+            assert_eq!(
+                round_trip(&kms, &user, &replacement, None, None)
+                    .await
+                    .len(),
+                if iv_length.is_none() { 12 } else { nonce_len }
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_chacha20_bulk_iv_length_96() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let unpinned = chacha20_key(&kms, &user, &[7; 32], None).await;
+        let pinned = chacha20_key(&kms, &user, &[8; 32], Some(96)).await;
+        let items = vec![b"first".to_vec(), b"second".to_vec()];
+        let bulk = BulkData::from(items.clone()).serialize().unwrap().to_vec();
+        for (uid, iv_length) in [(&unpinned, Some(96)), (&pinned, None)] {
+            let encrypted = kms
+                .encrypt(encrypt(uid, &bulk, None, iv_length), &user)
+                .await
+                .unwrap()
+                .data
+                .unwrap();
+            let encrypted_items: Vec<_> = BulkData::deserialize(&encrypted).unwrap().into();
+            for (item, plaintext) in encrypted_items.iter().zip(&items) {
+                assert_eq!(item.len(), 12 + plaintext.len());
+                assert_ne!(item[..4], [0; 4]);
+            }
+            let request = Decrypt {
+                unique_identifier: Some(uid.clone()),
+                cryptographic_parameters: iv_length.map(params),
+                data: Some(encrypted.to_vec()),
+                ..Decrypt::default()
+            };
+            let decrypted: Vec<_> =
+                BulkData::deserialize(&kms.decrypt(request, &user).await.unwrap().data.unwrap())
+                    .unwrap()
+                    .into();
+            assert_eq!(
+                decrypted.iter().map(|d| d.to_vec()).collect::<Vec<_>>(),
+                items
+            );
+        }
+    }
 }
