@@ -152,7 +152,30 @@ id = "4.14"
 title = "Documentation ⇔ mdBook ⇔ README"
 instructions = "docs.instructions.md"
 skill = "kms-docs-verify"
-paths = '''^documentation/ | ^README\.md$'''
+paths = '''^documentation/ | ^README\.md$ | ^REPOSITORY\.md$'''
+
+[[rule]]
+id = "4.14"
+title = "Crate added or removed: update REPOSITORY.md"
+instructions = "docs.instructions.md"
+paths = '''^crate/.+/Cargo\.toml$'''
+status = "AD"
+requires = '''^REPOSITORY\.md$'''
+
+[[rule]]
+id = "4.14"
+title = "Workspace member or submodule added or removed: update REPOSITORY.md"
+instructions = "docs.instructions.md"
+paths = '''^Cargo\.toml$ | ^\.gitmodules$'''
+changed = '^\s*"crate/[^"]+",?\s*$|^\s*path\s*='
+requires = '''^REPOSITORY\.md$'''
+
+[[rule]]
+id = "4.14"
+title = "OpenSSL version pin changed: update REPOSITORY.md"
+instructions = "docs.instructions.md"
+paths = '''^crate/crypto/openssl_versions\.json$'''
+requires = '''^REPOSITORY\.md$'''
 
 [[rule]]
 id = "4.15"
