@@ -95,8 +95,8 @@ command_out=$(helm template cosmian-kms "${CHART_DIR}" -s templates/deployment.y
 if grep -q '^ *command:' <<<"$default_out"; then
   print_error "Deployment renders 'command:' with default values"
 fi
-grep -A6 '^ *command:' <<<"$command_out" | tr -d ' ' | tr '\n' ' ' |
-  grep -q -- '^command: -env --u -OPENSSL_CONF -cosmian_kms args:' ||
+command_flat=$(grep -A6 '^ *command:' <<<"$command_out" | tr -d ' ' | tr '\n' ' ') || true
+grep -q -- '^command: -env --u -OPENSSL_CONF -cosmian_kms args:' <<<"$command_flat" ||
   print_error "'command' is not rendered as [env, -u, OPENSSL_CONF, cosmian_kms] followed by args"
 
 # 8. `kms.regionRole` renders KMS_REGION_ROLE only when set, rejects anything but
@@ -108,7 +108,8 @@ if grep -q 'KMS_REGION_ROLE' <<<"$default_out"; then
 fi
 for role in leader follower; do
   role_out=$(helm template cosmian-kms "${CHART_DIR}" -f "${EXAMPLES_DIR}/values-${role}.yaml")
-  grep -A1 'name: KMS_REGION_ROLE' <<<"$role_out" | grep -q "value: \"${role}\"" ||
+  role_env=$(grep -A1 'name: KMS_REGION_ROLE' <<<"$role_out") || true
+  grep -q "value: \"${role}\"" <<<"$role_env" ||
     print_error "values-${role}.yaml does not render KMS_REGION_ROLE=${role}"
   grep -q '^kind: PodDisruptionBudget' <<<"$role_out" ||
     print_error "values-${role}.yaml does not render a PodDisruptionBudget"
@@ -131,7 +132,8 @@ done
 
 # 9. `kms.httpWorkers` renders the variable the server reads (KMS_HTTP_WORKERS).
 workers_out=$(helm template cosmian-kms "${CHART_DIR}" --set kms.httpWorkers=4)
-grep -A1 'name: KMS_HTTP_WORKERS' <<<"$workers_out" | grep -q 'value: "4"' ||
+workers_env=$(grep -A1 'name: KMS_HTTP_WORKERS' <<<"$workers_out") || true
+grep -q 'value: "4"' <<<"$workers_env" ||
   print_error "kms.httpWorkers does not render KMS_HTTP_WORKERS=4"
 
 print_success "Helm chart static validation completed"

@@ -30,7 +30,7 @@ full = '''
 | ^\.cargo/config\.toml$
 | ^\.config/
 | ^crate/crypto/(build\.rs|openssl_versions\.json)$
-| ^(test_data|\.github/reusable_scripts)$
+| ^(test_data|\.github/reusable_scripts)$ | ^test_vectors/ | ^test_configs/
 '''
 
 # Changed files that legitimately trigger nothing (docs, packaging, release, ungated jobs' inputs).
@@ -103,7 +103,7 @@ rust_build = '''
   ^crate/(?!.*\.md$)
 | ^kmip$
 | ^documentation/docs/google_cse/test_wrapped_private_key$
-| ^test_data$
+| ^test_data$ | ^test_vectors/ | ^test_configs/
 | ^pkg/kms\.toml$
 | ^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml)$
 | ^\.cargo/config\.toml$
@@ -265,7 +265,7 @@ variants = ["fips", "non-fips"]
 # non-FIPS only, to avoid duplicating their job time.
 [units."db:pgedge"]
 sets = ["multi_region", "db_core", "db_shared", "pg_store"]
-files = '^\.mise/tasks/test/db/pgedge$ | ^\.mise/lib/multi_region_guards\.sh$ | ^crate/server/src/tests/pgedge_'
+files = '^\.mise/tasks/test/db/pgedge$ | ^\.mise/lib/multi_region_guards\.sh$ | ^crate/server/src/tests/pgedge_ | ^\.mise/scripts/ops/promote_region\.sh$'
 variants = ["fips", "non-fips"]
 
 [units."db:galera"]
@@ -275,7 +275,7 @@ variants = ["fips", "non-fips"]
 
 [units."db:multi-region-guards"]
 sets = ["multi_region", "db_core", "db_shared", "pg_store", "mysql_store"]
-files = '^\.mise/tasks/test/db/(pgedge|galera|multi-region-guards)$ | ^\.mise/lib/multi_region_guards\.sh$ | ^crate/server/src/tests/pgedge_'
+files = '^\.mise/tasks/test/db/(pgedge|galera|multi-region-guards)$ | ^\.mise/lib/multi_region_guards\.sh$ | ^crate/server/src/tests/pgedge_ | ^\.mise/scripts/ops/promote_region\.sh$'
 variants = ["non-fips"]
 
 [units.cloud]
@@ -537,7 +537,7 @@ no-fork-pr = true
 [units.windows-ui]
 strict = true
 sets = ["windows"]
-files = '^ui/ | ^crate/clients/wasm/ | ^crate/server/src/routes/ui_auth\.rs$ | ^\.mise/scripts/windows/test_ui\.ps1$ | ^test_data$'
+files = '^ui/ | ^crate/clients/wasm/ | ^crate/server/src/routes/ui_auth\.rs$ | ^\.mise/scripts/windows/test_ui\.ps1$ | ^test_data$ | ^test_vectors/ | ^test_configs/'
 setup = "windows"
 runners = ["windows-2022"]
 no-fork-pr = true
@@ -545,7 +545,7 @@ no-fork-pr = true
 [units.windows-cng-ksp]
 strict = true
 sets = ["windows"]
-files = '^crate/clients/(cng|pkcs11)/ | ^crate/clients/clap/src/actions/(cng|cng_verify)\.rs$ | ^\.mise/scripts/windows/test_cng_ksp\.ps1$ | ^test_data$'
+files = '^crate/clients/(cng|pkcs11)/ | ^crate/clients/clap/src/actions/(cng|cng_verify)\.rs$ | ^\.mise/scripts/windows/test_cng_ksp\.ps1$ | ^test_data$ | ^test_vectors/ | ^test_configs/'
 setup = "windows"
 runners = ["windows-2022"]
 no-fork-pr = true
@@ -585,7 +585,9 @@ files = '''
 | ^crate/(kmip|crypto|access|interfaces)/
 | ^crate/server_database/(?!src/stores/(redis|audit)/|src/stores/sql/(mysql\.rs|pgsql\.rs|pgsql_object_state_events\.sql|query_mysql\.sql)$)  # the test KMS runs on SQLite
 | ^crate/server/src/tests/ekm_provider\.rs$
-| ^test_data$  # submodule pointer: holds the mTLS fixture ekm_sql_server_mtls.toml and the client certificates
+| ^test_data$  # submodule pointer: holds the client certificates
+| ^test_configs/  # holds the mTLS fixture ekm_sql_server_mtls.toml
+| ^test_vectors/
 | ^\.mise/scripts/windows/test_ekm_sql_server\.ps1$
 '''
 setup = "windows"

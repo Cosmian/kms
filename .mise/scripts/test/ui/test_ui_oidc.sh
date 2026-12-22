@@ -2,7 +2,7 @@
 # ============================================================================
 # test_ui_oidc.sh – TRUE end-to-end Playwright tests for the KMS Web UI OIDC
 # login flow against the real Auth0 IdP configured in
-# test_data/configs/server/test/auth_ui.toml (demo-kms.eu.auth0.com).
+# test_configs/server/test/auth_ui.toml (demo-kms.eu.auth0.com).
 #
 # Requires (skips cleanly if unset):
 #   OIDC_CLIENT_SECRET   Auth0 application client secret (server-side).

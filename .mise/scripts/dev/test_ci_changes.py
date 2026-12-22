@@ -910,6 +910,8 @@ class FailSafe(unittest.TestCase):
             ),
         )
         self.assertTrue({'cargo-machete', 'cargo-clippy'}.isdisjoint(run('test_data')))
+        self.assertEqual(run('test_vectors/fips/x/manifest.toml'), run('test_data'))
+        self.assertEqual(run('test_configs/server/auth/plain.toml'), run('test_data'))
         for (
             path,
             unit,

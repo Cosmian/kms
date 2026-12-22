@@ -26,8 +26,8 @@ agents when editing matching file types (`applyTo` in each file's YAML frontmatt
 | `wasm.instructions.md` | `crate/clients/wasm/**/*.rs` |
 | `server-config.instructions.md` | `crate/server/src/config/**/*.rs` |
 | `middlewares.instructions.md` | `crate/server/src/middlewares/**/*.rs`, `crate/server/src/config/wizard/auth_wizard.rs` |
-| `test-vectors.instructions.md` | `test_data/vectors/**`, `crate/test_kms_server/**/*.rs` |
-| `test-configs.instructions.md` | `**/*.sh`, `.mise/**`, `crate/test_kms_server/**/*.rs`, `crate/**/tests/**/*.rs`, `crate/server/src/config/**/*.rs`, `test_data/configs/**`, `test_data/spire/config/**` |
+| `test-vectors.instructions.md` | `test_vectors/**`, `crate/test_kms_server/**/*.rs` |
+| `test-configs.instructions.md` | `**/*.sh`, `.mise/**`, `crate/test_kms_server/**/*.rs`, `crate/**/tests/**/*.rs`, `crate/server/src/config/**/*.rs`, `test_configs/**`, `test_data/spire/config/**` |
 | `lockfile-hashes.instructions.md` | `Cargo.lock`, `ui/pnpm-lock.yaml` |
 | `cloud-providers.instructions.md` | `crate/server/src/routes/aws_xks/**`, `crate/server/src/routes/azure_ekm/**`, `crate/server/src/routes/google_cse/**`, `crate/server/src/routes/ms_dke/**` |
 | `hsm.instructions.md` | `crate/hsm/**/*.rs` |
@@ -93,7 +93,7 @@ No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds Open
 - Randomness: every random byte comes from `KmsRng`; the root `clippy.toml` bans all other entropy sources and the ban is never suppressed — see `.github/instructions/rust.instructions.md` § Randomness.
 - Reuse before writing: before generating code, check the workspace, then locked dependencies, then maintained open-source libraries; reuse what exists and justify new code in the PR/commit. New dependencies need sync rule 4.19 vetting; never reimplement crypto primitives, parsers or protocols a vetted library provides (see `AGENTS.md` §4).
 - Regression test: every bug fix ships a test that fails before the fix (or the commit message says why not).
-- KMIP test vectors: every KMIP behavior change and every integration bug fix ships a non-regression vector in `test_data/vectors/` (sync rule 4.10, `/kms-test-vector`).
+- KMIP test vectors: every KMIP behavior change and every integration bug fix ships a non-regression vector in `test_vectors/` (sync rule 4.10, `/kms-test-vector`).
 - Positive, negative and edge tests: every new or changed behavior ships a positive test (valid input accepted), a negative test (invalid or forbidden input rejected with the expected error) and edge tests (empty, boundary, malformed, NUL, wrong case, absent versus empty) — see `.github/instructions/rust.instructions.md` § Positive, negative and edge tests.
 - CLI tests: no clap action (subcommand, flag, accepted value or default) is added or changed without Rust integration tests that run the `ckms` binary in `crate/clients/ckms/src/tests/`, committed with the action — see `.github/instructions/rust-cli.instructions.md` § Mandatory and `/ckms-subcommand-test`.
 - SQL: follow the [SQL placement rules and exceptions](instructions/rust-database.instructions.md#sql-statements-live-in-sql-files).
@@ -112,7 +112,7 @@ it and apply the layering to subsequent commits.
 
 ## Shipping (branch → commit → push → CI)
 
-Never commit on `develop`/`main`; never bypass pre-commit or pre-push hooks (`--no-verify`, `SKIP`): fix them at the cause. CI runs only on `pull_request`, so open the PR and follow it until green. Use `/ship-branch`; rules in `.github/instructions/ship-branch.instructions.md`.
+Never commit on `develop`/`main`; never bypass pre-commit or pre-push hooks (`--no-verify`, `SKIP`): fix them at the cause. CI runs only on `pull_request`, so open the PR and follow it until green. The PR body carries `Fixes #N` (bug) or `Closes #N` for the confirmed issue it resolves, `Refs #N` for partial work. Use `/ship-branch`; rules in `.github/instructions/ship-branch.instructions.md`.
 
 ## Force-push prohibition
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Regenerate crate/test_kms_server/README.md from all test_data/vectors/ manifest.toml files.
+"""Regenerate crate/test_kms_server/README.md from all test_vectors/ manifest.toml files.
 
 Usage:
     python3 .mise/scripts/docs/gen_vector_readme.py
@@ -16,7 +16,7 @@ from pathlib import Path
 
 # Resolve repo root (script lives at .mise/scripts/docs/)
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-BASE = REPO_ROOT / 'test_data' / 'vectors'
+BASE = REPO_ROOT / 'test_vectors'
 OUTPUT = REPO_ROOT / 'crate' / 'test_kms_server' / 'README.md'
 
 if not BASE.exists():
@@ -385,7 +385,7 @@ CI scripts set `KMS_TEST_DB` to select a single backend:
 ## Regression Test Vectors (TTLV-JSON)
 
 All regression vectors use a uniform **TTLV-JSON** format. Each vector is a directory
-under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
+under `test_vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 """
@@ -505,7 +505,7 @@ out.append('')
 
 # ─── KAT Section ────────────────────────────────────────────────────────────
 out.append(
-    """## Known-Answer Test (KAT) Vectors (`test_data/vectors/kat/`)
+    """## Known-Answer Test (KAT) Vectors (`test_vectors/kat/`)
 
 KAT vectors use **published reference values** from NIST FIPS and RFC specifications to
 verify bit-exact outputs. Each vector imports a known key and asserts exact ciphertext,
@@ -575,7 +575,7 @@ description = "Creates an AES-256 symmetric key and retrieves it via Get"
 # Optional: override default server config (defaults to auth_plain.toml)
 # Vectors with server_config start a dedicated server instance instead of
 # using the shared singleton.
-# server_config = "test_data/configs/server/cert_auth.toml"
+# server_config = "test_configs/server/cert_auth.toml"
 
 # Optional: wire format — "json" (default) or "binary"
 # "json" sends TTLV-JSON to /kmip/2_1
