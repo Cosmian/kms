@@ -90,6 +90,7 @@ replays the steps sequentially.
 | Asymmetric | `ec_k256_sign_verify` | Creates a secp256k1 ECDSA key pair (non-FIPS), signs data with SHA-256, verifies the signature | 3 |
 | Asymmetric | `ec_p256_ecies_encrypt_decrypt` | Creates an ECDH P-256 key pair (non-FIPS), encrypts with ECIES using the public key, decrypts with the private key | 3 |
 | Asymmetric | `ec_p256_sign_verify` | Creates a NIST P-256 key pair, signs data, verifies the signature | 3 |
+| Asymmetric | `ec_p384_hashing_algorithm_only_sign` | Creates a NIST P-384 key pair, signs with only HashingAlgorithm SHA-384 (KMIP 2.1 §4.16), and verifies the signature as ECDSAWithSHA384 | 3 |
 | Asymmetric | `ec_p384_sign_verify` | Creates a NIST P-384 key pair, signs data, verifies the signature | 3 |
 | Asymmetric | `ec_p521_sign_verify` | Creates a NIST P-521 key pair, signs data with ECDSA, verifies the signature | 3 |
 | Asymmetric | `eddsa_ed25519_sign` | Creates an Ed25519 key pair, signs data with EdDSA, verifies the signature | 3 |
@@ -100,6 +101,7 @@ replays the steps sequentially.
 | Asymmetric | `rsa2048_oaep_sha384_encrypt_decrypt` | Creates an RSA-2048 key pair, encrypts data with OAEP/SHA-384, decrypts with the private key and verifies | 3 |
 | Asymmetric | `rsa2048_oaep_sha512_encrypt_decrypt` | Creates an RSA-2048 key pair, encrypts data with OAEP/SHA-512, decrypts with the private key and verifies | 3 |
 | Asymmetric | `rsa2048_pkcs1v15_encrypt_decrypt` | Creates an RSA-2048 key pair, encrypts data with PKCS#1 v1.5 padding (non-FIPS), decrypts with the private key and verifies | 3 |
+| Asymmetric | `rsa2048_pkcs1v15_padding_only_sign` | Registers a fixed RSA-2048 key and signs with only PaddingMethod PKCS1v15 (KMIP 2.1 §4.16): the signature is the deterministic RSASSA-PKCS1-v1_5 SHA-256 signature, not RSASSA-PSS | 2 |
 | Asymmetric | `rsa2048_pkcs1v15_sha256_sign` | Creates an RSA-2048 key pair, signs data with PKCS#1 v1.5 (SHA-256WithRSAEncryption), verifies the signature | 3 |
 | Asymmetric | `rsa2048_pss_sha1_sign` | Creates an RSA-2048 key pair, signs data with PSS-SHA1 (non-FIPS: SHA-1 signing disallowed in FIPS mode), verifies the signature | 3 |
 | Asymmetric | `rsa2048_pss_sha256_sign` | Creates an RSA-2048 key pair, signs data with RSASSA-PSS (SHA-256), verifies the signature | 3 |
@@ -161,9 +163,12 @@ replays the steps sequentially.
 | KMIP Operations | `import_key` | Imports an AES-256 key with explicit UID, gets it, revokes, and destroys | 4 |
 | KMIP Operations | `interval_wire_types` | Protection Period, Rotate Interval and Rotate Offset are KMIP Intervals (KMIP 2.1 §4.43, | 6 |
 | KMIP Operations | `locate` | Creates two AES keys with distinct names, then locates them by ObjectType and Name | 3 |
+| KMIP Operations | `locate_by_deactivation_date` | Regression for #1680: Locate by a Deactivation Date (equality, then a two-instance range) returns the matching key only. | 6 |
+| KMIP Operations | `locate_by_sensitive` | Regression for #1680: Locate by Sensitive = true returns the sensitive key only. | 5 |
 | KMIP Operations | `locate_by_state` | Creates two keys (one activated, one pre-active), locates only the active one by state filter | 4 |
 | KMIP Operations | `locate_by_tag` | Creates a key with a Cosmian vendor tag, then locates it using the tag filter | 3 |
 | KMIP Operations | `locate_by_usage_mask` | Creates keys with different usage masks (encrypt-only vs sign-only), locates by CryptographicUsageMask | 3 |
+| KMIP Operations | `locate_by_vendor_attribute` | Regression for #1680: Locate by a non-tag Vendor Attribute returns the matching key only; the PKCS#11-style tag filter is unchanged, and a filter tag that is no attribute is refused. | 8 |
 | KMIP Operations | `locate_custom_attributes_date_range` | Non-regression for Locate on Vendor Attributes (KMIP 2.1 §6.1.28: every requested attribute must match; the value type is part of the match) and on an inclusive Date range given as two instances of OriginalCreationDate, which the server sets at Create (KMIP 1.4 §3.43). A third instance is rejected. | 10 |
 | KMIP Operations | `mac_and_verify` | Creates an HMAC key, computes a MAC, verifies it, then verifies an invalid MAC fails | 6 |
 | KMIP Operations | `mac_hmac_sha384` | Creates an HMACSHA384 HMAC key, computes a MAC over data | 2 |
@@ -422,7 +427,7 @@ replays the steps sequentially.
 | Negative / CryptoParams | `negative/crypto_params/encrypt_unsupported_padding` | Documents that AES-GCM encryption ignores unsupported PaddingMethod (GCM handles padding internally) | 2 |
 | Negative / CryptoParams | `negative/crypto_params/hash_unsupported_algo` | Tests that hashing fails when using an unsupported algorithm (MD5) | 1 |
 | Negative / CryptoParams | `negative/crypto_params/mac_unsupported_algo` | Tests that MAC computation fails when using an unsupported hashing algorithm (MD5) | 2 |
-| Negative / CryptoParams | `negative/crypto_params/sign_invalid_hash` | Documents that RSA-PSS signing with MD5 succeeds in non-FIPS mode (OpenSSL allows MD5 in legacy mode) | 2 |
+| Negative / CryptoParams | `negative/crypto_params/sign_invalid_hash` | Tests that RSA-PSS signing with MD5 is refused with Unsupported_Cryptographic_Parameters instead of silently signing with SHA-256 | 2 |
 | Negative / CryptoParams | `negative/crypto_params/sign_rsa_with_ecdsa_algo` | Tests that signing an RSA key with ECDSA digital signature algorithm fails | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_corrupted_ciphertext` | Tests that AES-GCM decryption fails when ciphertext and tag are fabricated | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_empty_tag_gcm` | Tests that AES-GCM decryption fails when AuthenticatedEncryptionTag is missing | 3 |
@@ -473,6 +478,7 @@ replays the steps sequentially.
 | Negative / Lifecycle | `negative/lifecycle/double_activate` | Tests that activating an already-active key fails | 3 |
 | Negative / Lifecycle | `negative/lifecycle/encrypt_pre_active_key` | Tests that encryption fails when using a key that has not been activated (no ActivationDate) | 2 |
 | Negative / Lifecycle | `negative/lifecycle/reactivate_deactivated` | Tests that activating a deactivated (revoked) key fails | 4 |
+| Negative / Locate | `negative/locate/unknown_attribute` | Regression for #1680: a Locate filter on an attribute name that is not a KMIP attribute is refused with Invalid_Attribute. | 5 |
 | Negative / MAC | `negative/mac/item_not_found` | Tests that MAC expects Item_Not_Found | 1 |
 | Negative / MAC | `negative/mac/mac_verify_wrong_data` | Tests that MAC verification returns Invalid when data does not match the MAC | 3 |
 | Negative / MAC | `negative/mac/mac_with_non_hmac_key` | Tests that MAC operation fails when using an AES key without proper HMAC algorithm parameters | 2 |
@@ -559,6 +565,7 @@ replays the steps sequentially.
 | Negative / Sign | `negative/sign/invalid_message` | Tests that Sign expects Invalid_Message | 1 |
 | Negative / Sign | `negative/sign/item_not_found` | Tests that Sign expects Item_Not_Found | 1 |
 | Negative / Sign | `negative/sign/wrong_key_lifecycle_state` | Tests that Sign expects Wrong_Key_Lifecycle_State | 2 |
+| Negative / Protocol | `negative/sign_contradictory_parameters` | Sign refuses with Bad_Cryptographic_Parameters a Padding Method that contradicts the Digital Signature Algorithm, and a Hashing Algorithm whose output length differs from the Digested Data length | 3 |
 | Negative / Sign | `negative/sign_verify/sign_with_public_key` | Tests that signing fails when attempting to use a public key instead of private key | 2 |
 | Negative / Sign | `negative/sign_verify/verify_corrupted_signature` | Tests that signature verification returns Invalid when the signature is fabricated | 3 |
 | Negative / Sign | `negative/sign_verify/verify_wrong_key` | Tests that signature verification returns Invalid when verifying with a different key pair | 4 |

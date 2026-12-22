@@ -20,7 +20,7 @@ use cosmian_kms_server_database::reexport::{
 use cosmian_logger::{debug, trace};
 use openssl::pkey::{Id, PKey, Public};
 
-use super::pgp_ops;
+use super::{pgp_ops, sign::reject_contradictory_oracle_scheme};
 use crate::{
     core::{
         KMS,
@@ -209,45 +209,73 @@ impl CryptoOpSpec for SignatureVerifyOp {
         uid: &str,
         prefix: &str,
     ) -> KResult<Self::Response> {
-        reject_multi_part_for_oracle(
-            Self::OP_NAME,
-            Part::classify(
-                request.init_indicator,
-                request.final_indicator,
-                request.correlation_value.as_deref(),
-            )?,
-        )?;
-        let (data, input_is_digest) = resolve_oracle_verify_input(request)?;
-        let signature = request
-            .signature_data
-            .as_deref()
-            .ok_or_else(missing_signature)?;
-        let lock = kms.crypto_oracles.read().await;
-        let crypto_oracle = lock.get(prefix).ok_or_else(|| {
-            KmsError::InvalidRequest(format!(
-                "SignatureVerify: unknown crypto oracle prefix: {prefix}"
-            ))
-        })?;
-        let valid = crypto_oracle
-            .signature_verify(
-                uid,
-                data,
-                signature,
-                request.cryptographic_parameters.as_ref(),
-                input_is_digest,
-            )
-            .await?;
-        Ok(SignatureVerifyResponse {
-            unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
-            validity_indicator: Some(if valid {
-                ValidityIndicator::Valid
-            } else {
-                ValidityIndicator::Invalid
-            }),
-            data: None,
-            correlation_value: None,
-        })
+        verify_with_oracle(
+            kms,
+            request,
+            request.cryptographic_parameters.as_ref(),
+            uid,
+            prefix,
+        )
+        .await
     }
+
+    /// Request parameters override, stored attributes fill the missing ones (as Sign).
+    async fn execute_oracle_with_object(
+        kms: &KMS,
+        request: &Self::Request,
+        owm: &ObjectWithMetadata,
+        prefix: &str,
+    ) -> KResult<Self::Response> {
+        let params = CryptographicParameters::merged_with_object(
+            request.cryptographic_parameters.clone(),
+            owm.object(),
+        );
+        let (data, input_is_digest) = resolve_oracle_verify_input(request)?;
+        reject_contradictory_oracle_scheme(owm, &params, input_is_digest.then_some(data.len()))?;
+        verify_with_oracle(kms, request, Some(&params), owm.id(), prefix).await
+    }
+}
+
+/// Verify `request`'s signature on the crypto oracle owning `prefix`, with `params`.
+async fn verify_with_oracle(
+    kms: &KMS,
+    request: &SignatureVerify,
+    params: Option<&CryptographicParameters>,
+    uid: &str,
+    prefix: &str,
+) -> KResult<SignatureVerifyResponse> {
+    reject_multi_part_for_oracle(
+        SignatureVerifyOp::OP_NAME,
+        Part::classify(
+            request.init_indicator,
+            request.final_indicator,
+            request.correlation_value.as_deref(),
+        )?,
+    )?;
+    let (data, input_is_digest) = resolve_oracle_verify_input(request)?;
+    let signature = request
+        .signature_data
+        .as_deref()
+        .ok_or_else(missing_signature)?;
+    let lock = kms.crypto_oracles.read().await;
+    let crypto_oracle = lock.get(prefix).ok_or_else(|| {
+        KmsError::InvalidRequest(format!(
+            "SignatureVerify: unknown crypto oracle prefix: {prefix}"
+        ))
+    })?;
+    let valid = crypto_oracle
+        .signature_verify(uid, data, signature, params, input_is_digest)
+        .await?;
+    Ok(SignatureVerifyResponse {
+        unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
+        validity_indicator: Some(if valid {
+            ValidityIndicator::Valid
+        } else {
+            ValidityIndicator::Invalid
+        }),
+        data: None,
+        correlation_value: None,
+    })
 }
 
 fn missing_signature() -> KmsError {

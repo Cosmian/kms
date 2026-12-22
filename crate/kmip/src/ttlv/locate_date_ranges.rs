@@ -11,8 +11,8 @@ use std::borrow::Cow;
 
 use time::OffsetDateTime;
 
-use super::{TTLV, TTLValue, TtlvError};
-use crate::kmip_2_1::kmip_operations::LOCATE_DATE_ATTRIBUTES;
+use super::{TTLV, TTLValue, TtlvError, UNKNOWN_LOCATE_ATTRIBUTE};
+use crate::kmip_2_1::{kmip_attributes::Attributes, kmip_operations::LOCATE_DATE_ATTRIBUTES};
 
 const RANGE_TAG: &str = "LocateDateRange";
 const LOCATE_OPERATION_CODE: u32 = 0x08;
@@ -153,9 +153,23 @@ fn extract_ranges(payload: &mut TTLV) -> Result<(), TtlvError> {
 /// repeated Date attribute.
 ///
 /// # Errors
-/// A client-supplied `LocateDateRange`, or more than two instances of one Date attribute.
+/// A client-supplied `LocateDateRange`, more than two instances of one Date attribute, or a
+/// filter tag that is not an `Attributes` field: serde would drop it and the Locate would return
+/// every object (KMIP 2.1 §6.1.28).
 pub fn normalize_locate_date_ranges(root: &TTLV) -> Result<Cow<'_, TTLV>, TtlvError> {
-    if !locate_payloads(root).into_iter().any(needs_rewrite) {
+    let payloads = locate_payloads(root);
+    let known = Attributes::field_names();
+    if let Some(unknown) = payloads
+        .iter()
+        .flat_map(|payload| attributes_of(payload))
+        .find(|attribute| !known.contains(&&*attribute.tag))
+    {
+        return Err(TtlvError::from(format!(
+            "{UNKNOWN_LOCATE_ATTRIBUTE} {}",
+            unknown.tag
+        )));
+    }
+    if !payloads.into_iter().any(needs_rewrite) {
         return Ok(Cow::Borrowed(root));
     }
     let mut owned = root.clone();
@@ -333,6 +347,69 @@ mod tests {
             error.is_some_and(|e| e.contains("at most two instances of ActivationDate")),
             "three instances must be rejected"
         );
+    }
+
+    /// A filter tag that is not an `Attributes` field would be dropped by serde and the Locate
+    /// would return every object: it is refused (KMIP 2.1 §6.1.28, #1680). Known attributes, under
+    /// their serde name or alias, and Vendor Attributes still decode.
+    #[test]
+    fn an_unknown_attribute_name_is_rejected() {
+        use crate::kmip_2_1::kmip_types::{VendorAttribute, VendorAttributeValue};
+
+        fn attributes(ttlv: &mut TTLV) -> &mut Vec<TTLV> {
+            let TTLValue::Structure(fields) = &mut ttlv.value else {
+                panic!("Locate is a structure");
+            };
+            match fields
+                .iter_mut()
+                .find(|c| c.tag == "Attributes")
+                .map(|c| &mut c.value)
+            {
+                Some(TTLValue::Structure(attributes)) => attributes,
+                _ => panic!("Locate has Attributes"),
+            }
+        }
+
+        let mut known = Locate {
+            attributes: Attributes {
+                pkcs_12_friendly_name: Some("friendly".to_owned()),
+                ..Attributes::default()
+            },
+            ..Locate::default()
+        };
+        known.attributes.add_vendor_attribute(VendorAttribute {
+            vendor_identification: "acme".to_owned(),
+            attribute_name: "department".to_owned(),
+            attribute_value: VendorAttributeValue::TextString("finance".to_owned()),
+        });
+        let mut ttlv = to_ttlv(&known).expect("test");
+        assert_eq!(from_ttlv::<Locate>(&ttlv).expect("test"), known);
+
+        // an alias of a known field is known
+        if let Some(name) = attributes(&mut ttlv)
+            .iter_mut()
+            .find(|c| c.tag == "PKCS12FriendlyName")
+        {
+            name.tag = Cow::Borrowed("Pkcs12FriendlyName");
+        }
+        assert_eq!(from_ttlv::<Locate>(&ttlv).expect("test"), known);
+
+        for unknown in ["NotAKmipAttribute", "0x54FFFF"] {
+            let mut ttlv = to_ttlv(&known).expect("test");
+            attributes(&mut ttlv).push(TTLV {
+                tag: Cow::Owned(unknown.to_owned()),
+                value: TTLValue::TextString("x".to_owned()),
+            });
+            let error = from_ttlv::<Locate>(&ttlv).err().map(|e| e.to_string());
+            assert_eq!(
+                error,
+                Some(format!(
+                    "{} {unknown}",
+                    crate::ttlv::UNKNOWN_LOCATE_ATTRIBUTE
+                )),
+                "{unknown} must be refused"
+            );
+        }
     }
 
     #[test]

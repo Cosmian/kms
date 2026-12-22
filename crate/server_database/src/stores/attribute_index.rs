@@ -6,12 +6,17 @@
 //! *every* attribute of the request to match, vendor attributes included, without a table scan:
 //!
 //! - `name`: dotted path of the leaf (`Name.NameValue`, `UsageLimits.UsageLimitsCount`), or
-//!   `Attribute:{vendor}:{name}` for a Vendor Attribute;
+//!   `Attribute:{vendor byte length}:{vendor}:{name}` for a Vendor Attribute (the length keeps
+//!   vendor `x:y` / name `z` apart from vendor `x` / name `y:z`);
 //! - `inst`: instance number of a multi-instance attribute (`Name`, `Link`, ...), so that the
 //!   leaves of one requested structure match the *same* stored instance;
 //! - `value`: the leaf as text (a Vendor Attribute value is prefixed by its type, so that
 //!   `Integer 5` and `LongInteger 5` differ);
 //! - `num`: the integer value, for range / mask / `>=` predicates.
+//!
+//! A `name` or `value` that is too long for the key, starts with `#` or ends with a space is
+//! stored as `#` and its SHA-256 (see [`cap`]), so that `=` compares it byte for byte on every
+//! backend.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,8 +58,12 @@ pub(crate) struct IndexEntry {
 
 /// A value (or name) that does not fit the key is replaced by `#` and the hex SHA-256 of its
 /// bytes: equality stays exact up to a SHA-256 collision, ordering and `num` are unaffected.
+/// The `#` namespace is reserved for those digests: a literal starting with `#` is hashed too,
+/// so that a literal shaped like a digest never equals the digest of another value.
+/// A text ending with a space is hashed as well: MySQL's `utf8mb4_bin` is a PAD SPACE collation,
+/// so `'a' = 'a '` there; the digests of `a ` and `a` differ on every backend.
 fn cap(text: String, max: usize) -> String {
-    if text.len() > max {
+    if text.len() > max || text.starts_with('#') || text.ends_with(' ') {
         format!("#{}", hex::encode(openssl::sha::sha256(text.as_bytes())))
     } else {
         text
@@ -145,8 +154,10 @@ fn vendor_entry(inst: i32, va: &VendorAttribute) -> IndexEntry {
     };
     IndexEntry::new(
         format!(
-            "Attribute:{}:{}",
-            va.vendor_identification, va.attribute_name
+            "Attribute:{}:{}:{}",
+            va.vendor_identification.len(),
+            va.vendor_identification,
+            va.attribute_name
         ),
         inst,
         format!("{variant}:{text}"),
@@ -290,6 +301,21 @@ pub(crate) fn criteria(
             name: entry.name,
         });
     }
+    // An attribute present with no value in it (an empty structure) would add no criterion and
+    // match every object; an empty list is no filter.
+    if let Value::Object(map) = serde_json::to_value(&filter)? {
+        let empty = map.iter().find(|(key, value)| {
+            !SKIPPED_KEYS.contains(&key.as_str())
+                && !LOCATE_DATE_ATTRIBUTES.contains(&key.as_str())
+                && !matches!(value, Value::Array(items) if items.is_empty())
+                && !groups.keys().any(|(top, _)| top == *key)
+        });
+        if let Some((key, _)) = empty {
+            return Err(DbError::InvalidRequest(format!(
+                "Locate cannot filter on an empty {key}"
+            )));
+        }
+    }
     criteria.extend(groups.into_values().map(|leaves| Criterion { leaves }));
 
     // A rotate name is persisted as a flat text; any other type is never stored.
@@ -404,6 +430,16 @@ mod tests {
     }
 
     #[test]
+    fn cap_hashes_long_reserved_and_space_padded_text() {
+        let digest = |t: &str| format!("#{}", hex::encode(openssl::sha::sha256(t.as_bytes())));
+        assert_eq!(cap("a".to_owned(), 3), "a");
+        assert_eq!(cap(" a".to_owned(), 3), " a");
+        assert_eq!(cap("a ".to_owned(), 3), digest("a "));
+        assert_eq!(cap("#a".to_owned(), 3), digest("#a"));
+        assert_eq!(cap("abcd".to_owned(), 3), digest("abcd"));
+    }
+
+    #[test]
     fn rows_of_a_mixed_attribute_set() {
         let mut a = Attributes {
             name: Some(vec![name(NameType::UninterpretedTextString, "n1")]),
@@ -439,7 +475,7 @@ mod tests {
             vec![(0, "12".to_owned(), Some(12))]
         );
         assert_eq!(
-            row(&e, "Attribute:acme:dept"),
+            row(&e, "Attribute:4:acme:dept"),
             vec![(0, "TextString:fin".to_owned(), None)]
         );
     }
@@ -633,6 +669,33 @@ mod tests {
         assert!(matches!(err, DbError::InvalidRequest(_)), "{err}");
     }
 
+    /// An attribute sent with no value in it (an empty structure) would add no criterion and
+    /// match every object: it is refused (KMIP 2.1 §6.1.28, #1680). An empty list is no filter.
+    #[test]
+    fn an_attribute_without_value_is_refused() {
+        use cosmian_kmip::ttlv::{TTLV, TTLValue, from_ttlv};
+        let empty = |tag: &'static str| TTLV {
+            tag: "Attributes".into(),
+            value: TTLValue::Structure(vec![TTLV {
+                tag: tag.into(),
+                value: TTLValue::Structure(vec![]),
+            }]),
+        };
+        for tag in ["CryptographicParameters", "CryptographicDomainParameters"] {
+            let filter: Attributes = from_ttlv(&empty(tag)).unwrap();
+            assert_ne!(filter, Attributes::default(), "{tag} is decoded");
+            assert!(
+                matches!(criteria(&filter, "cosmian", &[]), Err(DbError::InvalidRequest(msg)) if msg.contains(tag)),
+                "an empty {tag} must be refused"
+            );
+        }
+        let filter = Attributes {
+            name: Some(vec![]),
+            ..Attributes::default()
+        };
+        assert_eq!(criteria(&filter, "cosmian", &[]).unwrap().len(), 0);
+    }
+
     /// A subject CN is the one field set; the 23 other fields of `CertificateAttributes` are empty
     /// strings, not criteria: they would reject every certificate that has an O, an issuer, ...
     #[test]
@@ -657,5 +720,232 @@ mod tests {
             ..Attributes::default()
         };
         assert!(!matches(&index_entries(&other).unwrap(), &criteria));
+    }
+
+    /// `Attributes` built from every listed field, and the number of fields listed.
+    macro_rules! all_fields {
+        ($($field:ident: $value:expr),* $(,)?) => {
+            (Attributes { $($field: $value),* }, [$(stringify!($field)),*].len())
+        };
+    }
+
+    /// Every field of `Attributes`, set, and their count. No `..Default::default()`: a new field
+    /// does not compile until it is added here, and then `every_attribute_is_a_locate_criterion`
+    /// checks that Locate filters on it.
+    fn every_attribute() -> (Attributes, usize) {
+        use cosmian_kmip::{
+            kmip_0::kmip_types::{
+                AlternativeName, AlternativeNameType, ApplicationSpecificInformation,
+                CertificateType, HashingAlgorithm, KeyValueLocation, KeyValueLocationType,
+                RNGAlgorithm, RevocationReason, RevocationReasonCode, State,
+                X509CertificateIdentifier,
+            },
+            kmip_2_1::{
+                kmip_objects::ObjectType,
+                kmip_types::{
+                    CertificateAttributes, CryptographicAlgorithm, CryptographicDomainParameters,
+                    CryptographicParameters, Digest, DigitalSignatureAlgorithm, KeyFormatType,
+                    NistKeyType, ObjectGroupMember, OpaqueDataType, ProtectionLevel,
+                    ProtectionStorageMasks, RandomNumberGenerator, RecommendedCurve, RotateName,
+                    RotateNameType, UniqueIdentifier, UsageLimits, UsageLimitsUnit,
+                },
+            },
+            ttlv::Interval,
+        };
+        let mut vendor_attributes = Attributes::default();
+        vendor_attributes.set_tags("cosmian", ["t"]).unwrap();
+        vendor(
+            &mut vendor_attributes,
+            "acme",
+            "dept",
+            VendorAttributeValue::TextString("fin".to_owned()),
+        );
+        all_fields! {
+            activation_date: Some(ts(1)),
+            alternative_name: Some(AlternativeName {
+                alternative_name_type: AlternativeNameType::URI,
+                alternative_name_value: "urn:x".to_owned(),
+            }),
+            always_sensitive: Some(true),
+            application_specific_information: Some(ApplicationSpecificInformation {
+                application_namespace: "ns".to_owned(),
+                application_data: Some("data".to_owned()),
+            }),
+            archive_date: Some(ts(2)),
+            attribute_index: Some(1),
+            certificate_attributes: Some(
+                CertificateAttributes::parse_subject_line("CN=x").unwrap(),
+            ),
+            certificate_type: Some(CertificateType::X509),
+            certificate_length: Some(1024),
+            comment: Some("comment".to_owned()),
+            compromise_date: Some(ts(3)),
+            compromise_occurrence_date: Some(ts(4)),
+            contact_information: Some("contact".to_owned()),
+            critical: Some(true),
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_domain_parameters: Some(CryptographicDomainParameters {
+                qlength: Some(256),
+                recommended_curve: Some(RecommendedCurve::P256),
+            }),
+            cryptographic_length: Some(256),
+            cryptographic_parameters: Some(CryptographicParameters {
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..CryptographicParameters::default()
+            }),
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
+            deactivation_date: Some(ts(5)),
+            description: Some("description".to_owned()),
+            destroy_date: Some(ts(6)),
+            digest: Some(vec![Digest {
+                hashing_algorithm: HashingAlgorithm::SHA256,
+                digest_value: Some(vec![1, 2, 3]),
+                key_format_type: Some(KeyFormatType::Raw),
+            }]),
+            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::SHA256WithRSAEncryption),
+            extractable: Some(false),
+            fresh: Some(true),
+            initial_date: Some(ts(7)),
+            key_format_type: Some(KeyFormatType::Raw),
+            key_value_location: Some(KeyValueLocation {
+                key_value_location_value: "vault".to_owned(),
+                key_value_location_type: KeyValueLocationType::URI,
+            }),
+            key_value_present: Some(true),
+            last_change_date: Some(ts(8)),
+            lease_time: Some(Interval(60)),
+            link: Some(vec![Link {
+                link_type: LinkType::ParentLink,
+                linked_object_identifier: LinkedObjectIdentifier::TextString("p".to_owned()),
+            }]),
+            name: Some(vec![name(NameType::UninterpretedTextString, "n")]),
+            never_extractable: Some(true),
+            nist_key_type: Some(NistKeyType::PrivateSignatureKey),
+            object_group: Some("group".to_owned()),
+            object_group_member: Some(ObjectGroupMember::Group_Member_Fresh),
+            object_type: Some(ObjectType::SymmetricKey),
+            opaque_data_type: Some(OpaqueDataType::Unknown),
+            original_creation_date: Some(ts(9)),
+            pkcs_12_friendly_name: Some("friendly".to_owned()),
+            process_start_date: Some(ts(10)),
+            protect_stop_date: Some(ts(11)),
+            protection_level: Some(ProtectionLevel::High),
+            protection_period: Some(3600),
+            protection_storage_masks: Some(ProtectionStorageMasks::Software),
+            quantum_safe: Some(true),
+            random_number_generator: Some(RandomNumberGenerator {
+                rng_algorithm: RNGAlgorithm::DRBG,
+                cryptographic_algorithm: None,
+                cryptographic_length: None,
+                hashing_algorithm: None,
+                drbg_algorithm: None,
+                recommended_curve: None,
+                fips186_variation: None,
+                prediction_resistance: None,
+            }),
+            revocation_reason: Some(RevocationReason {
+                revocation_reason_code: RevocationReasonCode::Superseded,
+                revocation_message: None,
+            }),
+            rotate_automatic: Some(true),
+            rotate_date: Some(ts(12)),
+            rotate_generation: Some(2),
+            rotate_interval: Some(86_400),
+            rotate_latest: Some(true),
+            rotate_name: Some(RotateName {
+                rotate_name_value: Some("keyset".to_owned()),
+                rotate_name_type: RotateNameType::UninterpretedTextString,
+            }),
+            rotate_offset: Some(60),
+            sensitive: Some(true),
+            short_unique_identifier: Some("ab".repeat(32)),
+            state: Some(State::Active),
+            unique_identifier: Some(UniqueIdentifier::TextString("uid".to_owned())),
+            usage_limits: Some(UsageLimits {
+                usage_limits_unit: UsageLimitsUnit::Object,
+                usage_limits_count: Some(5),
+                usage_limits_total: 10,
+            }),
+            vendor_attributes: vendor_attributes.vendor_attributes,
+            x_509_certificate_identifier: Some(X509CertificateIdentifier {
+                issuer_distinguished_name: vec![0x30, 0],
+                certificate_serial_number: vec![1],
+            }),
+            x_509_certificate_issuer: Some("CN=issuer".to_owned()),
+            x_509_certificate_subject: Some("CN=subject".to_owned()),
+        }
+    }
+
+    /// Locate refuses a filter tag that is not an `Attributes` field (#1680): the tag every
+    /// attribute gets back from binary TTLV must be one of those names.
+    #[test]
+    fn every_attribute_is_a_known_locate_filter_tag() {
+        use cosmian_kmip::ttlv::{KmipFlavor, TTLV, TTLValue, to_ttlv};
+
+        let (full, fields) = every_attribute();
+        let TTLValue::Structure(children) = to_ttlv(&full).unwrap().value else {
+            panic!("Attributes must serialize to a structure");
+        };
+        // Only the tags travel: a Text String stands in for each value. Vendor extension fields
+        // with no KMIP 2.1 tag (`AttributeIndex`, `Critical`) cannot be sent in binary TTLV.
+        let children: Vec<TTLV> = children
+            .into_iter()
+            .map(|child| TTLV {
+                tag: child.tag,
+                value: TTLValue::TextString(String::new()),
+            })
+            .filter(|child| child.to_bytes(KmipFlavor::Kmip2).is_ok())
+            .collect();
+        assert!(children.len() > fields / 2, "too few attributes have a tag");
+        let sent = children.len();
+        let tags_only = TTLV {
+            tag: "Attributes".into(),
+            value: TTLValue::Structure(children),
+        };
+        let bytes = tags_only.to_bytes(KmipFlavor::Kmip2).unwrap();
+        let TTLValue::Structure(decoded) =
+            TTLV::from_bytes(&bytes, KmipFlavor::Kmip2).unwrap().value
+        else {
+            panic!("Attributes must decode to a structure");
+        };
+        assert_eq!(decoded.len(), sent);
+        for child in decoded {
+            assert!(
+                Attributes::field_names().contains(&&*child.tag),
+                "binary tag {} is not an Attributes field name",
+                child.tag
+            );
+        }
+    }
+
+    /// KMIP 2.1 §6.1.28: "Returned objects SHALL match all of the attributes in the request".
+    /// Each attribute, alone in a filter, must be a criterion that its holder matches and an
+    /// object without it does not; the skipped keys are filtered outside the index (`objects.id`,
+    /// `objects.state`, and the tags table or Findex tag keywords for the tag Vendor Attribute).
+    #[test]
+    fn every_attribute_is_a_locate_criterion() {
+        let (full, fields) = every_attribute();
+        let stored = index_entries(&full).unwrap();
+        let Value::Object(map) = serde_json::to_value(&full).unwrap() else {
+            panic!("Attributes must serialize to a JSON object");
+        };
+        // A field that is not serialized is not persisted either, so it could never be matched.
+        assert_eq!(map.len(), fields, "an Attributes field is not serialized");
+        for (key, value) in map {
+            let only: Attributes =
+                serde_json::from_value(serde_json::json!({ key.as_str(): value })).unwrap();
+            let criteria = criteria(&only, "cosmian", &[]).unwrap();
+            if key == "UniqueIdentifier" || key == "State" {
+                assert!(SKIPPED_KEYS.contains(&key.as_str()));
+                assert!(criteria.is_empty(), "{key} is filtered by its own column");
+                continue;
+            }
+            assert!(!criteria.is_empty(), "Locate ignores {key}");
+            assert!(matches(&stored, &criteria), "{key} does not match itself");
+            assert!(
+                !matches(&BTreeSet::new(), &criteria),
+                "{key} matches an object without it"
+            );
+        }
     }
 }
