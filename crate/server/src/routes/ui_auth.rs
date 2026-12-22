@@ -235,7 +235,7 @@ pub(crate) async fn callback(
         }
     };
 
-    // RFC 7515 §4.1.11: `jsonwebtoken` ignores `crit`, so enforce it here.
+    // RFC 7515 §4.1.11: `jsonwebtoken` accepts `crit: ["b64"]`, so refuse every `crit` here.
     if let Err(e) =
         JwtTokenHeaders::from_token(id_token_str).and_then(|h| h.reject_unsupported_extensions())
     {
@@ -1588,7 +1588,8 @@ mod tests {
                         let id_token = jsonwebtoken::encode(
                             &header,
                             &claims,
-                            &jsonwebtoken::EncodingKey::from_secret(IDP_SECRET),
+                            &jsonwebtoken::EncodingKey::from_secret(IDP_SECRET)
+                                .expect("non-empty test secret"),
                         )
                         .expect("sign id_token");
                         serde_json::json!({ "id_token": id_token })
@@ -1909,7 +1910,7 @@ mod tests {
         let svid = jsonwebtoken::encode(
             &header,
             &serde_json::json!({ "sub": SPIFFE_ID, "aud": ["cosmian-kms"] }),
-            &jsonwebtoken::EncodingKey::from_secret(b"test-secret"),
+            &jsonwebtoken::EncodingKey::from_secret(b"test-secret").expect("non-empty test secret"),
         )
         .expect("sign svid");
 

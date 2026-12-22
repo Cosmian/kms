@@ -119,6 +119,7 @@ def git(*args: str, cwd: str | None = None, check: bool = True) -> str:
         cwd=cwd,
         capture_output=True,
         text=True,
+        errors='replace',  # binary files without NUL bytes (e.g. .pgp) are diffed as text
     )
     if check and p.returncode != 0:
         print(f'git {" ".join(args)}: {p.stderr.strip()}', file=sys.stderr)
@@ -328,6 +329,8 @@ def self_test() -> None:
     assert ids(run(clap, ckms_test, CL, C('ui/src/actions/Symmetric/Foo.tsx'))) == set()
     rng = C('crate/clients/clap/src/actions/rng.rs', 'M', '    #[arg(long)]')
     assert ids(run(rng, CL)) == {'4.4'}
+    # git output that is not UTF-8 (a .pgp fixture diffed as text) must not crash
+    assert git('log', '-1', '--format=%xc1') == '\ufffd\n'
     op = C('crate/server/src/core/operations/foo.rs', 'A')
     assert ids(run(op, CL)) == {'4.10'}
     assert ids(run(op, CL, C('test_data'))) == set()

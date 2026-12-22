@@ -21,7 +21,7 @@ doctest = false
 
 [features]
 non-fips = ["cosmian_kmip/non-fips"]
-openpgp-export = ["non-fips", "dep:pgp"]
+openpgp-export = ["non-fips"]
 
 [dependencies]
 base64 = { workspace = true }
@@ -32,7 +32,6 @@ cosmian_kms_access = { workspace = true }
 cosmian_logger = { workspace = true }
 hex = { workspace = true, features = ["alloc"] }
 pem = { workspace = true }
-pgp = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 strum = { workspace = true, features = ["std", "derive", "strum_macros"] }

@@ -408,6 +408,8 @@ _run_workspace_tests() {
     # sqlite runs the whole workspace once per variant (DB-agnostic tests included).
     cargo test --workspace --lib --all-targets "${FEATURES_FLAG[@]}" --bench benches --no-run
     cargo test --workspace --lib --bins "${FEATURES_FLAG[@]}" -- --nocapture
+    # Vendored Covercrypt curve: keys must stay byte-identical to the published 1.0.0.
+    cargo test -p cosmian_rust_curve25519_provider --test kat
   else
     cargo test -p cosmian_kms_server_database --lib "${FEATURES_FLAG[@]}" \
       -- --ignored --nocapture "test_db_${db}" test_certificate_validate

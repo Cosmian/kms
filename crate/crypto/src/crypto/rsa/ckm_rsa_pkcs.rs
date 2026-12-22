@@ -116,7 +116,11 @@ fn init_ckm_rsa_pkcs_decryption_context(
     let rsa_priv_key = priv_key.rsa()?;
 
     // The plaintext has length equal to the modulus length - 11 bytes.
-    let plaintext_bytes_len = usize::try_from(rsa_priv_key.size())? - 11;
+    let plaintext_bytes_len = usize::try_from(rsa_priv_key.size())?
+        .checked_sub(11)
+        .ok_or_else(|| {
+            CryptoError::Default("RSA modulus is too small for PKCS#1 v1.5".to_owned())
+        })?;
     let plaintext = Zeroizing::from(Vec::with_capacity(plaintext_bytes_len));
 
     // Perform OAEP encryption.

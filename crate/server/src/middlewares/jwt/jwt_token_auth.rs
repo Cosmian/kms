@@ -529,8 +529,12 @@ mod tests {
     fn sign_test_jwt(claims: &impl serde::Serialize) -> String {
         let mut header = Header::new(Algorithm::HS256);
         header.kid = Some("test-kid".to_owned());
-        encode(&header, claims, &EncodingKey::from_secret(b"test-secret"))
-            .expect("failed to sign test JWT")
+        encode(
+            &header,
+            claims,
+            &EncodingKey::from_secret(b"test-secret").expect("non-empty test secret"),
+        )
+        .expect("failed to sign test JWT")
     }
 
     async fn empty_jwks_manager() -> JwksManager {
@@ -755,8 +759,8 @@ mod real_validation {
         accept(&config, &token).expect_err("missing audience must be rejected");
     }
 
-    /// `jsonwebtoken` parses but never enforces `crit` (RFC 7515 §4.1.11): the production
-    /// path must refuse such a token itself. The header segment is forged by hand, and the
+    /// `jsonwebtoken` accepts `crit: ["b64"]` (RFC 7515 §4.1.11): the production path must
+    /// refuse any `crit` itself. The header segment is forged by hand, and the
     /// error message proves the refusal comes from the `crit` check, not the signature.
     #[tokio::test]
     async fn token_with_crit_header_is_rejected() {
@@ -838,7 +842,7 @@ mod real_validation {
         let token = encode(
             &header,
             &valid_claims(),
-            &EncodingKey::from_secret(b"any-secret"),
+            &EncodingKey::from_secret(b"any-secret").expect("non-empty test secret"),
         )
         .expect("sign HS256 JWT");
         accept(&config, &token).expect_err("HS256 must be rejected");

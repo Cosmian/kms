@@ -33,10 +33,6 @@ updates:
     ignore:
       - dependency-name: '*'
         update-types: [version-update:semver-major]
-      # rsa 0.9 (RUSTSEC-2023-0071, GHSA-c38w-74pg-36hr) has no patched release and is pinned
-      # by jsonwebtoken and pgp: the security job can only fail with security_update_not_possible.
-      # The risk is accepted in deny.toml; drop this entry once rsa >= 0.10 is resolvable.
-      - dependency-name: rsa
     groups:
       cargo-security:
         applies-to: security-updates
