@@ -206,7 +206,7 @@ fn predicate_sql<P: PlaceholderTrait>(
                 "{alias}.num IS NOT NULL AND {alias}.num BETWEEN {min} AND {max}"
             ))
         }
-        // explicit `num IS NOT NULL` for the partial `(name, num, id)` index, so its use does not
+        // explicit `num IS NOT NULL` for the partial `(name, num, …)` index, so its use does not
         // depend on the planner inferring it; NULL never satisfied these predicates anyway
         Predicate::MaskAll(mask) => {
             let and = qb.bind_i64(*mask);
@@ -229,7 +229,7 @@ fn predicate_sql<P: PlaceholderTrait>(
 ///
 /// The unique identifier is a condition on `objects.id`. Every other requested attribute, and
 /// every date range, is a [`Criterion`] evaluated on the `object_attributes` index with one
-/// `objects.id IN (SELECT …)` probe: the first leaf is looked up by `(name, value, id)` and the
+/// `objects.id IN (SELECT …)` probe: the first leaf is looked up by `(name, value)` and the
 /// other leaves of the same structure are joined on the same instance. Bind order follows the
 /// text order of the placeholders, which MySQL (`?`) requires.
 ///

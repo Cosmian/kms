@@ -269,6 +269,7 @@ vendor_identification = "cosmian"
 default_username = "[default username]"
 force_default_username = false
 region_role = "leader"
+region_leader_claim_ttl_minutes = 5
 ms_dke_service_url = "[ms dke service url]"
 info = false
 hsm_model = ""
