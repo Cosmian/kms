@@ -79,10 +79,10 @@ Configuration file loading precedence:
 
 ```bash
 # Explicit configuration file
-./cosmian-kms -c ./test_data/configs/server/auth/jwt.toml
+./cosmian-kms -c ./test_configs/server/auth/jwt.toml
 
 # Using an environment variable
-export COSMIAN_KMS_CONF=./test_data/configs/server/auth/jwt.toml
+export COSMIAN_KMS_CONF=./test_configs/server/auth/jwt.toml
 ./cosmian-kms
 ```
 

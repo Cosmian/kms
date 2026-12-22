@@ -1,0 +1,15 @@
+{
+  "tag": "GetAttributes",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{rotated_key_id}}"
+    },
+    {
+      "tag": "AttributeName",
+      "type": "TextString",
+      "value": "State"
+    }
+  ]
+}

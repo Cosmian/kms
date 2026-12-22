@@ -549,7 +549,7 @@ mod tests {
     #[ignore = "needs KMS_REDIS_URL pointing at a disposable Redis (the database is flushed)"]
     async fn test_jwks_excludes_disabled_keys_until_enabled_redis_findex() -> KResult<()> {
         let mut config: crate::config::ClapConfig = toml::from_str(include_str!(
-            "../../../../test_data/configs/server/db/redis_findex.toml"
+            "../../../../test_configs/server/db/redis_findex.toml"
         ))
         .map_err(|e| crate::error::KmsError::InvalidRequest(e.to_string()))?;
         config.db.database_url = Some(std::env::var("KMS_REDIS_URL").map_err(|e| {

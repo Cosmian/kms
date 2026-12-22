@@ -11,7 +11,7 @@ export type { SupportedLocale };
 const LOCALE_STORAGE_KEY = "locale";
 
 /** Resolves any detected/browser language tag to one of our supported locales, defaulting to "en". */
-const resolveSupportedLocale = (lng: string): SupportedLocale =>
+export const resolveSupportedLocale = (lng: string): SupportedLocale =>
     SUPPORTED_LOCALES.find((locale) => locale !== "en" && LOCALE_REGISTRY[locale].matches(lng)) ?? "en";
 
 i18n.use(LanguageDetector)
