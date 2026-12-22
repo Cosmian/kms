@@ -4,10 +4,10 @@ set -euo pipefail
 
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 REPO_ROOT="$(get_repo_root)"
-VECTORS_DIR="${REPO_ROOT}/test_data/vectors"
+VECTORS_DIR="${REPO_ROOT}/test_vectors"
 
 # Vectors are generated into a scratch directory and merged at the end: existing vectors in
-# test_data/vectors are curated (and updated independently of this script), so they must
+# test_vectors are curated (and updated independently of this script), so they must
 # never be overwritten. Only vectors that do not exist yet are added.
 BASE="$(mktemp -d -t kms-rekey-vectors-XXXXXX)"
 trap 'rm -rf "${BASE}"' EXIT

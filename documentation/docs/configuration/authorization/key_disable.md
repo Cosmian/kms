@@ -13,7 +13,8 @@ This differs from the lifecycle operations: `Revoke` and `Destroy` are final, an
 ## What is refused
 
 While a key is disabled the server refuses: Encrypt, Decrypt, Sign, MAC, wrapping and
-unwrapping with the key, key derivation, split-key creation and join, Covercrypt user-key
+unwrapping with the key, key derivation, split-key creation and join (shares made before the
+disable cannot rebuild the key either), Covercrypt user-key
 creation, and Get / Export of the key material. The AWS XKS, Azure EKM, Google CSE and
 Microsoft DKE endpoints go through the same checks: AWS XKS reports the key as `DISABLED`
 and answers `InvalidStateException`, Azure EKM answers `KeyDisabled`.
@@ -58,7 +59,7 @@ and is shared by every instance of a cluster.
     The two halves of a key pair are separate objects: disable both the private and the public key
     to block every use. A disabled CA key also stops CRL generation and OCSP signing until it is
     enabled; a disabled Covercrypt user key stops a master-key rekey until it is enabled. The
-    public JWKS endpoint still publishes the public key of a disabled key (public data).
+    public JWKS endpoint stops publishing a disabled public key until it is enabled.
 
 !!! note "Clusters and multi-region"
     Every instance of a cluster refuses the key within about 2 seconds (the object-cache

@@ -19,6 +19,11 @@ This operation can be used to create a new symmetric key, a secret data object (
 Other object types return `Invalid_Object_Type`.
 
 Cryptographic Domain Parameters on a symmetric key or secret data return `Invalid_Attribute`.
+
+A 3DES (`THREE_DES`) key needs a `Cryptographic Length` of 112 or 168, the effective key length without parity bits.
+Any other value, including 192, returns `Invalid_Attribute_Value`. KMIP Profiles 2.1 §5.7.4 lists only 168; 112 is
+an extension (see the [deviations](./support.md#deviations-from-the-kmip-specification)).
+
 A request that breaches the server constraints (see Set Constraints) returns `Constraint_Violation`.
 
 ## Example - Symmetric Key

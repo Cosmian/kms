@@ -1,0 +1,9 @@
+{
+  "path": "/v1/cms/envelope",
+  "content_type": "application/json",
+  "body": [
+    {
+      "text": "{\"recipient_certificate_ids\":[\"cms-vector-cert\"],\"data\":\"Q01TIHZlY3RvciBjb250ZW50\",\"content_encryption_algorithm\":\"DES-EDE3-CBC\"}"
+    }
+  ]
+}

@@ -56,7 +56,7 @@ trap cleanup EXIT
 # ── Write KMS config ─────────────────────────────────────────────────────────
 # Complete fixture (rule 4.20); only scalar values of existing keys vary.
 REPO_ROOT=$(get_repo_root "${SCRIPT_DIR}")
-cp "${REPO_ROOT}/test_data/configs/server/auth/none.toml" "${KMS_CONF_PATH}"
+cp "${REPO_ROOT}/test_configs/server/auth/none.toml" "${KMS_CONF_PATH}"
 set_toml_value "${KMS_CONF_PATH}" hostname "\"${KMS_HOST}\""
 set_toml_value "${KMS_CONF_PATH}" port "${KMS_PORT}"
 set_toml_value "${KMS_CONF_PATH}" sqlite_path "\"${SQLITE_PATH}\""

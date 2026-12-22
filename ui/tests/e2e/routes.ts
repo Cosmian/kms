@@ -184,6 +184,9 @@ const KV_ROUTES: Route[] = [{ name: "Secrets (KV)", path: "/ui/kv-secrets" }];
 // ── Server Health ────────────────────────────────────────────────────────────
 const SERVER_HEALTH_ROUTES: Route[] = [{ name: "Server Health", path: "/ui/server-health" }];
 
+// ── Cryptographic Inventory ──────────────────────────────────────────────────
+const INVENTORY_ROUTES: Route[] = [{ name: "Inventory", path: "/ui/inventory" }];
+
 // ── HSM Status ───────────────────────────────────────────────────────────────
 const HSM_STATUS_ROUTES: Route[] = [{ name: "HSM Status", path: "/ui/hsm-status" }];
 
@@ -241,6 +244,7 @@ export const ALL_ROUTES: { section: string; routes: Route[] }[] = [
     { section: "Locate", routes: LOCATE_ROUTES },
     { section: "Secrets (KV)", routes: KV_ROUTES },
     { section: "Server Health", routes: SERVER_HEALTH_ROUTES },
+    { section: "Inventory", routes: INVENTORY_ROUTES },
     { section: "HSM Status", routes: HSM_STATUS_ROUTES },
     { section: "MAC", routes: MAC_ROUTES },
     { section: "FPE", routes: FPE_ROUTES },

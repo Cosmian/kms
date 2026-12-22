@@ -1,0 +1,41 @@
+name = "DeleteAttribute removes the last Name"
+description = """
+Non-regression for #1574: deleting the only Name of an object drops the Name attribute \
+(no empty Name list is left behind), and deleting it again reports a missing attribute.
+"""
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+[steps.assert_fields]
+NameValue = "vector-delete-last-name-1574"
+
+[[steps]]
+operation = "DeleteAttribute"
+request = "step3_delete_name.json"
+assert_success = true
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+assert_fields_absent = ["Name", "NameValue"]
+
+[[steps]]
+operation = "DeleteAttribute"
+request = "step5_delete_name_again.json"
+assert_success = false
+assert_error_reason = "Attribute_Not_Found"
+
+[[steps]]
+operation = "Destroy"
+request = "step7_destroy.json"
+assert_success = true

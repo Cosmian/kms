@@ -389,9 +389,19 @@ pub(crate) async fn generate_crl(
     );
 
     // 4. Assign a monotonically increasing CRL number (RFC 5280 §5.2.3).
-    // The counter is seeded at startup from max(unix_timestamp, db_max + 1) to
-    // ensure CRL Numbers are strictly greater than any previously issued number
-    // across server restarts.  fetch_add ensures uniqueness within a single run.
+    // `crl_counter` is this node's floor; the highest number stored in the database is the
+    // floor of every node sharing it (cluster nodes, old and new leader region), which a node
+    // started earlier would otherwise number below. Fail closed: falling back to the counter
+    // alone would reintroduce decreasing numbers.
+    let db_next = kms
+        .database
+        .get_max_crl_number()
+        .await
+        .context("CRL generation: reading the highest stored CRL Number")?
+        .map_or(0, |max| max.saturating_add(1));
+    // Raise the counter to the database floor, then take the number with `fetch_add`: the
+    // counter never decreases, so the number is ≥ `db_next` and unique on this node.
+    kms.crl_counter.fetch_max(db_next, Ordering::Relaxed);
     let crl_number = kms.crl_counter.fetch_add(1, Ordering::Relaxed);
 
     // 5. Build and sign the CRL

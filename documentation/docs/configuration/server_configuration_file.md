@@ -79,10 +79,10 @@ Configuration file loading precedence:
 
 ```bash
 # Explicit configuration file
-./cosmian-kms -c ./test_data/configs/server/auth/jwt.toml
+./cosmian-kms -c ./test_configs/server/auth/jwt.toml
 
 # Using an environment variable
-export COSMIAN_KMS_CONF=./test_data/configs/server/auth/jwt.toml
+export COSMIAN_KMS_CONF=./test_configs/server/auth/jwt.toml
 ./cosmian-kms
 ```
 
@@ -99,6 +99,18 @@ default_username = "admin"
 # A follower requires `PostgreSQL` with logical multi-master replication
 # or a `MySQL` Galera cluster.
 region_role = "leader"
+
+# Identifier of this node's region in a multi-region active-active deployment (letters,
+# digits, `.`, `_` and `-`, at most 64 characters). When set on a `leader` region, the
+# leader writes a claim to the replicated `parameters` table and refuses to start while
+# another region holds a claim younger than `region_leader_claim_ttl_minutes`: this
+# detects a second leader. Unset disables the check.
+# region_id = "<region id>"
+
+# How long, in minutes, the leader claim of another region blocks the start of a leader
+# in this region. The running leader refreshes its claim, so after a leader is lost the
+# claim expires this long after its last refresh. Only used when `region_id` is set.
+region_leader_claim_ttl_minutes = 5
 
 # When an authentication method is provided, perform the authentication
 # but always use the default username instead of the one provided by the authentication method

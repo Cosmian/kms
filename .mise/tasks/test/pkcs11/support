@@ -34,7 +34,7 @@ trap kms_stop EXIT
 kms_start 9998
 
 print_header "Running ckms pkcs11 capabilities"
-"$(get_ckms_bin)" -c "${REPO_ROOT}/test_data/configs/client/default.toml" \
+"$(get_ckms_bin)" -c "${REPO_ROOT}/test_configs/client/default.toml" \
   pkcs11 capabilities --dll "${PKCS11_LIB}"
 
 print_success "PKCS#11 support report completed"

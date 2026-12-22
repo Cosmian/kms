@@ -11,6 +11,7 @@ The KMS exposes two distinct CRL endpoints:
    - **Leader-gated**: Must only be executed on the `leader` region (`require_leader_region`). Calling this on a `follower` region returns HTTP 422 (`KmsError::InvalidRequest`).
    - **Background refresh cron**: The periodic background task (`crl_refresh_check_hours`) is automatically executed only on the `leader` region; followers skip the check.
    - **Revocation auto-trigger**: A certificate revocation on the `leader` region triggers automatic CRL regeneration.
+   - **Leader change**: The new leader numbers its CRLs above the highest `crl_number` that has replicated to its database. Let the `crls` table finish replicating before generating CRLs on the new leader, otherwise a CRL still in flight from the old leader can carry an equal or higher number.
 
 2. **Public distribution endpoint (CDP)** (`GET /public/certificates/{issuer_id}/crl`):
    Unauthenticated public endpoint serving pre-signed CRL bytes to relying parties (browsers, TLS clients, validators).
@@ -23,6 +24,8 @@ The KMS exposes two distinct CRL endpoints:
 ## Crypto Officer ceremony across regions
 
 `crypto_officer_activations` replicates like any other table in the default replication set: a Crypto Officer ceremony completed on the leader region becomes recognized on every follower region automatically, once the activation row replicates (subject to ordinary replication lag — there is no separate per-region CO status). The same applies to revocation.
+
+After a leader-region change, the promoted region completes new ceremonies, including ones prepared before the change: activation rows written by different regions never conflict.
 
 This requires every region's KMS server to be configured with the **identical** `ceremony_secret` (or a `ceremony_key_id` resolving to the same underlying key). Ceremony records are AES-256-GCM sealed with keys derived from this value; a follower configured with a different secret cannot verify replicated records — it fails secure (treats the user as not an active Crypto Officer, logging a warning) rather than erroring, but the ceremony will not be usable on that region until the secret is corrected to match the leader.
 

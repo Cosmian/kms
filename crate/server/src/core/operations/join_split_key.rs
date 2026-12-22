@@ -185,6 +185,12 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
                  Cross-key mixing is not allowed. Sources found: {sources:?}"
             )));
         }
+        // Rebuilding a disabled key from its shares would bypass the kill-switch.
+        if let Some(source) = first_source
+            && let Some(source_owm) = kms.database.retrieve_object_arc(source).await?
+        {
+            ensure_enabled(&source_owm)?;
+        }
     }
 
     // Extract raw share bytes and XOR-reconstruct the secret.

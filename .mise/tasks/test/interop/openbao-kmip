@@ -72,7 +72,7 @@ HTTPS_PORT="$(kms_pick_free_port)"
 KMIP_PORT="$(kms_pick_free_port)"
 KMS_TOML="${WORK_DIR}/kms.toml"
 mkdir -p "${WORK_DIR}/workspace" "${WORK_DIR}/tmp"
-cp "${MISE_CONFIG_ROOT}/test_data/configs/server/auth/cert.toml" "${KMS_TOML}"
+cp "${MISE_CONFIG_ROOT}/test_configs/server/auth/cert.toml" "${KMS_TOML}"
 set_toml_value "${KMS_TOML}" port "${HTTPS_PORT}"
 set_toml_value "${KMS_TOML}" hostname '"127.0.0.1"'
 set_toml_value "${KMS_TOML}" kms_public_url "\"https://localhost:${HTTPS_PORT}/google_cse\""
