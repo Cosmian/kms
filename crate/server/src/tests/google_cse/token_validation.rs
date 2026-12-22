@@ -1013,6 +1013,8 @@ async fn rewrap_migrates_dek_between_two_kacls() {
     assert_ne!(status, StatusCode::OK);
 }
 
+/// Google names this KACLS as the original one: the DEK is unwrapped locally, without any
+/// call to the original KACLS (`connect` fails if reached).
 #[actix_web::test]
 async fn rewrap_fails_when_original_kacls_refuses() {
     let rsa = Rsa::generate(2048).unwrap();
