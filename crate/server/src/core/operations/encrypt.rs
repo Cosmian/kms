@@ -1464,7 +1464,36 @@ mod chacha20_tests {
         key: &[u8],
         iv_length: Option<i32>,
     ) -> UniqueIdentifier {
-        let attributes = Attributes {
+        import_chacha20(kms, user, None, key, iv_length)
+            .await
+            .unwrap()
+    }
+
+    /// Import (replacing `uid` when given) a `ChaCha20` key whose `IV Length` is `iv_length`.
+    async fn import_chacha20(
+        kms: &KMS,
+        user: &UserId,
+        uid: Option<&UniqueIdentifier>,
+        key: &[u8],
+        iv_length: Option<i32>,
+    ) -> KResult<UniqueIdentifier> {
+        let attributes = chacha20_attributes(iv_length);
+        let object = create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, key, &attributes).unwrap();
+        let import = import_object_request(
+            VENDOR_ID_COSMIAN,
+            uid.map(ToString::to_string),
+            object,
+            Some(attributes),
+            false,
+            uid.is_some(),
+            EMPTY_TAGS,
+        )
+        .unwrap();
+        Ok(kms.import(import, user).await?.unique_identifier)
+    }
+
+    fn chacha20_attributes(iv_length: Option<i32>) -> Attributes {
+        Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::ChaCha20),
             cryptographic_length: Some(256),
             cryptographic_usage_mask: Some(
@@ -1472,19 +1501,7 @@ mod chacha20_tests {
             ),
             cryptographic_parameters: iv_length.map(params),
             ..Attributes::default()
-        };
-        let object = create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, key, &attributes).unwrap();
-        let import = import_object_request(
-            VENDOR_ID_COSMIAN,
-            None,
-            object,
-            Some(attributes),
-            false,
-            false,
-            EMPTY_TAGS,
-        )
-        .unwrap();
-        kms.import(import, user).await.unwrap().unique_identifier
+        }
     }
 
     fn encrypt(
@@ -1966,13 +1983,92 @@ mod chacha20_tests {
                 .await,
             "",
         );
+    }
 
-        let bad_pin = chacha20_key(&kms, &user, &[7; 32], Some(128)).await;
-        invalid_field(
-            kms.encrypt(encrypt(&bad_pin, b"m", Some(&N8), None), &user)
-                .await,
-            "ChaCha20 IV Length must be 64 or 96 bits",
-        );
+    /// Create, Import, Register and Import-replace refuse a `ChaCha20` key whose `IV Length` is
+    /// not 64 or 96 bits: every Encrypt would fail, and the lock would stop anyone fixing it.
+    #[tokio::test]
+    async fn test_chacha20_iv_length_validated_at_creation() {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_objects::ObjectType, kmip_operations::Register,
+            requests::symmetric_key_create_request,
+        };
+
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        let create = |iv_length: Option<i32>| {
+            let mut request = symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::ChaCha20,
+                EMPTY_TAGS,
+                false,
+                None,
+            )
+            .unwrap();
+            request.attributes.cryptographic_parameters = iv_length.map(params);
+            request
+        };
+        let register = |iv_length: Option<i32>| {
+            let attributes = Attributes {
+                // Active at once, as the Create and Import keys are, for the round trip below.
+                activation_date: Some(
+                    cosmian_kms_server_database::reexport::cosmian_kmip::time_normalize().unwrap(),
+                ),
+                ..chacha20_attributes(iv_length)
+            };
+            Register {
+                object_type: ObjectType::SymmetricKey,
+                object: create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[7; 32], &attributes)
+                    .unwrap(),
+                attributes,
+                protection_storage_masks: None,
+            }
+        };
+        let pinned = chacha20_key(&kms, &user, &[7; 32], Some(96)).await;
+        for bits in [i32::MIN, -96, 0, 8, 63, 65, 95, 97, 128, i32::MAX] {
+            let refused = |r: KResult<()>| match r {
+                Err(KmsError::Kmip21Error(ErrorReason::Invalid_Attribute_Value, m)) => assert_eq!(
+                    m,
+                    format!("the IV Length of a ChaCha20 key must be 64 or 96 bits, got {bits}")
+                ),
+                other => panic!("expected Invalid_Attribute_Value for {bits}, got {other:?}"),
+            };
+            refused(kms.create(create(Some(bits)), &user).await.map(|_| ()));
+            refused(kms.register(register(Some(bits)), &user).await.map(|_| ()));
+            refused(
+                import_chacha20(&kms, &user, None, &[7; 32], Some(bits))
+                    .await
+                    .map(|_| ()),
+            );
+            refused(
+                import_chacha20(&kms, &user, Some(&pinned), &[8; 32], Some(bits))
+                    .await
+                    .map(|_| ()),
+            );
+        }
+        // The refused replacement left the key and its pin in place.
+        assert_eq!(round_trip(&kms, &user, &pinned, None, None).await.len(), 12);
+
+        for (iv_length, nonce_len) in [(None, 8), (Some(64), 8), (Some(96), 12)] {
+            let created = kms
+                .create(create(iv_length), &user)
+                .await
+                .unwrap()
+                .unique_identifier;
+            let registered = kms
+                .register(register(iv_length), &user)
+                .await
+                .unwrap()
+                .unique_identifier;
+            for uid in [&created, &registered] {
+                assert_eq!(
+                    round_trip(&kms, &user, uid, None, None).await.len(),
+                    nonce_len
+                );
+            }
+        }
     }
 
     #[tokio::test]

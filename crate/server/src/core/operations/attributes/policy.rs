@@ -103,6 +103,21 @@ pub(crate) fn check_chacha20_iv_length_unchanged(
     Ok(())
 }
 
+/// A new `ChaCha20` key's `IV Length` must name a nonce mode (64 or 96 bits): any other value
+/// would fail every Encrypt, and [`check_chacha20_iv_length_unchanged`] forbids fixing it later.
+pub(crate) fn check_chacha20_iv_length_valid(
+    object: &Object,
+    attributes: &Attributes,
+) -> KResult<()> {
+    match chacha20_iv_length_pin(object, attributes) {
+        (true, Some(bits)) if bits != 64 && bits != 96 => Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute_Value,
+            format!("the IV Length of a ChaCha20 key must be 64 or 96 bits, got {bits}"),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Reject rotation attributes in an HSM `Create` / `CreateKeyPair` request.
 ///
 /// HSM keys get keyset membership and a rotation schedule only through `SetAttribute`

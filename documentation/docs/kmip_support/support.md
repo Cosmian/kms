@@ -358,6 +358,13 @@ Notes:
   112 (two-key 3DES); any other length, including 192, returns `Invalid Attribute Value`.
 - **3DES Encrypt is refused.** NIST SP 800-131A Rev. 2 disallows Triple-DES encryption, so an
   Encrypt with a 3DES key returns `Unsupported Cryptographic Parameters`.
+- **The IV Length of a ChaCha20 key is fixed at creation.** KMIP 2.1 §4.16 (Table 60) lists
+  Cryptographic Parameters as "Modifiable by client Yes" and "Deletable by client Yes". For a
+  pure ChaCha20 key (non-FIPS builds), the server refuses an Add, Set, Modify or Delete Attribute
+  that would change its `IV Length` with `Invalid Attribute Value`: an 8-byte nonce and the
+  12-byte nonce made of 4 zero bytes and that nonce share one keystream, and only an unchanging
+  `IV Length` keeps them apart. Create, Register and Import accept only `IV Length` 64 or 96 for
+  such a key. See [Encrypt](./_encrypt.md).
 - **Set Constraints requires the Crypto Officer role.** KMIP 2.1 §6.1.52 sets no authorization
   rule for it; requiring a configured Crypto Officer is an implementation choice.
 - **JSON mask strings are not supported yet.** KMIP Profiles 2.1 §5.5.1.6.4: "Integer mask
