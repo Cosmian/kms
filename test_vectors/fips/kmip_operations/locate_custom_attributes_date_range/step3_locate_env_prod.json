@@ -1,0 +1,30 @@
+{
+  "tag": "Locate",
+  "value": [
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "VendorIdentification",
+              "type": "TextString",
+              "value": "acme"
+            },
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "vec-locate-env"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "TextString",
+              "value": "prod"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

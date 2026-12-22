@@ -17,7 +17,7 @@ const env = (globalThis as GlobalWithProcess).process?.env ?? {};
  *
  * This is a TRUE end-to-end suite: it drives a real browser through the real
  * Auth0 hosted login page configured in
- * `test_data/configs/server/test/auth_ui.toml` (demo-kms.eu.auth0.com). It
+ * `test_configs/server/test/auth_ui.toml` (demo-kms.eu.auth0.com). It
  * therefore requires network access, a valid client secret (server-side) and
  * real test-user credentials (`OIDC_TEST_USERNAME` / `OIDC_TEST_PASSWORD`).
  * The specs skip themselves when those credentials are absent.

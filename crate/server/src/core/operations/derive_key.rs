@@ -46,6 +46,7 @@ use crate::{
     core::{
         KMS,
         operations::{
+            disable_key::ensure_enabled,
             key_ops::crypto_op::ObjectLifecycleExt,
             mac::{compute_hmac, hmac_algorithm_to_hashing},
             work_budget::run_cpu_heavy,
@@ -218,6 +219,7 @@ async fn derive_key_symmetric(
     }
 
     // Table 207 / §3.31: only Active objects may be used to derive keys.
+    ensure_enabled(&base_key_owm)?;
     base_key_owm.check_process_window()?;
     let base_state = base_key_owm.effective_state();
     if base_state != State::Active {
@@ -510,6 +512,8 @@ async fn derive_key_asymmetric(
         )
     })?;
 
+    ensure_enabled(&private_owm)?;
+    ensure_enabled(&peer_owm)?;
     private_owm.check_process_window()?;
     peer_owm.check_process_window()?;
 

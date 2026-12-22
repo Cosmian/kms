@@ -164,7 +164,7 @@ function Find-TtlvByteString {
 # with a fresh key id.
 function Invoke-HsmKmipSmoke {
     param([int]$Port, [string]$Slot)
-    $dir = Join-Path $RepoRoot "test_data\vectors\hsm\resident_aes256_encrypt_cbc"
+    $dir = Join-Path $RepoRoot "test_vectors\hsm\resident_aes256_encrypt_cbc"
     $id = "smoke_$([guid]::NewGuid().ToString('N'))"
     $uid = "hsm::${Slot}::$id"
     $plaintext = "48656C6C6F20576F726C642066726F6D20484D53207465737421"

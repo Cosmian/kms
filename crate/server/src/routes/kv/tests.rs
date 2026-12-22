@@ -1476,3 +1476,48 @@ async fn secret_versions_are_wrapped_by_the_server_kek() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["data"], secret);
 }
+
+/// Kill-switch (#1363): a disabled secret version is refused with 403 (the caller is already
+/// authorized, so nothing leaks), never a 500, and is readable again once enabled.
+#[tokio::test]
+async fn disabled_version_is_forbidden_until_enabled() {
+    use crate::core::operations::disable_key::{KeyDisableRequest, set_keys_disabled};
+
+    let kms = test_kms_instance().await;
+    let app = kv_app(kms.clone()).await;
+    let (status, _) = send(
+        &app,
+        put_request("myapp/frozen", &json!({"v": 1}), &json!({})),
+        "alice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, metadata) = path_metadata(&kms, "myapp/frozen").await;
+    let version_uid = metadata
+        .versions
+        .values()
+        .next()
+        .expect("one version")
+        .object_uid
+        .clone();
+    for disabled in [true, false] {
+        set_keys_disabled(
+            &kms,
+            KeyDisableRequest {
+                unique_identifier: Some(version_uid.clone()),
+                tags: None,
+            },
+            disabled,
+            &UserId::from("alice"),
+        )
+        .await
+        .expect("the owner toggles the flag");
+        let (status, body) = send_raw(&app, get_request("myapp/frozen"), "alice").await;
+        if disabled {
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+            assert_eq!(body, DENIED);
+        } else {
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    }
+}

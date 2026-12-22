@@ -3,7 +3,7 @@
 
 use std::io::Write as _;
 
-use dialoguer::{Confirm, Select, theme::ColorfulTheme};
+use dialoguer::{Confirm, Input, Select, theme::ColorfulTheme};
 
 use super::PromptResultExt;
 use crate::{
@@ -171,6 +171,29 @@ pub(crate) fn profile_notes(
     notes
 }
 
+/// For a leader region of a multi-region deployment, ask the optional region identifier that
+/// enables the second-leader check (`region_id`): a second leader is then refused at startup.
+pub(crate) fn configure_region_id(
+    profile: DeploymentProfile,
+    region_role: RegionRole,
+) -> KResult<Option<String>> {
+    if profile != DeploymentProfile::MultiRegion || region_role != RegionRole::Leader {
+        return Ok(None);
+    }
+    let region_id: String = Input::with_theme(&ColorfulTheme::default())
+        .with_prompt("Region identifier for the second-leader check (empty to disable)")
+        .allow_empty(true)
+        .validate_with(|input: &String| -> Result<(), String> {
+            if input.is_empty() {
+                return Ok(());
+            }
+            crate::core::region_leader::validate_region_id(input).map_err(|e| e.to_string())
+        })
+        .interact_text()
+        .prompt_err()?;
+    Ok((!region_id.is_empty()).then_some(region_id))
+}
+
 /// Ask the decision-tree questions and return the profile and the region role.
 pub(crate) fn configure_profile() -> KResult<(DeploymentProfile, RegionRole)> {
     let theme = ColorfulTheme::default();
@@ -237,4 +260,24 @@ pub(crate) fn configure_profile() -> KResult<(DeploymentProfile, RegionRole)> {
         profile.title()
     )?;
     Ok((profile, region_role))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a multi-region leader is prompted; every other combination skips the prompt.
+    #[test]
+    fn region_id_prompt_only_for_multi_region_leader() {
+        for (profile, role) in [
+            (DeploymentProfile::SingleNode, RegionRole::Leader),
+            (DeploymentProfile::HaProxy, RegionRole::Leader),
+            (DeploymentProfile::MultiRegion, RegionRole::Follower),
+        ] {
+            assert_eq!(
+                configure_region_id(profile, role).expect("no prompt, no error"),
+                None
+            );
+        }
+    }
 }

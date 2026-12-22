@@ -596,15 +596,14 @@ impl RedisWithFindex {
         Ok(rows)
     }
 
+    /// The stored metadata attributes, like the SQL stores return; the key block ones are only a
+    /// fallback for records written without them.
     fn found_row(uid: String, object: &RedisDbObject) -> (String, State, Attributes) {
-        let attributes = object
-            .object
-            .attributes()
-            .cloned()
-            .unwrap_or_else(|_| Attributes {
-                object_type: Some(object.object.object_type()),
-                ..Default::default()
-            });
+        let mut attributes = object.attributes.as_ref().map_or_else(
+            || object.object.attributes().cloned().unwrap_or_default(),
+            Clone::clone,
+        );
+        attributes.object_type.get_or_insert(object.object_type);
         (uid, object.state, attributes)
     }
 
@@ -1279,27 +1278,42 @@ impl RedisWithFindex {
         old_keywords: &HashSet<Keyword>,
         new_keywords: &HashSet<Keyword>,
     ) -> DbResult<()> {
-        let indexed_uid = IndexedValue::from(uid.as_bytes());
-        for keyword in new_keywords {
-            self.findex
-                .insert(keyword.clone(), [indexed_uid.clone()])
-                .await?;
-        }
-        for keyword in old_keywords.difference(new_keywords) {
-            self.findex
-                .delete(keyword.clone(), [indexed_uid.clone()])
-                .await?;
-        }
-        Ok(())
+        self.push_keywords(
+            uid,
+            new_keywords.iter().cloned(),
+            old_keywords.difference(new_keywords).cloned(),
+        )
+        .await
     }
 
     /// Delete all Findex index entries for the given object.
     async fn delete_findex_keywords(&self, uid: &str, keywords: &HashSet<Keyword>) -> DbResult<()> {
-        let indexed_uid = IndexedValue::from(uid.as_bytes());
-        for keyword in keywords {
-            self.findex
-                .delete(keyword.clone(), [indexed_uid.clone()])
-                .await?;
+        self.push_keywords(uid, std::iter::empty(), keywords.iter().cloned())
+            .await
+    }
+
+    /// Insert `uid` under `insert` and remove it from `delete`, all pushes in flight together:
+    /// each keyword is its own Findex vector, so the pushes are independent and cost about one
+    /// round trip instead of one each. The first error is returned; the remaining pushes are
+    /// aborted (index writes are idempotent and `after_commit` retries the whole diff).
+    async fn push_keywords(
+        &self,
+        uid: &str,
+        insert: impl IntoIterator<Item = Keyword>,
+        delete: impl IntoIterator<Item = Keyword>,
+    ) -> DbResult<()> {
+        let value = IndexedValue::from(uid.as_bytes());
+        let mut tasks = tokio::task::JoinSet::new();
+        for keyword in insert {
+            let (findex, value) = (Arc::clone(&self.findex), value.clone());
+            tasks.spawn(async move { findex.insert(keyword, [value]).await });
+        }
+        for keyword in delete {
+            let (findex, value) = (Arc::clone(&self.findex), value.clone());
+            tasks.spawn(async move { findex.delete(keyword, [value]).await });
+        }
+        while let Some(joined) = tasks.join_next().await {
+            joined.map_err(|e| db_error!(format!("Findex push task failed: {e}")))??;
         }
         Ok(())
     }
@@ -1310,11 +1324,8 @@ impl RedisWithFindex {
         let Some(current) = self.objects_db.object_get(uid).await? else {
             return Ok(());
         };
-        let indexed_uid = IndexedValue::from(uid.as_bytes());
-        for keyword in current.keywords() {
-            self.findex.insert(keyword, [indexed_uid.clone()]).await?;
-        }
-        Ok(())
+        self.push_keywords(uid, current.keywords(), std::iter::empty())
+            .await
     }
 
     // ── Ceremony helpers ────────────────────────────────────────────────────

@@ -6,7 +6,7 @@
 #   1. Installs SQL Server 2022 Developer (the runner image ships no engine) unless present.
 #      Not 2025: the provider repo documents an unresolved Msg 33029 on that version.
 #   2. Builds this repository's KMS and starts it with mTLS on 127.0.0.1:9998
-#      (test_data/configs/server/test/ekm_sql_server_mtls.toml).
+#      (test_configs/server/test/ekm_sql_server_mtls.toml).
 #   3. Clones Cosmian/ekm_sql_server and runs its scripts\Run-CiIntegration.ps1, which owns
 #      "how to test the DLL" (build, sign, deploy, tests). This script owns "which KMS".
 #
@@ -40,7 +40,7 @@ $KMS_PORT = 9998
 $FEATURES = "non-fips"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $KmsExe = Join-Path $RepoRoot "target\debug\cosmian_kms.exe"
-$KmsConfig = Join-Path $RepoRoot "test_data\configs\server\test\ekm_sql_server_mtls.toml"
+$KmsConfig = Join-Path $RepoRoot "test_configs\server\test\ekm_sql_server_mtls.toml"
 $ClientCert = Join-Path $RepoRoot "test_data\certificates\client_server\user\user.client.acme.com.crt"
 $ClientKey = Join-Path $RepoRoot "test_data\certificates\client_server\user\user.client.acme.com.key"
 

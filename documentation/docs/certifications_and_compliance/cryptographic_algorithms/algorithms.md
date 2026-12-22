@@ -211,16 +211,6 @@ The following JSON TTLV snippet shows the `CryptographicParameters` to embed in 
 
 This algorithm is compatible with the one used in Google KMS.
 
-### RSA OAEP AES 128 GCM
-
-CKM_RSA_AES_KEY_WRAP can only be used for key wrapping and not for encryption. This scheme adds
-authentication by using AES 128 in Galois Counter Mode (GCM). Combined with RSA OAEP to encapsulate
-the AES key, this scheme is compatible
-with [NIST SP 800-38F](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-38F.pdf).
-
-To request this algorithm using the KMIP `Encrypt/Decrypt` operation, specify the id/tags of an RSA
-key and set the `Cryptographic Algorithm` to `AES`.
-
 ### Salsa sealed box
 
 An ECIES scheme that uses X25519 and XSalsa20-Poly1305 and is compatible with
@@ -281,6 +271,17 @@ Starting with OpenSSL 3.5, the Eviden KMS also provides direct support for OpenS
 Cryptography algorithms standardized by NIST in August 2024. ML-KEM, ML-DSA, SLH-DSA and `X25519MLKEM768` are
 available in FIPS and non-FIPS builds (they are served by the OpenSSL FIPS provider 3.5.9); `X448MLKEM1024` is
 available in **non-FIPS builds only**.
+
+KMIP 2.0 and 2.1 do not define these algorithms. Until KMIP 3.0 is supported
+([#952](https://github.com/Cosmian/kms/issues/952)), KMIP 2.x requests use the KMIP 3.0 `Cryptographic Algorithm`
+values, a deviation from KMIP 2.1 §11, which reserves unlisted values for future KMIP versions (see the
+[deviations](../../kmip_support/support.md#deviations-from-the-kmip-specification)):
+
+| Algorithm                                | KMIP 3.0 `Cryptographic Algorithm` value |
+| ---------------------------------------- | ---------------------------------------- |
+| ML-KEM-512, ML-KEM-768, ML-KEM-1024      | `0x00000039` to `0x0000003B`             |
+| ML-DSA-44, ML-DSA-65, ML-DSA-87          | `0x0000003C` to `0x0000003E`             |
+| SLH-DSA (12 variants, SHA2 then SHAKE)   | `0x0000003F` to `0x0000004A`             |
 
 #### ML-KEM — Key Encapsulation Mechanism (NIST FIPS 203)
 
@@ -381,6 +382,10 @@ The `Sign` operation is used to perform digital signature operations on provided
 - `RSASSA-PSS` performs digital signatures using RSA keys with PSS padding and NIST-approved hash functions.
 - `ECDSA` performs digital signatures on elliptic curves `P-256`, `P-384`, `P-521` (FIPS), and `secp256k1` (non-FIPS only).
   Note: `X25519` and `X448` are Diffie-Hellman exchange curves and are **not** used for ECDSA signatures.
+- An EC `CreateKeyPair` with no Recommended Curve gets `P-224`, `P-256` or `P-521` from a Cryptographic Length of
+  224, 256 or 521, and `P-384` otherwise, in every build (FIPS and non-FIPS). `P-384` is approved for ECDSA and ECDH
+  by NIST SP 800-186 and required by NSA CNSA 1.0 ([RFC 9151](https://www.rfc-editor.org/rfc/rfc9151)); see
+  [Create Key Pair](../../kmip_support/_create_key_pair.md).
 - `EdDSA` performs digital signatures on Edwards curves `Ed25519` and `Ed448`.
 
 ## Key derivation (KMIP DeriveKey)

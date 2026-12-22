@@ -1,0 +1,37 @@
+# Auth test server — plain HTTP with JWT authentication.
+# Bound to port 12002.
+
+default_username = "kms-default-user"
+kms_public_url = "http://localhost:12002/google_cse"
+
+[http]
+insecure_allow_unauthenticated = true
+port = 12002
+hostname = "0.0.0.0"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "./sqlite-data-auth-tests"
+clear_database = false
+
+[workspace]
+root_data_path = "/tmp/kms_test_workspace_12002"
+tmp_path = "/tmp"
+
+[idp_auth]
+jwt_auth_provider = [
+  "https://accounts.google.com,https://www.googleapis.com/oauth2/v3/certs,kacls-migration,996739510374-2tauakcggau7kvk37784k0s2lmveb9c9.apps.googleusercontent.com",
+  "https://login.microsoftonline.com/612da4de-35c0-42de-ba56-174b69062c96/v2.0,https://login.microsoftonline.com/612da4de-35c0-42de-ba56-174b69062c96/discovery/v2.0/keys",
+  "https://demo-kms.eu.auth0.com/,https://demo-kms.eu.auth0.com/.well-known/jwks.json",
+]
+
+[google_cse_config]
+# Disabled: CSE needs `default_username` to own the CSE keypair, and the shared test databases
+# already hold it under another `default_username`; the JWT identity (tech@cosmian.com) cannot be it.
+google_cse_enable = false
+# Token validation is active because JWT auth is enabled.
+google_cse_disable_tokens_validation = false
+google_cse_incoming_url_whitelist = ["https://cse.cosmian.com"]
+
+[ui_config]
+ui_index_html_folder = "ui/dist"

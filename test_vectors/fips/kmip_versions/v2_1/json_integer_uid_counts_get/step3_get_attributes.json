@@ -1,0 +1,15 @@
+{
+  "tag": "GetAttributes",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{uid_integer_0}}"
+    },
+    {
+      "tag": "AttributeReference",
+      "type": "Enumeration",
+      "value": "UniqueIdentifier"
+    }
+  ]
+}

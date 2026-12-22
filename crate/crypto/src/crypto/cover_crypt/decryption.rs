@@ -1,14 +1,14 @@
 use cosmian_cover_crypt::{Error, UserSecretKey, XEnc, api::Covercrypt, traits::KemAc};
 use cosmian_crypto_core::{
     Aes256Gcm, Dem, FixedSizeCBytes, Instantiable, Nonce, SymmetricKey,
-    bytes_ser_de::{Deserializer, Serializable, Serializer},
+    bytes_ser_de::{Deserializer, Serializable},
 };
 use cosmian_kmip::{
     LenDisplay,
     kmip_2_1::{
         kmip_objects::Object,
         kmip_operations::{Decrypt, DecryptResponse},
-        kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
+        kmip_types::UniqueIdentifier,
     },
 };
 use cosmian_logger::{debug, trace};
@@ -26,6 +26,9 @@ pub struct CovercryptDecryption {
     cover_crypt: Covercrypt,
     usk_uid: String,
     usk_bytes: Zeroizing<Vec<u8>>,
+    /// Number of encapsulations opened so far (tests assert it is one per bulk request).
+    #[cfg(test)]
+    decaps_count: std::cell::Cell<usize>,
 }
 
 impl CovercryptDecryption {
@@ -48,7 +51,42 @@ impl CovercryptDecryption {
             cover_crypt,
             usk_uid: user_decryption_key_uid.into(),
             usk_bytes: user_decryption_key_bytes,
+            #[cfg(test)]
+            decaps_count: std::cell::Cell::default(),
         })
+    }
+
+    fn usk(&self) -> CryptoResult<UserSecretKey> {
+        UserSecretKey::deserialize(&self.usk_bytes).map_err(|e| {
+            CryptoError::Kmip(format!(
+                "cover crypt decrypt: failed recovering the user key: {e}"
+            ))
+        })
+    }
+
+    /// Open the encapsulation (EH) prefixing `ctx` with `usk`.
+    ///
+    /// Returns the AEAD key, the EH bytes and the remaining AEAD payload.
+    fn open_encapsulation<'a>(
+        &self,
+        usk: &UserSecretKey,
+        ctx: &'a [u8],
+    ) -> CryptoResult<(SymmetricKey<{ Aes256Gcm::KEY_LENGTH }>, &'a [u8], &'a [u8])> {
+        let mut de = Deserializer::new(ctx);
+        let enc = XEnc::read(&mut de)?;
+        trace!("encrypted_header parsed");
+        let eh_len = ctx.len().saturating_sub(de.value().len());
+        let (eh, payload) = ctx
+            .split_at_checked(eh_len)
+            .ok_or_else(|| CryptoError::Default("invalid encapsulation length".to_owned()))?;
+
+        #[cfg(test)]
+        self.decaps_count.set(self.decaps_count.get() + 1);
+        let seed = self.cover_crypt.decaps(usk, &enc)?.ok_or_else(|| {
+            Error::OperationNotPermitted("insufficient rights to open encapsulation".to_owned())
+        })?;
+        let key = SymmetricKey::derive(&seed, b"Covercrypt AEAD key")?;
+        Ok((key, eh, payload))
     }
 
     fn single_decrypt(
@@ -58,120 +96,67 @@ impl CovercryptDecryption {
         usk: &UserSecretKey,
     ) -> CryptoResult<Zeroizing<Vec<u8>>> {
         trace!("decrypt: ad: {}", ad.len_display());
-
-        let mut de = Deserializer::new(encrypted_bytes);
-
         trace!("encrypted_bytes len: {}", encrypted_bytes.len());
 
-        let enc = XEnc::read(&mut de)?;
-        trace!("encrypted_header parsed");
-
-        let seed = self.cover_crypt.decaps(usk, &enc)?.ok_or_else(|| {
-            Error::OperationNotPermitted("insufficient rights to open encapsulation".to_owned())
-        })?;
-
-        let key = SymmetricKey::derive(&seed, b"Covercrypt AEAD key")?;
-        // The rest of the bytes is the encrypted payload.
-        let ctx = de.finalize();
-        let ptx = aead_decrypt(&key, &ctx, ad)?;
+        let (key, eh, payload) = self.open_encapsulation(usk, encrypted_bytes)?;
+        let ptx = aead_decrypt(&key, payload, ad)?;
 
         debug!(
             "Decrypted data with user key {} of len (Plain/Enc): {}/{}",
             &self.usk_uid,
             ptx.len(),
-            enc.length(),
+            eh.len(),
         );
 
         Ok(ptx)
     }
 
-    /// Decrypt multiple LEB128-serialized payloads
+    /// Decrypt several ciphertexts, each made of an encapsulation (EH) followed by its AEAD
+    /// payload, as produced by a bulk encryption (the same EH prefixes every item).
     ///
-    /// The input encrypted data is serialized using LEB128 (bulk mode).
-    /// Each chunk of data is decrypted and serialized back to LEB128.
-    ///
-    /// Bulk encryption / decryption scheme
-    ///
-    /// ENC request
-    /// | `nb_chunks` (LEB128) | `chunk_size` (LEB128) | `chunk_data` (plaintext)
-    ///                           <-------------- `nb_chunks` times ------------>
-    ///
-    /// ENC response
-    /// | EH | `nb_chunks` (LEB128) | `chunk_size` (LEB128) | `chunk_data` (encrypted)
-    ///                                <-------------- `nb_chunks` times ------------>
-    ///
-    /// DEC request
-    /// | `nb_chunks` (LEB128) | size(EH + `chunk_data`) (LEB128) | EH | `chunk_data` (encrypted)
-    ///                                                             <------ chunk with EH ------>
-    ///                          <------------------------ `nb_chunks` times ------------------->
-    ///
-    /// DEC response
-    /// | `nb_chunks` (LEB128) | `chunk_size` (LEB128) | `chunk_data` (plaintext)
-    ///                           <------------- `nb_chunks` times ------------->
-    fn bulk_decrypt(
+    /// An item starting with the same EH as the previous one reuses its already opened key:
+    /// the encapsulation is opened once per distinct EH instead of once per item.
+    /// Each item stays decryptable on its own.
+    pub fn decrypt_bulk(
         &self,
-        encrypted_bytes: &[u8],
+        ciphertexts: &[Zeroizing<Vec<u8>>],
         ad: Option<&[u8]>,
-        usk: &UserSecretKey,
-    ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-        let mut de = Deserializer::new(encrypted_bytes);
-        let mut ser = Serializer::new();
-
-        let nb_chunks = {
-            let len = de.read_leb128_u64()?;
-            ser.write_leb128_u64(len)?;
-            usize::try_from(len).map_err(|e| {
-                CryptoError::Kmip(format!(
-                    "size of vector is too big for architecture: {len} bytes. Error: {e:?}"
-                ))
-            })?
-        };
-
-        for _ in 0..nb_chunks {
-            let ctx = de.read_vec_as_ref()?;
-            let ptx = self.single_decrypt(ctx, ad, usk)?;
-            ser.write_vec(&ptx)?;
+    ) -> CryptoResult<Vec<Zeroizing<Vec<u8>>>> {
+        let usk = self.usk()?;
+        let mut opened: Option<(&[u8], SymmetricKey<{ Aes256Gcm::KEY_LENGTH }>)> = None;
+        let mut plaintexts = Vec::with_capacity(ciphertexts.len());
+        for ctx in ciphertexts {
+            let (eh, key) = match opened.take() {
+                Some((eh, key)) if ctx.starts_with(eh) => (eh, key),
+                _ => {
+                    let (key, eh, _) = self.open_encapsulation(&usk, ctx)?;
+                    (eh, key)
+                }
+            };
+            let payload = ctx.get(eh.len()..).unwrap_or_default();
+            plaintexts.push(aead_decrypt(&key, payload, ad)?);
+            opened = Some((eh, key));
         }
-
-        Ok(ser.finalize())
+        Ok(plaintexts)
     }
 }
 
 impl DecryptionSystem for CovercryptDecryption {
     fn decrypt(&self, request: &Decrypt) -> Result<DecryptResponse, CryptoError> {
-        let usk = UserSecretKey::deserialize(&self.usk_bytes).map_err(|e| {
-            CryptoError::Kmip(format!(
-                "cover crypt decrypt: failed recovering the user key: {e}"
-            ))
-        })?;
+        let usk = self.usk()?;
 
         let ctx = request.data.as_ref().ok_or_else(|| {
             CryptoError::Kmip("The decryption request should contain encrypted data".to_owned())
         })?;
 
-        let ptx = if let Some(CryptographicParameters {
-            cryptographic_algorithm: Some(CryptographicAlgorithm::CoverCryptBulk),
-            ..
-        }) = request.cryptographic_parameters
-        {
-            self.bulk_decrypt(
-                ctx.as_slice(),
-                request
-                    .authenticated_encryption_additional_data
-                    .as_deref()
-                    .map(Vec::as_slice),
-                &usk,
-            )?
-        } else {
-            self.single_decrypt(
-                ctx.as_slice(),
-                request
-                    .authenticated_encryption_additional_data
-                    .as_deref()
-                    .map(Vec::as_slice),
-                &usk,
-            )?
-        };
+        let ptx = self.single_decrypt(
+            ctx.as_slice(),
+            request
+                .authenticated_encryption_additional_data
+                .as_deref()
+                .map(Vec::as_slice),
+            &usk,
+        )?;
 
         Ok(DecryptResponse {
             unique_identifier: UniqueIdentifier::TextString(self.usk_uid.clone()),
@@ -229,5 +214,177 @@ mod characterization_tests {
 
         let decrypted = aead_decrypt(&key, &full_ctx, None).unwrap();
         assert_eq!(decrypted.as_slice(), pt.as_slice());
+    }
+}
+
+#[cfg(test)]
+mod bulk_tests {
+    use cosmian_cover_crypt::{MasterSecretKey, api::Covercrypt};
+    use cosmian_crypto_core::bytes_ser_de::Serializable;
+    use cosmian_kmip::kmip_2_1::{
+        extra::{BulkData, tagging::EMPTY_TAGS},
+        kmip_attributes::Attributes,
+        requests::{decrypt_request, encrypt_request},
+    };
+    use cosmian_kms_client_utils::cover_crypt_utils::build_create_covercrypt_master_keypair_request;
+    use zeroize::Zeroizing;
+
+    use super::CovercryptDecryption;
+    use crate::crypto::{
+        DecryptionSystem, EncryptionSystem, KeyPair, KeyPairIdentity,
+        cover_crypt::{
+            encryption::CoverCryptEncryption, master_keys::create_master_keypair,
+            user_key::UserDecryptionKeysHandler,
+        },
+    };
+
+    const VENDOR: &str = "cosmian";
+    const ACCESS_STRUCTURE: &str = r#"{"Security Level::<":["Protected","Confidential","Top Secret::+"],"Department":["RnD","HR","MKG","FIN"]}"#;
+    const POLICY: &str = "Security Level::Confidential && Department::MKG";
+    const AD: &[u8] = b"bulk-ad";
+
+    struct Fixture {
+        cover_crypt: Covercrypt,
+        encryption: CoverCryptEncryption,
+        msk: MasterSecretKey,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let cover_crypt = Covercrypt::default();
+            let request = build_create_covercrypt_master_keypair_request(
+                VENDOR,
+                ACCESS_STRUCTURE,
+                EMPTY_TAGS,
+                false,
+                None,
+            )
+            .unwrap();
+            let KeyPair((msk_object, mpk_object)) = create_master_keypair(
+                KeyPairIdentity {
+                    vendor_id: VENDOR,
+                    private_key_uid: "msk",
+                    public_key_uid: "mpk",
+                    common_attributes: request.common_attributes.unwrap(),
+                    private_key_attributes: None,
+                    public_key_attributes: None,
+                },
+                &cover_crypt,
+                false,
+            )
+            .unwrap();
+            let (msk_bytes, _) = msk_object
+                .key_block()
+                .unwrap()
+                .key_bytes_and_attributes()
+                .unwrap();
+            Self {
+                encryption: CoverCryptEncryption::instantiate(
+                    cover_crypt.clone(),
+                    "mpk",
+                    &mpk_object,
+                )
+                .unwrap(),
+                msk: MasterSecretKey::deserialize(&msk_bytes).unwrap(),
+                cover_crypt,
+            }
+        }
+
+        fn decryption(&mut self, access_policy: &str) -> CovercryptDecryption {
+            let usk = UserDecryptionKeysHandler::instantiate(&self.cover_crypt, &mut self.msk)
+                .create_usk_object(VENDOR, access_policy, &Attributes::default(), "msk")
+                .unwrap();
+            CovercryptDecryption::instantiate(self.cover_crypt.clone(), "usk", &usk).unwrap()
+        }
+
+        /// Encrypt `plaintexts` in one bulk request: the bulk is the ciphertext list.
+        fn bulk_encrypt(&self, plaintexts: &[&[u8]]) -> Vec<Zeroizing<Vec<u8>>> {
+            let bulk = BulkData::from(plaintexts.iter().map(|p| p.to_vec()).collect::<Vec<_>>());
+            let request = encrypt_request(
+                "mpk",
+                Some(POLICY.to_owned()),
+                bulk.serialize().unwrap().to_vec(),
+                None,
+                Some(AD.to_vec()),
+                None,
+            )
+            .unwrap();
+            let response = self.encryption.encrypt(&request).unwrap();
+            BulkData::deserialize(&response.data.unwrap())
+                .unwrap()
+                .into()
+        }
+    }
+
+    fn decrypt_one(decryption: &CovercryptDecryption, ctx: &[u8]) -> Vec<u8> {
+        let request = decrypt_request("usk", None, ctx.to_vec(), None, Some(AD.to_vec()), None);
+        decryption.decrypt(&request).unwrap().data.unwrap().to_vec()
+    }
+
+    #[test]
+    fn bulk_decrypt_opens_the_encapsulation_once() {
+        let mut fixture = Fixture::new();
+        let plaintexts: [&[u8]; 5] = [b"zero", b"one", b"", b"three", &[7_u8; 4096]];
+        let ciphertexts = fixture.bulk_encrypt(&plaintexts);
+        let decryption = fixture.decryption("Department::MKG && Security Level::Top Secret");
+
+        let decrypted = decryption.decrypt_bulk(&ciphertexts, Some(AD)).unwrap();
+
+        assert_eq!(decrypted.len(), plaintexts.len());
+        for (decrypted, expected) in decrypted.iter().zip(plaintexts) {
+            assert_eq!(decrypted.as_slice(), expected);
+        }
+        // one decapsulation for the whole request, not one per chunk
+        assert_eq!(decryption.decaps_count.get(), 1);
+    }
+
+    #[test]
+    fn bulk_items_are_decryptable_alone_with_the_shared_encapsulation() {
+        let mut fixture = Fixture::new();
+        let ciphertexts = fixture.bulk_encrypt(&[b"alpha", b"beta"]);
+        let decryption = fixture.decryption("Department::MKG && Security Level::Top Secret");
+
+        assert_eq!(decrypt_one(&decryption, &ciphertexts[0]), b"alpha");
+        assert_eq!(decrypt_one(&decryption, &ciphertexts[1]), b"beta");
+    }
+
+    #[test]
+    fn bulk_decrypt_reopens_only_when_the_encapsulation_changes() {
+        let mut fixture = Fixture::new();
+        let mut ciphertexts = fixture.bulk_encrypt(&[b"a1", b"a2"]);
+        ciphertexts.extend(fixture.bulk_encrypt(&[b"b1", b"b2"]));
+        let decryption = fixture.decryption("Department::MKG && Security Level::Top Secret");
+
+        let decrypted = decryption.decrypt_bulk(&ciphertexts, Some(AD)).unwrap();
+
+        let decrypted: Vec<&[u8]> = decrypted.iter().map(|p| p.as_slice()).collect();
+        let expected: [&[u8]; 4] = [b"a1", b"a2", b"b1", b"b2"];
+        assert_eq!(decrypted, expected);
+        assert_eq!(decryption.decaps_count.get(), 2);
+    }
+
+    #[test]
+    fn bulk_decrypt_rejects_insufficient_rights_and_wrong_ad() {
+        let mut fixture = Fixture::new();
+        let ciphertexts = fixture.bulk_encrypt(&[b"secret", b"data"]);
+
+        let ko = fixture.decryption("Department::FIN && Security Level::Top Secret");
+        ko.decrypt_bulk(&ciphertexts, Some(AD)).unwrap_err();
+
+        let ok = fixture.decryption("Department::MKG && Security Level::Top Secret");
+        ok.decrypt_bulk(&ciphertexts, Some(b"other-ad"))
+            .unwrap_err();
+        ok.decrypt_bulk(&ciphertexts, None).unwrap_err();
+    }
+
+    #[test]
+    fn bulk_decrypt_rejects_a_truncated_item() {
+        let mut fixture = Fixture::new();
+        let mut ciphertexts = fixture.bulk_encrypt(&[b"secret", b"data"]);
+        let truncated = ciphertexts[1].len() - 1;
+        ciphertexts[1].truncate(truncated);
+        let decryption = fixture.decryption("Department::MKG && Security Level::Top Secret");
+
+        decryption.decrypt_bulk(&ciphertexts, Some(AD)).unwrap_err();
     }
 }

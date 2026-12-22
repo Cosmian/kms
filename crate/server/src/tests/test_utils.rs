@@ -76,7 +76,7 @@ pub(crate) async fn test_kms_with_kek(
 
     let first = make_config();
     let sqlite_path = first.db.sqlite_path.clone();
-    let kms = test_kms_with_config(first).await?;
+    let kms = Box::pin(test_kms_with_config(first)).await?;
     let request = symmetric_key_create_request(
         VENDOR_ID_COSMIAN,
         None,
@@ -97,7 +97,7 @@ pub(crate) async fn test_kms_with_kek(
     let mut second = make_config();
     second.db.sqlite_path = sqlite_path;
     second.key_encryption_key = Some(kek_id.clone());
-    Ok((test_kms_with_config(second).await?, kek_id))
+    Ok((Box::pin(test_kms_with_config(second)).await?, kek_id))
 }
 
 /// Assert that `uid` is stored wrapped by `kek_id`: the object is wrapped and its stored
@@ -379,7 +379,9 @@ pub(crate) async fn test_app(
         .service(routes::access::grant_access)
         .service(routes::access::revoke_access)
         .service(routes::access::get_create_access)
-        .service(routes::access::get_privileged_access);
+        .service(routes::access::get_privileged_access)
+        .service(routes::key_disable::disable_keys)
+        .service(routes::key_disable::enable_keys);
 
     let google_cse_jwt_config = google_cse_auth(None)
         .await
@@ -491,7 +493,9 @@ pub(crate) async fn test_app_with_kms(
         .service(routes::access::grant_access)
         .service(routes::access::revoke_access)
         .service(routes::access::get_create_access)
-        .service(routes::access::get_privileged_access);
+        .service(routes::access::get_privileged_access)
+        .service(routes::key_disable::disable_keys)
+        .service(routes::key_disable::enable_keys);
 
     let google_cse_scope = web::scope("/google_cse")
         .app_data(Data::new(google_cse_config))
@@ -617,7 +621,9 @@ pub(crate) async fn test_app_with_audit_mode(
         .service(routes::access::grant_access)
         .service(routes::access::revoke_access)
         .service(routes::access::get_create_access)
-        .service(routes::access::get_privileged_access);
+        .service(routes::access::get_privileged_access)
+        .service(routes::key_disable::disable_keys)
+        .service(routes::key_disable::enable_keys);
 
     let google_cse_jwt_config = google_cse_auth(None)
         .await

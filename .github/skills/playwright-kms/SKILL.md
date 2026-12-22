@@ -123,5 +123,5 @@ Wait for the form control the test needs to be ready before submitting. Prefer t
 
 After creating the test file, update `ui/tests/e2e/README.md`:
 
-- Add the new spec file to the coverage table
+- Add a `### <spec-name>` section (one Mermaid flow) under the matching `##` area
 - Add a row to the FIPS-skip table if applicable

@@ -1,0 +1,32 @@
+# Test KMS server — plain HTTP with Utimaco HSM.
+# Bound to port 10001. Loaded by start_default_test_kms_server_with_utimaco_hsm().
+# HSM fields are at the top level because HsmConfig is flattened into ClapConfig.
+
+default_username = "tech@cosmian.com"
+kms_public_url = "http://localhost:10001/google_cse"
+hsm_model = "utimaco"
+hsm_admin = ["tech@cosmian.com"]
+hsm_slot = [0]
+hsm_password = ["12345678"]
+
+[http]
+insecure_allow_unauthenticated = true
+port = 10001
+hostname = "0.0.0.0"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms_test_hsm"
+clear_database = true
+
+[workspace]
+root_data_path = "/tmp/kms_test_workspace_hsm"
+tmp_path = "/tmp"
+
+[google_cse_config]
+google_cse_enable = true
+google_cse_disable_tokens_validation = true
+google_cse_incoming_url_whitelist = ["https://cse.cosmian.com"]
+
+[ui_config]
+ui_index_html_folder = "ui/dist"

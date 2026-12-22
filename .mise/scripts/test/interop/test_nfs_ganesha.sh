@@ -95,7 +95,7 @@ cd "${REPO_ROOT}"
 KMS_CONFIG_FILE="${WORK_DIR}/kms.toml"
 KMS_URL="https://127.0.0.1:${KMS_HTTP_PORT}"
 mkdir -p "${WORK_DIR}/kms-data" "${WORK_DIR}/workspace" "${WORK_DIR}/tmp"
-cp "${REPO_ROOT}/test_data/configs/server/tls/mtls_kmip_socket.toml" "${KMS_CONFIG_FILE}"
+cp "${REPO_ROOT}/test_configs/server/tls/mtls_kmip_socket.toml" "${KMS_CONFIG_FILE}"
 set_toml_value "${KMS_CONFIG_FILE}" port "${KMS_HTTP_PORT}"
 set_toml_value "${KMS_CONFIG_FILE}" socket_server_port "${KMS_KMIP_PORT}"
 set_toml_value "${KMS_CONFIG_FILE}" sqlite_path "\"${WORK_DIR}/kms-data\""
@@ -115,7 +115,7 @@ _wait_for_port 127.0.0.1 "${KMS_HTTP_PORT}" 60 || fail "KMS did not become ready
 import_key() {
   local uid=$1 file="${WORK_DIR}/$1.bin"
   openssl rand -out "${file}" 32
-  "${CKMS_BIN}" -c test_data/configs/client/cert_owner.toml --url "${KMS_URL}" \
+  "${CKMS_BIN}" -c test_configs/client/cert_owner.toml --url "${KMS_URL}" \
     sym keys import -f aes "${file}" "${uid}" >"${WORK_DIR}/import.log" 2>&1 ||
     {
       cat "${WORK_DIR}/import.log" >&2

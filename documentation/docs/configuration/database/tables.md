@@ -130,6 +130,10 @@ read. Without a KEK, objects are stored in clear and are not bound.
   If the previous release ran again on this database and wrote plain RSA-OAEP rows, delete `kek_rsa_aes_rewrapped`
   (same statements as `kek_row_bound`) before starting this version again, so the startup pass re-wraps them.
 
+**Downgrade (key disable).** DEGRADED for a disabled key. Disabling a key stores the vendor attribute `x-cosmian-disabled` (vendor `cosmian`) in the object attributes (the `attributes` column, or the attributes stored beside the object in Redis-findex), which are authoritative, plus the system tag `_disabled`, which only serves lookups. The key block and its embedded attributes are not modified, so the flag is never read from them. No table, column or index changes and the key material is never modified. An older KMS ignores the attribute: it does not refuse a disabled key, so a downgrade silently re-enables every disabled key. Enable the keys first (`ckms locate --tag _disabled` lists them; `ckms sym keys enable --tag _disabled` enables them) or accept that they are usable again. Mixed-version operation is not supported while a key is disabled: an older instance serving the same database ignores the flag.
+
+**Replication (key disable).** The flag is part of the `objects` row (attributes and tags), so it is visible to every instance of a cluster as soon as it is committed. An instance caches objects in memory; it revalidates a cached object at most every 2 seconds against the database and drops it when its state, `sensitive` flag or disabled flag changed, so a disable takes effect on every cluster node within about 2 seconds. Conflict class: last-update-wins on the `objects` row, accepted because disable and enable are both explicit administrator decisions on one key (the later commit wins). Under Spock or Galera the flag crosses regions with the row, so a region can still use a disabled key for the replication lag; do not claim cross-region immediacy. No new table: nothing to add to the replication set.
+
 ## read_access
 
 Stores the operations that a given user is allowed to perform on a given object.
@@ -174,8 +178,21 @@ Index of the attributes of every object, used by `Locate` to apply *all* the att
 | `inst` | `INTEGER` | Instance number of a multi-instance attribute, so the leaves of one requested structure match the same stored instance. |
 | `value` | `VARCHAR(191)` | The leaf as text (longer values are hashed). |
 | `num` | `BIGINT` | The leaf as an integer when it is one (dates in seconds, masks), for range, bit-mask and `>=` tests. |
+| `seq` | `INTEGER` (SQLite, row id) / `BIGINT AUTO_INCREMENT` (MySQL, MariaDB, Percona) | Insertion order of the row. Not present on PostgreSQL. |
 
-The primary key is (`id`, `name`, `inst`, `value`). The secondary indexes `idx_object_attributes_name_value` on (`name`, `value`, `id`) and `idx_object_attributes_name_num` on (`name`, `num`, `id`) serve equality and range probes. A `_version` row per object records the `objects.version` the rows were derived from.
+On PostgreSQL, the primary key is (`id`, `name`, `inst`, `value`). On SQLite it is `seq` and (`id`, `name`, `inst`, `value`) is a unique constraint; on MySQL, MariaDB and Percona it stays (`id`, `name`, `inst`, `value`), with an extra key on `seq`.
+
+The secondary indexes `idx_object_attributes_name_value` and `idx_object_attributes_name_num` serve equality and range probes, and hold `id` so that Locate reads only the index. Their entries are kept in insertion order, so a new object adds its entries at the end of each (`name`, `value`) instead of at a random place keyed by its UUID; this keeps object creation fast on large databases:
+
+| Backend | `idx_object_attributes_name_value` | `idx_object_attributes_name_num` |
+| ------- | ---------------------------------- | -------------------------------- |
+| PostgreSQL | (`name`, `value`) `INCLUDE (id)` | (`name`, `num`) `INCLUDE (id)` `WHERE num IS NOT NULL` |
+| SQLite | (`name`, `value`, `seq`, `id`) | (`name`, `num`, `seq`, `id`) `WHERE num IS NOT NULL` |
+| MySQL, MariaDB, Percona | (`name`, `value`, `seq`, `id`) | (`name`, `num`, `seq`, `id`) |
+
+PostgreSQL orders the entries of equal keys by their physical row location, which is close to insertion order. MySQL, MariaDB and Percona have no partial indexes, so there `idx_object_attributes_name_num` covers every row.
+
+At startup, a table or indexes created by a development build with the previous layout are rebuilt: on SQLite, MySQL, MariaDB and Percona the table is dropped, recreated and reindexed from `objects`; on PostgreSQL only the two indexes are dropped and recreated. A `_version` row per object records the `objects.version` the rows were derived from.
 
 The table is created, and rebuilt for the objects whose `_version` row is missing or stale, at startup; the first start after an upgrade reindexes every object once.
 
@@ -184,7 +201,7 @@ The table is created, and rebuilt for the objects whose `_version` row is missin
 **Replication.** Derived data written in the same transaction as the object, read by every instance that locates objects.
 *Cluster (several KMS instances on one database):* shared, nothing is kept in process memory.
 *PostgreSQL multi-region (Spock):* replicated with the other `public` tables, as insert and delete of rows keyed by object UID. An object created in one region is found by its custom attributes in the others once its rows have replicated (asynchronous lag). Two regions that update the same object while partitioned each replace the index rows of that object: the object row is last-update-wins, but the index rows of both updates can remain until the object is next updated, so a Locate on a value of the losing update can return the object in the meantime. The primary key gives `REPLICA IDENTITY DEFAULT`. On a deployment wired before this release, run `SELECT spock.repset_add_table('default', 'object_attributes');` on every node (see [Which tables are replicated](multi_region.md#which-tables-are-replicated)).
-*MySQL / Galera:* replicated synchronously like every InnoDB table with a primary key.
+*MySQL / Galera:* replicated synchronously like every InnoDB table with a primary key. `seq` values are interleaved per node (`wsrep_auto_increment_control`); they only order index entries, so gaps and interleaving are harmless.
 *Redis with Findex:* there is no table; the same leaves are Findex keywords (`attr::` prefix) in the shared Redis database, indexed in the same write as the object. The backfill of the keywords of objects written by an older KMS runs at every start, so a restart repairs the objects an older release wrote in the meantime.
 
 ## parameters
@@ -270,11 +287,13 @@ One row is added each time the Crypto Officer role is activated via a split-key 
 | `revoked_by` | `VARCHAR(255)` | The user who revoked the activation. |
 
 In MySQL, an additional `id INTEGER PRIMARY KEY AUTO_INCREMENT` column is added.
-In PostgreSQL, an `id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY` column is added to provide valid `REPLICA IDENTITY` for logical replication.
+In PostgreSQL, an `id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY` column is added to provide valid `REPLICA IDENTITY` for logical replication. The KMS fills it with a random 64-bit value; the identity default is only used by an older KMS.
 In SQLite there is no explicit `id` column; the active activation is the latest row where `revoked_at IS NULL`.
 Revocation erases `sealed_record` (empty string); a record is valid only for the user it was sealed for. At startup, records revoked by an older KMS are erased too.
 
-**Downgrade.** SAFE. The PostgreSQL identity column `id` is filled automatically; an older KMS inserts with an explicit column list and never reads revoked rows (`revoked_at IS NULL` filter), so their emptied `sealed_record` is ignored. Rows an older KMS revokes keep their sealed record until the next start of this version.
+**Replication.** Instances of a cluster share one database. In a multi-region PostgreSQL (Spock) deployment, only the leader region writes activations, and other regions see them after the replication lag. Each node has its own identity sequence and Spock does not replicate sequences, so the KMS sets a random `id`: rows written by different regions never collide, after a leader-region change or while the regions are partitioned. In MySQL (Galera), `AUTO_INCREMENT` values are interleaved per node (`wsrep_auto_increment_control`, on by default).
+
+**Downgrade.** SAFE. The schema is unchanged; an older KMS lets the identity default fill `id`, inserts with an explicit column list and never reads revoked rows (`revoked_at IS NULL` filter), so their emptied `sealed_record` is ignored. Rows an older KMS revokes keep their sealed record until the next start of this version. While an older KMS is the leader, a leader-region change can again make its first activation fail with `Object_Already_Exists`.
 
 **Accepted residual risk.** The sealed record is not bound to the time of the activation: a database writer who
 copied an active `sealed_record` can insert it again for the same user after the activation was revoked, and
@@ -326,11 +345,13 @@ This procedure addresses the lifecycle triggers only; it does not establish comp
 3. Start the older release. This procedure does not bypass a newer-version refusal in a binary that implements that check.
 4. Before returning to this release, stop every older node again and let replication catch up. Startup reinstalls the triggers and appends missing state information from `objects`, including a Destroyed payload snapshot.
 
+Startup re-creates the triggers and their functions only when one of the three triggers is missing or not `ENABLE ALWAYS`, a function is missing, the legacy `objects_state_monotonic_guard()` function is present, or the comment on `trg_objects_state_derive` is not the SHA-256 of this release's trigger definitions. This release writes that comment after installing the triggers, through the `kms_object_state_log_mark(text)` function, and adds the `kms_state_phase(text)` function. An older release ignores both functions and its own install re-creates `trg_objects_state_derive` without the comment, so the next start of this release reinstalls its definitions. The check reads the catalog of the node the KMS is connected to: triggers and functions are not replicated by default.
+
 **Limits.** Reconciliation preserves the join, not an arbitrary replacement: a state lowered by the older release (such as batch UNDO) cannot override surviving events. Do not delete and recreate an object with the same UID during the downgrade.
 
 If a UID is reused, surviving events can override the replacement object's state or payload. The older release's `clear_database` does not remove this risk. Use a tested backup/restore plan for these cases.
 
-The startup scan evaluates the surviving event join for every object. Its cost grows with the object and event counts; events are not compacted.
+The startup reconcile is one set-based pass over `objects` and the surviving events: its cost grows linearly with the object and event counts, and events are not compacted. Each startup step that scans data logs its duration at INFO (`PostgreSQL startup step done`), as do the trigger check (`PostgreSQL lifecycle triggers up to date` or `installed`) and the whole schema check (`PostgreSQL schema ensured`).
 
 ## `crls`
 
@@ -421,7 +442,10 @@ backend (non-FIPS builds only) keeps the count in `gcm_invocations::<uid>` keys 
 AES-GCM invocations, so after upgrading again the count under-reports those invocations: rekey
 AES-GCM keys that were used heavily while downgraded. An older KMS also deletes keys without
 deleting their counters; the upgraded server removes counters whose object no longer exists at
-every startup. To remove the counters manually, run `DROP TABLE gcm_invocations;` (SQL) or
+every startup. That purge does not rescan `objects` for each counter: on PostgreSQL and SQLite it
+is an anti-join (`NOT EXISTS`), whatever the `work_mem` setting; on MySQL and MariaDB it probes a
+keyed copy of the object UIDs, materialized once in binary collation. To remove the counters
+manually, run `DROP TABLE gcm_invocations;` (SQL) or
 `redis-cli --scan --pattern 'gcm_invocations::*' | xargs -r redis-cli DEL` (Redis).
 
 ## `derivation_reservations`
