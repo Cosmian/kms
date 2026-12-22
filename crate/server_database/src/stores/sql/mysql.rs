@@ -1460,6 +1460,21 @@ impl Migrate for MySqlPool {
         let queries = mysql_queries()?;
         // Bootstrap: create tables if they don't exist
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
+        // object_attributes is derived from objects: a table of a development build without `seq`
+        // is dropped here, recreated below and rebuilt by reconcile_attribute_index.
+        let layout_sql = queries.get("object-attributes-layout").ok_or_else(|| {
+            DbError::DatabaseError("Missing SQL query: object-attributes-layout".to_owned())
+        })?;
+        let layout: Option<(i64, i64)> =
+            conn.query_first(layout_sql).await.map_err(DbError::from)?;
+        if let Some((total, 0)) = layout
+            && total > 0
+        {
+            let drop_sql = queries.get("drop-table-object_attributes").ok_or_else(|| {
+                DbError::DatabaseError("Missing SQL query: drop-table-object_attributes".to_owned())
+            })?;
+            conn.query_drop(drop_sql).await.map_err(DbError::from)?;
+        }
         for name in [
             "create-table-parameters",
             "create-table-objects",
@@ -2740,6 +2755,71 @@ mod tests {
             .release()
             .await
             .expect_err("releasing a vanished lock must be an error, not a panic");
+    }
+
+    /// A table created by a development build without `seq` is rebuilt at the next start and
+    /// its objects are reindexed.
+    #[ignore = "Requires a running MySQL or MariaDB instance"]
+    #[tokio::test]
+    async fn test_db_mysql_object_attributes_layout_rebuilt() -> DbResult<()> {
+        use cosmian_kmip::kmip_2_1::{
+            extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+            kmip_objects::ObjectType, kmip_types::CryptographicAlgorithm,
+            requests::create_symmetric_key_kmip_object,
+        };
+
+        let url = option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms");
+        let pool = MySqlPool::instantiate(url, true, None).await?;
+        let attributes = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            object_type: Some(ObjectType::SymmetricKey),
+            ..Attributes::default()
+        };
+        let object = create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[0_u8; 32], &attributes)?;
+        let uid = pool
+            .create(
+                None,
+                &UserId::from("owner"),
+                &object,
+                object.attributes()?,
+                &HashSet::new(),
+            )
+            .await?;
+        let mut conn = pool.pool.get_conn().await.map_err(DbError::from)?;
+        for ddl in [
+            "DROP TABLE object_attributes",
+            "CREATE TABLE object_attributes (id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, name VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, inst INT NOT NULL, value VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, num BIGINT, PRIMARY KEY (id, name, inst, value))",
+            "CREATE INDEX idx_object_attributes_name_value ON object_attributes (name, value, id)",
+            "CREATE INDEX idx_object_attributes_name_num ON object_attributes (name, num, id)",
+        ] {
+            conn.query_drop(ddl).await.map_err(DbError::from)?;
+        }
+        drop(conn);
+        drop(pool);
+
+        let pool = MySqlPool::instantiate(url, false, None).await?;
+        let mut conn = pool.pool.get_conn().await.map_err(DbError::from)?;
+        let layout_sql = mysql_queries()?
+            .get("object-attributes-layout")
+            .ok_or_else(|| DbError::DatabaseError("Missing SQL query".to_owned()))?;
+        let layout: Option<(i64, i64)> =
+            conn.query_first(layout_sql).await.map_err(DbError::from)?;
+        crate::db_ensure!(
+            matches!(layout, Some((_, 1))),
+            "object_attributes not rebuilt: {layout:?}"
+        );
+        let versions: Option<i64> = conn
+            .exec_first(
+                "SELECT COUNT(*) FROM object_attributes WHERE id = ? AND name = '_version'",
+                (&uid,),
+            )
+            .await
+            .map_err(DbError::from)?;
+        crate::db_ensure!(
+            versions == Some(1),
+            "object '{uid}' not reindexed after the rebuild"
+        );
+        Ok(())
     }
 
     /// First holder gets the lock, a second one is refused, and it is free again once released
