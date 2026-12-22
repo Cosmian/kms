@@ -40,7 +40,7 @@ The following files in `.github/instructions/` are automatically applied by agen
 | `rust-cli.instructions.md` | `crate/clients/**/*.rs` | CLI actions, WASM bindings, PKCS#11 |
 | `ffi-exports.instructions.md` | `crate/clients/pkcs11/**/*.rs`, `crate/clients/cng/**/*.rs` | Panic containment, unwind profile, pointer preconditions, and `Once`-guarded tables for cdylibs loaded into foreign hosts |
 | `typescript-ui.instructions.md` | `ui/src/**/*.{ts,tsx}` | React 19, Ant Design 5, Tailwind 4, WASM |
-| `i18n.instructions.md` | `ui/src/i18n/**/*.{ts,json}` | Locale bundles, en/zh-CN parity, useTranslation/Trans |
+| `i18n.instructions.md` | `ui/src/i18n/**/*.{ts,json}` | Locale bundles, parity across every shipped locale, useTranslation/Trans |
 | `playwright.instructions.md` | `ui/tests/e2e/**/*.ts` | Playwright E2E test conventions; sync rule 4.16 — E2E test documentation |
 | `bash.instructions.md` | `**/*.sh` | Shell scripts, MISE tasks, reusable scripts |
 | `mise.instructions.md` | `.mise/**, .github/reusable_scripts/**` | MISE task headers, lib usage, variant flags |
