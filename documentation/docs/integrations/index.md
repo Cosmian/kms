@@ -178,3 +178,4 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
 | <img src="../images/logos/python.svg" alt="" height="16" align="top"> PyKMIP | PyKMIP-compatible interface for testing and Synology DSM ([docs](pykmip.md)) | 1.2          | ✅      |
 | <img src="../images/logos/ovh.svg" alt="" height="16" align="top"> ovh/kmip-go | Independent KMIP conformance test suite ([docs](kmip_go.md))                 | 1.0–1.4      | ✅      |
+| <img src="../images/logos/python.svg" alt="" height="16" align="top"> cosmian-kms (Python) | Asynchronous Python client on PyPI, built from the Rust KMS client ([docs](python_client.md)) | 2.1          | ✅      |
