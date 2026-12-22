@@ -1,0 +1,40 @@
+name = "KMIP 2.0 responses omit 2.1-only Rotate attributes"
+description = """
+Non-regression for #1701: a key created with a 2.1 Rotate Interval returns it to a 2.1 client \
+but GetAttributes and Get strip it for a KMIP 2.0 client.
+"""
+
+[[steps]]
+operation = "Create (2.1, Rotate Interval)"
+request = "step1_create_21.json"
+raw_request = true
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes (2.1)"
+request = "step2_getattrs_21.json"
+raw_request = true
+assert_success = true
+[steps.assert_fields]
+RotateInterval = "0x0000000000015180"
+
+[[steps]]
+operation = "GetAttributes (2.0)"
+request = "step3_getattrs_20.json"
+raw_request = true
+assert_success = true
+assert_fields_absent = ["RotateInterval"]
+
+[[steps]]
+operation = "Get (2.0)"
+request = "step4_get_20.json"
+raw_request = true
+assert_success = true
+assert_fields_absent = ["RotateInterval"]
+
+[[steps]]
+operation = "Destroy"
+request = "step6_destroy.json"
+assert_success = true

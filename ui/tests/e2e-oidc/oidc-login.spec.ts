@@ -4,7 +4,7 @@
  *
  * Covers the happy path plus the major scenarios from
  * `CHANGELOG/test_plan_oidc-session-auth.md` against the REAL Auth0 IdP
- * configured in `test_data/configs/server/test/auth_ui.toml`
+ * configured in `test_configs/server/test/auth_ui.toml`
  * (demo-kms.eu.auth0.com). Not exhaustive: focuses on login, the security
  * guarantee (no token in the browser), session persistence and logout.
  *

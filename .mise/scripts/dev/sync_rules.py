@@ -330,14 +330,14 @@ def self_test() -> None:
     assert ids(run(rng, CL)) == {'4.4'}
     op = C('crate/server/src/core/operations/foo.rs', 'A')
     assert ids(run(op, CL)) == {'4.10'}
-    assert ids(run(op, CL, C('test_data'))) == set()
+    assert ids(run(op, CL, C('test_vectors/x/manifest.toml'))) == set()
     kmip = C(
         'crate/kmip/src/kmip_1_4/kmip_data_structures.rs',
         'M',
         '    Ok(Attribute::RandomNumberGenerator(_))',
     )
     assert ids(run(kmip, CL)) == {'4.10'}
-    assert ids(run(kmip, CL, C('test_data'))) == set()
+    assert ids(run(kmip, CL, C('test_vectors/x/manifest.toml'))) == set()
     assert (
         ids(
             run(

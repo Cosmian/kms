@@ -1,0 +1,100 @@
+{
+  "tag": "Create",
+  "value": [
+    {
+      "tag": "ObjectType",
+      "type": "Enumeration",
+      "value": "SymmetricKey"
+    },
+    {
+      "tag": "TemplateAttribute",
+      "value": [
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "Cryptographic Algorithm"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "Enumeration",
+              "value": "AES"
+            }
+          ]
+        },
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "Cryptographic Length"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "Integer",
+              "value": 256
+            }
+          ]
+        },
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "Cryptographic Usage Mask"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "Integer",
+              "value": 12
+            }
+          ]
+        },
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "Operation Policy Name"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "TextString",
+              "value": "default"
+            }
+          ]
+        },
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "Name"
+            },
+            {
+              "tag": "AttributeValue",
+              "value": [
+                {
+                  "tag": "NameValue",
+                  "type": "TextString",
+                  "value": "VAST_EKM_00000000-0000-4000-8000-000000000001_KEY_2_00000000-0000-5000-8000-000000000002_0"
+                },
+                {
+                  "tag": "NameType",
+                  "type": "Enumeration",
+                  "value": "UninterpretedTextString"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

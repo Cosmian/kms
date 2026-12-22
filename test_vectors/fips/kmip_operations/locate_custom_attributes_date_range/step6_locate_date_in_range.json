@@ -1,0 +1,40 @@
+{
+  "tag": "Locate",
+  "value": [
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "VendorIdentification",
+              "type": "TextString",
+              "value": "acme"
+            },
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "vec-locate-env"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "TextString",
+              "value": "prod"
+            }
+          ]
+        },
+        {
+          "tag": "OriginalCreationDate",
+          "type": "DateTime",
+          "value": "2020-01-01T00:00:00Z"
+        },
+        {
+          "tag": "OriginalCreationDate",
+          "type": "DateTime",
+          "value": "2100-01-01T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

@@ -14,7 +14,7 @@
 # running KMS server or its config file).
 # It also proves that the checkpoint cron of a real server writes signed audit:checkpoint events
 # to PostgreSQL and that `ckms audit verify --checkpoint-key` accepts them (see the last guard).
-# Server configs are the complete fixtures test_data/configs/server/test/audit_postgres*.toml.
+# Server configs are the complete fixtures test_configs/server/test/audit_postgres*.toml.
 #
 # Requires a running PostgreSQL instance reachable at KMS_AUDIT_POSTGRES_URL — see
 # `mise run test:obs:audit-postgres`, which starts the dedicated `postgres-audit` Docker
@@ -65,7 +65,7 @@ KMS_URL="http://127.0.0.1:${KMS_PORT}"
 KMS_LOG_FILE="${_KMS_TMP_DIR}/kms.log"
 echo "==> Starting KMS server on port ${KMS_PORT} with the PostgreSQL audit backend..."
 KMS_CONFIG_FILE="${_KMS_TMP_DIR}/kms.toml"
-cp "${REPO_ROOT}/test_data/configs/server/test/audit_postgres.toml" "${KMS_CONFIG_FILE}"
+cp "${REPO_ROOT}/test_configs/server/test/audit_postgres.toml" "${KMS_CONFIG_FILE}"
 set_toml_value "${KMS_CONFIG_FILE}" port "${KMS_PORT}"
 set_toml_value "${KMS_CONFIG_FILE}" sqlite_path "\"${_KMS_SQLITE_DIR}\""
 set_toml_value "${KMS_CONFIG_FILE}" url "\"${KMS_AUDIT_POSTGRES_URL}\""
@@ -73,7 +73,7 @@ set_toml_value "${KMS_CONFIG_FILE}" instance_id "\"${INSTANCE_ID}\""
 
 kms_start_from_bin "${kms_bin}"
 export KMS_CKMS_CONF="${_KMS_TMP_DIR}/ckms.toml"
-cp "${REPO_ROOT}/test_data/configs/client/plain_owner.toml" "${KMS_CKMS_CONF}"
+cp "${REPO_ROOT}/test_configs/client/plain_owner.toml" "${KMS_CKMS_CONF}"
 set_toml_value "${KMS_CKMS_CONF}" server_url "\"${KMS_URL}\""
 
 # ── Exercise KMIP operations ──────────────────────────────────────────────────
@@ -276,7 +276,7 @@ wait "${KMS_PID}" 2>/dev/null || true
 KMS_PID=""
 INSTANCE_ID_CP="${INSTANCE_ID}-checkpoint"
 KMS_CONFIG_FILE="${_KMS_TMP_DIR}/kms_checkpoint.toml"
-cp "${REPO_ROOT}/test_data/configs/server/test/audit_postgres_checkpoint.toml" "${KMS_CONFIG_FILE}"
+cp "${REPO_ROOT}/test_configs/server/test/audit_postgres_checkpoint.toml" "${KMS_CONFIG_FILE}"
 set_toml_value "${KMS_CONFIG_FILE}" port "${KMS_PORT}"
 set_toml_value "${KMS_CONFIG_FILE}" sqlite_path "\"${_KMS_SQLITE_DIR}\""
 set_toml_value "${KMS_CONFIG_FILE}" url "\"${KMS_AUDIT_POSTGRES_URL}\""

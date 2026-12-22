@@ -103,7 +103,7 @@ print_success "auth-verifier and KMS ready."
 # ── Step 3: AppRole + token ────────────────────────────────────────────────────
 print_header "Step 3: AppRole for the Vault seal"
 CKMS_CONF="${VAULT_WORK_DIR}/ckms.toml"
-cp "${REPO_ROOT}/test_data/configs/client/default.toml" "${CKMS_CONF}"
+cp "${REPO_ROOT}/test_configs/client/default.toml" "${CKMS_CONF}"
 set_toml_value "${CKMS_CONF}" server_url "\"${KMS_ADDR}\""
 ckms_approle() {
   "$(get_ckms_bin)" --conf-path "${CKMS_CONF}" vault approle "$@" \

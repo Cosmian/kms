@@ -1,0 +1,46 @@
+name = "Access Control: grant partial permissions"
+description = "Owner grants only Get; user Get succeeds and Encrypt is denied"
+server_config = "test_configs/server/auth/cert.toml"
+
+[identities.owner]
+client_cert = "test_data/certificates/client_server/owner/owner.client.acme.com.crt"
+client_key = "test_data/certificates/client_server/owner/owner.client.acme.com.key"
+
+[identities.user]
+client_cert = "test_data/certificates/client_server/user/user.client.acme.com.crt"
+client_key = "test_data/certificates/client_server/user/user.client.acme.com.key"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GrantAccess"
+request = "step2_grant_get_only.json"
+assert_success = true
+
+[[steps]]
+operation = "Get"
+request = "step3_user_get_ok.json"
+identity = "user"
+assert_success = true
+
+[[steps]]
+operation = "Encrypt"
+request = "step4_user_encrypt_denied.json"
+identity = "user"
+assert_success = true
+
+[[steps]]
+operation = "Revoke"
+request = "owner_revoke_key.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step5_owner_destroy.json"
+assert_success = true

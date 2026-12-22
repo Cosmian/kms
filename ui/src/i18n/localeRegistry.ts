@@ -1,6 +1,7 @@
 import type { Locale as AntdLocale } from "antd/es/locale";
 import enUS from "antd/locale/en_US";
 import frFR from "antd/locale/fr_FR";
+import jaJP from "antd/locale/ja_JP";
 import zhCN from "antd/locale/zh_CN";
 
 import actionsEn from "./locales/en/actions.json";
@@ -20,6 +21,12 @@ import commonZh from "./locales/zh-CN/common.json";
 import layoutZh from "./locales/zh-CN/layout.json";
 import locateZh from "./locales/zh-CN/locate.json";
 import menuZh from "./locales/zh-CN/menu.json";
+
+import actionsJa from "./locales/ja/actions.json";
+import commonJa from "./locales/ja/common.json";
+import layoutJa from "./locales/ja/layout.json";
+import locateJa from "./locales/ja/locate.json";
+import menuJa from "./locales/ja/menu.json";
 
 interface LocaleResources {
     common: object;
@@ -77,6 +84,19 @@ export const LOCALE_REGISTRY = {
             layout: layoutZh,
             locate: locateZh,
             actions: actionsZh,
+        },
+    },
+    ja: {
+        label: "🇯🇵 日本語",
+        antdLocale: jaJP,
+        dayjsLocale: "ja",
+        matches: (lng) => lng.toLowerCase().startsWith("ja"),
+        resources: {
+            common: commonJa,
+            menu: menuJa,
+            layout: layoutJa,
+            locate: locateJa,
+            actions: actionsJa,
         },
     },
 } as const satisfies Record<string, LocaleDefinition>;
