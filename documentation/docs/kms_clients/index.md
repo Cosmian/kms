@@ -62,4 +62,6 @@ No installation is required — the UI is served directly by the KMS server.
 - **mTLS (client certificate)**: the browser negotiates the TLS handshake using a certificate installed in the system or browser store. No extra configuration is needed on the client side.
 - **No authentication**: direct access, with a warning banner indicating that the server is unsecured.
 
+**Quick jump:** press `Ctrl+K` (`Cmd+K` on macOS), or select the search field in the header, to open a search box that reaches any page of the left menu without opening menus. Type an action or a tool name (for example `encrypt`, `rekey` or `csr`) or an algorithm name (for example `ml-kem` or `aes`), use the arrow keys, then press `Enter` to open the page. The results follow the language of the interface and the server mode: pages that do not exist in a FIPS build, and Create or Import pages for users without the Create right, are not offered. Pressing `Esc` closes the box.
+
 For server-side configuration and browser certificate installation steps, see the [KMS User Interface configuration guide](../configuration/ui.md).

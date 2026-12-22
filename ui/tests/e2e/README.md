@@ -43,6 +43,22 @@ graph LR
     A --> D[MAC menu and pages stay reachable]
 ```
 
+### quick-jump
+
+Covers the Ctrl+K quick jump dialog and the responsive header. The FIPS tests override the `fips_mode`
+field of `/server-info`, so they run against any server variant.
+
+```mermaid
+graph LR
+    A[Ctrl+K or header button] --> B[Dialog opens, search field focused]
+    B --> C[Type a tool, algorithm alias or CSR]
+    C --> D[Enter or click opens the page]
+    B --> E[Escape or Ctrl+K closes without navigating]
+    C --> F[No match shows the empty state]
+    G[fips_mode=true] --> H[Non-FIPS pages are not offered]
+    I[Viewport width] --> J[Compact KMS title, full name on very wide screens, icon-only search on small windows]
+```
+
 ## SSH and password utilities
 
 ### ssh-password-flow
