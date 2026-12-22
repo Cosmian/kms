@@ -126,7 +126,7 @@ Every new or changed behavior (config setting, policy, operation, parser, flag, 
 crl.rs (unit)                  ← test_build_empty_crl, test_build_crl_with_entries,
                                   test_crl_reason_asn1_tag_is_enumerated
 permissions_test.rs (DB)       ← crl_persistence() — empty, upsert, max, list, replace
-crl_tests.rs (functional)      ← 14 tests covering all paths, endpoints, formats
+crl_tests.rs (functional)      ← tests covering all paths, endpoints, formats
 crl_tests.rs (security)        ← cRLSign enforcement, reason code mapping, restart monotonicity
 ```
 
@@ -148,11 +148,8 @@ Study this file before implementing tests for any new cryptographic feature.
 
 // ... imports ...
 
-async fn make_kms() -> KResult<Arc<KMS>> {
-    init_openssl_providers_for_tests();
-    Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(https_clap_config())?)).await?)
-        .map(Ok)  // adjust to project idiom
-}
+// Use crate::tests::test_utils::{test_kms, test_kms_with_config} (§ Test KMS servers);
+// start each test with `let kms = test_kms().await?;`
 
 // ── Functional tests ──────────────────────────────────────────────────────────
 #[tokio::test]
@@ -180,7 +177,7 @@ async fn test_<feature>_rejects_invalid_input() -> KResult<()> { ... }
 
 ### Test KMS servers
 
-- Never call `KMS::instantiate`, `start_kms_server` or `ServerParams::try_from` in a test. If a variant is missing, add a helper first: a singleton goes through `start_singleton_from_toml` in `crate/test_kms_server/src/test_server.rs` with its own `OnceCell` and a complete fixture under `test_data/configs/server/` (per `test-configs.instructions.md`); a one-off server uses `start_test_server_with_patch`; inside `crate/server`, extend `tests/test_utils.rs`. The `no-direct-kms-instantiate` pre-commit hook enforces this for `crate/server/src`.
+- Never call `KMS::instantiate`, `start_kms_server` or `ServerParams::try_from` in a test. If a variant is missing, add a helper first: a singleton goes through `start_singleton_from_toml` in `crate/test_kms_server/src/test_server.rs` with its own `OnceCell` and a complete fixture under `test_configs/server/` (per `test-configs.instructions.md`); a one-off server uses `start_test_server_with_patch`; inside `crate/server`, extend `tests/test_utils.rs`. The `no-direct-kms-instantiate` pre-commit hook enforces this for `crate/server/src`.
 - Inside `crate/server` (no `test_kms_server` dependency: cycle): use `test_kms()`, `test_kms_with_config(cfg)` (patch `https_clap_config()` / `https_clap_config_opts(url)`), `test_app*` for in-process Actix services, and `ttlv_tests::get_client()` for the binary KMIP socket server.
 - Servers from `start_default_test_kms_server*()` are process-wide singletons per configuration, and `start_test_kms_server_with_config` shares the default server's `ONCE` cell: whichever test runs first wins. A test that counts or `Locate`s objects uses unique tags/UIDs generated for that test.
 - Reuse before writing a helper: `crate/test_kms_server` (incl. `mock_gmail.rs` for one-shot mock HTTP servers) and the helpers below.

@@ -1,0 +1,30 @@
+{
+  "tag": "Create",
+  "value": [
+    {
+      "tag": "0x420057",
+      "type": "Enumeration",
+      "value": "SymmetricKey"
+    },
+    {
+      "tag": "0x420125",
+      "value": [
+        {
+          "tag": "0x420028",
+          "type": "Enumeration",
+          "value": "AES"
+        },
+        {
+          "tag": "0x42002a",
+          "type": "Integer",
+          "value": 256
+        },
+        {
+          "tag": "0x42002C",
+          "type": "Integer",
+          "value": 12
+        }
+      ]
+    }
+  ]
+}

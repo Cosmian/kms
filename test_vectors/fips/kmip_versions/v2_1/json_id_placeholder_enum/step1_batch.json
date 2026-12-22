@@ -1,0 +1,135 @@
+{
+  "tag": "RequestMessage",
+  "value": [
+    {
+      "tag": "RequestHeader",
+      "value": [
+        {
+          "tag": "ProtocolVersion",
+          "value": [
+            {
+              "tag": "ProtocolVersionMajor",
+              "type": "Integer",
+              "value": 2
+            },
+            {
+              "tag": "ProtocolVersionMinor",
+              "type": "Integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "tag": "BatchCount",
+          "type": "Integer",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "tag": "BatchItem",
+      "value": [
+        {
+          "tag": "Operation",
+          "type": "Enumeration",
+          "value": "Create"
+        },
+        {
+          "tag": "RequestPayload",
+          "value": [
+            {
+              "tag": "ObjectType",
+              "type": "Enumeration",
+              "value": "SymmetricKey"
+            },
+            {
+              "tag": "Attributes",
+              "value": [
+                {
+                  "tag": "CryptographicAlgorithm",
+                  "type": "Enumeration",
+                  "value": "AES"
+                },
+                {
+                  "tag": "CryptographicLength",
+                  "type": "Integer",
+                  "value": 256
+                },
+                {
+                  "tag": "CryptographicUsageMask",
+                  "type": "Integer",
+                  "value": 12
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "BatchItem",
+      "value": [
+        {
+          "tag": "Operation",
+          "type": "Enumeration",
+          "value": "Activate"
+        },
+        {
+          "tag": "RequestPayload",
+          "value": [
+            {
+              "tag": "UniqueIdentifier",
+              "type": "Enumeration",
+              "value": "IDPlaceholder"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "BatchItem",
+      "value": [
+        {
+          "tag": "Operation",
+          "type": "Enumeration",
+          "value": "Get"
+        },
+        {
+          "tag": "RequestPayload",
+          "value": [
+            {
+              "tag": "UniqueIdentifier",
+              "type": "Integer",
+              "value": -1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "BatchItem",
+      "value": [
+        {
+          "tag": "Operation",
+          "type": "Enumeration",
+          "value": "GetAttributes"
+        },
+        {
+          "tag": "RequestPayload",
+          "value": [
+            {
+              "tag": "UniqueIdentifier",
+              "type": "Integer",
+              "value": 0
+            },
+            {
+              "tag": "AttributeReference",
+              "type": "Enumeration",
+              "value": "State"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

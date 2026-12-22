@@ -294,6 +294,10 @@ pub struct ServerParams {
     pub force_default_username: bool,
     /// The topological role of this KMS node's region in a multi-region active-active deployment
     pub region_role: RegionRole,
+    /// Identifier of this node's region; enables the second-leader check (leader claim) when set
+    pub region_id: Option<String>,
+    /// Validity, in minutes, of the leader claim written by a leader region
+    pub region_leader_claim_ttl_minutes: u32,
 
     /// The DB parameters may be supplied on the command line
     pub main_db_params: Option<MainDbParams>,
@@ -873,6 +877,14 @@ impl ServerParams {
                 db.db_name()
             )));
         }
+        let region_id = conf.region_id;
+        if let Some(region_id) = region_id.as_deref() {
+            crate::core::region_leader::validate_region_id(region_id)?;
+        }
+        // A config file bypasses the clap range: a TTL of 0 would turn the second-leader check off.
+        crate::core::region_leader::validate_claim_ttl_minutes(
+            conf.region_leader_claim_ttl_minutes,
+        )?;
         let audit_backend =
             Self::resolve_audit_backend(&conf.audit, &conf.workspace, main_db_params.as_ref())?;
         let audit_checkpoint = Self::resolve_audit_checkpoint(&conf.audit)?;
@@ -1070,6 +1082,8 @@ impl ServerParams {
             default_username: conf.default_username,
             force_default_username: conf.force_default_username,
             region_role: conf.region_role,
+            region_id,
+            region_leader_claim_ttl_minutes: conf.region_leader_claim_ttl_minutes,
             api_token_id: conf.http.api_token_id,
             google_cse: conf.google_cse_config,
             ms_dke_service_url: conf.ms_dke_service_url,
@@ -1675,6 +1689,7 @@ impl fmt::Debug for ServerParams {
             .field("default_username", &self.default_username)
             .field("force_default_username", &self.force_default_username)
             .field("region_role", &self.region_role)
+            .field("region_id", &self.region_id)
             .field("vendor_identification", &self.vendor_identification);
 
         if let Some(ref db_params) = self.main_db_params {

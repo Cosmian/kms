@@ -65,7 +65,7 @@ Propose a detailed outline (table of contents with brief descriptions). Wait for
 
 Write full documentation in well-formatted Markdown:
 
-- Use admonitions in the legacy MkDocs Material syntax: `!!! note`, `!!! warning`, `!!! tip` — the `public_documentation` build converter transforms these into mdBook-admonish blocks at build time; do not hand-write native ` ```admonish ` blocks
+- Use admonitions in the legacy MkDocs Material syntax: `!!! note`, `!!! warning`, `!!! tip` — the `admonish_compat` mdBook preprocessor (`documentation/theme/scripts/mdbook_admonish_compat.py`) converts these into mdbook-admonish blocks at build time; do not hand-write native ` ```admonish ` blocks
 - Use fenced code blocks with language tags: ` ```bash `, ` ```rust `, ` ```toml `
 - Reference other pages with relative links: `[Installation](../installation/installation_getting_started.md)`
 - Never duplicate full content from other pages — link to them instead
