@@ -66,7 +66,7 @@ GH_PAGER=cat gh pr view "$BRANCH" --repo Cosmian/kms --json url,number 2>/dev/nu
     --title "<the commit subject>" --body-file <file>
 ```
 
-Body: What / How / Why, and the tests actually run (`/kms-pr-description` rewrites it from the diff). Never merge.
+Body: What / How / Why, the tests actually run, and `Fixes #<N>` (bug) or `Closes #<N>` for the confirmed issue the branch resolves (`Refs #<N>` for partial work); `/kms-pr-description` rewrites it from the diff and checks the link. Never merge.
 
 ## Step 6 — Follow CI until green
 
