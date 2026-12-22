@@ -99,6 +99,7 @@ nav:
               - EST (RFC 7030): use_cases/pki-enrollment-est.md
               - SCEP (RFC 8894): use_cases/pki-enrollment-scep.md
       - Integrations:
+          - Overview: integrations/index.md
           - API Overview & Security:
               - API Endpoints: integrations/api.md
               - OpenAPI Specification and Swagger UI: integrations/openapi.md
@@ -195,6 +196,8 @@ nav:
           - KMIP clients and conformance:
               - PyKMIP: integrations/pykmip.md
               - KMIP compliance tests (ovh/kmip-go): integrations/kmip_go.md
+          - Client libraries:
+              - Python client (cosmian-kms): integrations/python_client.md
   - Quick start: quick_start.md
   - Installation:
       - Getting started: installation/installation_getting_started.md
