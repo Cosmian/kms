@@ -264,6 +264,12 @@ impl LoginSessionState {
         Ok(self.password.take())
     }
 
+    /// Whether the slot authenticates with a PIN, before, during or after the login. A refused
+    /// PIN is dropped from `password` but still counts: the token stays flagged by health checks.
+    const fn uses_login(&self) -> bool {
+        self.password.is_some() || self.session.is_some() || self.rejection.is_some()
+    }
+
     /// A PIN refusal is latched; any other failure (e.g. no free session) keeps the PIN for a retry.
     fn record_failure(&mut self, password: Zeroizing<String>, error: &HError) {
         if let HError::LoginRejected(message) = error {
@@ -503,9 +509,7 @@ impl SlotManager {
             .login_state
             .lock()
             .map_err(|e| HError::Default(format!("Failed to lock HSM login state: {e}")))?;
-        Ok(login_state.password.is_some()
-            || login_state.session.is_some()
-            || login_state.rejection.is_some())
+        Ok(login_state.uses_login())
     }
 
     /// Report an error when the slot logs in with a PIN and the token PIN is final-try or
@@ -834,6 +838,29 @@ mod tests {
         let pin = state.next_attempt().unwrap().unwrap();
         state.record_failure(pin, &HError::Default("no free session".to_owned()));
         assert!(state.next_attempt().unwrap().is_some());
+    }
+
+    #[test]
+    fn slot_keeps_using_login_after_the_pin_is_refused() {
+        let mut state = state_with_pin();
+        assert!(state.uses_login());
+        let pin = state.next_attempt().unwrap().unwrap();
+        state.record_failure(pin, &HError::LoginRejected("PIN incorrect".to_owned()));
+        assert!(state.password.is_none());
+        assert!(
+            state.uses_login(),
+            "a refused PIN must keep check_user_pin flagging the token"
+        );
+    }
+
+    #[test]
+    fn slot_without_pin_does_not_use_login() {
+        let state = LoginSessionState {
+            password: None,
+            session: None,
+            rejection: None,
+        };
+        assert!(!state.uses_login());
     }
 
     #[test]
