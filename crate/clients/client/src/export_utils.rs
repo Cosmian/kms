@@ -111,7 +111,7 @@ pub async fn export_object(
     Ok((id, object, attributes))
 }
 
-/// Get the object `uid` as stored, refusing a revoked one.
+/// Get the object `uid` (in `key_format_type` when given, else as stored), refusing a revoked one.
 ///
 /// KMIP Get returns Deactivated objects (KMIP 2.1 §6.1.19), but a client that hands key
 /// material to a workload (Kubernetes volume mounts, synced Secrets) must stop delivering it
@@ -124,6 +124,7 @@ pub async fn export_object(
 pub async fn get_unrevoked_object(
     kms_rest_client: &KmsClient,
     uid: &str,
+    key_format_type: Option<KeyFormatType>,
 ) -> KmsClientResult<Object> {
     let unique_identifier = UniqueIdentifier::TextString(uid.to_owned());
     let responses = batch_operations(
@@ -131,6 +132,7 @@ pub async fn get_unrevoked_object(
         vec![
             Operation::Get(Get {
                 unique_identifier: Some(unique_identifier.clone()),
+                key_format_type,
                 ..Get::default()
             }),
             Operation::GetAttributes(GetAttributes {

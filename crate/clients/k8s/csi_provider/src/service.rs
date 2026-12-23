@@ -253,7 +253,7 @@ async fn fetch_secret_bytes(
 ) -> Result<Zeroizing<Vec<u8>>, CsiProviderError> {
     debug!(uid, "fetching secret bytes from KMS");
 
-    let object = get_unrevoked_object(client, uid)
+    let object = get_unrevoked_object(client, uid, None)
         .await
         .map_err(CsiProviderError::KmsClient)?;
 

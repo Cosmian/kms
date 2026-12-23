@@ -26,7 +26,7 @@ impl KmsClientWrapper {
     pub async fn get_secret_bytes(&self, uid: &str) -> Result<Vec<u8>, OperatorError> {
         debug!(uid, "fetching secret from KMS");
 
-        let object = get_unrevoked_object(&self.client, uid).await?;
+        let object = get_unrevoked_object(&self.client, uid, None).await?;
         extract_bytes(uid, &object)
     }
 }

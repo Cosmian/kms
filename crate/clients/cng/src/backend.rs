@@ -11,7 +11,7 @@ use ckms::{
         cosmian_kmip::{
             kmip_0::kmip_types::{
                 CryptographicUsageMask, HashingAlgorithm, PaddingMethod, RevocationReason,
-                RevocationReasonCode, State,
+                RevocationReasonCode,
             },
             kmip_2_1::{
                 extra::tagging::{VENDOR_ATTR_TAG, VENDOR_ID_COSMIAN},
@@ -30,7 +30,7 @@ use ckms::{
             },
             time_normalize,
         },
-        cosmian_kms_client::{ExportObjectParams, KmsClient, KmsClientError, batch_export_objects},
+        cosmian_kms_client::{KmsClient, KmsClientError, get_unrevoked_object},
     },
 };
 use cosmian_logger::{debug, trace};
@@ -290,29 +290,15 @@ pub fn export_private_key_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Zero
 /// Get the key `uid` in PKCS#8, refusing a revoked (Deactivated or Compromised) one.
 ///
 /// KMIP Get returns Deactivated keys (KMIP 2.1 §6.1.19), but the KSP must not hand out a
-/// revoked credential; the PKCS#11 provider applies the same rule. The State comes from the
-/// Get Attributes batched with the Get.
+/// revoked credential; the PKCS#11 provider applies the same rule.
 fn get_unrevoked_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Object> {
-    RUNTIME.block_on(async {
-        let params = ExportObjectParams {
-            key_format_type: Some(KeyFormatType::PKCS8),
-            ..ExportObjectParams::new()
-        };
-        let mut responses = batch_export_objects(client, vec![uid.to_owned()], params)
-            .await
-            .map_err(|e| KspError::Backend(e.to_string()))?;
-        let (Some((_, object, attributes)), None) = (responses.pop(), responses.pop()) else {
-            return Err(KspError::Backend(format!(
-                "expected exactly one object for {uid}"
-            )));
-        };
-        if let Some(state @ (State::Deactivated | State::Compromised)) = attributes.state {
-            return Err(KspError::Backend(format!(
-                "key {uid} is revoked (State: {state})"
-            )));
-        }
-        Ok(object)
-    })
+    RUNTIME
+        .block_on(get_unrevoked_object(
+            client,
+            uid,
+            Some(KeyFormatType::PKCS8),
+        ))
+        .map_err(|e| KspError::Backend(e.to_string()))
 }
 
 /// Import an RSA private key (PKCS#8 DER) into the KMS and return
