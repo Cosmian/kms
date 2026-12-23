@@ -154,7 +154,8 @@ if curl --silent --max-time 30 --cacert "${PKI_DIR}/stunnel-tls.crt" "https://lo
 fi
 # The refusal must come from the module, not from a crash: stunnel runs the PKCS#11 calls on its
 # per-connection threads, whose stack (64 KiB by default) the module must not overflow.
-if ! kill -0 "${STUNNEL_PID}" 2>/dev/null; then
+# The listening port, not the PID: a crashed stunnel may not be reaped yet when curl returns.
+if ! wait_for_port 127.0.0.1 "${STUNNEL_PORT}" 5; then
   cat "${STUNNEL_DIR}/stdout.log" >&2 || true
   echo "ERROR: stunnel died during the TLS handshake with the KMS stopped" >&2
   exit 1

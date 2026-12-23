@@ -1,4 +1,9 @@
-use std::{fmt, path::PathBuf, sync::OnceLock, vec};
+use std::{
+    fmt,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+    vec,
+};
 
 use ckms::{
     config::ClientConfig,
@@ -98,8 +103,8 @@ fn runtime_result(
 /// Query the KMS server for its vendor identification string.
 ///
 /// Falls back to `VENDOR_ID_COSMIAN` if the server doesn't report one.
-pub(crate) fn query_vendor_id(client: &KmsClient) -> Pkcs11Result<String> {
-    let client = client.clone();
+pub(crate) fn query_vendor_id(client: &Arc<KmsClient>) -> Pkcs11Result<String> {
+    let client = Arc::clone(client);
     Ok(block_on(async move {
         let request = Query {
             query_function: Some(vec![QueryFunction::QueryServerInformation]),
@@ -182,11 +187,15 @@ pub(crate) fn get_kms_config(conf_path: Option<PathBuf>) -> Pkcs11Result<KmsClie
 }
 
 pub(crate) fn locate_kms_objects(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     vendor_id: &str,
     tags: &[String],
 ) -> Pkcs11Result<Vec<String>> {
-    let (client, vendor_id, tags) = (kms_rest_client.clone(), vendor_id.to_owned(), tags.to_vec());
+    let (client, vendor_id, tags) = (
+        Arc::clone(kms_rest_client),
+        vendor_id.to_owned(),
+        tags.to_vec(),
+    );
     block_on(async move { locate_kms_objects_async(&client, &vendor_id, &tags).await })?
 }
 
@@ -203,11 +212,15 @@ pub(crate) async fn locate_kms_objects_async(
 /// filter to the Locate request, preventing false matches with `SymmetricKey` objects that
 /// happen to carry the same tag (e.g. old TDE master keys tagged with `_sd`).
 pub(crate) fn get_kms_secret_data_objects(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     vendor_id: &str,
     tags: &[String],
 ) -> Pkcs11Result<Vec<KmsObject>> {
-    let (client, vendor_id, tags) = (kms_rest_client.clone(), vendor_id.to_owned(), tags.to_vec());
+    let (client, vendor_id, tags) = (
+        Arc::clone(kms_rest_client),
+        vendor_id.to_owned(),
+        tags.to_vec(),
+    );
     block_on(async move { get_kms_secret_data_objects_async(&client, &vendor_id, &tags).await })?
 }
 
@@ -263,11 +276,15 @@ pub(crate) async fn batch_export_skipping_denied(
 /// that share the same disk-encryption tag) which cannot be exported as X509 and
 /// would otherwise cause the entire batch export to fail with `CKR_GENERAL_ERROR`.
 pub(crate) fn get_kms_certificate_objects(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     vendor_id: &str,
     tags: &[String],
 ) -> Pkcs11Result<Vec<KmsObject>> {
-    let (client, vendor_id, tags) = (kms_rest_client.clone(), vendor_id.to_owned(), tags.to_vec());
+    let (client, vendor_id, tags) = (
+        Arc::clone(kms_rest_client),
+        vendor_id.to_owned(),
+        tags.to_vec(),
+    );
     block_on(async move { get_kms_certificate_objects_async(&client, &vendor_id, &tags).await })?
 }
 
@@ -359,12 +376,12 @@ async fn get_kms_secret_data_objects_async(
 /// exports them, and rewrites `remote_id` to the first user-visible tag (e.g. `"vol1"`)
 /// so the label shown in the `VeraCrypt` GUI is meaningful.
 pub(crate) fn get_kms_disk_encryption_data_objects(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     vendor_id: &str,
     disk_encryption_tag: &str,
 ) -> Pkcs11Result<Vec<KmsObject>> {
     let (client, vendor_id, tag) = (
-        kms_rest_client.clone(),
+        Arc::clone(kms_rest_client),
         vendor_id.to_owned(),
         disk_encryption_tag.to_owned(),
     );
@@ -440,11 +457,11 @@ pub(crate) async fn get_kms_disk_encryption_data_objects_async(
 }
 
 pub(crate) fn get_kms_object(
-    kms_client: &KmsClient,
+    kms_client: &Arc<KmsClient>,
     object_id_or_tags: &str,
     key_format_type: KeyFormatType,
 ) -> Pkcs11Result<KmsObject> {
-    let (client, object_id_or_tags) = (kms_client.clone(), object_id_or_tags.to_owned());
+    let (client, object_id_or_tags) = (Arc::clone(kms_client), object_id_or_tags.to_owned());
     block_on(
         async move { get_kms_object_async(&client, &object_id_or_tags, key_format_type).await },
     )?
@@ -513,7 +530,7 @@ async fn locate_objects_of_type(
 }
 
 pub(crate) fn kms_import_symmetric_key(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     vendor_id: &str,
     algorithm: KeyAlgorithm,
     key_length: usize,
@@ -522,7 +539,7 @@ pub(crate) fn kms_import_symmetric_key(
     mac_usage: MacUsage,
 ) -> Pkcs11Result<KmsObject> {
     let (client, vendor_id, label) = (
-        kms_rest_client.clone(),
+        Arc::clone(kms_rest_client),
         vendor_id.to_owned(),
         label.map(str::to_owned),
     );
@@ -545,8 +562,11 @@ const MAX_RNG_RETRIEVE_BYTES: usize = 64 * 1024;
 
 /// Fill `buf` with random bytes retrieved from the KMS (KMIP `RNGRetrieve`), splitting the
 /// request so that no single call exceeds the server limit.
-pub(crate) fn kms_generate_random(kms_rest_client: &KmsClient, buf: &mut [u8]) -> Pkcs11Result<()> {
-    let (client, len) = (kms_rest_client.clone(), buf.len());
+pub(crate) fn kms_generate_random(
+    kms_rest_client: &Arc<KmsClient>,
+    buf: &mut [u8],
+) -> Pkcs11Result<()> {
+    let (client, len) = (Arc::clone(kms_rest_client), buf.len());
     let random = block_on(async move {
         let mut random = Zeroizing::new(vec![0; len]);
         kms_generate_random_async(&client, &mut random)
@@ -694,13 +714,13 @@ pub(crate) async fn kms_import_symmetric_key_async(
 }
 
 pub(crate) fn kms_import_object(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     vendor_id: &str,
     label: &str,
     data: &[u8],
 ) -> Pkcs11Result<KmsObject> {
     let (client, vendor_id, label, data) = (
-        kms_rest_client.clone(),
+        Arc::clone(kms_rest_client),
         vendor_id.to_owned(),
         label.to_owned(),
         Zeroizing::new(data.to_vec()),
@@ -768,10 +788,10 @@ pub(crate) async fn kms_import_object_async(
 }
 
 pub(crate) fn kms_revoke_object(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     unique_identifier: &str,
 ) -> Pkcs11Result<()> {
-    let (client, unique_identifier) = (kms_rest_client.clone(), unique_identifier.to_owned());
+    let (client, unique_identifier) = (Arc::clone(kms_rest_client), unique_identifier.to_owned());
     block_on(async move { kms_revoke_object_async(&client, &unique_identifier).await })?
 }
 
@@ -795,10 +815,10 @@ pub(crate) async fn kms_revoke_object_async(
 }
 
 pub(crate) fn kms_destroy_object(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     unique_identifier: &str,
 ) -> Pkcs11Result<()> {
-    let (client, unique_identifier) = (kms_rest_client.clone(), unique_identifier.to_owned());
+    let (client, unique_identifier) = (Arc::clone(kms_rest_client), unique_identifier.to_owned());
     block_on(async move { kms_destroy_object_async(&client, &unique_identifier).await })?
 }
 
@@ -819,11 +839,11 @@ pub(crate) async fn kms_destroy_object_async(
 }
 
 pub(crate) fn kms_encrypt(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     encrypt_ctx: &EncryptContext,
     data: Vec<u8>,
 ) -> Pkcs11Result<Vec<u8>> {
-    let (client, ctx) = (kms_rest_client.clone(), encrypt_ctx.clone());
+    let (client, ctx) = (Arc::clone(kms_rest_client), encrypt_ctx.clone());
     let mut output = block_on(async move { kms_encrypt_async(&client, &ctx, data, false).await })??;
     if matches!(encrypt_ctx.algorithm, EncryptionAlgorithm::AesGcm) {
         output.ciphertext.extend_from_slice(&output.tag);
@@ -833,11 +853,11 @@ pub(crate) fn kms_encrypt(
 
 /// Encrypt one PKCS#11 v3 AES-GCM message and preserve its detached artifacts.
 pub(crate) fn kms_encrypt_message(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     encrypt_ctx: &EncryptContext,
     data: Vec<u8>,
 ) -> Pkcs11Result<MessageEncryptionOutput> {
-    let (client, ctx) = (kms_rest_client.clone(), encrypt_ctx.clone());
+    let (client, ctx) = (Arc::clone(kms_rest_client), encrypt_ctx.clone());
     block_on(async move { kms_encrypt_async(&client, &ctx, data, true).await })?
 }
 
@@ -919,11 +939,11 @@ async fn kms_encrypt_async(
 }
 
 pub(crate) fn kms_decrypt(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     decrypt_ctx: &DecryptContext,
     data: Vec<u8>,
 ) -> Pkcs11Result<Zeroizing<Vec<u8>>> {
-    let (client, ctx) = (kms_rest_client.clone(), decrypt_ctx.clone());
+    let (client, ctx) = (Arc::clone(kms_rest_client), decrypt_ctx.clone());
     block_on(async move { kms_decrypt_async(&client, &ctx, data).await })?
 }
 
@@ -1004,14 +1024,14 @@ pub(crate) async fn kms_decrypt_async(
 }
 
 pub(crate) fn kms_sign(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     unique_identifier: &str,
     algorithm: &SignatureAlgorithm,
     data: &[u8],
     key_algorithm: KeyAlgorithm,
 ) -> Pkcs11Result<Vec<u8>> {
     let (client, unique_identifier, algorithm, data) = (
-        kms_rest_client.clone(),
+        Arc::clone(kms_rest_client),
         unique_identifier.to_owned(),
         algorithm.clone(),
         data.to_vec(),
@@ -1299,7 +1319,7 @@ pub(crate) async fn kms_sign_async(
     Ok(signature)
 }
 pub(crate) fn kms_verify(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     unique_identifier: &str,
     algorithm: &SignatureAlgorithm,
     data: &[u8],
@@ -1307,7 +1327,7 @@ pub(crate) fn kms_verify(
     key_algorithm: KeyAlgorithm,
 ) -> Pkcs11Result<()> {
     let (client, unique_identifier, algorithm, data, signature) = (
-        kms_rest_client.clone(),
+        Arc::clone(kms_rest_client),
         unique_identifier.to_owned(),
         algorithm.clone(),
         data.to_vec(),
@@ -1390,7 +1410,7 @@ fn aes_mac_parameters(block_cipher_mode: BlockCipherMode) -> CryptographicParame
 /// it runs as the OpenSSL provider's `GMAC`; the server answers `IV || tag` and the signature
 /// is the tag.
 pub(crate) fn kms_mac(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     unique_identifier: &str,
     algorithm: MacAlgorithm,
     data: &[u8],
@@ -1406,7 +1426,7 @@ pub(crate) fn kms_mac(
         i_v_counter_nonce: iv.map(Into::into),
         ..Default::default()
     };
-    let client = kms_rest_client.clone();
+    let client = Arc::clone(kms_rest_client);
     let response = block_on(async move { client.mac(request).await })??;
     let mac_data = response.mac_data.ok_or_else(|| {
         Pkcs11Error::ServerError("MAC response does not contain MAC data".to_owned())
@@ -1427,7 +1447,7 @@ pub(crate) fn kms_mac(
 /// but a valid MAC is [`Pkcs11Error::SignatureInvalid`]. For AES-GMAC the `MACData` is the
 /// caller's IV followed by the tag.
 pub(crate) fn kms_mac_verify(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     unique_identifier: &str,
     algorithm: MacAlgorithm,
     data: &[u8],
@@ -1446,7 +1466,7 @@ pub(crate) fn kms_mac_verify(
         init_indicator: None,
         final_indicator: None,
     };
-    let client = kms_rest_client.clone();
+    let client = Arc::clone(kms_rest_client);
     let response = block_on(async move { client.mac_verify(request).await })??;
     match response.validity_indicator {
         Some(ValidityIndicator::Valid) => Ok(()),
@@ -1457,10 +1477,10 @@ pub(crate) fn kms_mac_verify(
 }
 
 pub(crate) fn get_kms_object_attributes(
-    kms_client: &KmsClient,
+    kms_client: &Arc<KmsClient>,
     object_id: &str,
 ) -> Pkcs11Result<Attributes> {
-    let (client, object_id) = (kms_client.clone(), object_id.to_owned());
+    let (client, object_id) = (Arc::clone(kms_client), object_id.to_owned());
     block_on(async move { get_kms_object_attributes_async(&client, &object_id).await })?
 }
 
@@ -1572,18 +1592,17 @@ mod tests {
         }
     }
 
-    /// Hosts call PKCS#11 from threads whose stack they size (stunnel on Linux: 64 KiB). A KMS
+    /// Hosts call PKCS#11 from threads whose stack they size (stunnel's default: 64 KiB). A KMS
     /// request that has to open a connection, here to a closed port, must fail with an error on
-    /// such a thread instead of overflowing its stack (`SIGSEGV` in the host). Unix only: on
-    /// Windows, Rust reserves 20 KiB of a spawned thread's stack for its overflow handler.
-    #[cfg(unix)]
+    /// such a thread instead of overflowing its stack (`SIGSEGV` in the host): the calling
+    /// thread only waits for the task that runs the request.
     #[test]
     fn kms_request_on_a_small_host_stack_fails_cleanly() {
         let mut config = KmsClientConfig::default();
         config.http_config.server_url = "http://127.0.0.1:1".to_owned();
         let client = {
             let _runtime = runtime().unwrap().enter();
-            KmsClient::new_with_config(config).unwrap()
+            Arc::new(KmsClient::new_with_config(config).unwrap())
         };
         let outcome = std::thread::Builder::new()
             .stack_size(64 * 1024)
