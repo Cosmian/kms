@@ -131,7 +131,6 @@ replays the steps sequentially.
 | PQC | `slh_dsa_shake_256s_sign_verify` | Creates a SLH-DSA-SHAKE-256s key pair (non-FIPS), signs data, verifies the signature | 3 |
 | **KMIP Operations** | | | |
 | KMIP Operations | `activate` | Creates a pre-active key, verifies encrypt fails, activates it, encrypts successfully | 6 |
-| KMIP Operations | `add_nist_key_type_once` | KMIP 2.1 §4.34: NIST Key Type MAY be set by the client. Add Attribute sets it on a key that has none; a second Add is Attribute_Single_Valued and Set Attribute is Read_Only_Attribute (#1686) | 5 |
 | KMIP Operations | `attribute_management` | Tests GetAttributes, SetAttribute, AddAttribute, DeleteAttribute, ModifyAttribute, GetAttributeList | 9 |
 | KMIP Operations | `batch_create_get` | Sends a single JSON RequestMessage with BatchCount=2: first BatchItem creates an AES-256 key, second BatchItem gets it back. Both items must succeed. Exercises the JSON batch endpoint. | 2 |
 | KMIP Operations | `batch_hash_query` | Sends a single binary KMIP RequestMessage with BatchCount=3: Hash(SHA-256), Hash(SHA-384), and Query in one binary request. All three BatchItems must succeed. Exercises the binary batch endpoint with BatchOrderOption=true and stateless independent operations. | 1 |
@@ -176,6 +175,7 @@ replays the steps sequentially.
 | KMIP Operations | `mac_hmac_sha384` | Creates an HMACSHA384 HMAC key, computes a MAC over data | 2 |
 | KMIP Operations | `mac_hmac_sha3_256` | Imports an HMACSHA3256 HMAC key, computes a MAC over data | 2 |
 | KMIP Operations | `mac_hmac_sha512` | Creates an HMACSHA512 HMAC key, computes a MAC over data | 2 |
+| KMIP Operations | `nist_key_type_creation_only` | KMIP 2.1 §4.34: NIST Key Type is set by the client at Create or Register; Add Attribute and Set Attribute return Read_Only_Attribute with a read-only (not server-managed) message (#1686) | 4 |
 | KMIP Operations | `opaque_data` | Imports opaque data, retrieves it, then destroys | 4 |
 | KMIP Operations | `process_window_encrypt_expired_fails` | Creates an Active symmetric key, then sets its ProtectStopDate to a date in the past via SetAttribute.  An Encrypt attempt must be rejected with Wrong_Key_Lifecycle_State even though the key state is still Active. | 5 |
 | KMIP Operations | `process_window_encrypt_not_yet_active_fails` | Creates an Active symmetric key, then sets its ProcessStartDate to a date far in the future via SetAttribute.  An Encrypt attempt must be rejected with Wrong_Key_Lifecycle_State even though the key state is still Active. | 5 |
@@ -246,6 +246,7 @@ replays the steps sequentially.
 | KMIP Operations | `signature_verify_with_certificate` | KMIP 2.1 §2.1 / §6.1.56: a Certificate is a Managed Cryptographic Object; Signature Verify with a self-signed certificate's UID verifies a signature of its key pair (Valid) and rejects tampered data (Invalid) (#1686, KMIPKit item 21f) | 5 |
 | KMIP Operations | `validate_norevavail_with_crldp` | RFC 9608 section 3: a certificate carrying id-ce-noRevAvail MUST NOT carry CRL Distribution Points; the relying party MUST consider it invalid. The imported self-signed certificate has both extensions, so Validate must report it Invalid (not skip the CRL check). | 3 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_covercrypt` | Verifies that ReKeyKeyPair on a Covercrypt master secret key with a RekeyAccessPolicy action performs an in-place attribute-level rekey, returning the same UIDs (no new key pair is created). | 6 |
+| KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_covercrypt_deactivated_fails` | Verifies that ReKeyKeyPair on a revoked (Deactivated) Covercrypt master secret key fails with Wrong_Key_Lifecycle_State: the in-place attribute rekey would keep a retired master key pair in use (#1686). | 6 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_secp256k1` | Verifies that ReKeyKeyPair succeeds for secp256k1. | 6 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_x25519` | Verifies that ReKeyKeyPair succeeds for x25519. | 6 |
 | **Serialization** | | | |

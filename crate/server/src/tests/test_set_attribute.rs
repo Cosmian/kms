@@ -90,44 +90,26 @@ async fn delete_attribute(kms: &Arc<KMS>, delete_request: DeleteAttribute) -> KR
     Ok(())
 }
 
-/// KMIP 2.1 §4.34: NIST Key Type "MAY be set by the client". A client adds it once to an object
-/// that has none (Add Attribute); it is then never set, modified or deleted, and a second Add is
-/// `Attribute_Single_Valued` (a deviation: §4.34 Table 98 permits multiple instances, the KMS
-/// stores one).
+/// KMIP 2.1 §4.34: NIST Key Type is set by the client at Create or Register only (issue #1686:
+/// an Add on an existing object could be lost to a concurrent attribute edit). Add, Set, Modify
+/// and Delete are refused with a read-only, not "server-managed", message.
 #[tokio::test]
-async fn test_set_attribute_nist_key_type_added_once() -> KResult<()> {
+async fn test_set_attribute_nist_key_type_creation_only() -> KResult<()> {
     log_init(None);
     let kms = test_kms().await?;
     let user = UserId::from(USER);
-    let uid = kms
-        .create(
-            symmetric_key_create_request(
-                VENDOR_ID_COSMIAN,
-                None,
-                256,
-                CryptographicAlgorithm::AES,
-                EMPTY_TAGS,
-                false,
-                None,
-            )?,
-            &user,
-        )
-        .await?
-        .unique_identifier;
+    let mut create = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        EMPTY_TAGS,
+        false,
+        None,
+    )?;
+    create.attributes.nist_key_type = Some(NistKeyType::SymmetricDataEncryptionKey);
+    let uid = kms.create(create, &user).await?.unique_identifier;
     let uid_str = uid.to_string();
-    assert!(
-        get_attributes(&kms, &uid_str, Tag::NISTKeyType)
-            .await?
-            .attributes
-            .nist_key_type
-            .is_none()
-    );
-    let nist_key_type = Attribute::NistKeyType(NistKeyType::SymmetricDataEncryptionKey);
-    let add = || AddAttribute {
-        unique_identifier: uid.clone(),
-        new_attribute: nist_key_type.clone(),
-    };
-    kms.add_attribute(add(), &user).await?;
     assert_eq!(
         get_attributes(&kms, &uid_str, Tag::NISTKeyType)
             .await?
@@ -135,19 +117,22 @@ async fn test_set_attribute_nist_key_type_added_once() -> KResult<()> {
             .nist_key_type,
         Some(NistKeyType::SymmetricDataEncryptionKey)
     );
-    let err = kms
-        .add_attribute(add(), &user)
-        .await
-        .expect_err("NIST Key Type is single-valued");
-    assert!(
-        matches!(
-            err,
-            KmsError::Kmip21Error(ErrorReason::Attribute_Single_Valued, _)
-        ),
-        "{err:?}"
-    );
+    let nist_key_type = Attribute::NistKeyType(NistKeyType::SymmetricDataEncryptionKey);
 
     let refusals = [
+        (
+            kms.add_attribute(
+                AddAttribute {
+                    unique_identifier: uid.clone(),
+                    new_attribute: nist_key_type.clone(),
+                },
+                &user,
+            )
+            .await
+            .err(),
+            ErrorReason::Read_Only_Attribute,
+            "added",
+        ),
         (
             set_attribute(&kms, &uid_str, nist_key_type.clone())
                 .await

@@ -6,7 +6,7 @@
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::State,
+        kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             kmip_objects::ObjectType,
             kmip_operations::{ReKeyKeyPair, ReKeyKeyPairResponse},
@@ -63,6 +63,17 @@ pub(super) async fn try_covercrypt_rekey(
                 )
             })?;
             if Some(CryptographicAlgorithm::CoverCrypt) == attributes.cryptographic_algorithm {
+                // The in-place rekey keeps the master keys in use: a revoked one stays retired.
+                if owm.state() != State::Active {
+                    return Err(KmsError::Kmip21Error(
+                        ErrorReason::Wrong_Key_Lifecycle_State,
+                        format!(
+                            "ReKeyKeyPair: the Covercrypt master secret key {} is {} and not Active",
+                            owm.id(),
+                            owm.state()
+                        ),
+                    ));
+                }
                 let action = rekey_edit_action_from_attributes(kms.vendor_id(), attributes)?;
                 let response = Box::pin(rekey_keypair_cover_crypt(
                     kms,

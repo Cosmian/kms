@@ -51,8 +51,8 @@ The following attributes are **read-only** for `ModifyAttribute` and SHALL NOT b
 - `AlwaysSensitive`, `NeverExtractable`
 - `RotateGeneration`, `RotateDate`, `RotateLatest`
 
-`NISTKeyType` is set at Create/Register or by one `AddAttribute` on an object that has none; it is never modified or
-deleted. `RotateAutomatic` cannot be added or deleted; it is changed with `SetAttribute` or `ModifyAttribute` (a
+`NISTKeyType` is set at Create/Register only (KMIP 2.1 §4.34); it is never added, modified or deleted afterwards.
+`RotateAutomatic` cannot be added or deleted; it is changed with `SetAttribute` or `ModifyAttribute` (a
 deviation from KMIP 2.1 §4.48).
 
 `Sensitive`, `Extractable`, `UsageLimits`, `CryptographicUsageMask`, `ActivationDate`, `DeactivationDate`, `Link`,

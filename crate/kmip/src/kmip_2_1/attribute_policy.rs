@@ -20,11 +20,6 @@ impl Tag {
         use KmipOperation::{AddAttribute, DeleteAttribute};
 
         match (self, operation) {
-            // KMIP 2.1 §4.34 "MAY be set by the client": one Add Attribute on an object without
-            // it; never set, modified or deleted. Deviation: §4.34 Table 98 permits multiple
-            // instances, but the KMS stores a single value, so a second Add is
-            // Attribute_Single_Valued.
-            (Self::NISTKeyType, AddAttribute) => Allowed,
             // Read-only attributes (KMIP 2.1 §4 rule tables: modifiable by server No,
             // modifiable by client No, deletable by client No) SHALL NOT be added
             // (§6.1.2), set (§6.1.51), modified (§6.1.34) or deleted (§6.1.13).
@@ -44,6 +39,7 @@ impl Tag {
                 | Self::InitialDate
                 | Self::KeyFormatType
                 | Self::KeyValuePresent
+                | Self::NISTKeyType
                 | Self::ObjectType
                 | Self::OpaqueDataType
                 | Self::OriginalCreationDate
@@ -63,8 +59,7 @@ impl Tag {
                 | Self::LastChangeDate
                 | Self::NeverExtractable
                 | Self::RotateLatest
-                | Self::State
-                | Self::NISTKeyType,
+                | Self::State,
                 _,
             )
             // Modifiable by client, but "Deletable by client: No".
@@ -209,6 +204,7 @@ mod tests {
                 Tag::DigitalSignatureAlgorithm,
                 Tag::Digest,
                 Tag::KeyFormatType,
+                Tag::NISTKeyType,
                 Tag::ShortUniqueIdentifier,
                 Tag::X509CertificateIdentifier,
                 Tag::X509CertificateIssuer,
@@ -238,11 +234,6 @@ mod tests {
         (
             &[Tag::RotateAutomatic],
             [ServerManaged, Allowed, Allowed, ServerManaged],
-        ),
-        // KMIP 2.1 §4.34 "MAY be set by the client": added once, never changed or deleted.
-        (
-            &[Tag::NISTKeyType],
-            [Allowed, ServerManaged, ServerManaged, ServerManaged],
         ),
         (
             &[
