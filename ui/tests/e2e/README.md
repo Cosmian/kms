@@ -60,6 +60,20 @@ graph LR
     I[Viewport width] --> J[Compact KMS title, full name on very wide screens, icon-only search on small windows]
 ```
 
+### masthead
+
+Covers the PatternFly-style masthead (brand link to `/ui/locate`, Download CLI icon, Preferences popover for theme and language, Help dropdown with Docs/API Docs/Quick jump, User menu, narrow kebab overflow), the footer HSM status link (`/ui/hsm-status`), and header layout checks across six laptop viewports (`1280x720` to `2560x1440`).
+
+```mermaid
+graph LR
+    A[Brand logo] --> B[Navigates to /ui/locate]
+    C[Preferences popover] --> D[Toggles theme and language]
+    E[Help menu] --> F[Docs, Swagger and Quick jump]
+    G[User menu] --> H[Full identity and auth method]
+    I[HSM in server-info] --> J[Footer HSM link opens /ui/hsm-status]
+    K[6 laptop viewports] --> L[No overlap or horizontal overflow]
+```
+
 ## SSH and password utilities
 
 ### ssh-password-flow
