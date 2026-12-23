@@ -73,8 +73,9 @@ Limits and refusals:
   each. A CRMF template with extensions is refused (`unsupportedExt`): request the extensions
   with a template of the KMS instead. Key-encipherment and key-agreement proofs of possession
   (RFC 4211 §4.2, §4.3) are refused: the requester must sign.
-- An unknown control, or a control repeated where only one is allowed, fails the whole request
-  (`failed`, `badRequest`).
+- An unknown control, a control repeated where only one is allowed, or a `transactionId` or
+  `senderNonce` that is not an `INTEGER` / `OCTET STRING` of at most 64 bytes (DER), fails the
+  whole request (`failed`, `badRequest`).
 - An externally defined certification request (`orm`) is answered `noSupport`, and no other
   certification request of the `PKIData` is processed (RFC 5272 §3.2.1).
 - A message that cannot be read, whose signature does not verify, whose `PKIData` is malformed,

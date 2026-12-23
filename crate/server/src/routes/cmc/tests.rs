@@ -67,6 +67,7 @@ keyUsage=critical,keyCertSign,crlSign,digitalSignature,keyEncipherment
 const OID_PKI_DATA: &str = "1.3.6.1.5.5.7.12.2";
 const OID_STATUS_INFO_V2: &str = "1.3.6.1.5.5.7.7.25";
 const OID_TRANSACTION_ID: &str = "1.3.6.1.5.5.7.7.5";
+const OID_RECIPIENT_NONCE: &str = "1.3.6.1.5.5.7.7.7";
 const OID_SENDER_NONCE: &str = "1.3.6.1.5.5.7.7.6";
 const OID_REVOKE_REQUEST: &str = "1.3.6.1.5.5.7.7.17";
 const CONTENT_TYPE: &str = "application/pkcs7-mime; smime-type=CMC-request";
@@ -854,7 +855,7 @@ async fn a_tampered_or_malformed_request_is_a_400() -> KResult<()> {
 }
 
 #[tokio::test]
-async fn a_duplicate_body_part_id_or_too_many_requests_is_a_400() -> KResult<()> {
+async fn a_reserved_or_duplicate_body_part_id_or_too_many_parts_is_a_400() -> KResult<()> {
     let (kms, ca) = make_kms(config(true)).await?;
     let app = app!(kms);
     let client = Client::new(&ca);
@@ -862,8 +863,21 @@ async fn a_duplicate_body_part_id_or_too_many_requests_is_a_400() -> KResult<()>
     let csr = pkcs10("dup", &key, &key);
     let der = client.full(&[], &[tcr(1, &csr), tcr(1, &csr)]);
     assert_eq!(post_cmc!(app, CONTENT_TYPE, der).0, StatusCode::BAD_REQUEST);
+    // bodyPartID 0 designates the PKIData itself (RFC 5272 §3.2.2)
+    let der = client.full(&[], &[tcr(0, &csr)]);
+    assert_eq!(post_cmc!(app, CONTENT_TYPE, der).0, StatusCode::BAD_REQUEST);
     let many: Vec<Vec<u8>> = (1..=17).map(|id| tcr(id, &csr)).collect();
     let der = client.full(&[], &many);
+    assert_eq!(post_cmc!(app, CONTENT_TYPE, der).0, StatusCode::BAD_REQUEST);
+    // 32 controls are read, 33 are refused before anything is processed
+    let nonces = |count: u32| -> Vec<Vec<u8>> {
+        (1..=count)
+            .map(|id| control(id, OID_RECIPIENT_NONCE, &tlv(0x04, b"n")))
+            .collect()
+    };
+    let der = client.full(&nonces(32), &[tcr(100, &csr)]);
+    assert_eq!(post_cmc!(app, CONTENT_TYPE, der).0, StatusCode::OK);
+    let der = client.full(&nonces(33), &[tcr(100, &csr)]);
     assert_eq!(post_cmc!(app, CONTENT_TYPE, der).0, StatusCode::BAD_REQUEST);
     Ok(())
 }

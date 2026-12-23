@@ -62,7 +62,6 @@ use crate::{
                 enforce_kmip_algorithm_policy_for_retrieved_key,
             },
             certify::{certify_for_owner, template::CertTemplate},
-            disable_key::ensure_enabled,
         },
     },
     error::KmsError,
@@ -296,9 +295,6 @@ pub(crate) async fn load_ca_signing_material_as(
     ))
     .await
     .inspect_err(|e| log_ca_use_failure(&ca_uid, e))?;
-    // kill-switch: a disabled CA key or certificate issues nothing
-    ensure_enabled(&private_key)?;
-    ensure_enabled(&certificate)?;
     if private_key.state() != State::Active {
         // The UID is operator configuration: log it, do not echo it to clients.
         warn!(
