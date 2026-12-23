@@ -23,6 +23,7 @@ use pkcs11_sys::{
     CK_ULONG_PTR, CK_UTF8CHAR_PTR, CK_VERSION_PTR, CKR_ARGUMENTS_BAD, CKR_BUFFER_TOO_SMALL,
     CKR_FUNCTION_FAILED, CKR_OK, CRYPTOKI_VERSION_MAJOR, CRYPTOKI_VERSION_MINOR,
 };
+use zeroize::Zeroizing;
 
 use crate::{
     kms_object::{block_on, get_kms_config, runtime},
@@ -52,13 +53,15 @@ pub(crate) fn pin_to_access_token(
         );
         return Err(ModuleError::PinRequired);
     };
-    let login = block_on(auth_verifier_login(
-        conf,
-        user,
-        password,
+    let (conf, login_user, password, accept_invalid_certs) = (
+        conf.clone(),
+        user.to_owned(),
+        Zeroizing::new(password.to_owned()),
         http.accept_invalid_certs,
-        None,
-    ))
+    );
+    let login = block_on(async move {
+        auth_verifier_login(&conf, &login_user, &password, accept_invalid_certs, None).await
+    })
     .map_err(ModuleError::from)?;
     match login {
         Ok(AuthVerifierLoginStep::Authenticated(jwt)) => Ok(jwt),
