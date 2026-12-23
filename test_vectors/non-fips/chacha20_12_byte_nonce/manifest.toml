@@ -1,0 +1,44 @@
+name = "ChaCha20 with a 12-byte RFC 8439 nonce"
+description = "Imports the RFC 8439 §2.4.2 key pinned to IV Length 96, encrypts 64 zero bytes then the RFC plaintext with nonce 000000000000004a00000000 (block 1 onward equals the RFC ciphertext) and decrypts it; then encrypts and decrypts with a 12-byte non-zero-prefix nonce on an unpinned ChaCha20 key"
+
+[[steps]]
+operation = "Import"
+request = "step1_import_pinned_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt_rfc8439.json"
+assert_success = true
+[steps.assert_fields]
+Data = "AF051E40BBA0354981329A806A140EAFD258A22A6DCB4BB9F6569CB3EFE2DEAF837BD87CA20B5BA12081A306AF0EB35C41A239D20DFC74C81771560D9C9C1E4B6E2E359A2568F98041BA0728DD0D6981E97E7AEC1D4360C20A27AFCCFD9FAE0BF91B65C5524733AB8F593DABCD62B3571639D624E65152AB8F530C359F0861D807CA0DBF500D6A6156A38E088A22B65E52BC514D16CCF806818CE91AB77937365AF90BBF74A35BE6B40B8EEDF2785E42874D"
+
+[[steps]]
+operation = "Decrypt"
+request = "step3_decrypt_rfc8439.json"
+assert_success = true
+[steps.assert_fields]
+Data = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004C616469657320616E642047656E746C656D656E206F662074686520636C617373206F66202739393A204966204920636F756C64206F6666657220796F75206F6E6C79206F6E652074697020666F7220746865206675747572652C2073756E73637265656E20776F756C642062652069742E"
+
+[[steps]]
+operation = "Create"
+request = "step4_create_unpinned_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step5_encrypt_12_byte_nonce.json"
+assert_success = true
+[steps.capture]
+ciphertext = "Data"
+
+[[steps]]
+operation = "Decrypt"
+request = "step6_decrypt_12_byte_nonce.json"
+assert_success = true
+[steps.assert_fields]
+Data = "48656C6C6F2C2043686143686132302121"

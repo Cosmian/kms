@@ -754,6 +754,13 @@ repos:
         pass_filenames: false
         files: crate/test_kms_server/src/vector_runner\.rs|\.mise/scripts/docs/gen_vector_readme\.py|\.mise/tasks/docs/vector-readme|^test_vectors/
 
+      - id: check-readme
+        name: README links resolve; every integration is in the overview and the README
+        entry: python3 .mise/scripts/docs/check_readme.py
+        language: system
+        pass_filenames: false
+        files: ^(README|REPOSITORY)\.md$|^documentation/docs/.*\.md$|^\.mise/scripts/docs/check_readme\.py$
+
       - id: check-vendor-attributes
         name: Vendor attributes documented in vendor_attributes.md
         entry: python3 .mise/scripts/docs/check_vendor_attributes.py
@@ -765,7 +772,7 @@ repos:
     rev: v0.15.1
     hooks:
       - id: lychee
-        args: [--config, lychee.toml, 'documentation/docs/**/*.md']
+        args: [--config, lychee.toml, 'documentation/docs/**/*.md', README.md, REPOSITORY.md]
         pass_filenames: false
         stages: [manual]
 
@@ -810,7 +817,7 @@ repos:
         stages: [manual]
 
       - id: release-update-readme-kmip
-        name: Release - update README KMIP table
+        name: Release - update KMIP support page
         entry: bash -c "pip install --quiet --require-hashes -r .mise/scripts/docs/requirements.txt && python3 .mise/scripts/docs/update_readme_kmip.py"
         language: system
         pass_filenames: false

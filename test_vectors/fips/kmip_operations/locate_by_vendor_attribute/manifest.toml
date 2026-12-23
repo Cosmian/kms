@@ -1,0 +1,69 @@
+name = "Locate by Vendor Attribute (binary TTLV)"
+description = """
+Regression for #1680: Locate by a non-tag Vendor Attribute returns the matching key only; the PKCS#11-style tag filter is unchanged, and a filter tag that is no attribute is refused.
+KMIPKit item 3: Locate by the Vendor Attribute kmipkit/interop = "a vendor value" was ignored and returned every object. KMIP 2.1 §6.1.28: returned objects SHALL
+match all of the attributes in the request. The cosmian/tag Vendor Attribute that PKCS#11 and CNG
+send with an Object Type still finds both keys, and combined with the other Vendor Attribute
+only the matching one.
+"""
+wire_format = "binary"
+
+[[steps]]
+operation = "Create (interop = a vendor value)"
+request = "step1_create_match.json"
+assert_success = true
+[steps.capture]
+match_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Create (interop = another vendor value)"
+request = "step2_create_other.json"
+assert_success = true
+[steps.capture]
+other_id = "UniqueIdentifier"
+
+# The singleton server is shared between runs and backends: assertions check membership
+# (assert_any_field) or absence (assert_none_field), never the whole result.
+
+[[steps]]
+operation = "Locate (interop = a vendor value)"
+request = "step3_locate_vendor.json"
+assert_success = true
+[steps.assert_any_field]
+UniqueIdentifier = "{{match_id}}"
+[steps.assert_none_field]
+UniqueIdentifier = "{{other_id}}"
+
+[[steps]]
+operation = "Locate (tag, PKCS#11 style)"
+request = "step4_locate_tag.json"
+assert_success = true
+[steps.assert_any_field]
+UniqueIdentifier = "{{other_id}}"
+
+[[steps]]
+operation = "Locate (tag and interop)"
+request = "step5_locate_tag_and_vendor.json"
+assert_success = true
+[steps.assert_any_field]
+UniqueIdentifier = "{{match_id}}"
+[steps.assert_none_field]
+UniqueIdentifier = "{{other_id}}"
+
+# An extension tag that is no Attributes field would be dropped and match every object.
+[[steps]]
+operation = "Locate (unknown extension tag 0x54FFFF)"
+request = "step6_locate_unknown_extension_tag.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute"
+assert_error_contains = "Locate cannot filter on unknown attribute 0x54FFFF"
+
+[[steps]]
+operation = "Destroy"
+request = "step7_destroy_match.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step8_destroy_other.json"
+assert_success = true
