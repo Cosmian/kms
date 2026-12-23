@@ -155,5 +155,5 @@ Common false positives in this codebase:
 - **`#[cfg(feature = "insecure")]` code**: This is explicitly a dev/test feature; its presence is not a vulnerability unless it is compiled into a production binary. Check `Cargo.toml` default features.
 - **`#[cfg(feature = "non-fips")]` code**: Intentionally non-FIPS; the gating itself is the control. Only flag if the gating is missing or incorrectly placed (inline instead of at function level).
 - **Test credentials in `test_data/`**: Test fixtures with fake key material are expected and intentional.
-- **Error details in server logs**: Detailed errors logged at `debug!`/`trace!` level are appropriate for operators. Only flag if sensitive data appears at `info!` level or higher.
+- **Error details in server logs**: Detailed errors at `debug!`/`trace!` level are appropriate for operators, but sensitive data (key material, plaintext, ciphertext, MAC/signature bytes, passwords, tokens, raw request bodies) is a finding at any log level (`rust-security.instructions.md` § 3).
 - **`unwrap()` in tests**: Expected. Only flag in `src/` (production) code.

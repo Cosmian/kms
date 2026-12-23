@@ -202,14 +202,23 @@ fn predicate_sql<P: PlaceholderTrait>(
         Predicate::Range { min, max } => {
             let min = qb.bind_i64(*min);
             let max = qb.bind_i64(*max);
-            Some(format!("{alias}.num BETWEEN {min} AND {max}"))
+            Some(format!(
+                "{alias}.num IS NOT NULL AND {alias}.num BETWEEN {min} AND {max}"
+            ))
         }
+        // explicit `num IS NOT NULL` for the partial `(name, num, …)` index, so its use does not
+        // depend on the planner inferring it; NULL never satisfied these predicates anyway
         Predicate::MaskAll(mask) => {
             let and = qb.bind_i64(*mask);
             let eq = qb.bind_i64(*mask);
-            Some(format!("({alias}.num & {and}) = {eq}"))
+            Some(format!(
+                "{alias}.num IS NOT NULL AND ({alias}.num & {and}) = {eq}"
+            ))
         }
-        Predicate::NumGe(x) => Some(format!("{alias}.num >= {}", qb.bind_i64(*x))),
+        Predicate::NumGe(x) => Some(format!(
+            "{alias}.num IS NOT NULL AND {alias}.num >= {}",
+            qb.bind_i64(*x)
+        )),
         Predicate::Exists => None,
         Predicate::Never => Some("1 = 0".to_owned()),
     }
@@ -220,7 +229,7 @@ fn predicate_sql<P: PlaceholderTrait>(
 ///
 /// The unique identifier is a condition on `objects.id`. Every other requested attribute, and
 /// every date range, is a [`Criterion`] evaluated on the `object_attributes` index with one
-/// `objects.id IN (SELECT …)` probe: the first leaf is looked up by `(name, value, id)` and the
+/// `objects.id IN (SELECT …)` probe: the first leaf is looked up by `(name, value)` and the
 /// other leaves of the same structure are joined on the same instance. Bind order follows the
 /// text order of the placeholders, which MySQL (`?`) requires.
 ///
@@ -741,7 +750,7 @@ mod tests {
         assert_eq!(
             query.params,
             vec![
-                text("Attribute:acme:department"),
+                text("Attribute:4:acme:department"),
                 text("TextString:finance")
             ]
         );
@@ -811,7 +820,7 @@ mod tests {
         assert!(
             query
                 .sql
-                .contains("a0.name = $1 AND a0.num BETWEEN $2 AND $3"),
+                .contains("a0.name = $1 AND a0.num IS NOT NULL AND a0.num BETWEEN $2 AND $3"),
             "{}",
             query.sql
         );

@@ -183,7 +183,7 @@ reference policy fully implements those roles with documented normative referenc
   `ceremony_wrapping_key_id`.
 - **IMP-004**: Migration: move `privileged_users = [...]` into `[roles]`, rename to
   `crypto_officer_users`.
-- **IMP-005**: New FIPS test vectors in `test_data/vectors/access_control/` cover the
+- **IMP-005**: New FIPS test vectors in `test_vectors/access_control/` cover the
   role model: `crypto_officer_role_allowed_ops`, `operator_role_blocked_lifecycle`,
   and related privilege-escalation vectors.
 - **IMP-006**: `crypto_officer_activations` table is the sole role store.

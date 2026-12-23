@@ -118,6 +118,53 @@ pub(super) async fn locate_by_custom_attribute<DB: ObjectsStore>(
     .await
 }
 
+/// 32 concurrent creates and one concurrent duplicate: the duplicate alone fails, and Locate
+/// finds exactly the 32 objects (no write or index entry lost under concurrency).
+pub(super) async fn concurrent_creates_are_all_located<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    let run = Uuid::new_v4().simple().to_string();
+    let owner = UserId::from(format!("concurrent-{run}"));
+    let dup_uid = format!("dup-{run}");
+    let filter = vendor_filter(vec![vendor("batch", text(&run))]);
+    let dup_attributes = Attributes {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+        object_type: Some(ObjectType::SymmetricKey),
+        ..Attributes::default()
+    };
+    let dup_object =
+        create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[0_u8; 32], &dup_attributes)?;
+    let dup_object_attributes = dup_object.attributes()?;
+    let no_tags = HashSet::new();
+    let create_dup = || {
+        db.create(
+            Some(dup_uid.clone()),
+            &owner,
+            &dup_object,
+            dup_object_attributes,
+            &no_tags,
+        )
+    };
+    create_dup().await?;
+
+    let (created, duplicate) = tokio::join!(
+        futures::future::join_all((0..32).map(|_| create(db, &owner, filter.clone()))),
+        create_dup()
+    );
+    crate::db_ensure!(
+        matches!(&duplicate, Err(e) if e.to_string().contains("already exist")),
+        "duplicate UID '{dup_uid}' not rejected as existing: {duplicate:?}"
+    );
+    let created = created.into_iter().collect::<DbResult<HashSet<String>>>()?;
+    crate::db_ensure!(created.len() == 32, "{} objects created", created.len());
+    let found = locate(db, &owner, &filter, vec![]).await?;
+    crate::db_ensure!(
+        found == created,
+        "Locate found {} of the 32 objects, plus {} others",
+        found.intersection(&created).count(),
+        found.difference(&created).count()
+    );
+    Ok(())
+}
+
 fn set<const N: usize>(uids: [&String; N]) -> HashSet<String> {
     uids.into_iter().cloned().collect()
 }
@@ -439,6 +486,346 @@ pub(super) async fn locate_index<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
     assert!(find(by_cn("nobody")?).await?.is_empty());
     db.delete(&cert).await?;
 
+    Ok(())
+}
+
+/// The 23 attributes #1680 found ignored by Locate on 5.30.0: one object holds each, and a
+/// filter on that attribute alone returns exactly its holder, never the others (KMIP 2.1
+/// §6.1.28). A `DeactivationDate` range returns only the object inside it.
+pub(super) async fn locate_each_attribute<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    use cosmian_kmip::{
+        kmip_0::kmip_types::{AlternativeName, AlternativeNameType, HashingAlgorithm},
+        kmip_2_1::kmip_types::{
+            CryptographicParameters, NistKeyType, ProtectionLevel, ProtectionStorageMasks,
+        },
+    };
+
+    let run = Uuid::new_v4().simple().to_string();
+    let owner = UserId::from(format!("locate-each-{run}"));
+    let none = Attributes::default;
+    let filters: Vec<(&str, Attributes)> = vec![
+        (
+            "ActivationDate",
+            Attributes {
+                activation_date: Some(ts(1_001)),
+                ..none()
+            },
+        ),
+        (
+            "AlternativeName",
+            Attributes {
+                alternative_name: Some(AlternativeName {
+                    alternative_name_type: AlternativeNameType::URI,
+                    alternative_name_value: format!("urn:{run}"),
+                }),
+                ..none()
+            },
+        ),
+        (
+            "Comment",
+            Attributes {
+                comment: Some(run.clone()),
+                ..none()
+            },
+        ),
+        (
+            "ContactInformation",
+            Attributes {
+                contact_information: Some(run.clone()),
+                ..none()
+            },
+        ),
+        (
+            "CryptographicParameters",
+            Attributes {
+                cryptographic_parameters: Some(CryptographicParameters {
+                    hashing_algorithm: Some(HashingAlgorithm::SHA384),
+                    ..CryptographicParameters::default()
+                }),
+                ..none()
+            },
+        ),
+        (
+            "CryptographicUsageMask",
+            Attributes {
+                cryptographic_usage_mask: Some(CryptographicUsageMask::MACGenerate),
+                ..none()
+            },
+        ),
+        (
+            "DeactivationDate",
+            Attributes {
+                deactivation_date: Some(ts(4_102_444_800)),
+                ..none()
+            },
+        ),
+        (
+            "Description",
+            Attributes {
+                description: Some(run.clone()),
+                ..none()
+            },
+        ),
+        (
+            "Extractable",
+            Attributes {
+                extractable: Some(false),
+                ..none()
+            },
+        ),
+        (
+            "NISTKeyType",
+            Attributes {
+                nist_key_type: Some(NistKeyType::PrivateKeyTransportKey),
+                ..none()
+            },
+        ),
+        (
+            "PKCS12FriendlyName",
+            Attributes {
+                pkcs_12_friendly_name: Some(run.clone()),
+                ..none()
+            },
+        ),
+        (
+            "ProcessStartDate",
+            Attributes {
+                process_start_date: Some(ts(1_003)),
+                ..none()
+            },
+        ),
+        (
+            "ProtectStopDate",
+            Attributes {
+                protect_stop_date: Some(ts(1_004)),
+                ..none()
+            },
+        ),
+        (
+            "ProtectionLevel",
+            Attributes {
+                protection_level: Some(ProtectionLevel::Low),
+                ..none()
+            },
+        ),
+        (
+            "ProtectionPeriod",
+            Attributes {
+                protection_period: Some(1_005),
+                ..none()
+            },
+        ),
+        (
+            "ProtectionStorageMask",
+            Attributes {
+                protection_storage_masks: Some(ProtectionStorageMasks::OffSystem),
+                ..none()
+            },
+        ),
+        (
+            "QuantumSafe",
+            Attributes {
+                quantum_safe: Some(true),
+                ..none()
+            },
+        ),
+        (
+            "RotateAutomatic",
+            Attributes {
+                rotate_automatic: Some(true),
+                ..none()
+            },
+        ),
+        (
+            "RotateInterval",
+            Attributes {
+                rotate_interval: Some(1_006),
+                ..none()
+            },
+        ),
+        (
+            "RotateOffset",
+            Attributes {
+                rotate_offset: Some(1_007),
+                ..none()
+            },
+        ),
+        (
+            "Sensitive",
+            Attributes {
+                sensitive: Some(true),
+                ..none()
+            },
+        ),
+        (
+            "UsageLimits",
+            Attributes {
+                usage_limits: Some(UsageLimits {
+                    usage_limits_unit: UsageLimitsUnit::Object,
+                    usage_limits_count: Some(7),
+                    usage_limits_total: 7,
+                }),
+                ..none()
+            },
+        ),
+        (
+            "VendorAttribute",
+            vendor_filter(vec![vendor("interop", text("a vendor value"))]),
+        ),
+    ];
+    let mut holders = Vec::with_capacity(filters.len());
+    for (_, filter) in &filters {
+        holders.push(create(db, &owner, filter.clone()).await?);
+    }
+    let plain = create(db, &owner, none()).await?;
+    for ((attribute, filter), holder) in filters.iter().zip(&holders) {
+        assert_eq!(
+            locate(db, &owner, filter, vec![]).await?,
+            set([holder]),
+            "Locate by {attribute}"
+        );
+    }
+    // the deactivation date range holds the DeactivationDate holder only
+    let deactivated = &holders[6];
+    assert_eq!(
+        locate(
+            db,
+            &owner,
+            &none(),
+            vec![range("DeactivationDate", 4_000_000_000, 4_200_000_000)]
+        )
+        .await?,
+        set([deactivated])
+    );
+    for uid in holders.iter().chain([&plain]) {
+        db.delete(uid).await?;
+    }
+    hashed_and_literal_values_stay_distinct(db, &owner, &run).await?;
+    vendor_and_attribute_names_stay_distinct(db, &owner, &run).await?;
+    trailing_spaces_stay_distinct(db, &owner, &run).await
+}
+
+/// MySQL `utf8mb4_bin` ignores trailing spaces in `=`: a Comment `a` and a Comment `a `, or two
+/// Vendor Attribute names that only differ by a trailing space, must still not match each other
+/// (KMIP 2.1 §6.1.28).
+async fn trailing_spaces_stay_distinct<DB: ObjectsStore>(
+    db: &DB,
+    owner: &UserId,
+    run: &str,
+) -> DbResult<()> {
+    let comment = |c: String| Attributes {
+        comment: Some(c),
+        ..Attributes::default()
+    };
+    let bare = comment(run.to_owned());
+    let padded = comment(format!("{run} "));
+    let a = create(db, owner, bare.clone()).await?;
+    let b = create(db, owner, padded.clone()).await?;
+    assert_eq!(
+        locate(db, owner, &bare, vec![]).await?,
+        set([&a]),
+        "Locate by a Comment without a trailing space"
+    );
+    assert_eq!(
+        locate(db, owner, &padded, vec![]).await?,
+        set([&b]),
+        "Locate by a Comment with a trailing space"
+    );
+    let attribute = |name: &str| {
+        vendor_filter(vec![VendorAttribute {
+            vendor_identification: "x".to_owned(),
+            attribute_name: name.to_owned(),
+            attribute_value: text(run),
+        }])
+    };
+    let bare_name = attribute("z");
+    let padded_name = attribute("z ");
+    let c = create(db, owner, bare_name.clone()).await?;
+    let d = create(db, owner, padded_name.clone()).await?;
+    assert_eq!(
+        locate(db, owner, &bare_name, vec![]).await?,
+        set([&c]),
+        "Locate by a Vendor Attribute name without a trailing space"
+    );
+    assert_eq!(
+        locate(db, owner, &padded_name, vec![]).await?,
+        set([&d]),
+        "Locate by a Vendor Attribute name with a trailing space"
+    );
+    for uid in [&a, &b, &c, &d] {
+        db.delete(uid).await?;
+    }
+    Ok(())
+}
+
+/// Vendor `x:y` with name `z` and vendor `x` with name `y:z` are two Vendor Attributes: a Locate
+/// on one, with the same value, must not return the other (KMIP 2.1 §6.1.28).
+async fn vendor_and_attribute_names_stay_distinct<DB: ObjectsStore>(
+    db: &DB,
+    owner: &UserId,
+    run: &str,
+) -> DbResult<()> {
+    let attribute = |vendor: &str, name: &str| {
+        vendor_filter(vec![VendorAttribute {
+            vendor_identification: vendor.to_owned(),
+            attribute_name: name.to_owned(),
+            attribute_value: text(run),
+        }])
+    };
+    let colon_in_vendor = attribute("x:y", "z");
+    let colon_in_name = attribute("x", "y:z");
+    let a = create(db, owner, colon_in_vendor.clone()).await?;
+    let b = create(db, owner, colon_in_name.clone()).await?;
+    assert_eq!(
+        locate(db, owner, &colon_in_vendor, vec![]).await?,
+        set([&a]),
+        "Locate by vendor x:y, name z"
+    );
+    assert_eq!(
+        locate(db, owner, &colon_in_name, vec![]).await?,
+        set([&b]),
+        "Locate by vendor x, name y:z"
+    );
+    db.delete(&a).await?;
+    db.delete(&b).await?;
+    Ok(())
+}
+
+/// A value too long for the index is stored as `#` and its SHA-256: a literal of that very form
+/// must not match it, and a short literal starting with `#` is still found (KMIP 2.1 §6.1.28).
+async fn hashed_and_literal_values_stay_distinct<DB: ObjectsStore>(
+    db: &DB,
+    owner: &UserId,
+    run: &str,
+) -> DbResult<()> {
+    let comment = |c: String| Attributes {
+        comment: Some(c),
+        ..Attributes::default()
+    };
+    let long = run.repeat(10);
+    let digest = format!("#{}", hex::encode(openssl::sha::sha256(long.as_bytes())));
+    let short = format!("#{run}");
+    let a = create(db, owner, comment(long.clone())).await?;
+    let b = create(db, owner, comment(digest.clone())).await?;
+    let c = create(db, owner, comment(short.clone())).await?;
+    assert_eq!(
+        locate(db, owner, &comment(long), vec![]).await?,
+        set([&a]),
+        "Locate by a long Comment"
+    );
+    assert_eq!(
+        locate(db, owner, &comment(digest), vec![]).await?,
+        set([&b]),
+        "Locate by a Comment shaped like a hashed value"
+    );
+    assert_eq!(
+        locate(db, owner, &comment(short), vec![]).await?,
+        set([&c]),
+        "Locate by a short Comment starting with #"
+    );
+    for uid in [&a, &b, &c] {
+        db.delete(uid).await?;
+    }
     Ok(())
 }
 

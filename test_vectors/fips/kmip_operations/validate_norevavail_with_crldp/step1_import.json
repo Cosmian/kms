@@ -1,0 +1,50 @@
+{
+  "tag": "Import",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "vector-norevavail-crldp-cert"
+    },
+    {
+      "tag": "ObjectType",
+      "type": "Enumeration",
+      "value": "Certificate"
+    },
+    {
+      "tag": "ReplaceExisting",
+      "type": "Boolean",
+      "value": true
+    },
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "ObjectType",
+          "type": "Enumeration",
+          "value": "Certificate"
+        },
+        {
+          "tag": "CertificateType",
+          "type": "Enumeration",
+          "value": "X509"
+        }
+      ]
+    },
+    {
+      "tag": "Certificate",
+      "value": [
+        {
+          "tag": "CertificateType",
+          "type": "Enumeration",
+          "value": "X509"
+        },
+        {
+          "tag": "CertificateValue",
+          "type": "ByteString",
+          "value": "3082018d30820133a0030201020214686cc5456843d2b85af42656669d53e9b000bfbd300a06082a8648ce3d0403023020311e301c06035504030c156e6f726576617661696c2d63726c64702e74657374301e170d3236313231363132323733345a170d3336313231333132323733345a3020311e301c06035504030c156e6f726576617661696c2d63726c64702e746573743059301306072a8648ce3d020106082a8648ce3d03010703420004056e7cecab1dc841170041451c7c6aca6df7bb95956168089b5424c01f7d6c88e1690fbec5dca16d255fb77dee7cd07a6a5bf9a6ba48d0e250ce0e89eda75ca5a34b304930090603551d1304023000302c0603551d1f042530233021a01fa01d861b687474703a2f2f3132372e302e302e313a392f6e6f6e652e63726c300e06082b0601050507013804020500300a06082a8648ce3d0403020348003045022100cdc392c56610878e6959af493dd603eefa2d14955e7dcc0c576286b96a896a7802201b771cf8e74bbb6bfe4541d54b7d0b80de58e5031e5d4326db4bd69ada267b1c"
+        }
+      ]
+    }
+  ]
+}

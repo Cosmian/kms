@@ -4,6 +4,14 @@
 DROP TRIGGER IF EXISTS trg_objects_state_monotonic ON objects;
 DROP FUNCTION IF EXISTS objects_state_monotonic_guard();
 
+-- Lifecycle phase of a state: the join keeps the highest one (0 for an unknown state).
+CREATE OR REPLACE FUNCTION kms_state_phase(s text) RETURNS int
+LANGUAGE sql IMMUTABLE AS $f$
+  SELECT CASE s WHEN 'PreActive' THEN 1 WHEN 'Active' THEN 2 WHEN 'Deactivated' THEN 3
+    WHEN 'Compromised' THEN 3 WHEN 'Destroyed' THEN 4 WHEN 'Destroyed_Compromised' THEN 4
+    ELSE 0 END
+$f$;
+
 CREATE OR REPLACE FUNCTION kms_state_join(a text, b text) RETURNS text
 LANGUAGE plpgsql IMMUTABLE AS $f$
 DECLARE
@@ -12,13 +20,7 @@ DECLARE
 BEGIN
   IF a IS NULL THEN RETURN b; END IF;
   IF b IS NULL THEN RETURN a; END IF;
-  phase := GREATEST(
-    CASE a WHEN 'PreActive' THEN 1 WHEN 'Active' THEN 2 WHEN 'Deactivated' THEN 3
-      WHEN 'Compromised' THEN 3 WHEN 'Destroyed' THEN 4 WHEN 'Destroyed_Compromised' THEN 4
-      ELSE 0 END,
-    CASE b WHEN 'PreActive' THEN 1 WHEN 'Active' THEN 2 WHEN 'Deactivated' THEN 3
-      WHEN 'Compromised' THEN 3 WHEN 'Destroyed' THEN 4 WHEN 'Destroyed_Compromised' THEN 4
-      ELSE 0 END);
+  phase := GREATEST(kms_state_phase(a), kms_state_phase(b));
   compromised := a IN ('Compromised', 'Destroyed_Compromised')
               OR b IN ('Compromised', 'Destroyed_Compromised');
   RETURN CASE
@@ -157,3 +159,11 @@ CREATE CONSTRAINT TRIGGER trg_object_state_event_tombstones_rederive
   EXECUTE FUNCTION object_state_event_tombstones_rederive();
 ALTER TABLE object_state_event_tombstones
   ENABLE ALWAYS TRIGGER trg_object_state_event_tombstones_rederive;
+
+-- Records the fingerprint of this batch once it is installed (COMMENT takes no bind parameter).
+CREATE OR REPLACE FUNCTION kms_object_state_log_mark(fingerprint text) RETURNS void
+LANGUAGE plpgsql AS $f$
+BEGIN
+  EXECUTE format('COMMENT ON TRIGGER trg_objects_state_derive ON objects IS %L', fingerprint);
+END;
+$f$;

@@ -428,6 +428,8 @@ async fn derive_key_symmetric(
         )),
     };
 
+    super::attributes::policy::check_chacha20_iv_length_valid(&derived_object, &attributes)?;
+
     Box::pin(persist_single_base_derived_object(
         kms,
         user,
