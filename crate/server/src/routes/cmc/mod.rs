@@ -28,8 +28,6 @@
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
-
 use actix_web::{
     HttpMessage, HttpRequest, HttpResponse, post,
     web::{Data, Payload},
@@ -80,7 +78,7 @@ fn is_cmc_request(req: &HttpRequest) -> bool {
 #[post("/cmc")]
 pub(crate) async fn cmc_post(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     payload: Payload,
 ) -> KResult<HttpResponse> {
     let cmc = &kms.params.cmc;

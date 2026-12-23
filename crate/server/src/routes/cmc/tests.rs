@@ -514,7 +514,8 @@ macro_rules! app {
     ($kms:expr) => {
         test::init_service(
             App::new()
-                .app_data(Data::new($kms.clone()))
+                // as the server registers it (`start_kms_server.rs`): a `Data<KMS>`
+                .app_data(Data::from($kms.clone()))
                 .service(cmc_post),
         )
         .await
