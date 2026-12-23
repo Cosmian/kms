@@ -1262,6 +1262,9 @@ Crate path: `crate/hsm/base_hsm`
 | `debug` | `PKCS#11 v3 message AES-GCM failed; trying classic AES-GCM: {message_error}` | `src/session/session_impl.rs` | `message_error` | - |
 | `debug` | `PKCS#11 v3 message AES-GCM unsupported; using classic AES-GCM: {reason}` | `src/session/session_impl.rs` | `reason` | - |
 | `warn` | `could not hide OPENSSL_CONF from msvcrt-based PKCS#11 libraries: {e}` | `src/hsm_lib.rs` | `e` | - |
+| `error` | `{refusal}` | `src/slots.rs` | `refusal`: PIN-state reason that prevents login | Login is refused before calling `C_Login` when the token is on its final attempt or locked. Resolve the token state before retrying. |
+| `warn` | `HSM slot {slot_id}: CKF_USER_PIN_COUNT_LOW is set, previous logins failed; check the configured PIN before the token locks` | `src/slots.rs` | `slot_id`: PKCS#11 slot identifier | Previous login failures were reported; verify the configured PIN before another attempt risks locking the token. |
+| `debug` | `C_GetTokenInfo is not exported: refusing login because the PIN counter cannot be checked` | `src/slots.rs` | - | Login fails closed because this HSM library cannot report the PIN retry state. |
 | `warn` | `{e}` | `src/slots.rs` | `e` | - |
 | `warn` | `Failed to destroy a temporary HSM session object: {e}` | `src/session/sp800_108.rs` | `e`: PKCS#11 error | The derived session object may stay on the HSM until the session closes |
 

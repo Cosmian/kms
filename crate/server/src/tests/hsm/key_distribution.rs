@@ -170,7 +170,10 @@ pub(super) async fn test_hsm_key_distribution() -> KResult<()> {
     let mut clap_config = hsm_clap_config(&owner, None)?;
     if let Some((slot_2, _)) = &slot_2 {
         clap_config.hsm.hsm_slot.push(*slot_2);
-        clap_config.hsm.hsm_password.push(get_hsm_password()?);
+        clap_config
+            .hsm
+            .hsm_password
+            .push(get_hsm_password()?.into());
     }
     clap_config.db.sqlite_path = get_tmp_sqlite_path();
     let kms = Arc::new(test_kms_with_config(clap_config).await?);

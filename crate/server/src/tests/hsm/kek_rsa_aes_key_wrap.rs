@@ -24,7 +24,7 @@ use crate::{
     result::KResult,
     tests::{
         hsm::{
-            EMPTY_TAGS, create_key_pair, delete_all_keys, hsm_clap_config,
+            EMPTY_TAGS, create_sensitive_key_pair, delete_all_keys, hsm_clap_config,
             symmetric_dek::{symmetric_decrypt, symmetric_encrypt},
             test_helpers::get_hsm_model,
         },
@@ -123,7 +123,7 @@ pub(super) async fn test_rsa_aes_key_wrap_kek() -> KResult<()> {
     legacy.db.disable_unwrapped_cache = true;
     legacy.key_encryption_key_wrapping_algorithm = Some("rsa-oaep".to_owned());
     let kms = test_kms_with_config(legacy).await?;
-    create_key_pair(&kek_uid, &owner, &kms).await?;
+    create_sensitive_key_pair(&kek_uid, &owner, &kms).await?;
     let legacy_uid = create_aes_key(&kms, &owner).await?;
     let legacy_ct = symmetric_encrypt(&legacy_uid, &owner, &kms, DATA).await?;
     let (_, padding, _) = stored_wrapping(&kms, &legacy_uid).await?;

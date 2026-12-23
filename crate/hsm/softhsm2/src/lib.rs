@@ -53,6 +53,7 @@ impl HsmProvider for SofthsmCapabilityProvider {
             // `C_SetAttributeValue` stores CKA_START_DATE/CKA_END_DATE in plaintext on private
             // objects, then `C_GetAttributeValue` fails to decrypt them (CKR_GENERAL_ERROR).
             supports_key_dates: false,
+            reports_key_local_attribute: true,
             ..Default::default()
         }
     }

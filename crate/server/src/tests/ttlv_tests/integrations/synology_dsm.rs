@@ -622,7 +622,7 @@ async fn test_issue_933_modify_attribute_kmip12_payload() -> KResult<()> {
     clap_config.hsm.hsm_model = "softhsm2".to_owned();
     clap_config.hsm.hsm_admin = vec![owner.clone()];
     clap_config.hsm.hsm_slot = vec![slot];
-    clap_config.hsm.hsm_password = vec![user_password];
+    clap_config.hsm.hsm_password = vec![user_password.into()];
     clap_config.db.sqlite_path = sqlite_path;
 
     let kms = test_kms_with_config(clap_config).await?;

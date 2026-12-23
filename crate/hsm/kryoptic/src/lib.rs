@@ -71,7 +71,7 @@ pub fn provision_distribution_kek(
         std::env::var("KRYOPTIC_PKCS11_LIB").unwrap_or_else(|_| KRYOPTIC_PKCS11_LIB.to_owned());
     let hsm = Kryoptic::instantiate(
         lib_path,
-        std::collections::HashMap::from([(slot_id, Some(password.to_owned()))]),
+        std::collections::HashMap::from([(slot_id, Some(password.to_owned().into()))]),
     )?;
     let result = cosmian_kms_base_hsm::test_helpers::provision_distribution_kek_on_slot(
         &hsm, slot_id, id, value,

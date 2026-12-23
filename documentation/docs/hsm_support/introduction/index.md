@@ -63,3 +63,65 @@ The unwrapped key is then cached in the KMS memory, so later requests skip the H
 (see [The Unwrapped Objects Cache](../hsm_unwrapped_cache.md)).
 
 ![Runtime request: the KMS unwraps its key with the HSM key](diagrams/index_runtime-unwrap.svg)
+
+## Unattended start and HSM custody
+
+A KMS that restarts without an operator needs the HSM PIN, and must not weaken the HSM when it
+does. Three controls cover this.
+
+![Systemd supplies an HSM PIN and KMS checks KEK custody](diagrams/index_unattended-start.svg)
+
+### PIN from a TPM-sealed credential
+
+Do not write the PIN in `kms.toml`. Seal it with `systemd-creds` and reference it as
+`hsm_password = ["secret://hsm-pin"]`: see
+[systemd credentials](../../configuration/secret_backends.md#systemd-credentials-tpm-sealed).
+
+### PIN retry guard
+
+A wrong PIN consumes one of the token's login attempts each time the KMS opens a session, and a
+locked token needs the security officer to unlock it. Before logging in, the KMS reads the token
+flags (`C_GetTokenInfo`):
+
+![Two KMS instances serialize the HSM PIN check and login through a shared lock](diagrams/index_pin-login.svg)
+
+| Token flag | KMS behavior |
+|---|---|
+| `CKF_USER_PIN_COUNT_LOW` | Logs a warning and still logs in. |
+| `CKF_USER_PIN_FINAL_TRY` | Refuses to log in and logs an error: the next failure would lock the token. |
+| `CKF_USER_PIN_LOCKED` | Refuses to log in and logs an error. |
+
+!!! warning
+    This guard is best-effort: it depends on the token and PKCS#11 library reporting PIN warning
+    flags accurately. If `C_GetTokenInfo` succeeds but suppresses those flags, KMS cannot detect
+    the remaining attempts and a later login can still lock the token. Verify this behavior with
+    the HSM vendor and do not rely on the guard as the only PIN-lock protection.
+
+When KMS instances share a database and an HSM token, they serialize the token-flag check and `C_Login` per slot. An instance waiting for the lock retries for up to 305 seconds, then fails without attempting login. The lock is released before cryptographic operations. SQLite uses an operating-system file lock beside the database; its cross-host behavior depends on the filesystem. PostgreSQL and MySQL use committed, non-expiring lock rows; Redis-with-Findex uses a persistent owner-token key. If a process fails during `C_Login`, a database lock can remain stale and requires manual recovery after confirming no login is still in flight. Redis failover can lose a key. PostgreSQL HSM login locks survive a lost database session but are local to each database and are not replicated by Spock, so they do not coordinate PIN logins across active-active regions.
+
+Older KMS instances do not take these locks; upgrade every instance before relying on the coordination.
+
+In the last two cases the `/health` endpoint reports the HSM as down. Log in once with the correct
+PIN using the HSM tooling to reset the counter (or have the security officer unlock the PIN),
+then restart the KMS. If the HSM library does not export `C_GetTokenInfo`, the KMS refuses PIN
+login because it cannot verify that an attempt will not lock the token.
+
+### Key encryption key custody check
+
+When `key_encryption_key` points to an HSM key, the KMS checks that it reports
+`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=false` and `CKA_NEVER_EXTRACTABLE=true` at startup and
+before using it to wrap stored objects. On SoftHSM2 it must also report `CKA_LOCAL=true`; other
+HSMs are not asked for `CKA_LOCAL`, because it is not reliable on all of them. An attribute the
+HSM does not return counts as a failure.
+
+A key encryption key that does not exist yet is accepted at startup so it can be created by the
+bootstrap flow. Its Create or CreateKeyPair request must explicitly set `Sensitive=true`; after
+creation, the KMS checks the actual HSM attributes and rejects the key if it does not meet the
+custody requirements. The rejected key is left in the HSM; an operator must remove it using the
+HSM tooling before retrying.
+
+A previously created KEK that is extractable, not sensitive, or has unreadable required attributes
+stops the KMS at startup. SoftHSM2 also rejects imported KEKs because it reliably reports
+`CKA_LOCAL=false` for them. Other HSMs are not checked for `CKA_LOCAL`, so an imported key can be
+accepted if it reports the other required attributes. Create a compliant HSM key encryption key
+and re-wrap the stored objects with it.

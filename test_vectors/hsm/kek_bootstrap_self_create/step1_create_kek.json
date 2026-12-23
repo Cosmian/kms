@@ -25,6 +25,11 @@
           "value": 60
         },
         {
+          "tag": "Sensitive",
+          "type": "Boolean",
+          "value": true
+        },
+        {
           "tag": "ObjectType",
           "type": "Enumeration",
           "value": "SymmetricKey"

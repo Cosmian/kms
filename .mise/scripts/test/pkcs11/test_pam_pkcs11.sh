@@ -8,9 +8,10 @@
 #
 #   1. A KMS (test_data fixtures) creates RSA-2048 key pairs and self-signed client certificates
 #      (CN = login name). No private key is written to disk.
-#   2. A Linux container (Dockerfile next to this script: pam_pkcs11, pamtester, faketime, a Rust
-#      toolchain) builds libcosmian_pkcs11.so and configures a PAM service whose only module is
-#      pam_pkcs11: certificate chain verified against a trust directory, certificate subject
+#   2. A Linux container (Dockerfile next to this script: OpenSC pam_pkcs11 0.6.14 built from a
+#      checksum-pinned source archive, pamtester, faketime, a Rust toolchain) builds
+#      libcosmian_pkcs11.so and configures a PAM service whose only module is pam_pkcs11:
+#      certificate chain verified against a trust directory, certificate subject
 #      mapped to a login (subject mapper), and a random challenge signed by the KMS private key (KMIP `Sign`).
 #   3. Success: `pamtester <service> alice authenticate` succeeds and the KMS log shows `Sign`.
 #   4. Failures, each of which must be refused: a login without certificate, a certificate whose

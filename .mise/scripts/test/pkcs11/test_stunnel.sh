@@ -102,10 +102,55 @@ awk '{print} /^providers = provider_sect$/ {print "ssl_conf = ssl_sect"}' "${OPE
 mv "${OPENSSL_CONF_FILE}.tmp" "${OPENSSL_CONF_FILE}"
 printf '\n[ssl_sect]\nsystem_default = system_default_sect\n\n[system_default_sect]\nSignatureAlgorithms = RSA+SHA256\n' >>"${OPENSSL_CONF_FILE}"
 
+# Print a core's stack trace when GDB is available.
+print_stunnel_core_backtrace() {
+  local core_file="$1"
+  echo "--- stunnel core backtrace: ${core_file}" >&2
+  if command -v gdb >/dev/null 2>&1; then
+    gdb --batch --quiet \
+      --ex "set pagination off" \
+      --ex "thread apply all bt 20" \
+      "${STUNNEL_BIN}" "${core_file}" >&2 || echo "gdb could not read the core dump" >&2
+  else
+    echo "gdb is unavailable; core dump: ${core_file}" >&2
+  fi
+}
+
+# Print recent logs when stunnel fails or exits unexpectedly.
+dump_stunnel_diagnostics() {
+  cat "${STUNNEL_DIR}/stdout.log" "${STUNNEL_DIR}/stunnel.log" >&2 || true
+  echo "--- pkcs11-provider log (tail)" >&2
+  grep -v "decoder.c\|store.c\|ctx_status" "${STUNNEL_DIR}/provider.log" | tail -n 80 >&2 || true
+  echo "--- libcosmian_pkcs11 log (tail)" >&2
+  tail -n 80 "${STUNNEL_DIR}/cosmian-pkcs11.log" >&2 || true
+  local core_file
+  local found_core=false
+  for core_file in "${STUNNEL_DIR}"/core "${STUNNEL_DIR}"/core.*; do
+    [ -f "${core_file}" ] || continue
+    found_core=true
+    print_stunnel_core_backtrace "${core_file}"
+  done
+  if [ "${found_core}" = false ] && [ -n "${STUNNEL_PID}" ] && command -v coredumpctl >/dev/null 2>&1; then
+    core_file="${STUNNEL_DIR}/stunnel.core"
+    if coredumpctl dump --output="${core_file}" "${STUNNEL_PID}" >&2 && [ -s "${core_file}" ]; then
+      found_core=true
+      print_stunnel_core_backtrace "${core_file}"
+    else
+      rm -f -- "${core_file}"
+      echo "coredumpctl could not retrieve a core for stunnel PID ${STUNNEL_PID}" >&2
+    fi
+  fi
+  if [ "${found_core}" = false ] && [ -r /proc/sys/kernel/core_pattern ]; then
+    echo "No core file found in ${STUNNEL_DIR}; kernel core_pattern: $(cat /proc/sys/kernel/core_pattern)" >&2
+  fi
+}
+
 STUNNEL_PORT="$(kms_pick_free_port)"
 STUNNEL_CONF_FILE="${STUNNEL_DIR}/stunnel.conf"
+STUNNEL_BIN="$(command -v stunnel)"
 cat >"${STUNNEL_CONF_FILE}" <<EOF
 foreground = yes
+stack = 1048576
 pid =
 output = ${STUNNEL_DIR}/stunnel.log
 debug = info
@@ -120,13 +165,20 @@ EOF
 
 # stunnel runs against its own OpenSSL 3: drop the shell's OpenSSL library/module paths (they take
 # precedence over its RUNPATH) and give it only the pkcs11-provider configuration.
-PKCS11_PROVIDER_DEBUG="file:${STUNNEL_DIR}/provider.log" COSMIAN_PKCS11_LOGGING_LEVEL=warn \
-  env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u LD_PRELOAD -u OPENSSL_MODULES OPENSSL_CONF="${OPENSSL_CONF_FILE}" \
-  stunnel "${STUNNEL_CONF_FILE}" >"${STUNNEL_DIR}/stdout.log" 2>&1 &
+if ! ulimit -c unlimited 2>/dev/null; then
+  echo "WARNING: unable to enable core dumps; stunnel backtrace may be unavailable" >&2
+fi
+(
+  cd "${STUNNEL_DIR}"
+  exec env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u LD_PRELOAD -u OPENSSL_MODULES \
+    PKCS11_PROVIDER_DEBUG="file:${STUNNEL_DIR}/provider.log,level=5" \
+    COSMIAN_PKCS11_LOGGING_FOLDER="${STUNNEL_DIR}" COSMIAN_PKCS11_LOGGING_LEVEL=debug \
+    OPENSSL_CONF="${OPENSSL_CONF_FILE}" \
+    "${STUNNEL_BIN}" "${STUNNEL_CONF_FILE}"
+) >"${STUNNEL_DIR}/stdout.log" 2>&1 &
 STUNNEL_PID=$!
 wait_for_port 127.0.0.1 "${STUNNEL_PORT}" 30 || {
-  cat "${STUNNEL_DIR}/stdout.log" "${STUNNEL_DIR}/stunnel.log" >&2 || true
-  grep -v "decoder.c\|store.c\|ctx_status" "${STUNNEL_DIR}/provider.log" | head -n 40 >&2 || true
+  dump_stunnel_diagnostics
   exit 1
 }
 
@@ -150,6 +202,12 @@ echo "OK: verified TLS handshake; the KMS served $((signs_after - signs_before))
 kms_stop
 if curl --silent --max-time 30 --cacert "${PKI_DIR}/stunnel-tls.crt" "https://localhost:${STUNNEL_PORT}/" >/dev/null 2>&1; then
   echo "ERROR: stunnel completed a TLS handshake with the KMS stopped" >&2
+  exit 1
+fi
+stunnel_state="$(ps -o stat= -p "${STUNNEL_PID}" 2>/dev/null || true)"
+if [ -z "${stunnel_state}" ] || [[ "${stunnel_state}" == *Z* ]]; then
+  echo "ERROR: stunnel terminated while handling the failed handshake with the KMS stopped" >&2
+  dump_stunnel_diagnostics
   exit 1
 fi
 echo "OK: with the KMS stopped, the TLS handshake fails."

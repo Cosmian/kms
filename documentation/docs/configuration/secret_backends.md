@@ -3,6 +3,8 @@
 Store sensitive configuration values — database passwords, API keys, tokens — in
 an external secret manager instead of plain text in the KMS TOML config file.
 
+The shell examples use the `DB_PASSWORD` environment variable rather than a literal secret.
+
 ![KMS resolves secret:// URIs from one external backend at startup](diagrams/secret_backends_overview.svg)
 
 ## How it works
@@ -12,6 +14,8 @@ an external secret manager instead of plain text in the KMS TOML config file.
 1. In your `kms.toml` (or, for the clients, `ckms.toml` — see [Client configuration](#client-configuration-ckmstoml)), replace any sensitive value with a `secret://...` URI.
 2. Start the KMS with `--backend <backend>` (or set `KMS_SECRET_BACKEND` env var).
 3. At startup the KMS resolves every `secret://` URI **once**, then applies the config normally.
+
+For the KMS server, startup fails if a `secret://` reference remains and no backend is selected. This prevents unresolved references from being accepted as literal credentials.
 
 The config file never contains actual secrets — only references.
 
@@ -25,6 +29,7 @@ The config file never contains actual secrets — only references.
 | AWS SSM Parameter Store | `aws-ssm` | `secret://<region>/<parameter-name>` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
 | Azure Key Vault | `azure-kv` | `secret://<vault>/secrets/<name>[/<version>]` | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` |
 | Eviden KMS | `cosmian-kms` | `secret://<host>[:<port>]/<object-id>` | _(optional)_ `COSMIAN_KMS_SECRET_TOKEN` |
+| systemd credentials (TPM-sealed) | `systemd-creds` | `secret://<credential-name>` | `CREDENTIALS_DIRECTORY` (set by systemd) |
 
 ---
 
@@ -57,8 +62,10 @@ postgres_url = "secret://secret/kms/postgres-url#value"
 
 ### 3. Start the KMS
 
+Remote Vault endpoints must use HTTPS. HTTP is accepted only for loopback addresses, such as the local development default.
+
 ```bash
-export VAULT_ADDR=http://vault.internal:8200
+export VAULT_ADDR=https://vault.internal:8200
 export VAULT_TOKEN=s.xxxxxxxx
 cosmian_kms --backend vault -c /etc/cosmian/kms.toml
 ```
@@ -74,7 +81,7 @@ Fetches a **SecureString** parameter. The leading `/` is prepended automatically
 ```bash
 aws ssm put-parameter \
   --name /kms/db-password \
-  --value "my-db-password" \
+  --value "$DB_PASSWORD" \
   --type SecureString \
   --region eu-west-1
 ```
@@ -108,7 +115,7 @@ Azure AD, then fetches the secret from the Key Vault REST API (v7.4).
 az keyvault secret set \
   --vault-name myvault \
   --name db-password \
-  --value "my-db-password"
+  --value "$DB_PASSWORD"
 ```
 
 ### 2. Reference it in `kms.toml`
@@ -146,7 +153,7 @@ credentials used by downstream KMS instances.
 ### 1. Import a secret into the vault KMS
 
 ```bash
-ckms secret-data create --value "my-db-password" --type password
+ckms secret-data create --value "$DB_PASSWORD" --type password
 # → UniqueIdentifier: 550e8400-e29b-41d4-a716-446655440000
 ```
 
@@ -175,13 +182,57 @@ cosmian_kms --backend cosmian-kms -c /etc/cosmian/kms.toml
 
 ---
 
+## systemd credentials (TPM-sealed)
+
+Use this backend to start the KMS unattended without a clear-text secret on disk, typically the
+HSM user PIN (`hsm_password`). systemd decrypts the credential with the machine's TPM 2.0 when
+it starts the service and exposes it as a file in `$CREDENTIALS_DIRECTORY`; the KMS reads that
+file. The encrypted file is useless on another machine, or when the boot chain measured in
+the TPM changes.
+
+### 1. Seal the secret
+
+```bash
+printf '%s' "$HSM_PIN" | sudo systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs=7 \
+    --name=hsm-pin - /etc/cosmian/hsm-pin.cred
+```
+
+`--tpm2-pcrs=7` ties the credential to the Secure Boot state. Check that the host has a TPM 2.0
+with `systemd-creds has-tpm2`.
+
+### 2. Declare it in the service
+
+```ini
+[Service]
+LoadCredentialEncrypted=hsm-pin:/etc/cosmian/hsm-pin.cred
+Environment="KMS_SECRET_BACKEND=systemd-creds"
+```
+
+### 3. Reference it in `kms.toml`
+
+```toml
+[hsm]
+hsm_password = ["secret://hsm-pin"]
+```
+
+The credential name must be a plain file name: it cannot be empty, contain `/`, `\` or a NUL
+character, or be `.` or `..`. A single trailing newline is removed and an empty credential is
+an error. A missing credential stops the KMS with an error naming it. Without systemd,
+`--credentials-directory` (or `CREDENTIALS_DIRECTORY`) points to a directory holding one file per
+credential.
+
+The KMS also protects the HSM token against lockout: see
+[Unattended start and HSM custody](../hsm_support/introduction/index.md#unattended-start-and-hsm-custody).
+
+---
+
 ## Client configuration (ckms.toml)
 
 The same `secret://` URIs work in `ckms.toml`, for `ckms`, for the PKCS#11 library
 (Oracle TDE, SAP ASE, …) and for the CNG key storage provider.
 
 - Select the backend with the `CKMS_SECRET_BACKEND` environment variable
-  (`vault | aws-ssm | azure-kv | cosmian-kms`). There is no command-line flag, and
+  (`vault | aws-ssm | azure-kv | cosmian-kms | systemd-creds`). There is no command-line flag, and
   `KMS_SECRET_BACKEND` only applies to the server.
 - The backend credentials use the same environment variables as the server
   (`VAULT_ADDR`, `VAULT_TOKEN`, `AWS_*`, `AZURE_*`, `COSMIAN_KMS_SECRET_TOKEN`, …).
@@ -206,7 +257,8 @@ fields a command does not change keep their `secret://` references in the file. 
 and a token obtained by `ckms login` replace the value of the field they change (`access_token`,
 `refresh_token`). When `CKMS_SECRET_BACKEND` is unset, `secret://` strings are used
 as they are. A secret that cannot be fetched is an error (for the PKCS#11 library,
-`CKR_FUNCTION_FAILED` with the reason in the library log).
+`CKR_FUNCTION_FAILED` with the reason in the library log). This client behavior does not apply to
+the KMS server, which rejects unresolved references at startup.
 
 For the PKCS#11 library running inside Oracle, set these variables in the Oracle process
 environment: see [Making variables persistent for the Oracle Database process](../integrations/databases/oracle_tde.md#making-variables-persistent-for-the-oracle-database-process-linux).

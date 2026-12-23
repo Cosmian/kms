@@ -7,21 +7,25 @@ use cosmian_kmip::{
     },
     ttlv::{TTLV, from_ttlv, to_ttlv},
 };
+use zeroize::Zeroizing;
 
 use super::{
-    CosmianKmsSecretConfig, SecretBackend, SecretBackendError, SecretResult,
+    CosmianKmsSecretConfig, SecretBackend, SecretBackendError, SecretResult, SensitiveString,
     common::{parse_uri, resolve_async},
 };
 
 pub(super) struct CosmianKmsBackend {
-    token: Option<String>,
+    token: Option<Zeroizing<String>>,
     insecure_certs: bool,
 }
 
 impl CosmianKmsBackend {
     pub(super) fn new(cfg: &CosmianKmsSecretConfig) -> Self {
         Self {
-            token: cfg.cosmian_kms_secret_token.clone(),
+            token: cfg
+                .cosmian_kms_secret_token
+                .as_ref()
+                .map(SensitiveString::to_zeroizing),
             insecure_certs: cfg.cosmian_kms_insecure_certs,
         }
     }
@@ -63,7 +67,7 @@ impl CosmianKmsBackend {
         let endpoint = format!("{}/kmip/2_1", url.trim_end_matches('/'));
         let mut req = client.post(&endpoint).json(&req_ttlv);
         if let Some(t) = &self.token {
-            req = req.bearer_auth(t);
+            req = req.bearer_auth(t.as_str());
         }
 
         let resp = req.send().await.map_err(|e| {

@@ -5,6 +5,7 @@
   - [Severity Rating](#severity-rating)
   - [Known Vulnerabilities](#known-vulnerabilities)
     - [2026](#2026)
+      - [COSMIAN-2026-091 — Vault token could be exposed over plaintext HTTP or sent to a redirect target](#cosmian-2026-091--vault-token-could-be-exposed-over-plaintext-http-or-sent-to-a-redirect-target)
       - [COSMIAN-2026-089 — CRL Number could decrease when several nodes or regions generated CRLs](#cosmian-2026-089--crl-number-could-decrease-when-several-nodes-or-regions-generated-crls)
       - [COSMIAN-2026-087 — Windows installer upgrade backup of the configuration and data was readable by local users](#cosmian-2026-087--windows-installer-upgrade-backup-of-the-configuration-and-data-was-readable-by-local-users)
       - [COSMIAN-2026-086 — Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations](#cosmian-2026-086--object-tags-could-be-edited-by-users-holding-only-a-get-grant-and-reserved-system-tags-set-through-several-operations)
@@ -148,6 +149,25 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 ## Known Vulnerabilities
 
 ### 2026
+
+#### COSMIAN-2026-091 — Vault token could be exposed over plaintext HTTP or sent to a redirect target
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | High |
+| Published  | Pending |
+| Affected   | from 5.30.0 before next release |
+| Fixed in   | next release |
+| Found by   | Security review |
+| References | [Branch changelog](CHANGELOG/feat_unattended-hsm-custody-1384.md) |
+
+**Summary:** `VAULT_ADDR` accepted remote HTTP URLs, and Vault requests sent `X-Vault-Token` without TLS. The default HTTP client also followed redirects, but did not treat the custom Vault token header as sensitive.
+
+**Impact:** A network attacker able to observe or modify traffic between the KMS and a remote Vault endpoint could steal the Vault token and access secrets within its policy. A Vault endpoint that redirected could also cause the token to be sent to another host.
+
+**Mitigation:** Configure remote Vault endpoints with HTTPS and use the final endpoint URL directly. HTTP is appropriate only for loopback development endpoints. The fix rejects remote HTTP addresses and disables redirects for Vault requests.
+
+---
 
 #### COSMIAN-2026-089 — CRL Number could decrease when several nodes or regions generated CRLs
 
@@ -2089,6 +2109,7 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 
 | ID                  | Severity | Affected                                                                | Fixed in | Title                                                                                               |
 | ------------------- | -------- | ----------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| COSMIAN-2026-091    | High     | from 5.30.0 before next release                                           | next release | Vault token could be exposed over plaintext HTTP or sent to a redirect target                     |
 | COSMIAN-2026-089    | Moderate | from 5.27.0 before 5.32.0 | 5.32.0 | CRL Number could decrease when several nodes or regions generated CRLs |
 | COSMIAN-2026-087    | Moderate | from 5.30.0 before 5.31.0 | 5.31.0 | Windows installer upgrade backup of the configuration and data was readable by local users |
 | COSMIAN-2026-086    | Moderate | before 5.31.0 | 5.31.0 | Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations |

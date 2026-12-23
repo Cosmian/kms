@@ -36,6 +36,10 @@ inputs:
     description: passed from the caller secret
     required: false
     default: ''
+  reset-legacy-kek:
+    description: Explicitly reset the CI-only remote HSM KEK and its XKS test objects before deployment
+    required: false
+    default: 'false'
 
 runs:
   using: composite
@@ -44,6 +48,19 @@ runs:
     - name: Build KMS binary (non-fips, release)
       shell: bash
       run: cargo build --bin cosmian_kms --features non-fips --release
+
+    - name: Build CKMS reset client
+      if: inputs.reset-legacy-kek == 'true'
+      shell: bash
+      run: cargo build -p ckms --features non-fips --release
+
+    - name: Reset CI-only remote HSM KEK
+      if: inputs.reset-legacy-kek == 'true'
+      env:
+        CKMS_BIN: target/release/ckms
+        KMS_XKS_RESET_LEGACY_KEK: ${{ inputs.reset-legacy-kek }}
+      shell: bash
+      run: bash .mise/scripts/dev/reset_xks_remote_kek.sh
 
     - name: Deploy binary to XKS test server
       env:

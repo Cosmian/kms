@@ -38,6 +38,7 @@ impl HsmProvider for AzureCloudHsmCapabilityProvider {
             },
             max_label_len: None,
             skip_finalize_on_drop: true,
+            reports_key_local_attribute: false,
             // Same Cavium/Liquidsec PKCS#11 stack as AWS CloudHSM and Crypt2pay: reading
             // CKA_START_DATE/CKA_END_DATE fails with CKR_ATTRIBUTE_TYPE_INVALID.
             supports_key_dates: false,
