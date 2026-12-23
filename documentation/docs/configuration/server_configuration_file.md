@@ -79,10 +79,10 @@ Configuration file loading precedence:
 
 ```bash
 # Explicit configuration file
-./cosmian-kms -c ./test_data/configs/server/auth/jwt.toml
+./cosmian-kms -c ./test_configs/server/auth/jwt.toml
 
 # Using an environment variable
-export COSMIAN_KMS_CONF=./test_data/configs/server/auth/jwt.toml
+export COSMIAN_KMS_CONF=./test_configs/server/auth/jwt.toml
 ./cosmian-kms
 ```
 
@@ -539,6 +539,15 @@ azure_ekm_enable = false
 [aws_xks_config]
 # This setting turns on endpoints handling the AWS XKS feature
 aws_xks_enable = false
+
+[kmip]
+# Name tags and enumerations in `POST /kmip` JSON responses with the KMIP Profiles 2.1
+# §5.5.1.1 normalized names (e.g. `PKCS_12FriendlyName`, `PKCS1V1_5`, `SHA_256`) and send
+# extension values (0x80000000-0x8FFFFFFF) as hex (e.g. `0x80000001`).
+# Off by default for one release: Rust clients up to 5.31 (e.g. the PKCS#11 provider)
+# post JSON to `/kmip` and cannot decode these names. The default flips in a later release.
+# `/kmip/2_1` and binary TTLV responses are not affected.
+json_spec_names = false
 
 [kmip.allowlists]
 

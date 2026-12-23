@@ -330,14 +330,14 @@ def self_test() -> None:
     assert ids(run(rng, CL)) == {'4.4'}
     op = C('crate/server/src/core/operations/foo.rs', 'A')
     assert ids(run(op, CL)) == {'4.10'}
-    assert ids(run(op, CL, C('test_data'))) == set()
+    assert ids(run(op, CL, C('test_vectors/x/manifest.toml'))) == set()
     kmip = C(
         'crate/kmip/src/kmip_1_4/kmip_data_structures.rs',
         'M',
         '    Ok(Attribute::RandomNumberGenerator(_))',
     )
     assert ids(run(kmip, CL)) == {'4.10'}
-    assert ids(run(kmip, CL, C('test_data'))) == set()
+    assert ids(run(kmip, CL, C('test_vectors/x/manifest.toml'))) == set()
     assert (
         ids(
             run(
@@ -381,6 +381,16 @@ def self_test() -> None:
         '    ckm_rsa_pkcs_oaep_encrypt(key)',
     )
     assert '4.22' not in ids(run(ckm_call, CL))
+    repository_md = C('REPOSITORY.md')
+    new_crate = C('crate/hsm/foo/Cargo.toml', 'A')
+    assert ids(run(new_crate, CL)) == {'4.14'}
+    assert ids(run(new_crate, CL, repository_md)) == set()
+    assert ids(run(C('crate/server/Cargo.toml', 'M'), CL)) == set()
+    assert ids(run(C('Cargo.toml', 'M', '  "crate/hsm/foo",'), CL)) == {'4.14'}
+    assert ids(run(C('Cargo.toml', 'M', 'tokio = "1"'), CL)) == set()
+    assert ids(run(C('crate/crypto/openssl_versions.json'), CL)) == {'4.14'}
+    assert ids(run(C('.gitmodules', 'M', '\tpath = foo'), CL)) == {'4.14'}
+    assert ids(run(C('.gitmodules', 'M', '\tbranch = develop'), CL)) == set()
     known = {r.id for r in rules}
     assert parse_exemptions('4.2 no API change\n\nchangelog\nbogus x\n', known) == {
         '4.2': 'no API change'

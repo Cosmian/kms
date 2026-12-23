@@ -1,0 +1,12 @@
+{
+  "tag": "AddAttribute",
+  "value": [
+    {"tag": "UniqueIdentifier", "type": "TextString", "value": "{{key_id}}"},
+    {
+      "tag": "NewAttribute",
+      "value": [
+        {"tag": "ProtectionPeriod", "type": "LongInteger", "value": -1}
+      ]
+    }
+  ]
+}

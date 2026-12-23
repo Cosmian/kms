@@ -352,7 +352,10 @@ pub struct Attributes {
 
     /// The Protection Period attribute is the length of time in seconds that the
     /// object MAY be protected.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::ttlv::interval::serialize_option_secs_lenient"
+    )]
     pub protection_period: Option<i64>,
 
     /// The Protection Storage Mask attribute identifies a required storage protection.
@@ -395,7 +398,10 @@ pub struct Attributes {
 
     /// The Rotate Interval attribute specifies the interval between rotations of a
     /// Managed Cryptographic Object, measured in seconds.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::ttlv::interval::serialize_option_secs_lenient"
+    )]
     pub rotate_interval: Option<i64>,
 
     /// If set to True, specifies the Managed Object is the most recent object of the set of
@@ -411,7 +417,10 @@ pub struct Attributes {
     /// The Rotate Offset attribute specifies the time offset between the Creation
     /// Date and the Rotation Date of a Managed Cryptographic Object, measured in
     /// seconds.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::ttlv::interval::serialize_option_secs_lenient"
+    )]
     pub rotate_offset: Option<i64>,
 
     /// If True then the server SHALL prevent the object value being retrieved
@@ -421,7 +430,10 @@ pub struct Attributes {
     pub sensitive: Option<bool>,
 
     /// The Short Unique Identifier attribute is used for compact identification of objects.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::ttlv::short_uid::serialize_option_hex_as_bytes"
+    )]
     pub short_unique_identifier: Option<String>,
 
     /// The State attribute indicates the current state of a Managed Object.
@@ -479,6 +491,49 @@ pub struct Attributes {
 }
 
 impl Attributes {
+    /// The names the derived `Deserialize` maps to an `Attributes` field, aliases included. Read
+    /// from serde itself, so a new field is known without a hand-written list; any other name is
+    /// silently ignored when decoding.
+    #[must_use]
+    pub fn field_names() -> &'static [&'static str] {
+        use serde::de::{self, Visitor, value::Error};
+
+        /// A `Deserializer` that only records the field list a struct asks for.
+        struct FieldNames(&'static [&'static str]);
+        impl<'de> serde::Deserializer<'de> for &mut FieldNames {
+            type Error = Error;
+
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
+                byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map enum
+                identifier ignored_any
+            }
+
+            fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> Result<V::Value, Error> {
+                Err(de::Error::custom("field names only"))
+            }
+
+            fn deserialize_struct<V: Visitor<'de>>(
+                self,
+                _name: &'static str,
+                fields: &'static [&'static str],
+                _visitor: V,
+            ) -> Result<V::Value, Error> {
+                self.0 = fields;
+                Err(de::Error::custom("field names only"))
+            }
+        }
+
+        static NAMES: std::sync::LazyLock<&'static [&'static str]> =
+            std::sync::LazyLock::new(|| {
+                let mut names = FieldNames(&[]);
+                // The error is expected: only the recorded field list is wanted.
+                drop(Attributes::deserialize(&mut names));
+                names.0
+            });
+        &NAMES
+    }
+
     /// Initialize the server-managed `AlwaysSensitive` attribute at object
     /// creation or registration time (KMIP 2.1 §4.3, Table 34).
     ///
@@ -1484,6 +1539,7 @@ pub enum Attribute {
 
     /// The Protection Period attribute is the length of time in seconds that the
     /// object MAY be protected.
+    #[serde(serialize_with = "crate::ttlv::interval::serialize_secs_lenient")]
     ProtectionPeriod(i64),
 
     /// The Protection Storage Mask attribute identifies a required storage protection.
@@ -1518,6 +1574,7 @@ pub enum Attribute {
 
     /// The Rotate Interval attribute specifies the interval between rotations of a
     /// Managed Cryptographic Object, measured in seconds.
+    #[serde(serialize_with = "crate::ttlv::interval::serialize_secs_lenient")]
     RotateInterval(i64),
 
     /// If set to True, specifies the Managed Object is the most recent object of the set of
@@ -1531,6 +1588,7 @@ pub enum Attribute {
     /// The Rotate Offset attribute specifies the time offset between the Creation
     /// Date and the Rotation Date of a Managed Cryptographic Object, measured in
     /// seconds.
+    #[serde(serialize_with = "crate::ttlv::interval::serialize_secs_lenient")]
     RotateOffset(i64),
 
     /// If True then the server SHALL prevent the object value being retrieved (via the Get operation) unless it is
@@ -1539,6 +1597,7 @@ pub enum Attribute {
     Sensitive(bool),
 
     /// The Short Unique Identifier attribute is used for compact identification of objects.
+    #[serde(serialize_with = "crate::ttlv::short_uid::serialize_hex_as_bytes")]
     ShortUniqueIdentifier(String),
 
     /// The State attribute indicates the current state of a Managed Object.
@@ -2518,5 +2577,120 @@ mod tests {
         } else {
             Err(format!("legacy JSON: {decoded:?}"))
         }
+    }
+
+    /// Fixture covering the Interval and Short Unique Identifier fields with other
+    /// commonly stored attributes.
+    fn wire_type_fixture() -> super::Attributes {
+        super::Attributes {
+            cryptographic_algorithm: Some(crate::kmip_2_1::kmip_types::CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            protection_period: Some(86_400),
+            rotate_interval: Some(3600),
+            rotate_offset: Some(60),
+            rotate_automatic: Some(true),
+            short_unique_identifier: Some(hex::encode([0xab_u8; 32])),
+            sensitive: Some(false),
+            ..Default::default()
+        }
+    }
+
+    /// The stored (database) JSON must not change with the TTLV wire types.
+    #[test]
+    fn attributes_json_is_unchanged_by_wire_types() {
+        let json = serde_json::to_string(&wire_type_fixture()).unwrap_or_default();
+        assert_eq!(json, GOLDEN_ATTRIBUTES_JSON);
+        let back: Option<super::Attributes> = serde_json::from_str(&json).ok();
+        assert_eq!(back, Some(wire_type_fixture()));
+    }
+
+    const GOLDEN_ATTRIBUTES_JSON: &str = r#"{"CryptographicAlgorithm":"AES","CryptographicLength":256,"ProtectionPeriod":86400,"RotateAutomatic":true,"RotateInterval":3600,"RotateOffset":60,"Sensitive":false,"ShortUniqueIdentifier":"abababababababababababababababababababababababababababababababab"}"#;
+
+    /// The `Attribute` JSON form (Add/Set/Modify Attribute over `/kmip/2_1`) is unchanged too.
+    #[test]
+    fn attribute_json_is_unchanged_by_wire_types() {
+        let json =
+            serde_json::to_string(&Vec::<Attribute>::from(wire_type_fixture())).unwrap_or_default();
+        assert!(json.contains(r#"{"ProtectionPeriod":86400}"#), "{json}");
+        assert!(json.contains(r#"{"RotateInterval":3600}"#), "{json}");
+        assert!(json.contains(r#"{"RotateOffset":60}"#), "{json}");
+        assert!(
+            json.contains(&format!(
+                r#"{{"ShortUniqueIdentifier":"{}"}}"#,
+                "ab".repeat(32)
+            )),
+            "{json}"
+        );
+    }
+
+    /// KMIP 2.1 §4.43/§4.51/§4.54 type these as `Interval` and §4.56 as a 32-byte
+    /// `Byte String`, on both `Attributes` and `Attribute`.
+    #[test]
+    fn interval_and_short_uid_ttlv_wire_types() {
+        use crate::ttlv::{TTLValue, to_ttlv};
+        let find = |ttlv: &crate::ttlv::TTLV, tag: &str| -> Option<TTLValue> {
+            match &ttlv.value {
+                TTLValue::Structure(children) => children
+                    .iter()
+                    .find(|c| c.tag == tag)
+                    .map(|c| c.value.clone()),
+                _ => None,
+            }
+        };
+        let ttlv = to_ttlv(&wire_type_fixture());
+        assert!(ttlv.is_ok(), "{ttlv:?}");
+        let ttlv = ttlv.unwrap_or_else(|_| crate::ttlv::TTLV::default());
+        assert_eq!(
+            find(&ttlv, "ProtectionPeriod"),
+            Some(TTLValue::Interval(86_400))
+        );
+        assert_eq!(
+            find(&ttlv, "RotateInterval"),
+            Some(TTLValue::Interval(3600))
+        );
+        assert_eq!(find(&ttlv, "RotateOffset"), Some(TTLValue::Interval(60)));
+        assert_eq!(
+            find(&ttlv, "ShortUniqueIdentifier"),
+            Some(TTLValue::ByteString(vec![0xab; 32]))
+        );
+        for (attribute, expected) in [
+            (Attribute::RotateInterval(3600), TTLValue::Interval(3600)),
+            (Attribute::RotateOffset(60), TTLValue::Interval(60)),
+            (Attribute::ProtectionPeriod(1), TTLValue::Interval(1)),
+            (
+                Attribute::ShortUniqueIdentifier("0102".to_owned()),
+                TTLValue::ByteString(vec![1, 2]),
+            ),
+            // Legacy values that do not fit: a negative Interval and an odd-length identifier.
+            (Attribute::RotateOffset(-1), TTLValue::LongInteger(-1)),
+            (
+                Attribute::ShortUniqueIdentifier("abc".to_owned()),
+                TTLValue::TextString("abc".to_owned()),
+            ),
+        ] {
+            let ttlv = to_ttlv(&attribute).map(|t| t.value);
+            assert_eq!(ttlv.ok(), Some(expected), "{attribute:?}");
+        }
+        // Legacy rows outside the Interval range stay readable as `LongInteger`;
+        // a non-hex legacy identifier stays a `Text String`.
+        let legacy = super::Attributes {
+            rotate_interval: Some(5_000_000_000),
+            short_unique_identifier: Some("not-hex".to_owned()),
+            ..Default::default()
+        };
+        let ttlv = to_ttlv(&legacy).unwrap_or_else(|_| crate::ttlv::TTLV::default());
+        assert_eq!(
+            find(&ttlv, "RotateInterval"),
+            Some(TTLValue::LongInteger(5_000_000_000))
+        );
+        assert_eq!(
+            find(&ttlv, "ShortUniqueIdentifier"),
+            Some(TTLValue::TextString("not-hex".to_owned()))
+        );
+        // Round trip through TTLV keeps the Rust values.
+        let back: Option<super::Attributes> = to_ttlv(&wire_type_fixture())
+            .ok()
+            .and_then(|t| crate::ttlv::from_ttlv(&t).ok());
+        assert_eq!(back, Some(wire_type_fixture()));
     }
 }

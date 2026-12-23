@@ -39,8 +39,8 @@ const OLD_LEADER_URL: &str = "http://127.0.0.1:1";
 
 /// Copy the complete PostgreSQL server fixture of `test_data` to `target` and return its content.
 fn copy_config_fixture(target: &Path) -> std::io::Result<String> {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test_data/configs/server/db/postgres.toml");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_configs/server/db/postgres.toml");
     std::fs::copy(fixture, target)?;
     std::fs::read_to_string(target)
 }

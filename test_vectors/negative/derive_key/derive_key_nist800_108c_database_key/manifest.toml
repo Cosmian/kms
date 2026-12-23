@@ -1,0 +1,16 @@
+name = "Negative: NIST800-108-C derive key from a database key"
+description = "Tests that DeriveKey with the NIST800-108-C method is refused for a base key stored in the database: the method only runs inside an HSM (no software SP 800-108 path)"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "DeriveKey"
+request = "step2_derive.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+assert_error_contains = "only supported for HSM base keys"

@@ -112,7 +112,7 @@ mod pkcs12_tests {
     #[test]
     fn test_http_client_config_deserializes_tls_groups() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../test_data/configs/client/tls_groups.toml");
+            .join("../../../test_configs/client/tls_groups.toml");
         let config: HttpClientConfig = toml::from_str::<toml::Table>(
             &std::fs::read_to_string(path).unwrap(),
         )

@@ -532,8 +532,11 @@ pub enum DerivationMethod {
     NIST800_108_C = 0x5,
     NIST800_108_F = 0x6,
     NIST800_108_DPI = 0x7,
-    // The XML lookup table resolves the spec spelling "AsymmetricKey" to the 2.1 name.
-    #[strum(to_string = "ASYMMETRIC_KEY", serialize = "Asymmetric_Key")]
+    #[strum(
+        to_string = "ASYMMETRIC_KEY",
+        serialize = "Asymmetric_Key",
+        serialize = "AsymmetricKey"
+    )]
     ASYMMETRIC_KEY = 0x8,
 }
 
@@ -794,7 +797,8 @@ pub enum ResultReason {
     FeatureNotSupported = 0x8,
     #[strum(
         serialize = "OperationCanceled",
-        serialize = "Operation_Canceled_By_Requester"
+        serialize = "Operation_Canceled_By_Requester",
+        serialize = "OperationCanceledByRequester"
     )]
     OperationCanceled = 0x9,
     #[strum(
@@ -1854,8 +1858,20 @@ pub enum Tag {
     IssuerDistinguishedName = 0x42_00B2,
     SubjectAlternativeName = 0x42_00B3,
     SubjectDistinguishedName = 0x42_00B4,
+    #[strum(
+        to_string = "X509CertificateIdentifier",
+        serialize = "X_509CertificateIdentifier"
+    )]
     X509CertificateIdentifier = 0x42_00B5,
+    #[strum(
+        to_string = "X509CertificateIssuer",
+        serialize = "X_509CertificateIssuer"
+    )]
     X509CertificateIssuer = 0x42_00B6,
+    #[strum(
+        to_string = "X509CertificateSubject",
+        serialize = "X_509CertificateSubject"
+    )]
     X509CertificateSubject = 0x42_00B7,
     KeyValueLocation = 0x42_00B8,
     KeyValueLocationValue = 0x42_00B9,
@@ -1924,6 +1940,7 @@ pub enum Tag {
     KeyWrapType = 0x42_00F8,
     BatchUndoCapability = 0x42_00F9,
     BatchContinueCapability = 0x42_00FA,
+    #[strum(to_string = "PKCS12FriendlyName", serialize = "PKCS_12FriendlyName")]
     PKCS12FriendlyName = 0x42_00FB,
     Description = 0x42_00FC,
     Comment = 0x42_00FD,

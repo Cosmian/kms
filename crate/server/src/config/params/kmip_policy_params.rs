@@ -20,6 +20,9 @@ pub struct KmipPolicyParams {
     ///
     /// When a list is `None`, no restriction is applied for that parameter.
     pub allowlists: KmipAllowlistsParams,
+
+    /// `POST /kmip` JSON responses use the KMIP Profiles 2.1 §5.5.1.1 tag and enumeration names.
+    pub json_spec_names: bool,
 }
 
 #[derive(Debug, Clone, Default)]

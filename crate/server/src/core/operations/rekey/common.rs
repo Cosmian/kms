@@ -655,6 +655,12 @@ pub(crate) fn setup_new_key(
         key_attrs.initialize_never_extractable();
     }
 
+    if let Ok(key_attrs) = key_object.attributes() {
+        crate::core::operations::attributes::policy::check_chacha20_iv_length_valid(
+            key_object, key_attrs,
+        )?;
+    }
+
     Ok(())
 }
 

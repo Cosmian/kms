@@ -72,7 +72,7 @@ ckms attributes get -i <keyId>   # "ObjectType": "SecretData"
 
 ### Automated test
 
-`mise run test:interop:mongodb` (non-FIPS only, needs Docker and Python 3.12) builds the KMS, starts it with the complete `test_data/configs/server/auth/cert.toml` fixture, starts `mongo:7.0` and runs `.mise/scripts/test/interop/mongodb_csfle_helper.py` with the hash-pinned `requirements-mongodb-csfle.txt`. It checks that:
+`mise run test:interop:mongodb` (non-FIPS only, needs Docker and Python 3.12) builds the KMS, starts it with the complete `test_configs/server/auth/cert.toml` fixture, starts `mongo:7.0` and runs `.mise/scripts/test/interop/mongodb_csfle_helper.py` with the hash-pinned `requirements-mongodb-csfle.txt`. It checks that:
 
 1. the DEK document references a KMIP key, and that key exists on the KMS as Secret Data;
 2. a field is encrypted, is opaque in MongoDB, matches by equality when deterministic, and decrypts again;
