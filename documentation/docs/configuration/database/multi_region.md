@@ -319,7 +319,7 @@ the new claim is fresh, and must be re-enabled as a follower.
 Two rules keep a hard power cut from bringing back an older role (field-tested on a two-region PostgreSQL + Spock
 deployment, where two regions acting as leader lost certificate revocations and diverged on rotated key versions):
 
-- **A node is a `follower` on disk by default.** The server default is `leader` (single-region deployments rely on
+- **Every non-leader node says `follower` on disk.** The server default is `leader` (single-region deployments rely on
   it), so in a multi-region deployment write `region_role = "follower"` explicitly in every node's configuration, and
   make a node a leader only by promoting it. Only one region's files may say `leader` at any time.
 - **Run `sync` after changing the role.** `promote_region.sh` does it for the promoted region. When you demote a
@@ -327,9 +327,9 @@ deployment, where two regions acting as leader lost certificate revocations and 
   cut cannot restore the previous file content and bring back a second leader.
 
 **Planned switchover.** Demote first, then promote: set `region_role = "follower"` on the current leader region, run
-`sync`, restart its nodes one at a time, then run `promote_region.sh` for the new leader (the demoted region still answers on `/health`, so omit
-`--old-leader-url` and pass `--force`, which also deletes its claim). The data path is never interrupted; only
-CRL generation, ceremonies and auto-rotation pause, about 30 s in the field test.
+`sync`, restart its nodes one at a time, then run `promote_region.sh` for the new leader (the demoted region still
+answers on `/health`, so omit `--old-leader-url` and pass `--force`, which also deletes its claim). The data path is
+never interrupted; only CRL generation, ceremonies and auto-rotation pause, about 30 s in the field test.
 
 **Expected recovery time (RTO).** The detection time, plus the claim expiry (up to the TTL after the last refresh,
 5 minutes by default; use `--force` after fencing to skip it), plus the restart of the promoted region. CRLs issued by

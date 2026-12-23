@@ -255,7 +255,10 @@ async fn promote_region_script_writes_leader_role_and_flushes() -> KResult<()> {
     );
     assert!(stdout.contains("flushed to disk"), "{stdout}");
     let promoted = std::fs::read_to_string(&config)?;
-    assert!(promoted.starts_with("region_role = \"leader\"\nregion_id = \"region-b\"\n"));
+    assert!(
+        promoted.starts_with("region_role = \"leader\"\nregion_id = \"region-b\"\n"),
+        "{promoted}"
+    );
     assert_eq!(
         std::fs::read_to_string(dir.path().join("kms.toml.bak"))?,
         original,
