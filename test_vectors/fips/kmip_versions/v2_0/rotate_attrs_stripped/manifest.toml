@@ -18,7 +18,7 @@ request = "step2_getattrs_21.json"
 raw_request = true
 assert_success = true
 [steps.assert_fields]
-RotateInterval = "0x0000000000015180"
+RotateInterval = "86400"
 
 [[steps]]
 operation = "GetAttributes (2.0)"

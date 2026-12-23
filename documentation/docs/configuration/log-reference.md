@@ -880,7 +880,6 @@ Crate path: `crate/server`
 | `warn` | `the TSA certificate {uid} has no PrivateKeyLink attribute` | `src/routes/tsp/signer.rs` | `uid` | - |
 | `info` | `POST /tsp: time-stamp response issued for {user}: serial {}, {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
 | `debug` | `POST /tsp from {user}: {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
-| `warn` | `CMC: cannot delete the public key {key_uid}: {delete_error}` | `src/core/operations/cmc.rs` | `key_uid`, `delete_error` | - |
 | `warn` | `CMC: request refused: {}` | `src/core/operations/cmc.rs` | - | - |
 | `warn` | `CMC: request {} refused: {}` | `src/core/operations/cmc.rs` | - | - |
 | `warn` | `CMC: revocation {} refused: {}` | `src/core/operations/cmc.rs` | - | - |
@@ -897,6 +896,7 @@ Crate path: `crate/server`
 | `trace` | `POST /v1/cms/open` | `src/routes/cms/mod.rs` | - | - |
 | `trace` | `POST /v1/cms/sign` | `src/routes/cms/mod.rs` | - | - |
 | `trace` | `POST /v1/cms/verify` | `src/routes/cms/mod.rs` | - | - |
+| `warn` | `CMC: cannot delete the public key {key_uid}: {e}` | `src/core/operations/cmc.rs` | `key_uid`, `e` | - |
 
 ### `cosmian_kms_server_database`
 

@@ -42,6 +42,7 @@ use super::{
     CryptoOpSpec,
     algorithm_policy::{
         enforce_kmip_algorithm_policy_for_public_key, enforce_kmip_algorithm_policy_for_request,
+        validate_aes_key_size,
     },
     check_role_permission,
 };
@@ -209,13 +210,22 @@ fn key_transport_parameters(transport: KeyTransport) -> KResult<CryptographicPar
     Ok(parameters)
 }
 
-/// The policy for the AES-CBC content encryption and the RSA key transport of an `EnvelopedData`:
-/// a KMIP `Encrypt` when `create`, a `Decrypt` otherwise. The key transports are those CMS
-/// chooses (RSAES-OAEP with SHA-256) or those the message being opened declares.
-fn enforce_envelope_policy(kms: &KMS, create: bool, transports: &[KeyTransport]) -> KResult<()> {
+/// The policy for the AES-CBC content encryption (mode, padding and key size of `content_cipher`) and
+/// the RSA key transport of an `EnvelopedData`: a KMIP `Encrypt` when `create`, a `Decrypt`
+/// otherwise. The key transports are those CMS chooses (RSAES-OAEP with SHA-256) or those the
+/// message being opened declares.
+fn enforce_envelope_policy(
+    kms: &KMS,
+    create: bool,
+    content_cipher: Cipher,
+    transports: &[KeyTransport],
+) -> KResult<()> {
     if kms.params.kmip_policy.policy_id.is_none() {
         return Ok(());
     }
+    let content_key_bits = i32::try_from(content_cipher.key_len().saturating_mul(8))
+        .map_err(|e| KmsError::InvalidRequest(format!("CMS content key length: {e}")))?;
+    validate_aes_key_size(&kms.params, content_key_bits)?;
     let content = CryptographicParameters {
         cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
         block_cipher_mode: Some(BlockCipherMode::CBC),
@@ -565,7 +575,7 @@ pub(crate) async fn cms_envelope(
         &kms.params.crypto_officer,
     )
     .await?;
-    enforce_envelope_policy(kms, true, &[CREATED_KEY_TRANSPORT])?;
+    enforce_envelope_policy(kms, true, cipher, &[CREATED_KEY_TRANSPORT])?;
     if recipient_ids.is_empty() || recipient_ids.len() > MAX_RECIPIENTS {
         kms_bail!(KmsError::InvalidRequest(format!(
             "between 1 and {MAX_RECIPIENTS} recipient certificates are required"
@@ -611,7 +621,13 @@ pub(crate) async fn cms_open(
     cms::check_envelope(&der).map_err(not_accepted)?;
     // The algorithms the message declares, checked before the key is used
     let algorithms = cms::envelope_algorithms(&der).map_err(not_accepted)?;
-    enforce_envelope_policy(kms, false, &algorithms.key_transports)?;
+    // `check_envelope` accepted only AES-CBC, which OpenSSL always knows
+    let content = Cipher::from_nid(algorithms.content_cipher).ok_or_else(|| {
+        not_accepted(CryptoError::Default(
+            "unknown content-encryption algorithm".to_owned(),
+        ))
+    })?;
+    enforce_envelope_policy(kms, false, content, &algorithms.key_transports)?;
     // The right to decrypt with the key is checked here, before the key or the message is used.
     let key = Box::pin(retrieve_object_for_operation(
         ObjectHandle::from(key_id),
