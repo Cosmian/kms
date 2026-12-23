@@ -321,7 +321,7 @@ fn test_disk_encryption_listing_skips_non_exportable_keys() -> Result<(), Pkcs11
                 [COSMIAN_PKCS11_DISK_ENCRYPTION_TAG, "sensitive-vol"],
             )?)
             .await?;
-        Ok::<_, Pkcs11Error>(client)
+        Ok::<_, Pkcs11Error>(std::sync::Arc::new(client))
     })?;
 
     let labels: Vec<String> = get_kms_disk_encryption_data_objects(
