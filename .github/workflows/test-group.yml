@@ -47,8 +47,6 @@ on:
         type: string
         default: ''
     secrets:
-      DOCKERHUB_USERNAME: {required: false}
-      DOCKERHUB_TOKEN: {required: false}
       EDB_SUBSCRIPTION_TOKEN: {required: false}
       IRIS_LICENSE_KEY: {required: false}
       AUDIT_COMPAT_SPLUNK_PASSWORD: {required: false}
@@ -85,7 +83,8 @@ jobs:
     name: >-
       ${{ fromJSON(format('{{"no-nix":"No Nix - {0} - sqlite - {1}","cloud":"Test cloud ({1})","xks-remote":"AWS XKS — remote server","pki-macos":"Test
       pki (macOS)","windows-cargo-test":"windows - cargo test","windows-ui":"windows - UI E2E tests","windows-cng-ksp":"windows - CNG KSP integration tests","windows-hsm-idemia":"windows
-      - HSM tests (Idemia SPHERE simulator, {1})","windows-est":"windows - EST interoperability tests","windows-ekm-sql-server":"windows - EKM SQL Server integration tests","build-documentation":"Build documentation","forward-proxy":"forward
+      - HSM tests (Idemia SPHERE simulator, {1})","windows-est":"windows - EST interoperability tests","windows-ekm-sql-server":"windows - EKM SQL Server
+      integration tests","build-documentation":"Build documentation","forward-proxy":"forward
       proxy","cargo-clippy":"Cargo clippy","cargo-machete":"Cargo machete","cargo-publish-dry-run":"Cargo publish - dry run"}}', inputs.runner, inputs.variant))[inputs.suite]
       || format('Test {0}{1}', inputs.suite, inputs.variant != '' && format(' ({0})', inputs.variant) || '') }}
     runs-on: ${{ inputs.runner }}
@@ -93,9 +92,6 @@ jobs:
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
-    env:
-      # `secrets` is unavailable in step-level `if:`; empty when the caller does not pass it.
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -128,13 +124,6 @@ jobs:
 
       - if: startsWith(inputs.suite, 'db:')
         uses: ./.github/actions/legs/db
-
-      - name: Docker login (Docker Hub)
-        if: ${{ env.DOCKERHUB_USERNAME != '' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # An upstream leaf fails, never skips, when a secret it needs is empty: a green upstream job proves it ran.
       - name: Test

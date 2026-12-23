@@ -38,7 +38,8 @@ let
   srcRoot = ../.;
 
   # Build a filtered source tree.
-  # extraPaths: additional top-level workspace paths to include beyond the common set.
+  # extraPaths: additional workspace paths to include beyond the common set; a nested path also keeps its
+  # ancestor directories (only the chain, not their other entries) so the filter can descend to it.
   mkFilteredSrc =
     extraPaths:
     lib.cleanSourceWith {
@@ -69,7 +70,9 @@ let
             || rel == "nix/signing-keys"
             || rel == "nix/signing-keys/cosmian-kms-public.asc"
             || rel == "nix/signing-keys/key-id.txt";
-          extra = builtins.any (p: rel == p || lib.hasPrefix "${p}/" rel) extraPaths;
+          extra = builtins.any (
+            p: rel == p || lib.hasPrefix "${p}/" rel || (type == "directory" && lib.hasPrefix "${rel}/" p)
+          ) extraPaths;
         in
         lib.cleanSourceFilter path type && (!isEphemeral) && (basePaths || extra);
     };

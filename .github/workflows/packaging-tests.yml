@@ -16,12 +16,6 @@ jobs:
       contents: read
     container:
       image: ${{ matrix.container }}
-      # Authenticated Docker Hub pull (200/6h instead of 100/6h per IP). Requires the
-      # DOCKERHUB_USERNAME / DOCKERHUB_TOKEN repository secrets; this job never runs on
-      # fork pull requests (only via packaging.yml, tags and workflow_dispatch).
-      credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
     strategy:
       fail-fast: false
       matrix:

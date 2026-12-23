@@ -1,0 +1,30 @@
+{
+  "tag": "Locate",
+  "value": [
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "VendorIdentification",
+              "type": "TextString",
+              "value": "kmipkit"
+            },
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "interop"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "TextString",
+              "value": "a vendor value"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
