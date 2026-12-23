@@ -1,5 +1,5 @@
 # Test KMS server — plain HTTP, dedicated to the issuance profile vector
-# (vectors/fips/kmip_operations/certify_issuer_profile). `[issuer_profiles]` is server-wide, so
+# (test_vectors/fips/kmip_operations/certify_issuer_profile). `[issuer_profiles]` is server-wide, so
 # this vector gets its own server. Ports and storage paths are overridden by the test runner.
 
 default_username = "tech@cosmian.com"
