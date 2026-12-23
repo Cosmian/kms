@@ -16,7 +16,7 @@ use actix_web::{App, http::StatusCode, test, web::Data};
 use cosmian_kms_access::access::Access;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::State,
+        kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             KmipOperation,
             extra::{VENDOR_ATTR_X509_EXTENSION, tagging::VENDOR_ID_COSMIAN},
@@ -59,6 +59,7 @@ use crate::{
             disable_key::{KeyDisableRequest, set_keys_disabled},
         },
     },
+    error::KmsError,
     middlewares::UserId,
     result::KResult,
     tests::test_utils::{https_clap_config, test_kms_with_config},
@@ -688,7 +689,15 @@ async fn a_simple_request_with_a_bad_pop_gets_a_failure_response() -> KResult<()
     assert_eq!(status, StatusCode::OK);
     assert!(content_type.contains("CMC-response"));
     let (content, certs) = client.read_response(&body);
-    assert_eq!(parse_response(&content).0[0].code, 2);
+    assert_eq!(
+        parse_response(&content).0,
+        vec![Status {
+            code: 2,
+            body_part_ids: vec![1],
+            fail_info: Some(9)
+        }],
+        "failed, popFailed"
+    );
     assert!(
         certs
             .iter()
@@ -1125,7 +1134,15 @@ async fn unknown_and_repeated_controls_fail_the_request_and_issue_nothing() -> K
     let der = client.full(&[], &[]);
     let (_, _, body) = post_cmc!(app, CONTENT_TYPE, der);
     let (content, _) = client.read_response(&body);
-    assert_eq!(parse_response(&content).0[0].code, 2);
+    assert_eq!(
+        parse_response(&content).0,
+        vec![Status {
+            code: 2,
+            body_part_ids: vec![0],
+            fail_info: Some(2)
+        }],
+        "failed, badRequest for the PKIData"
+    );
     Ok(())
 }
 
@@ -1216,11 +1233,23 @@ async fn a_caller_without_the_certify_right_on_the_ca_is_refused() -> KResult<()
         &mallory,
     ))
     .await;
-    assert!(denied.is_err(), "{denied:?}");
+    assert!(
+        matches!(
+            denied,
+            Err(KmsError::Kmip21Error(ErrorReason::Object_Not_Found, _))
+        ),
+        "{denied:?}"
+    );
     // a garbage body learns nothing more than a valid one: the refusal comes first
     for garbage in [CmcBody::SignedData(b"garbage"), CmcBody::Pkcs10(b"garbage")] {
         let denied = Box::pin(cmc_process(&kms, CA_UID, template(&kms), garbage, &mallory)).await;
-        assert!(denied.is_err(), "{denied:?}");
+        assert!(
+            matches!(
+                denied,
+                Err(KmsError::Kmip21Error(ErrorReason::Object_Not_Found, _))
+            ),
+            "{denied:?}"
+        );
     }
     // once granted, the same request is processed
     grant_certify(&kms, &mallory).await?;
@@ -1406,7 +1435,15 @@ async fn a_revoke_request_revokes_what_the_caller_may_revoke() -> KResult<()> {
         panic!("a response");
     };
     let (content, _) = client.read_response(&der);
-    assert_eq!(parse_response(&content).0[0].code, 2);
+    assert_eq!(
+        parse_response(&content).0,
+        vec![Status {
+            code: 2,
+            body_part_ids: vec![1],
+            fail_info: Some(2)
+        }],
+        "failed, badRequest: the stranger cannot see the certificate"
+    );
     assert_eq!(state().await?, State::Active, "not revoked by a stranger");
 
     // the owner revokes it

@@ -321,8 +321,8 @@ fn check_requested_extensions(csr_der: &[u8]) -> KResult<()> {
     Ok(())
 }
 
-/// `certificatePolicies` OID (Cosmian arc) stamped on every certificate issued through EST or
-/// SCEP. It marks the certificate as a device identity: `user_from_client_certificate` refuses
+/// `certificatePolicies` OID (Cosmian arc) stamped on every certificate issued through EST,
+/// SCEP or CMC. It marks the certificate as a device identity: `user_from_client_certificate` refuses
 /// to turn such a certificate into a KMS user, whatever its CN, so a device cannot enroll the
 /// name of an existing user and then authenticate to the KMS API with it.
 pub(crate) const ENROLLED_CERTIFICATE_POLICY_OID: &str = "1.3.6.1.4.1.16376.9.2.1";

@@ -2178,6 +2178,16 @@ mod tests {
                 Some("other"),
                 "cmc_template = \"other\" does not match any [templates.other] section",
             ),
+            (
+                Some("ca".to_owned()),
+                Some(""),
+                "cmc_template = \"\" does not match any [templates.] section",
+            ),
+            (
+                Some("ca".to_owned()),
+                Some("CMC"),
+                "cmc_template = \"CMC\" does not match any [templates.CMC] section",
+            ),
         ] {
             let tmp = TempDir::new().unwrap();
             let err = ServerParams::try_from(cmc_conf(&tmp, ca_uid, template))

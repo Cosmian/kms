@@ -442,14 +442,7 @@ async fn issue(
             public_key,
         } => {
             attributes.certificate_attributes = Some(subject_attributes(subject)?);
-            let checked = PKey::public_key_from_der(public_key)
-                .map_err(KmsError::from)
-                .and_then(|key| {
-                    let name = X509Name::from_der(subject)?;
-                    template.apply_to_key(&key, &name, kms.vendor_id(), &mut attributes)
-                });
-            checked.map_err(|e| refusal(&e))?;
-            let uid = register_public_key(kms, public_key, user)
+            let uid = register_crmf_key(kms, template, subject, public_key, &mut attributes, user)
                 .await
                 .map_err(|e| refusal(&e))?;
             (Some(uid), None, None)
@@ -470,18 +463,13 @@ async fn issue(
             user,
         ))
         .await;
-        let response = match (certified, &registered) {
-            (Ok(response), _) => response,
-            (Err(e), None) => return Err(e),
-            (Err(e), Some(key_uid)) => {
-                // the key was registered for this certificate only: do not leave it behind
-                if let Err(delete_error) = kms.database.delete(key_uid).await {
-                    warn!("CMC: cannot delete the public key {key_uid}: {delete_error}");
-                }
-                return Err(e);
+        if let (Err(_), Some(key_uid)) = (&certified, &registered) {
+            // the key was registered for this certificate only: do not leave it behind
+            if let Err(e) = kms.database.delete(key_uid).await {
+                warn!("CMC: cannot delete the public key {key_uid}: {e}");
             }
-        };
-        let uid = response.unique_identifier.to_string();
+        }
+        let uid = certified?.unique_identifier.to_string();
         let issued = kms
             .database
             .retrieve_object(&uid)
@@ -493,9 +481,20 @@ async fn issue(
     issue.await.map_err(|e| refusal(&e))
 }
 
-/// Register the DER `SubjectPublicKeyInfo` `spki` as a public key of `user`; returns its UID.
-async fn register_public_key(kms: &KMS, spki: &[u8], user: &UserId) -> KResult<String> {
+/// Check the key (DER `SubjectPublicKeyInfo` `spki`) and DER `subject` of a CRMF request against
+/// `template`, writing its issuance controls into `attributes`, then register the key as a
+/// public key of `user`; returns its UID. A refused key is not registered.
+async fn register_crmf_key(
+    kms: &KMS,
+    template: &CertTemplate,
+    subject: &[u8],
+    spki: &[u8],
+    attributes: &mut Attributes,
+    user: &UserId,
+) -> KResult<String> {
     let key = PKey::public_key_from_der(spki)?;
+    let name = X509Name::from_der(subject)?;
+    template.apply_to_key(&key, &name, kms.vendor_id(), attributes)?;
     let object = openssl_public_key_to_kmip(&key, KeyFormatType::PKCS8, None)?;
     let response = kms
         .register(

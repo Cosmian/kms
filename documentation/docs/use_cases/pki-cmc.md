@@ -6,8 +6,9 @@ certificates and the status of each request. CMC is the enrolment protocol behin
 card issuance, Microsoft ADCS auto-enrolment and several TPM attestation flows.
 
 Certificates are issued by the regular KMIP `Certify` pipeline: the CA access rights, the
-algorithm policy and the key kill-switch apply exactly as for a direct `Certify`. Every request
-is first checked against a [certificate template](pki-enrollment.md#certificate-templates)
+algorithm policy and the key kill-switch apply exactly as for a direct `Certify`. Every
+certification request is first checked against a
+[certificate template](pki-enrollment.md#certificate-templates)
 (`cmc_template`), so a request cannot obtain a CA certificate or an extension the template does
 not allow.
 
@@ -62,8 +63,8 @@ It signs every certificate issued through CMC and every response. The same keys 
 - A PKCS#10 request may only request `keyUsage` (without `keyCertSign` or `cRLSign`),
   `subjectAltName`, `extendedKeyUsage` and `basicConstraints` `CA:FALSE`, within the template
   patterns. Anything else fails the request (`failed`, `badRequest`).
-- The key type and size, the subject CN and the SANs must match the template, for PKCS#10 and
-  CRMF requests alike.
+- The key (RSA or EC only) and the subject must match the template, for PKCS#10 and CRMF
+  requests alike; the SANs of a PKCS#10 request too (a CRMF request carries none).
 - The template sets the validity, adds its EKUs when the request asks for none, and stamps the
   enrolled-certificate policy (`1.3.6.1.4.1.16376.9.2.1`): a certificate issued through CMC is
   never accepted as a KMS user, whatever its CN.
