@@ -53,7 +53,7 @@ use serde_json::{Value, json};
 
 use super::{envelope, json_config, open, sign, verify};
 use crate::{
-    config::{ClapConfig, RsaKeySize, TspConfig},
+    config::{AesKeySize, ClapConfig, RsaKeySize, TspConfig},
     core::{
         KMS,
         certificate::retrieve_issuer_private_key_and_certificate,
@@ -995,6 +995,7 @@ async fn without_a_policy_and_with_a_policy_allowing_the_algorithms_everything_w
             list.mgf_hashes = Some(vec![HashingAlgorithm::SHA256]);
             list.mask_generators = Some(vec![MaskGenerator::MFG1]);
             list.block_cipher_modes = Some(vec![BlockCipherMode::CBC]);
+            list.aes_key_sizes = Some(vec![AesKeySize::Aes256]);
             list.padding_methods = Some(vec![
                 PaddingMethod::PKCS1v15,
                 PaddingMethod::OAEP,
@@ -1056,6 +1057,47 @@ async fn a_policy_without_cbc_refuses_the_content_cipher() -> KResult<()> {
             ..works()
         }
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_without_the_aes_key_size_refuses_the_content_cipher() -> KResult<()> {
+    assert_eq!(
+        refused_by(Some(|policy| {
+            policy.allowlists.aes_key_sizes = Some(vec![AesKeySize::Aes128]);
+        }))
+        .await?,
+        Refused {
+            envelope: true,
+            open: true,
+            ..works()
+        }
+    );
+    // AES-128-CBC, requested or declared by the message, under an AES-256-only policy
+    let mut conf = config(None);
+    conf.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+    conf.kmip_policy.allowlists.aes_key_sizes = Some(vec![AesKeySize::Aes256]);
+    let kms = make_kms_with_config(conf).await?;
+    let owner = owner(&kms);
+    let key = key_uid(&kms, SIGNER).await?;
+    let (cert, _) = material(&kms, SIGNER).await?;
+    let error = cms_envelope(
+        &kms,
+        &[SIGNER.to_owned()],
+        b"x",
+        Cipher::aes_128_cbc(),
+        &owner,
+    )
+    .await
+    .err()
+    .ok_or_else(|| KmsError::ServerError("AES-128-CBC envelope accepted".to_owned()))?;
+    assert!(error.to_string().contains("AES key size"), "{error}");
+    let sealed = crypto_cms::envelope(std::slice::from_ref(&cert), b"x", Cipher::aes_128_cbc())?;
+    let error = Box::pin(cms_open(&kms, &key, sealed, &owner))
+        .await
+        .err()
+        .ok_or_else(|| KmsError::ServerError("AES-128-CBC message opened".to_owned()))?;
+    assert!(error.to_string().contains("AES key size"), "{error}");
     Ok(())
 }
 

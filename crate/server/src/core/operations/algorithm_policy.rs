@@ -600,6 +600,16 @@ pub(crate) fn validate_ec_curve(params: &ServerParams, curve: RecommendedCurve) 
     validate_curve(curve, wl.curves.as_ref())
 }
 
+/// Enforce the AES key size allowlist on an AES key the KMS never stores, such as the
+/// content-encryption key of a CMS `EnvelopedData`, which no KMIP request names.
+pub(crate) fn validate_aes_key_size(params: &ServerParams, bits: i32) -> KResult<()> {
+    if params.kmip_policy.policy_id.is_none() {
+        return Ok(());
+    }
+    let wl = KmipWhitelists::from_params(&params.kmip_policy);
+    validate_key_size_bits(CryptographicAlgorithm::AES, bits, &wl)
+}
+
 /// Enforce the policy on the components of a `ConfigurableKEM` key as read from the key
 /// bytes (see `kem_key_components`), not from its KMIP attributes, which an importer
 /// controls: a key relabelled or stripped of its component attributes cannot bypass it.

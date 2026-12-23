@@ -49,6 +49,8 @@ static ONCE_VECTOR_HSM_KEK_UNCREATED: OnceCell<TestsContext> = OnceCell::const_n
 static ONCE_VECTOR_HSM: OnceCell<TestsContext> = OnceCell::const_new();
 /// Plain server with `[kmip] json_spec_names = true` (KMIP Profiles names in `/kmip` JSON).
 static ONCE_VECTOR_KMIP_JSON_SPEC_NAMES: OnceCell<TestsContext> = OnceCell::const_new();
+/// Plain server with a `CUSTOM` KMIP policy allowing only 256-bit AES keys.
+static ONCE_VECTOR_KMIP_POLICY_AES256: OnceCell<TestsContext> = OnceCell::const_new();
 /// Serialises **all** HSM test vectors that target the same `SoftHSM2` slot
 /// (`hsm_kek`, `hsm_kek_uncreated`, and `hsm` server types all use
 /// `HSM_SLOT_ID`).
@@ -1355,6 +1357,11 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
                 }
                 "test_configs/server/test/kmip_json_spec_names.toml" => {
                     ONCE_VECTOR_KMIP_JSON_SPEC_NAMES
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_configs/server/test/kmip_policy_aes256.toml" => {
+                    ONCE_VECTOR_KMIP_POLICY_AES256
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }
