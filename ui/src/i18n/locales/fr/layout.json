@@ -1,11 +1,15 @@
 {
     "footer": {
         "version": "Version du serveur KMS : {{version}}",
-        "apiDocumentation": "Documentation de l'API"
+        "apiDocumentation": "Documentation de l'API",
+        "hsmSummary_one": "HSM : {{instances}} ({{count}} slot)",
+        "hsmSummary_other": "HSM : {{instances}} ({{count}} slots)",
+        "hsmSummaryDegraded": "HSM : {{instances}} ({{accessible}}/{{total}} slots)"
     },
     "header": {
         "hsmSlot": "slot",
-        "shortTitle": "KMS"
+        "shortTitle": "KMS",
+        "homeLink": "{{name}} — aller à Rechercher"
     },
     "main": {
         "devUnrestricted": "Mode DEV sans restriction actif",

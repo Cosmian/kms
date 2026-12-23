@@ -5,8 +5,8 @@ import { Trans, useTranslation } from "react-i18next";
 import { Link, Outlet } from "react-router-dom";
 import { useAuth } from "../../contexts/useAuth";
 import { useCreateAccess } from "../../hooks/useCreateAccess";
-import Footer from "./Footer";
-import Header, { ServerInfo } from "./Header";
+import Footer, { type HsmInstanceStatus } from "./Footer";
+import Header from "./Header";
 import QuickJump from "./QuickJump";
 import Sidebar from "./Sidebar";
 import type { LayoutOutletContext } from "./NonFipsRoute";
@@ -14,6 +14,13 @@ import { fetchUiConfig, type UiFeatures } from "../../utils/uiConfig";
 import LanguageSwitcher from "../common/LanguageSwitcher";
 import { AuthMethod, getNoTTLVRequest } from "../../utils/utils";
 import { fetchHealth, healthMarker } from "../../utils/health";
+
+interface ServerInfo {
+    version: string;
+    fips_mode: boolean;
+    hsm_instances: HsmInstanceStatus[];
+    default_username: string;
+}
 
 type MainLayoutProps = {
     isDarkMode: boolean;
@@ -144,7 +151,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                     {/* Brand and actions share the free width equally, which centers the search field; neither
                         shrinks below its content, the search field gives way instead. */}
                     <div className="flex min-w-max flex-1 basis-0 items-center h-full">
-                        <Header isDarkMode={isDarkMode} serverInfo={serverInfo} />
+                        <Header isDarkMode={isDarkMode} />
                     </div>
                     <div className="mx-3 flex min-w-0 shrink items-center">
                         <QuickJump isFips={isFips} features={features} hasCreateAccess={hasCreateAccess} />
@@ -260,6 +267,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                                 </Link>
                             ) : undefined
                         }
+                        hsmInstances={serverInfo?.hsm_instances}
                     />
                 </Layout>
             </Layout>
