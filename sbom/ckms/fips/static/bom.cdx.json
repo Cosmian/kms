@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:98344b3e-ba50-4890-8728-1aab16488b7a",
+  "serialNumber": "urn:uuid:d1dd067c-c4e6-42de-b6be-4200652fb4b2",
   "metadata": {
-    "timestamp": "2026-12-22T01:21:20.986196+00:00",
+    "timestamp": "2026-12-23T01:09:19.459496+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,7 +24,7 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/05m0sfw2msikps18bfwbw4y9vwygys0a-cosmian-kms-cli-5.31.0.drv",
+      "bom-ref": "/nix/store/sfss5hzcwpcyy0gzpvqjcnyqiyn5bpzx-cosmian-kms-cli-5.31.0.drv",
       "name": "cosmian-kms-cli",
       "version": "5.31.0",
       "purl": "pkg:nix/cosmian-kms-cli@5.31.0",
@@ -32,11 +32,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/6ygii814fibalfdspx36s3piw1hlqb6a-cosmian-kms-cli-5.31.0"
+          "value": "/nix/store/yig21fhzn5lp2grxa4p7xd09x8jpgkix-cosmian-kms-cli-5.31.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/05m0sfw2msikps18bfwbw4y9vwygys0a-cosmian-kms-cli-5.31.0.drv"
+          "value": "/nix/store/sfss5hzcwpcyy0gzpvqjcnyqiyn5bpzx-cosmian-kms-cli-5.31.0.drv"
         }
       ]
     },
@@ -13443,6 +13443,186 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:cargo/pyo3@0.30.1",
+      "name": "pyo3",
+      "version": "0.30.1",
+      "purl": "pkg:cargo/pyo3@0.30.1",
+      "description": "Bindings to Python interpreter",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "supplier": {
+        "name": "PyO3 Project and Contributors"
+      },
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/pyo3/pyo3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "verified-vendor-product"
+        }
+      ],
+      "cpe": "cpe:2.3:a:pyo3_project:pyo3:0.30.1:*:*:*:*:*:*:*",
+      "group": "pyo3_project"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/pyo3-async-runtimes@0.30.0",
+      "name": "pyo3-async-runtimes",
+      "version": "0.30.0",
+      "purl": "pkg:cargo/pyo3-async-runtimes@0.30.0",
+      "description": "PyO3 bridges from Rust runtimes to Python's Asyncio library",
+      "licenses": [
+        {
+          "expression": "Apache-2.0"
+        }
+      ],
+      "supplier": {
+        "name": "Andrew J Westlake, David Hewitt"
+      },
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/PyO3/pyo3-async-runtimes"
+        }
+      ],
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "no-nvd-entry"
+        }
+      ],
+      "cpe": "cpe:2.3:a:pyo3-async-runtimes:pyo3-async-runtimes:0.30.0:*:*:*:*:*:*:*",
+      "group": "pyo3-async-runtimes"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/pyo3-build-config@0.30.1",
+      "name": "pyo3-build-config",
+      "version": "0.30.1",
+      "purl": "pkg:cargo/pyo3-build-config@0.30.1",
+      "description": "Build configuration for the PyO3 ecosystem",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "supplier": {
+        "name": "PyO3 Project and Contributors"
+      },
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/pyo3/pyo3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "no-nvd-entry"
+        }
+      ],
+      "cpe": "cpe:2.3:a:pyo3-build-config:pyo3-build-config:0.30.1:*:*:*:*:*:*:*",
+      "group": "pyo3-build-config"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/pyo3-ffi@0.30.1",
+      "name": "pyo3-ffi",
+      "version": "0.30.1",
+      "purl": "pkg:cargo/pyo3-ffi@0.30.1",
+      "description": "Python-API bindings for the PyO3 ecosystem",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "supplier": {
+        "name": "PyO3 Project and Contributors"
+      },
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/pyo3/pyo3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "no-nvd-entry"
+        }
+      ],
+      "cpe": "cpe:2.3:a:pyo3-ffi:pyo3-ffi:0.30.1:*:*:*:*:*:*:*",
+      "group": "pyo3-ffi"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/pyo3-macros@0.30.1",
+      "name": "pyo3-macros",
+      "version": "0.30.1",
+      "purl": "pkg:cargo/pyo3-macros@0.30.1",
+      "description": "Proc macros for PyO3 package",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "supplier": {
+        "name": "PyO3 Project and Contributors"
+      },
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/pyo3/pyo3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "no-nvd-entry"
+        }
+      ],
+      "cpe": "cpe:2.3:a:pyo3-macros:pyo3-macros:0.30.1:*:*:*:*:*:*:*",
+      "group": "pyo3-macros"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/pyo3-macros-backend@0.30.1",
+      "name": "pyo3-macros-backend",
+      "version": "0.30.1",
+      "purl": "pkg:cargo/pyo3-macros-backend@0.30.1",
+      "description": "Code generation for PyO3 package",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "supplier": {
+        "name": "PyO3 Project and Contributors"
+      },
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/pyo3/pyo3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "no-nvd-entry"
+        }
+      ],
+      "cpe": "cpe:2.3:a:pyo3-macros-backend:pyo3-macros-backend:0.30.1:*:*:*:*:*:*:*",
+      "group": "pyo3-macros-backend"
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:cargo/quanta@0.12.6",
       "name": "quanta",
       "version": "0.12.6",
@@ -17545,6 +17725,36 @@
       ],
       "cpe": "cpe:2.3:a:jenkins:tap:1.0.1:*:*:*:*:*:*:*",
       "group": "jenkins"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/target-lexicon@0.13.6",
+      "name": "target-lexicon",
+      "version": "0.13.6",
+      "purl": "pkg:cargo/target-lexicon@0.13.6",
+      "description": "LLVM target triple types",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception"
+        }
+      ],
+      "supplier": {
+        "name": "Dan Gohman"
+      },
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/bytecodealliance/target-lexicon"
+        }
+      ],
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "no-nvd-entry"
+        }
+      ],
+      "cpe": "cpe:2.3:a:target-lexicon:target-lexicon:0.13.6:*:*:*:*:*:*:*",
+      "group": "target-lexicon"
     },
     {
       "type": "library",
@@ -21907,24 +22117,6 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/agent-base@7.1.4",
-      "name": "agent-base",
-      "version": "7.1.4",
-      "purl": "pkg:npm/agent-base@7.1.4",
-      "properties": [
-        {
-          "name": "cosmian:sbom:cpe_match",
-          "value": "no-nvd-entry"
-        }
-      ],
-      "cpe": "cpe:2.3:a:agent-base:agent-base:7.1.4:*:*:*:*:*:*:*",
-      "group": "agent-base",
-      "supplier": {
-        "name": "agent-base"
-      }
-    },
-    {
-      "type": "library",
       "bom-ref": "pkg:npm/ajv@6.14.0",
       "name": "ajv",
       "version": "6.14.0",
@@ -22119,6 +22311,24 @@
       "group": "balanced-match",
       "supplier": {
         "name": "balanced-match"
+      }
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/bidi-js@1.1.0",
+      "name": "bidi-js",
+      "version": "1.1.0",
+      "purl": "pkg:npm/bidi-js@1.1.0",
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "no-nvd-entry"
+        }
+      ],
+      "cpe": "cpe:2.3:a:bidi-js:bidi-js:1.1.0:*:*:*:*:*:*:*",
+      "group": "bidi-js",
+      "supplier": {
+        "name": "bidi-js"
       }
     },
     {
@@ -22357,6 +22567,24 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:npm/css-tree@3.2.1",
+      "name": "css-tree",
+      "version": "3.2.1",
+      "purl": "pkg:npm/css-tree@3.2.1",
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "no-nvd-entry"
+        }
+      ],
+      "cpe": "cpe:2.3:a:css-tree:css-tree:3.2.1:*:*:*:*:*:*:*",
+      "group": "css-tree",
+      "supplier": {
+        "name": "css-tree"
+      }
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:npm/css.escape@1.5.1",
       "name": "css.escape",
       "version": "1.5.1",
@@ -22371,24 +22599,6 @@
       "group": "css.escape",
       "supplier": {
         "name": "css.escape"
-      }
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/cssstyle@4.6.0",
-      "name": "cssstyle",
-      "version": "4.6.0",
-      "purl": "pkg:npm/cssstyle@4.6.0",
-      "properties": [
-        {
-          "name": "cosmian:sbom:cpe_match",
-          "value": "no-nvd-entry"
-        }
-      ],
-      "cpe": "cpe:2.3:a:cssstyle:cssstyle:4.6.0:*:*:*:*:*:*:*",
-      "group": "cssstyle",
-      "supplier": {
-        "name": "cssstyle"
       }
     },
     {
@@ -22411,17 +22621,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/data-urls@5.0.0",
+      "bom-ref": "pkg:npm/data-urls@7.0.0",
       "name": "data-urls",
-      "version": "5.0.0",
-      "purl": "pkg:npm/data-urls@5.0.0",
+      "version": "7.0.0",
+      "purl": "pkg:npm/data-urls@7.0.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:data-urls:data-urls:5.0.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:data-urls:data-urls:7.0.0:*:*:*:*:*:*:*",
       "group": "data-urls",
       "supplier": {
         "name": "data-urls"
@@ -22591,17 +22801,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/entities@6.0.1",
+      "bom-ref": "pkg:npm/entities@9.0.0",
       "name": "entities",
-      "version": "6.0.1",
-      "purl": "pkg:npm/entities@6.0.1",
+      "version": "9.0.0",
+      "purl": "pkg:npm/entities@9.0.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:entities:entities:6.0.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:entities:entities:9.0.0:*:*:*:*:*:*:*",
       "group": "entities",
       "supplier": {
         "name": "entities"
@@ -23311,17 +23521,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/html-encoding-sniffer@4.0.0",
+      "bom-ref": "pkg:npm/html-encoding-sniffer@6.0.0",
       "name": "html-encoding-sniffer",
-      "version": "4.0.0",
-      "purl": "pkg:npm/html-encoding-sniffer@4.0.0",
+      "version": "6.0.0",
+      "purl": "pkg:npm/html-encoding-sniffer@6.0.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:html-encoding-sniffer:html-encoding-sniffer:4.0.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:html-encoding-sniffer:html-encoding-sniffer:6.0.0:*:*:*:*:*:*:*",
       "group": "html-encoding-sniffer",
       "supplier": {
         "name": "html-encoding-sniffer"
@@ -23343,42 +23553,6 @@
       "group": "html-parse-stringify",
       "supplier": {
         "name": "html-parse-stringify"
-      }
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/http-proxy-agent@7.0.2",
-      "name": "http-proxy-agent",
-      "version": "7.0.2",
-      "purl": "pkg:npm/http-proxy-agent@7.0.2",
-      "properties": [
-        {
-          "name": "cosmian:sbom:cpe_match",
-          "value": "no-nvd-entry"
-        }
-      ],
-      "cpe": "cpe:2.3:a:http-proxy-agent:http-proxy-agent:7.0.2:*:*:*:*:*:*:*",
-      "group": "http-proxy-agent",
-      "supplier": {
-        "name": "http-proxy-agent"
-      }
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/https-proxy-agent@7.0.6",
-      "name": "https-proxy-agent",
-      "version": "7.0.6",
-      "purl": "pkg:npm/https-proxy-agent@7.0.6",
-      "properties": [
-        {
-          "name": "cosmian:sbom:cpe_match",
-          "value": "verified-vendor-product"
-        }
-      ],
-      "cpe": "cpe:2.3:a:https-proxy-agent_project:https-proxy-agent:7.0.6:*:*:*:*:*:*:*",
-      "group": "https-proxy-agent_project",
-      "supplier": {
-        "name": "https-proxy-agent_project"
       }
     },
     {
@@ -23433,24 +23607,6 @@
       "group": "i18next-browser-languagedetector",
       "supplier": {
         "name": "i18next-browser-languagedetector"
-      }
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/iconv-lite@0.6.3",
-      "name": "iconv-lite",
-      "version": "0.6.3",
-      "purl": "pkg:npm/iconv-lite@0.6.3",
-      "properties": [
-        {
-          "name": "cosmian:sbom:cpe_match",
-          "value": "no-nvd-entry"
-        }
-      ],
-      "cpe": "cpe:2.3:a:iconv-lite:iconv-lite:0.6.3:*:*:*:*:*:*:*",
-      "group": "iconv-lite",
-      "supplier": {
-        "name": "iconv-lite"
       }
     },
     {
@@ -23689,17 +23845,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/jsdom@26.1.0",
+      "bom-ref": "pkg:npm/jsdom@29.1.1",
       "name": "jsdom",
-      "version": "26.1.0",
-      "purl": "pkg:npm/jsdom@26.1.0",
+      "version": "29.1.1",
+      "purl": "pkg:npm/jsdom@29.1.1",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:jsdom_project:jsdom:26.1.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:jsdom_project:jsdom:29.1.1:*:*:*:*:*:*:*",
       "group": "jsdom_project",
       "supplier": {
         "name": "jsdom_project"
@@ -24085,20 +24241,20 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/lru-cache@10.4.3",
+      "bom-ref": "pkg:npm/lru-cache@11.6.0",
       "name": "lru-cache",
-      "version": "10.4.3",
-      "purl": "pkg:npm/lru-cache@10.4.3",
+      "version": "11.6.0",
+      "purl": "pkg:npm/lru-cache@11.6.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
-          "value": "verified-exact"
+          "value": "ambiguous"
         }
       ],
-      "cpe": "cpe:2.3:a:isaacs:lru-cache:10.4.3:*:*:*:*:*:*:*",
-      "group": "isaacs",
+      "cpe": "cpe:2.3:a:lru-cache:lru-cache:11.6.0:*:*:*:*:*:*:*",
+      "group": "lru-cache",
       "supplier": {
-        "name": "isaacs"
+        "name": "lru-cache"
       }
     },
     {
@@ -24139,6 +24295,24 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:npm/mdn-data@2.27.1",
+      "name": "mdn-data",
+      "version": "2.27.1",
+      "purl": "pkg:npm/mdn-data@2.27.1",
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "no-nvd-entry"
+        }
+      ],
+      "cpe": "cpe:2.3:a:mdn-data:mdn-data:2.27.1:*:*:*:*:*:*:*",
+      "group": "mdn-data",
+      "supplier": {
+        "name": "mdn-data"
+      }
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:npm/min-indent@1.0.1",
       "name": "min-indent",
       "version": "1.0.1",
@@ -24175,17 +24349,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/minimatch@11.0.11",
+      "bom-ref": "pkg:npm/minimatch@11.0.13",
       "name": "minimatch",
-      "version": "11.0.11",
-      "purl": "pkg:npm/minimatch@11.0.11",
+      "version": "11.0.13",
+      "purl": "pkg:npm/minimatch@11.0.13",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:minimatch_project:minimatch:11.0.11:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:minimatch_project:minimatch:11.0.13:*:*:*:*:*:*:*",
       "group": "minimatch_project",
       "supplier": {
         "name": "minimatch_project"
@@ -24261,24 +24435,6 @@
       "group": "natural-compare",
       "supplier": {
         "name": "natural-compare"
-      }
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/nwsapi@2.2.23",
-      "name": "nwsapi",
-      "version": "2.2.23",
-      "purl": "pkg:npm/nwsapi@2.2.23",
-      "properties": [
-        {
-          "name": "cosmian:sbom:cpe_match",
-          "value": "no-nvd-entry"
-        }
-      ],
-      "cpe": "cpe:2.3:a:nwsapi:nwsapi:2.2.23:*:*:*:*:*:*:*",
-      "group": "nwsapi",
-      "supplier": {
-        "name": "nwsapi"
       }
     },
     {
@@ -24445,17 +24601,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/parse5@7.3.0",
+      "bom-ref": "pkg:npm/parse5@8.1.1",
       "name": "parse5",
-      "version": "7.3.0",
-      "purl": "pkg:npm/parse5@7.3.0",
+      "version": "8.1.1",
+      "purl": "pkg:npm/parse5@8.1.1",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:parse5:parse5:7.3.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:parse5:parse5:8.1.1:*:*:*:*:*:*:*",
       "group": "parse5",
       "supplier": {
         "name": "parse5"
@@ -26047,17 +26203,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/react-router@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "bom-ref": "pkg:npm/react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
       "name": "react-router",
-      "version": "7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
-      "purl": "pkg:npm/react-router@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "version": "7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "purl": "pkg:npm/react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:shopify:react-router:7.18.7__types_react_19.3.3__react-dom_19.3.1_react_19.3.1___react_19.3.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:shopify:react-router:7.18.7__types_react_19.3.4__react-dom_19.3.1_react_19.3.1___react_19.3.1:*:*:*:*:*:*:*",
       "group": "shopify",
       "supplier": {
         "name": "shopify"
@@ -26083,17 +26239,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "bom-ref": "pkg:npm/react-router-dom@7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
       "name": "react-router-dom",
-      "version": "7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
-      "purl": "pkg:npm/react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "version": "7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "purl": "pkg:npm/react-router-dom@7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:react-router-dom:react-router-dom:7.18.7__types_react_19.3.3__react-dom_19.3.1_react_19.3.1___react_19.3.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:react-router-dom:react-router-dom:7.18.7__types_react_19.3.4__react-dom_19.3.1_react_19.3.1___react_19.3.1:*:*:*:*:*:*:*",
       "group": "react-router-dom",
       "supplier": {
         "name": "react-router-dom"
@@ -26115,6 +26271,24 @@
       "group": "redent",
       "supplier": {
         "name": "redent"
+      }
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/require-from-string@2.0.2",
+      "name": "require-from-string",
+      "version": "2.0.2",
+      "purl": "pkg:npm/require-from-string@2.0.2",
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "no-nvd-entry"
+        }
+      ],
+      "cpe": "cpe:2.3:a:require-from-string:require-from-string:2.0.2:*:*:*:*:*:*:*",
+      "group": "require-from-string",
+      "supplier": {
+        "name": "require-from-string"
       }
     },
     {
@@ -26187,42 +26361,6 @@
       "group": "rollupjs",
       "supplier": {
         "name": "rollupjs"
-      }
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/rrweb-cssom@0.8.0",
-      "name": "rrweb-cssom",
-      "version": "0.8.0",
-      "purl": "pkg:npm/rrweb-cssom@0.8.0",
-      "properties": [
-        {
-          "name": "cosmian:sbom:cpe_match",
-          "value": "no-nvd-entry"
-        }
-      ],
-      "cpe": "cpe:2.3:a:rrweb-cssom:rrweb-cssom:0.8.0:*:*:*:*:*:*:*",
-      "group": "rrweb-cssom",
-      "supplier": {
-        "name": "rrweb-cssom"
-      }
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/safer-buffer@2.1.2",
-      "name": "safer-buffer",
-      "version": "2.1.2",
-      "purl": "pkg:npm/safer-buffer@2.1.2",
-      "properties": [
-        {
-          "name": "cosmian:sbom:cpe_match",
-          "value": "no-nvd-entry"
-        }
-      ],
-      "cpe": "cpe:2.3:a:safer-buffer:safer-buffer:2.1.2:*:*:*:*:*:*:*",
-      "group": "safer-buffer",
-      "supplier": {
-        "name": "safer-buffer"
       }
     },
     {
@@ -26659,17 +26797,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/tldts@6.1.86",
+      "bom-ref": "pkg:npm/tldts@7.6.8",
       "name": "tldts",
-      "version": "6.1.86",
-      "purl": "pkg:npm/tldts@6.1.86",
+      "version": "7.6.8",
+      "purl": "pkg:npm/tldts@7.6.8",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:tldts:tldts:6.1.86:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:tldts:tldts:7.6.8:*:*:*:*:*:*:*",
       "group": "tldts",
       "supplier": {
         "name": "tldts"
@@ -26677,17 +26815,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/tldts-core@6.1.86",
+      "bom-ref": "pkg:npm/tldts-core@7.6.8",
       "name": "tldts-core",
-      "version": "6.1.86",
-      "purl": "pkg:npm/tldts-core@6.1.86",
+      "version": "7.6.8",
+      "purl": "pkg:npm/tldts-core@7.6.8",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:tldts-core:tldts-core:6.1.86:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:tldts-core:tldts-core:7.6.8:*:*:*:*:*:*:*",
       "group": "tldts-core",
       "supplier": {
         "name": "tldts-core"
@@ -26713,17 +26851,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/tough-cookie@5.1.2",
+      "bom-ref": "pkg:npm/tough-cookie@6.1.1",
       "name": "tough-cookie",
-      "version": "5.1.2",
-      "purl": "pkg:npm/tough-cookie@5.1.2",
+      "version": "6.1.1",
+      "purl": "pkg:npm/tough-cookie@6.1.1",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:salesforce:tough-cookie:5.1.2:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:salesforce:tough-cookie:6.1.1:*:*:*:*:*:*:*",
       "group": "salesforce",
       "supplier": {
         "name": "salesforce"
@@ -26731,17 +26869,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/tr46@5.1.1",
+      "bom-ref": "pkg:npm/tr46@6.0.0",
       "name": "tr46",
-      "version": "5.1.1",
-      "purl": "pkg:npm/tr46@5.1.1",
+      "version": "6.0.0",
+      "purl": "pkg:npm/tr46@6.0.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:tr46:tr46:5.1.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:tr46:tr46:6.0.0:*:*:*:*:*:*:*",
       "group": "tr46",
       "supplier": {
         "name": "tr46"
@@ -26839,17 +26977,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/typescript-eslint@8.75.0",
+      "bom-ref": "pkg:npm/typescript-eslint@8.76.0",
       "name": "typescript-eslint",
-      "version": "8.75.0",
-      "purl": "pkg:npm/typescript-eslint@8.75.0",
+      "version": "8.76.0",
+      "purl": "pkg:npm/typescript-eslint@8.76.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:typescript-eslint:typescript-eslint:8.75.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:typescript-eslint:typescript-eslint:8.76.0:*:*:*:*:*:*:*",
       "group": "typescript-eslint",
       "supplier": {
         "name": "typescript-eslint"
@@ -26857,17 +26995,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/typescript-eslint@8.75.0(eslint@9.39.3(jiti@2.7.0))(typescript@5.9.3)",
+      "bom-ref": "pkg:npm/typescript-eslint@8.76.0(eslint@9.39.3(jiti@2.7.0))(typescript@5.9.3)",
       "name": "typescript-eslint",
-      "version": "8.75.0(eslint@9.39.3(jiti@2.7.0))(typescript@5.9.3)",
-      "purl": "pkg:npm/typescript-eslint@8.75.0(eslint@9.39.3(jiti@2.7.0))(typescript@5.9.3)",
+      "version": "8.76.0(eslint@9.39.3(jiti@2.7.0))(typescript@5.9.3)",
+      "purl": "pkg:npm/typescript-eslint@8.76.0(eslint@9.39.3(jiti@2.7.0))(typescript@5.9.3)",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:typescript-eslint:typescript-eslint:8.75.0_eslint_9.39.3_jiti_2.7.0___typescript_5.9.3:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:typescript-eslint:typescript-eslint:8.76.0_eslint_9.39.3_jiti_2.7.0___typescript_5.9.3:*:*:*:*:*:*:*",
       "group": "typescript-eslint",
       "supplier": {
         "name": "typescript-eslint"
@@ -26889,6 +27027,24 @@
       "group": "unbash",
       "supplier": {
         "name": "unbash"
+      }
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/undici@7.30.5",
+      "name": "undici",
+      "version": "7.30.5",
+      "purl": "pkg:npm/undici@7.30.5",
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "verified-vendor-product"
+        }
+      ],
+      "cpe": "cpe:2.3:a:nodejs:undici:7.30.5:*:*:*:*:*:*:*",
+      "group": "nodejs",
+      "supplier": {
+        "name": "nodejs"
       }
     },
     {
@@ -27019,17 +27175,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/vitest@5.1.2(@types/node@25.9.13)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.13)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
+      "bom-ref": "pkg:npm/vitest@5.1.2(@types/node@25.9.13)(jsdom@29.1.1)(vite@7.3.8(@types/node@25.9.13)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
       "name": "vitest",
-      "version": "5.1.2(@types/node@25.9.13)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.13)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
-      "purl": "pkg:npm/vitest@5.1.2(@types/node@25.9.13)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.13)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
+      "version": "5.1.2(@types/node@25.9.13)(jsdom@29.1.1)(vite@7.3.8(@types/node@25.9.13)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
+      "purl": "pkg:npm/vitest@5.1.2(@types/node@25.9.13)(jsdom@29.1.1)(vite@7.3.8(@types/node@25.9.13)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:vitest.dev:vitest:5.1.2__types_node_25.9.13__jsdom_26.1.0__vite_7.3.8__types_node_25.9.13__jiti_2.7.0__lightningcss_1.33.0__yaml_2.9.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:vitest.dev:vitest:5.1.2__types_node_25.9.13__jsdom_29.1.1__vite_7.3.8__types_node_25.9.13__jiti_2.7.0__lightningcss_1.33.0__yaml_2.9.1:*:*:*:*:*:*:*",
       "group": "vitest.dev",
       "supplier": {
         "name": "vitest.dev"
@@ -27073,17 +27229,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/webidl-conversions@7.0.0",
+      "bom-ref": "pkg:npm/webidl-conversions@8.0.1",
       "name": "webidl-conversions",
-      "version": "7.0.0",
-      "purl": "pkg:npm/webidl-conversions@7.0.0",
+      "version": "8.0.1",
+      "purl": "pkg:npm/webidl-conversions@8.0.1",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:webidl-conversions:webidl-conversions:7.0.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:webidl-conversions:webidl-conversions:8.0.1:*:*:*:*:*:*:*",
       "group": "webidl-conversions",
       "supplier": {
         "name": "webidl-conversions"
@@ -27091,35 +27247,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/whatwg-encoding@3.1.1",
-      "name": "whatwg-encoding",
-      "version": "3.1.1",
-      "purl": "pkg:npm/whatwg-encoding@3.1.1",
-      "properties": [
-        {
-          "name": "cosmian:sbom:cpe_match",
-          "value": "no-nvd-entry"
-        }
-      ],
-      "cpe": "cpe:2.3:a:whatwg-encoding:whatwg-encoding:3.1.1:*:*:*:*:*:*:*",
-      "group": "whatwg-encoding",
-      "supplier": {
-        "name": "whatwg-encoding"
-      }
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/whatwg-mimetype@4.0.0",
+      "bom-ref": "pkg:npm/whatwg-mimetype@5.0.0",
       "name": "whatwg-mimetype",
-      "version": "4.0.0",
-      "purl": "pkg:npm/whatwg-mimetype@4.0.0",
+      "version": "5.0.0",
+      "purl": "pkg:npm/whatwg-mimetype@5.0.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:whatwg-mimetype:whatwg-mimetype:4.0.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:whatwg-mimetype:whatwg-mimetype:5.0.0:*:*:*:*:*:*:*",
       "group": "whatwg-mimetype",
       "supplier": {
         "name": "whatwg-mimetype"
@@ -27127,17 +27265,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/whatwg-url@14.2.0",
+      "bom-ref": "pkg:npm/whatwg-url@16.0.1",
       "name": "whatwg-url",
-      "version": "14.2.0",
-      "purl": "pkg:npm/whatwg-url@14.2.0",
+      "version": "16.0.1",
+      "purl": "pkg:npm/whatwg-url@16.0.1",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:whatwg-url:whatwg-url:14.2.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:whatwg-url:whatwg-url:16.0.1:*:*:*:*:*:*:*",
       "group": "whatwg-url",
       "supplier": {
         "name": "whatwg-url"
@@ -27195,24 +27333,6 @@
       "group": "word-wrap_project",
       "supplier": {
         "name": "word-wrap_project"
-      }
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/ws@8.23.0",
-      "name": "ws",
-      "version": "8.23.0",
-      "purl": "pkg:npm/ws@8.23.0",
-      "properties": [
-        {
-          "name": "cosmian:sbom:cpe_match",
-          "value": "verified-vendor-product"
-        }
-      ],
-      "cpe": "cpe:2.3:a:ws_project:ws:8.23.0:*:*:*:*:*:*:*",
-      "group": "ws_project",
-      "supplier": {
-        "name": "ws_project"
       }
     },
     {
@@ -27308,7 +27428,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/05m0sfw2msikps18bfwbw4y9vwygys0a-cosmian-kms-cli-5.31.0.drv"
+      "ref": "/nix/store/sfss5hzcwpcyy0gzpvqjcnyqiyn5bpzx-cosmian-kms-cli-5.31.0.drv"
     }
   ],
   "vulnerabilities": []
