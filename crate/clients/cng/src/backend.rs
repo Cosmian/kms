@@ -11,7 +11,7 @@ use ckms::{
         cosmian_kmip::{
             kmip_0::kmip_types::{
                 CryptographicUsageMask, HashingAlgorithm, PaddingMethod, RevocationReason,
-                RevocationReasonCode,
+                RevocationReasonCode, State,
             },
             kmip_2_1::{
                 extra::tagging::{VENDOR_ATTR_TAG, VENDOR_ID_COSMIAN},
@@ -30,7 +30,7 @@ use ckms::{
             },
             time_normalize,
         },
-        cosmian_kms_client::{ExportObjectParams, KmsClient, KmsClientError, export_object},
+        cosmian_kms_client::{ExportObjectParams, KmsClient, KmsClientError, batch_export_objects},
     },
 };
 use cosmian_logger::{debug, trace};
@@ -275,16 +275,7 @@ pub fn export_policy_from_attributes(attrs: &Attributes) -> (bool, bool) {
 /// format when `KeyFormatType::PKCS8` is requested.
 pub fn export_public_key_spki(client: &KmsClient, uid: &str) -> KspResult<Vec<u8>> {
     debug!("CNG KSP: export_public_key_spki uid={uid}");
-    RUNTIME.block_on(async {
-        let params = ExportObjectParams {
-            key_format_type: Some(KeyFormatType::PKCS8),
-            ..ExportObjectParams::new()
-        };
-        let (_, obj, _) = export_object(client, uid, params)
-            .await
-            .map_err(|e| KspError::Backend(e.to_string()))?;
-        key_bytes_from_object(&obj)
-    })
+    key_bytes_from_object(&get_unrevoked_pkcs8(client, uid)?)
 }
 
 /// Export a private key from the KMS in PKCS#8 DER format.
@@ -293,15 +284,34 @@ pub fn export_public_key_spki(client: &KmsClient, uid: &str) -> KspResult<Vec<u8
 /// (e.g. Intune `Export-IntunePrivateKey`).
 pub fn export_private_key_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Zeroizing<Vec<u8>>> {
     debug!("CNG KSP: export_private_key_pkcs8 uid={uid}");
+    key_bytes_from_object(&get_unrevoked_pkcs8(client, uid)?).map(Zeroizing::new)
+}
+
+/// Get the key `uid` in PKCS#8, refusing a revoked (Deactivated or Compromised) one.
+///
+/// KMIP Get returns Deactivated keys (KMIP 2.1 §6.1.19), but the KSP must not hand out a
+/// revoked credential; the PKCS#11 provider applies the same rule. The State comes from the
+/// Get Attributes batched with the Get.
+fn get_unrevoked_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Object> {
     RUNTIME.block_on(async {
         let params = ExportObjectParams {
             key_format_type: Some(KeyFormatType::PKCS8),
             ..ExportObjectParams::new()
         };
-        let (_, obj, _) = export_object(client, uid, params)
+        let mut responses = batch_export_objects(client, vec![uid.to_owned()], params)
             .await
             .map_err(|e| KspError::Backend(e.to_string()))?;
-        key_bytes_from_object(&obj).map(Zeroizing::new)
+        let (Some((_, object, attributes)), None) = (responses.pop(), responses.pop()) else {
+            return Err(KspError::Backend(format!(
+                "expected exactly one object for {uid}"
+            )));
+        };
+        if let Some(state @ (State::Deactivated | State::Compromised)) = attributes.state {
+            return Err(KspError::Backend(format!(
+                "key {uid} is revoked (State: {state})"
+            )));
+        }
+        Ok(object)
     })
 }
 
