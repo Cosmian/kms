@@ -112,7 +112,7 @@ docker run -d --name "${CONTAINER}" -w /src --add-host host.docker.internal:host
 # The first run compiles OpenSSL and the workspace (tens of minutes); the volume makes later runs incremental.
 in_container bash /src/.mise/scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh /work/lib
 
-pam() { docker exec -e WORK_DIR=/work -e "PAM_TAG=${PAM_TAG}" -e PKCS11_LIB=/work/lib/libcosmian_pkcs11.so "${CONTAINER}" "${RUN_SCRIPT}" "$@"; }
+pam() { docker exec -e WORK_DIR=/work -e "PAM_TAG=${PAM_TAG}" -e "PAM_GDB=${PAM_GDB:-0}" -e PKCS11_LIB=/work/lib/libcosmian_pkcs11.so "${CONTAINER}" "${RUN_SCRIPT}" "$@"; }
 
 # ── PAM service: pam_pkcs11 only ─────────────────────────────────────────────
 pam setup alice bob carol mallory dave erin frank
@@ -172,6 +172,10 @@ echo "OK: alice is still accepted after the revocations of other users."
 
 # ── Negative control: without the KMS nobody can log in ─────────────────────
 kms_stop
+# TODO: debug — remove before shipping (repeat under gdb to catch the intermittent segfault)
+for _ in $(seq 1 15); do
+  PAM_GDB=1 expect_denied "the KMS is stopped (gdb)" "No matching certificate found" alice
+done
 expect_denied "the KMS is stopped" "No matching certificate found" alice
 
 echo "========================================="

@@ -70,6 +70,10 @@ CONF
     user="$2"
     cmd=(pamtester -v "${service}" "${user}" authenticate)
     if [ -n "${3:-}" ]; then cmd=(faketime "$3" "${cmd[@]}"); fi
+    # TODO: debug — remove before shipping (backtrace of the KMS-stopped segfault on CI)
+    if [ "${PAM_GDB:-0}" = 1 ]; then
+      cmd=(gdb -q -batch -return-child-result -ex 'set pagination off' -ex 'handle SIGPIPE nostop noprint' -ex run -ex 'thread apply all bt 30' --args "${cmd[@]}")
+    fi
     # The module exposes the certificates tagged $PAM_TAG (it reads this tag from the variable of the GnuPG smartcard).
     CKMS_CONF="${WORK_DIR}/ckms-pam.toml" COSMIAN_PKCS11_GNUPG_KEY_TAG="${PAM_TAG}" COSMIAN_PKCS11_LOGGING_LEVEL=warn "${cmd[@]}"
     ;;
