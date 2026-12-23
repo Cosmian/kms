@@ -9,7 +9,19 @@
     "header": {
         "hsmSlot": "slot",
         "shortTitle": "KMS",
-        "homeLink": "{{name}} — aller à Rechercher"
+        "homeLink": "{{name}} — aller à Rechercher",
+        "preferences": "Préférences",
+        "theme": "Thème",
+        "themeLight": "Clair",
+        "themeDark": "Sombre",
+        "language": "Langue",
+        "help": "Aide",
+        "documentation": "Documentation",
+        "userMenu": "Menu utilisateur",
+        "authNone": "Sans authentification",
+        "moreActions": "Plus d'actions",
+        "switchToLight": "Passer en mode clair",
+        "switchToDark": "Passer en mode sombre"
     },
     "main": {
         "devUnrestricted": "Mode DEV sans restriction actif",

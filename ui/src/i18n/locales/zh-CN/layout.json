@@ -9,7 +9,19 @@
     "header": {
         "hsmSlot": "插槽",
         "shortTitle": "KMS",
-        "homeLink": "{{name}} — 前往查找"
+        "homeLink": "{{name}} — 前往查找",
+        "preferences": "偏好设置",
+        "theme": "主题",
+        "themeLight": "浅色",
+        "themeDark": "深色",
+        "language": "语言",
+        "help": "帮助",
+        "documentation": "文档",
+        "userMenu": "用户菜单",
+        "authNone": "未启用身份认证",
+        "moreActions": "更多操作",
+        "switchToLight": "切换到浅色模式",
+        "switchToDark": "切换到深色模式"
     },
     "main": {
         "devUnrestricted": "正在运行 DEV 无限制模式",

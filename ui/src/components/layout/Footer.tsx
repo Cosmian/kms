@@ -1,10 +1,10 @@
-import { ApiOutlined, DatabaseOutlined } from "@ant-design/icons";
+import { DatabaseOutlined } from "@ant-design/icons";
 import { Layout, Tooltip } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
-export interface HsmSlotStatus {
+interface HsmSlotStatus {
     slot_id: number;
     accessible: boolean;
 }
@@ -75,10 +75,6 @@ const Footer: React.FC<FooterProps> = ({ version, health, hsmInstances }) => {
                         </Tooltip>
                     </>
                 )}
-                <span className="mx-2">|</span>
-                <a href="/swagger" target="_blank" rel="noopener noreferrer">
-                    <ApiOutlined /> {t("footer.apiDocumentation")}
-                </a>
             </p>
         </Layout.Footer>
     );

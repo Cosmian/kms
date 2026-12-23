@@ -1,5 +1,4 @@
-import { DownloadOutlined, MoonOutlined, SunOutlined } from "@ant-design/icons";
-import { Alert, Button, Layout, Spin, Switch, Tag } from "antd";
+import { Alert, Layout, Spin } from "antd";
 import React, { useCallback, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, Outlet } from "react-router-dom";
@@ -7,11 +6,11 @@ import { useAuth } from "../../contexts/useAuth";
 import { useCreateAccess } from "../../hooks/useCreateAccess";
 import Footer, { type HsmInstanceStatus } from "./Footer";
 import Header from "./Header";
+import HeaderActions from "./HeaderActions";
 import QuickJump from "./QuickJump";
 import Sidebar from "./Sidebar";
 import type { LayoutOutletContext } from "./NonFipsRoute";
 import { fetchUiConfig, type UiFeatures } from "../../utils/uiConfig";
-import LanguageSwitcher from "../common/LanguageSwitcher";
 import { AuthMethod, getNoTTLVRequest } from "../../utils/utils";
 import { fetchHealth, healthMarker } from "../../utils/health";
 
@@ -41,6 +40,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
     const { t } = useTranslation("layout");
     const [downloadTarget, setDownloadTarget] = useState<string>();
     const [currentUser, setCurrentUser] = useState<string | null>(null);
+    const [quickJumpOpen, setQuickJumpOpen] = useState(false);
     const hasCreateAccess = useCreateAccess(serverUrl);
     const [uiConfig, setUiConfig] = useState<{ serverUrl: string; userId: typeof userId; features?: UiFeatures }>();
     const features = uiConfig && uiConfig.serverUrl === serverUrl && uiConfig.userId === userId ? uiConfig.features : null;
@@ -154,52 +154,26 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                         <Header isDarkMode={isDarkMode} />
                     </div>
                     <div className="mx-3 flex min-w-0 shrink items-center">
-                        <QuickJump isFips={isFips} features={features} hasCreateAccess={hasCreateAccess} />
-                    </div>
-                    <div className="flex min-w-max flex-1 basis-0 items-center justify-end h-full" style={{ gap: "16px" }}>
-                        <LanguageSwitcher />
-                        <Switch
-                            className="w-20"
-                            checked={isDarkMode}
-                            onChange={() => setIsDarkMode(!isDarkMode)}
-                            checkedChildren={<MoonOutlined />}
-                            unCheckedChildren={<SunOutlined />}
+                        <QuickJump
+                            isFips={isFips}
+                            features={features}
+                            hasCreateAccess={hasCreateAccess}
+                            open={quickJumpOpen}
+                            onOpenChange={setQuickJumpOpen}
                         />
-                        {downloadTarget && (
-                            <Link to={downloadTarget} target="_blank">
-                                <Button type="primary" shape="round" icon={<DownloadOutlined />}>
-                                    {t("main.downloadCli")}
-                                </Button>
-                            </Link>
-                        )}
-                        {authMethod === "JWT" ||
-                        authMethod === "AUTH_VERIFIER" ||
-                        authMethod === "AUTH_VERIFIER_SAML" ||
-                        authMethod === "SPIFFE" ? (
-                            <div className="flex justify-center items-center h-full overflow-hidden ml-4">
-                                {userId && (
-                                    <Tag className="truncate text-sm leading-tight" color="purple" data-testid="session-user-tag">
-                                        {userId}
-                                    </Tag>
-                                )}
-                                <Button onClick={handleLogout} className="ml-4 whitespace-nowrap" data-testid="logout-btn">
-                                    {t("main.logout")}
-                                </Button>
-                            </div>
-                        ) : (
-                            <div className="flex justify-center items-center h-full overflow-hidden ml-4">
-                                {currentUser && (
-                                    <Tag className="truncate text-sm leading-tight" color="green">
-                                        {currentUser}
-                                    </Tag>
-                                )}
-                                {onCertLogout && (
-                                    <Button onClick={onCertLogout} className="ml-4 whitespace-nowrap" data-testid="logout-btn">
-                                        {t("main.logout")}
-                                    </Button>
-                                )}
-                            </div>
-                        )}
+                    </div>
+                    <div className="flex min-w-max flex-1 basis-0 items-center justify-end h-full">
+                        <HeaderActions
+                            isDarkMode={isDarkMode}
+                            setIsDarkMode={setIsDarkMode}
+                            downloadTarget={downloadTarget}
+                            authMethod={authMethod}
+                            userId={userId}
+                            currentUser={currentUser}
+                            onLogout={handleLogout}
+                            onCertLogout={onCertLogout}
+                            onOpenQuickJump={() => setQuickJumpOpen(true)}
+                        />
                     </div>
                 </div>
             </Layout.Header>

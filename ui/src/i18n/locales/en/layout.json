@@ -9,7 +9,19 @@
     "header": {
         "hsmSlot": "slot",
         "shortTitle": "KMS",
-        "homeLink": "{{name}} — go to Locate"
+        "homeLink": "{{name}} — go to Locate",
+        "preferences": "Preferences",
+        "theme": "Theme",
+        "themeLight": "Light",
+        "themeDark": "Dark",
+        "language": "Language",
+        "help": "Help",
+        "documentation": "Documentation",
+        "userMenu": "User menu",
+        "authNone": "No authentication",
+        "moreActions": "More actions",
+        "switchToLight": "Switch to light mode",
+        "switchToDark": "Switch to dark mode"
     },
     "main": {
         "devUnrestricted": "DEV unrestricted mode running",
