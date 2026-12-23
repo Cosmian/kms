@@ -13,7 +13,7 @@ import {
     UserOutlined,
 } from "@ant-design/icons";
 import { Avatar, Button, Dropdown, Popover, Segmented, Tag, Tooltip, type MenuProps } from "antd";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SUPPORTED_LOCALES, type SupportedLocale } from "../../i18n";
 import { LOCALE_REGISTRY } from "../../i18n/localeRegistry";
@@ -51,8 +51,36 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     const { t, i18n } = useTranslation("layout");
     const [prefsOpen, setPrefsOpen] = useState(false);
     const [helpOpen, setHelpOpen] = useState(false);
+    const prefsTriggerRef = useRef<HTMLButtonElement>(null);
+    const prefsContentRef = useRef<HTMLDivElement>(null);
     const apple = useMemo(isApplePlatform, []);
     const shortcutHint = apple ? "⌘K" : "Ctrl+K";
+
+    useEffect(() => {
+        if (!prefsOpen) return;
+        let attempts = 0;
+        let rafId = 0;
+        const focusFirstControl = () => {
+            const container = prefsContentRef.current;
+            const target =
+                container?.querySelector<HTMLElement>("input:checked") ??
+                container?.querySelector<HTMLElement>('input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])');
+            if (target) {
+                target.focus();
+                if (document.activeElement === target) return;
+            }
+            if (++attempts < 10) {
+                rafId = requestAnimationFrame(focusFirstControl);
+            }
+        };
+        rafId = requestAnimationFrame(focusFirstControl);
+        return () => cancelAnimationFrame(rafId);
+    }, [prefsOpen]);
+
+    const closePreferences = () => {
+        setPrefsOpen(false);
+        prefsTriggerRef.current?.focus();
+    };
 
     const isSessionAuth = SESSION_AUTH_METHODS.has(authMethod);
     const displayUser = isSessionAuth ? userId : currentUser;
@@ -77,7 +105,17 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     }, [authMethod, t]);
 
     const preferencesContent = (
-        <div className="w-60 space-y-3" data-testid="preferences-popover">
+        <div
+            ref={prefsContentRef}
+            className="w-60 space-y-3"
+            data-testid="preferences-popover"
+            onKeyDown={(event) => {
+                if (event.key === "Escape" && !event.defaultPrevented) {
+                    event.stopPropagation();
+                    closePreferences();
+                }
+            }}
+        >
             <div>
                 <div className="mb-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">{t("header.theme")}</div>
                 <Segmented
@@ -236,12 +274,19 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                 >
                     <Tooltip title={prefsOpen ? undefined : t("header.preferences")}>
                         <Button
+                            ref={prefsTriggerRef}
                             type="text"
                             icon={<SettingOutlined />}
                             aria-label={t("header.preferences")}
                             aria-expanded={prefsOpen}
                             data-testid="preferences-menu-trigger"
                             className={ICON_BTN_CLASS}
+                            onKeyDown={(event) => {
+                                if (event.key === "Escape" && prefsOpen) {
+                                    event.stopPropagation();
+                                    setPrefsOpen(false);
+                                }
+                            }}
                         />
                     </Tooltip>
                 </Popover>

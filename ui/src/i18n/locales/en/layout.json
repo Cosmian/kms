@@ -3,8 +3,7 @@
         "version": "KMS Server Version: {{version}}",
         "apiDocumentation": "API Documentation",
         "hsmSummary_one": "HSM: {{instances}} ({{count}} slot)",
-        "hsmSummary_other": "HSM: {{instances}} ({{count}} slots)",
-        "hsmSummaryDegraded": "HSM: {{instances}} ({{accessible}}/{{total}} slots)"
+        "hsmSummary_other": "HSM: {{instances}} ({{count}} slots)"
     },
     "header": {
         "hsmSlot": "slot",

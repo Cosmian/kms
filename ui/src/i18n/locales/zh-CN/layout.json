@@ -3,8 +3,7 @@
         "version": "KMS 服务器版本：{{version}}",
         "apiDocumentation": "API 文档",
         "hsmSummary_one": "HSM：{{instances}}（{{count}} 个插槽）",
-        "hsmSummary_other": "HSM：{{instances}}（{{count}} 个插槽）",
-        "hsmSummaryDegraded": "HSM：{{instances}}（{{accessible}}/{{total}} 个插槽）"
+        "hsmSummary_other": "HSM：{{instances}}（{{count}} 个插槽）"
     },
     "header": {
         "hsmSlot": "插槽",

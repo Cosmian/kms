@@ -21,22 +21,13 @@ interface FooterProps {
     hsmInstances?: HsmInstanceStatus[];
 }
 
-const hsmMarker = (accessible: number, total: number): string => {
-    if (total === 0) return "🟡";
-    if (accessible === total) return "🟢";
-    if (accessible === 0) return "🔴";
-    return "🟡";
-};
-
 const Footer: React.FC<FooterProps> = ({ version, health, hsmInstances }) => {
     const { t } = useTranslation("layout");
     const instances = hsmInstances ?? [];
     const totalSlots = instances.reduce((sum, inst) => sum + inst.slots.length, 0);
-    const accessibleSlots = instances.reduce((sum, inst) => sum + inst.slots.filter((s) => s.accessible).length, 0);
-    const allAccessible = totalSlots > 0 && accessibleSlots === totalSlots;
-    const hsmLabel = allAccessible
-        ? t("footer.hsmSummary", { instances: instances.length, count: totalSlots })
-        : t("footer.hsmSummaryDegraded", { instances: instances.length, accessible: accessibleSlots, total: totalSlots });
+    // /server-info reports configured HSM instances and slots (not live health probes);
+    // live HSM health is reported by /health in the adjacent status indicator.
+    const hsmLabel = t("footer.hsmSummary", { instances: instances.length, count: totalSlots });
 
     const hsmTooltip =
         instances.length > 0 ? (
@@ -69,7 +60,6 @@ const Footer: React.FC<FooterProps> = ({ version, health, hsmInstances }) => {
                         <Tooltip title={hsmTooltip}>
                             <Link to="/hsm-status" data-testid="footer-hsm" className="inline-flex items-center gap-1">
                                 <DatabaseOutlined aria-hidden="true" />
-                                <span aria-hidden="true">{hsmMarker(accessibleSlots, totalSlots)}</span>
                                 <span>{hsmLabel}</span>
                             </Link>
                         </Tooltip>

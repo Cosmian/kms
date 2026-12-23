@@ -146,14 +146,14 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
 
     return (
         <Layout>
-            <Layout.Header className="fixed w-full z-10 p-0 h-16 border-b flex items-center justify-between border-gray-300 dark:border-gray-700">
-                <div className="flex items-center w-full h-full">
-                    {/* Brand and actions share the free width equally, which centers the search field; neither
-                        shrinks below its content, the search field gives way instead. */}
-                    <div className="flex min-w-max flex-1 basis-0 items-center h-full">
+            <Layout.Header className="fixed w-full z-10 h-16 px-3! sm:px-6! lg:px-[50px]! border-b flex items-center justify-between border-gray-300 dark:border-gray-700">
+                <div className="flex items-center justify-between w-full h-full">
+                    {/* Brand and actions share the free width equally from `lg` up, centering the search field;
+                        below `lg` they take their natural widths so phone and tablet headers never clip. */}
+                    <div className="flex min-w-0 items-center h-full lg:min-w-max lg:flex-1 lg:basis-0">
                         <Header isDarkMode={isDarkMode} />
                     </div>
-                    <div className="mx-3 flex min-w-0 shrink items-center">
+                    <div className="mx-2 flex shrink-0 items-center lg:mx-3 lg:min-w-0 lg:shrink">
                         <QuickJump
                             isFips={isFips}
                             features={features}
@@ -162,7 +162,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                             onOpenChange={setQuickJumpOpen}
                         />
                     </div>
-                    <div className="flex min-w-max flex-1 basis-0 items-center justify-end h-full">
+                    <div className="flex shrink-0 items-center justify-end h-full lg:min-w-max lg:flex-1 lg:basis-0">
                         <HeaderActions
                             isDarkMode={isDarkMode}
                             setIsDarkMode={setIsDarkMode}

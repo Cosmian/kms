@@ -39,6 +39,12 @@ describe("HeaderActions", () => {
 
         fireEvent.click(screen.getByText("Dark"));
         expect(setIsDarkMode).toHaveBeenCalledWith(true);
+
+        // Escape inside Preferences closes the popover and returns focus to the gear trigger.
+        const popover = screen.getByTestId("preferences-popover");
+        fireEvent.keyDown(popover, { key: "Escape" });
+        await waitFor(() => expect(screen.getByTestId("preferences-menu-trigger")).toHaveAttribute("aria-expanded", "false"));
+        expect(document.activeElement).toBe(screen.getByTestId("preferences-menu-trigger"));
     });
 
     it("opens Help menu with Documentation, API Documentation and Quick jump trigger", async () => {

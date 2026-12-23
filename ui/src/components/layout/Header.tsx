@@ -21,9 +21,14 @@ const Header: React.FC<HeaderProps> = ({ isDarkMode }) => {
                 data-testid="header-home-link"
             >
                 {logoUrl && (
-                    <img src={logoUrl} alt="" aria-hidden="true" className="h-16 mr-4 transition-opacity duration-300 hover:opacity-80" />
+                    <img
+                        src={logoUrl}
+                        alt=""
+                        aria-hidden="true"
+                        className="h-10 sm:h-16 sm:mr-4 transition-opacity duration-300 hover:opacity-80"
+                    />
                 )}
-                <h1 className="m-0 text-xl font-bold pl-10">
+                <h1 className="m-0 text-lg sm:text-xl font-bold pl-3 sm:pl-10">
                     <span className="wide:hidden" data-testid="header-title-short">
                         {t("header.shortTitle")}
                     </span>

@@ -95,11 +95,72 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         await expect(page).toHaveURL(/\/ui\/hsm-status$/);
     });
 
-    test("narrow viewport (< md) collapses utility icons into the kebab overflow menu", async ({ page }) => {
-        await page.setViewportSize({ width: 640, height: 800 });
+    test("Preferences popover is keyboard-operable (Enter focuses inside, Escape closes and restores focus)", async ({ page }) => {
         await gotoAndWait(page, "/ui/locate");
-        await expect(page.getByTestId("preferences-menu-trigger")).toBeHidden();
-        await expect(page.getByTestId("header-overflow-trigger")).toBeVisible();
+        const trigger = page.getByTestId("preferences-menu-trigger");
+        await trigger.focus();
+        await page.keyboard.press("Enter");
+        await expect(page.getByTestId("preferences-popover")).toBeVisible();
+
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const pop = document.querySelector('[data-testid="preferences-popover"]');
+                    return !!pop && pop.contains(document.activeElement);
+                }),
+            )
+            .toBe(true);
+
+        await page.keyboard.press("ArrowRight");
+        await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("preferences-popover")).toBeHidden();
+        await expect(trigger).toBeFocused();
+    });
+
+    test("narrow viewports (640 px and 375 px) keep Quick jump, overflow and User menu onscreen and clickable", async ({ page }) => {
+        await page.route("**/me", (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                body: JSON.stringify({ user: "jean-baptiste.delacroix@eviden.com" }),
+            }),
+        );
+
+        for (const width of [640, 375]) {
+            await page.setViewportSize({ width, height: 800 });
+            await gotoAndWait(page, "/ui/locate");
+            await expect(page.getByTestId("preferences-menu-trigger")).toBeHidden();
+
+            const search = page.getByTestId("quick-jump-trigger");
+            const overflow = page.getByTestId("header-overflow-trigger");
+            const user = page.getByTestId("user-menu-trigger");
+            await expect(overflow).toBeVisible();
+            await expect(user).toBeVisible();
+
+            const searchBox = await search.boundingBox();
+            const overflowBox = await overflow.boundingBox();
+            const userBox = await user.boundingBox();
+            expect(searchBox).not.toBeNull();
+            expect(overflowBox).not.toBeNull();
+            expect(userBox).not.toBeNull();
+            if (searchBox && overflowBox && userBox) {
+                expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(overflowBox.x);
+                expect(overflowBox.x + overflowBox.width).toBeLessThanOrEqual(userBox.x);
+                expect(userBox.x + userBox.width).toBeLessThanOrEqual(width);
+            }
+
+            // Clicking each control opens its real target instead of hitting a neighbour.
+            await search.click();
+            await expect(page.getByTestId("quick-jump-input")).toBeVisible();
+            await page.keyboard.press("Escape");
+            await expect(page.getByTestId("quick-jump-input")).toBeHidden();
+
+            await user.click();
+            await expect(page.getByTestId("user-menu-identity")).toContainText("jean-baptiste.delacroix@eviden.com");
+            await page.keyboard.press("Escape");
+        }
     });
 
     for (const vp of LAPTOP_VIEWPORTS) {
