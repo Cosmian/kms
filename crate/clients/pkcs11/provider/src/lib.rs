@@ -25,7 +25,7 @@ use pkcs11_sys::{
 };
 
 use crate::{
-    kms_object::{get_kms_config, runtime},
+    kms_object::{block_on, get_kms_config, runtime},
     logging::initialize_logging,
 };
 
@@ -52,15 +52,14 @@ pub(crate) fn pin_to_access_token(
         );
         return Err(ModuleError::PinRequired);
     };
-    let login = runtime()
-        .map_err(ModuleError::from)?
-        .block_on(auth_verifier_login(
-            conf,
-            user,
-            password,
-            http.accept_invalid_certs,
-            None,
-        ));
+    let login = block_on(auth_verifier_login(
+        conf,
+        user,
+        password,
+        http.accept_invalid_certs,
+        None,
+    ))
+    .map_err(ModuleError::from)?;
     match login {
         Ok(AuthVerifierLoginStep::Authenticated(jwt)) => Ok(jwt),
         Ok(AuthVerifierLoginStep::TotpRequired) => {

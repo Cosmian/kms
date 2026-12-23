@@ -5,7 +5,7 @@ FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7de
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      libpam-pkcs11 pamtester faketime cmake gdb \
+      libpam-pkcs11 pamtester faketime cmake \
  && rm -rf /var/lib/apt/lists/*
 
 # The toolchain is the one of the image: do not let rustup fetch the components of rust-toolchain.toml.

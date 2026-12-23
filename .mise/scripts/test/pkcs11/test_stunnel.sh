@@ -120,22 +120,9 @@ EOF
 
 # stunnel runs against its own OpenSSL 3: drop the shell's OpenSSL library/module paths (they take
 # precedence over its RUNPATH) and give it only the pkcs11-provider configuration.
-# TODO: debug — remove before shipping (backtrace of the KMS-stopped segfault on CI)
-if [ "$(uname)" = "Linux" ] && ! command -v gdb >/dev/null 2>&1; then
-  sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gdb >/dev/null
-fi
-STUNNEL_ENV=(OPENSSL_CONF="${OPENSSL_CONF_FILE}")
-STUNNEL_GDB=()
-if command -v gdb >/dev/null 2>&1; then
-  # OPENSSL_CONF goes to stunnel only: gdb may link OpenSSL itself.
-  STUNNEL_ENV=()
-  STUNNEL_GDB=(gdb -q -batch -ex 'set pagination off' -ex 'handle SIGPIPE nostop noprint'
-    -ex "set environment OPENSSL_CONF=${OPENSSL_CONF_FILE}" -ex run -ex 'thread apply all bt 40' --args)
-fi
-PKCS11_PROVIDER_DEBUG="file:${STUNNEL_DIR}/provider.log" COSMIAN_PKCS11_LOGGING_LEVEL=debug \
-  COSMIAN_PKCS11_LOGGING_FOLDER="${STUNNEL_DIR}" \
-  env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u LD_PRELOAD -u OPENSSL_MODULES -u OPENSSL_CONF "${STUNNEL_ENV[@]}" \
-  "${STUNNEL_GDB[@]}" stunnel "${STUNNEL_CONF_FILE}" >"${STUNNEL_DIR}/stdout.log" 2>&1 &
+PKCS11_PROVIDER_DEBUG="file:${STUNNEL_DIR}/provider.log" COSMIAN_PKCS11_LOGGING_LEVEL=warn \
+  env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u LD_PRELOAD -u OPENSSL_MODULES OPENSSL_CONF="${OPENSSL_CONF_FILE}" \
+  stunnel "${STUNNEL_CONF_FILE}" >"${STUNNEL_DIR}/stdout.log" 2>&1 &
 STUNNEL_PID=$!
 wait_for_port 127.0.0.1 "${STUNNEL_PORT}" 30 || {
   cat "${STUNNEL_DIR}/stdout.log" "${STUNNEL_DIR}/stunnel.log" >&2 || true
@@ -165,13 +152,14 @@ if curl --silent --max-time 30 --cacert "${PKI_DIR}/stunnel-tls.crt" "https://lo
   echo "ERROR: stunnel completed a TLS handshake with the KMS stopped" >&2
   exit 1
 fi
-echo "OK: with the KMS stopped, the TLS handshake fails."
-# TODO: debug — remove before shipping
-sleep 3
-echo "--- stunnel/gdb output ---"
-cat "${STUNNEL_DIR}/stdout.log" || true
-echo "--- libcosmian_pkcs11 log (tail) ---"
-tail -n 60 "${STUNNEL_DIR}"/*.log 2>/dev/null | grep -v "decoder.c\|store.c\|ctx_status" || true
+# The refusal must come from the module, not from a crash: stunnel runs the PKCS#11 calls on its
+# per-connection threads, whose stack (64 KiB by default) the module must not overflow.
+if ! kill -0 "${STUNNEL_PID}" 2>/dev/null; then
+  cat "${STUNNEL_DIR}/stdout.log" >&2 || true
+  echo "ERROR: stunnel died during the TLS handshake with the KMS stopped" >&2
+  exit 1
+fi
+echo "OK: with the KMS stopped, the TLS handshake fails and stunnel keeps running."
 
 echo "========================================="
 echo "stunnel PKCS#11 TLS integration test passed!"

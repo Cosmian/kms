@@ -71,6 +71,28 @@ pub(crate) fn runtime() -> Pkcs11Result<&'static tokio::runtime::Runtime> {
     runtime_result(&RUNTIME)
 }
 
+/// Stack of the thread that drives each KMS request: hosts call PKCS#11 from threads whose
+/// stack they size (stunnel defaults to 64 KiB), too small to open an HTTP(S) connection.
+const KMS_REQUEST_STACK_SIZE: usize = 2 * 1024 * 1024;
+
+/// Runs `future` to completion on the shared runtime from a module-owned thread, so a KMS
+/// request never runs on the caller's stack. A panic in `future` resumes in the caller.
+pub(crate) fn block_on<F>(future: F) -> Pkcs11Result<F::Output>
+where
+    F: Future + Send,
+    F::Output: Send,
+{
+    let runtime = runtime()?;
+    std::thread::scope(|scope| {
+        let request = std::thread::Builder::new()
+            .stack_size(KMS_REQUEST_STACK_SIZE)
+            .spawn_scoped(scope, || runtime.block_on(future))?;
+        Ok(request
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+    })
+}
+
 fn runtime_result(
     result: &std::io::Result<tokio::runtime::Runtime>,
 ) -> Pkcs11Result<&tokio::runtime::Runtime> {
@@ -83,19 +105,18 @@ fn runtime_result(
 ///
 /// Falls back to `VENDOR_ID_COSMIAN` if the server doesn't report one.
 pub(crate) fn query_vendor_id(client: &KmsClient) -> Pkcs11Result<String> {
-    Ok(runtime()?
-        .block_on(async {
-            let request = Query {
-                query_function: Some(vec![QueryFunction::QueryServerInformation]),
-                ..Default::default()
-            };
-            client
-                .query(request)
-                .await
-                .ok()
-                .and_then(|resp| resp.vendor_identification)
-        })
-        .unwrap_or_else(|| VENDOR_ID_COSMIAN.to_owned()))
+    Ok(block_on(async {
+        let request = Query {
+            query_function: Some(vec![QueryFunction::QueryServerInformation]),
+            ..Default::default()
+        };
+        client
+            .query(request)
+            .await
+            .ok()
+            .and_then(|resp| resp.vendor_identification)
+    })?
+    .unwrap_or_else(|| VENDOR_ID_COSMIAN.to_owned()))
 }
 
 /// Write-once, read-many holder for sensitive key material.
@@ -170,7 +191,7 @@ pub(crate) fn locate_kms_objects(
     vendor_id: &str,
     tags: &[String],
 ) -> Pkcs11Result<Vec<String>> {
-    runtime()?.block_on(locate_kms_objects_async(kms_rest_client, vendor_id, tags))
+    block_on(locate_kms_objects_async(kms_rest_client, vendor_id, tags))?
 }
 
 pub(crate) async fn locate_kms_objects_async(
@@ -190,11 +211,11 @@ pub(crate) fn get_kms_secret_data_objects(
     vendor_id: &str,
     tags: &[String],
 ) -> Pkcs11Result<Vec<KmsObject>> {
-    runtime()?.block_on(get_kms_secret_data_objects_async(
+    block_on(get_kms_secret_data_objects_async(
         kms_rest_client,
         vendor_id,
         tags,
-    ))
+    ))?
 }
 
 /// Whether `error` is the server refusing to hand out one object (sensitive, non-extractable or
@@ -253,11 +274,11 @@ pub(crate) fn get_kms_certificate_objects(
     vendor_id: &str,
     tags: &[String],
 ) -> Pkcs11Result<Vec<KmsObject>> {
-    runtime()?.block_on(get_kms_certificate_objects_async(
+    block_on(get_kms_certificate_objects_async(
         kms_rest_client,
         vendor_id,
         tags,
-    ))
+    ))?
 }
 
 async fn get_kms_certificate_objects_async(
@@ -352,11 +373,11 @@ pub(crate) fn get_kms_disk_encryption_data_objects(
     vendor_id: &str,
     disk_encryption_tag: &str,
 ) -> Pkcs11Result<Vec<KmsObject>> {
-    runtime()?.block_on(get_kms_disk_encryption_data_objects_async(
+    block_on(get_kms_disk_encryption_data_objects_async(
         kms_rest_client,
         vendor_id,
         disk_encryption_tag,
-    ))
+    ))?
 }
 
 /// The label under which a disk-encryption key is exposed: the first user-visible tag.
@@ -430,11 +451,11 @@ pub(crate) fn get_kms_object(
     object_id_or_tags: &str,
     key_format_type: KeyFormatType,
 ) -> Pkcs11Result<KmsObject> {
-    runtime()?.block_on(get_kms_object_async(
+    block_on(get_kms_object_async(
         kms_client,
         object_id_or_tags,
         key_format_type,
-    ))
+    ))?
 }
 
 pub(crate) async fn get_kms_object_async(
@@ -508,7 +529,7 @@ pub(crate) fn kms_import_symmetric_key(
     label: Option<&str>,
     mac_usage: MacUsage,
 ) -> Pkcs11Result<KmsObject> {
-    runtime()?.block_on(kms_import_symmetric_key_async(
+    block_on(kms_import_symmetric_key_async(
         kms_rest_client,
         vendor_id,
         algorithm,
@@ -516,7 +537,7 @@ pub(crate) fn kms_import_symmetric_key(
         sensitive,
         label,
         mac_usage,
-    ))
+    ))?
 }
 
 /// Maximum number of bytes the KMS accepts in a single KMIP `RNGRetrieve` request.
@@ -525,7 +546,7 @@ const MAX_RNG_RETRIEVE_BYTES: usize = 64 * 1024;
 /// Fill `buf` with random bytes retrieved from the KMS (KMIP `RNGRetrieve`), splitting the
 /// request so that no single call exceeds the server limit.
 pub(crate) fn kms_generate_random(kms_rest_client: &KmsClient, buf: &mut [u8]) -> Pkcs11Result<()> {
-    runtime()?.block_on(kms_generate_random_async(kms_rest_client, buf))
+    block_on(kms_generate_random_async(kms_rest_client, buf))?
 }
 
 async fn kms_generate_random_async(
@@ -670,12 +691,12 @@ pub(crate) fn kms_import_object(
     label: &str,
     data: &[u8],
 ) -> Pkcs11Result<KmsObject> {
-    runtime()?.block_on(kms_import_object_async(
+    block_on(kms_import_object_async(
         kms_rest_client,
         vendor_id,
         label,
         data,
-    ))
+    ))?
 }
 
 pub(crate) async fn kms_import_object_async(
@@ -741,7 +762,7 @@ pub(crate) fn kms_revoke_object(
     kms_rest_client: &KmsClient,
     unique_identifier: &str,
 ) -> Pkcs11Result<()> {
-    runtime()?.block_on(kms_revoke_object_async(kms_rest_client, unique_identifier))
+    block_on(kms_revoke_object_async(kms_rest_client, unique_identifier))?
 }
 
 pub(crate) async fn kms_revoke_object_async(
@@ -767,7 +788,7 @@ pub(crate) fn kms_destroy_object(
     kms_rest_client: &KmsClient,
     unique_identifier: &str,
 ) -> Pkcs11Result<()> {
-    runtime()?.block_on(kms_destroy_object_async(kms_rest_client, unique_identifier))
+    block_on(kms_destroy_object_async(kms_rest_client, unique_identifier))?
 }
 
 pub(crate) async fn kms_destroy_object_async(
@@ -791,8 +812,7 @@ pub(crate) fn kms_encrypt(
     encrypt_ctx: &EncryptContext,
     data: Vec<u8>,
 ) -> Pkcs11Result<Vec<u8>> {
-    let mut output =
-        runtime()?.block_on(kms_encrypt_async(kms_rest_client, encrypt_ctx, data, false))?;
+    let mut output = block_on(kms_encrypt_async(kms_rest_client, encrypt_ctx, data, false))??;
     if matches!(encrypt_ctx.algorithm, EncryptionAlgorithm::AesGcm) {
         output.ciphertext.extend_from_slice(&output.tag);
     }
@@ -805,7 +825,7 @@ pub(crate) fn kms_encrypt_message(
     encrypt_ctx: &EncryptContext,
     data: Vec<u8>,
 ) -> Pkcs11Result<MessageEncryptionOutput> {
-    runtime()?.block_on(kms_encrypt_async(kms_rest_client, encrypt_ctx, data, true))
+    block_on(kms_encrypt_async(kms_rest_client, encrypt_ctx, data, true))?
 }
 
 async fn kms_encrypt_async(
@@ -890,7 +910,7 @@ pub(crate) fn kms_decrypt(
     decrypt_ctx: &DecryptContext,
     data: Vec<u8>,
 ) -> Pkcs11Result<Zeroizing<Vec<u8>>> {
-    runtime()?.block_on(kms_decrypt_async(kms_rest_client, decrypt_ctx, data))
+    block_on(kms_decrypt_async(kms_rest_client, decrypt_ctx, data))?
 }
 
 pub(crate) async fn kms_decrypt_async(
@@ -977,13 +997,13 @@ pub(crate) fn kms_sign(
     key_algorithm: KeyAlgorithm,
 ) -> Pkcs11Result<Vec<u8>> {
     let runtime_block_on = profiling::phase(SignPhase::RuntimeBlockOn);
-    let result = runtime()?.block_on(kms_sign_async(
+    let result = block_on(kms_sign_async(
         kms_rest_client,
         unique_identifier,
         algorithm,
         data,
         key_algorithm,
-    ));
+    ))?;
     drop(runtime_block_on);
     result
 }
@@ -1263,14 +1283,14 @@ pub(crate) fn kms_verify(
     signature: &[u8],
     key_algorithm: KeyAlgorithm,
 ) -> Pkcs11Result<()> {
-    runtime()?.block_on(kms_verify_async(
+    block_on(kms_verify_async(
         kms_rest_client,
         unique_identifier,
         algorithm,
         data,
         signature,
         key_algorithm,
-    ))
+    ))?
 }
 
 /// Verifies `signature` over `data` for the public key `unique_identifier`, via a KMIP
@@ -1353,7 +1373,7 @@ pub(crate) fn kms_mac(
         i_v_counter_nonce: iv.map(Into::into),
         ..Default::default()
     };
-    let response = runtime()?.block_on(kms_rest_client.mac(request))?;
+    let response = block_on(kms_rest_client.mac(request))??;
     let mac_data = response.mac_data.ok_or_else(|| {
         Pkcs11Error::ServerError("MAC response does not contain MAC data".to_owned())
     })?;
@@ -1392,7 +1412,7 @@ pub(crate) fn kms_mac_verify(
         init_indicator: None,
         final_indicator: None,
     };
-    let response = runtime()?.block_on(kms_rest_client.mac_verify(request))?;
+    let response = block_on(kms_rest_client.mac_verify(request))??;
     match response.validity_indicator {
         Some(ValidityIndicator::Valid) => Ok(()),
         Some(ValidityIndicator::Invalid | ValidityIndicator::Unknown) | None => {
@@ -1405,7 +1425,7 @@ pub(crate) fn get_kms_object_attributes(
     kms_client: &KmsClient,
     object_id: &str,
 ) -> Pkcs11Result<Attributes> {
-    runtime()?.block_on(get_kms_object_attributes_async(kms_client, object_id))
+    block_on(get_kms_object_attributes_async(kms_client, object_id))?
 }
 
 pub(crate) async fn get_kms_object_attributes_async(
@@ -1514,6 +1534,29 @@ mod tests {
         ] {
             assert!(!is_export_denial(&error), "{error} must surface");
         }
+    }
+
+    /// Hosts call PKCS#11 from threads whose stack they size (stunnel: 64 KiB). A KMS request
+    /// that has to open a connection, here to a closed port, must fail with an error on such a
+    /// thread instead of overflowing its stack (`SIGSEGV` in the host).
+    #[test]
+    fn kms_request_on_a_small_host_stack_fails_cleanly() {
+        let mut config = KmsClientConfig::default();
+        config.http_config.server_url = "http://127.0.0.1:1".to_owned();
+        let client = {
+            let _runtime = runtime().unwrap().enter();
+            KmsClient::new_with_config(config).unwrap()
+        };
+        let outcome = std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(move || kms_generate_random(&client, &mut [0_u8; 16]))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(
+            matches!(&outcome, Err(Pkcs11Error::KmsClientError(e)) if e.contains("127.0.0.1:1")),
+            "{outcome:?}"
+        );
     }
 
     #[test]
