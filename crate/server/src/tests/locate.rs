@@ -609,3 +609,107 @@ async fn test_locate_applies_due_lifecycle_transitions() -> KResult<()> {
     assert_eq!(stored.map(|owm| owm.state()), Some(State::Active));
     Ok(())
 }
+
+/// A batch-relative Unique Identifier (Integer or Enumeration) designates nothing in a Locate
+/// filter; the stores match Text Strings only, so it is refused instead of being ignored, which
+/// returned every object (KMIP 2.1 §6.1.28, #1680).
+#[tokio::test]
+async fn test_locate_refuses_a_batch_relative_unique_identifier() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::ErrorReason, kmip_2_1::kmip_types::UniqueIdentifierEnumeration,
+    };
+
+    let kms = crate::tests::test_utils::test_kms().await?;
+    let user = UserId::from("locate_relative_uid_user");
+    kms.create(
+        cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            ["relative_uid"],
+            false,
+            None,
+        )?,
+        &user,
+    )
+    .await?;
+    for uid in [
+        UniqueIdentifier::Integer(0),
+        UniqueIdentifier::Enumeration(UniqueIdentifierEnumeration::IDPlaceholder),
+    ] {
+        let result = kms
+            .locate(
+                Locate {
+                    attributes: Attributes {
+                        unique_identifier: Some(uid.clone()),
+                        ..Default::default()
+                    },
+                    ..Locate::default()
+                },
+                &user,
+            )
+            .await;
+        assert!(
+            matches!(
+                &result,
+                Err(crate::error::KmsError::Kmip21Error(ErrorReason::Feature_Not_Supported, msg))
+                    if msg.starts_with("Locate cannot filter on UniqueIdentifier")
+            ),
+            "{uid:?}: {result:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Paging applies to the filtered result: with `MaximumItems = 1` and `OffsetItems = 1`, the
+/// page holds the second match in descending creation order, never an object outside the filter.
+#[tokio::test]
+async fn test_locate_pages_through_a_filtered_result() -> KResult<()> {
+    let kms = crate::tests::test_utils::test_kms().await?;
+    let user = UserId::from("locate_filtered_page_user");
+    let run = uuid::Uuid::new_v4().to_string();
+    let create = |department: &str| {
+        let mut request =
+            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                ["filtered_page"],
+                false,
+                None,
+            )?;
+        request.attributes.add_vendor_attribute(VendorAttribute {
+            vendor_identification: "acme".to_owned(),
+            attribute_name: "department".to_owned(),
+            attribute_value: VendorAttributeValue::TextString(format!("{department}-{run}")),
+        });
+        KResult::Ok(request)
+    };
+    let older = kms
+        .create(create("finance")?, &user)
+        .await?
+        .unique_identifier;
+    kms.create(create("hr")?, &user).await?;
+    kms.create(create("finance")?, &user).await?;
+    let mut attributes = Attributes::default();
+    attributes.add_vendor_attribute(VendorAttribute {
+        vendor_identification: "acme".to_owned(),
+        attribute_name: "department".to_owned(),
+        attribute_value: VendorAttributeValue::TextString(format!("finance-{run}")),
+    });
+    let page = kms
+        .locate(
+            Locate {
+                attributes,
+                maximum_items: Some(1),
+                offset_items: Some(1),
+                ..Locate::default()
+            },
+            &user,
+        )
+        .await?;
+    assert_eq!(page.unique_identifier, Some(vec![older]));
+    Ok(())
+}

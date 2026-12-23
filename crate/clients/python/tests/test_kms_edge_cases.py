@@ -32,12 +32,14 @@ def call(method, *args, **kwargs):
 
 def test_chacha20_round_trip(client, tag, fips):
     async def scenario():
-        key = await client.create_symmetric_key(256, 'ChaCha20', tags=[tag])
         if fips:
-            # not FIPS-approved: the key is created but cannot be used
-            with pytest.raises(Exception):
-                await client.encrypt(b'chacha message', key)
+            # not FIPS-approved: the server refuses to create a key that could never be used
+            with pytest.raises(
+                Exception, match='ChaCha20 is not available in FIPS mode'
+            ):
+                await client.create_symmetric_key(256, 'ChaCha20', tags=[tag])
             return
+        key = await client.create_symmetric_key(256, 'ChaCha20', tags=[tag])
         encrypted = await client.encrypt(b'chacha message', key)
         # plain ChaCha20 (no Poly1305): no authentication tag
         assert encrypted.authenticated_encryption_tag() == b''
