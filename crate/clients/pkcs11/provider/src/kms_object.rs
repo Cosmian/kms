@@ -1595,7 +1595,9 @@ mod tests {
     /// Hosts call PKCS#11 from threads whose stack they size (stunnel's default: 64 KiB). A KMS
     /// request that has to open a connection, here to a closed port, must fail with an error on
     /// such a thread instead of overflowing its stack (`SIGSEGV` in the host): the calling
-    /// thread only waits for the task that runs the request.
+    /// thread only waits for the task that runs the request. Unix only: a 64 KiB Rust thread
+    /// overflows on Windows in debug builds before the request starts (CI run 51405003174).
+    #[cfg(unix)]
     #[test]
     fn kms_request_on_a_small_host_stack_fails_cleanly() {
         let mut config = KmsClientConfig::default();
