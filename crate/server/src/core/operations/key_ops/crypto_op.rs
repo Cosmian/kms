@@ -281,6 +281,17 @@ pub(crate) trait CryptoOpSpec {
         prefix: &str,
     ) -> impl Future<Output = KResult<Self::Response>> + Send;
 
+    /// Execute the operation via a crypto oracle on the resolved object `owm`, so that its
+    /// stored attributes can complete the request.
+    fn execute_oracle_with_object(
+        kms: &KMS,
+        request: &Self::Request,
+        owm: &ObjectWithMetadata,
+        prefix: &str,
+    ) -> impl Future<Output = KResult<Self::Response>> + Send {
+        Self::execute_oracle(kms, request, owm.id(), prefix)
+    }
+
     /// Execute one oracle member of a keyset walk without unauthenticated default fallbacks.
     fn execute_oracle_for_keyset(
         kms: &KMS,
@@ -288,7 +299,7 @@ pub(crate) trait CryptoOpSpec {
         owm: &ObjectWithMetadata,
         prefix: &str,
     ) -> impl Future<Output = KResult<Self::Response>> + Send {
-        Self::execute_oracle(kms, request, owm.id(), prefix)
+        Self::execute_oracle_with_object(kms, request, owm, prefix)
     }
 }
 
@@ -672,7 +683,7 @@ impl KMS {
         let result = if keyset_member {
             Op::execute_oracle_for_keyset(self, request, owm, prefix).await
         } else {
-            Op::execute_oracle(self, request, uid, prefix).await
+            Op::execute_oracle_with_object(self, request, owm, prefix).await
         };
         if let Some(metrics) = &self.metrics {
             let model =

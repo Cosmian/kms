@@ -1848,9 +1848,10 @@ fn js_to_cryptographic_parameters(
         let s_norm = s.trim().to_lowercase();
         let cp = match s_norm.as_str() {
             // RSA
+            // The server refuses any RSA signature padding other than PSS and PKCS1v15.
             "rsassapss" => CryptographicParameters {
                 cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
-                padding_method: Some(kmip_0::kmip_types::PaddingMethod::None),
+                padding_method: Some(kmip_0::kmip_types::PaddingMethod::PSS),
                 hashing_algorithm: None,
                 ..Default::default()
             },

@@ -1,0 +1,40 @@
+name = "Negative: Locate - unknown attribute"
+description = """
+Regression for #1680: a Locate filter on an attribute name that is not a KMIP attribute is refused with Invalid_Attribute.
+Before, the JSON decoder dropped the unknown name and the Locate returned every object, although KMIP 2.1 §6.1.28 says
+returned objects SHALL match all of the attributes in the request. A known attribute (PKCS12FriendlyName) still filters.
+The unknown name cannot be encoded as binary TTLV, so the refused requests are sent raw to /kmip/2_1 and /kmip.
+"""
+
+[[steps]]
+operation = "Create (PKCS12FriendlyName = locate-unknown-attribute-1680)"
+request = "step1_create.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "RawHttp"
+request = "step2_locate_unknown_kmip_2_1.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute"
+assert_error_contains = "Locate cannot filter on unknown attribute NotAKmipAttribute"
+
+[[steps]]
+operation = "RawHttp"
+request = "step3_locate_unknown_kmip.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute"
+assert_error_contains = "Locate cannot filter on unknown attribute NotAKmipAttribute"
+
+[[steps]]
+operation = "Locate (PKCS12FriendlyName)"
+request = "step4_locate_known.json"
+assert_success = true
+[steps.assert_any_field]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy.json"
+assert_success = true

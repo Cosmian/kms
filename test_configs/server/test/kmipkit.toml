@@ -1,0 +1,44 @@
+# Test KMS server for the KMIPKit verification battery (`mise run test:interop:kmipkit`):
+# KMIP socket server and HTTPS, both with mutual client-certificate authentication, the KMIPKit
+# client identity `kmipkit` as Crypto Officer, and KMIP Profiles 2.1 tag and enumeration names in
+# `/kmip` JSON responses (`[kmip] json_spec_names = true`).
+# Bound to HTTPS port 12160 and KMIP socket port 12161 on 127.0.0.1.
+# Loaded by .mise/tasks/test/interop/kmipkit, which overrides the ports, the data paths and the
+# certificate paths (KMIPKit generates its own PKI with verifications/cosmian/certs.sh).
+# Cert/key paths are relative to the repository root.
+
+default_username = "admin"
+
+[http]
+hostname = "127.0.0.1"
+port = 12160
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms_test_kmipkit"
+clear_database = true
+
+[workspace]
+root_data_path = "/tmp/kms_test_workspace_kmipkit"
+tmp_path = "/tmp"
+
+[tls]
+tls_cert_file = "test_data/certificates/client_server/server/kmserver.acme.com.crt"
+tls_key_file = "test_data/certificates/client_server/server/kmserver.acme.com.key"
+clients_ca_cert_file = "test_data/certificates/client_server/ca/ca.crt"
+
+[roles]
+crypto_officer_users = ["kmipkit"]
+crypto_officer_require_ceremony = false
+
+[socket_server]
+socket_server_start = true
+socket_server_port = 12161
+socket_server_hostname = "127.0.0.1"
+
+[kmip]
+json_spec_names = true
+
+[logging]
+rust_log = "warn,cosmian_kms_server=info"
+ansi_colors = false
