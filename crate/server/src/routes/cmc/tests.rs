@@ -21,6 +21,7 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             extra::{VENDOR_ATTR_X509_EXTENSION, tagging::VENDOR_ID_COSMIAN},
             kmip_attributes::Attributes,
+            kmip_objects::ObjectType,
             kmip_operations::Certify,
             kmip_types::{
                 CertificateAttributes, CryptographicAlgorithm, UniqueIdentifier, VendorAttribute,
@@ -32,23 +33,28 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_interfaces::ObjectHandle,
 };
 use openssl::{
-    asn1::{Asn1Object, Asn1Time},
+    asn1::{Asn1Object, Asn1OctetString, Asn1Time},
     bn::BigNum,
     hash::MessageDigest,
     pkey::{PKey, Private},
     rsa::Rsa,
     sign::Signer,
-    x509::{X509, X509NameBuilder, X509Req},
+    stack::Stack,
+    x509::{
+        X509, X509Extension, X509NameBuilder, X509Req,
+        extension::{BasicConstraints, KeyUsage},
+    },
 };
 use x509_parser::asn1_rs::{Any, FromDer};
 
 use super::cmc_post;
 use crate::{
-    config::{ClapConfig, CmcConfig},
+    config::{ClapConfig, CmcConfig, RsaKeySize},
     core::{
         KMS,
         certificate::{find_ca_issued_certificates, retrieve_issuer_private_key_and_certificate},
         operations::{
+            certify::template::{CertTemplate, ENROLLED_CERTIFICATE_POLICY_OID},
             cmc::{CmcBody, CmcOutcome, cmc_process},
             disable_key::{KeyDisableRequest, set_keys_disabled},
         },
@@ -145,10 +151,27 @@ fn name(cn: &str) -> openssl::x509::X509Name {
 
 /// A PKCS#10 request for `key`, signed by `signing_key`.
 fn pkcs10(cn: &str, key: &PKey<Private>, signing_key: &PKey<Private>) -> Vec<u8> {
+    pkcs10_with(cn, key, signing_key, Vec::new())
+}
+
+/// A PKCS#10 request for `key`, signed by `signing_key`, requesting `extensions`.
+fn pkcs10_with(
+    cn: &str,
+    key: &PKey<Private>,
+    signing_key: &PKey<Private>,
+    extensions: Vec<X509Extension>,
+) -> Vec<u8> {
     let mut b = X509Req::builder().unwrap();
     b.set_version(0).unwrap();
     b.set_subject_name(&name(cn)).unwrap();
     b.set_pubkey(key).unwrap();
+    if !extensions.is_empty() {
+        let mut stack = Stack::new().unwrap();
+        for extension in extensions {
+            stack.push(extension).unwrap();
+        }
+        b.add_extensions(&stack).unwrap();
+    }
     b.sign(signing_key, MessageDigest::sha256()).unwrap();
     b.build().to_der().unwrap()
 }
@@ -183,12 +206,44 @@ fn crm(message: &[u8]) -> Vec<u8> {
 // ── Fixture ──────────────────────────────────────────────────────────────────
 
 fn config(enabled: bool) -> ClapConfig {
+    config_with(
+        enabled,
+        CertTemplate {
+            allow_any_identity: true,
+            ..CertTemplate::default()
+        },
+    )
+}
+
+/// A configuration whose CMC requests are issued under `template`.
+fn config_with(enabled: bool, template: CertTemplate) -> ClapConfig {
     let mut conf = https_clap_config();
+    conf.templates.insert("cmc".to_owned(), template);
     conf.cmc = CmcConfig {
         enabled,
         ca_uid: Some(CA_UID.to_owned()),
+        template: Some("cmc".to_owned()),
     };
     conf
+}
+
+fn template(kms: &KMS) -> &CertTemplate {
+    kms.params
+        .cmc
+        .template
+        .as_ref()
+        .expect("the CMC template is configured")
+}
+
+/// The public keys `user` owns.
+async fn public_keys_of(kms: &KMS, user: &UserId) -> KResult<usize> {
+    Ok(kms
+        .database
+        .find(None, None, user, true, kms.vendor_id())
+        .await?
+        .into_iter()
+        .filter(|(_, _, attributes)| attributes.object_type == Some(ObjectType::PublicKey))
+        .count())
 }
 
 async fn make_kms(conf: ClapConfig) -> KResult<(Arc<KMS>, X509)> {
@@ -813,6 +868,161 @@ async fn a_crmf_template_with_extensions_is_refused() -> KResult<()> {
 }
 
 #[tokio::test]
+async fn a_pkcs10_gets_only_what_the_template_allows() -> KResult<()> {
+    let (kms, ca) = make_kms(config(true)).await?;
+    let app = app!(kms);
+    let client = Client::new(&ca);
+    let key = rsa_key();
+    // a CA certificate is refused, bare or in a Full PKI Request, and nothing is issued
+    let requests = || -> Vec<(&str, X509Extension)> {
+        vec![
+            (
+                "CA:TRUE",
+                BasicConstraints::new().critical().ca().build().unwrap(),
+            ),
+            (
+                "keyCertSign",
+                KeyUsage::new()
+                    .critical()
+                    .key_cert_sign()
+                    .crl_sign()
+                    .build()
+                    .unwrap(),
+            ),
+            (
+                "nameConstraints",
+                X509Extension::new_from_der(
+                    &Asn1Object::from_str("2.5.29.30").unwrap(),
+                    true,
+                    &Asn1OctetString::new_from_bytes(&[0x30, 0x00]).unwrap(),
+                )
+                .unwrap(),
+            ),
+        ]
+    };
+    for (what, extension) in requests() {
+        let csr = pkcs10_with("would-be-ca", &key, &key, vec![extension]);
+        for (content_type, der, body_part_id) in [
+            (PKCS10_CONTENT_TYPE, csr.clone(), 1),
+            (CONTENT_TYPE, client.full(&[], &[tcr(4, &csr)]), 4),
+        ] {
+            let (status, response_type, body) = post_cmc!(app, content_type, der);
+            assert_eq!(status, StatusCode::OK);
+            assert!(response_type.contains("CMC-response"), "{what}");
+            let (content, certs) = client.read_response(&body);
+            assert_eq!(
+                parse_response(&content).0,
+                vec![Status {
+                    code: 2,
+                    body_part_ids: vec![body_part_id],
+                    fail_info: Some(2)
+                }],
+                "{what}: failed, badRequest"
+            );
+            assert_eq!(certs.len(), 1, "only the CA certificate: nothing issued");
+        }
+    }
+    // an end-entity request is issued with the template EKU and the enrolled-certificate policy
+    let csr = pkcs10_with(
+        "leaf",
+        &key,
+        &key,
+        vec![KeyUsage::new().critical().digital_signature().build()?],
+    );
+    let (status, _, body) = post_cmc!(app, PKCS10_CONTENT_TYPE, csr);
+    assert_eq!(status, StatusCode::OK);
+    let cert = issued(&client.read_certs_only(&body), "leaf");
+    std::fs::write(client.dir.path().join("leaf.pem"), cert.to_pem()?).unwrap();
+    let (ok, text) = openssl(
+        client.dir.path(),
+        &["x509", "-in", "leaf.pem", "-noout", "-text"],
+    );
+    assert!(ok, "{text}");
+    assert!(!text.contains("CA:TRUE"), "{text}");
+    assert!(text.contains("TLS Web Client Authentication"), "{text}");
+    assert!(text.contains(ENROLLED_CERTIFICATE_POLICY_OID), "{text}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_crmf_request_is_checked_against_the_template() -> KResult<()> {
+    let (kms, ca) = make_kms(config_with(
+        true,
+        CertTemplate {
+            subject_cn_regex: Some("dev-[0-9]+".to_owned()),
+            ..CertTemplate::default()
+        },
+    ))
+    .await?;
+    let app = app!(kms);
+    let client = Client::new(&ca);
+    let key = rsa_key();
+    let caller = owner(&kms);
+    let keys = public_keys_of(&kms, &caller).await?;
+    let message = crmf("not-a-device", &key, &key, None);
+    let (_, _, body) = post_cmc!(app, CONTENT_TYPE, client.full(&[], &[crm(&message)]));
+    let (content, certs) = client.read_response(&body);
+    assert_eq!(
+        parse_response(&content).0,
+        vec![Status {
+            code: 2,
+            body_part_ids: vec![1],
+            fail_info: Some(2)
+        }]
+    );
+    assert_eq!(certs.len(), 1, "only the CA certificate: nothing issued");
+    assert_eq!(
+        public_keys_of(&kms, &caller).await?,
+        keys,
+        "a refused key is not registered"
+    );
+    let message = crmf("dev-1", &key, &key, None);
+    let (_, _, body) = post_cmc!(app, CONTENT_TYPE, client.full(&[], &[crm(&message)]));
+    let (content, certs) = client.read_response(&body);
+    assert_eq!(parse_response(&content).0[0].code, 0);
+    let cert = issued(&certs, "dev-1");
+    let policies = cert
+        .to_text()?
+        .windows(ENROLLED_CERTIFICATE_POLICY_OID.len())
+        .any(|w| w == ENROLLED_CERTIFICATE_POLICY_OID.as_bytes());
+    assert!(policies, "the enrolled-certificate policy is set");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_crmf_key_refused_by_certify_is_not_left_behind() -> KResult<()> {
+    // Certify refuses RSA-2048 subject keys; the CMC template does not
+    let mut conf = config(true);
+    conf.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+    conf.kmip_policy.allowlists.rsa_key_sizes = Some(vec![RsaKeySize::Rsa3072]);
+    let (kms, ca) = make_kms(conf).await?;
+    let app = app!(kms);
+    let client = Client::new(&ca);
+    let key = rsa_key();
+    let caller = owner(&kms);
+    let keys = public_keys_of(&kms, &caller).await?;
+    let message = crmf("too-short", &key, &key, None);
+    let (status, _, body) = post_cmc!(app, CONTENT_TYPE, client.full(&[], &[crm(&message)]));
+    assert_eq!(status, StatusCode::OK);
+    let (content, certs) = client.read_response(&body);
+    assert_eq!(
+        parse_response(&content).0,
+        vec![Status {
+            code: 2,
+            body_part_ids: vec![1],
+            fail_info: Some(2)
+        }]
+    );
+    assert_eq!(certs.len(), 1, "only the CA certificate: nothing issued");
+    assert_eq!(
+        public_keys_of(&kms, &caller).await?,
+        keys,
+        "the registered key is deleted"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_tampered_or_malformed_request_is_a_400() -> KResult<()> {
     let (kms, ca) = make_kms(config(true)).await?;
     let app = app!(kms);
@@ -1001,6 +1211,7 @@ async fn a_caller_without_the_certify_right_on_the_ca_is_refused() -> KResult<()
     let denied = Box::pin(cmc_process(
         &kms,
         CA_UID,
+        template(&kms),
         CmcBody::SignedData(&der),
         &mallory,
     ))
@@ -1008,7 +1219,7 @@ async fn a_caller_without_the_certify_right_on_the_ca_is_refused() -> KResult<()
     assert!(denied.is_err(), "{denied:?}");
     // a garbage body learns nothing more than a valid one: the refusal comes first
     for garbage in [CmcBody::SignedData(b"garbage"), CmcBody::Pkcs10(b"garbage")] {
-        let denied = Box::pin(cmc_process(&kms, CA_UID, garbage, &mallory)).await;
+        let denied = Box::pin(cmc_process(&kms, CA_UID, template(&kms), garbage, &mallory)).await;
         assert!(denied.is_err(), "{denied:?}");
     }
     // once granted, the same request is processed
@@ -1016,6 +1227,7 @@ async fn a_caller_without_the_certify_right_on_the_ca_is_refused() -> KResult<()
     let outcome = Box::pin(cmc_process(
         &kms,
         CA_UID,
+        template(&kms),
         CmcBody::SignedData(&der),
         &mallory,
     ))
@@ -1050,6 +1262,7 @@ async fn a_disabled_ca_key_is_refused() -> KResult<()> {
     let refused = Box::pin(cmc_process(
         &kms,
         CA_UID,
+        template(&kms),
         CmcBody::SignedData(&der),
         &owner(&kms),
     ))
@@ -1062,6 +1275,7 @@ async fn a_disabled_ca_key_is_refused() -> KResult<()> {
     let outcome = Box::pin(cmc_process(
         &kms,
         CA_UID,
+        template(&kms),
         CmcBody::SignedData(&der),
         &owner(&kms),
     ))
@@ -1176,6 +1390,7 @@ async fn a_revoke_request_revokes_what_the_caller_may_revoke() -> KResult<()> {
     let outcome = Box::pin(cmc_process(
         &kms,
         CA_UID,
+        template(&kms),
         CmcBody::SignedData(&client.full(
             &[control(
                 1,

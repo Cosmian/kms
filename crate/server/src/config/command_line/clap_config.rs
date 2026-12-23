@@ -516,8 +516,8 @@ pub struct ClapConfig {
     #[serde(default)]
     pub cmc: CmcConfig,
 
-    /// Certificate templates (`[templates.<name>]`) selectable by `est_template` /
-    /// `scep_template`. TOML-only: nested map configuration has no flat CLI surface.
+    /// Certificate templates (`[templates.<name>]`) selectable by `est_template`,
+    /// `scep_template` and `cmc_template`. TOML-only: nested map configuration has no flat CLI surface.
     #[clap(skip)]
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub templates: HashMap<String, CertTemplate>,

@@ -20,8 +20,9 @@
 //! verify: answering `400` is a deliberate deviation.
 //!
 //! The endpoint sits in the default scope: callers authenticate like for any KMS request and
-//! need the `certify` right on the CA certificate (`cmc_ca_uid`) and its private key. The route
-//! answers 404 unless `cmc_enabled = true`. The cryptography and the issuance are in
+//! need the `certify` right on the CA certificate (`cmc_ca_uid`) and its private key; requests
+//! are issued under the `cmc_template` policy. The route answers 404 unless
+//! `cmc_enabled = true`. The cryptography and the issuance are in
 //! [`crate::core::operations::cmc`].
 
 #[cfg(test)]
@@ -83,7 +84,9 @@ pub(crate) async fn cmc_post(
     payload: Payload,
 ) -> KResult<HttpResponse> {
     let cmc = &kms.params.cmc;
-    let (true, Some(ca_uid)) = (cmc.enabled, cmc.ca_uid.as_deref()) else {
+    let (true, Some(ca_uid), Some(template)) =
+        (cmc.enabled, cmc.ca_uid.as_deref(), cmc.template.as_ref())
+    else {
         return Ok(HttpResponse::NotFound().finish());
     };
     let pkcs10 = req.content_type().eq_ignore_ascii_case(PKCS10_MEDIA_TYPE);
@@ -102,7 +105,7 @@ pub(crate) async fn cmc_post(
     } else {
         CmcBody::SignedData(&body)
     };
-    let outcome = Box::pin(cmc_process(&kms, ca_uid, request, &user)).await?;
+    let outcome = Box::pin(cmc_process(&kms, ca_uid, template, request, &user)).await?;
     let (der, content_type) = match outcome {
         CmcOutcome::Malformed => {
             return Ok(HttpResponse::BadRequest()

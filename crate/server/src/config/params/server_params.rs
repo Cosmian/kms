@@ -277,6 +277,9 @@ pub struct CmcParams {
 
     /// UID of the CA certificate that issues the certificates and signs the responses.
     pub ca_uid: Option<String>,
+
+    /// Validated certificate template applied to every CMC certification request.
+    pub template: Option<CertTemplate>,
 }
 
 /// Where a server with no authentication method may bind.
@@ -945,6 +948,7 @@ impl ServerParams {
             };
         let est_template = resolve_template("est_template", conf.est.template.as_deref())?;
         let scep_template = resolve_template("scep_template", conf.scep.template.as_deref())?;
+        let cmc_template = resolve_template("cmc_template", conf.cmc.template.as_deref())?;
         // A shared enrollment secret is an online-guessable credential: refuse empty or very
         // short ones (lockout and the optional rate limiter slow guessing down, they do not
         // make a weak secret safe).
@@ -1061,6 +1065,13 @@ impl ServerParams {
             return Err(KmsError::ServerError(
                 "cmc_enabled = true requires cmc_ca_uid (the CA certificate that issues the \
                  certificates)"
+                    .to_owned(),
+            ));
+        }
+        if conf.cmc.enabled && cmc_template.is_none() {
+            return Err(KmsError::ServerError(
+                "cmc_enabled = true requires cmc_template: a [templates.<name>] section that \
+                 sets subject_cn_regex (or allow_any_identity = true)"
                     .to_owned(),
             ));
         }
@@ -1410,6 +1421,7 @@ impl ServerParams {
             cmc: CmcParams {
                 enabled: conf.cmc.enabled,
                 ca_uid: conf.cmc.ca_uid,
+                template: cmc_template,
             },
         };
 
@@ -2051,10 +2063,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, HashingAlgorithm,
-        PaddingMethod, ServerParams, ensure_svid_providers_have_audience, issuers_without_audience,
-        normalized_pg_authority, parse_hsm_transport_key, parse_kek_wrapping_algorithm,
-        parse_previous_kek, resolve_kv_mount,
+        AuditBackendParams, BlockCipherMode, CertTemplate, CryptographicAlgorithm,
+        HashingAlgorithm, PaddingMethod, ServerParams, ensure_svid_providers_have_audience,
+        issuers_without_audience, normalized_pg_authority, parse_hsm_transport_key,
+        parse_kek_wrapping_algorithm, parse_previous_kek, resolve_kv_mount,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -2129,32 +2141,58 @@ mod tests {
         );
     }
 
-    /// `cmc_enabled = true` needs the issuing CA: an absent or empty `cmc_ca_uid` is refused.
+    /// `cmc_enabled = true` needs the issuing CA and an existing issuance template: an absent
+    /// or empty `cmc_ca_uid`, an absent `cmc_template` or one naming no section is refused.
     #[test]
-    fn cmc_enabled_requires_a_ca_uid() {
-        for ca_uid in [None, Some(String::new())] {
-            let tmp = TempDir::new().unwrap();
-            let mut conf = minimal_config(&tmp);
+    fn cmc_enabled_requires_a_ca_uid_and_a_template() {
+        let cmc_conf = |tmp: &TempDir, ca_uid: Option<String>, template: Option<&str>| {
+            let mut conf = minimal_config(tmp);
+            conf.templates.insert(
+                "cmc".to_owned(),
+                CertTemplate {
+                    allow_any_identity: true,
+                    ..CertTemplate::default()
+                },
+            );
             conf.cmc = crate::config::CmcConfig {
                 enabled: true,
                 ca_uid,
+                template: template.map(str::to_owned),
             };
-            let err = ServerParams::try_from(conf).expect_err("CMC without a CA must be refused");
-            assert!(
-                err.to_string()
-                    .contains("cmc_enabled = true requires cmc_ca_uid"),
-                "{err}"
-            );
+            conf
+        };
+        for (ca_uid, template, expected) in [
+            (None, Some("cmc"), "cmc_enabled = true requires cmc_ca_uid"),
+            (
+                Some(String::new()),
+                Some("cmc"),
+                "cmc_enabled = true requires cmc_ca_uid",
+            ),
+            (
+                Some("ca".to_owned()),
+                None,
+                "cmc_enabled = true requires cmc_template",
+            ),
+            (
+                Some("ca".to_owned()),
+                Some("other"),
+                "cmc_template = \"other\" does not match any [templates.other] section",
+            ),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let err = ServerParams::try_from(cmc_conf(&tmp, ca_uid, template))
+                .expect_err("an incomplete CMC configuration must be refused");
+            assert!(err.to_string().contains(expected), "{err}");
         }
         let tmp = TempDir::new().unwrap();
-        let mut conf = minimal_config(&tmp);
-        conf.cmc = crate::config::CmcConfig {
-            enabled: true,
-            ca_uid: Some("ca".to_owned()),
-        };
-        let params = ServerParams::try_from(conf).expect("a CA uid is enough");
+        let params = ServerParams::try_from(cmc_conf(&tmp, Some("ca".to_owned()), Some("cmc")))
+            .expect("a CA uid and a template are enough");
         assert!(params.cmc.enabled);
         assert_eq!(params.cmc.ca_uid.as_deref(), Some("ca"));
+        assert_eq!(
+            params.cmc.template.map(|template| template.name).as_deref(),
+            Some("cmc")
+        );
     }
 
     /// When `kms_public_url` is set and `cors_allowed_origins` is absent, the

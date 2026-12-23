@@ -3947,7 +3947,8 @@ paths:
         HTTP binding: RFC 5273 §4), or a Simple PKI Request (a PKCS#10 request, RFC 5272 §3.1),
         sent bare as `application/pkcs10` or wrapped in a `SignedData` of content type `id-data`,
         and issues the certificates it asks for through the KMIP `Certify` operation, signed by
-        the CA `cmc_ca_uid`. A Full PKI Request carries PKCS#10 or CRMF (`CertReqMsg`) requests
+        the CA `cmc_ca_uid`, under the `cmc_template` certificate template (key, subject, SAN and
+        extension policy). A Full PKI Request carries PKCS#10 or CRMF (`CertReqMsg`) requests
         whose proof of possession is verified; a CRMF key must prove possession with a signature.
         A `RevokeRequest` control revokes a certificate the CA issued. The response is a Full PKI
         Response (`smime-type=CMC-response`) signed by the CA, or, for a Simple PKI Request, a

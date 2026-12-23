@@ -1,7 +1,7 @@
 //! Per-endpoint certificate templates.
 //!
 //! A [`CertTemplate`] constrains what a CSR submitted through an automated enrollment
-//! protocol (EST RFC 7030, SCEP RFC 8894) may obtain: key type and size, Extended Key
+//! protocol (EST RFC 7030, SCEP RFC 8894, CMC RFC 5272) may obtain: key type and size, Extended Key
 //! Usages, Subject / SAN patterns and validity. `certify()` itself forwards a CSR as-is,
 //! so these checks MUST run before the `Certify` request is built.
 
@@ -11,8 +11,8 @@ use cosmian_kms_server_database::reexport::{
 };
 use openssl::{
     nid::Nid,
-    pkey::{Id, PKey, Public},
-    x509::X509Req,
+    pkey::{HasPublic, Id, PKeyRef},
+    x509::{X509NameRef, X509Req},
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -409,12 +409,12 @@ impl CertTemplate {
         check_requested_extensions(&csr_der)?;
         let requests = parse_csr_requests(&csr_der)?;
         self.check_ekus(requests.ekus.as_deref())?;
-        self.check_subject(csr)?;
+        self.check_subject(csr.subject_name())?;
         self.check_sans(&requests)?;
         Ok(requests)
     }
 
-    fn check_public_key(&self, public_key: &PKey<Public>) -> KResult<()> {
+    fn check_public_key<T: HasPublic>(&self, public_key: &PKeyRef<T>) -> KResult<()> {
         match public_key.id() {
             Id::RSA => {
                 let bits = public_key.bits();
@@ -471,12 +471,12 @@ impl CertTemplate {
         Ok(())
     }
 
-    fn check_subject(&self, csr: &X509Req) -> KResult<()> {
+    fn check_subject(&self, subject: &X509NameRef) -> KResult<()> {
         if !self.allow_any_identity {
             // Attributes that relying parties map to a person or an account are not a device
             // identity: refuse them unless the template opts in.
             for nid in [Nid::SERIALNUMBER, Nid::USERID, Nid::PKCS9_EMAILADDRESS] {
-                if csr.subject_name().entries_by_nid(nid).next().is_some() {
+                if subject.entries_by_nid(nid).next().is_some() {
                     return Err(invalid(format!(
                         "subject attribute {} is not allowed by the template",
                         nid.short_name()?
@@ -489,7 +489,7 @@ impl CertTemplate {
         };
         let re = anchored(pattern)?;
         let mut seen = false;
-        for entry in csr.subject_name().entries_by_nid(Nid::COMMONNAME) {
+        for entry in subject.entries_by_nid(Nid::COMMONNAME) {
             seen = true;
             let cn = entry
                 .data()
@@ -553,6 +553,32 @@ impl CertTemplate {
         attributes: &mut Attributes,
     ) -> KResult<()> {
         let requests = self.validate_csr(csr)?;
+        self.set_issuance_controls(requests.ekus.is_none(), vendor_id, attributes)
+    }
+
+    /// Validate a request for `public_key` under `subject` that carries no extension (a CRMF
+    /// template: its extensions are refused before), then write the issuance controls as
+    /// [`Self::apply`] does. The proof of possession is the caller's.
+    pub(crate) fn apply_to_key<T: HasPublic>(
+        &self,
+        public_key: &PKeyRef<T>,
+        subject: &X509NameRef,
+        vendor_id: &str,
+        attributes: &mut Attributes,
+    ) -> KResult<()> {
+        self.check_public_key(public_key)?;
+        self.check_subject(subject)?;
+        self.set_issuance_controls(true, vendor_id, attributes)
+    }
+
+    /// The template validity, the enrolled-certificate marker policy and, when `inject_ekus`,
+    /// the template EKUs.
+    fn set_issuance_controls(
+        &self,
+        inject_ekus: bool,
+        vendor_id: &str,
+        attributes: &mut Attributes,
+    ) -> KResult<()> {
         let days = i32::try_from(self.default_validity_days.min(self.max_validity_days))
             .map_err(|e| invalid(format!("validity out of range: {e}")))?;
         attributes.set_requested_validity_days(vendor_id, days);
@@ -562,7 +588,7 @@ impl CertTemplate {
         // certificatePolicies (`ALLOWED_CSR_EXTENSIONS`), so only the server sets it.
         let mut extensions =
             format!("[v3_ca]\ncertificatePolicies={ENROLLED_CERTIFICATE_POLICY_OID}\n");
-        if requests.ekus.is_none() {
+        if inject_ekus {
             let oids = self
                 .allowed_ekus
                 .iter()
@@ -580,7 +606,7 @@ mod tests {
     use openssl::{
         ec::{EcGroup, EcKey},
         hash::MessageDigest,
-        pkey::Private,
+        pkey::{PKey, Private},
         rsa::Rsa,
         stack::Stack,
         x509::{X509NameBuilder, X509Req, extension::ExtendedKeyUsage},

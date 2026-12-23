@@ -1421,6 +1421,14 @@ Options:
           CMC and the CMC responses. Its private key must be linked to the certificate and held by
           the KMS (not a non-extractable HSM key). Must be set when `cmc_enabled = true`.
 
+      --cmc-template <CMC_TEMPLATE>
+          Name of the `[templates.<name>]` section whose issuance policy (key type and size,
+          EKU, Subject/SAN patterns, validity) is enforced on every CMC certification request.
+
+          Required when `cmc_enabled = true`. A PKCS#10 request may only ask for the extensions
+          the template allows (no CA certificate), and every issued certificate carries the
+          enrolled-certificate policy: it is never accepted as a KMS user.
+
   -h, --help
           Print help (see a summary with '-h')
 

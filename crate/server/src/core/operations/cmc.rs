@@ -5,6 +5,9 @@
 //! authenticated caller: the caller needs the same roles and rights, and the same checks apply
 //! (issuer `certify` right, algorithm policy, the `create` right), plus the kill-switch on the
 //! CA. The CA configured in `[cmc]` is the issuer of every certificate and signs the response.
+//! Every certification request goes through the `cmc_template` issuance policy first: unlike a
+//! plain `Certify`, a PKCS#10 request cannot obtain a CA certificate or an extension the
+//! template does not allow.
 //!
 //! What the CMC layer adds is the proof of possession of each certification request (see
 //! [`cosmian_kms_crypto::openssl::cmc`]); the identity of the requester is the authenticated
@@ -48,12 +51,12 @@ use cosmian_logger::{debug, warn};
 use openssl::{
     nid::Nid,
     pkey::{PKey, Private},
-    x509::X509,
+    x509::{X509, X509Name, X509Req},
 };
-use x509_parser::{prelude::FromDer, x509::X509Name};
+use x509_parser::prelude::FromDer;
 
 use super::{
-    certify::certify,
+    certify::{certify, template::CertTemplate},
     check_role_permission,
     cms::{enforce_sign_policy, enforce_verify_policy},
     revoke::revoke_operation,
@@ -150,7 +153,8 @@ fn refusal(error: &KmsError) -> Rejection {
     }
 }
 
-/// Process the CMC request `request` for `user`.
+/// Process the CMC request `request` for `user`; certification requests are issued by the CA
+/// `ca_uid` under `template`.
 ///
 /// The CA `ca_uid` is loaded first, which requires the `certify` right on it: a caller without it
 /// learns nothing about the request.
@@ -161,6 +165,7 @@ fn refusal(error: &KmsError) -> Rejection {
 pub(crate) async fn cmc_process(
     kms: &KMS,
     ca_uid: &str,
+    template: &CertTemplate,
     request: CmcBody<'_>,
     user: &UserId,
 ) -> KResult<CmcOutcome> {
@@ -215,7 +220,7 @@ pub(crate) async fn cmc_process(
             // RFC 5272 §3.1: a Simple PKI Request is answered by a Simple PKI Response on
             // success, a Full PKI Response on failure
             let outcome = match verified_pkcs10(&csr) {
-                Ok(csr) => issue(kms, ca_uid, &VerifiedRequest::Pkcs10(csr), user).await,
+                Ok(csr) => issue(kms, ca_uid, template, &VerifiedRequest::Pkcs10(csr), user).await,
                 Err(rejection) => Err(rejection),
             };
             match outcome {
@@ -305,7 +310,7 @@ pub(crate) async fn cmc_process(
                 } else {
                     for tagged in &data.requests {
                         let outcome = match certification_request(&tagged.certification) {
-                            Ok(verified) => issue(kms, ca_uid, &verified, user).await,
+                            Ok(verified) => issue(kms, ca_uid, template, &verified, user).await,
                             Err(rejection) => Err(rejection),
                         };
                         body.statuses.push(match outcome {
@@ -366,8 +371,8 @@ fn subject_attributes(name_der: &[u8]) -> Result<CertificateAttributes, Rejectio
         fail_info: FAIL_BAD_REQUEST,
         reason: reason.to_owned(),
     };
-    let (rest, name) =
-        X509Name::from_der(name_der).map_err(|e| bad(&format!("unreadable subject: {e}")))?;
+    let (rest, name) = x509_parser::x509::X509Name::from_der(name_der)
+        .map_err(|e| bad(&format!("unreadable subject: {e}")))?;
     if !rest.is_empty() {
         return Err(bad("trailing bytes after the subject"));
     }
@@ -402,13 +407,16 @@ fn subject_attributes(name_der: &[u8]) -> Result<CertificateAttributes, Rejectio
     Ok(attributes)
 }
 
-/// Issue a certificate for a verified request through `Certify`, signed by the CA.
+/// Issue a certificate for a verified request through `Certify`, signed by the CA, after
+/// enforcing `template` (which also sets the validity, EKUs and enrolled-certificate policy).
 ///
 /// A PKCS#10 request is certified as such. A CRMF key is first registered as a public key owned
-/// by the caller (which needs the `create` right), then certified under the requested subject.
+/// by the caller (which needs the `create` right), then certified under the requested subject;
+/// the key is deleted again when `Certify` refuses it.
 async fn issue(
     kms: &KMS,
     ca_uid: &str,
+    template: &CertTemplate,
     request: &VerifiedRequest,
     user: &UserId,
 ) -> Result<X509, Rejection> {
@@ -417,30 +425,43 @@ async fn issue(
         LinkType::CertificateLink,
         LinkedObjectIdentifier::TextString(ca_uid.to_owned()),
     );
-    let (unique_identifier, request_type, request_value) = match request {
-        VerifiedRequest::Pkcs10(csr) => (
-            None,
-            Some(CertificateRequestType::PKCS10),
-            Some(csr.clone()),
-        ),
+    let (registered, request_type, request_value) = match request {
+        VerifiedRequest::Pkcs10(csr) => {
+            let req = X509Req::from_der(csr).map_err(|e| refusal(&e.into()))?;
+            template
+                .apply(&req, kms.vendor_id(), &mut attributes)
+                .map_err(|e| refusal(&e))?;
+            (
+                None,
+                Some(CertificateRequestType::PKCS10),
+                Some(csr.clone()),
+            )
+        }
         VerifiedRequest::PublicKey {
             subject,
             public_key,
         } => {
             attributes.certificate_attributes = Some(subject_attributes(subject)?);
+            let checked = PKey::public_key_from_der(public_key)
+                .map_err(KmsError::from)
+                .and_then(|key| {
+                    let name = X509Name::from_der(subject)?;
+                    template.apply_to_key(&key, &name, kms.vendor_id(), &mut attributes)
+                });
+            checked.map_err(|e| refusal(&e))?;
             let uid = register_public_key(kms, public_key, user)
                 .await
                 .map_err(|e| refusal(&e))?;
-            (Some(UniqueIdentifier::TextString(uid)), None, None)
+            (Some(uid), None, None)
         }
     };
     let issue = async {
         // usable as soon as it is issued: without an Activation Date Certify leaves it Pre-Active
         attributes.activation_date = Some(time_normalize()?);
-        let response = Box::pin(certify(
+        let certified = Box::pin(certify(
             kms,
             Certify {
-                unique_identifier,
+                unique_identifier: registered.clone().map(UniqueIdentifier::TextString),
                 certificate_request_type: request_type,
                 certificate_request_value: request_value,
                 attributes: Some(attributes),
@@ -448,7 +469,18 @@ async fn issue(
             },
             user,
         ))
-        .await?;
+        .await;
+        let response = match (certified, &registered) {
+            (Ok(response), _) => response,
+            (Err(e), None) => return Err(e),
+            (Err(e), Some(key_uid)) => {
+                // the key was registered for this certificate only: do not leave it behind
+                if let Err(delete_error) = kms.database.delete(key_uid).await {
+                    warn!("CMC: cannot delete the public key {key_uid}: {delete_error}");
+                }
+                return Err(e);
+            }
+        };
         let uid = response.unique_identifier.to_string();
         let issued = kms
             .database
