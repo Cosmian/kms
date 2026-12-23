@@ -32,8 +32,8 @@ use x509_parser::asn1_rs::Oid;
 
 use super::{
     cms::{
-        MAX_CERTIFICATES, ensure_signing_certificate, signature_scheme, signer_certificate,
-        signer_infos,
+        MAX_CERTIFICATES, SignatureScheme, ensure_signing_certificate, signature_scheme,
+        signer_certificate, signer_infos,
     },
     cms_ffi::{CMS_BINARY, CMS_NOSMIMECAP},
     scep_cms::{MemBio, SIGNER_DIGESTS, signer_digest},
@@ -604,15 +604,20 @@ fn crmf_parts(message: &[u8]) -> CryptoResult<CrmfParts<'_>> {
     Ok((children(cert_request.content, 3)?, cert_request, popo))
 }
 
-/// The digest of a signature algorithm OID, among the signature algorithms the KMS accepts for
-/// a proof of possession.
-fn pop_digest(algorithm: &str) -> Option<MessageDigest> {
-    match algorithm {
-        "1.2.840.113549.1.1.11" | "1.2.840.10045.4.3.2" => Some(MessageDigest::sha256()),
-        "1.2.840.113549.1.1.12" | "1.2.840.10045.4.3.3" => Some(MessageDigest::sha384()),
-        "1.2.840.113549.1.1.13" | "1.2.840.10045.4.3.4" => Some(MessageDigest::sha512()),
-        _ => None,
-    }
+/// The digest and scheme of a signature algorithm OID, among the signature algorithms the KMS
+/// accepts for a proof of possession.
+fn pop_algorithm(algorithm: &str) -> Option<(MessageDigest, SignatureScheme)> {
+    let rsa = SignatureScheme::RsaPkcs1v15;
+    let ecdsa = SignatureScheme::Ecdsa;
+    Some(match algorithm {
+        "1.2.840.113549.1.1.11" => (MessageDigest::sha256(), rsa),
+        "1.2.840.113549.1.1.12" => (MessageDigest::sha384(), rsa),
+        "1.2.840.113549.1.1.13" => (MessageDigest::sha512(), rsa),
+        "1.2.840.10045.4.3.2" => (MessageDigest::sha256(), ecdsa),
+        "1.2.840.10045.4.3.3" => (MessageDigest::sha384(), ecdsa),
+        "1.2.840.10045.4.3.4" => (MessageDigest::sha512(), ecdsa),
+        _ => return None,
+    })
 }
 
 /// Verify a CRMF `CertReqMsg` and extract its subject and public key.
@@ -703,13 +708,18 @@ fn verify_crmf_pop(
         .and_then(|oid| {
             oid_string(oid, "the POP algorithm").map_err(|e| malformed(&e.to_string()))
         })?;
-    let digest = pop_digest(&algorithm).ok_or_else(|| {
-        Rejection::new(
-            STATUS_FAILED,
-            FAIL_BAD_ALG,
-            format!("POP signature algorithm {algorithm} is not supported"),
-        )
-    })?;
+    // OpenSSL verifies with the key whatever algorithm is declared: an EC key declared as RSA
+    // would pass, so the declared algorithm must fit the key, as for a CMS signer
+    let digest = pop_algorithm(&algorithm)
+        .filter(|(_, scheme)| scheme.fits_key(key.id()))
+        .map(|(digest, _)| digest)
+        .ok_or_else(|| {
+            Rejection::new(
+                STATUS_FAILED,
+                FAIL_BAD_ALG,
+                format!("POP signature algorithm {algorithm} is not supported for this key"),
+            )
+        })?;
     let bits = expect_tag(signature, TAG_BIT_STRING, "the POP signature")
         .map_err(|e| malformed(&e.to_string()))?;
     let signature = bits
@@ -934,6 +944,7 @@ pub fn build_full_response(
 mod tests {
     use openssl::{
         asn1::Asn1Time,
+        ec::{EcGroup, EcKey},
         rsa::Rsa,
         sign::Signer,
         x509::{X509Name, X509NameBuilder},
@@ -987,27 +998,28 @@ mod tests {
             &tlv(context(6), spki.content),
         ]);
         let cert_request = sequence(&[&der_uint(1), &template]);
-        let popo = match popo {
-            Popo::Signature(signing_key) => {
-                let mut signer = Signer::new(MessageDigest::sha256(), signing_key).unwrap();
-                let signature = signer.sign_oneshot_to_vec(&cert_request).unwrap();
-                let mut bits = vec![0];
-                bits.extend(signature);
-                let algorithm =
-                    sequence(&[&der_oid("1.2.840.113549.1.1.11").unwrap(), &tlv(0x05, &[])]);
-                tlv(
-                    context(1),
-                    &concat(&[&algorithm, &tlv(TAG_BIT_STRING, &bits)]),
-                )
-            }
-            Popo::RaVerified => tlv(0x80, &[]),
+        let (signing_key, algorithm) = match popo {
+            Popo::Signature(signing_key) => (signing_key, "1.2.840.113549.1.1.11"),
+            Popo::Declared(signing_key, algorithm) => (signing_key, algorithm),
+            Popo::RaVerified => return sequence(&[&cert_request, &tlv(0x80, &[])]),
         };
+        let mut signer = Signer::new(MessageDigest::sha256(), signing_key).unwrap();
+        let mut bits = vec![0];
+        bits.extend(signer.sign_oneshot_to_vec(&cert_request).unwrap());
+        let algorithm = sequence(&[&der_oid(algorithm).unwrap(), &tlv(0x05, &[])]);
+        let popo = tlv(
+            context(1),
+            &concat(&[&algorithm, &tlv(TAG_BIT_STRING, &bits)]),
+        );
         sequence(&[&cert_request, &popo])
     }
 
     #[derive(Clone, Copy)]
     enum Popo<'a> {
+        /// A SHA-256 RSA signature (`sha256WithRSAEncryption`).
         Signature(&'a PKey<Private>),
+        /// A SHA-256 signature declared as the signature algorithm OID given.
+        Declared(&'a PKey<Private>, &'static str),
         RaVerified,
     }
 
@@ -1151,6 +1163,25 @@ mod tests {
         let message = crmf("device", &key, Popo::Signature(&rsa_key()));
         let rejection = certification_request(&Certification::Crmf(message)).unwrap_err();
         assert_eq!(rejection.fail_info, FAIL_POP_FAILED);
+    }
+
+    #[test]
+    fn crmf_pop_algorithm_must_fit_the_key() {
+        let ec = PKey::from_ec_key(
+            EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let rsa = rsa_key();
+        for (key, algorithm) in [
+            (&ec, "1.2.840.113549.1.1.11"),
+            (&rsa, "1.2.840.10045.4.3.2"),
+        ] {
+            let message = crmf("device", key, Popo::Declared(key, algorithm));
+            let rejection = certification_request(&Certification::Crmf(message)).unwrap_err();
+            assert_eq!(rejection.fail_info, FAIL_BAD_ALG, "{algorithm}");
+        }
+        let message = crmf("device", &ec, Popo::Declared(&ec, "1.2.840.10045.4.3.2"));
+        certification_request(&Certification::Crmf(message)).unwrap();
     }
 
     #[test]
