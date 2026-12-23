@@ -46,7 +46,7 @@ carry binary fields as base64url without padding ([RFC 4648], Section 5). The bo
   its hash, the key-transport scheme (RSA-OAEP, PKCS#1 v1.5) with its OAEP and MGF1 hashes (also for an RSASSA-PSS signature), and
   the content cipher (AES-CBC, the only one accepted, with its key size checked against
   `aes_key_sizes`) are read from the message being verified
-  or opened (the cipher is fixed) as well as chosen when signing or enveloping. The key (type,
+  or opened as well as chosen when signing or enveloping. The key (type,
   size, curve) is checked for the signing and decryption keys, for every recipient certificate
   of an envelope and for every signer certificate of a verified message. A signature whose
   declared algorithm does not match the signer key type is refused. A refused algorithm
