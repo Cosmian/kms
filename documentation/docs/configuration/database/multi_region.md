@@ -390,21 +390,30 @@ Run on the surviving node, then on the new one:
 1. On the survivor, drop the orphan subscription (`spock.sub_drop`) and the replication slot of the lost region
    (`pg_drop_replication_slot`, see `pg_replication_slots`). Without this the slot retains WAL, see
    [WAL retention](#wal-retention).
-2. On the new node, create the subscription with `spock.sub_create(..., synchronize_structure := true,
-   synchronize_data := true)`. The field test copied 2.3 M objects (5.9 GB) in 168 s.
+2. On the new node, create the subscription to the survivor with `spock.sub_create(..., synchronize_structure := true,
+   synchronize_data := true)`. The field test copied 2.3 M objects (5.9 GB) in 168 s. Then create the reverse
+   subscription on the survivor, without synchronization, because the replication is bidirectional.
 3. Add the tables to the replication set on the new node: `spock.repset_add_all_tables('default', ARRAY['public'])`,
    then `spock.repset_remove_table('default', 'cluster_nodes')`.
 4. **Check the wiring.** `repset_add_all_tables` can deadlock with the apply worker of the freshly synchronized node.
-   The wiring then fails quietly, and outbound replication is mute while Spock reports `replicating`. Compare the number
-   of rows of `spock.replication_set_table` with the number of public tables minus `cluster_nodes`, and retry step 3
-   until `mr_guard_replication_set_complete` passes: `mise run test:db:multi-region-guards` runs it with the other
-   guards, and you must run it after every rebuild.
+   The wiring then fails quietly, and outbound replication is mute while Spock reports `replicating`. On every node,
+   list the public tables missing from the replication set, and retry step 3 until the query returns no row:
+
+   ```sql
+   SELECT t.tablename FROM pg_tables t
+   WHERE t.schemaname = 'public' AND t.tablename <> 'cluster_nodes'
+     AND NOT EXISTS (SELECT 1 FROM spock.replication_set_table r
+                     WHERE r.set_reloid = format('public.%I', t.tablename)::regclass);
+   ```
+
+   This is the check of `mr_guard_replication_set_complete`, which `mise run test:db:multi-region-guards` runs only
+   against its own pgEdge test containers. Finish with the convergence check of the next section.
 
 ### Health is not convergence
 
 `spock.sub_show_status()` showed `replicating` while the peer was stopped, and `/health` showed `UP` while replication
 ran in one direction only. Neither proves that the regions agree. Compare row counts and a checksum of `objects` in
-both directions on a schedule, and run `mise run test:db:multi-region-guards` after any rebuild.
+both directions on a schedule, and after any rebuild.
 
 ### Promotion and restarts
 
