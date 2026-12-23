@@ -24,7 +24,7 @@ operation = "GetAttributes"
 request = "step3_get_attributes.json"
 assert_success = true
 [steps.assert_fields]
-RotateOffset = "0x0000000000000258"
+RotateOffset = "600"
 
 # Manual ReKey
 [[steps]]

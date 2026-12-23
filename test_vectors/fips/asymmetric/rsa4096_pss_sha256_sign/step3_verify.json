@@ -5,7 +5,7 @@
     {
       "tag": "CryptographicParameters",
       "value": [
-        { "tag": "DigitalSignatureAlgorithm", "type": "Enumeration", "value": "SHA256WithRSAEncryption" },
+        { "tag": "DigitalSignatureAlgorithm", "type": "Enumeration", "value": "RSASSAPSS" },
         { "tag": "PaddingMethod", "type": "Enumeration", "value": "PSS" },
         { "tag": "HashingAlgorithm", "type": "Enumeration", "value": "SHA256" }
       ]

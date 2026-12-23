@@ -1,0 +1,52 @@
+name = "Locate by Deactivation Date (binary TTLV)"
+description = """
+Regression for #1680: Locate by a Deactivation Date (equality, then a two-instance range) returns the matching key only.
+KMIPKit item 3: Locate by DeactivationDate = 0xF487A880 (2100-01-02) was ignored and returned every object. KMIP 2.1 §6.1.28: returned objects SHALL match all of the
+attributes in the request. A single Date is an equality; two instances are an inclusive range.
+"""
+wire_format = "binary"
+
+[[steps]]
+operation = "Create (DeactivationDate 2100-01-02)"
+request = "step1_create_in.json"
+assert_success = true
+[steps.capture]
+in_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Create (DeactivationDate 2099-06-01)"
+request = "step2_create_out.json"
+assert_success = true
+[steps.capture]
+out_id = "UniqueIdentifier"
+
+# The singleton server is shared between runs and backends: assertions check membership
+# (assert_any_field) or absence (assert_none_field), never the whole result.
+
+[[steps]]
+operation = "Locate (DeactivationDate = 2100-01-02)"
+request = "step3_locate_date.json"
+assert_success = true
+[steps.assert_any_field]
+UniqueIdentifier = "{{in_id}}"
+[steps.assert_none_field]
+UniqueIdentifier = "{{out_id}}"
+
+[[steps]]
+operation = "Locate (DeactivationDate in 2100)"
+request = "step4_locate_range.json"
+assert_success = true
+[steps.assert_any_field]
+UniqueIdentifier = "{{in_id}}"
+[steps.assert_none_field]
+UniqueIdentifier = "{{out_id}}"
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy_in.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step6_destroy_out.json"
+assert_success = true
