@@ -2149,7 +2149,7 @@ mod batch_tests {
 
     fn subject(cn: &str) -> KResult<Attributes> {
         Ok(Attributes {
-            certificate_attributes: Some(CertificateAttributes::parse_subject_line(cn)?),
+            certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(cn)?)),
             ..Attributes::default()
         })
     }

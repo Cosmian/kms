@@ -98,9 +98,9 @@ async fn make_kms(enabled: bool, extensions: &[u8]) -> KResult<Arc<KMS>> {
                 | CryptographicUsageMask::Decrypt
                 | CryptographicUsageMask::UnwrapKey,
         ),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
             "C=FR, O=KMS Test, CN=Test TSA",
-        )?),
+        )?)),
         vendor_attributes: Some(vec![VendorAttribute {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             attribute_name: VENDOR_ATTR_X509_EXTENSION.to_owned(),

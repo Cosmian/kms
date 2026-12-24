@@ -1974,6 +1974,33 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
         }
     }
 
+    // G11: concurrent CRLs for one issuer on the two nodes: the higher CRL Number is stored on
+    // both, and a lower one written afterwards is refused (RFC 5280 §5.2.3, #1801).
+    let issuer = Uuid::new_v4().to_string();
+    let (t, n) = ("2026-02-01T00:00:00Z", "2026-03-01T00:00:00Z");
+    let (high, low) = tokio::join!(
+        my1.upsert_crl(&issuer, &[5], 105, t, n),
+        my2.upsert_crl(&issuer, &[3], 103, t, n)
+    );
+    if !high? {
+        return Err(DbError::ServerError(
+            "G11: the higher CRL Number must be stored".to_owned(),
+        ));
+    }
+    low?;
+    for (name, my) in [("my1", &my1), ("my2", &my2)] {
+        if my.get_crl(&issuer).await?.map(|(der, _)| der) != Some(vec![5]) {
+            return Err(DbError::ServerError(format!(
+                "G11 {name}: the stored CRL must be the one with CRL Number 105"
+            )));
+        }
+    }
+    if my2.upsert_crl(&issuer, &[4], 104, t, n).await? {
+        return Err(DbError::ServerError(
+            "G11: a lower CRL Number must not replace the stored CRL".to_owned(),
+        ));
+    }
+
     // G9: scheduled jobs are mutually exclusive across the two Galera nodes.
     let params = |url: &str| MainDbParams::Mysql(url.parse().expect("valid Galera URL"), None);
     crate::core::tests::assert_cron_lock_exclusion(&params(&url1), &params(&url2), false).await;

@@ -1,6 +1,7 @@
 mod audit_middleware;
 mod azure_ekm;
 mod bulk_encrypt_decrypt_tests;
+mod certificate_metadata_tests;
 #[cfg(feature = "non-fips")]
 mod configurable_kem_tests;
 #[cfg(feature = "non-fips")]
@@ -14,6 +15,7 @@ mod enrollment_tests;
 pub(crate) mod google_cse;
 mod health_endpoint;
 mod hsm;
+mod issuer_profile_tests;
 mod jose;
 mod jwks_endpoint;
 #[cfg(feature = "non-fips")]

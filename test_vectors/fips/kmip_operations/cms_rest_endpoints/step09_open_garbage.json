@@ -1,0 +1,9 @@
+{
+  "path": "/v1/cms/open",
+  "content_type": "application/json",
+  "body": [
+    {
+      "text": "{\"recipient_private_key_id\":\"cms-vector-key\",\"cms\":\"bm90IGFuIEVudmVsb3BlZERhdGE\"}"
+    }
+  ]
+}

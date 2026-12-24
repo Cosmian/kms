@@ -266,7 +266,8 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_public_key<T: HasPublic>(
     let wl = KmipWhitelists::from_params(&params.kmip_policy);
     (|| -> KResult<()> {
         let (alg, curve) = match public_key.id() {
-            Id::RSA => {
+            // An `id-RSASSA-PSS` key (RFC 4055) is an RSA key restricted to PSS: same algorithm and sizes.
+            Id::RSA | Id::RSA_PSS => {
                 validate_algorithm(CryptographicAlgorithm::RSA, wl.algorithms.as_ref())?;
                 let bits = i32::try_from(public_key.bits()).map_err(|e| {
                     KmsError::InvalidRequest(format!("{operation_tag}: invalid RSA key size: {e}"))
@@ -320,26 +321,9 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_public_key<T: HasPublic>(
     .map_err(|e| wrap_policy_error(e, operation_tag, "denied by algorithm policy"))
 }
 
-/// Certify from a PKCS#10 request: its public key and, for RSA and EC keys (whose signature
-/// names a hash), its signature algorithm must satisfy the active algorithm policy.
-pub(crate) fn enforce_kmip_algorithm_policy_for_csr(
-    params: &ServerParams,
-    csr: &X509ReqRef,
-) -> KResult<()> {
-    if params.kmip_policy.policy_id.is_none() {
-        return Ok(());
-    }
-    let key = csr.public_key()?;
-    enforce_kmip_algorithm_policy_for_public_key(params, "Certify", &key, None)?;
-    if !matches!(key.id(), Id::RSA | Id::EC) {
-        return Ok(());
-    }
-    let der = csr.to_der()?;
-    let (_, req) = X509CertificationRequest::from_der(&der)
-        .map_err(|e| KmsError::InvalidRequest(format!("CSR cannot be parsed: {e}")))?;
-    let oid = req.signature_algorithm.algorithm.to_id_string();
-    let nid = nid_of(&oid);
-    let sig = match nid {
+/// The KMIP Digital Signature Algorithm (KMIP 2.1 §11.17) of an X.509 signature algorithm NID.
+pub(crate) fn digital_signature_algorithm_of(nid: Nid) -> Option<DigitalSignatureAlgorithm> {
+    Some(match nid {
         Nid::MD5WITHRSAENCRYPTION => DigitalSignatureAlgorithm::MD5WithRSAEncryption,
         Nid::SHA1WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA1WithRSAEncryption,
         Nid::SHA224WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA224WithRSAEncryption,
@@ -353,20 +337,41 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_csr(
         Nid::ECDSA_WITH_SHA384 => DigitalSignatureAlgorithm::ECDSAWithSHA384,
         Nid::ECDSA_WITH_SHA512 => DigitalSignatureAlgorithm::ECDSAWithSHA512,
         // `rust-openssl` has no constants for the RSA-with-SHA-3 NIDs: resolve them by name.
-        _ => SHA3_RSA_SIGNATURES
-            .iter()
-            .find(|(name, _)| nid != Nid::UNDEF && nid_by_name(name) == nid)
-            .map(|(_, sig)| *sig)
-            .ok_or_else(|| {
-                KmsError::Kmip21Error(
-                    ErrorReason::Constraint_Violation,
-                    format!(
-                        "Certify: CSR signature algorithm {oid} is not covered by the algorithm \
-                         policy"
-                    ),
-                )
-            })?,
-    };
+        _ => {
+            return SHA3_RSA_SIGNATURES
+                .iter()
+                .find(|(name, _)| nid != Nid::UNDEF && nid_by_name(name) == nid)
+                .map(|(_, sig)| *sig);
+        }
+    })
+}
+
+/// Certify from a PKCS#10 request: its public key and, for RSA and EC keys (whose signature
+/// names a hash), its signature algorithm must satisfy the active algorithm policy.
+pub(crate) fn enforce_kmip_algorithm_policy_for_csr(
+    params: &ServerParams,
+    csr: &X509ReqRef,
+) -> KResult<()> {
+    if params.kmip_policy.policy_id.is_none() {
+        return Ok(());
+    }
+    let key = csr.public_key()?;
+    enforce_kmip_algorithm_policy_for_public_key(params, "Certify", &key, None)?;
+    if !matches!(key.id(), Id::RSA | Id::RSA_PSS | Id::EC) {
+        return Ok(());
+    }
+    let der = csr.to_der()?;
+    let (_, req) = X509CertificationRequest::from_der(&der)
+        .map_err(|e| KmsError::InvalidRequest(format!("CSR cannot be parsed: {e}")))?;
+    let oid = req.signature_algorithm.algorithm.to_id_string();
+    let sig = digital_signature_algorithm_of(nid_of(&oid)).ok_or_else(|| {
+        KmsError::Kmip21Error(
+            ErrorReason::Constraint_Violation,
+            format!(
+                "Certify: CSR signature algorithm {oid} is not covered by the algorithm policy"
+            ),
+        )
+    })?;
     let wl = KmipWhitelists::from_params(&params.kmip_policy);
     validate_signature_algorithm(sig, wl.signature_algorithms.as_ref())
         .map_err(|e| wrap_policy_error(e, "Certify", "denied by algorithm policy"))
@@ -597,6 +602,16 @@ pub(crate) fn validate_ec_curve(params: &ServerParams, curve: RecommendedCurve) 
     }
     let wl = KmipWhitelists::from_params(&params.kmip_policy);
     validate_curve(curve, wl.curves.as_ref())
+}
+
+/// Enforce the AES key size allowlist on an AES key the KMS never stores, such as the
+/// content-encryption key of a CMS `EnvelopedData`, which no KMIP request names.
+pub(crate) fn validate_aes_key_size(params: &ServerParams, bits: i32) -> KResult<()> {
+    if params.kmip_policy.policy_id.is_none() {
+        return Ok(());
+    }
+    let wl = KmipWhitelists::from_params(&params.kmip_policy);
+    validate_key_size_bits(CryptographicAlgorithm::AES, bits, &wl)
 }
 
 /// Enforce the policy on the components of a `ConfigurableKEM` key as read from the key
@@ -1378,10 +1393,11 @@ mod tests {
         ec::{EcGroup, EcKey},
         nid::Nid,
         pkey::PKey,
+        pkey_ctx::PkeyCtx,
     };
 
     use super::*;
-    use crate::config::{ClapConfig, KmipAllowlistsConfig};
+    use crate::config::{ClapConfig, KmipAllowlistsConfig, RsaKeySize};
 
     fn custom_policy(allowlists: KmipAllowlistsConfig) -> KResult<ServerParams> {
         let mut conf = ClapConfig::default();
@@ -1480,6 +1496,40 @@ mod tests {
         let result =
             enforce_kmip_algorithm_policy_for_retrieved_key(&params, "Encrypt", "key", &owm);
         assert!(is_denied(&result), "{result:?}");
+        Ok(())
+    }
+
+    /// An `id-RSASSA-PSS` public key (e.g. a CMS signer certificate) is checked like an RSA key:
+    /// its size against the RSA allowlist, not refused as an unknown key type.
+    #[test]
+    fn rsa_pss_public_key_is_checked_as_rsa() -> KResult<()> {
+        let mut ctx = PkeyCtx::new_id(Id::RSA_PSS)?;
+        ctx.keygen_init()?;
+        ctx.set_rsa_keygen_bits(2048)?;
+        let key = ctx.keygen()?;
+        assert_eq!(key.id(), Id::RSA_PSS);
+        let sizes = |sizes| {
+            custom_policy(KmipAllowlistsConfig {
+                rsa_key_sizes: Some(sizes),
+                ..KmipAllowlistsConfig::default()
+            })
+        };
+        enforce_kmip_algorithm_policy_for_public_key(
+            &sizes(vec![RsaKeySize::Rsa2048])?,
+            "CMS verify",
+            &key,
+            None,
+        )?;
+        let result = enforce_kmip_algorithm_policy_for_public_key(
+            &sizes(vec![RsaKeySize::Rsa3072])?,
+            "CMS verify",
+            &key,
+            None,
+        );
+        assert!(
+            matches!(&result, Err(KmsError::Kmip21Error(ErrorReason::Constraint_Violation, m)) if m.contains("RSA key size")),
+            "{result:?}"
+        );
         Ok(())
     }
 

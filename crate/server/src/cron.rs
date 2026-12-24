@@ -956,9 +956,9 @@ mod tests {
                 ..CryptographicDomainParameters::default()
             }),
             activation_date: Some(now),
-            certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+            certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                 "CN=expiry-alert-test",
-            )?),
+            )?)),
             ..Attributes::default()
         };
         attributes.set_requested_validity_days(kms.vendor_id(), 10);
