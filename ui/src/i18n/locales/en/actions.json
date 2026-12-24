@@ -619,6 +619,7 @@
         "formatAes": "AES",
         "formatChacha20": "ChaCha20",
         "formatPgp": "OpenPGP (.asc or binary)",
+        "formatHssLmsPub": "HSS/LMS public key (RFC 8554, verification only)",
         "usageSign": "Sign",
         "usageVerify": "Verify",
         "usageEncrypt": "Encrypt",
@@ -1798,7 +1799,7 @@
     },
     "pqcVerify": {
         "title": "PQC Signature Verify",
-        "intro": "Verify a PQC signature (ML-DSA or SLH-DSA) for a given data file.",
+        "intro": "Verify a PQC signature (ML-DSA, SLH-DSA or HSS/LMS) for a given data file.",
         "introKey": "The key can be identified using either its ID or associated tags.",
         "dataFile": "Data File",
         "pleaseSelectDataFile": "Please select the data file",

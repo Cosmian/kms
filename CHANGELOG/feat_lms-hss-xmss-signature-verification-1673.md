@@ -8,6 +8,10 @@
 
 - `ckms pqc keys import -f hss-lms-pub` imports an HSS/LMS public key (RFC 8554 §6.1 encoding), and `ckms pqc sign-verify` verifies HSS/LMS signatures with it (non-FIPS servers)
 
+### Web UI
+
+- The PQC key import page offers the "HSS/LMS public key" format (hidden in FIPS mode); the PQC verify page checks HSS/LMS signatures
+
 ## Build
 
 - The non-FIPS OpenSSL 3.6.5 is configured with `enable-lms` (`crate/crypto/build.rs`, `nix/openssl.nix`); a cached non-FIPS OpenSSL tree without LMS is rebuilt once
