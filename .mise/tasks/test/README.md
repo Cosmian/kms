@@ -1949,7 +1949,7 @@ sequenceDiagram
 | `nginx` | nginx TLS, key held by the KMS via pkcs11-provider ([`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh)) | no | WITH_NGINX=1 (nginx, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `openssh` | OpenSSH PKCS#11 | no | WITH_OPENSSH=1, HSM |
 | `kerberos-pkinit` | Kerberos TGT with PKINIT (MIT KDC + `kinit`), user certificate and key held by the KMS ([`test_kerberos_pkinit.sh`](../../scripts/test/pkcs11/test_kerberos_pkinit.sh)) | no | Docker (Linux container with `krb5-kdc`, `krb5-pkinit`, `krb5-user`, Rust toolchain; built from [`kerberos_pkinit/Dockerfile`](../../scripts/test/pkcs11/kerberos_pkinit/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
-| `pam-pkcs11` | PAM smart-card login (`pam_pkcs11` + `pamtester`), certificates and keys held by the KMS ([`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh)) | no | Docker (Linux container with `libpam-pkcs11`, `pamtester`, `libfaketime`, Rust toolchain; built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
+| `pam-pkcs11` | PAM smart-card login (`pam_pkcs11` + `pamtester`), certificates and keys held by the KMS ([`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh)) | no | Docker (Linux container with `libpam-pkcs11`, `pamtester`, `libfaketime`, `gdb`, Rust toolchain; built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `pykmip` | PyKMIP + Synology DSM | no | WITH_PYTHON=1 |
 | `python-client` | `cosmian-kms` Python wheel (PyO3, maturin) + pytest ([`test_python_client.sh`](../../scripts/test/interop/test_python_client.sh)) | yes | WITH_PYTHON=1, hash-locked `requirements-python-client.txt`; pip and pytest run without the Nix OpenSSL environment, only the KMS server keeps it; tests of non-FIPS algorithms are skipped against a FIPS server |
 | `release-signing` | git commits and tags (GnuPG and SSH), apt repository and RPM signed with keys held by the KMS via `gnupg-pkcs11-scd` and `ssh-agent` ([`test_release_signing.sh`](../../scripts/test/pkcs11/test_release_signing.sh)) | no | Docker (Linux container with `gnupg`, `gnupg-pkcs11-scd`, `git`, `openssh-client`, `apt-utils`, `rpm`, Rust toolchain; built from [`release_signing/Dockerfile`](../../scripts/test/pkcs11/release_signing/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
@@ -2139,7 +2139,7 @@ sequenceDiagram
 
 ### `test:pkcs11:pam-pkcs11`
 
-[`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh) proves that a PAM smart-card login works when the certificate and the private key are held by the KMS. The KMS runs on the host; `pamtester`, `pam_pkcs11` and `libcosmian_pkcs11.so` (built for Linux by the strongSwan [`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the shared `kms-strongswan-cache` volume) run in a Linux container built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile). [`pam_pkcs11_run.sh`](../../scripts/test/pkcs11/pam_pkcs11/pam_pkcs11_run.sh) writes a PAM service whose only module is `pam_pkcs11` (chain verified against a trust directory, `subject` mapper, signature of a random challenge). The test asserts a login that succeeds with a KMIP `Sign` in the KMS log, then refusals for: a login without certificate, an unmapped certificate, an untrusted certificate, an expired certificate (`faketime`), a revoked certificate, a revoked private key and a stopped KMS.
+[`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh) proves that a PAM smart-card login works when the certificate and the private key are held by the KMS. The KMS runs on the host; `pamtester`, `pam_pkcs11` and `libcosmian_pkcs11.so` (built for Linux by the strongSwan [`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the shared `kms-strongswan-cache` volume) run in a Linux container built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile). [`pam_pkcs11_run.sh`](../../scripts/test/pkcs11/pam_pkcs11/pam_pkcs11_run.sh) writes a PAM service whose only module is `pam_pkcs11` (chain verified against a trust directory, `subject` mapper, signature of a random challenge). The test asserts a login that succeeds with a KMIP `Sign` in the KMS log, then refusals for: a login without certificate, an unmapped certificate, an untrusted certificate, an expired certificate (`faketime`), a revoked certificate, a revoked private key and a stopped KMS. `pamtester` runs under `gdb`, so a crash prints a backtrace. With the KMS stopped, `libcosmian_pkcs11` must log a `C_FindObjectsInit` error, then `pam_pkcs11` either refuses or dereferences its NULL certificate list (a `pam_pkcs11` bug, #1786); the test accepts only that crash, identified by its `pam_sm_authenticate` frame in `pam_pkcs11.so`.
 
 ```mermaid
 sequenceDiagram
@@ -2158,7 +2158,7 @@ sequenceDiagram
     PAM-->>Test: refused
     Test->>KMS: stop
     Test->>PAM: authenticate alice
-    PAM-->>Test: refused
+    PAM-->>Test: refused (or known pam_pkcs11 crash)
 ```
 
 ### `test:pkcs11:kerberos-pkinit`

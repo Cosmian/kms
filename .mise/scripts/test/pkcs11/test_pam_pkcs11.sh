@@ -16,7 +16,8 @@
 #   4. Failures, each of which must be refused: a login without certificate, a certificate whose
 #      subject is not mapped to a login, a mapped certificate that is not trusted, an expired
 #      certificate, a certificate revoked in the KMS, a private key revoked in the KMS, and finally
-#      a KMS that is stopped.
+#      a KMS that is stopped. With the KMS stopped, pam_pkcs11 either refuses or crashes on a NULL
+#      certificate list (its own bug, #1786); only that crash, identified by its gdb frame, is accepted.
 #
 # Constraints of the current provider stack:
 #   - pamtester loads pam_pkcs11 and libcosmian_pkcs11 in its own process and never forks:
@@ -172,7 +173,40 @@ echo "OK: alice is still accepted after the revocations of other users."
 
 # ── Negative control: without the KMS nobody can log in ─────────────────────
 kms_stop
-expect_denied "the KMS is stopped" "No matching certificate found" alice
+# shortcut: pam_pkcs11 (0.6.12 in bookworm, still on upstream master) ignores a failed
+# get_certificate_list() and loops over an uninitialized count, so with the KMS stopped it refuses or
+# dereferences NULL; accept only that crash, drop it when the image ships a fixed pam_pkcs11.
+module_errors() { # no log file counts as 0
+  local count
+  count="$(in_container grep -c 'C_FindObjectsInit:' /root/.cosmian/cosmian-pkcs11.log 2>/dev/null || true)"
+  echo "${count:-0}"
+}
+errors_before="$(module_errors)"
+status=0
+output="$(pam auth alice 2>&1)" || status=$?
+echo "${output}"
+if [ "${status}" -eq 0 ]; then
+  echo "ERROR: PAM login unexpectedly succeeded: the KMS is stopped" >&2
+  exit 1
+fi
+if ! grep -q "performing operation - authenticate" <<<"${output}"; then
+  echo "ERROR: pamtester did not run: ${output}" >&2
+  exit 1
+fi
+# gdb reports "Program received signal" or, once the module has started threads, "Thread N ... received signal".
+crash_frame="$(awk '/received signal SIGSEGV/ { crashed = 1 } crashed && /^#0 / { print; exit }' <<<"${output}")"
+if ! grep -q "received signal" <<<"${output}" && grep -q "No matching certificate found" <<<"${output}"; then
+  echo "OK: denied: the KMS is stopped"
+elif [ "${status}" -eq 139 ] && grep -Eq 'in pam_sm_authenticate \(\) from .*/pam_pkcs11\.so' <<<"${crash_frame}"; then
+  echo "OK: denied: the KMS is stopped (pam_pkcs11 crashed on its NULL certificate list, upstream bug)"
+else
+  echo "ERROR: with the KMS stopped, PAM neither refused with 'No matching certificate found' nor hit the known pam_pkcs11 crash (exit ${status})" >&2
+  exit 1
+fi
+if [ "$(module_errors)" -le "${errors_before}" ]; then
+  echo "ERROR: libcosmian_pkcs11 logged no C_FindObjectsInit error with the KMS stopped" >&2
+  exit 1
+fi
 
 echo "========================================="
 echo "pam_pkcs11 PKCS#11 integration test passed!"

@@ -1,0 +1,52 @@
+name = "Certify with the standard Certificate Subject attributes"
+description = """
+Certify with the standard Certificate Subject CN/O/C attributes, then Get Attributes and a conflict.
+KMIP 2.1 §4.6 / §6.1.6: Certify a public key whose subject is given by the standard
+Certificate Subject CN, O and C attributes (tags 0x420108, 0x420109, 0x42010C) instead of the
+Cosmian CertificateAttributes structure. Get Attributes returns the subject and issuer items
+the server derives from the issued (self-signed) certificate. The same item with two different
+values in CertificateAttributes and in the standard attribute is Invalid_Field.
+"""
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step2_activate.json"
+assert_success = true
+
+[[steps]]
+operation = "Certify"
+request = "step3_certify_standard_subject.json"
+assert_success = true
+
+[steps.capture]
+certificate_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step4_get_attributes.json"
+assert_success = true
+# /kmip/2_1 drops the X.509 Certificate Subject/Issuer Structures: earlier clients decode those
+# tags as Text Strings (the binary vector get_attributes_certificate_server_set checks them).
+assert_fields_absent = ["SubjectDistinguishedName"]
+
+[steps.assert_fields]
+CertificateSubjectCN = "kmipkit"
+CertificateSubjectO = "Cosmian"
+CertificateSubjectC = "FR"
+CertificateIssuerCN = "kmipkit"
+DigitalSignatureAlgorithm = "ECDSAWithSHA256"
+
+[[steps]]
+operation = "Certify"
+request = "step5_certify_conflicting_subject.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"

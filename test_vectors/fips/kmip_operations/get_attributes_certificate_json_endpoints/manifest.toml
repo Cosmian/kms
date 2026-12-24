@@ -1,0 +1,38 @@
+name = "Get Attributes of a certificate over JSON leaves out the X.509 name Structures"
+description = """
+The JSON endpoints /kmip/2_1 and /kmip leave out the X.509 Certificate Issuer and Subject Structures.
+KMIP 2.1 §4.62, §4.63: binary TTLV returns these Structures (see
+get_attributes_certificate_server_set), but Cosmian clients up to 5.31 decode the same tags as
+Text Strings and fail on the whole response. Get Attributes of a registered certificate over
+/kmip/2_1 (bare operation) and over /kmip (JSON RequestMessage, used by KmsClient::message and
+the PKCS#11 provider) still returns the Certificate Subject/Issuer text items.
+"""
+
+[[steps]]
+operation = "Register"
+request = "step1_register_certificate.json"
+assert_success = true
+
+[steps.capture]
+certificate_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+assert_fields_absent = ["X509CertificateIssuer", "X509CertificateSubject"]
+
+[steps.assert_fields]
+CertificateSubjectCN = "kmipkit leaf"
+CertificateIssuerCN = "Vector Test CA"
+
+[[steps]]
+operation = "RawHttp"
+request = "step3_get_attributes_kmip_json.json"
+assert_success = true
+assert_fields_absent = ["X509CertificateIssuer", "X509CertificateSubject"]
+
+[steps.assert_fields]
+ResultStatus = "Success"
+CertificateSubjectCN = "kmipkit leaf"
+CertificateIssuerCN = "Vector Test CA"

@@ -1,0 +1,9 @@
+{
+  "path": "/v1/cms/sign",
+  "content_type": "application/json",
+  "body": [
+    {
+      "text": "{\"signing_key_id\":\"cms-vector-key\",\"data\":\"Q01TIHZlY3RvciBjb250ZW50\"}"
+    }
+  ]
+}
