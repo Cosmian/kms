@@ -68,6 +68,8 @@
     "rotation-policy/pqc": "Rotation Policy",
     "rotation-policy/pqc/set": "Set Policy",
     "rotation-policy/pqc/get": "Get Policy",
+    "pqc/encrypt": "Encrypt",
+    "pqc/decrypt": "Decrypt",
     "pqc/encapsulate": "Encapsulate",
     "pqc/decapsulate": "Decapsulate",
     "pqc/sign": "Sign",

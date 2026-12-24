@@ -8,6 +8,10 @@
 
 - `ckms pqc encrypt <FILE>` / `ckms pqc decrypt <FILE>` now encrypt and decrypt a file with a PQC KEM key (KEM + AES-256-GCM); by default the output is the input path with its extension replaced by `enc` / `plain`, and an output path equal to the input is refused. The former encapsulation-only commands are renamed `ckms pqc encapsulate` / `ckms pqc decapsulate`, with the same flags and output. **Upgrade action:** scripts that called `ckms pqc encrypt` / `ckms pqc decrypt` to encapsulate or decapsulate must call `ckms pqc encapsulate` / `ckms pqc decapsulate`. ([#1694](https://github.com/Cosmian/kms/issues/1694))
 
+### Web UI
+
+- New **PQC → Encrypt** and **PQC → Decrypt** pages, in FIPS and non-FIPS builds: same file format as `ckms pqc encrypt` / `ckms pqc decrypt` (a file encrypted by one decrypts with the other); HKDF and AES-256-GCM run in the browser's WebCrypto. ([#1694](https://github.com/Cosmian/kms/issues/1694))
+
 ---
 
 Closes #1694

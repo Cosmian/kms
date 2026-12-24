@@ -68,6 +68,8 @@
     "rotation-policy/pqc": "Politique de rotation",
     "rotation-policy/pqc/set": "Définir la politique",
     "rotation-policy/pqc/get": "Obtenir la politique",
+    "pqc/encrypt": "Chiffrer",
+    "pqc/decrypt": "Déchiffrer",
     "pqc/encapsulate": "Encapsuler",
     "pqc/decapsulate": "Décapsuler",
     "pqc/sign": "Signer",
