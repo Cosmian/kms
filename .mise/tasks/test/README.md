@@ -2041,7 +2041,7 @@ sequenceDiagram
 
 ### `test:pkcs11:stunnel`
 
-[`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh) follows the same steps as `test:pkcs11:nginx` with stunnel in front of a local Python HTTP backend: the `key` of the stunnel service is a PEM file that holds only a `pkcs11:` URI, `curl --cacert` completes a TLS 1.2 handshake and reads the backend's response, the KMS log shows at least one new KMIP `Sign`, and a handshake fails once the KMS is stopped. The script refuses a fork-model stunnel build (`stunnel -version` must report `Threading:PTHREAD`) because `libcosmian_pkcs11` does not survive `fork()`. stunnel 5.73 has no signature-algorithm option, so RSA PKCS#1 v1.5 is forced by a `SignatureAlgorithms` entry in the `system_default` `ssl_conf` section appended to the OpenSSL configuration handed to stunnel only. The helpers in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) are reused unchanged.
+[`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh) follows the same steps as `test:pkcs11:nginx` with stunnel in front of a local Python HTTP backend: the `key` of the stunnel service is a PEM file that holds only a `pkcs11:` URI, `curl --cacert` completes a TLS 1.2 handshake and reads the backend's response, the KMS log shows at least one new KMIP `Sign`, and a handshake fails once the KMS is stopped while stunnel keeps running (the module must not overflow the 64 KiB stack of stunnel's connection threads). The script refuses a fork-model stunnel build (`stunnel -version` must report `Threading:PTHREAD`) because `libcosmian_pkcs11` does not survive `fork()`. stunnel 5.73 has no signature-algorithm option, so RSA PKCS#1 v1.5 is forced by a `SignatureAlgorithms` entry in the `system_default` `ssl_conf` section appended to the OpenSSL configuration handed to stunnel only. The helpers in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) are reused unchanged.
 
 ```mermaid
 sequenceDiagram
@@ -2067,6 +2067,7 @@ sequenceDiagram
     Test->>Test: assert Sign logged by the KMS
     Test->>KMS: stop
     Test->>Curl: new handshake must fail
+    Test->>Stunnel: must still be running
 ```
 
 ### `test:pkcs11:haproxy`

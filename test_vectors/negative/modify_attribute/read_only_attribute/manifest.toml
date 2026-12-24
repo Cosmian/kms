@@ -14,4 +14,4 @@ operation = "SetAttribute"
 request = "step2_setattribute.json"
 assert_success = false
 assert_error_reason = "Read_Only_Attribute"
-assert_error_contains = "server-managed"
+assert_error_contains = "read-only"

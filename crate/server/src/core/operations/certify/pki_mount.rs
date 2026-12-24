@@ -11,6 +11,9 @@
 
 use openssl::x509::X509Req;
 use regex::Regex;
+use x509_parser::{
+    certification_request::X509CertificationRequest, extensions::ParsedExtension, prelude::FromDer,
+};
 
 use super::template::{ALGORITHMS, CertTemplate, MountRules, canonical_curve};
 use crate::{
@@ -20,7 +23,7 @@ use crate::{
 };
 
 /// Other fixed scopes under `/v1/` (Vault auth proxy, `/v1/crypto`, KV UI mounts, secrets).
-const RESERVED_V1_SCOPES: &[&str] = &["auth", "crypto", "secrets", "ssh", "sys"];
+const RESERVED_V1_SCOPES: &[&str] = &["auth", "crypto", "inventory", "secrets", "ssh", "sys"];
 
 /// Validity of a mount without `max_ttl_days`, as the profile maximum (`i32::MAX` days).
 const UNLIMITED_VALIDITY_DAYS: u32 = i32::MAX.unsigned_abs();
@@ -251,7 +254,8 @@ impl PkiMountPolicy {
 
     /// Refuse a CSR (DER) the mount profile does not accept, subject alternative names other
     /// than URIs included. `Certify` enforces the same profile on the certificate it signs;
-    /// this gives the client its own error first.
+    /// this gives the client its own error first. A `keyUsage` is refused too: the server
+    /// sets its own on the intermediate, and a second one would be signed next to it.
     ///
     /// # Errors
     /// A message for the client naming the violated constraint.
@@ -259,6 +263,19 @@ impl PkiMountPolicy {
         let Some(profile) = &self.profile else {
             return Ok(());
         };
+        let (_, parsed) =
+            X509CertificationRequest::from_der(csr_der).map_err(|e| format!("invalid CSR: {e}"))?;
+        if parsed
+            .requested_extensions()
+            .into_iter()
+            .flatten()
+            .any(|ext| matches!(ext, ParsedExtension::KeyUsage(_)))
+        {
+            return Err(format!(
+                "CSR keyUsage is refused by mount `{}`: the server sets it",
+                self.name
+            ));
+        }
         let csr = X509Req::from_der(csr_der).map_err(|e| format!("invalid CSR: {e}"))?;
         profile.validate_csr(&csr).map(drop).map_err(reason)
     }
@@ -319,6 +336,7 @@ mod tests {
         assert!(bad(mount("transit", "a")).contains("collides"));
         assert!(bad(mount("crypto", "a")).contains("collides"));
         assert!(bad(mount("ssh", "a")).contains("collides"));
+        assert!(bad(mount("inventory", "a")).contains("collides"));
         assert!(bad(mount("..", "a")).contains("single URL path segment"));
         let mut m = mount("a", "a");
         m.allowed_trust_domains = vec!["Bad Domain".to_owned()];

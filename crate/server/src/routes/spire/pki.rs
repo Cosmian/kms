@@ -1261,12 +1261,12 @@ mod mount_policy_tests {
         assert_eq!(s, 200, "{b}");
     }
 
-    /// A CSR with an allowed SAN plus a requester-chosen `crlDistributionPoints`.
+    /// A CSR with an allowed SAN plus a requester-chosen extension `nid` = `value`.
     #[expect(
         deprecated,
         reason = "no typed builder for crlDistributionPoints in rust-openssl"
     )]
-    fn csr_with_cdp(uri: &str) -> String {
+    fn csr_with_extension(uri: &str, nid: Nid, value: &str) -> String {
         let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
         let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
         let mut builder = X509ReqBuilder::new().unwrap();
@@ -1277,15 +1277,7 @@ mod mount_policy_tests {
             .push(SubjectAlternativeName::new().uri(uri).build(&ctx).unwrap())
             .unwrap();
         extensions
-            .push(
-                openssl::x509::X509Extension::new_nid(
-                    None,
-                    Some(&ctx),
-                    Nid::CRL_DISTRIBUTION_POINTS,
-                    "URI:http://evil.example/crl",
-                )
-                .unwrap(),
-            )
+            .push(openssl::x509::X509Extension::new_nid(None, Some(&ctx), nid, value).unwrap())
             .unwrap();
         builder.add_extensions(&extensions).unwrap();
         builder
@@ -1323,7 +1315,10 @@ mod mount_policy_tests {
             &kms,
             "eu",
             None,
-            &json!({"csr": csr_with_cdp(&eu_uri), "uri_sans": [eu_uri]}),
+            &json!({
+                "csr": csr_with_extension(&eu_uri, Nid::CRL_DISTRIBUTION_POINTS, "URI:http://evil.example/crl"),
+                "uri_sans": [eu_uri]
+            }),
         )
         .await;
         assert_eq!(s, 400, "{b}");
@@ -1388,6 +1383,18 @@ mod mount_policy_tests {
             error.contains("public key algorithm 'rsa' is not allowed"),
             "{error}"
         );
+    }
+
+    /// The server sets the keyUsage of the intermediate: a CSR keyUsage would be signed as a
+    /// second keyUsage extension (RFC 5280 §4.2 forbids duplicates).
+    #[tokio::test]
+    async fn configured_mounts_refuse_a_csr_key_usage() {
+        let kms = Box::pin(kms_with_two_mounts()).await.unwrap();
+        let eu_uri = format!("spiffe://{EU}/ns/a");
+        let csr = csr_with_extension(&eu_uri, Nid::KEY_USAGE, "critical,digitalSignature");
+        let (s, b) = call(&kms, "eu", None, &json!({"csr": csr, "uri_sans": [eu_uri]})).await;
+        assert_eq!(s, 400, "{b}");
+        assert!(b.to_string().contains("keyUsage"), "{b}");
     }
 
     /// A CSR whose SAN extension carries `uri` plus the non-URI names added by `extra`.

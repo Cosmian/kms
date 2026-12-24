@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     AuditConfig, AuthVerifierConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig, HttpConfig,
     IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig, RolesConfig,
-    ScepConfig, WorkspaceConfig,
+    ScepConfig, TspConfig, WorkspaceConfig,
     kv_config::KvConfig,
     logging::LoggingConfig,
     ui_config::UiConfig,
@@ -167,6 +167,7 @@ impl Default for ClapConfig {
             ocsp: OcspConfig::default(),
             est: EstConfig::default(),
             scep: ScepConfig::default(),
+            tsp: TspConfig::default(),
             templates: HashMap::new(),
             issuer_profiles: HashMap::new(),
             vault_pki: VaultPkiConfig::default(),
@@ -508,6 +509,11 @@ pub struct ClapConfig {
     #[command(flatten)]
     #[serde(default)]
     pub scep: ScepConfig,
+
+    /// TSP (RFC 3161) Timestamping Authority endpoint settings.
+    #[command(flatten)]
+    #[serde(default)]
+    pub tsp: TspConfig,
 
     /// Certificate templates (`[templates.<name>]`) selectable by `est_template` /
     /// `scep_template`. TOML-only: nested map configuration has no flat CLI surface.

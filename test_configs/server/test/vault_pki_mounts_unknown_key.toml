@@ -1,5 +1,5 @@
 # Negative test KMS config: a `[[vault_pki.mounts]]` entry with an unknown key (`typo`).
-# Bound to port 12161. Must fail to load; loaded by the `vault_config` unit tests of cosmian_kms_server
+# Bound to port 12153. Must fail to load; loaded by the `vault_config` unit tests of cosmian_kms_server
 # (crate/server/src/config/command_line/vault_config.rs).
 # No paired Auth Verifier fixture: the Vault auth proxy is disabled.
 
@@ -7,7 +7,7 @@ default_username = "admin"
 
 [http]
 insecure_allow_unauthenticated = true
-port = 12161
+port = 12153
 hostname = "127.0.0.1"
 
 [db]

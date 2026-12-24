@@ -3,7 +3,8 @@ use std::{sync::Arc, time::Duration};
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{
-            BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, PaddingMethod, State,
+            BlockCipherMode, CryptographicUsageMask, ErrorReason, HashingAlgorithm, PaddingMethod,
+            State,
         },
         kmip_2_1::{
             KmipOperation,
@@ -14,6 +15,7 @@ use cosmian_kms_server_database::reexport::{
             kmip_types::{
                 CryptographicAlgorithm, CryptographicParameters, EncodingOption,
                 EncryptionKeyInformation, KeyFormatType, LinkType, UniqueIdentifier,
+                WrappingMethod,
             },
         },
     },
@@ -883,6 +885,8 @@ pub(crate) async fn wrap_object(
     kms: &KMS,
     user: &UserId,
 ) -> KResult<()> {
+    // covers both the KMS and the crypto oracle (HSM) wrapping paths below
+    ensure_wrapping_method_supported(key_wrapping_specification)?;
     // recover the wrapping key uid
     let wrapping_key_uid = match &key_wrapping_specification.encryption_key_information {
         Some(eki) => eki
@@ -992,6 +996,22 @@ async fn wrap_using_kms(
     .await
 }
 
+/// KMIP 2.1 §11.62: only the Encrypt Wrapping Method is implemented. Another method is a feature
+/// the server does not offer (`Feature_Not_Supported`); `Key_Wrap_Type_Not_Supported` is about the
+/// Key Wrap Type, not the Wrapping Method.
+pub(crate) fn ensure_wrapping_method_supported(spec: &KeyWrappingSpecification) -> KResult<()> {
+    if spec.wrapping_method == WrappingMethod::Encrypt {
+        return Ok(());
+    }
+    Err(KmsError::Kmip21Error(
+        ErrorReason::Feature_Not_Supported,
+        format!(
+            "wrapping method {:?} is not supported; only Encrypt is",
+            spec.wrapping_method
+        ),
+    ))
+}
+
 /// Fetch the software wrapping key `wrapping_key_uid` (the public key of a private one) and check
 /// that `user` may wrap with it and that it is active.
 async fn authorized_local_wrapping_key(
@@ -1035,7 +1055,12 @@ async fn authorized_local_wrapping_key(
         }
         // the type of another user's object is not revealed either
         _ if wrapping_key.owner() != user => return Err(not_accessible()),
-        _ => kms_bail!("wrap_key: unsupported object type: {}", object_type),
+        _ => {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Invalid_Object_Type,
+                format!("wrap_key: a {object_type} cannot be used as a wrapping key"),
+            ));
+        }
     };
     let is_server_kek = kms
         .params

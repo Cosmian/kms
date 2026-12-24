@@ -24,8 +24,8 @@ use cosmian_kms_client_utils::{
     error::UtilsError,
     export_utils::{
         CertificateExportFormat, ExportKeyFormat, WrappingAlgorithm, der_to_pem, export_request,
-        get_export_key_format_type, openpgp_key_to_binary, prepare_certificate_export_elements,
-        prepare_key_export_elements, tag_from_object,
+        get_export_key_format_type, get_request, openpgp_key_to_binary,
+        prepare_certificate_export_elements, prepare_key_export_elements, tag_from_object,
     },
     import_utils::{
         CertificateInputFormat, ImportKeyFormat, KeyMaterialSource, KeyUsage,
@@ -58,12 +58,12 @@ use cosmian_kms_client_utils::{
                 Activate, ActivateResponse, CertifyResponse, CreateKeyPair, CreateKeyPairResponse,
                 CreateResponse, CreateSplitKeyResponse, Decrypt, DecryptResponse, DeleteAttribute,
                 DeleteAttributeResponse, DeriveKey, DeriveKeyResponse, Destroy, DestroyResponse,
-                EncryptResponse, ExportResponse, GetAttributes, GetAttributesResponse, Hash,
-                HashResponse, ImportResponse, JoinSplitKeyResponse, LocateResponse, MAC, MACVerify,
-                ModifyAttribute, ModifyAttributeResponse, Query, QueryResponse, ReCertifyResponse,
-                ReKey, ReKeyKeyPair, ReKeyKeyPairResponse, ReKeyResponse, RevokeResponse,
-                SetAttribute, SetAttributeResponse, Sign, SignResponse, SignatureVerify,
-                SignatureVerifyResponse, Validate, ValidateResponse,
+                EncryptResponse, ExportResponse, GetAttributes, GetAttributesResponse, GetResponse,
+                Hash, HashResponse, ImportResponse, JoinSplitKeyResponse, LocateResponse, MAC,
+                MACVerify, ModifyAttribute, ModifyAttributeResponse, Query, QueryResponse,
+                ReCertifyResponse, ReKey, ReKeyKeyPair, ReKeyKeyPairResponse, ReKeyResponse,
+                RevokeResponse, SetAttribute, SetAttributeResponse, Sign, SignResponse,
+                SignatureVerify, SignatureVerifyResponse, Validate, ValidateResponse,
             },
             kmip_types::{
                 AttributeReference, CryptographicAlgorithm, CryptographicParameters,
@@ -1977,6 +1977,7 @@ pub fn export_ttlv_request(
     key_format: &str,
     wrap_key_id: Option<String>,
     wrapping_algorithm: Option<String>,
+    allow_revoked: bool,
 ) -> Result<JsValue, JsValue> {
     let wrap_key_id = none_if_empty(wrap_key_id);
     let wrapping_algorithm = none_if_empty(wrapping_algorithm);
@@ -1990,15 +1991,26 @@ pub fn export_ttlv_request(
     let (key_format_type, _encode_to_pem, encode_to_ttlv, wrapping_cryptographic_parameters) =
         prepare_key_export_elements(&key_format, &wrapping_algorithm)
             .map_err(|e| JsValue::from_str(&format!("Error preparing export elements: {e}")))?;
-    let request = export_request(
-        unique_identifier,
-        unwrap,
-        wrap_key_id.as_deref(),
-        key_format_type,
-        encode_to_ttlv,
-        wrapping_cryptographic_parameters,
-    );
-    to_wasm_ttlv(&request)
+    // Same as the CLI: Get refuses destroyed objects, Export returns them without key material.
+    if allow_revoked {
+        to_wasm_ttlv(&export_request(
+            unique_identifier,
+            unwrap,
+            wrap_key_id.as_deref(),
+            key_format_type,
+            encode_to_ttlv,
+            wrapping_cryptographic_parameters,
+        ))
+    } else {
+        to_wasm_ttlv(&get_request(
+            unique_identifier,
+            unwrap,
+            wrap_key_id.as_deref(),
+            key_format_type,
+            encode_to_ttlv,
+            wrapping_cryptographic_parameters,
+        ))
+    }
 }
 
 #[wasm_bindgen]
@@ -2007,10 +2019,19 @@ pub fn parse_export_ttlv_response(response: &str, key_format: &str) -> Result<Js
     let key_format = ExportKeyFormat::from_str(key_format)
         .map_err(|e| JsValue::from_str(&format!("Invalid export key format type: {e}")))?;
     let ttlv: TTLV = serde_json::from_str(response).map_err(|e| JsValue::from(e.to_string()))?;
-    let response: ExportResponse = from_ttlv(&ttlv).map_err(|e| JsValue::from(e.to_string()))?;
+    // `export_ttlv_request` sends either a Get or an Export: only the object is used.
+    let object = if ttlv.tag == "GetResponse" {
+        from_ttlv::<GetResponse>(&ttlv)
+            .map_err(|e| JsValue::from(e.to_string()))?
+            .object
+    } else {
+        from_ttlv::<ExportResponse>(&ttlv)
+            .map_err(|e| JsValue::from(e.to_string()))?
+            .object
+    };
     let data = match key_format {
         ExportKeyFormat::JsonTtlv => {
-            let kmip_object = response.object;
+            let kmip_object = object;
             let mut ttlv = to_ttlv(&kmip_object).map_err(|e| JsValue::from(e.to_string()))?;
             ttlv.tag = tag_from_object(&kmip_object).into();
             let bytes = serde_json::to_vec::<TTLV>(&ttlv)
@@ -2018,19 +2039,19 @@ pub fn parse_export_ttlv_response(response: &str, key_format: &str) -> Result<Js
             JsValue::from(Uint8Array::from(bytes.as_slice()))
         }
         ExportKeyFormat::Base64 => {
-            let kmip_object = response.object;
+            let kmip_object = object;
             let string = general_purpose::STANDARD.encode(get_object_bytes(&kmip_object)?);
             JsValue::from(string)
         }
         ExportKeyFormat::PgpSecretBinary | ExportKeyFormat::PgpPublicBinary => {
-            let kmip_object = response.object;
+            let kmip_object = object;
             let armored = get_object_bytes(&kmip_object)?;
             let binary =
                 openpgp_key_to_binary(&armored).map_err(|e| JsValue::from_str(&format!("{e}")))?;
             JsValue::from(Uint8Array::from(binary.as_slice()))
         }
         _ => {
-            let kmip_object = response.object;
+            let kmip_object = object;
             let object_type = kmip_object.object_type();
             let bytes = {
                 let mut bytes = get_object_bytes(&kmip_object)?;

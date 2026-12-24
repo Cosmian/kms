@@ -254,6 +254,25 @@ impl fmt::Debug for ScepParams {
     }
 }
 
+/// TSP (RFC 3161) Timestamping Authority parameters.
+#[derive(Debug, Clone, Default)]
+pub struct TspParams {
+    /// Enable the TSA endpoint at `POST /tsp`.
+    pub enabled: bool,
+
+    /// UID of the TSA private key.
+    pub signing_key_uid: Option<String>,
+
+    /// TSA policy OID, in dotted form (validated at startup).
+    pub policy_oid: Option<String>,
+
+    /// `accuracy.seconds` of the tokens; 0 leaves the field out.
+    pub accuracy_seconds: u16,
+
+    /// Put the TSA certificate subject in the tokens.
+    pub include_tsa_name: bool,
+}
+
 /// Where a server with no authentication method may bind.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum UnauthenticatedBind {
@@ -523,6 +542,9 @@ pub struct ServerParams {
 
     /// SCEP (RFC 8894) parameters.
     pub scep: ScepParams,
+
+    /// TSP (RFC 3161) Timestamping Authority parameters.
+    pub tsp: TspParams,
 
     /// Issuance profiles by issuer key / certificate tag (`[issuer_profiles]` and the CA key
     /// labels of the Vault PKI mounts): every `Certify` / `ReCertify` signed by an issuer
@@ -1047,6 +1069,29 @@ impl ServerParams {
             }
         }
 
+        if conf.tsp.enabled {
+            let policy_is_dotted_oid = conf.tsp.policy_oid.as_deref().is_some_and(|oid| {
+                oid.split('.').count() >= 2
+                    && oid
+                        .split('.')
+                        .all(|arc| !arc.is_empty() && arc.bytes().all(|b| b.is_ascii_digit()))
+                    && openssl::asn1::Asn1Object::from_str(oid).is_ok()
+            });
+            if conf
+                .tsp
+                .signing_key_uid
+                .as_deref()
+                .is_none_or(|uid| uid.trim().is_empty())
+                || !policy_is_dotted_oid
+            {
+                return Err(KmsError::ServerError(
+                    "tsp_enabled = true requires tsp_signing_key_uid and tsp_policy_oid (a dotted \
+                     OID such as 1.3.6.1.4.1.99999.1)"
+                        .to_owned(),
+                ));
+            }
+        }
+
         let key_wrapping_algorithm = parse_kek_wrapping_algorithm(
             conf.key_encryption_key_wrapping_algorithm.as_deref(),
             conf.key_encryption_key.as_deref(),
@@ -1383,6 +1428,13 @@ impl ServerParams {
                 challenge_password: conf.scep.challenge_password,
                 allow_renewal_without_challenge: conf.scep.allow_renewal_without_challenge,
                 template: scep_template,
+            },
+            tsp: TspParams {
+                enabled: conf.tsp.enabled,
+                signing_key_uid: conf.tsp.signing_key_uid,
+                policy_oid: conf.tsp.policy_oid,
+                accuracy_seconds: conf.tsp.accuracy_seconds,
+                include_tsa_name: conf.tsp.include_tsa_name,
             },
             issuer_profiles,
         };
