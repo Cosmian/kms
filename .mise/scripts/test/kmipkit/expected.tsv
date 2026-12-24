@@ -143,12 +143,12 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Operations by KMIP version	Export	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Export	OK
 2.1 JSON/HTTPS	Operations by KMIP version	Export	FLEX
-2.0 TTLV/TLS	Operations by KMIP version	Get	FAIL
-2.0 TTLV/HTTPS	Operations by KMIP version	Get	FAIL
-2.0 JSON/HTTPS	Operations by KMIP version	Get	FAIL
-2.1 TTLV/TLS	Operations by KMIP version	Get	FAIL
-2.1 TTLV/HTTPS	Operations by KMIP version	Get	FAIL
-2.1 JSON/HTTPS	Operations by KMIP version	Get	FAIL
+2.0 TTLV/TLS	Operations by KMIP version	Get	OK
+2.0 TTLV/HTTPS	Operations by KMIP version	Get	OK
+2.0 JSON/HTTPS	Operations by KMIP version	Get	FLEX
+2.1 TTLV/TLS	Operations by KMIP version	Get	OK
+2.1 TTLV/HTTPS	Operations by KMIP version	Get	OK
+2.1 JSON/HTTPS	Operations by KMIP version	Get	FLEX
 2.0 TTLV/TLS	Operations by KMIP version	Get Attribute List	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Get Attribute List	OK
 2.0 JSON/HTTPS	Operations by KMIP version	Get Attribute List	FLEX
@@ -863,12 +863,12 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Key format types	DSA Public Key: Transparent DSA Public Key	OK
 2.1 TTLV/HTTPS	Key format types	DSA Public Key: Transparent DSA Public Key	OK
 2.1 JSON/HTTPS	Key format types	DSA Public Key: Transparent DSA Public Key	FLEX
-2.0 TTLV/TLS	Key format types	Certificate: X.509	FAIL
-2.0 TTLV/HTTPS	Key format types	Certificate: X.509	FAIL
-2.0 JSON/HTTPS	Key format types	Certificate: X.509	FAIL
-2.1 TTLV/TLS	Key format types	Certificate: X.509	FAIL
-2.1 TTLV/HTTPS	Key format types	Certificate: X.509	FAIL
-2.1 JSON/HTTPS	Key format types	Certificate: X.509	FAIL
+2.0 TTLV/TLS	Key format types	Certificate: X.509	OK
+2.0 TTLV/HTTPS	Key format types	Certificate: X.509	OK
+2.0 JSON/HTTPS	Key format types	Certificate: X.509	FLEX
+2.1 TTLV/TLS	Key format types	Certificate: X.509	OK
+2.1 TTLV/HTTPS	Key format types	Certificate: X.509	OK
+2.1 JSON/HTTPS	Key format types	Certificate: X.509	FLEX
 2.0 TTLV/TLS	Key format types	Certificate Request: PKCS#10	FAIL
 2.0 TTLV/HTTPS	Key format types	Certificate Request: PKCS#10	FAIL
 2.0 JSON/HTTPS	Key format types	Certificate Request: PKCS#10	FAIL

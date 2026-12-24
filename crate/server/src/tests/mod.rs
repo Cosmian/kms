@@ -40,6 +40,7 @@ mod revoke_tests;
 mod row_binding_tests;
 mod secret_data_tests;
 mod security_regression;
+mod spec_result_reasons;
 mod sub_ca_tests;
 mod test_always_sensitive;
 mod test_modify_attribute;
