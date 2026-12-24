@@ -2,6 +2,11 @@
   "tag": "CreateSplitKey",
   "value": [
     {
+      "tag": "ObjectType",
+      "type": "Enumeration",
+      "value": "SymmetricKey"
+    },
+    {
       "tag": "UniqueIdentifier",
       "type": "TextString",
       "value": "{{key_id}}"
@@ -9,7 +14,7 @@
     {
       "tag": "SplitKeyParts",
       "type": "Integer",
-      "value": 2
+      "value": 3
     },
     {
       "tag": "SplitKeyThreshold",
@@ -19,7 +24,7 @@
     {
       "tag": "SplitKeyMethod",
       "type": "Enumeration",
-      "value": "PolynomialSharingGf28"
+      "value": "PolynomialSharingPrimeField"
     }
   ]
 }

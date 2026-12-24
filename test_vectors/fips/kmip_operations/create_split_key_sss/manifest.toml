@@ -1,14 +1,13 @@
-name = "CreateSplitKey + JoinSplitKey: XOR n-of-n round-trip (via PolynomialSharingGf28 method)"
+name = "CreateSplitKey + JoinSplitKey: Shamir 2-of-3 round-trip (PolynomialSharingPrimeField)"
+non_fips = true
 description = """
-Creates an AES-256 symmetric key, splits it into 2 shares using XOR-based split knowledge
-(requested via the PolynomialSharingGf28 KMIP method, which the server maps to XOR).
-Threshold must equal total_parts. Joins all shares to reconstruct the key and verifies
-the reconstructed object is a SymmetricKey.
+Creates an AES-256 symmetric key and splits it into 3 shares with Shamir secret sharing
+over the P-256 scalar field (PolynomialSharingPrimeField, threshold 2). Joining a single share is refused;
+joining shares 1 and 3 (any 2 of the 3) reconstructs the key and the reconstructed object is
+a SymmetricKey.
 """
 
 # Uses the default SQLite backend (single user, no cert auth required).
-ignore = "test vector data not yet generated — run with RECORD_VECTORS=1"
-non_fips = true
 
 [[steps]]
 operation      = "Create"
@@ -26,16 +25,29 @@ request        = "step2_create_split_key.json"
 assert_success = true
 
 [steps.assert_count]
-PrivateKeyUniqueIdentifier = 2
+UniqueIdentifier = 3
 
 [steps.capture]
-share1_id = "PrivateKeyUniqueIdentifier"
+share1_id = "UniqueIdentifier"
 
 [steps.capture_nth.share2_id]
-tag   = "PrivateKeyUniqueIdentifier"
+tag   = "UniqueIdentifier"
 index = 1
 
-# ── Join 2 of the 3 shares to reconstruct the key ───────────────────────────
+[steps.capture_nth.share3_id]
+tag   = "UniqueIdentifier"
+index = 2
+
+# ── One share is below the threshold: refused ───────────────────────────────
+
+[[steps]]
+operation             = "JoinSplitKey"
+request               = "step2b_join_one_share.json"
+assert_success        = false
+assert_error_reason   = "Invalid_Field"
+assert_error_contains = "requires between 2 and 3"
+
+# ── Join shares 1 and 3 (2 of the 3) to reconstruct the key ───────────────────────────
 
 [[steps]]
 operation      = "JoinSplitKey"

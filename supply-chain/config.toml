@@ -37,6 +37,12 @@ audit-as-crates-io = false
 [policy.cosmian_cng]
 audit-as-crates-io = false
 
+[policy."cosmian_crypto_base:3.1.0@git:15aefb016f7e3f679c34b8d357a297a7597c2223"]
+audit-as-crates-io = false
+
+[policy."cosmian_crypto_core:12.0.0@git:15aefb016f7e3f679c34b8d357a297a7597c2223"]
+audit-as-crates-io = false
+
 [policy.cosmian_kmip]
 audit-as-crates-io = false
 
@@ -86,6 +92,9 @@ audit-as-crates-io = false
 audit-as-crates-io = false
 
 [policy.cosmian_kms_server_database]
+audit-as-crates-io = false
+
+[policy."cosmian_openssl_provider:1.0.0@git:15aefb016f7e3f679c34b8d357a297a7597c2223"]
 audit-as-crates-io = false
 
 [policy.cosmian_pkcs11]

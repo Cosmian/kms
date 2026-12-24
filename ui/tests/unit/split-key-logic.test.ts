@@ -9,21 +9,7 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { buildCreateSplitKeyRequest } from "../../src/utils/splitKeyUtils";
-
-const buildJoinSplitKeyRequest = (shareIds: string[], objectType: string) => ({
-    tag: "JoinSplitKey",
-    type: "Structure",
-    value: [
-        { tag: "ObjectType", type: "Enumeration", value: objectType },
-        ...shareIds.map((id) => ({
-            tag: "PrivateKeyUniqueIdentifier",
-            type: "TextString",
-            value: id,
-        })),
-        { tag: "SplitKeyMethod", type: "Enumeration", value: "XOR" },
-    ],
-});
+import { buildCreateSplitKeyRequest, buildJoinSplitKeyRequest } from "../../src/utils/splitKeyUtils";
 
 // Simulates the share-UID extraction after wasm.parse_create_split_key_ttlv_response.
 // The WASM parser returns { UniqueIdentifier: string[] } (Vec<UniqueIdentifier> with
@@ -64,10 +50,18 @@ describe("buildCreateSplitKeyRequest", () => {
         expect(uid?.value).toBe("my-key");
     });
 
-    test("always uses XOR method", () => {
-        const req = buildCreateSplitKeyRequest("k", 5);
-        const method = req.value.find((v) => v.tag === "SplitKeyMethod");
-        expect(method?.value).toBe("XOR");
+    test("uses XOR when no threshold is given or the threshold equals n", () => {
+        for (const req of [buildCreateSplitKeyRequest("k", 5), buildCreateSplitKeyRequest("k", 5, 5)]) {
+            const method = req.value.find((v) => v.tag === "SplitKeyMethod");
+            expect(method?.value).toBe("XOR");
+        }
+    });
+
+    test("uses Shamir PolynomialSharingPrimeField with the threshold when it is below n", () => {
+        const req = buildCreateSplitKeyRequest("k", 5, 3);
+        expect(req.value.find((v) => v.tag === "SplitKeyMethod")?.value).toBe("PolynomialSharingPrimeField");
+        expect(req.value.find((v) => v.tag === "SplitKeyParts")?.value).toBe(5);
+        expect(req.value.find((v) => v.tag === "SplitKeyThreshold")?.value).toBe(3);
     });
 });
 
@@ -120,10 +114,9 @@ describe("buildJoinSplitKeyRequest", () => {
         expect(req.value[0]).toEqual({ tag: "ObjectType", type: "Enumeration", value: "SymmetricKey" });
     });
 
-    test("includes all share UIDs as PrivateKeyUniqueIdentifier elements", () => {
+    test("sends each share UID as a repeated UniqueIdentifier, as JoinSplitKey requires", () => {
         const req = buildJoinSplitKeyRequest(["s1", "s2", "s3"], "SymmetricKey");
-        const shares = req.value.filter((v) => v.tag === "PrivateKeyUniqueIdentifier");
-        expect(shares.map((s) => s.value)).toEqual(["s1", "s2", "s3"]);
+        expect(req.value.slice(1)).toEqual(["s1", "s2", "s3"].map((value) => ({ tag: "UniqueIdentifier", type: "TextString", value })));
     });
 
     test("objectType is never undefined when default 'SymmetricKey' is applied", () => {

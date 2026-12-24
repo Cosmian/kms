@@ -45,6 +45,7 @@
   - [KMIP Support]()
     - [Introduction](kmip_support/introduction/index.md)
     - [KMIP support summary](kmip_support/support.md)
+    - [Shamir split keys](kmip_support/shamir_split_keys.md)
     - [Supported Objects](kmip_support/objects.md)
     - [Supported Formats](kmip_support/formats.md)
     - [Objects Tagging](kmip_support/tagging.md)

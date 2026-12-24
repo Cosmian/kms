@@ -7,19 +7,19 @@
       "value": "SymmetricKey"
     },
     {
-      "tag": "PrivateKeyUniqueIdentifier",
+      "tag": "UniqueIdentifier",
       "type": "TextString",
       "value": "{{share1_id}}"
     },
     {
-      "tag": "PrivateKeyUniqueIdentifier",
+      "tag": "UniqueIdentifier",
       "type": "TextString",
-      "value": "{{share2_id}}"
+      "value": "{{share3_id}}"
     },
     {
       "tag": "SplitKeyMethod",
       "type": "Enumeration",
-      "value": "PolynomialSharingGf28"
+      "value": "PolynomialSharingPrimeField"
     }
   ]
 }

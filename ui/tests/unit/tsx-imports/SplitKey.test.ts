@@ -32,6 +32,13 @@ describe("SplitKey page — generic, parametrable share count", () => {
         expect(input).not.toBeDisabled();
     });
 
+    test("renders an optional threshold input for Shamir M-of-N sharing", () => {
+        smokeRender(React.createElement(SplitKeyForm));
+        const input = screen.getByTestId("split-key-threshold-input");
+        expect(input).toBeInTheDocument();
+        expect(input).not.toBeDisabled();
+    });
+
     test("renders the key ID input", () => {
         smokeRender(React.createElement(SplitKeyForm));
         expect(screen.getByTestId("split-key-id-input")).toBeInTheDocument();

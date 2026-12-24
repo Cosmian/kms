@@ -328,12 +328,19 @@ mod characterization_tests {
     impl ConfigUtils for ProviderConf {}
 
     fn provider_dylib() -> PathBuf {
-        let exe = env::current_exe().unwrap();
-        exe.parent().unwrap().parent().unwrap().join(format!(
+        let name = format!(
             "{}cosmian_pkcs11{}",
             env::consts::DLL_PREFIX,
             env::consts::DLL_SUFFIX
-        ))
+        );
+        // The test binary sits in `target/<profile>/deps/` or, with the per-package build
+        // directory layout of recent cargo, a few levels deeper: look in every ancestor.
+        let exe = env::current_exe().unwrap();
+        exe.ancestors()
+            .skip(1)
+            .map(|dir| dir.join(&name))
+            .find(|path| path.exists())
+            .unwrap_or_else(|| PathBuf::from(name))
     }
 
     #[test]

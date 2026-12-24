@@ -72,5 +72,3 @@ fn ensure_binary_built() {
     // Access the lazy lock to trigger binary build
     *ENSURE_BINARY_ON_LOAD;
 }
-
-pub(crate) const PROG_NAME: &str = "ckms";

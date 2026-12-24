@@ -27,8 +27,8 @@ use openssl_sys::{
 };
 
 /// An opaque pointer to `CMS_SignerInfo` (not exposed by openssl-sys).
-#[expect(non_camel_case_types, reason = "mirrors the OpenSSL C type name")]
-pub(crate) enum CMS_SignerInfo {}
+#[repr(C)]
+pub(crate) struct CMS_SignerInfo([u8; 0]);
 
 unsafe extern "C" {
     /// `CMS_add1_signer` — add a signer to a (partial) `SignedData` structure.

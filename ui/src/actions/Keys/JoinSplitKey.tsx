@@ -6,26 +6,13 @@ import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import LocateButton from "../../components/common/LocateButton";
+import { buildJoinSplitKeyRequest } from "../../utils/splitKeyUtils";
 
 interface JoinSplitKeyFormData {
     shareCount: number;
     shareIds: { value: string }[];
     objectType: string;
 }
-
-const buildJoinSplitKeyRequest = (shareIds: string[], objectType: string) => ({
-    tag: "JoinSplitKey",
-    type: "Structure",
-    value: [
-        { tag: "ObjectType", type: "Enumeration", value: objectType },
-        ...shareIds.map((id) => ({
-            tag: "PrivateKeyUniqueIdentifier",
-            type: "TextString",
-            value: id,
-        })),
-        { tag: "SplitKeyMethod", type: "Enumeration", value: "XOR" },
-    ],
-});
 
 type JoinSplitKeyResponse = {
     UniqueIdentifier: string;

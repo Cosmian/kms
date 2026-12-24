@@ -10,4 +10,4 @@ RUN apt-get update \
 
 # The toolchain is the one of the image: do not let rustup fetch the components of rust-toolchain.toml.
 # The cargo registry and the build output live in a volume (see test_release_signing.sh).
-ENV RUSTUP_TOOLCHAIN=1.99.1 CARGO_HOME=/cache/cargo
+ENV RUSTUP_TOOLCHAIN=1.100.1 CARGO_HOME=/cache/cargo
