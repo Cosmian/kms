@@ -2,6 +2,7 @@
 //!
 //! Covers: workspace paths, key management, vendor identification, Microsoft
 //! DKE, KMS public URL, KMIP policy, Google CSE, Azure EKM, AWS XKS, Vault KV,
+//! Vault API (transit and PKI mounts),
 //! and UI settings.
 
 #![expect(
@@ -25,7 +26,8 @@ use super::PromptResultExt;
 use crate::{
     config::{
         AzureEkmConfig, CmcConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId,
-        KvConfig, ScepConfig, TlsConfig, TspConfig, UiConfig, WorkspaceConfig,
+        KvConfig, PkiMountConfig, ScepConfig, TlsConfig, TspConfig, UiConfig, VaultConfig,
+        VaultPkiConfig, WorkspaceConfig,
     },
     core::operations::certify::template::CertTemplate,
     error::KmsError,
@@ -63,11 +65,14 @@ pub struct AdvancedConfig {
     pub azure_ekm_config: AzureEkmConfig,
     pub aws_xks_config: AwsXksConfig,
     pub kv_config: KvConfig,
+    pub vault: VaultConfig,
+    pub vault_pki: VaultPkiConfig,
     pub est: EstConfig,
     pub scep: ScepConfig,
     pub tsp: TspConfig,
     pub cmc: CmcConfig,
     pub templates: HashMap<String, CertTemplate>,
+    pub issuer_profiles: HashMap<String, String>,
     pub ui_config: UiConfig,
 }
 
@@ -313,6 +318,9 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     let tsp = configure_tsp(&theme)?;
     let (cmc, cmc_template) = configure_cmc(&theme)?;
 
+    // ── Vault-compatible API (transit + PKI mounts) ──────────────────────────
+    let (vault, vault_pki) = configure_vault(&theme)?;
+
     // ── UI dist path ──────────────────────────────────────────────────────────
     let ui_dist: String = Input::with_theme(&theme)
         .with_prompt("UI distribution folder path")
@@ -340,6 +348,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     // ── EST / SCEP enrollment ─────────────────────────────────────────────────
     let (est, scep, mut templates) = configure_enrollment(&theme, tls)?;
     templates.extend(cmc_template);
+    let issuer_profiles = configure_issuer_profiles(&theme, &mut templates)?;
 
     Ok(AdvancedConfig {
         workspace,
@@ -358,13 +367,201 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         azure_ekm_config,
         aws_xks_config,
         kv_config,
+        vault,
+        vault_pki,
         est,
         scep,
         tsp,
         cmc,
         templates,
+        issuer_profiles,
         ui_config: ui,
     })
+}
+
+/// Bind certificate issuance profiles to CA key tags: every `Certify` / `ReCertify` signed by an
+/// issuer carrying the tag is checked against the profile (one `[templates.<name>]` section per
+/// binding). The server re-validates every value at startup.
+fn configure_issuer_profiles(
+    theme: &ColorfulTheme,
+    templates: &mut HashMap<String, CertTemplate>,
+) -> KResult<HashMap<String, String>> {
+    let mut issuer_profiles = HashMap::new();
+    while Confirm::with_theme(theme)
+        .with_prompt(if issuer_profiles.is_empty() {
+            "Bind a certificate issuance profile to a CA key tag (enforced on every Certify)?"
+        } else {
+            "Bind another issuance profile?"
+        })
+        .default(false)
+        .interact()
+        .prompt_err()?
+    {
+        let tag: String = Input::with_theme(theme)
+            .with_prompt("Tag of the CA private key or certificate")
+            .interact_text()
+            .prompt_err()?;
+        let tag = tag.trim().to_owned();
+        let ekus = prompt_list(
+            theme,
+            "Allowed Extended Key Usages, comma-separated (empty = clientAuth)",
+        )?;
+        let max_validity: u32 = Input::with_theme(theme)
+            .with_prompt("Maximum certificate validity in days")
+            .default(365)
+            .interact_text()
+            .prompt_err()?;
+        let cn_regex: String = Input::with_theme(theme)
+            .with_prompt("Regular expression every subject CN must match, anchored (`.*` = any)")
+            .interact_text()
+            .prompt_err()?;
+        let san_dns_regex: String = Input::with_theme(theme)
+            .with_prompt(
+                "Regular expression every DNS SAN must match, anchored (empty = refuse DNS SANs)",
+            )
+            .allow_empty(true)
+            .interact_text()
+            .prompt_err()?;
+        let allow_ca = Confirm::with_theme(theme)
+            .with_prompt("Let this issuer sign CA certificates (CA:TRUE)?")
+            .default(false)
+            .interact()
+            .prompt_err()?;
+        // named after the tag: binding a tag again replaces its template instead of orphaning it
+        let name = format!("issuer_{tag}");
+        let defaults = CertTemplate::default();
+        templates.insert(
+            name.clone(),
+            CertTemplate {
+                name: name.clone(),
+                allowed_ekus: if ekus.is_empty() {
+                    defaults.allowed_ekus
+                } else {
+                    ekus
+                },
+                max_validity_days: max_validity,
+                default_validity_days: max_validity.min(defaults.default_validity_days),
+                subject_cn_regex: Some(cn_regex.trim().to_owned()),
+                san_dns_regex: Some(san_dns_regex.trim().to_owned()).filter(|r| !r.is_empty()),
+                allow_ca,
+                ..CertTemplate::default()
+            },
+        );
+        issuer_profiles.insert(tag, name);
+    }
+    Ok(issuer_profiles)
+}
+
+/// Comma-separated prompt, empty answer = empty list.
+fn prompt_list(theme: &ColorfulTheme, prompt: &str) -> KResult<Vec<String>> {
+    let answer: String = Input::with_theme(theme)
+        .with_prompt(prompt)
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    Ok(answer
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+fn configure_vault(theme: &ColorfulTheme) -> KResult<(VaultConfig, VaultPkiConfig)> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Enable the Vault-compatible API (SPIRE transit and PKI engines)?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    if !enabled {
+        return Ok((VaultConfig::default(), VaultPkiConfig::default()));
+    }
+
+    let auth_verifier_url: String = Input::with_theme(theme)
+        .with_prompt("Token verifier base URL (Cosmian Auth Verifier or OpenBao/Vault)")
+        .interact_text()
+        .prompt_err()?;
+    let mut vault = VaultConfig {
+        api_enabled: true,
+        auth_verifier_url: Some(auth_verifier_url),
+        transit_mount: "transit".to_owned(),
+        pki_mount: "pki".to_owned(),
+        pki_ca_key_label: "vault_pki_ca".to_owned(),
+        token_cache_ttl_secs: 30,
+        ..VaultConfig::default()
+    };
+
+    let per_mount = Confirm::with_theme(theme)
+        .with_prompt("Serve several PKI mounts, each with its own CA key and issuance policy?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    let mut vault_pki = VaultPkiConfig::default();
+    if !per_mount {
+        vault.pki_ca_key_label = Input::with_theme(theme)
+            .with_prompt("Tag of the PKI CA private key (mount `pki`)")
+            .default(vault.pki_ca_key_label)
+            .interact_text()
+            .prompt_err()?;
+        return Ok((vault, vault_pki));
+    }
+
+    loop {
+        let name: String = Input::with_theme(theme)
+            .with_prompt("PKI mount name (URL path segment)")
+            .interact_text()
+            .prompt_err()?;
+        let ca_key_label: String = Input::with_theme(theme)
+            .with_prompt("Tag of the CA private key of this mount")
+            .interact_text()
+            .prompt_err()?;
+        let allowed_trust_domains = prompt_list(
+            theme,
+            "Allowed SPIFFE trust domains (comma-separated, empty = any)",
+        )?;
+        let uri_san_patterns = prompt_list(
+            theme,
+            "Allowed URI SAN regular expressions (comma-separated, empty = any)",
+        )?;
+        let max_ttl: String = Input::with_theme(theme)
+            .with_prompt("Maximum certificate validity in days (0 = unlimited)")
+            .default("0".to_owned())
+            .interact_text()
+            .prompt_err()?;
+        let max_ttl_days = max_ttl
+            .trim()
+            .parse::<u32>()
+            .map_err(|e| KmsError::ServerError(format!("invalid maximum validity: {e}")))?;
+        let allowed_algorithms = prompt_list(
+            theme,
+            "Allowed CSR key algorithms: rsa, prime256v1, secp384r1, secp521r1, ed25519 (empty = any)",
+        )?;
+        let name_constraints = !allowed_trust_domains.is_empty()
+            && Confirm::with_theme(theme)
+                .with_prompt(
+                    "Constrain the issued intermediate to these trust domains (nameConstraints)?",
+                )
+                .default(false)
+                .interact()
+                .prompt_err()?;
+        vault_pki.mounts.push(PkiMountConfig {
+            name,
+            ca_key_label,
+            allowed_trust_domains,
+            uri_san_patterns,
+            max_ttl_days: (max_ttl_days > 0).then_some(max_ttl_days),
+            allowed_algorithms,
+            name_constraints,
+        });
+        let more = Confirm::with_theme(theme)
+            .with_prompt("Add another PKI mount?")
+            .default(false)
+            .interact()
+            .prompt_err()?;
+        if !more {
+            return Ok((vault, vault_pki));
+        }
+    }
 }
 
 fn configure_kv(theme: &ColorfulTheme) -> KResult<KvConfig> {

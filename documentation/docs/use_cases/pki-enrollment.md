@@ -169,13 +169,19 @@ san_upn_regex = "[a-z0-9.]+@iot\\.example"
 | `san_dns_regex` | none | Pattern every DNS name in the subject alternative names must match. Without it, a CSR carrying a DNS SAN is refused. |
 | `san_email_regex` | none | Same, for e-mail addresses. |
 | `san_upn_regex` | none | Same, for Microsoft user principal names. |
-| `allow_any_identity` | `false` | Accept any subject name. Without it the template must set `subject_cn_regex`, and the `serialNumber`, `UID` and `emailAddress` subject attributes (which other systems may use to identify a person) are refused. When no `san_*_regex` is set, it also accepts any SAN. |
+| `allow_any_identity` | `false` | Accept any subject name. Without it the template must set `subject_cn_regex`, and the `serialNumber`, `UID` and `emailAddress` subject attributes (which other systems may use to identify a person) are refused. When none of `san_dns_regex`, `san_email_regex` and `san_upn_regex` is set, it also accepts any SAN type (URI SANs still follow `san_uri_regex` / `san_uri_trust_domains` when set). |
+| `allowed_algorithms` | none | Accepted subject key algorithms among `rsa`, `prime256v1`, `secp384r1`, `secp521r1` and `ed25519`. Empty accepts RSA and the `allowed_ec_curves`; Ed25519 is accepted only when listed. |
+| `san_uri_regex` | none | Pattern every URI SAN must match. When it (or `san_uri_trust_domains`) is set, at least one URI SAN is required. |
+| `san_uri_trust_domains` | none | SPIFFE trust domains every URI SAN must belong to (`spiffe://<domain>/...`). |
+| `allow_ca` | `false` | Let a CA bound to this template through `[issuer_profiles]` sign CA certificates (`basicConstraints` `CA:TRUE`, `keyCertSign`, `cRLSign`). Enrollment CSRs asking for `CA:TRUE` are refused regardless. |
 
 **SANs are refused by default.** A CSR may carry a SAN type only when the template has a pattern
 for it: a template that sets only `subject_cn_regex` accepts CSRs **without** SANs. To let devices
-ask for a DNS name, add `san_dns_regex` (likewise `san_email_regex`, `san_upn_regex`). IP address
-and URI SANs have no pattern: they are accepted only with `allow_any_identity = true` and no
-`san_*_regex`, which accepts any SAN. Unknown keys, inconsistent
+ask for a DNS name, add `san_dns_regex` (likewise `san_email_regex`, `san_upn_regex`). URI SANs
+are checked against `san_uri_regex` / `san_uri_trust_domains` whenever either is set. IP address
+and other SAN types, and URI SANs when neither URI key is set, are accepted only with
+`allow_any_identity = true` and none of `san_dns_regex`, `san_email_regex` and `san_upn_regex`
+(a URI key alone does not refuse IP or other SAN types). Unknown keys, inconsistent
 validity limits and the invalid values above are rejected **at startup**, so a typo cannot silently
 weaken a template.
 
@@ -194,6 +200,45 @@ A violation is answered with HTTP `422` (EST) or a `badRequest` reply (SCEP).
 **A template is required.** `est_template` / `scep_template` must name a template that sets
 `subject_cn_regex` (or `allow_any_identity = true`); the server refuses to start otherwise. The
 enrollment secret authenticates a class of devices, not the name a device asks for.
+
+### Profiles on every `Certify`
+
+A template is not limited to EST and SCEP. Bind it to a CA with `[issuer_profiles]`: the key is a
+tag of the CA private key or of any of its certificates, the value a `[templates.<name>]` section.
+A key with leading or trailing whitespace is refused at startup.
+
+```toml
+[issuer_profiles]
+web-ca = "web"
+```
+
+Every certificate signed by that CA is then checked against the template, whichever path asks
+for it: `Certify` (key pair, public key or CSR), `ReCertify`, the auto-rotation of a certificate,
+the EST and SCEP enrollments, and the Vault-compatible `sign-intermediate` route. The check reads
+the CSR (or the requested extensions) and the signed certificate: key type and size, EKUs
+(`extendedKeyUsage` is required unless the template lists `anyExtendedKeyUsage`), subject and SAN
+patterns, `basicConstraints` `CA:TRUE` and `keyUsage` `keyCertSign` (refused unless
+`allow_ca = true`), and the validity. A validity above `max_validity_days` is refused, and a
+request without validity gets `default_validity_days`. A refusal is an invalid-request error
+naming the violated constraint, and is recorded in the audit trail as a
+`CertifyProfileRefusal` event naming the CA. A CA without a tag is unconstrained, exactly as
+before. Tags selecting two different profiles are refused, and the Vault PKI mounts carry their
+own profile (a mount `ca_key_label` cannot also be an `[issuer_profiles]` key).
+
+`Certify` from a CSR verifies the CSR signature (proof of possession, RFC 2986 §3) whether or not a
+profile is bound, and refuses a CSR that does not verify. A caller that holds no CSR (for example a
+protocol front end that receives a public key and a subject) does not need a placeholder CSR:
+`Certify` accepts a registered public key plus a subject name, and the profile applies to it
+exactly as to a CSR.
+
+Adding a profile to a CA also applies to the renewal (`ReCertify`, auto-rotation) of the
+certificates it already signed: a certificate that does not comply is no longer renewed, and the
+renewal gets `default_validity_days`. The renewal of a self-signed certificate by its own key
+(the CA's own certificate, for example) is not checked when the request adds no extension: it
+re-signs what the key already signed for itself. A profile-bound CA signs RSA, EC and Ed25519
+subject keys only. A profile with `allow_ca = true` does not limit the CA certificates it signs
+(no `pathLenConstraint` check); a Vault PKI mount profile does: its CA signs CA certificates with
+`pathlen:0` only, and URI SANs only.
 
 ## Security model
 

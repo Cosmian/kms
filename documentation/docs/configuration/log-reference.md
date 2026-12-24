@@ -488,7 +488,6 @@ Crate path: `crate/server`
 | `warn` | `vault_api_enabled = true but vault_auth_verifier_url is not set —                      Vault-compatible API will NOT be registered.                      Set vault_auth_verifier_url in the server config.` | `src/start_kms_server.rs` | - | - |
 | `warn` | `{log_prefix}: validation failed: {e}; rejecting request` | `src/middlewares/spire_token.rs` | `log_prefix`, `e` | - |
 | `info` | `OIDC: discovered endpoints from {discovery_url}` | `src/start_kms_server.rs` | `discovery_url` | - |
-| `info` | `Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {pki_scope_path}, auth proxy at /v1/auth` | `src/start_kms_server.rs` | `transit_scope_path`, `pki_scope_path` | - |
 | `debug` | `AuthVerifier Middleware: an authenticated user was already found; skipping.` | `src/middlewares/auth_verifier/middleware.rs` | - | - |
 | `debug` | `` AuthVerifier Middleware: authenticated user `{}` `` | `src/middlewares/auth_verifier/middleware.rs` | - | - |
 | `debug` | `AuthVerifier Middleware: authentication failed: {e:?}` | `src/middlewares/auth_verifier/middleware.rs` | `e` | - |
@@ -497,7 +496,6 @@ Crate path: `crate/server`
 | `debug` | `OIDC: token_endpoint={token_endpoint}` | `src/start_kms_server.rs` | `token_endpoint` | - |
 | `debug` | `Session: request already authenticated, skipping` | `src/middlewares/session_auth.rs` | - | - |
 | `debug` | `SPIRE auth proxy → {target}` | `src/routes/spire/auth_proxy.rs` | `target` | - |
-| `debug` | `vault pki sign-intermediate: requested_validity_days={days} (from ttl='{ttl_str}')` | `src/routes/spire/pki.rs` | `days`, `ttl_str` | - |
 | `debug` | `vault pki: signed intermediate certificate uid={cert_uid}` | `src/routes/spire/pki.rs` | `cert_uid` | - |
 | `debug` | `vault pki: using CA private key uid={ca_private_key_uid}` | `src/routes/spire/pki.rs` | `ca_private_key_uid` | - |
 | `debug` | `vault transit: created EC key '{name}' type={}` | `src/routes/spire/transit.rs` | `name` | - |
@@ -829,12 +827,14 @@ Crate path: `crate/server`
 | `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
 | `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
+| `warn` | `` vault pki: mount `{}` refused a CSR from `{user}`: {reason} `` | `src/routes/spire/pki.rs` | `user`, `reason` | - |
+| `info` | `Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {}, auth proxy at /v1/auth` | `src/start_kms_server.rs` | `transit_scope_path` | - |
+| `debug` | `vault pki sign-intermediate: requested_validity_days={days}` | `src/routes/spire/pki.rs` | `days` | - |
 | `warn` | `CBOM: certificate {uid} is not valid DER, classified from its attributes: {e}` | `src/core/inventory/mod.rs` | `uid`, `e` | - |
 | `info` | `GET /v1/inventory/cbom {user}` | `src/routes/inventory.rs` | `user` | - |
 | `error` | `cannot re-wrap stored object {uid} from the previous key encryption key {kek}: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `kek`, `e` | `uid`: row that kept its old wrapping; `kek`: previous key encryption key; `e`: cause. Startup fails after the scan and the next start retries; keep the previous KEK available |
 | `error` | `cannot re-wrap stored object {uid} with rsa-aes-key-wrap: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `e` | - |
 | `warn` | `Skipping key uid={uid} from JWKS (unwrap failed): {e}` | `src/routes/jwks.rs` | `uid`, `e` | - |
-| `info` | `Get of {} refused for {user}: the object is Deactivated; use Export (ckms --allow-revoked) or target the Active version` | `src/core/operations/export_get.rs` | `user` | - |
 | `info` | `key_encryption_key {kek} no longer uses rsa-aes-key-wrap: the re-wrap marker is cleared` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `info` | `migrating stored objects from the previous key encryption key {previous}{} to {kek}` | `src/core/wrapping/wrap.rs` | `previous`: previous key encryption key UID; `kek`: current `key_encryption_key` | Start of the one-time migration (`previous_key_encryption_key` or `kek_row_bound`) |
 | `info` | `re-wrapped {bound} stored objects from the previous key encryption key {kek} ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`: rows re-wrapped under the new KEK; `kek`: previous KEK; `failed`: rows left wrapped by it | Any `failed` > 0 fails startup |
@@ -871,6 +871,8 @@ Crate path: `crate/server`
 | `warn` | `` JWT provider `{issuer}` has no audience: any token it issued for another application is accepted. Append the expected audience to `jwt_auth_provider` (`issuer,jwks_uri,audience`). `` | `src/config/params/server_params.rs` | `issuer` | - |
 | `warn` | `rolling log retention is not running: {e}` | `src/startup.rs` | `e` | - |
 | `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
+| `debug` | `alternative names not reported: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
+| `debug` | `certificate metadata of {} not derived: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
 | `debug` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
 | `debug` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
 | `error` | `KEY_{}: object {action}d by an administrator` | `src/core/operations/disable_key.rs` | `action` | - |

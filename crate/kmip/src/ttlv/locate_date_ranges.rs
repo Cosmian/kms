@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 use time::OffsetDateTime;
 
-use super::{TTLV, TTLValue, TtlvError, UNKNOWN_LOCATE_ATTRIBUTE};
+use super::{LOCATE_UNSUPPORTED_FILTER, TTLV, TTLValue, TtlvError, UNKNOWN_LOCATE_ATTRIBUTE};
 use crate::kmip_2_1::{kmip_attributes::Attributes, kmip_operations::LOCATE_DATE_ATTRIBUTES};
 
 const RANGE_TAG: &str = "LocateDateRange";
@@ -81,6 +81,24 @@ fn date_instances(attributes: &[TTLV], name: &str) -> usize {
         .iter()
         .filter(|c| c.tag == name && matches!(c.value, TTLValue::DateTime(_)))
         .count()
+}
+
+/// X.509 Certificate Issuer/Subject Structures (KMIP 2.1 §4.62, §4.63) are response-only and
+/// never stored, so a Locate cannot evaluate them; decoding would drop them and broaden the
+/// result (§6.1.28: "Returned objects SHALL match all of the attributes in the request").
+fn reject_x509_name_structures(payload: &TTLV) -> Result<(), TtlvError> {
+    attributes_of(payload)
+        .iter()
+        .find(|c| {
+            matches!(&*c.tag, "X509CertificateIssuer" | "X509CertificateSubject")
+                && matches!(c.value, TTLValue::Structure(_))
+        })
+        .map_or(Ok(()), |c| {
+            Err(TtlvError::from(format!(
+                "{LOCATE_UNSUPPORTED_FILTER} {} structure",
+                c.tag
+            )))
+        })
 }
 
 fn needs_rewrite(payload: &TTLV) -> bool {
@@ -153,9 +171,9 @@ fn extract_ranges(payload: &mut TTLV) -> Result<(), TtlvError> {
 /// repeated Date attribute.
 ///
 /// # Errors
-/// A client-supplied `LocateDateRange`, more than two instances of one Date attribute, or a
-/// filter tag that is not an `Attributes` field: serde would drop it and the Locate would return
-/// every object (KMIP 2.1 §6.1.28).
+/// A client-supplied `LocateDateRange`, more than two instances of one Date attribute, a
+/// filter tag that is not an `Attributes` field (serde would drop it and the Locate would return
+/// every object, KMIP 2.1 §6.1.28), or an X.509 Certificate Issuer/Subject Structure filter.
 pub fn normalize_locate_date_ranges(root: &TTLV) -> Result<Cow<'_, TTLV>, TtlvError> {
     let payloads = locate_payloads(root);
     let known = Attributes::field_names();
@@ -168,6 +186,9 @@ pub fn normalize_locate_date_ranges(root: &TTLV) -> Result<Cow<'_, TTLV>, TtlvEr
             "{UNKNOWN_LOCATE_ATTRIBUTE} {}",
             unknown.tag
         )));
+    }
+    for payload in &payloads {
+        reject_x509_name_structures(payload)?;
     }
     if !payloads.into_iter().any(needs_rewrite) {
         return Ok(Cow::Borrowed(root));
@@ -347,6 +368,42 @@ mod tests {
             error.is_some_and(|e| e.contains("at most two instances of ActivationDate")),
             "three instances must be rejected"
         );
+    }
+
+    /// A bare Locate (as `/kmip/2_1` JSON sends it) with an X.509 Issuer/Subject Structure is
+    /// refused; the historical Text String form still decodes.
+    #[test]
+    fn an_x509_name_structure_filter_is_rejected() {
+        for tag in ["X509CertificateIssuer", "X509CertificateSubject"] {
+            for (value, refused) in [
+                (TTLValue::Structure(vec![]), true),
+                (TTLValue::TextString("CN=a".to_owned()), false),
+            ] {
+                let mut ttlv = to_ttlv(&Locate::default()).expect("test");
+                if let TTLValue::Structure(fields) = &mut ttlv.value
+                    && let Some(TTLValue::Structure(attributes)) = fields
+                        .iter_mut()
+                        .find(|c| c.tag == "Attributes")
+                        .map(|c| &mut c.value)
+                {
+                    attributes.push(TTLV {
+                        tag: Cow::Borrowed(tag),
+                        value: value.clone(),
+                    });
+                }
+                let error = normalize_locate_date_ranges(&ttlv)
+                    .err()
+                    .map(|e| e.to_string());
+                if refused {
+                    assert_eq!(
+                        error,
+                        Some(format!("Locate cannot filter on {tag} structure"))
+                    );
+                } else {
+                    assert_eq!(error, None, "{tag} Text String");
+                }
+            }
+        }
     }
 
     /// A filter tag that is not an `Attributes` field would be dropped by serde and the Locate

@@ -735,11 +735,11 @@ fn normalize_spec_names_renames_tags() {
         ttlv::{TTLValue, to_ttlv},
     };
     let attributes = Attributes {
-        certificate_attributes: Some(CertificateAttributes {
+        certificate_attributes: Some(Box::new(CertificateAttributes {
             certificate_subject_cn: "cn".to_owned(),
             certificate_issuer_dn_qualifier: "dnq".to_owned(),
             ..CertificateAttributes::default()
-        }),
+        })),
         pkcs_12_friendly_name: Some("alice".to_owned()),
         x_509_certificate_identifier: Some(X509CertificateIdentifier {
             issuer_distinguished_name: vec![0x30, 0x00],

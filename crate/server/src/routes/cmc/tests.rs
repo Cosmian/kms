@@ -256,9 +256,9 @@ async fn make_kms(conf: ClapConfig) -> KResult<(Arc<KMS>, X509)> {
         cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
         cryptographic_length: Some(3072),
         activation_date: Some(time_normalize()?),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
             "C=FR, O=KMS Test, CN=CMC Test CA",
-        )?),
+        )?)),
         vendor_attributes: Some(vec![VendorAttribute {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             attribute_name: VENDOR_ATTR_X509_EXTENSION.to_owned(),

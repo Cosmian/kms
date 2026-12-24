@@ -122,6 +122,8 @@ graph LR
     A[Create RSA pair] --> B[Export PKCS1/PKCS8/JWK]
     B --> C[Export wrapped RFC5649/SHA1/SHA256]
     C --> D[Verify formats]
+    D --> E[Revoked key: export without box]
+    E --> F[Destroyed key: refused without Allow destroyed objects, exported with it]
 ```
 
 ## Elliptic Curve Keys

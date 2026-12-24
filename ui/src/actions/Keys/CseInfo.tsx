@@ -43,7 +43,7 @@ const CseInfo: React.FC = () => {
 
             // Check if key exist
             try {
-                const request = export_ttlv_request("google_cse", false, "raw");
+                const request = export_ttlv_request("google_cse", false, "raw", undefined, undefined, false);
                 await sendKmipRequest(request, serverUrl);
                 setSymKeyExist(true);
             } catch (keysError) {

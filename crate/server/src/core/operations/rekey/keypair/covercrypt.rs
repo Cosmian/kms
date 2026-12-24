@@ -6,8 +6,9 @@
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::State,
+        kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
+            KmipOperation,
             kmip_objects::ObjectType,
             kmip_operations::{ReKeyKeyPair, ReKeyKeyPairResponse},
             kmip_types::{CryptographicAlgorithm, KeyFormatType},
@@ -20,7 +21,10 @@ use cosmian_kms_server_database::reexport::{
 };
 
 use crate::{
-    core::{KMS, cover_crypt::rekey_keypair_cover_crypt, uid_utils::from_request},
+    core::{
+        KMS, cover_crypt::rekey_keypair_cover_crypt, retrieve_object_utils::user_has_permission,
+        uid_utils::from_request,
+    },
     error::KmsError,
     middlewares::UserId,
     result::{KResult, KResultHelper},
@@ -63,6 +67,20 @@ pub(super) async fn try_covercrypt_rekey(
                 )
             })?;
             if Some(CryptographicAlgorithm::CoverCrypt) == attributes.cryptographic_algorithm {
+                // The in-place rekey keeps the master keys in use: a revoked or expired one
+                // stays retired. Told only to a caller allowed to Get it (COSMIAN-2026-037).
+                let state = owm.effective_state();
+                if state != State::Active
+                    && user_has_permission(user, Some(&owm), &KmipOperation::Get, kms).await?
+                {
+                    return Err(KmsError::Kmip21Error(
+                        ErrorReason::Wrong_Key_Lifecycle_State,
+                        format!(
+                            "ReKeyKeyPair: the Covercrypt master secret key {} is {state} and not Active",
+                            owm.id()
+                        ),
+                    ));
+                }
                 let action = rekey_edit_action_from_attributes(kms.vendor_id(), attributes)?;
                 let response = Box::pin(rekey_keypair_cover_crypt(
                     kms,

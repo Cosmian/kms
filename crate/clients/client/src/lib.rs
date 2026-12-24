@@ -3,7 +3,9 @@ pub use cosmian_kms_client_utils::reexport::cosmian_kmip::{
     self, kmip_0, kmip_1_4, kmip_2_1, pad_be_bytes,
 };
 pub use error::{KmsClientError, result::KmsClientResult};
-pub use export_utils::{ExportObjectParams, batch_export_objects, export_object};
+pub use export_utils::{
+    ExportObjectParams, batch_export_objects, export_object, get_unrevoked_object,
+};
 pub use file_utils::{
     create_private_file, read_bytes_from_file, read_bytes_from_files_to_bulk, read_from_json_file,
     read_object_from_json_ttlv_bytes, read_object_from_json_ttlv_file, restrict_to_owner,

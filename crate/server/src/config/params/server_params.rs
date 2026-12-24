@@ -30,7 +30,7 @@ use crate::{
         },
         validate_tsa_url,
     },
-    core::operations::certify::template::CertTemplate,
+    core::operations::certify::{pki_mount::PkiMountPolicy, template::CertTemplate},
     error::KmsError,
     result::{KResult, KResultHelper},
     routes::aws_xks::AwsXksParams,
@@ -138,6 +138,10 @@ pub struct VaultParams {
     /// KMIP Label of the KMS key to use as the intermediate CA signing key.
     /// The key must already exist in the KMS (create it with `ckms ec create` or similar).
     pub pki_ca_key_label: String,
+
+    /// PKI mounts actually served: the `[[vault_pki.mounts]]` entries, or the single
+    /// unconstrained mount made of `pki_mount` and `pki_ca_key_label` when there are none.
+    pub pki_mounts: Vec<PkiMountPolicy>,
 
     /// Lifetime of vault token validation cache entries in seconds.
     /// The KMS caches successful `lookup-self` responses for this duration
@@ -557,6 +561,10 @@ pub struct ServerParams {
 
     /// CMC (RFC 5272) Certificate Management over CMS parameters.
     pub cmc: CmcParams,
+    /// Issuance profiles by issuer key / certificate tag (`[issuer_profiles]` and the CA key
+    /// labels of the Vault PKI mounts): every `Certify` / `ReCertify` signed by an issuer
+    /// carrying one of these tags is checked against the profile.
+    pub issuer_profiles: HashMap<String, Arc<CertTemplate>>,
 }
 
 /// Resolved settings for signed audit checkpoints (validated by [`ServerParams::try_from`]).
@@ -929,6 +937,17 @@ impl ServerParams {
             &conf.vault.pki_mount,
         )?;
 
+        let mut reserved_mounts = vec![conf.vault.transit_mount.as_str()];
+        if conf.kv.enabled {
+            reserved_mounts.push(kv_mount.as_str());
+        }
+        let pki_mounts = PkiMountPolicy::resolve_all(
+            &conf.vault_pki,
+            &conf.vault.pki_mount,
+            &conf.vault.pki_ca_key_label,
+            &reserved_mounts,
+        )?;
+
         // EST / SCEP enrollment: resolve and validate the referenced certificate templates.
         let resolve_template =
             |cfg_key: &str, name: Option<&str>| -> KResult<Option<CertTemplate>> {
@@ -949,6 +968,34 @@ impl ServerParams {
         let est_template = resolve_template("est_template", conf.est.template.as_deref())?;
         let scep_template = resolve_template("scep_template", conf.scep.template.as_deref())?;
         let cmc_template = resolve_template("cmc_template", conf.cmc.template.as_deref())?;
+        let mut issuer_profiles = HashMap::new();
+        for (tag, name) in &conf.issuer_profiles {
+            // A padded tag would load but never match: the profile would silently not apply.
+            if tag.is_empty() || tag.trim() != tag {
+                return Err(KmsError::ServerError(format!(
+                    "[issuer_profiles]: the issuer tag \"{tag}\" must not be empty or start or end \
+                     with whitespace"
+                )));
+            }
+            if let Some(template) =
+                resolve_template(&format!("issuer_profiles.\"{tag}\""), Some(name))?
+            {
+                issuer_profiles.insert(tag.clone(), Arc::new(template));
+            }
+        }
+        for mount in &pki_mounts {
+            if let Some(profile) = &mount.profile
+                && issuer_profiles
+                    .insert(mount.ca_key_label.clone(), Arc::new(profile.clone()))
+                    .is_some()
+            {
+                return Err(KmsError::ServerError(format!(
+                    "the CA key label `{}` of vault PKI mount `{}` is also bound in \
+                     [issuer_profiles]: a CA key has one issuance profile",
+                    mount.ca_key_label, mount.name
+                )));
+            }
+        }
         // A shared enrollment secret is an online-guessable credential: refuse empty or very
         // short ones (lockout and the optional rate limiter slow guessing down, they do not
         // make a weak secret safe).
@@ -1363,6 +1410,7 @@ impl ServerParams {
                 transit_mount: conf.vault.transit_mount,
                 pki_mount: conf.vault.pki_mount,
                 pki_ca_key_label: conf.vault.pki_ca_key_label,
+                pki_mounts,
                 token_cache_ttl_secs: conf.vault.token_cache_ttl_secs,
             },
             kv: KvParams {
@@ -1424,6 +1472,7 @@ impl ServerParams {
                 ca_uid: conf.cmc.ca_uid,
                 template: cmc_template,
             },
+            issuer_profiles,
         };
 
         // Cross-field validation: force_default_username=true collapses all identities to a
@@ -2024,6 +2073,15 @@ impl fmt::Debug for ServerParams {
                 .field("vault_transit_mount", &self.vault.transit_mount)
                 .field("vault_pki_mount", &self.vault.pki_mount)
                 .field("vault_pki_ca_key_label", &self.vault.pki_ca_key_label)
+                .field(
+                    "vault_pki_mounts",
+                    &self
+                        .vault
+                        .pki_mounts
+                        .iter()
+                        .map(|m| (&m.name, &m.ca_key_label))
+                        .collect::<Vec<_>>(),
+                )
                 .field(
                     "vault_token_cache_ttl_secs",
                     &self.vault.token_cache_ttl_secs,

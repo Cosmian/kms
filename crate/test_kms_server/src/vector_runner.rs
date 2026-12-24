@@ -25,6 +25,9 @@ static ONCE_VECTOR_POSTGRESQL: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for the Set Constraints vector (`cert_constraints.toml`): the constraint set
 /// is server-wide, so it must not leak into other vectors.
 static ONCE_VECTOR_CERT_CONSTRAINTS: OnceCell<TestsContext> = OnceCell::const_new();
+/// Singleton server for the issuance profile vector (`issuer_profile.toml`): `[issuer_profiles]`
+/// is server-wide, so it must not constrain other vectors.
+static ONCE_VECTOR_ISSUER_PROFILE: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for the TSA vector (`test/tsp.toml`): `tsp_enabled` reserves a key UID
 /// server-wide, so it must not leak into other vectors.
 static ONCE_VECTOR_TSP: OnceCell<TestsContext> = OnceCell::const_new();
@@ -878,6 +881,18 @@ fn find_all_fields_impl(value: &serde_json::Value, tag: &str, out: &mut Vec<Stri
     }
 }
 
+/// Whether any node of a TTLV JSON tree, leaf or Structure, carries the given tag.
+fn has_tag_in_json(value: &serde_json::Value, tag: &str) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.get("tag").and_then(serde_json::Value::as_str) == Some(tag)
+                || map.get("value").is_some_and(|v| has_tag_in_json(v, tag))
+        }
+        serde_json::Value::Array(items) => items.iter().any(|item| has_tag_in_json(item, tag)),
+        _ => false,
+    }
+}
+
 /// Find the first leaf value in a TTLV JSON tree matching the given tag name.
 fn find_field_in_json(value: &serde_json::Value, tag: &str) -> Option<String> {
     find_all_fields_in_json(value, tag).into_iter().next()
@@ -1347,6 +1362,11 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
                 }
                 "test_configs/server/auth/cert_constraints.toml" => {
                     ONCE_VECTOR_CERT_CONSTRAINTS
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_configs/server/test/issuer_profile.toml" => {
+                    ONCE_VECTOR_ISSUER_PROFILE
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }
@@ -1974,7 +1994,7 @@ async fn execute_steps(
 
         // Assert that certain fields are absent
         for absent_tag in &step.assert_fields_absent {
-            if find_field_in_json(&response_json, absent_tag).is_some() {
+            if has_tag_in_json(&response_json, absent_tag) {
                 return Err(KmsClientError::UnexpectedError(format!(
                     "Step {i} '{}': field '{absent_tag}' should be absent but was found \
                      in response",
@@ -2092,6 +2112,30 @@ mod tests {
         assert_eq!(body.unwrap(), b"abab\x00\xff");
         raw_http_body(&[segment(Some("ab"), Some("00"), 1)]).unwrap_err();
         raw_http_body(&[segment(None, Some("zz"), 1)]).unwrap_err();
+    }
+
+    #[test]
+    fn has_tag_in_json_matches_structures_and_leaves() {
+        let json = serde_json::json!({
+            "tag": "GetAttributesResponse",
+            "value": [{
+                "tag": "Attributes",
+                "value": [{
+                    "tag": "X509CertificateSubject",
+                    "value": [{
+                        "tag": "SubjectDistinguishedName",
+                        "type": "ByteString",
+                        "value": "30"
+                    }]
+                }]
+            }]
+        });
+        assert!(has_tag_in_json(&json, "X509CertificateSubject"));
+        assert!(has_tag_in_json(&json, "SubjectDistinguishedName"));
+        assert!(has_tag_in_json(&json, "GetAttributesResponse"));
+        assert!(!has_tag_in_json(&json, "X509CertificateIssuer"));
+        assert!(!has_tag_in_json(&json, ""));
+        assert!(!has_tag_in_json(&serde_json::json!([]), "Attributes"));
     }
 
     #[test]

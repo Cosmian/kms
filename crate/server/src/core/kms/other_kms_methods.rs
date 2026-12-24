@@ -32,7 +32,7 @@ use crate::core::cover_crypt::create_user_decryption_key;
 use crate::core::operations::chacha20_not_in_fips;
 use crate::{
     core::{
-        KMS,
+        KMS, ObjectHandle,
         wrapping::{authorize_stored_unwrap, unwrap_stored_object},
     },
     error::KmsError,
@@ -52,6 +52,14 @@ impl KMS {
         F: FnMut(&ObjectWithMetadata, &mut HashSet<String>) -> KResult<bool>,
     {
         const MAX_ATTEMPTS: usize = 5;
+        // The HSM store writes tags into `CKA_LABEL` only when the key is created and its
+        // `update_object` stores nothing: accepting the edit would report tags never saved.
+        if ObjectHandle::from(uid).is_hsm() {
+            return Err(KmsError::NotSupported(format!(
+                "the tags of HSM-managed key {uid} are set when the key is created and cannot \
+                 be changed"
+            )));
+        }
         for _attempt in 0..MAX_ATTEMPTS {
             let Some(owm) = self.database.retrieve_object(uid).await? else {
                 return Ok(None);
@@ -103,6 +111,7 @@ impl KMS {
     /// Returns the resulting tag set, or `None` when the object does not exist.
     ///
     /// # Errors
+    /// `KmsError::NotSupported` for an HSM-managed key, whose tags cannot be changed;
     /// `KmsError::Conflict` when the object keeps changing concurrently; database errors.
     pub(crate) async fn update_tags<F>(
         &self,

@@ -441,7 +441,7 @@ async fn issue(
             subject,
             public_key,
         } => {
-            attributes.certificate_attributes = Some(subject_attributes(subject)?);
+            attributes.certificate_attributes = Some(Box::new(subject_attributes(subject)?));
             let uid = register_crmf_key(kms, template, subject, public_key, &mut attributes, user)
                 .await
                 .map_err(|e| refusal(&e))?;
