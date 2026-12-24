@@ -22,6 +22,8 @@ pub mod access;
 pub mod aws_xks;
 pub(crate) mod azure_ekm;
 pub(crate) mod cluster;
+pub(crate) mod cmc;
+pub(crate) mod cms;
 pub(crate) mod crl;
 pub(crate) mod csr;
 pub(crate) mod enrollment;
@@ -29,8 +31,10 @@ pub(crate) mod enrollment_guard;
 pub(crate) mod est;
 pub mod google_cse;
 pub mod health;
+pub(crate) mod inventory;
 pub(crate) mod jose;
 pub(crate) mod jwks;
+pub(crate) mod key_disable;
 pub mod kmip;
 pub(crate) mod kv;
 pub mod ms_dke;
@@ -43,6 +47,7 @@ pub mod support_bundle;
 pub mod swagger;
 #[cfg(feature = "non-fips")]
 pub(crate) mod tokenize;
+pub(crate) mod tsp;
 pub mod ui_auth;
 mod utils;
 

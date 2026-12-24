@@ -9,7 +9,7 @@ pub use cosmian_kmip::kmip_0::kmip_types::HashingAlgorithm;
 pub use crypto_oracle::{
     CryptoAlgorithm, CryptoOracle, EcdhRewrap, EncryptedContent, EncryptionKeyMetadata,
     KeyMetadata, KeyUsageFlags, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule,
-    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata,
+    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, Sp800108Derivation,
 };
 pub use error::{InterfaceError, InterfaceResult};
 pub use hsm::{

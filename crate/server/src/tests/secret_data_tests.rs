@@ -53,9 +53,6 @@ async fn test_secret_data_create_basic() -> KResult<()> {
     // Test Get operation
     let get_request = Get {
         unique_identifier: Some(create_response.unique_identifier.clone()),
-        key_format_type: None,
-        key_compression_type: None,
-        key_wrap_type: None,
         ..Default::default()
     };
 
@@ -69,10 +66,7 @@ async fn test_secret_data_create_basic() -> KResult<()> {
     // Test Export operation
     let export_request = Export {
         unique_identifier: Some(create_response.unique_identifier.clone()),
-        key_format_type: None,
-        key_compression_type: None,
-        key_wrap_type: None,
-        key_wrapping_specification: None,
+        ..Default::default()
     };
 
     let export_response = kms.export(export_request, &owner).await?;
@@ -274,10 +268,7 @@ async fn test_secret_data_import_export_with_kek() -> KResult<()> {
     // Test Export operation with wrapping enabled
     let export_request = Export {
         unique_identifier: Some(secret_id.clone()),
-        key_format_type: None,
-        key_compression_type: None,
-        key_wrap_type: None,
-        key_wrapping_specification: None,
+        ..Default::default()
     };
 
     let export_response = kms.export(export_request, &owner).await?;
@@ -291,10 +282,8 @@ async fn test_secret_data_import_export_with_kek() -> KResult<()> {
     // Test Export operation without wrapping
     let export_request_unwrap = Export {
         unique_identifier: Some(secret_id.clone()),
-        key_format_type: None,
-        key_compression_type: None,
         key_wrap_type: Some(KeyWrapType::NotWrapped),
-        key_wrapping_specification: None,
+        ..Default::default()
     };
 
     let export_response_unwrap = kms.export(export_request_unwrap, &owner).await?;
@@ -329,10 +318,7 @@ async fn test_secret_data_import_export_with_kek() -> KResult<()> {
     // Test Export operation with default unwrapping
     let export_request_default_unwrap = Export {
         unique_identifier: Some(secret_id.clone()),
-        key_format_type: None,
-        key_compression_type: None,
-        key_wrap_type: None,
-        key_wrapping_specification: None,
+        ..Default::default()
     };
 
     let export_response_default_unwrap = kms.export(export_request_default_unwrap, &owner).await?;

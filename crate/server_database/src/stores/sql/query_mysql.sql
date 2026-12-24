@@ -107,6 +107,37 @@ CREATE TABLE IF NOT EXISTS tags
     PRIMARY KEY (id, tag)
 );
 
+-- Generic attribute index (see stores/attribute_index.rs). `name` and `value` are binary
+-- collated: Locate matches are case sensitive, like the JSON comparisons they replace. `id` is
+-- binary collated too: it is compared with `objects.id`, whose collation may differ from the
+-- database default (ERROR 1267), and MySQL then coerces to the binary side.
+-- `seq` orders the index entries of a new object after the existing ones (#1777).
+-- name: create-table-object_attributes
+CREATE TABLE IF NOT EXISTS object_attributes
+(
+    id    VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    name  VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    inst  INT NOT NULL,
+    value VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    num   BIGINT,
+    seq   BIGINT NOT NULL AUTO_INCREMENT,
+    PRIMARY KEY (id, name, inst, value),
+    KEY idx_object_attributes_seq (seq)
+);
+
+-- Columns of object_attributes: a table without `seq` was created by a development build before #1777.
+-- name: object-attributes-layout
+SELECT COUNT(*) AS total, COUNT(CASE WHEN column_name = 'seq' THEN 1 END) AS with_seq
+FROM information_schema.columns
+WHERE table_schema = DATABASE() AND table_name = 'object_attributes';
+
+-- name: drop-table-object_attributes
+DROP TABLE IF EXISTS object_attributes;
+
+-- name: clean-table-object_attributes
+DELETE
+FROM object_attributes;
+
 -- name: clean-table-objects
 DELETE
 FROM objects;
@@ -327,6 +358,52 @@ CREATE INDEX idx_objects_wrapping_key_id ON objects (wrapping_key_id);
 -- name: create-index-tags-tag-id
 CREATE INDEX idx_tags_tag_id ON tags (tag, id);
 
+-- name: create-index-object_attributes-lookup
+CREATE INDEX idx_object_attributes_name_value ON object_attributes (name, value, seq, id);
+
+-- name: create-index-object_attributes-range
+CREATE INDEX idx_object_attributes_name_num ON object_attributes (name, num, seq, id);
+
+-- Rows of one object (a JSON array) and its version marker in one statement.
+-- name: insert-object-attributes-json
+INSERT INTO object_attributes (id, name, inst, value, num)
+SELECT ?, jt.n, jt.i, jt.v, jt.x
+FROM JSON_TABLE(?, '$[*]' COLUMNS (
+    n VARCHAR(255) PATH '$.n',
+    i INT PATH '$.i',
+    v VARCHAR(191) PATH '$.v',
+    x BIGINT PATH '$.x'
+)) AS jt
+UNION ALL
+SELECT id, '_version', 0, '', version
+FROM objects
+WHERE id = ?;
+
+-- name: delete-object-attributes
+DELETE
+FROM object_attributes
+WHERE id = ?;
+
+-- name: purge-orphan-object-attributes
+DELETE
+FROM object_attributes
+WHERE id NOT IN (SELECT id FROM objects);
+
+-- name: select-objects-attribute-index-stale
+SELECT o.id, o.attributes, o.version
+FROM objects o
+         LEFT JOIN object_attributes m ON m.id = o.id AND m.name = '_version'
+WHERE (m.id IS NULL OR m.num <> o.version)
+  AND o.id > ?
+ORDER BY o.id
+LIMIT ?;
+
+-- name: select-object-version-for-update
+SELECT version
+FROM objects
+WHERE id = ?
+FOR UPDATE;
+
 -- name: create-table-crypto_officer_activations
 CREATE TABLE IF NOT EXISTS crypto_officer_activations (
         id INTEGER PRIMARY KEY AUTO_INCREMENT,
@@ -380,7 +457,9 @@ AND JSON_UNQUOTE(JSON_EXTRACT(attributes, '$.ObjectType')) IN ('SymmetricKey', '
 AND JSON_EXTRACT(attributes, '$.DeactivationDate') IS NOT NULL;
 
 -- ── CRL persistence (MySQL-specific) ─────────────────────────────────────────
--- MySQL uses LONGBLOB for binary data and REPLACE INTO for upsert.
+-- MySQL uses LONGBLOB for binary data. The row is replaced only by a higher
+-- CRL Number; `crl_number` is assigned last because MySQL evaluates the
+-- assignments left to right against the already updated values.
 
 -- name: create-table-crls
 CREATE TABLE IF NOT EXISTS crls (
@@ -395,10 +474,10 @@ CREATE TABLE IF NOT EXISTS crls (
 INSERT INTO crls (issuer_id, crl_der, crl_number, generated_at, next_update)
     VALUES (?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
-        crl_der      = VALUES(crl_der),
-        crl_number   = VALUES(crl_number),
-        generated_at = VALUES(generated_at),
-        next_update  = VALUES(next_update);
+        crl_der      = IF(VALUES(crl_number) > crl_number, VALUES(crl_der), crl_der),
+        generated_at = IF(VALUES(crl_number) > crl_number, VALUES(generated_at), generated_at),
+        next_update  = IF(VALUES(crl_number) > crl_number, VALUES(next_update), next_update),
+        crl_number   = GREATEST(crl_number, VALUES(crl_number));
 
 -- name: select-crl
 SELECT crl_der, generated_at FROM crls WHERE issuer_id = ?;
@@ -454,10 +533,17 @@ CREATE TABLE IF NOT EXISTS gcm_invocations
 DELETE FROM gcm_invocations;
 
 -- Explicit binary collation avoids ERROR 1267 when objects predates a server collation change.
+-- HSM keys (uid hsm::...) have no row in objects: their counters stay.
+-- The converted ids cannot use the objects primary key, so MariaDB rescans objects for every
+-- counter row of a NOT IN or a plain NOT EXISTS. DISTINCT makes both engines materialize the
+-- derived table once and probe it through an automatic key.
 -- name: purge-orphan-gcm-invocations
 DELETE FROM gcm_invocations
-WHERE CONVERT(object_id USING utf8mb4) COLLATE utf8mb4_bin
-    NOT IN (SELECT CONVERT(id USING utf8mb4) COLLATE utf8mb4_bin FROM objects);
+WHERE object_id NOT LIKE 'hsm::%'
+  AND NOT EXISTS (SELECT 1
+                  FROM (SELECT DISTINCT CONVERT(id USING utf8mb4) COLLATE utf8mb4_bin AS id
+                        FROM objects) o
+                  WHERE o.id = CONVERT(gcm_invocations.object_id USING utf8mb4) COLLATE utf8mb4_bin);
 
 -- name: init-gcm-invocations
 INSERT IGNORE INTO gcm_invocations (object_id, `count`) VALUES (?, 0);
@@ -470,6 +556,35 @@ UPDATE gcm_invocations SET `count` = `count` + ? WHERE object_id = ?;
 
 -- name: delete-gcm-invocations
 DELETE FROM gcm_invocations WHERE object_id = ?;
+
+-- ── NIST800-108-C derivation reservations (issue #1715) ──────────────────────────
+-- The HSM derives the same key from the same (master key generation, label, length, counter):
+-- one row per tuple ever derived, so that a tuple is derived at most once. Rows are never deleted,
+-- not by Destroy and not by a purge. Insert-only: a concurrent cross-region insert of the same row
+-- is a duplicate of an identical reservation, harmless.
+
+-- name: create-table-derivation_reservations
+CREATE TABLE IF NOT EXISTS derivation_reservations
+(
+    master_uid   VARCHAR(255) NOT NULL,
+    label_digest CHAR(64)     NOT NULL,
+    length_bits  INTEGER      NOT NULL,
+    counter      BIGINT       NOT NULL,
+    keyset_base  VARCHAR(255) NOT NULL,
+    PRIMARY KEY (master_uid, label_digest, length_bits, counter),
+    INDEX idx_derivation_reservations_keyset (keyset_base, label_digest, length_bits)
+);
+
+-- name: clean-table-derivation_reservations
+DELETE FROM derivation_reservations;
+
+-- name: reserve-derivation
+INSERT IGNORE INTO derivation_reservations (master_uid, label_digest, length_bits, counter, keyset_base)
+VALUES (?, ?, ?, ?, ?);
+
+-- name: max-derivation-counter
+SELECT MAX(counter) FROM derivation_reservations
+WHERE keyset_base = ? AND label_digest = ? AND length_bits = ?;
 
 -- name: create-table-cluster-nodes
 CREATE TABLE IF NOT EXISTS cluster_nodes (

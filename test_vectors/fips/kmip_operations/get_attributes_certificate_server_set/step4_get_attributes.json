@@ -1,0 +1,15 @@
+{
+  "tag": "GetAttributes",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{opaque_id}}"
+    },
+    {
+      "tag": "AttributeReference",
+      "type": "Enumeration",
+      "value": "OpaqueDataType"
+    }
+  ]
+}

@@ -13,11 +13,13 @@ mod audit;
 mod auth_tests;
 mod bench_cek_switch;
 mod certificates;
+mod cms;
 #[cfg(feature = "non-fips")]
 mod cover_crypt;
 mod create_validity_dates;
 mod custom_headers_tests;
 mod derive_key;
+mod disable;
 mod discover_versions;
 mod elliptic_curve;
 mod error_messages;
@@ -27,6 +29,7 @@ mod fpe;
 mod google_cmd;
 mod hash;
 mod hsm;
+mod inventory;
 mod kv;
 mod login_tests;
 mod mac;
@@ -49,6 +52,7 @@ mod ssh;
 #[cfg(feature = "non-fips")]
 mod support_bundle;
 mod symmetric;
+mod tsp;
 pub(crate) mod utils;
 mod vendor_id;
 

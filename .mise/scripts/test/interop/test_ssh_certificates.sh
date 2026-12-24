@@ -118,7 +118,7 @@ KMS_LOG_FILE="${WORK_DIR}/kms.log"
 KMS_PORT="$(kms_pick_free_port)"
 KMS_URL="https://127.0.0.1:${KMS_PORT}"
 mkdir -p "${WORK_DIR}/kms-data" "${WORK_DIR}/workspace" "${WORK_DIR}/tmp"
-cp "${REPO_ROOT}/test_data/configs/server/auth/cert_roles.toml" "${KMS_CONFIG_FILE}"
+cp "${REPO_ROOT}/test_configs/server/auth/cert_roles.toml" "${KMS_CONFIG_FILE}"
 set_toml_value "${KMS_CONFIG_FILE}" port "${KMS_PORT}"
 set_toml_value "${KMS_CONFIG_FILE}" hostname '"127.0.0.1"'
 set_toml_value "${KMS_CONFIG_FILE}" kms_public_url "\"https://localhost:${KMS_PORT}/google_cse\""
@@ -132,7 +132,7 @@ set_toml_value "${KMS_CONFIG_FILE}" tls_cert_file "\"${CERTS_DIR}/server/kmserve
 set_toml_value "${KMS_CONFIG_FILE}" tls_key_file "\"${CERTS_DIR}/server/kmserver.acme.com.key\""
 set_toml_value "${KMS_CONFIG_FILE}" clients_ca_cert_file "\"${CERTS_DIR}/ca/ca.crt\""
 CKMS_CONF="${WORK_DIR}/ckms_owner.toml"
-cp "${REPO_ROOT}/test_data/configs/client/cert_owner.toml" "${CKMS_CONF}"
+cp "${REPO_ROOT}/test_configs/client/cert_owner.toml" "${CKMS_CONF}"
 set_toml_value "${CKMS_CONF}" server_url "\"${KMS_URL}\""
 set_toml_value "${CKMS_CONF}" tls_client_pem_cert_path "\"${CERTS_DIR}/owner/owner.client.acme.com.crt\""
 set_toml_value "${CKMS_CONF}" tls_client_pem_key_path "\"${CERTS_DIR}/owner/owner.client.acme.com.key\""
@@ -180,7 +180,7 @@ raw_sign_body() {
   if [[ "$1" == "rsa" ]]; then
     params='{"tag":"CryptographicParameters","type":"Structure","value":[
       {"tag":"DigitalSignatureAlgorithm","type":"Enumeration","value":"SHA256WithRSAEncryption"},
-      {"tag":"PaddingMethod","type":"Enumeration","value":"PSS"},
+      {"tag":"PaddingMethod","type":"Enumeration","value":"PKCS1v15"},
       {"tag":"HashingAlgorithm","type":"Enumeration","value":"SHA256"}]},'
   fi
   printf '{"tag":"Sign","type":"Structure","value":[{"tag":"UniqueIdentifier","type":"TextString","value":"%s"},%s{"tag":"Data","type":"ByteString","value":"736B69702D636865636B"}]}' \

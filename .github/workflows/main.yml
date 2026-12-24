@@ -60,7 +60,7 @@ jobs:
   cargo-deny:
     permissions:
       contents: read
-    uses: Cosmian/reusable_workflows/.github/workflows/cargo-audit.yml@d1e754d7e44902490ef1b344dab5b5fd9de0db70 # develop
+    uses: Cosmian/reusable_workflows/.github/workflows/cargo-audit.yml@689d88c8cc4078f3cd5323b0d03aaf3f7abe4cfe # develop
     name: Security Audit
 
   supply-chain:
@@ -89,6 +89,7 @@ jobs:
         run: |
           mise run dev:sync-rules --self-test
           mise run dev:sync-rules --base HEAD^1 --enforce
+          python3 .mise/scripts/docs/check_readme.py
 
   test: # Every CI unit as a leg of one matrix (PRs, tags and the nightly schedule / manual dispatch)
     permissions:

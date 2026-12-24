@@ -34,6 +34,8 @@ bitflags::bitflags! {
         const WRAP = 1 << 4;
         /// `CKA_UNWRAP`
         const UNWRAP = 1 << 5;
+        /// `CKA_DERIVE`
+        const DERIVE = 1 << 6;
     }
 }
 
@@ -472,8 +474,11 @@ impl SigningAlgorithm {
                 DigitalSignatureAlgorithm::SHA1WithRSAEncryption => {
                     Self::rsa_pkcs1_from_hash(HashingAlgorithm::SHA1, input_is_digest)
                 }
-                DigitalSignatureAlgorithm::SHA224WithRSAEncryption
-                | DigitalSignatureAlgorithm::SHA256WithRSAEncryption => {
+                // No SHA-224 mechanism: refused by `rsa_pkcs1_from_hash`, never signed as SHA-256.
+                DigitalSignatureAlgorithm::SHA224WithRSAEncryption => {
+                    Self::rsa_pkcs1_from_hash(HashingAlgorithm::SHA224, input_is_digest)
+                }
+                DigitalSignatureAlgorithm::SHA256WithRSAEncryption => {
                     Self::rsa_pkcs1_from_hash(HashingAlgorithm::SHA256, input_is_digest)
                 }
                 DigitalSignatureAlgorithm::SHA384WithRSAEncryption => {
@@ -534,9 +539,26 @@ impl SigningAlgorithm {
             _ => {}
         }
 
+        // KMIP 2.1 §4.16: a Padding Method or Hashing Algorithm without a Cryptographic
+        // Algorithm applies to the key's own (RSA or ECDSA) family.
+        let algorithm = params.cryptographic_algorithm.or_else(|| {
+            if params.padding_method.is_none() && params.hashing_algorithm.is_none() {
+                return None;
+            }
+            if is_rsa_key {
+                Some(CryptographicAlgorithm::RSA)
+            } else if is_ec_key
+                && !matches!(curve, Some(crate::EcCurve::Ed25519 | crate::EcCurve::Ed448))
+            {
+                Some(CryptographicAlgorithm::EC)
+            } else {
+                None
+            }
+        });
+
         // 3. cryptographic_algorithm + hashing_algorithm (EC/ECDSA)
         if matches!(
-            params.cryptographic_algorithm,
+            algorithm,
             Some(CryptographicAlgorithm::EC | CryptographicAlgorithm::ECDSA)
         ) {
             return match params.hashing_algorithm {
@@ -559,7 +581,7 @@ impl SigningAlgorithm {
         }
 
         // 2. cryptographic_algorithm + padding_method + hashing_algorithm
-        if params.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA) {
+        if algorithm == Some(CryptographicAlgorithm::RSA) {
             if params.padding_method == Some(PaddingMethod::PSS) {
                 return Self::rsa_pss_from_params(
                     params.hashing_algorithm,
@@ -902,6 +924,20 @@ pub struct RsaOaepRewrap<'a> {
     pub shared_info: &'a [u8],
 }
 
+/// NIST SP 800-108r1 counter-mode derivation request, see [`CryptoOracle::derive_and_wrap`].
+///
+/// The PRF is CMAC-AES. The KDF input is `[i]_32 || label || 0x00 || [counter]_32 || [L]_32`
+/// (`i` is the KDF's own iteration counter, `L` is `length_in_bits`).
+#[derive(Debug, Clone, Copy)]
+pub struct Sp800108Derivation<'a> {
+    /// Operator label: at most 64 bytes, without a `0x00` byte.
+    pub label: &'a [u8],
+    /// Operator counter, in the KDF `Context`.
+    pub counter: u32,
+    /// Length in bits of the derived key (128 or 256).
+    pub length_in_bits: usize,
+}
+
 #[async_trait]
 pub trait CryptoOracle: Send + Sync {
     /// Encrypt data
@@ -990,6 +1026,55 @@ pub trait CryptoOracle: Send + Sync {
     ) -> InterfaceResult<Vec<u8>> {
         Err(InterfaceError::Default(
             "re-wrapping an RSA-OAEP block under an ECDH key is not supported".to_owned(),
+        ))
+    }
+
+    /// Whether this oracle's HSMs store `CKA_DERIVE_TEMPLATE`/`CKA_UNWRAP_TEMPLATE`, which
+    /// `hsm-bound` key distribution requires.
+    fn supports_key_templates(&self) -> bool {
+        false
+    }
+
+    /// Whether `uid` is an HSM key with a non-empty `CKA_UNWRAP_TEMPLATE`, i.e. a distribution
+    /// KEK profile (see [`HSM::check_distribution_kek`](crate::HSM::check_distribution_kek)).
+    /// The KMS never opens a plaintext under such a key: it only wraps and unwraps inside the
+    /// HSM. A read failure is an error, so callers fail closed.
+    async fn is_distribution_kek(&self, _uid: &str) -> InterfaceResult<bool> {
+        Ok(false)
+    }
+
+    /// Derive inside the HSM with NIST SP 800-108r1 counter mode (`CKM_SP800_108_COUNTER_KDF`,
+    /// PRF `CKM_AES_CMAC`) from the master key `base_uid` a sensitive session key, wrap it
+    /// (`CKM_AES_KEY_WRAP_KWP`) under the distribution KEK `wrapping_uid` (same slot), destroy the
+    /// session key on every path, and return the wrapped bytes. The derived key never leaves the
+    /// HSM in clear.
+    ///
+    /// Fails if the slot lacks the mechanism or `base_uid` is not a derive-capable AES key.
+    async fn derive_and_wrap(
+        &self,
+        _base_uid: &str,
+        _wrapping_uid: &str,
+        _derivation: Sp800108Derivation<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::NotSupported(
+            "NIST SP 800-108 derivation inside the HSM is not supported".to_owned(),
+        ))
+    }
+
+    /// `C_UnwrapKey` (`CKM_AES_KEY_WRAP_KWP`) of `wrapped` under the distribution KEK
+    /// `unwrapping_uid` into the new token object `uid` (same slot): AES, `CKA_SENSITIVE=TRUE`,
+    /// `CKA_EXTRACTABLE=FALSE` always, usage flags from `usage`, `tags` persisted in the label.
+    /// The plaintext never reaches the KMS.
+    async fn unwrap_key(
+        &self,
+        _uid: &str,
+        _unwrapping_uid: &str,
+        _wrapped: &[u8],
+        _usage: KeyUsageFlags,
+        _tags: &HashSet<String>,
+    ) -> InterfaceResult<()> {
+        Err(InterfaceError::NotSupported(
+            "importing a wrapped key into the HSM is not supported".to_owned(),
         ))
     }
 
@@ -1366,6 +1451,53 @@ mod tests {
                 prehashed: false,
             }
         );
+    }
+
+    /// KMIP 2.1 §4.16: Padding Method / Hashing Algorithm without a Cryptographic Algorithm
+    /// apply to the key's own family.
+    #[test]
+    fn from_kmip_padding_or_hash_without_algorithm_uses_the_key_family() {
+        let pss = params_with(None, None, None, Some(PaddingMethod::PSS), None);
+        assert_eq!(
+            SigningAlgorithm::from_kmip(Some(&pss), KeyType::RsaPrivateKey, None, false, 0)
+                .expect("should resolve"),
+            SigningAlgorithm::RsaPss {
+                hashing_algorithm: HashingAlgorithm::SHA256,
+                mask_generator_hashing_algorithm: HashingAlgorithm::SHA256,
+                salt_length: None,
+                prehashed: false,
+            }
+        );
+        let sha384 = params_with(None, None, Some(HashingAlgorithm::SHA384), None, None);
+        assert_eq!(
+            SigningAlgorithm::from_kmip(
+                Some(&sha384),
+                KeyType::EcPrivateKey,
+                Some(crate::EcCurve::P256),
+                false,
+                0
+            )
+            .expect("should resolve"),
+            SigningAlgorithm::Ecdsa {
+                hashing_algorithm: HashingAlgorithm::SHA384,
+                prehashed: false,
+            }
+        );
+        assert_eq!(
+            SigningAlgorithm::from_kmip(Some(&sha384), KeyType::RsaPrivateKey, None, false, 0)
+                .expect("should resolve"),
+            SigningAlgorithm::Sha384WithRsa
+        );
+        // SHA224WithRSAEncryption is refused, not silently signed with SHA-256.
+        let sha224_rsa = params_with(
+            Some(DigitalSignatureAlgorithm::SHA224WithRSAEncryption),
+            None,
+            None,
+            None,
+            None,
+        );
+        SigningAlgorithm::from_kmip(Some(&sha224_rsa), KeyType::RsaPrivateKey, None, false, 0)
+            .unwrap_err();
     }
 
     #[test]

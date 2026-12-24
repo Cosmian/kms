@@ -10,6 +10,13 @@ ansible-galaxy collection install cosmian.kms
 ansible-galaxy collection install -r requirements.yml
 ```
 
+Pick the collection version that matches your server:
+
+| Collection | Cosmian KMS server |
+| --- | --- |
+| 0.2.x | 5.31.0 or later |
+| 0.1.0 | 5.30.x |
+
 The collection's `kms_server` role installs a Debian package, RPM, or container;
 `kms_config` renders `kms.toml` and installs optional TLS files; and
 `kms_health` waits for the server health endpoint. HSM instances and credentials

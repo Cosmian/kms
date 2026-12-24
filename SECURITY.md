@@ -5,6 +5,10 @@
   - [Severity Rating](#severity-rating)
   - [Known Vulnerabilities](#known-vulnerabilities)
     - [2026](#2026)
+      - [COSMIAN-2026-089 — CRL Number could decrease when several nodes or regions generated CRLs](#cosmian-2026-089--crl-number-could-decrease-when-several-nodes-or-regions-generated-crls)
+      - [COSMIAN-2026-088 — Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed](#cosmian-2026-088--vault-pki-sign-intermediate-checked-a-different-pem-block-than-the-csr-it-signed)
+      - [COSMIAN-2026-087 — Windows installer upgrade backup of the configuration and data was readable by local users](#cosmian-2026-087--windows-installer-upgrade-backup-of-the-configuration-and-data-was-readable-by-local-users)
+      - [COSMIAN-2026-086 — Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations](#cosmian-2026-086--object-tags-could-be-edited-by-users-holding-only-a-get-grant-and-reserved-system-tags-set-through-several-operations)
       - [COSMIAN-2026-085 — Windows server installer ran a LocalSystem service from a user-writable directory](#cosmian-2026-085--windows-server-installer-ran-a-localsystem-service-from-a-user-writable-directory)
       - [COSMIAN-2026-084 — Kubernetes Operator Pod injection bypassed the namespace UID allowlist](#cosmian-2026-084--kubernetes-operator-pod-injection-bypassed-the-namespace-uid-allowlist)
       - [COSMIAN-2026-083 — A CRL fetch error marked an imported certificate Compromised](#cosmian-2026-083--a-crl-fetch-error-marked-an-imported-certificate-compromised)
@@ -145,6 +149,82 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 ## Known Vulnerabilities
 
 ### 2026
+
+#### COSMIAN-2026-089 — CRL Number could decrease when several nodes or regions generated CRLs
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Moderate |
+| Published  | Pending |
+| Affected   | from 5.27.0 before 5.32.0 |
+| Fixed in   | 5.32.0 |
+| Found by   | Multi-region field test, December 2026 |
+| References | [#1760](https://github.com/Cosmian/kms/issues/1760), [#1801](https://github.com/Cosmian/kms/issues/1801), [Branch changelog](CHANGELOG/fix_crl-number-decrease-multi-node-1760.md), [Branch changelog](CHANGELOG/fix_make-upsert-crl-conditional-1801.md) |
+
+**Summary:** Each KMS node numbered its CRLs from a counter seeded once at startup and never re-read the highest CRL Number stored in the database. When several KMS instances shared a database (a cluster since 5.27.0, or the old and new leader region of a multi-region deployment since 5.30.0), a node started earlier issued CRL Numbers lower than the ones another node had already published for the same issuer, contrary to RFC 5280 §5.2.3. In addition, every CRL generation replaced the stored CRL unconditionally, so of two concurrent generations the one with the lower CRL Number could overwrite the higher one.
+
+**Impact:** Relying parties use the CRL Number to decide which CRL supersedes another. A newer CRL carrying a lower number could be treated as older and ignored, so the revocations it added could be missed until the higher-numbered CRL expired.
+
+**Mitigation:** Upgrade to 5.32.0: each CRL Number is now at least the highest CRL Number stored in the database plus one, and the stored CRL is replaced only by one with a higher CRL Number. Until then, generate CRLs from a single node, and after a leader change restart the KMS of the new leader once the `crls` table has replicated, before it generates CRLs.
+
+---
+
+#### COSMIAN-2026-088 — Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Low |
+| Published  | Pending |
+| Affected   | 5.28.0, 5.29.0, 5.30.0, 5.31.0 |
+| Fixed in   | Unreleased ([PR #1596](https://github.com/Cosmian/kms/pull/1596)) |
+| Found by   | Self-review of PR #1596, December 2026 |
+| References | [#1364](https://github.com/Cosmian/kms/issues/1364), [Branch changelog](CHANGELOG/feat_multiple-intermediate-cas-per-kms-1364.md) |
+
+**Summary:** `POST|PUT /v1/<mount>/root/sign-intermediate` refuses a CSR that requests its own `basicConstraints`, because the server sets `CA:TRUE, pathlen:0` itself. The check and the signing parsed the `csr` PEM independently and could select different requests, so the request that was signed was not always the request that was checked.
+
+**Impact:** Only a caller holding the `certify` access right on the PKI CA key can call the route. Such a caller could obtain an intermediate CA certificate carrying a requester-chosen `basicConstraints` extension in addition to the server's one.
+
+**Mitigation:** The fix is not released yet ([PR #1596](https://github.com/Cosmian/kms/pull/1596)): the route accepts exactly one PEM `CERTIFICATE REQUEST` block and signs the DER it checked. Until a release ships it, grant `certify` on the PKI CA key only to trusted SPIRE servers, and inspect certificates issued by `sign-intermediate` for more than one `basicConstraints` extension.
+
+---
+
+#### COSMIAN-2026-087 — Windows installer upgrade backup of the configuration and data was readable by local users
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Moderate |
+| Published  | Pending |
+| Affected   | from 5.30.0 before 5.31.0 |
+| Fixed in   | 5.31.0 |
+| Found by   | Pre-release threat model review, December 2026 |
+| References | [Branch changelog](CHANGELOG/5.31.0/fix_prerelease-5-31-0-audit.md) |
+
+**Summary:** During an interactive upgrade the Windows server installer copied `kms.toml`, the `data` directory and the `logs` directory to `<install dir>.upgrade-backup`, next to the install directory, without restricting its access list. The live directories were restricted to `SYSTEM` and Administrators, the backup was not.
+
+**Impact:** A local, unprivileged user on the same host could read the copy of the configuration (database credentials, key encryption key settings) and of the SQLite database during and after an interactive upgrade. The backup directory could also be pre-created by a local user so that the installer wrote into a directory it did not control.
+
+**Mitigation:** Upgrade to 5.31.0. The installer now removes any existing backup directory, aborts if it cannot, restricts the new one to `SYSTEM` and Administrators before copying anything, and aborts the upgrade if the access list cannot be applied. After an interactive upgrade from 5.30.0, delete any remaining `<install dir>.upgrade-backup` directory and rotate the secrets stored in the previous `kms.toml`.
+
+---
+
+#### COSMIAN-2026-086 — Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Moderate |
+| Published  | Pending |
+| Affected   | before 5.31.0 |
+| Fixed in   | 5.31.0 |
+| Found by   | Pre-release security review, December 2026 |
+| References | [#1544](https://github.com/Cosmian/kms/issues/1544), [Branch changelog](CHANGELOG/5.31.0/feat_strict_system_tags_issue.md) |
+
+**Summary:** Tags starting with `_` are reserved for the server (`_kk`, `_sk`, `_azure_ekm`, ...). Several operations (`Create`, `CreateKeyPair`, `DeriveKey`, split-key operations, `Certify`/`ReCertify`, replace-mode `Import`, duplicate `(vendor_id, "tag")` vendor attributes) accepted client-supplied `_` tags, and the KMIP attribute operations (`AddAttribute`, `SetAttribute`, `ModifyAttribute`, `DeleteAttribute`) on the tag vendor attribute did not require ownership or an explicit grant, so a user holding only a `Get` grant could edit the tags of the object.
+
+**Impact:** A user could forge or remove server system tags, or alter the tags of an object owned by someone else without the corresponding permission. Tags drive object discovery and server behaviour such as the Azure EKM key stamp, so this affects the integrity of object metadata. Key material is not exposed by this flaw.
+
+**Mitigation:** Upgrade to 5.31.0. All operations now reject `_`-prefixed user tags, tag edits through the KMIP attribute operations and the REST tag endpoint require ownership or an explicit grant and are version-checked, and `Get`-only grantees are refused. Review the tags of shared objects for unexpected `_` tags or missing tags.
+
+---
 
 #### COSMIAN-2026-085 — Windows server installer ran a LocalSystem service from a user-writable directory
 
@@ -404,7 +484,7 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 | Affected   | before 5.30.0                                                                                                                                                                                           |
 | Fixed in   | 5.30.0                                                                                                                                                                                                  |
 | Found by   | Threat model review, 14 November 2026                                                                                                                                                                  |
-| References | [#1492](https://github.com/Cosmian/kms/issues/1492), [Regression tests](crate/server/src/tests/kmip_policy/routes.rs), [Vector](test_data/vectors/negative/security/wrap_with_unusable_kek/manifest.toml) |
+| References | [#1492](https://github.com/Cosmian/kms/issues/1492), [Regression tests](crate/server/src/tests/kmip_policy/routes.rs), [Vector](test_vectors/negative/security/wrap_with_unusable_kek/manifest.toml) |
 
 **Summary:** Three authorization gaps:
 
@@ -433,7 +513,7 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 
 **Impact:** A user allowed to use a certificate (owner or `Get`/`Encrypt` grant) could wrap exported keys under a public key whose owner had restricted it to other uses, such as signature verification. No key material is disclosed to that user beyond what wrapping already allows, but the key-usage policy of the public key was not enforced.
 
-**Mitigation:** Upgrade to 5.30.0. A certificate now wraps only when its own usage mask, or, when it has none, the mask of the public key it links to with `PublicKeyLink` (owned by the certificate's owner), includes `WrapKey`. A certificate with neither is refused (`is not meant to wrap keys`); in FIPS builds, give an imported certificate a usage mask with `WrapKey` or link it to such a public key. Regression tests: `crate/server/src/tests/wrap_certificate_usage_mask.rs` and step 12 of `test_data/vectors/negative/security/wrap_with_unusable_kek`.
+**Mitigation:** Upgrade to 5.30.0. A certificate now wraps only when its own usage mask, or, when it has none, the mask of the public key it links to with `PublicKeyLink` (owned by the certificate's owner), includes `WrapKey`. A certificate with neither is refused (`is not meant to wrap keys`); in FIPS builds, give an imported certificate a usage mask with `WrapKey` or link it to such a public key. Regression tests: `crate/server/src/tests/wrap_certificate_usage_mask.rs` and step 12 of `test_vectors/negative/security/wrap_with_unusable_kek`.
 
 ---
 
@@ -1189,7 +1269,7 @@ The released exposure was in SQL keysets. HSM keyset chain-walking is new on thi
 | Affected   | from 4.19.0 before 5.29.0                                                                                                                                                                       |
 | Fixed in   | 5.29.0                                                                                                                                                                                          |
 | Found by   | Internal code review                                                                                                                                                                            |
-| References | [Regression test](crate/server/src/tests/test_set_attribute.rs), [TTLV vector](test_data/vectors/negative/set_attribute/readonly_initial_date), [Release notes](CHANGELOG.md#5290---2026-10-28) |
+| References | [Regression test](crate/server/src/tests/test_set_attribute.rs), [TTLV vector](test_vectors/negative/set_attribute/readonly_initial_date), [Release notes](CHANGELOG.md#5290---2026-10-28) |
 
 **Summary:** `SetAttribute` accepted client updates to read-only provenance attributes, including `InitialDate`, `CryptographicLength`, and `Digest`, despite the restrictions already applied by `ModifyAttribute`.
 
@@ -2029,6 +2109,10 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 
 | ID                  | Severity | Affected                                                                | Fixed in | Title                                                                                               |
 | ------------------- | -------- | ----------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| COSMIAN-2026-089    | Moderate | from 5.27.0 before 5.32.0 | 5.32.0 | CRL Number could decrease when several nodes or regions generated CRLs |
+| COSMIAN-2026-088    | Low | 5.28.0, 5.29.0, 5.30.0, 5.31.0 | Unreleased (PR #1596) | Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed |
+| COSMIAN-2026-087    | Moderate | from 5.30.0 before 5.31.0 | 5.31.0 | Windows installer upgrade backup of the configuration and data was readable by local users |
+| COSMIAN-2026-086    | Moderate | before 5.31.0 | 5.31.0 | Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations |
 | COSMIAN-2026-085    | High | from 5.0.0 before 5.30.0 | 5.30.0 | Windows server installer ran a LocalSystem service from a user-writable directory |
 | COSMIAN-2026-084    | High     | from 5.29.0 before 5.30.0                                                | 5.30.0    | Kubernetes Operator Pod injection bypassed the namespace UID allowlist                              |
 | COSMIAN-2026-083    | Low | before 5.30.0 | 5.30.0 | A CRL fetch error marked an imported certificate Compromised |

@@ -104,10 +104,10 @@ paths = '''^crate/server/src/middlewares/ | ^crate/server/src/config/wizard/auth
 
 [[rule]]
 id = "4.10"
-title = "Test vectors: directory → runner → README"
+title = "Test vectors: directory → README"
 instructions = "test-vectors.instructions.md"
 skill = "kms-test-vector"
-paths = '''^test_data$ | ^crate/test_kms_server/ | ^crate/server/src/routes/ | ^crate/kmip/src/ | ^crate/server/src/core/operations/'''
+paths = '''^test_data$ | ^test_vectors/ | ^crate/test_kms_server/ | ^crate/server/src/routes/ | ^crate/kmip/src/ | ^crate/server/src/core/operations/'''
 
 [[rule]]
 id = "4.10"
@@ -117,7 +117,17 @@ skill = "kms-test-vector"
 paths = '''^crate/server/src/core/operations/([^/]+\.rs|[^/]+/mod\.rs)$'''
 status = "A"
 exclude = '''^crate/server/src/core/operations/(mod|dispatch)\.rs$ | _tests?\.rs$'''
-requires = '''^crate/test_kms_server/src/vector_runner\.rs$ | ^test_data$'''
+requires = '''^test_vectors/'''
+
+[[rule]]
+id = "4.10"
+title = "KMIP behavior changed: add or update a non-regression test vector"
+instructions = "test-vectors.instructions.md"
+skill = "kms-test-vector"
+paths = '''^crate/kmip/src/(kmip_0|kmip_1_4|kmip_2_1|ttlv)/ | ^crate/server/src/core/operations/ | ^crate/server/src/routes/kmip/'''
+exclude = '''/tests?/ | _tests?\.rs$'''
+changed = '^\s*(?!//)\S'
+requires = '''^test_vectors/'''
 
 [[rule]]
 id = "4.11"
@@ -142,7 +152,30 @@ id = "4.14"
 title = "Documentation ⇔ mdBook ⇔ README"
 instructions = "docs.instructions.md"
 skill = "kms-docs-verify"
-paths = '''^documentation/ | ^README\.md$'''
+paths = '''^documentation/ | ^README\.md$ | ^REPOSITORY\.md$'''
+
+[[rule]]
+id = "4.14"
+title = "Crate added or removed: update REPOSITORY.md"
+instructions = "docs.instructions.md"
+paths = '''^crate/.+/Cargo\.toml$'''
+status = "AD"
+requires = '''^REPOSITORY\.md$'''
+
+[[rule]]
+id = "4.14"
+title = "Workspace member or submodule added or removed: update REPOSITORY.md"
+instructions = "docs.instructions.md"
+paths = '''^Cargo\.toml$ | ^\.gitmodules$'''
+changed = '^\s*"crate/[^"]+",?\s*$|^\s*path\s*='
+requires = '''^REPOSITORY\.md$'''
+
+[[rule]]
+id = "4.14"
+title = "OpenSSL version pin changed: update REPOSITORY.md"
+instructions = "docs.instructions.md"
+paths = '''^crate/crypto/openssl_versions\.json$'''
+requires = '''^REPOSITORY\.md$'''
 
 [[rule]]
 id = "4.15"
@@ -186,6 +219,15 @@ changed = '(?i)\b(create|alter|drop)\s+(table|index)\b'
 requires = '''^documentation/docs/configuration/database/tables\.md$'''
 
 [[rule]]
+id = "4.14"
+title = "Vendor attribute added or renamed: document it in vendor_attributes.md"
+instructions = "docs.instructions.md"
+paths = '''^crate/.*\.rs$'''
+exclude = '''/tests?/ | _tests?\.rs$'''
+changed = 'VENDOR_ATTR_\w+\s*:\s*&str|"x-cosmian-[a-z0-9-]+"'
+requires = '''^documentation/docs/kmip_support/vendor_attributes\.md$'''
+
+[[rule]]
 id = "4.19"
 title = "Third-party dependencies ⇔ supply-chain gates"
 instructions = "dependencies.instructions.md"
@@ -200,14 +242,14 @@ changed = 'uses:|cargo install|go install|pip install|npm install -g|\bcurl\b|\b
 
 [[rule]]
 id = "4.20"
-title = "Test KMS / Auth Verifier configs: complete fixtures in test_data"
+title = "Test KMS / Auth Verifier configs: complete fixtures in test_configs"
 instructions = "test-configs.instructions.md"
 skill = "kms-test-config"
-paths = '''^test_data$ | ^crate/test_kms_server/'''
+paths = '''^test_data$ | ^test_configs/ | ^crate/test_kms_server/'''
 
 [[rule]]
 id = "4.20"
-title = "Test KMS / Auth Verifier configs: complete fixtures in test_data"
+title = "Test KMS / Auth Verifier configs: complete fixtures in test_configs"
 instructions = "test-configs.instructions.md"
 skill = "kms-test-config"
 paths = '''^\.mise/ | ^crate/.*/tests/.*\.rs$ | \.sh$'''
@@ -218,8 +260,35 @@ id = "4.21"
 title = "Test task README: entries and Mermaid diagrams"
 instructions = "test-task-readme.instructions.md"
 paths = '''^\.mise/tasks/test/ | ^\.mise/scripts/test/'''
-exclude = '''README\.md$'''
+# expected.tsv is the KMIPKit gate's data: each fix flips its rows without changing the task.
+exclude = '''README\.md$ | ^\.mise/scripts/test/kmipkit/expected\.tsv$'''
 requires = '''^\.mise/tasks/test/README\.md$'''
+
+[[rule]]
+id = "4.22"
+title = "HSM capabilities / shared steps changed: update the HSM algorithm support matrix"
+instructions = "algorithm-docs.instructions.md"
+skill = "kms-docs-verify"
+paths = '''^crate/hsm/[^/]+/src/(lib|tests)\.rs$ | ^crate/hsm/base_hsm/src/(hsm_capabilities|tests_shared)\.rs$'''
+changed = 'Capabilities|\bCKM_[A-Z0-9_]+|\bshared::[a-z0-9_]+\(|\b(supports|stores|enforces)_[a-z0-9_]+|^\s*pub fn '
+requires = '''^documentation/docs/hsm_support/algorithm_support\.md$'''
+
+[[rule]]
+id = "4.22"
+title = "Algorithm, KDF or mechanism changed: update the cryptographic algorithms page and name its standard"
+instructions = "algorithm-docs.instructions.md"
+skill = "kms-docs-verify"
+paths = '''^crate/crypto/src/ | ^crate/server/src/core/operations/ | ^crate/hsm/base_hsm/src/session/ | ^crate/kmip/src/kmip_2_1/kmip_types\.rs$'''
+exclude = '''/tests?/ | _tests?\.rs$'''
+changed = '\bDerivationMethod\b|\benum\s+\w*(Algorithm|Method|Mode)\b|\bCKM_[A-Z0-9_]+|(?i:\bsp\s?800[-_ ]\d+)'
+requires = '''^documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms\.md$'''
+
+[[rule]]
+id = "4.23"
+title = "AI instructions and skills: semantic prompt audit"
+instructions = "markdown.instructions.md"
+skill = "ai-docs-audit"
+paths = '''^AGENTS\.md$ | ^CONTRIBUTING\.md$ | ^\.github/copilot-instructions\.md$ | ^\.github/instructions/ | ^\.github/skills/'''
 
 [[rule]]
 id = "changelog"

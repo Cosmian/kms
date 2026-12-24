@@ -270,14 +270,12 @@ ceremony_secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abc
 
 ```bash
 # 1. Create ceremony key (as CO candidate, before ceremony)
-ckms sym keys create --id ceremony-key-2026 --number-of-bits 256
+ckms sym keys create --number-of-bits 256 ceremony-key-2026
 
 # 2. Stamp ceremony marker (using the Crypto Officer Role Web UI page
 #    or directly via CLI):
-ckms attributes set-attribute ceremony-key-2026 \
-  --vendor-id cosmian \
-  --attr-name x-cosmian-crypto-officer-ceremony \
-  --attr-value true
+ckms attributes set --id ceremony-key-2026 \
+  --vendor-attribute cosmian:x-cosmian-crypto-officer-ceremony=text:true
 
 # 3. Split the key (server auto-assigns shares to CO candidates)
 ckms sym keys create-split-key --key-id ceremony-key-2026 --ceremony
@@ -290,7 +288,9 @@ ckms access-rights grant <your-identity> -i <their-share-uid> get
 
 # 5. Activate: JoinSplitKey IS the activation (no separate step needed)
 ckms sym keys join-split-key <share_1_uid> <share_2_uid> <share_3_uid>
-# → CO role activated; reconstructed key stored
+# → CO role activated; reconstructed key stored under the source key UID
+#   (ceremony-key-2026), or under a new UUID when that UID is already taken
+#   (for example by an earlier join)
 
 # 6. Check status
 ckms access-rights crypto-officer status
@@ -339,7 +339,10 @@ The `x-cosmian-crypto-officer-ceremony` tag on shares identifies which shares be
 a ceremony split. **It does NOT grant any privilege.** The server checks this tag only
 during ceremony activation validation, never for privilege checks. This prevents an
 attacker calling `Create(key)` + `SetAttribute(x-cosmian-crypto-officer-ceremony=true)`
-from escalating to CO role.
+from escalating to CO role. The split-key bookkeeping (`x-cosmian-split-key-source`,
+`x-cosmian-share-wrapping-key`) is a KMIP vendor attribute because `JoinSplitKey` trusts it, so it
+lives in server-owned vendor attributes clients cannot set; see
+[Vendor Attributes](../../kmip_support/vendor_attributes.md).
 
 ---
 

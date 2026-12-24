@@ -20,7 +20,7 @@ applyTo: 'crate/kmip/**/*.rs'
 
 ## Type conventions
 
-- KMIP enumerations → Rust `#[repr(u32)] pub enum` annotated with `#[kmip_enum]` and `#[derive(KmipEnumSerialize, KmipEnumDeserialize, ...)]` (`crate/kmip-derive`).
+- KMIP enumerations → `pub enum` annotated with `#[kmip_enum]` only (`crate/kmip-derive`). It adds `#[repr(u32)]`, `KmipEnumSerialize`/`KmipEnumDeserialize` and the std/strum derives; do not repeat them.
 - KMIP structures → Rust `pub struct` with `#[derive(Serialize, Deserialize, ...)]` and `#[serde(rename_all = "PascalCase")]` (plus `#[serde(rename = "...")]` when the KMIP tag name contains acronyms like `PKCS11` or `IVCounterNonce`).
 - Optional fields → `Option<T>` with `#[serde(skip_serializing_if = "Option::is_none")]`.
 - KMIP `TextString` → `String`, `ByteString` → `Vec<u8>`, or `cosmian_kmip::SensitiveBytes` for secrets (see `rust-security.instructions.md` § Secret memory).
@@ -35,6 +35,8 @@ applyTo: 'crate/kmip/**/*.rs'
 cargo test -p cosmian_kmip
 cargo test -p cosmian_kmip --features non-fips
 ```
+
+Every behavior change in this crate (tags, serde renames/aliases, 1.4⇄2.1 conversions, encapsulated attributes, version-specific enumeration values) ships a non-regression test vector — run `/kms-test-vector`; sync rule 4.10 fails CI otherwise (see `test-vectors.instructions.md` § When a vector is mandatory).
 
 > For compliance verification of KMIP operations, run `/kmip-compliance`.
 > Run `/kmip-compliance` when an operation or protocol behavior changes; schema-only changes unrelated to operation semantics may use a confirmed scoped skip.

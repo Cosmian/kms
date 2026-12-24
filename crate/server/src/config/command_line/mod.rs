@@ -2,6 +2,7 @@ mod audit_config;
 mod auth_verifier_config;
 mod azure_ekm_config;
 mod clap_config;
+mod cmc_config;
 mod crl_config;
 mod db;
 mod est_config;
@@ -19,6 +20,7 @@ mod roles_config;
 mod scep_config;
 mod socket_server_config;
 mod tls_config;
+mod tsp_config;
 mod ui_config;
 mod vault_config;
 mod workspace;
@@ -36,6 +38,7 @@ pub use clap_config::windows_install_dir;
 pub use clap_config::{
     ClapConfig, RegionRole, get_default_config_path, secret_flags_on_command_line,
 };
+pub use cmc_config::CmcConfig;
 pub use crl_config::CrlConfig;
 pub use db::{DEFAULT_SQLITE_PATH, DatabaseType, MainDBConfig};
 pub use est_config::EstConfig;
@@ -48,16 +51,17 @@ pub use kmip_policy_config::{
     AesKeySize, KmipAllowlistsConfig, KmipPolicyConfig, KmipPolicyId, RsaKeySize,
 };
 pub use kv_config::KvConfig;
-pub use logging::{LoggingConfig, get_default_rolling_log_dir};
+pub use logging::{LoggingConfig, create_rolling_log_dir, get_default_rolling_log_dir};
 pub use ocsp_config::{NoncePolicyConfig, OcspConfig};
 pub use proxy_config::ProxyConfig;
 pub use roles_config::RolesConfig;
 pub use scep_config::ScepConfig;
 pub use socket_server_config::SocketServerConfig;
 pub use tls_config::TlsConfig;
+pub use tsp_config::TspConfig;
 pub use ui_config::{
     AuthVerifierRuntimeConfig, OidcConfig, OidcDiscoveredEndpoints, OidcRuntimeConfig, UiConfig,
     get_default_ui_dist_path,
 };
-pub use vault_config::VaultConfig;
+pub use vault_config::{PkiMountConfig, VaultConfig, VaultPkiConfig};
 pub use workspace::WorkspaceConfig;

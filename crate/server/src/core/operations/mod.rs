@@ -4,14 +4,18 @@ mod auto_rotate;
 pub(crate) mod batch_undo;
 pub(crate) mod certify;
 mod check;
+pub(crate) mod cmc;
+pub(crate) mod cms;
 pub(crate) mod constraints;
 mod create;
 mod create_key_pair;
 mod create_split_key;
 mod decrypt;
 pub(crate) mod derive_key;
+pub(crate) mod derive_key_hsm;
 mod destroy;
 pub(crate) mod digest;
+pub(crate) mod disable_key;
 mod discover_versions;
 mod dispatch;
 mod encrypt;
@@ -22,6 +26,7 @@ pub(crate) mod generate_csr;
 mod get;
 mod hash;
 mod import;
+mod import_hsm;
 mod join_split_key;
 pub(crate) mod key_ops;
 mod locate;
@@ -40,6 +45,7 @@ mod rng_seed;
 mod sign;
 mod signature_verify;
 mod validate;
+pub(crate) mod work_budget;
 
 pub(crate) use activate::activate;
 pub(crate) use attributes::{
@@ -58,14 +64,18 @@ pub(crate) use destroy::destroy_operation;
 pub(crate) use destroy::recursively_destroy_object;
 pub(crate) use discover_versions::discover_versions;
 pub(crate) use dispatch::{check_role_permission, dispatch};
+#[cfg(not(feature = "non-fips"))]
+pub(crate) use encrypt::chacha20_not_in_fips;
 pub(crate) use encrypt::{EncryptOp, encrypt};
-pub(crate) use export::export;
-pub(crate) use export_get::export_get;
+pub(crate) use export::export_with_protocol_version;
+pub(crate) use export_get::export_get_with_protocol_version;
+#[cfg(all(test, feature = "non-fips"))]
 pub(crate) use get::get;
+pub(crate) use get::get_with_protocol_version;
 pub(crate) use hash::hash_operation;
 pub(crate) use import::import;
 pub(crate) use join_split_key::{join_split_key, perform_crypto_officer_ceremony_activation};
-pub(crate) use locate::locate;
+pub(crate) use locate::{hsm_admin_prefixes, hsm_visibility, locate};
 pub(crate) use mac::{mac, mac_verify};
 #[cfg(test)]
 pub(crate) use message::message;

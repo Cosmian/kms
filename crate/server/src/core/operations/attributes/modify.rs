@@ -14,9 +14,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::{debug, trace};
 
 use super::policy::{
-    apply_hsm_validity_date, apply_kmip_tag_edit, check_grant, check_read_only,
-    check_rotation_attribute, check_vendor_attribute, parse_kmip_user_tags, read_only_error,
-    validity_date_attribute,
+    apply_hsm_validity_date, apply_kmip_tag_edit, chacha20_iv_length_pin,
+    check_chacha20_iv_length_unchanged, check_deactivation_date_state, check_grant,
+    check_read_only, check_rotation_attribute, check_vendor_attribute, parse_kmip_user_tags,
+    read_only_error, validity_date_attribute,
 };
 use crate::{
     core::{KMS, retrieve_object_utils::retrieve_object_for_operation, uid_utils::from_request},
@@ -213,8 +214,11 @@ pub(crate) async fn modify_attribute(
     )
     .await?;
 
+    check_deactivation_date_state("ModifyAttribute", &request.new_attribute, current_state)?;
+
     let validity_attribute = validity_date_attribute(&request.new_attribute);
     let (id, mut object, mut attributes) = Arc::unwrap_or_clone(owm).into_parts();
+    let iv_length_pin = chacha20_iv_length_pin(&object, &attributes);
     check_modify_target(
         &attributes,
         &request.new_attribute,
@@ -280,6 +284,7 @@ pub(crate) async fn modify_attribute(
             }
         }
     }
+    check_chacha20_iv_length_unchanged(iv_length_pin, &object, &attributes)?;
     attributes.last_change_date = Some(time_normalize()?);
 
     // Write modified attributes back into the embedded key-block attributes for key objects.

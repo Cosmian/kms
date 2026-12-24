@@ -154,9 +154,7 @@ async fn test_hash_no_data_in_traces() -> KResult<()> {
             ..Default::default()
         },
         data: Some(sensitive_data.to_vec()),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
 
     let response = kms.hash(hash_request, &UserId::from("test_user")).await?;
@@ -206,10 +204,7 @@ async fn test_mac_no_hmac_value_in_traces() -> KResult<()> {
             ..Default::default()
         }),
         data: Some(message.to_vec()),
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
 
     let response = kms.mac(mac_request, &UserId::from("test_user")).await?;
@@ -442,16 +437,12 @@ async fn test_sign_preserves_kek_wrapping_with_usage_limits() -> KResult<()> {
         .sign(
             Sign {
                 unique_identifier: Some(private_key_id.clone()),
-                cryptographic_parameters: None,
                 data: Some(
                     cosmian_kms_server_database::reexport::cosmian_kmip::SensitiveBytes::from(
                         b"Regression test: KEK wrapping must survive sign".to_vec(),
                     ),
                 ),
-                digested_data: None,
-                correlation_value: None,
-                init_indicator: None,
-                final_indicator: None,
+                ..Default::default()
             },
             &owner,
         )
@@ -545,10 +536,7 @@ async fn test_get_fresh_wrapped_key_preserves_wrapping_in_db() -> KResult<()> {
         .get(
             Get {
                 unique_identifier: Some(key_id.clone()),
-                key_format_type: None,
-                key_compression_type: None,
-                key_wrap_type: None,
-                key_wrapping_specification: None,
+                ..Default::default()
             },
             &owner,
         )
@@ -652,10 +640,8 @@ async fn test_get_fresh_wrapped_key_explicit_not_wrapped_preserves_wrapping_in_d
         .get(
             Get {
                 unique_identifier: Some(key_id.clone()),
-                key_format_type: None,
-                key_compression_type: None,
                 key_wrap_type: Some(KeyWrapType::NotWrapped),
-                key_wrapping_specification: None,
+                ..Default::default()
             },
             &owner,
         )
@@ -2155,4 +2141,32 @@ async fn test_fpe_ff1_create_refused_in_fips() -> KResult<()> {
         "FPE_FF1 creation must remain refused in FIPS mode"
     );
     Ok(())
+}
+
+/// Regression test for #1757: `StandardOutput=journal+console` made the KMS
+/// stall under load, because journald blocks on a slow serial console
+/// (115 200 baud on EC2) and stops draining the service stdout socket.
+#[test]
+fn test_service_units_do_not_log_to_console() {
+    for unit in ["cosmian_kms.service", "kubernetes_kms_plugin.service"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../pkg")
+            .join(unit);
+        let content = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        assert!(
+            !content.contains("console"),
+            "{unit} must not send its logs to the console"
+        );
+        assert!(
+            content
+                .lines()
+                .any(|l| l.trim() == "StandardOutput=journal"),
+            "{unit} must set StandardOutput=journal"
+        );
+        assert!(
+            content.lines().any(|l| l.trim() == "StandardError=journal"),
+            "{unit} must set StandardError=journal"
+        );
+    }
 }

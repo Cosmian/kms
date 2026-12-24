@@ -2,12 +2,19 @@ use std::collections::HashSet;
 
 use cosmian_kms_interfaces::{HSM_ACTIVATION_CLOCK_SKEW, ObjectWithMetadata};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::ErrorReason,
+    kmip_0::kmip_types::{ErrorReason, State},
     kmip_2_1::{
         KmipOperation,
         attribute_policy::AttributeEditPolicy,
-        extra::tagging::{VENDOR_ATTR_TAG, VENDOR_ID_COSMIAN},
+        extra::{
+            VENDOR_ATTR_DISABLED,
+            sp800_108::{
+                VENDOR_ATTR_DERIVATION_COUNTER, VENDOR_ATTR_DERIVATION_LABEL, VENDOR_ATTR_HSM_BOUND,
+            },
+            tagging::{VENDOR_ATTR_TAG, VENDOR_ID_COSMIAN},
+        },
         kmip_attributes::{Attribute, Attributes},
+        kmip_objects::Object,
         kmip_types::{RotateName, RotateNameType, Tag, VendorAttributeValue},
     },
 };
@@ -33,8 +40,82 @@ pub(crate) fn read_only_error(operation: KmipOperation) -> KmsError {
     };
     KmsError::Kmip21Error(
         reason,
-        format!("DENIED: this attribute is server-managed and cannot be {verb} by the user"),
+        format!("DENIED: this attribute is read-only and cannot be {verb} by a client"),
     )
+}
+
+/// Algorithm of a key's material: its key block's, else its attributes'. The key block is
+/// authoritative: a Register that names the algorithm only in the key block gets AES in its
+/// attributes, while Encrypt and Decrypt use the key block's.
+#[cfg(feature = "non-fips")]
+pub(crate) fn key_material_algorithm(
+    object: &Object,
+    attributes: &Attributes,
+) -> Option<cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm>
+{
+    object
+        .key_block()
+        .ok()
+        .and_then(|key_block| key_block.cryptographic_algorithm().copied())
+        .or(attributes.cryptographic_algorithm)
+}
+
+/// Nonce mode of a key: whether it is a `ChaCha20` key, and its stored `IV Length` in bits.
+#[cfg(feature = "non-fips")]
+pub(crate) fn chacha20_iv_length_pin(
+    object: &Object,
+    attributes: &Attributes,
+) -> (bool, Option<i32>) {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
+
+    (
+        key_material_algorithm(object, attributes) == Some(CryptographicAlgorithm::ChaCha20),
+        attributes
+            .cryptographic_parameters
+            .as_ref()
+            .and_then(|cp| cp.iv_length),
+    )
+}
+
+/// Pure `ChaCha20` keys do not exist in a FIPS build.
+#[cfg(not(feature = "non-fips"))]
+pub(crate) const fn chacha20_iv_length_pin(
+    _object: &Object,
+    _attributes: &Attributes,
+) -> (bool, Option<i32>) {
+    (false, None)
+}
+
+/// The nonce mode of a `ChaCha20` key is fixed at creation: an 8-byte nonce `N8` and the
+/// 12-byte `0⁴ ‖ N8` share one keystream, and only an unchanging `IV Length` keeps them apart.
+/// `before` is [`chacha20_iv_length_pin`] of the attributes before the edit.
+pub(crate) fn check_chacha20_iv_length_unchanged(
+    before: (bool, Option<i32>),
+    object: &Object,
+    after: &Attributes,
+) -> KResult<()> {
+    if before.0 && before != chacha20_iv_length_pin(object, after) {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute_Value,
+            "the IV Length of a ChaCha20 key is fixed at creation".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// A new `ChaCha20` key's `IV Length` must name a nonce mode (64 or 96 bits): any other value
+/// would fail every Encrypt, and [`check_chacha20_iv_length_unchanged`] forbids fixing it later.
+pub(crate) fn check_chacha20_iv_length_valid(
+    object: &Object,
+    attributes: &Attributes,
+) -> KResult<()> {
+    match chacha20_iv_length_pin(object, attributes) {
+        (true, Some(bits)) if bits != 64 && bits != 96 => Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute_Value,
+            format!("the IV Length of a ChaCha20 key must be 64 or 96 bits, got {bits}"),
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Reject rotation attributes in an HSM `Create` / `CreateKeyPair` request.
@@ -70,6 +151,28 @@ pub(crate) fn validity_date_attribute(attribute: &Attribute) -> Option<Attribute
         Attribute::ActivationDate(_) | Attribute::DeactivationDate(_)
     )
     .then(|| attribute.clone())
+}
+
+/// KMIP 2.1 §4.18: a Deactivation Date can only be changed while the object is Pre-Active or
+/// Active. `state` is the state the KMS reports for the object (derived from the dates for HSM
+/// keys), so a Deactivated key cannot be revived by moving its end date.
+pub(crate) fn check_deactivation_date_state(
+    operation: &str,
+    attribute: &Attribute,
+    state: State,
+) -> KResult<()> {
+    if matches!(attribute, Attribute::DeactivationDate(_))
+        && !matches!(state, State::PreActive | State::Active)
+    {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!(
+                "{operation}: DeactivationDate can only be changed on a Pre-Active or Active \
+                 object (current state: {state:?})"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn hsm_dates_unsupported(operation: &str, what: &str) -> KmsError {
@@ -146,35 +249,64 @@ pub(crate) fn single_valued(message: &str) -> KmsError {
     KmsError::Kmip21Error(ErrorReason::Attribute_Single_Valued, message.to_owned())
 }
 
-/// Whether a custom attribute is server-owned: KMIP 1.x `y-` names (KMIP 2.1 §4.46) and the
-/// Cosmian split-key bookkeeping that `JoinSplitKey` trusts. The ceremony marker
+/// Whether a custom attribute is server-owned: KMIP 1.x `y-` names (KMIP 2.1 §4.46), Vendor
+/// Identification `y` (KMIP 2.1 §4.60: server-created, never client-written), the Cosmian
+/// split-key bookkeeping that `JoinSplitKey` trusts, and the HSM key distribution markers (see
+/// [`is_hsm_distribution_attribute`]). The ceremony marker
 /// (`x-cosmian-crypto-officer-ceremony`) stays client-settable: the CLI `--ceremony` flag sets it.
 pub(crate) fn is_server_vendor_attribute(
     vendor_identification: &str,
     attribute_name: &str,
 ) -> bool {
     (vendor_identification == "KMIP1" && attribute_name.starts_with("y-"))
+        || vendor_identification == "y"
         || (vendor_identification == VENDOR_ID_COSMIAN
             && matches!(
                 attribute_name,
-                "x-cosmian-split-key-source" | "x-cosmian-share-wrapping-key"
+                "x-cosmian-split-key-source"
+                    | "x-cosmian-share-wrapping-key"
+                    | VENDOR_ATTR_DISABLED
             ))
+        || is_hsm_distribution_attribute(vendor_identification, attribute_name)
+}
+
+/// The attributes only the server stamps on a key it derived for HSM distribution (`hsm-bound`
+/// and the derivation counter and label): a client rewriting them could lift the `hsm-bound`
+/// guards or forge the re-derivation parameters. Import, Register and Create requests may still
+/// carry them (they are stored as sent), so [`reject_server_vendor_attributes`] skips them.
+fn is_hsm_distribution_attribute(vendor_identification: &str, attribute_name: &str) -> bool {
+    vendor_identification == VENDOR_ID_COSMIAN
+        && matches!(
+            attribute_name,
+            VENDOR_ATTR_HSM_BOUND | VENDOR_ATTR_DERIVATION_COUNTER | VENDOR_ATTR_DERIVATION_LABEL
+        )
 }
 
 /// Rejects server-owned custom attributes in the attributes a client supplies when creating,
 /// importing or registering an object.
 pub(crate) fn reject_server_vendor_attributes(attributes: &Attributes) -> KResult<()> {
-    if let Some(va) = attributes
-        .vendor_attributes
-        .iter()
-        .flatten()
-        .find(|va| is_server_vendor_attribute(&va.vendor_identification, &va.attribute_name))
-    {
+    if let Some(va) = attributes.vendor_attributes.iter().flatten().find(|va| {
+        is_server_vendor_attribute(&va.vendor_identification, &va.attribute_name)
+            && !is_hsm_distribution_attribute(&va.vendor_identification, &va.attribute_name)
+    }) {
         return Err(KmsError::InvalidRequest(format!(
             "the custom attribute {}/{} is server-owned and cannot be set by a client",
             va.vendor_identification, va.attribute_name
         )));
     }
+    Ok(())
+}
+
+/// Validate the attributes a client supplies to an operation that generates an object
+/// (`Create`, `CreateKeyPair`, `DeriveKey`): server-owned custom attributes and invalid user tags
+/// (empty, or starting with `_`, the prefix reserved to system tags) are refused.
+///
+/// `Import` and `Register` call only [`reject_server_vendor_attributes`]: they drop `_` tags
+/// instead of refusing them, a behaviour existing clients rely on (an exported key carries its
+/// system tags).
+pub(crate) fn check_generation_attributes(vendor_id: &str, attributes: &Attributes) -> KResult<()> {
+    reject_server_vendor_attributes(attributes)?;
+    Attributes::check_user_tags(&attributes.get_tags(vendor_id))?;
     Ok(())
 }
 
@@ -322,14 +454,26 @@ pub(crate) fn check_read_only(tag: Option<Tag>, operation: KmipOperation) -> KRe
 }
 
 /// Rejects, in an `Attributes` set supplied when creating, importing, or registering an object,
-/// a `RotateName` without a value (only valid as a `Locate` filter, KMIP 2.1 §6.1.28) and
-/// unsupported `RotateNameType` values (such as `URI`, tracked in #1650).
+/// a `RotateName` without a value (only valid as a `Locate` filter, KMIP 2.1 §6.1.28),
+/// unsupported `RotateNameType` values (such as `URI`, tracked in #1650), and Interval
+/// attributes (Protection Period, Rotate Interval, Rotate Offset) outside 0..=`u32::MAX`
+/// seconds (see [`check_rotation_attribute`]).
 pub(crate) fn check_attributes_rotate_name_type(
     operation: &str,
     attributes: &Attributes,
 ) -> KResult<()> {
     if let Some(rn) = &attributes.rotate_name {
         check_rotate_name(rn, operation)?;
+    }
+    let intervals = [
+        attributes
+            .protection_period
+            .map(Attribute::ProtectionPeriod),
+        attributes.rotate_interval.map(Attribute::RotateInterval),
+        attributes.rotate_offset.map(Attribute::RotateOffset),
+    ];
+    for attribute in intervals.iter().flatten() {
+        check_rotation_attribute(attribute, operation)?;
     }
     Ok(())
 }
@@ -358,9 +502,9 @@ fn check_rotate_name(rn: &RotateName, operation: &str) -> KResult<()> {
 
 /// Validates client-written rotation attributes: `rotate_name` must use
 /// `RotateNameType::UninterpretedTextString` and must not contain `@` (reserved for keyset
-/// versioning); Rotate Interval / Rotate Offset are KMIP Interval values (unsigned 32-bit
-/// seconds, `ttlv::Interval(u32)`): larger or negative values overflow the auto-rotation
-/// date arithmetic.
+/// versioning); Protection Period / Rotate Interval / Rotate Offset are KMIP Interval values
+/// (unsigned 32-bit seconds, `ttlv::Interval(u32)`, KMIP 2.1 §10.1.2): larger or negative values
+/// do not fit the wire type and overflow the auto-rotation date arithmetic.
 pub(crate) fn check_rotation_attribute(attribute: &Attribute, operation: &str) -> KResult<()> {
     match attribute {
         Attribute::RotateName(name) => {
@@ -373,7 +517,9 @@ pub(crate) fn check_rotation_attribute(attribute: &Attribute, operation: &str) -
                 Ok(())
             }
         }
-        Attribute::RotateInterval(secs) | Attribute::RotateOffset(secs)
+        Attribute::ProtectionPeriod(secs)
+        | Attribute::RotateInterval(secs)
+        | Attribute::RotateOffset(secs)
             if u32::try_from(*secs).is_err() =>
         {
             Err(KmsError::Kmip21Error(
@@ -449,6 +595,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deactivation_date_change_requires_pre_active_or_active() {
+        let date = Attribute::DeactivationDate(time::OffsetDateTime::UNIX_EPOCH);
+        for state in [State::PreActive, State::Active] {
+            check_deactivation_date_state("SetAttribute", &date, state).unwrap();
+        }
+        for state in [State::Deactivated, State::Compromised, State::Destroyed] {
+            let err = check_deactivation_date_state("SetAttribute", &date, state).unwrap_err();
+            assert!(matches!(
+                err,
+                KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)
+            ));
+        }
+        // other attributes are untouched by the guard
+        check_deactivation_date_state(
+            "SetAttribute",
+            &Attribute::Sensitive(true),
+            State::Deactivated,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn vendor_identification_y_is_server_owned() {
+        assert!(is_server_vendor_attribute("y", "anything"));
+        assert!(!is_server_vendor_attribute("x", "anything"));
+        assert!(!is_server_vendor_attribute("acme", "y"));
+    }
+
+    #[test]
     fn attribute_labels_exclude_values() {
         for (attribute, expected) in [
             (Attribute::Sensitive(true), "Sensitive"),
@@ -457,6 +632,46 @@ mod tests {
         ] {
             assert_eq!(attribute.to_string(), expected);
         }
+    }
+
+    #[test]
+    fn hsm_distribution_attributes_are_read_only_but_importable() {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::{
+            VendorAttribute, VendorAttributeValue,
+        };
+
+        for name in [
+            VENDOR_ATTR_HSM_BOUND,
+            VENDOR_ATTR_DERIVATION_COUNTER,
+            VENDOR_ATTR_DERIVATION_LABEL,
+        ] {
+            let attribute = Attribute::VendorAttribute(VendorAttribute {
+                vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                attribute_name: name.to_owned(),
+                attribute_value: VendorAttributeValue::Boolean(false),
+            });
+            for operation in [
+                KmipOperation::AddAttribute,
+                KmipOperation::SetAttribute,
+                KmipOperation::ModifyAttribute,
+                KmipOperation::DeleteAttribute,
+            ] {
+                assert!(
+                    matches!(
+                        check_vendor_attribute(VENDOR_ID_COSMIAN, &attribute, operation),
+                        Err(KmsError::Kmip21Error(..))
+                    ),
+                    "{name} {operation:?}"
+                );
+            }
+        }
+        // a request may still carry them: they are stored as sent
+        let mut attributes = Attributes::default();
+        attributes.set_hsm_bound(VENDOR_ID_COSMIAN);
+        attributes.set_derivation(VENDOR_ID_COSMIAN, b"payments", 42);
+        reject_server_vendor_attributes(&attributes).unwrap();
+        // another vendor namespace is not ours
+        assert!(!is_server_vendor_attribute("other", VENDOR_ATTR_HSM_BOUND));
     }
 
     #[test]
@@ -493,6 +708,7 @@ mod tests {
             Attribute::RotateInterval(-1),
             Attribute::RotateOffset(i64::MIN),
             Attribute::RotateOffset(i64::from(u32::MAX) + 1),
+            Attribute::ProtectionPeriod(-1),
         ] {
             assert!(
                 matches!(
@@ -509,12 +725,25 @@ mod tests {
             Attribute::RotateInterval(0),
             Attribute::RotateInterval(i64::from(u32::MAX)),
             Attribute::RotateOffset(0),
+            Attribute::ProtectionPeriod(i64::from(u32::MAX)),
         ] {
             assert!(
                 check_rotation_attribute(&attribute, "SetAttribute").is_ok(),
                 "{attribute:?}"
             );
         }
+        // Every attribute-bearing operation (Import, DeriveKey, Certify, ...) bounds them too.
+        let attrs = Attributes {
+            protection_period: Some(i64::from(u32::MAX) + 1),
+            ..Attributes::default()
+        };
+        assert!(matches!(
+            check_attributes_rotate_name_type("Import", &attrs),
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Invalid_Attribute_Value,
+                _
+            ))
+        ));
     }
 
     #[test]

@@ -125,7 +125,7 @@ async fn config_only_co_kms(co_users: Vec<String>) -> KResult<Arc<KMS>> {
 }
 
 /// Create a `PreActive` symmetric key owned by `owner` and return its UID.
-async fn create_key(kms: &KMS, owner: &str) -> KResult<String> {
+pub(super) async fn create_key(kms: &KMS, owner: &str) -> KResult<String> {
     let no_tags: &[&str] = &[];
     let mut req = symmetric_key_create_request(
         VENDOR_ID_COSMIAN,
@@ -142,7 +142,7 @@ async fn create_key(kms: &KMS, owner: &str) -> KResult<String> {
 }
 
 /// Split `key_uid` into `total_parts` XOR shares; return share UIDs.
-async fn split_key(
+pub(super) async fn split_key(
     kms: &KMS,
     owner: &str,
     key_uid: &str,
@@ -806,7 +806,7 @@ async fn test_self_participation_analysis_creating_user_owns_share_zero() -> KRe
 
 // ─── Test 14: full 4-phase ceremony with production test users ────────────────
 
-/// Full ceremony using the real test users from `test_data/configs/server/rbac/crypto_officers.toml`.
+/// Full ceremony using the real test users from `test_configs/server/rbac/crypto_officers.toml`.
 ///   - user.client@acme.com  → CO candidate (owns share 0)
 ///   - owner.client@acme.com → CO candidate (owns share 1)
 ///   - co3.client@acme.com   → CO candidate (owns share 2)
@@ -1132,43 +1132,7 @@ async fn test_activation_endpoint_does_not_store_reconstructed_key() -> KResult<
 #[tokio::test]
 async fn test_join_split_key_stores_reconstructed_key() -> KResult<()> {
     let alice = "alice@example.com";
-    let bob = "bob@example.com";
-    let carol = "carol@example.com";
-    let provisioner = "admin";
-    let n = 3_i32;
-
-    let kms = ceremony_kms(vec![alice.to_owned(), bob.to_owned(), carol.to_owned()]).await?;
-
-    let key_uid = "ceremony-key-kmip-path-test";
-    let no_tags: &[&str] = &[];
-    let mut req = symmetric_key_create_request(
-        VENDOR_ID_COSMIAN,
-        Some(UniqueIdentifier::TextString(key_uid.to_owned())),
-        256,
-        CryptographicAlgorithm::AES,
-        no_tags,
-        false,
-        None,
-    )?;
-    req.attributes.activation_date = None;
-    kms.create(req, &UserId::from(provisioner)).await?;
-
-    let shares = Box::pin(split_key(&kms, provisioner, key_uid, n)).await?;
-
-    kms.database
-        .grant_operations(
-            &shares[1],
-            &UserId::from(alice),
-            std::collections::HashSet::from([KmipOperation::Get]),
-        )
-        .await?;
-    kms.database
-        .grant_operations(
-            &shares[2],
-            &UserId::from(alice),
-            std::collections::HashSet::from([KmipOperation::Get]),
-        )
-        .await?;
+    let (kms, shares) = ceremony_shares_for_alice("ceremony-key-kmip-path-test").await?;
 
     // ── Activate via JoinSplitKey (KMIP / CLI path) ───────────────────────────
     // This DOES store the reconstructed key before ceremony activation runs.
@@ -1239,6 +1203,221 @@ async fn test_join_split_key_on_follower_stores_nothing() -> KResult<()> {
         "unexpected error: {err}"
     );
     assert!(!kms.is_crypto_officer(&UserId::from(alice)).await?);
+    Ok(())
+}
+
+/// Ceremony KMS with three CO candidates and `key_uid` split into three ceremony shares,
+/// all readable by alice (she owns the first one and is granted `Get` on the others).
+async fn ceremony_shares_for_alice(key_uid: &str) -> KResult<(Arc<KMS>, Vec<String>)> {
+    let co_users = ["alice@example.com", "bob@example.com", "carol@example.com"];
+    let kms = ceremony_kms(co_users.map(ToOwned::to_owned).to_vec()).await?;
+    let no_tags: &[&str] = &[];
+    let mut req = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        Some(UniqueIdentifier::TextString(key_uid.to_owned())),
+        256,
+        CryptographicAlgorithm::AES,
+        no_tags,
+        false,
+        None,
+    )?;
+    req.attributes.activation_date = None;
+    kms.create(req, &UserId::from("admin")).await?;
+    let shares = Box::pin(split_key(&kms, "admin", key_uid, 3)).await?;
+    for share in &shares[1..] {
+        kms.database
+            .grant_operations(
+                share,
+                &UserId::from(co_users[0]),
+                std::collections::HashSet::from([KmipOperation::Get]),
+            )
+            .await?;
+    }
+    Ok((kms, shares))
+}
+
+/// Revoke `uid` when it is `Active` (a `PreActive` key cannot be revoked for cessation), then
+/// destroy it (`remove` selects purge versus a kept `Destroyed` row).
+async fn revoke_and_destroy(kms: &KMS, uid: &str, user: &str, remove: bool) -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::{RevocationReason, RevocationReasonCode, State},
+        kmip_2_1::kmip_operations::{Destroy, Revoke},
+    };
+    let state = kms
+        .database
+        .retrieve_object(uid)
+        .await?
+        .map(|owm| owm.state());
+    if state == Some(State::Active) {
+        kms.revoke(
+            Revoke {
+                unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+                revocation_reason: RevocationReason {
+                    revocation_reason_code: RevocationReasonCode::CessationOfOperation,
+                    revocation_message: None,
+                },
+                compromise_occurrence_date: None,
+                cascade: false,
+            },
+            &UserId::from(user),
+        )
+        .await?;
+    }
+    kms.destroy(
+        Destroy {
+            unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+            remove,
+            cascade: false,
+            expected_object_type: None,
+        },
+        &UserId::from(user),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Issue #1785: a second `JoinSplitKey` on the same ceremony shares used to fail with
+/// `Object_Already_Exists` because the first join holds the source UID. It now stores the
+/// same key under a fresh UID, owned by the joining user and tagged as reconstructed.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_join_split_key_twice_on_same_ceremony_shares() -> KResult<()> {
+    let alice = "alice@example.com";
+    let key_uid = "ceremony-key-join-twice";
+    let (kms, shares) = ceremony_shares_for_alice(key_uid).await?;
+
+    let uid1 = join_shares(&kms, alice, &shares, ObjectType::SymmetricKey).await?;
+    assert_eq!(uid1, key_uid, "first join reuses the free source UID");
+    let uid2 = join_shares(&kms, alice, &shares, ObjectType::SymmetricKey).await?;
+    assert_ne!(uid2, key_uid, "second join must not collide with the first");
+
+    let user = UserId::from(alice);
+    assert_eq!(
+        unwrapped_key_bytes(&kms, &uid1, &user).await?,
+        unwrapped_key_bytes(&kms, &uid2, &user).await?
+    );
+    for uid in [&uid1, &uid2] {
+        let owm = kms
+            .database
+            .retrieve_object(uid)
+            .await?
+            .ok_or_else(|| KmsError::InvalidRequest(format!("{uid} must be stored")))?;
+        assert_eq!(owm.owner(), alice);
+        assert!(
+            kms.database
+                .retrieve_tags(uid)
+                .await?
+                .contains("_reconstructed_split_key")
+        );
+    }
+    Ok(())
+}
+
+/// Issue #1785: a destroyed but not purged key at the source UID does not block a join, and
+/// it is left untouched.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_join_split_key_after_source_uid_destroyed_not_purged() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::State;
+
+    let alice = "alice@example.com";
+    let key_uid = "ceremony-key-destroyed-not-purged";
+    let (kms, shares) = ceremony_shares_for_alice(key_uid).await?;
+    let first = join_shares(&kms, alice, &shares, ObjectType::SymmetricKey).await?;
+    assert_eq!(first, key_uid);
+    revoke_and_destroy(&kms, key_uid, alice, false).await?;
+
+    let uid2 = join_shares(&kms, alice, &shares, ObjectType::SymmetricKey).await?;
+    assert_ne!(uid2, key_uid);
+    for (uid, expected) in [(key_uid, State::Destroyed), (uid2.as_str(), State::Active)] {
+        let owm = kms
+            .database
+            .retrieve_object(uid)
+            .await?
+            .ok_or_else(|| KmsError::InvalidRequest(format!("{uid} must be stored")))?;
+        assert_eq!(owm.state(), expected, "state of {uid}");
+    }
+    assert!(
+        !unwrapped_key_bytes(&kms, &uid2, &UserId::from(alice))
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
+/// A generic (non-ceremony) join never takes the source UID, even when it is free.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_generic_join_never_takes_free_source_uid() -> KResult<()> {
+    let alice = "alice@example.com";
+    let kms = config_only_co_kms(vec![alice.to_owned()]).await?;
+    let key_uid = create_key(&kms, alice).await?;
+    let shares = Box::pin(split_key(&kms, alice, &key_uid, 2)).await?;
+    revoke_and_destroy(&kms, &key_uid, alice, true).await?;
+
+    let uid = join_shares(&kms, alice, &shares, ObjectType::SymmetricKey).await?;
+    assert_ne!(uid, key_uid);
+    Ok(())
+}
+
+/// The disabled-key kill-switch still applies to the key at the source UID: a join is refused
+/// and stores nothing.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_join_refused_when_key_at_source_uid_disabled() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::ErrorReason, kmip_2_1::kmip_operations::Locate,
+    };
+
+    use crate::core::operations::disable_key::{KeyDisableRequest, set_keys_disabled};
+
+    let alice = "alice@example.com";
+    let user = UserId::from(alice);
+    let key_uid = "ceremony-key-disabled-source";
+    let (kms, shares) = ceremony_shares_for_alice(key_uid).await?;
+    join_shares(&kms, alice, &shares, ObjectType::SymmetricKey).await?;
+    set_keys_disabled(
+        &kms,
+        KeyDisableRequest {
+            unique_identifier: Some(key_uid.to_owned()),
+            tags: None,
+        },
+        true,
+        &user,
+    )
+    .await?;
+
+    let locate_keys = Locate {
+        attributes: Attributes {
+            object_type: Some(ObjectType::SymmetricKey),
+            ..Attributes::default()
+        },
+        ..Locate::default()
+    };
+    let before = kms.locate(locate_keys.clone(), &user).await?.located_items;
+    let result = join_shares(&kms, alice, &shares, ObjectType::SymmetricKey).await;
+    assert!(
+        matches!(
+            &result,
+            Err(KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, msg))
+                if msg.contains("disabled")
+        ),
+        "unexpected result: {result:?}"
+    );
+    assert_eq!(kms.locate(locate_keys, &user).await?.located_items, before);
+    Ok(())
+}
+
+/// The source UID comes from the shares' source attribute, not from the first share UID, so
+/// any share order reuses it.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_ceremony_join_shares_in_reverse_order_reuses_source_uid() -> KResult<()> {
+    let key_uid = "ceremony-key-reverse-order";
+    let (kms, mut shares) = ceremony_shares_for_alice(key_uid).await?;
+    shares.reverse();
+    let uid = join_shares(&kms, "alice@example.com", &shares, ObjectType::SymmetricKey).await?;
+    assert_eq!(uid, key_uid);
     Ok(())
 }
 
@@ -1490,13 +1669,8 @@ async fn test_active_co_can_perform_crypto_operations() -> KResult<()> {
     let plaintext = b"hello from the CO";
     let encrypt_req = Encrypt {
         unique_identifier: Some(UniqueIdentifier::TextString(key_uid.clone())),
-        cryptographic_parameters: None,
         data: Some(plaintext.to_vec().into()),
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
+        ..Default::default()
     };
     let enc_resp = kms.encrypt(encrypt_req, &UserId::from(alice)).await.expect(
         "Active CO must be able to encrypt — CO role is a superset of Operator \
@@ -1516,14 +1690,10 @@ async fn test_active_co_can_perform_crypto_operations() -> KResult<()> {
     // Pass IV and tag separately, as required by the KMIP decrypt operation.
     let decrypt_req = Decrypt {
         unique_identifier: Some(UniqueIdentifier::TextString(key_uid.clone())),
-        cryptographic_parameters: None,
         data: Some(ciphertext),
         i_v_counter_nonce: iv,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
         authenticated_encryption_tag: tag,
+        ..Default::default()
     };
     let dec_resp = kms
         .decrypt(decrypt_req, &UserId::from(alice))
@@ -1613,10 +1783,8 @@ async fn test_co_cannot_get_sensitive_key_without_wrapping() -> KResult<()> {
     // Alice (active CO and owner) tries to Get her own key without a wrapping specification.
     let get_req = Get {
         unique_identifier: Some(UniqueIdentifier::TextString(key_uid.clone())),
-        key_format_type: None,
-        key_wrap_type: None,
-        key_compression_type: None,
         key_wrapping_specification: None, // ← no wrapping → must be denied
+        ..Default::default()
     };
 
     let result = Box::pin(crate::core::operations::get(

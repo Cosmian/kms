@@ -49,10 +49,13 @@ use crate::{
     core::{
         KMS,
         operations::{
-            algorithm_policy::enforce_kmip_algorithm_policy_for_retrieved_key, digest::digest,
+            algorithm_policy::enforce_kmip_algorithm_policy_for_retrieved_key,
+            digest::digest,
+            disable_key::{disabled_error, ensure_enabled},
             rekey::versioned_update_op,
         },
         otel_metrics::outcome_label,
+        retrieve_object_utils::ensure_not_reserved_for_tsa,
         uid_utils::{
             KeysetVersion, ObjectHandle, as_keyset_ref, parse_keyset_identifier,
             resolve_keyset_to_single_uid, resolve_uids, walk_keyset_chain,
@@ -279,6 +282,17 @@ pub(crate) trait CryptoOpSpec {
         prefix: &str,
     ) -> impl Future<Output = KResult<Self::Response>> + Send;
 
+    /// Execute the operation via a crypto oracle on the resolved object `owm`, so that its
+    /// stored attributes can complete the request.
+    fn execute_oracle_with_object(
+        kms: &KMS,
+        request: &Self::Request,
+        owm: &ObjectWithMetadata,
+        prefix: &str,
+    ) -> impl Future<Output = KResult<Self::Response>> + Send {
+        Self::execute_oracle(kms, request, owm.id(), prefix)
+    }
+
     /// Execute one oracle member of a keyset walk without unauthenticated default fallbacks.
     fn execute_oracle_for_keyset(
         kms: &KMS,
@@ -286,7 +300,7 @@ pub(crate) trait CryptoOpSpec {
         owm: &ObjectWithMetadata,
         prefix: &str,
     ) -> impl Future<Output = KResult<Self::Response>> + Send {
-        Self::execute_oracle(kms, request, owm.id(), prefix)
+        Self::execute_oracle_with_object(kms, request, owm, prefix)
     }
 }
 
@@ -324,6 +338,7 @@ fn ineligibility_reason(operation: KmipOperation, owm: &ObjectWithMetadata) -> O
         ],
         KmipOperation::Sign => &[ObjectType::PrivateKey, ObjectType::PGPKey],
         KmipOperation::SignatureVerify => &[
+            ObjectType::Certificate,
             ObjectType::PublicKey,
             ObjectType::PrivateKey,
             ObjectType::PGPKey,
@@ -428,6 +443,8 @@ impl KMS {
         let mut wrong_state: Option<(String, State)> = None;
         // The caller is authorized on these keys, so telling why one is unusable leaks nothing.
         let mut ineligible: Option<(String, ErrorReason)> = None;
+        // Same reasoning for a key an administrator disabled (reversible kill-switch).
+        let mut disabled: Option<String> = None;
 
         for candidate in candidates {
             let owm = candidate.borrow();
@@ -459,7 +476,13 @@ impl KMS {
                 continue;
             }
 
-            // 2. State filter
+            // 2. Administrative disable: refused whatever the operation or state.
+            if owm.is_disabled() {
+                disabled.get_or_insert_with(|| owm.id().to_owned());
+                continue;
+            }
+
+            // 3. State filter
             let effective = owm.effective_state();
             if !Spec::accepted_states().contains(&effective) {
                 // Track live-but-wrong-state for a useful error message.
@@ -470,7 +493,7 @@ impl KMS {
                 continue;
             }
 
-            // 3. Eligibility (object type + usage mask)
+            // 4. Eligibility (object type + usage mask)
             if !Spec::is_key_eligible(owm, self.vendor_id()) {
                 if let Some(reason) = ineligibility_reason(Spec::KMIP_OP, owm) {
                     ineligible.get_or_insert_with(|| (owm.id().to_owned(), reason));
@@ -478,7 +501,7 @@ impl KMS {
                 continue;
             }
 
-            // 4. Extra validation (hard error on failure — not skipped)
+            // 5. Extra validation (hard error on failure — not skipped)
             extra_validation(owm)?;
 
             eligible.push(candidate);
@@ -494,6 +517,8 @@ impl KMS {
                     "{}: user {user} does not have permission to use key: {uid_display}",
                     Spec::OP_NAME,
                 ))
+            } else if let Some(uid) = disabled {
+                disabled_error(&uid)
             } else if let Some((uid, state)) = wrong_state {
                 KmsError::Kmip21Error(
                     ErrorReason::Wrong_Key_Lifecycle_State,
@@ -584,6 +609,7 @@ impl KMS {
         // Algorithm policy enforcement only inspects `KeyBlock`/`Attributes` metadata
         // (algorithm, length, curve), which is identical whether the key is wrapped or
         // not, so it can run once on `owm`, before any unwrapping takes place.
+        ensure_not_reserved_for_tsa(self, owm, Op::KMIP_OP).await?;
         enforce_kmip_algorithm_policy_for_retrieved_key(&self.params, Op::OP_NAME, owm.id(), owm)?;
         owm.enforce_usage_limits(data_len)?;
 
@@ -594,12 +620,15 @@ impl KMS {
         let unwrapped = if owm.object().is_wrapped() {
             let object = Box::pin(self.get_unwrapped(owm.id(), owm.object(), user))
                 .await
-                .with_context(|| {
-                    format!(
-                        "{}: the key: {}, cannot be unwrapped.",
+                .map_err(|e| match e {
+                    // A deliberate refusal (hsm-bound key, distribution KEK) keeps its KMIP
+                    // reason instead of becoming a generic server error.
+                    KmsError::NotSupported(_) => e,
+                    e => KmsError::ServerError(format!(
+                        "{}: the key: {}, cannot be unwrapped.: {e}",
                         Op::OP_NAME,
                         owm.id()
-                    )
+                    )),
                 })?;
             Some(ObjectWithMetadata::new(
                 owm.id().to_owned(),
@@ -644,8 +673,8 @@ impl KMS {
         keyset_member: bool,
         user: &UserId,
     ) -> KResult<Op::Response> {
-        // shortcut: the AES-GCM invocation count and usage limits are not tracked for transported HSM
-        // keys (the HSM store keeps none); add a database counter if a deployment needs the cap
+        // The AES-GCM invocation cap of a transported key is counted in the default database
+        // under the HSM uid (`Database::reserve_gcm_invocations`); the HSM keeps no usage limits.
         if matches!(Op::KMIP_OP, KmipOperation::Encrypt | KmipOperation::Decrypt)
             && let Some(local) = transported_hsm_key(self, uid, owm, prefix).await?
         {
@@ -656,7 +685,7 @@ impl KMS {
         let result = if keyset_member {
             Op::execute_oracle_for_keyset(self, request, owm, prefix).await
         } else {
-            Op::execute_oracle(self, request, uid, prefix).await
+            Op::execute_oracle_with_object(self, request, owm, prefix).await
         };
         if let Some(metrics) = &self.metrics {
             let model =
@@ -701,6 +730,12 @@ impl KMS {
                 continue;
             }
 
+            // A disabled member is never used; keep the reason in case no other member works.
+            if owm.is_disabled() {
+                last_err = Some(disabled_error(owm.id()));
+                continue;
+            }
+
             // Eligibility check. Like on the standard oracle path, HSM members skip it: their
             // usage mask is derived from the key type, not read from the token, and the HSM
             // enforces key usage itself.
@@ -714,6 +749,7 @@ impl KMS {
                 continue;
             }
 
+            ensure_not_reserved_for_tsa(self, &owm, Op::KMIP_OP).await?;
             Op::check_keyset_walk(&owm, request)?;
 
             let result = if let ObjectHandle::Hsm { prefix, .. } = hsm {
@@ -864,6 +900,8 @@ impl KMS {
         for _ in 0..USAGE_LIMITS_MAX_ATTEMPTS {
             // `Database::atomic` invalidates the cache on `Conflict`, so a re-read is fresh.
             let current: &ObjectWithMetadata = fresh.as_deref().unwrap_or(owm);
+            // The conflict may come from a concurrent disable: re-check the fresh copy.
+            ensure_enabled(current)?;
             current.enforce_usage_limits(data_len)?;
             // The limit may have been deleted concurrently.
             let Some(mut limits) = current.attributes().usage_limits.clone() else {
@@ -872,7 +910,7 @@ impl KMS {
             limits.consume(data_len);
             let mut attributes = current.attributes().clone();
             attributes.usage_limits = Some(limits.clone());
-            // GetAttributes lets the key-block copy win over the column: keep both in step.
+            // Get and Export return the key-block copy inside the object: keep both in step.
             // A wrapped object has no readable key-block attributes and stays untouched.
             let mut object = current.object().clone();
             if let Ok(object_attributes) = object.attributes_mut() {
@@ -987,6 +1025,7 @@ impl KMS {
                 not_found()
             });
         }
+        ensure_enabled(&owm)?;
         owm.check_process_window()?;
         // KMIP §4.57: enforce state requirements for keyset-addressed keys
         let mut effective = owm.effective_state();

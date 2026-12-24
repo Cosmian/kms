@@ -10,16 +10,17 @@ pub(crate) use ecdh_kek::{ecdh_kek_rsa_oaep_unwrap, is_ecdh_kek};
 pub(crate) use hsm_transport_key::ensure_hsm_transport_key_on;
 pub(crate) use hsm_transport_key::{ensure_hsm_transport_key, transported_hsm_key};
 pub(crate) use unwrap::{
-    authorize_stored_unwrap, authorize_unwrap_with, unwrap_object, unwrap_stored_object,
+    authorize_oracle_unwrap, authorize_stored_unwrap, authorize_unwrap_with,
+    refuse_distribution_kek, unwrap_object, unwrap_stored_object,
 };
 #[cfg(test)]
 pub(crate) use wrap::{
     KEK_MIGRATED_FROM_PARAM, KEK_ROW_BOUND_PARAM, KEK_RSA_AES_REWRAPPED_PARAM, wait_and_bind,
 };
 pub(crate) use wrap::{
-    LocalWrappingKey, bind_stored_objects, ensure_kek_wrapping, migrate_from_previous_kek,
-    rewrap_with_rsa_aes_key_wrap, wrap_and_cache, wrap_object, wrap_sensitive_hsm_key,
-    wrap_with_local_key,
+    LocalWrappingKey, bind_stored_objects, ensure_kek_wrapping, ensure_wrapping_method_supported,
+    migrate_from_previous_kek, rewrap_with_rsa_aes_key_wrap, wrap_and_cache, wrap_object,
+    wrap_sensitive_hsm_key, wrap_with_local_key,
 };
 
 use crate::{core::KMS, error::KmsError, result::KResult};

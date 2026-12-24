@@ -19,7 +19,8 @@ use crate::{
             CryptographicParameters, DigitalSignatureAlgorithm, KeyFormatType, Link, LinkType,
             LinkedObjectIdentifier, Name, NistKeyType, ObjectGroupMember, OpaqueDataType,
             ProtectionLevel, ProtectionStorageMasks, RandomNumberGenerator, RotateName, Tag,
-            UniqueIdentifier, VENDOR_ATTR_AAD, VendorAttribute,
+            UniqueIdentifier, VENDOR_ATTR_AAD, VendorAttribute, X509CertificateIssuer,
+            X509CertificateSubject,
         },
     },
     time_utils::{creation_time, time_normalize},
@@ -94,7 +95,7 @@ pub struct Attributes {
     /// The Certificate Attributes are the various items included in a certificate.
     /// The following list is based on RFC2253.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub certificate_attributes: Option<CertificateAttributes>,
+    pub certificate_attributes: Option<Box<CertificateAttributes>>,
 
     /// The Certificate Type attribute is a type of certificate (e.g., X.509).
     /// The Certificate Type value SHALL be set by the server when the certificate
@@ -108,6 +109,165 @@ pub struct Attributes {
     /// and then SHALL NOT be changed or deleted before the object is destroyed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub certificate_length: Option<i32>,
+
+    /// Certificate Subject CN (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateSubjectCN",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_subject_cn: Option<String>,
+
+    /// Certificate Subject O (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateSubjectO",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_subject_o: Option<String>,
+
+    /// Certificate Subject OU (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateSubjectOU",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_subject_ou: Option<String>,
+
+    /// Certificate Subject Email (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateSubjectEmail",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_subject_email: Option<String>,
+
+    /// Certificate Subject C (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateSubjectC",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_subject_c: Option<String>,
+
+    /// Certificate Subject ST (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateSubjectST",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_subject_st: Option<String>,
+
+    /// Certificate Subject L (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateSubjectL",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_subject_l: Option<String>,
+
+    /// Certificate Subject UID (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateSubjectUID",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_subject_uid: Option<String>,
+
+    /// Certificate Subject Serial Number (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateSubjectSerialNumber",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_subject_serial_number: Option<String>,
+
+    /// Certificate Subject Title (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateSubjectTitle",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_subject_title: Option<String>,
+
+    /// Certificate Subject DC (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateSubjectDC",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_subject_dc: Option<String>,
+
+    /// Certificate Subject DN Qualifier (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateSubjectDNQualifier",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_subject_dn_qualifier: Option<String>,
+
+    /// Certificate Issuer CN (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateIssuerCN",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_issuer_cn: Option<String>,
+
+    /// Certificate Issuer O (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(rename = "CertificateIssuerO", skip_serializing_if = "Option::is_none")]
+    pub certificate_issuer_o: Option<String>,
+
+    /// Certificate Issuer OU (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateIssuerOU",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_issuer_ou: Option<String>,
+
+    /// Certificate Issuer Email (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateIssuerEmail",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_issuer_email: Option<String>,
+
+    /// Certificate Issuer C (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(rename = "CertificateIssuerC", skip_serializing_if = "Option::is_none")]
+    pub certificate_issuer_c: Option<String>,
+
+    /// Certificate Issuer ST (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateIssuerST",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_issuer_st: Option<String>,
+
+    /// Certificate Issuer L (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(rename = "CertificateIssuerL", skip_serializing_if = "Option::is_none")]
+    pub certificate_issuer_l: Option<String>,
+
+    /// Certificate Issuer UID (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateIssuerUID",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_issuer_uid: Option<String>,
+
+    /// Certificate Issuer Serial Number (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateIssuerSerialNumber",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_issuer_serial_number: Option<String>,
+
+    /// Certificate Issuer Title (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateIssuerTitle",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_issuer_title: Option<String>,
+
+    /// Certificate Issuer DC (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateIssuerDC",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_issuer_dc: Option<String>,
+
+    /// Certificate Issuer DN Qualifier (KMIP 2.1 §4.6), set from the certificate.
+    #[serde(
+        rename = "CertificateIssuerDNQualifier",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_issuer_dn_qualifier: Option<String>,
 
     /// The Comment attribute is a text string that MAY be used to provide additional
     /// information about the object.
@@ -352,7 +512,10 @@ pub struct Attributes {
 
     /// The Protection Period attribute is the length of time in seconds that the
     /// object MAY be protected.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::ttlv::interval::serialize_option_secs_lenient"
+    )]
     pub protection_period: Option<i64>,
 
     /// The Protection Storage Mask attribute identifies a required storage protection.
@@ -395,7 +558,10 @@ pub struct Attributes {
 
     /// The Rotate Interval attribute specifies the interval between rotations of a
     /// Managed Cryptographic Object, measured in seconds.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::ttlv::interval::serialize_option_secs_lenient"
+    )]
     pub rotate_interval: Option<i64>,
 
     /// If set to True, specifies the Managed Object is the most recent object of the set of
@@ -411,7 +577,10 @@ pub struct Attributes {
     /// The Rotate Offset attribute specifies the time offset between the Creation
     /// Date and the Rotation Date of a Managed Cryptographic Object, measured in
     /// seconds.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::ttlv::interval::serialize_option_secs_lenient"
+    )]
     pub rotate_offset: Option<i64>,
 
     /// If True then the server SHALL prevent the object value being retrieved
@@ -421,7 +590,10 @@ pub struct Attributes {
     pub sensitive: Option<bool>,
 
     /// The Short Unique Identifier attribute is used for compact identification of objects.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::ttlv::short_uid::serialize_option_hex_as_bytes"
+    )]
     pub short_unique_identifier: Option<String>,
 
     /// The State attribute indicates the current state of a Managed Object.
@@ -469,16 +641,127 @@ pub struct Attributes {
 
     /// The X.509 Certificate Issuer attribute is the Distinguished Name of the
     /// Certificate Authority that issued the certificate.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    ///
+    /// Historical stored Text String form. A response carries the KMIP 2.1 §4.62 Structure in
+    /// `x_509_certificate_issuer_structure` under the same tag, which decodes to `None` here.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_text_or_skip_structure"
+    )]
     pub x_509_certificate_issuer: Option<String>,
 
     /// The X.509 Certificate Subject attribute is the Distinguished Name of the
     /// entity associated with the public key contained in the certificate.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    ///
+    /// Historical stored Text String form, see `x_509_certificate_issuer`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_text_or_skip_structure"
+    )]
     pub x_509_certificate_subject: Option<String>,
+
+    /// X.509 Certificate Issuer Structure (KMIP 2.1 §4.62), derived from the certificate when it
+    /// is read. Serialized only: one tag cannot decode to two types, so stored attributes and
+    /// requests never carry it, and a server never stores it.
+    #[serde(
+        rename = "X509CertificateIssuer",
+        skip_serializing_if = "Option::is_none",
+        skip_deserializing
+    )]
+    pub x_509_certificate_issuer_structure: Option<X509CertificateIssuer>,
+
+    /// X.509 Certificate Subject Structure (KMIP 2.1 §4.63), like
+    /// `x_509_certificate_issuer_structure`.
+    #[serde(
+        rename = "X509CertificateSubject",
+        skip_serializing_if = "Option::is_none",
+        skip_deserializing
+    )]
+    pub x_509_certificate_subject_structure: Option<X509CertificateSubject>,
+}
+
+/// The historical Text String X.509 Certificate Issuer/Subject, or `None` for the KMIP 2.1
+/// Structure a server returns under the same tag (kept by the `*_structure` fields instead).
+fn deserialize_text_or_skip_structure<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct TextOrStructure;
+    impl<'de> serde::de::Visitor<'de> for TextOrStructure {
+        type Value = Option<String>;
+
+        fn expecting(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a Text String or an X.509 name Structure")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(v.to_owned()))
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(None)
+        }
+    }
+    deserializer.deserialize_any(TextOrStructure)
 }
 
 impl Attributes {
+    /// The names the derived `Deserialize` maps to an `Attributes` field, aliases included. Read
+    /// from serde itself, so a new field is known without a hand-written list; any other name is
+    /// silently ignored when decoding.
+    #[must_use]
+    pub fn field_names() -> &'static [&'static str] {
+        use serde::de::{self, Visitor, value::Error};
+
+        /// A `Deserializer` that only records the field list a struct asks for.
+        struct FieldNames(&'static [&'static str]);
+        impl<'de> serde::Deserializer<'de> for &mut FieldNames {
+            type Error = Error;
+
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
+                byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map enum
+                identifier ignored_any
+            }
+
+            fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> Result<V::Value, Error> {
+                Err(de::Error::custom("field names only"))
+            }
+
+            fn deserialize_struct<V: Visitor<'de>>(
+                self,
+                _name: &'static str,
+                fields: &'static [&'static str],
+                _visitor: V,
+            ) -> Result<V::Value, Error> {
+                self.0 = fields;
+                Err(de::Error::custom("field names only"))
+            }
+        }
+
+        static NAMES: std::sync::LazyLock<&'static [&'static str]> =
+            std::sync::LazyLock::new(|| {
+                let mut names = FieldNames(&[]);
+                // The error is expected: only the recorded field list is wanted.
+                drop(Attributes::deserialize(&mut names));
+                names.0
+            });
+        &NAMES
+    }
+
     /// Initialize the server-managed `AlwaysSensitive` attribute at object
     /// creation or registration time (KMIP 2.1 §4.3, Table 34).
     ///
@@ -784,6 +1067,113 @@ impl Attributes {
             .map(|cryptographic_length| usize::try_from(cryptographic_length).unwrap_or(0))
     }
 
+    /// The standard Certificate Subject and Issuer attributes (KMIP 2.1 §4.6), with their tags:
+    /// the 12 subject items, then the 12 issuer items, in the specification order.
+    #[must_use]
+    pub const fn certificate_names(&self) -> [(Tag, &Option<String>); 24] {
+        [
+            (Tag::CertificateSubjectCN, &self.certificate_subject_cn),
+            (Tag::CertificateSubjectO, &self.certificate_subject_o),
+            (Tag::CertificateSubjectOU, &self.certificate_subject_ou),
+            (
+                Tag::CertificateSubjectEmail,
+                &self.certificate_subject_email,
+            ),
+            (Tag::CertificateSubjectC, &self.certificate_subject_c),
+            (Tag::CertificateSubjectST, &self.certificate_subject_st),
+            (Tag::CertificateSubjectL, &self.certificate_subject_l),
+            (Tag::CertificateSubjectUID, &self.certificate_subject_uid),
+            (
+                Tag::CertificateSubjectSerialNumber,
+                &self.certificate_subject_serial_number,
+            ),
+            (
+                Tag::CertificateSubjectTitle,
+                &self.certificate_subject_title,
+            ),
+            (Tag::CertificateSubjectDC, &self.certificate_subject_dc),
+            (
+                Tag::CertificateSubjectDNQualifier,
+                &self.certificate_subject_dn_qualifier,
+            ),
+            (Tag::CertificateIssuerCN, &self.certificate_issuer_cn),
+            (Tag::CertificateIssuerO, &self.certificate_issuer_o),
+            (Tag::CertificateIssuerOU, &self.certificate_issuer_ou),
+            (Tag::CertificateIssuerEmail, &self.certificate_issuer_email),
+            (Tag::CertificateIssuerC, &self.certificate_issuer_c),
+            (Tag::CertificateIssuerST, &self.certificate_issuer_st),
+            (Tag::CertificateIssuerL, &self.certificate_issuer_l),
+            (Tag::CertificateIssuerUID, &self.certificate_issuer_uid),
+            (
+                Tag::CertificateIssuerSerialNumber,
+                &self.certificate_issuer_serial_number,
+            ),
+            (Tag::CertificateIssuerTitle, &self.certificate_issuer_title),
+            (Tag::CertificateIssuerDC, &self.certificate_issuer_dc),
+            (
+                Tag::CertificateIssuerDNQualifier,
+                &self.certificate_issuer_dn_qualifier,
+            ),
+        ]
+    }
+
+    /// Mutable [`Self::certificate_names`].
+    pub const fn certificate_names_mut(&mut self) -> [(Tag, &mut Option<String>); 24] {
+        [
+            (Tag::CertificateSubjectCN, &mut self.certificate_subject_cn),
+            (Tag::CertificateSubjectO, &mut self.certificate_subject_o),
+            (Tag::CertificateSubjectOU, &mut self.certificate_subject_ou),
+            (
+                Tag::CertificateSubjectEmail,
+                &mut self.certificate_subject_email,
+            ),
+            (Tag::CertificateSubjectC, &mut self.certificate_subject_c),
+            (Tag::CertificateSubjectST, &mut self.certificate_subject_st),
+            (Tag::CertificateSubjectL, &mut self.certificate_subject_l),
+            (
+                Tag::CertificateSubjectUID,
+                &mut self.certificate_subject_uid,
+            ),
+            (
+                Tag::CertificateSubjectSerialNumber,
+                &mut self.certificate_subject_serial_number,
+            ),
+            (
+                Tag::CertificateSubjectTitle,
+                &mut self.certificate_subject_title,
+            ),
+            (Tag::CertificateSubjectDC, &mut self.certificate_subject_dc),
+            (
+                Tag::CertificateSubjectDNQualifier,
+                &mut self.certificate_subject_dn_qualifier,
+            ),
+            (Tag::CertificateIssuerCN, &mut self.certificate_issuer_cn),
+            (Tag::CertificateIssuerO, &mut self.certificate_issuer_o),
+            (Tag::CertificateIssuerOU, &mut self.certificate_issuer_ou),
+            (
+                Tag::CertificateIssuerEmail,
+                &mut self.certificate_issuer_email,
+            ),
+            (Tag::CertificateIssuerC, &mut self.certificate_issuer_c),
+            (Tag::CertificateIssuerST, &mut self.certificate_issuer_st),
+            (Tag::CertificateIssuerL, &mut self.certificate_issuer_l),
+            (Tag::CertificateIssuerUID, &mut self.certificate_issuer_uid),
+            (
+                Tag::CertificateIssuerSerialNumber,
+                &mut self.certificate_issuer_serial_number,
+            ),
+            (
+                Tag::CertificateIssuerTitle,
+                &mut self.certificate_issuer_title,
+            ),
+            (Tag::CertificateIssuerDC, &mut self.certificate_issuer_dc),
+            (
+                Tag::CertificateIssuerDNQualifier,
+                &mut self.certificate_issuer_dn_qualifier,
+            ),
+        ]
+    }
+
     /// Merge the attributes from `other` into `self`.
     /// If an attribute is present in both `self` and `other`, and *overwrite* is set,
     /// the value from `other` is used else the value from `self` is used.
@@ -827,6 +1217,126 @@ impl Attributes {
         merge_option(
             &mut self.certificate_length,
             &other.certificate_length,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_subject_cn,
+            &other.certificate_subject_cn,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_subject_o,
+            &other.certificate_subject_o,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_subject_ou,
+            &other.certificate_subject_ou,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_subject_email,
+            &other.certificate_subject_email,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_subject_c,
+            &other.certificate_subject_c,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_subject_st,
+            &other.certificate_subject_st,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_subject_l,
+            &other.certificate_subject_l,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_subject_uid,
+            &other.certificate_subject_uid,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_subject_serial_number,
+            &other.certificate_subject_serial_number,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_subject_title,
+            &other.certificate_subject_title,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_subject_dc,
+            &other.certificate_subject_dc,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_subject_dn_qualifier,
+            &other.certificate_subject_dn_qualifier,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_issuer_cn,
+            &other.certificate_issuer_cn,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_issuer_o,
+            &other.certificate_issuer_o,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_issuer_ou,
+            &other.certificate_issuer_ou,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_issuer_email,
+            &other.certificate_issuer_email,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_issuer_c,
+            &other.certificate_issuer_c,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_issuer_st,
+            &other.certificate_issuer_st,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_issuer_l,
+            &other.certificate_issuer_l,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_issuer_uid,
+            &other.certificate_issuer_uid,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_issuer_serial_number,
+            &other.certificate_issuer_serial_number,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_issuer_title,
+            &other.certificate_issuer_title,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_issuer_dc,
+            &other.certificate_issuer_dc,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_issuer_dn_qualifier,
+            &other.certificate_issuer_dn_qualifier,
             overwrite,
         );
         merge_option(&mut self.comment, &other.comment, overwrite);
@@ -1084,6 +1594,78 @@ impl Display for Attributes {
         if let Some(value) = &self.certificate_length {
             writeln!(f, "  Certificate Length: {value}")?;
         }
+        if let Some(value) = &self.certificate_subject_cn {
+            writeln!(f, "  Certificate Subject CN: {value}")?;
+        }
+        if let Some(value) = &self.certificate_subject_o {
+            writeln!(f, "  Certificate Subject O: {value}")?;
+        }
+        if let Some(value) = &self.certificate_subject_ou {
+            writeln!(f, "  Certificate Subject OU: {value}")?;
+        }
+        if let Some(value) = &self.certificate_subject_email {
+            writeln!(f, "  Certificate Subject Email: {value}")?;
+        }
+        if let Some(value) = &self.certificate_subject_c {
+            writeln!(f, "  Certificate Subject C: {value}")?;
+        }
+        if let Some(value) = &self.certificate_subject_st {
+            writeln!(f, "  Certificate Subject ST: {value}")?;
+        }
+        if let Some(value) = &self.certificate_subject_l {
+            writeln!(f, "  Certificate Subject L: {value}")?;
+        }
+        if let Some(value) = &self.certificate_subject_uid {
+            writeln!(f, "  Certificate Subject UID: {value}")?;
+        }
+        if let Some(value) = &self.certificate_subject_serial_number {
+            writeln!(f, "  Certificate Subject Serial Number: {value}")?;
+        }
+        if let Some(value) = &self.certificate_subject_title {
+            writeln!(f, "  Certificate Subject Title: {value}")?;
+        }
+        if let Some(value) = &self.certificate_subject_dc {
+            writeln!(f, "  Certificate Subject DC: {value}")?;
+        }
+        if let Some(value) = &self.certificate_subject_dn_qualifier {
+            writeln!(f, "  Certificate Subject DN Qualifier: {value}")?;
+        }
+        if let Some(value) = &self.certificate_issuer_cn {
+            writeln!(f, "  Certificate Issuer CN: {value}")?;
+        }
+        if let Some(value) = &self.certificate_issuer_o {
+            writeln!(f, "  Certificate Issuer O: {value}")?;
+        }
+        if let Some(value) = &self.certificate_issuer_ou {
+            writeln!(f, "  Certificate Issuer OU: {value}")?;
+        }
+        if let Some(value) = &self.certificate_issuer_email {
+            writeln!(f, "  Certificate Issuer Email: {value}")?;
+        }
+        if let Some(value) = &self.certificate_issuer_c {
+            writeln!(f, "  Certificate Issuer C: {value}")?;
+        }
+        if let Some(value) = &self.certificate_issuer_st {
+            writeln!(f, "  Certificate Issuer ST: {value}")?;
+        }
+        if let Some(value) = &self.certificate_issuer_l {
+            writeln!(f, "  Certificate Issuer L: {value}")?;
+        }
+        if let Some(value) = &self.certificate_issuer_uid {
+            writeln!(f, "  Certificate Issuer UID: {value}")?;
+        }
+        if let Some(value) = &self.certificate_issuer_serial_number {
+            writeln!(f, "  Certificate Issuer Serial Number: {value}")?;
+        }
+        if let Some(value) = &self.certificate_issuer_title {
+            writeln!(f, "  Certificate Issuer Title: {value}")?;
+        }
+        if let Some(value) = &self.certificate_issuer_dc {
+            writeln!(f, "  Certificate Issuer DC: {value}")?;
+        }
+        if let Some(value) = &self.certificate_issuer_dn_qualifier {
+            writeln!(f, "  Certificate Issuer DN Qualifier: {value}")?;
+        }
         if let Some(value) = &self.comment {
             writeln!(f, "  Comment: {value}")?;
         }
@@ -1318,6 +1900,78 @@ pub enum Attribute {
     /// and then SHALL NOT be changed or deleted before the object is destroyed.
     CertificateLength(i32),
 
+    /// Certificate Subject CN (KMIP 2.1 §4.6).
+    CertificateSubjectCN(String),
+
+    /// Certificate Subject O (KMIP 2.1 §4.6).
+    CertificateSubjectO(String),
+
+    /// Certificate Subject OU (KMIP 2.1 §4.6).
+    CertificateSubjectOU(String),
+
+    /// Certificate Subject Email (KMIP 2.1 §4.6).
+    CertificateSubjectEmail(String),
+
+    /// Certificate Subject C (KMIP 2.1 §4.6).
+    CertificateSubjectC(String),
+
+    /// Certificate Subject ST (KMIP 2.1 §4.6).
+    CertificateSubjectST(String),
+
+    /// Certificate Subject L (KMIP 2.1 §4.6).
+    CertificateSubjectL(String),
+
+    /// Certificate Subject UID (KMIP 2.1 §4.6).
+    CertificateSubjectUID(String),
+
+    /// Certificate Subject Serial Number (KMIP 2.1 §4.6).
+    CertificateSubjectSerialNumber(String),
+
+    /// Certificate Subject Title (KMIP 2.1 §4.6).
+    CertificateSubjectTitle(String),
+
+    /// Certificate Subject DC (KMIP 2.1 §4.6).
+    CertificateSubjectDC(String),
+
+    /// Certificate Subject DN Qualifier (KMIP 2.1 §4.6).
+    CertificateSubjectDNQualifier(String),
+
+    /// Certificate Issuer CN (KMIP 2.1 §4.6).
+    CertificateIssuerCN(String),
+
+    /// Certificate Issuer O (KMIP 2.1 §4.6).
+    CertificateIssuerO(String),
+
+    /// Certificate Issuer OU (KMIP 2.1 §4.6).
+    CertificateIssuerOU(String),
+
+    /// Certificate Issuer Email (KMIP 2.1 §4.6).
+    CertificateIssuerEmail(String),
+
+    /// Certificate Issuer C (KMIP 2.1 §4.6).
+    CertificateIssuerC(String),
+
+    /// Certificate Issuer ST (KMIP 2.1 §4.6).
+    CertificateIssuerST(String),
+
+    /// Certificate Issuer L (KMIP 2.1 §4.6).
+    CertificateIssuerL(String),
+
+    /// Certificate Issuer UID (KMIP 2.1 §4.6).
+    CertificateIssuerUID(String),
+
+    /// Certificate Issuer Serial Number (KMIP 2.1 §4.6).
+    CertificateIssuerSerialNumber(String),
+
+    /// Certificate Issuer Title (KMIP 2.1 §4.6).
+    CertificateIssuerTitle(String),
+
+    /// Certificate Issuer DC (KMIP 2.1 §4.6).
+    CertificateIssuerDC(String),
+
+    /// Certificate Issuer DN Qualifier (KMIP 2.1 §4.6).
+    CertificateIssuerDNQualifier(String),
+
     /// The Comment attribute is a text string that MAY be used to provide additional
     /// information about the object.
     Comment(String),
@@ -1484,6 +2138,7 @@ pub enum Attribute {
 
     /// The Protection Period attribute is the length of time in seconds that the
     /// object MAY be protected.
+    #[serde(serialize_with = "crate::ttlv::interval::serialize_secs_lenient")]
     ProtectionPeriod(i64),
 
     /// The Protection Storage Mask attribute identifies a required storage protection.
@@ -1518,6 +2173,7 @@ pub enum Attribute {
 
     /// The Rotate Interval attribute specifies the interval between rotations of a
     /// Managed Cryptographic Object, measured in seconds.
+    #[serde(serialize_with = "crate::ttlv::interval::serialize_secs_lenient")]
     RotateInterval(i64),
 
     /// If set to True, specifies the Managed Object is the most recent object of the set of
@@ -1531,6 +2187,7 @@ pub enum Attribute {
     /// The Rotate Offset attribute specifies the time offset between the Creation
     /// Date and the Rotation Date of a Managed Cryptographic Object, measured in
     /// seconds.
+    #[serde(serialize_with = "crate::ttlv::interval::serialize_secs_lenient")]
     RotateOffset(i64),
 
     /// If True then the server SHALL prevent the object value being retrieved (via the Get operation) unless it is
@@ -1539,6 +2196,7 @@ pub enum Attribute {
     Sensitive(bool),
 
     /// The Short Unique Identifier attribute is used for compact identification of objects.
+    #[serde(serialize_with = "crate::ttlv::short_uid::serialize_hex_as_bytes")]
     ShortUniqueIdentifier(String),
 
     /// The State attribute indicates the current state of a Managed Object.
@@ -1575,6 +2233,27 @@ pub enum Attribute {
 }
 
 impl Attribute {
+    /// The `Attributes` field name and value when this is one of the Date attributes a Locate
+    /// range can restrict (see `LOCATE_DATE_ATTRIBUTES`).
+    #[must_use]
+    pub const fn as_date(&self) -> Option<(&'static str, OffsetDateTime)> {
+        Some(match self {
+            Self::ActivationDate(d) => ("ActivationDate", *d),
+            Self::ArchiveDate(d) => ("ArchiveDate", *d),
+            Self::CompromiseDate(d) => ("CompromiseDate", *d),
+            Self::CompromiseOccurrenceDate(d) => ("CompromiseOccurrenceDate", *d),
+            Self::DeactivationDate(d) => ("DeactivationDate", *d),
+            Self::DestroyDate(d) => ("DestroyDate", *d),
+            Self::InitialDate(d) => ("InitialDate", *d),
+            Self::LastChangeDate(d) => ("LastChangeDate", *d),
+            Self::OriginalCreationDate(d) => ("OriginalCreationDate", *d),
+            Self::ProcessStartDate(d) => ("ProcessStartDate", *d),
+            Self::ProtectStopDate(d) => ("ProtectStopDate", *d),
+            Self::RotateDate(d) => ("RotateDate", *d),
+            _ => return None,
+        })
+    }
+
     /// Existing KMIP 2.1 tag, or `None` for vendor attributes and legacy `AttributeIndex`.
     #[must_use]
     pub const fn tag(&self) -> Option<Tag> {
@@ -1587,6 +2266,30 @@ impl Attribute {
             Self::CertificateAttributes(_) => Some(Tag::CertificateAttributes),
             Self::CertificateType(_) => Some(Tag::CertificateType),
             Self::CertificateLength(_) => Some(Tag::CertificateLength),
+            Self::CertificateSubjectCN(_) => Some(Tag::CertificateSubjectCN),
+            Self::CertificateSubjectO(_) => Some(Tag::CertificateSubjectO),
+            Self::CertificateSubjectOU(_) => Some(Tag::CertificateSubjectOU),
+            Self::CertificateSubjectEmail(_) => Some(Tag::CertificateSubjectEmail),
+            Self::CertificateSubjectC(_) => Some(Tag::CertificateSubjectC),
+            Self::CertificateSubjectST(_) => Some(Tag::CertificateSubjectST),
+            Self::CertificateSubjectL(_) => Some(Tag::CertificateSubjectL),
+            Self::CertificateSubjectUID(_) => Some(Tag::CertificateSubjectUID),
+            Self::CertificateSubjectSerialNumber(_) => Some(Tag::CertificateSubjectSerialNumber),
+            Self::CertificateSubjectTitle(_) => Some(Tag::CertificateSubjectTitle),
+            Self::CertificateSubjectDC(_) => Some(Tag::CertificateSubjectDC),
+            Self::CertificateSubjectDNQualifier(_) => Some(Tag::CertificateSubjectDNQualifier),
+            Self::CertificateIssuerCN(_) => Some(Tag::CertificateIssuerCN),
+            Self::CertificateIssuerO(_) => Some(Tag::CertificateIssuerO),
+            Self::CertificateIssuerOU(_) => Some(Tag::CertificateIssuerOU),
+            Self::CertificateIssuerEmail(_) => Some(Tag::CertificateIssuerEmail),
+            Self::CertificateIssuerC(_) => Some(Tag::CertificateIssuerC),
+            Self::CertificateIssuerST(_) => Some(Tag::CertificateIssuerST),
+            Self::CertificateIssuerL(_) => Some(Tag::CertificateIssuerL),
+            Self::CertificateIssuerUID(_) => Some(Tag::CertificateIssuerUID),
+            Self::CertificateIssuerSerialNumber(_) => Some(Tag::CertificateIssuerSerialNumber),
+            Self::CertificateIssuerTitle(_) => Some(Tag::CertificateIssuerTitle),
+            Self::CertificateIssuerDC(_) => Some(Tag::CertificateIssuerDC),
+            Self::CertificateIssuerDNQualifier(_) => Some(Tag::CertificateIssuerDNQualifier),
             Self::Comment(_) => Some(Tag::Comment),
             Self::CompromiseDate(_) => Some(Tag::CompromiseDate),
             Self::CompromiseOccurrenceDate(_) => Some(Tag::CompromiseOccurrenceDate),
@@ -1673,15 +2376,85 @@ impl From<Attributes> for Vec<Attribute> {
             vec.push(Attribute::AttributeIndex(attribute_index));
         }
         if let Some(certificate_attributes) = attributes.certificate_attributes {
-            vec.push(Attribute::CertificateAttributes(Box::new(
-                certificate_attributes,
-            )));
+            vec.push(Attribute::CertificateAttributes(certificate_attributes));
         }
         if let Some(certificate_type) = attributes.certificate_type {
             vec.push(Attribute::CertificateType(certificate_type));
         }
         if let Some(certificate_length) = attributes.certificate_length {
             vec.push(Attribute::CertificateLength(certificate_length));
+        }
+        if let Some(value) = attributes.certificate_subject_cn {
+            vec.push(Attribute::CertificateSubjectCN(value));
+        }
+        if let Some(value) = attributes.certificate_subject_o {
+            vec.push(Attribute::CertificateSubjectO(value));
+        }
+        if let Some(value) = attributes.certificate_subject_ou {
+            vec.push(Attribute::CertificateSubjectOU(value));
+        }
+        if let Some(value) = attributes.certificate_subject_email {
+            vec.push(Attribute::CertificateSubjectEmail(value));
+        }
+        if let Some(value) = attributes.certificate_subject_c {
+            vec.push(Attribute::CertificateSubjectC(value));
+        }
+        if let Some(value) = attributes.certificate_subject_st {
+            vec.push(Attribute::CertificateSubjectST(value));
+        }
+        if let Some(value) = attributes.certificate_subject_l {
+            vec.push(Attribute::CertificateSubjectL(value));
+        }
+        if let Some(value) = attributes.certificate_subject_uid {
+            vec.push(Attribute::CertificateSubjectUID(value));
+        }
+        if let Some(value) = attributes.certificate_subject_serial_number {
+            vec.push(Attribute::CertificateSubjectSerialNumber(value));
+        }
+        if let Some(value) = attributes.certificate_subject_title {
+            vec.push(Attribute::CertificateSubjectTitle(value));
+        }
+        if let Some(value) = attributes.certificate_subject_dc {
+            vec.push(Attribute::CertificateSubjectDC(value));
+        }
+        if let Some(value) = attributes.certificate_subject_dn_qualifier {
+            vec.push(Attribute::CertificateSubjectDNQualifier(value));
+        }
+        if let Some(value) = attributes.certificate_issuer_cn {
+            vec.push(Attribute::CertificateIssuerCN(value));
+        }
+        if let Some(value) = attributes.certificate_issuer_o {
+            vec.push(Attribute::CertificateIssuerO(value));
+        }
+        if let Some(value) = attributes.certificate_issuer_ou {
+            vec.push(Attribute::CertificateIssuerOU(value));
+        }
+        if let Some(value) = attributes.certificate_issuer_email {
+            vec.push(Attribute::CertificateIssuerEmail(value));
+        }
+        if let Some(value) = attributes.certificate_issuer_c {
+            vec.push(Attribute::CertificateIssuerC(value));
+        }
+        if let Some(value) = attributes.certificate_issuer_st {
+            vec.push(Attribute::CertificateIssuerST(value));
+        }
+        if let Some(value) = attributes.certificate_issuer_l {
+            vec.push(Attribute::CertificateIssuerL(value));
+        }
+        if let Some(value) = attributes.certificate_issuer_uid {
+            vec.push(Attribute::CertificateIssuerUID(value));
+        }
+        if let Some(value) = attributes.certificate_issuer_serial_number {
+            vec.push(Attribute::CertificateIssuerSerialNumber(value));
+        }
+        if let Some(value) = attributes.certificate_issuer_title {
+            vec.push(Attribute::CertificateIssuerTitle(value));
+        }
+        if let Some(value) = attributes.certificate_issuer_dc {
+            vec.push(Attribute::CertificateIssuerDC(value));
+        }
+        if let Some(value) = attributes.certificate_issuer_dn_qualifier {
+            vec.push(Attribute::CertificateIssuerDNQualifier(value));
         }
         if let Some(comment) = attributes.comment {
             vec.push(Attribute::Comment(comment));
@@ -1886,10 +2659,62 @@ impl From<Vec<Attribute>> for Attributes {
                 Attribute::ArchiveDate(value) => attrs.archive_date = Some(value),
                 Attribute::AttributeIndex(value) => attrs.attribute_index = Some(value),
                 Attribute::CertificateAttributes(value) => {
-                    attrs.certificate_attributes = Some(*value);
+                    attrs.certificate_attributes = Some(value);
                 }
                 Attribute::CertificateType(value) => attrs.certificate_type = Some(value),
                 Attribute::CertificateLength(value) => attrs.certificate_length = Some(value),
+                Attribute::CertificateSubjectCN(value) => {
+                    attrs.certificate_subject_cn = Some(value);
+                }
+                Attribute::CertificateSubjectO(value) => attrs.certificate_subject_o = Some(value),
+                Attribute::CertificateSubjectOU(value) => {
+                    attrs.certificate_subject_ou = Some(value);
+                }
+                Attribute::CertificateSubjectEmail(value) => {
+                    attrs.certificate_subject_email = Some(value);
+                }
+                Attribute::CertificateSubjectC(value) => attrs.certificate_subject_c = Some(value),
+                Attribute::CertificateSubjectST(value) => {
+                    attrs.certificate_subject_st = Some(value);
+                }
+                Attribute::CertificateSubjectL(value) => attrs.certificate_subject_l = Some(value),
+                Attribute::CertificateSubjectUID(value) => {
+                    attrs.certificate_subject_uid = Some(value);
+                }
+                Attribute::CertificateSubjectSerialNumber(value) => {
+                    attrs.certificate_subject_serial_number = Some(value);
+                }
+                Attribute::CertificateSubjectTitle(value) => {
+                    attrs.certificate_subject_title = Some(value);
+                }
+                Attribute::CertificateSubjectDC(value) => {
+                    attrs.certificate_subject_dc = Some(value);
+                }
+                Attribute::CertificateSubjectDNQualifier(value) => {
+                    attrs.certificate_subject_dn_qualifier = Some(value);
+                }
+                Attribute::CertificateIssuerCN(value) => attrs.certificate_issuer_cn = Some(value),
+                Attribute::CertificateIssuerO(value) => attrs.certificate_issuer_o = Some(value),
+                Attribute::CertificateIssuerOU(value) => attrs.certificate_issuer_ou = Some(value),
+                Attribute::CertificateIssuerEmail(value) => {
+                    attrs.certificate_issuer_email = Some(value);
+                }
+                Attribute::CertificateIssuerC(value) => attrs.certificate_issuer_c = Some(value),
+                Attribute::CertificateIssuerST(value) => attrs.certificate_issuer_st = Some(value),
+                Attribute::CertificateIssuerL(value) => attrs.certificate_issuer_l = Some(value),
+                Attribute::CertificateIssuerUID(value) => {
+                    attrs.certificate_issuer_uid = Some(value);
+                }
+                Attribute::CertificateIssuerSerialNumber(value) => {
+                    attrs.certificate_issuer_serial_number = Some(value);
+                }
+                Attribute::CertificateIssuerTitle(value) => {
+                    attrs.certificate_issuer_title = Some(value);
+                }
+                Attribute::CertificateIssuerDC(value) => attrs.certificate_issuer_dc = Some(value),
+                Attribute::CertificateIssuerDNQualifier(value) => {
+                    attrs.certificate_issuer_dn_qualifier = Some(value);
+                }
                 Attribute::Comment(value) => attrs.comment = Some(value),
                 Attribute::CompromiseDate(value) => attrs.compromise_date = Some(value),
                 Attribute::CompromiseOccurrenceDate(value) => {
@@ -2458,12 +3283,12 @@ mod tests {
         };
 
         let attributes = Attributes {
-            certificate_attributes: Some(CertificateAttributes {
+            certificate_attributes: Some(Box::new(CertificateAttributes {
                 certificate_subject_cn: "CN".to_owned(),
                 certificate_subject_ou: "OU".to_owned(),
                 certificate_issuer_dn_qualifier: "Q".to_owned(),
                 ..CertificateAttributes::default()
-            }),
+            })),
             ..Attributes::default()
         };
         let bytes = to_ttlv(&attributes)
@@ -2473,6 +3298,13 @@ mod tests {
         let decoded: Attributes = from_ttlv(&ttlv).map_err(|e| e.to_string())?;
         if decoded != attributes {
             return Err(format!("binary TTLV: {decoded:?}"));
+        }
+        // The stored JSON of the boxed field is the historical one (golden from develop)
+        let stored = serde_json::to_string(&attributes).map_err(|e| e.to_string())?;
+        if !stored.starts_with(
+            r#"{"CertificateAttributes":{"CertificateSubjectCn":"CN","CertificateSubjectO":"","CertificateSubjectOu":"OU","#,
+        ) {
+            return Err(format!("stored JSON changed: {stored}"));
         }
         let mut legacy = serde_json::to_value(&attributes).map_err(|e| e.to_string())?;
         let cert = legacy
@@ -2497,5 +3329,120 @@ mod tests {
         } else {
             Err(format!("legacy JSON: {decoded:?}"))
         }
+    }
+
+    /// Fixture covering the Interval and Short Unique Identifier fields with other
+    /// commonly stored attributes.
+    fn wire_type_fixture() -> super::Attributes {
+        super::Attributes {
+            cryptographic_algorithm: Some(crate::kmip_2_1::kmip_types::CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            protection_period: Some(86_400),
+            rotate_interval: Some(3600),
+            rotate_offset: Some(60),
+            rotate_automatic: Some(true),
+            short_unique_identifier: Some(hex::encode([0xab_u8; 32])),
+            sensitive: Some(false),
+            ..Default::default()
+        }
+    }
+
+    /// The stored (database) JSON must not change with the TTLV wire types.
+    #[test]
+    fn attributes_json_is_unchanged_by_wire_types() {
+        let json = serde_json::to_string(&wire_type_fixture()).unwrap_or_default();
+        assert_eq!(json, GOLDEN_ATTRIBUTES_JSON);
+        let back: Option<super::Attributes> = serde_json::from_str(&json).ok();
+        assert_eq!(back, Some(wire_type_fixture()));
+    }
+
+    const GOLDEN_ATTRIBUTES_JSON: &str = r#"{"CryptographicAlgorithm":"AES","CryptographicLength":256,"ProtectionPeriod":86400,"RotateAutomatic":true,"RotateInterval":3600,"RotateOffset":60,"Sensitive":false,"ShortUniqueIdentifier":"abababababababababababababababababababababababababababababababab"}"#;
+
+    /// The `Attribute` JSON form (Add/Set/Modify Attribute over `/kmip/2_1`) is unchanged too.
+    #[test]
+    fn attribute_json_is_unchanged_by_wire_types() {
+        let json =
+            serde_json::to_string(&Vec::<Attribute>::from(wire_type_fixture())).unwrap_or_default();
+        assert!(json.contains(r#"{"ProtectionPeriod":86400}"#), "{json}");
+        assert!(json.contains(r#"{"RotateInterval":3600}"#), "{json}");
+        assert!(json.contains(r#"{"RotateOffset":60}"#), "{json}");
+        assert!(
+            json.contains(&format!(
+                r#"{{"ShortUniqueIdentifier":"{}"}}"#,
+                "ab".repeat(32)
+            )),
+            "{json}"
+        );
+    }
+
+    /// KMIP 2.1 §4.43/§4.51/§4.54 type these as `Interval` and §4.56 as a 32-byte
+    /// `Byte String`, on both `Attributes` and `Attribute`.
+    #[test]
+    fn interval_and_short_uid_ttlv_wire_types() {
+        use crate::ttlv::{TTLValue, to_ttlv};
+        let find = |ttlv: &crate::ttlv::TTLV, tag: &str| -> Option<TTLValue> {
+            match &ttlv.value {
+                TTLValue::Structure(children) => children
+                    .iter()
+                    .find(|c| c.tag == tag)
+                    .map(|c| c.value.clone()),
+                _ => None,
+            }
+        };
+        let ttlv = to_ttlv(&wire_type_fixture());
+        assert!(ttlv.is_ok(), "{ttlv:?}");
+        let ttlv = ttlv.unwrap_or_else(|_| crate::ttlv::TTLV::default());
+        assert_eq!(
+            find(&ttlv, "ProtectionPeriod"),
+            Some(TTLValue::Interval(86_400))
+        );
+        assert_eq!(
+            find(&ttlv, "RotateInterval"),
+            Some(TTLValue::Interval(3600))
+        );
+        assert_eq!(find(&ttlv, "RotateOffset"), Some(TTLValue::Interval(60)));
+        assert_eq!(
+            find(&ttlv, "ShortUniqueIdentifier"),
+            Some(TTLValue::ByteString(vec![0xab; 32]))
+        );
+        for (attribute, expected) in [
+            (Attribute::RotateInterval(3600), TTLValue::Interval(3600)),
+            (Attribute::RotateOffset(60), TTLValue::Interval(60)),
+            (Attribute::ProtectionPeriod(1), TTLValue::Interval(1)),
+            (
+                Attribute::ShortUniqueIdentifier("0102".to_owned()),
+                TTLValue::ByteString(vec![1, 2]),
+            ),
+            // Legacy values that do not fit: a negative Interval and an odd-length identifier.
+            (Attribute::RotateOffset(-1), TTLValue::LongInteger(-1)),
+            (
+                Attribute::ShortUniqueIdentifier("abc".to_owned()),
+                TTLValue::TextString("abc".to_owned()),
+            ),
+        ] {
+            let ttlv = to_ttlv(&attribute).map(|t| t.value);
+            assert_eq!(ttlv.ok(), Some(expected), "{attribute:?}");
+        }
+        // Legacy rows outside the Interval range stay readable as `LongInteger`;
+        // a non-hex legacy identifier stays a `Text String`.
+        let legacy = super::Attributes {
+            rotate_interval: Some(5_000_000_000),
+            short_unique_identifier: Some("not-hex".to_owned()),
+            ..Default::default()
+        };
+        let ttlv = to_ttlv(&legacy).unwrap_or_else(|_| crate::ttlv::TTLV::default());
+        assert_eq!(
+            find(&ttlv, "RotateInterval"),
+            Some(TTLValue::LongInteger(5_000_000_000))
+        );
+        assert_eq!(
+            find(&ttlv, "ShortUniqueIdentifier"),
+            Some(TTLValue::TextString("not-hex".to_owned()))
+        );
+        // Round trip through TTLV keeps the Rust values.
+        let back: Option<super::Attributes> = to_ttlv(&wire_type_fixture())
+            .ok()
+            .and_then(|t| crate::ttlv::from_ttlv(&t).ok());
+        assert_eq!(back, Some(wire_type_fixture()));
     }
 }

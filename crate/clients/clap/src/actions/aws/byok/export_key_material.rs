@@ -13,7 +13,8 @@ use cosmian_kms_client::{ExportObjectParams, KmsClient, export_object};
 
 use crate::{
     actions::{
-        attributes::get_attributes, aws::byok::wrapping_algorithms::AwsKmsWrappingAlgorithm,
+        attributes::{ensure_active, get_attributes},
+        aws::byok::wrapping_algorithms::AwsKmsWrappingAlgorithm,
         console,
     },
     cli_bail,
@@ -53,20 +54,27 @@ impl ExportByokAction {
 
         // AWS requires asymmetric key material as PKCS#8 (RFC 5208): a private key stored in
         // another format (e.g. PKCS#1) is wrapped as it is stored unless converted.
-        let (_, key_attributes) =
-            get_attributes(&kms_client, &self.key_id, &[Tag::ObjectType], &[]).await?;
+        let (_, key_attributes) = get_attributes(
+            &kms_client,
+            &self.key_id,
+            &[Tag::ObjectType, Tag::State],
+            &[],
+        )
+        .await?;
+        ensure_active(
+            &self.key_id,
+            key_attributes.get("State").and_then(|v| v.as_str()),
+        )?;
         let key_format_type = (key_attributes.get("ObjectType").and_then(|v| v.as_str())
             == Some("PrivateKey"))
         .then_some(KeyFormatType::PKCS8);
 
         // Export the key wrapped with the KEK
         let export_params = ExportObjectParams {
-            unwrap: false,
             wrapping_key_id: Some(&self.kek_id),
-            allow_revoked: false,
             key_format_type,
-            encode_to_ttlv: false,
             wrapping_cryptographic_parameters,
+            ..Default::default()
         };
 
         let (_, object, _) = export_object(&kms_client, &self.key_id, export_params).await?;

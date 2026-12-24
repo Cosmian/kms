@@ -24,14 +24,13 @@ use ckms::{
                 },
                 kmip_types::{
                     AttributeReference, CryptographicAlgorithm, CryptographicDomainParameters,
-                    CryptographicParameters, DigitalSignatureAlgorithm, KeyFormatType,
-                    QueryFunction, RecommendedCurve, UniqueIdentifier, ValidityIndicator,
-                    VendorAttributeReference,
+                    CryptographicParameters, KeyFormatType, QueryFunction, RecommendedCurve,
+                    UniqueIdentifier, ValidityIndicator, VendorAttributeReference,
                 },
             },
             time_normalize,
         },
-        cosmian_kms_client::{ExportObjectParams, KmsClient, KmsClientError, export_object},
+        cosmian_kms_client::{KmsClient, KmsClientError, get_unrevoked_object},
     },
 };
 use cosmian_logger::{debug, trace};
@@ -276,34 +275,30 @@ pub fn export_policy_from_attributes(attrs: &Attributes) -> (bool, bool) {
 /// format when `KeyFormatType::PKCS8` is requested.
 pub fn export_public_key_spki(client: &KmsClient, uid: &str) -> KspResult<Vec<u8>> {
     debug!("CNG KSP: export_public_key_spki uid={uid}");
-    RUNTIME.block_on(async {
-        let params = ExportObjectParams {
-            key_format_type: Some(KeyFormatType::PKCS8),
-            ..ExportObjectParams::new()
-        };
-        let (_, obj, _) = export_object(client, uid, params)
-            .await
-            .map_err(|e| KspError::Backend(e.to_string()))?;
-        key_bytes_from_object(&obj)
-    })
+    key_bytes_from_object(&get_unrevoked_pkcs8(client, uid)?)
 }
 
 /// Export a private key from the KMS in PKCS#8 DER format.
 ///
 /// This is used by `NCryptExportKey` with the `PKCS8_PRIVATEKEY` blob type
 /// (e.g. Intune `Export-IntunePrivateKey`).
-pub fn export_private_key_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Vec<u8>> {
+pub fn export_private_key_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Zeroizing<Vec<u8>>> {
     debug!("CNG KSP: export_private_key_pkcs8 uid={uid}");
-    RUNTIME.block_on(async {
-        let params = ExportObjectParams {
-            key_format_type: Some(KeyFormatType::PKCS8),
-            ..ExportObjectParams::new()
-        };
-        let (_, obj, _) = export_object(client, uid, params)
-            .await
-            .map_err(|e| KspError::Backend(e.to_string()))?;
-        key_bytes_from_object(&obj)
-    })
+    key_bytes_from_object(&get_unrevoked_pkcs8(client, uid)?).map(Zeroizing::new)
+}
+
+/// Get the key `uid` in PKCS#8, refusing a revoked (Deactivated or Compromised) one.
+///
+/// KMIP Get returns Deactivated keys (KMIP 2.1 §6.1.19), but the KSP must not hand out a
+/// revoked credential; the PKCS#11 provider applies the same rule.
+fn get_unrevoked_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Object> {
+    RUNTIME
+        .block_on(get_unrevoked_object(
+            client,
+            uid,
+            Some(KeyFormatType::PKCS8),
+        ))
+        .map_err(|e| KspError::Backend(e.to_string()))
 }
 
 /// Import an RSA private key (PKCS#8 DER) into the KMS and return
@@ -370,6 +365,21 @@ pub fn import_rsa_private_key(
     })
 }
 
+/// KMIP 2.1 §4.16 signature parameters for a CNG hash and padding: the server derives
+/// RSASSA-PSS or RSASSA-PKCS1-v1_5 from the Padding Method, and ECDSA when there is none.
+fn signature_parameters(
+    hash_alg: HashingAlgorithm,
+    padding_scheme: Option<PaddingMethod>,
+    salt_len: Option<i32>,
+) -> CryptographicParameters {
+    CryptographicParameters {
+        hashing_algorithm: Some(hash_alg),
+        padding_method: padding_scheme,
+        salt_length: salt_len,
+        ..Default::default()
+    }
+}
+
 /// Sign a pre-hashed digest using a private key in the KMS.
 ///
 /// `hash_alg` names the algorithm that produced `hash` (e.g. `SHA256`).
@@ -385,39 +395,7 @@ pub fn sign_hash(
 ) -> KspResult<Vec<u8>> {
     debug!("CNG KSP: sign_hash uid={uid} hash_len={}", hash.len());
     RUNTIME.block_on(async {
-        let params = CryptographicParameters {
-            hashing_algorithm: Some(hash_alg),
-            // Always set digital_signature_algorithm explicitly so the server
-            // does not default to RSASSAPSS (which would ignore padding_method).
-            digital_signature_algorithm: Some(match padding_scheme {
-                Some(PaddingMethod::PSS) => DigitalSignatureAlgorithm::RSASSAPSS,
-                Some(_) => {
-                    // PKCS1v15 or other RSA padding
-                    match hash_alg {
-                        HashingAlgorithm::SHA384 => {
-                            DigitalSignatureAlgorithm::SHA384WithRSAEncryption
-                        }
-                        HashingAlgorithm::SHA512 => {
-                            DigitalSignatureAlgorithm::SHA512WithRSAEncryption
-                        }
-                        _ => DigitalSignatureAlgorithm::SHA256WithRSAEncryption,
-                    }
-                }
-                None => {
-                    // EC (no padding)
-                    match hash_alg {
-                        HashingAlgorithm::SHA1 => DigitalSignatureAlgorithm::ECDSAWithSHA1,
-                        HashingAlgorithm::SHA224 => DigitalSignatureAlgorithm::ECDSAWithSHA224,
-                        HashingAlgorithm::SHA384 => DigitalSignatureAlgorithm::ECDSAWithSHA384,
-                        HashingAlgorithm::SHA512 => DigitalSignatureAlgorithm::ECDSAWithSHA512,
-                        _ => DigitalSignatureAlgorithm::ECDSAWithSHA256,
-                    }
-                }
-            }),
-            padding_method: padding_scheme,
-            salt_length: salt_len,
-            ..Default::default()
-        };
+        let params = signature_parameters(hash_alg, padding_scheme, salt_len);
         // Use `digested_data` for a pre-hashed input (CNG passes the digest, not the raw data)
         let sign_op = Sign {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
@@ -452,39 +430,7 @@ pub fn verify_signature(
         signature.len()
     );
     RUNTIME.block_on(async {
-        let params = CryptographicParameters {
-            hashing_algorithm: Some(hash_alg),
-            // Always set digital_signature_algorithm explicitly so the server
-            // does not default to RSASSAPSS (which would ignore padding_method).
-            digital_signature_algorithm: Some(match padding_scheme {
-                Some(PaddingMethod::PSS) => DigitalSignatureAlgorithm::RSASSAPSS,
-                Some(_) => {
-                    // PKCS1v15 or other RSA padding
-                    match hash_alg {
-                        HashingAlgorithm::SHA384 => {
-                            DigitalSignatureAlgorithm::SHA384WithRSAEncryption
-                        }
-                        HashingAlgorithm::SHA512 => {
-                            DigitalSignatureAlgorithm::SHA512WithRSAEncryption
-                        }
-                        _ => DigitalSignatureAlgorithm::SHA256WithRSAEncryption,
-                    }
-                }
-                None => {
-                    // EC (no padding)
-                    match hash_alg {
-                        HashingAlgorithm::SHA1 => DigitalSignatureAlgorithm::ECDSAWithSHA1,
-                        HashingAlgorithm::SHA224 => DigitalSignatureAlgorithm::ECDSAWithSHA224,
-                        HashingAlgorithm::SHA384 => DigitalSignatureAlgorithm::ECDSAWithSHA384,
-                        HashingAlgorithm::SHA512 => DigitalSignatureAlgorithm::ECDSAWithSHA512,
-                        _ => DigitalSignatureAlgorithm::ECDSAWithSHA256,
-                    }
-                }
-            }),
-            padding_method: padding_scheme,
-            salt_length: salt_len,
-            ..Default::default()
-        };
+        let params = signature_parameters(hash_alg, padding_scheme, salt_len);
         let verify_op = SignatureVerify {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
             cryptographic_parameters: Some(params),

@@ -75,7 +75,7 @@ pub(crate) async fn get_key_metadata_handler(
         .ok_or_else(|| KmsError::ServerError("Empty key lineage".to_owned()))?;
     let head_uid = head.id().to_owned();
     // KMIP `Get` refuses sensitive and non-extractable keys, which EKM never exports, so the
-    // stored key is read instead. It also refused Deactivated and Destroyed keys: keep that.
+    // stored key is read instead. EKM refuses Deactivated and Destroyed keys itself.
     if let Err(reply) = ensure_key_enabled(
         &key_name,
         head.effective_state(),
@@ -172,7 +172,8 @@ pub(crate) async fn get_key_metadata_handler(
 /// Azure keeps calling the id it registered, but Re-Key gives the replacement a new id
 /// linked by `ReplacementObjectLink`. The caller's rights are checked on the registered key
 /// only and extend to its successors, because Azure cannot be re-granted per generation;
-/// a successor owned by another user ends the lineage. Returns the owner the KMIP
+/// a successor owned by another user, or that does not link back to its predecessor with
+/// `ReplacedObjectLink` (as Re-Key does), ends the lineage. Returns the owner the KMIP
 /// operations must run as.
 async fn resolve_key_lineage(
     kms: &KMS,
@@ -227,10 +228,24 @@ async fn resolve_key_lineage(
         else {
             break;
         };
-        if next.owner_id() != &owner {
+        // Re-Key writes the reciprocal `ReplacedObjectLink`. Requiring it (and the same owner)
+        // stops a `ReplacementObjectLink` planted on one key from redirecting Encrypt/Decrypt to
+        // another key. Residual: a user holding attribute-edit grants on both keys could plant
+        // both links, so such grants must be treated as owner-equivalent.
+        if next.owner_id() != &owner
+            || !matches!(
+                next.attributes().get_link(LinkType::ReplacedObjectLink),
+                Some(LinkedObjectIdentifier::TextString(prev)) if prev == last.id()
+            )
+        {
             break;
         }
         lineage.push(next);
+    }
+    // Kill-switch (#1363): the stored keys are read directly, bypassing the KMIP retrieval that
+    // refuses disabled objects, so refuse here. Fail closed on any disabled generation.
+    if lineage.iter().any(|k| k.is_disabled()) {
+        return Err(AzureEkmErrorReply::key_disabled(key_name));
     }
     if let Some(head) = lineage.last().filter(|h| h.id() != key_name) {
         cosmian_logger::debug!(
@@ -251,7 +266,7 @@ fn validate_kek_algorithm(
     request_alg: &WrapAlgorithm,
     accepted_states: &[State],
 ) -> Result<CryptographicAlgorithm, AzureEkmErrorReply> {
-    // KMIP Get refuses a stored `Deactivated` key (export_get.rs); keep that refusal.
+    // EKM refuses Deactivated keys itself (KMIP Get returns them).
     if head.state() == State::Deactivated {
         return Err(AzureEkmErrorReply::key_disabled(key_name));
     }

@@ -834,3 +834,64 @@ async fn test_google_cse_custom_jwt_multi_audience_nomatch() -> KResult<()> {
         .unwrap_err();
     Ok(())
 }
+
+/// Issue #1363: a key disabled by the kill-switch is refused by the CSE `wrap` and `unwrap`
+/// endpoints, and works again once enabled.
+#[tokio::test]
+async fn test_google_cse_refuses_disabled_key_until_enabled() -> KResult<()> {
+    use crate::core::operations::disable_key::{KeyDisableRequest, KeyDisableResponse};
+
+    log_init(None);
+    let app = test_utils::test_app(Some("http://127.0.0.1/".to_owned())).await;
+    import_google_cse_symmetric_key_with_access(&app).await?;
+
+    let token = DUMMY_TOKEN.to_owned();
+    let wrap_request = || WrapRequest {
+        authentication: token.clone(),
+        authorization: token.clone(),
+        key: "wHrlNOTI9mU6PBdqiq7EQA==".to_owned(),
+        reason: String::new(),
+    };
+    let toggle = || KeyDisableRequest {
+        unique_identifier: Some(GOOGLE_CSE_ID.to_owned()),
+        tags: None,
+    };
+    let wrapped: WrapResponse =
+        test_utils::post_json_with_uri(&app, wrap_request(), "/google_cse/wrap").await?;
+
+    let disabled: KeyDisableResponse =
+        test_utils::post_json_with_uri(&app, toggle(), "/keys/disable").await?;
+    assert_eq!(disabled.unique_identifiers, [GOOGLE_CSE_ID]);
+    let refused: KResult<WrapResponse> =
+        test_utils::post_json_with_uri(&app, wrap_request(), "/google_cse/wrap").await;
+    assert!(refused.is_err(), "a disabled key must not wrap");
+    let refused: KResult<UnwrapResponse> = test_utils::post_json_with_uri(
+        &app,
+        UnwrapRequest {
+            authentication: token.clone(),
+            authorization: token.clone(),
+            wrapped_key: wrapped.wrapped_key.clone(),
+            reason: String::new(),
+        },
+        "/google_cse/unwrap",
+    )
+    .await;
+    assert!(refused.is_err(), "a disabled key must not unwrap");
+
+    let enabled: KeyDisableResponse =
+        test_utils::post_json_with_uri(&app, toggle(), "/keys/enable").await?;
+    assert_eq!(enabled.unique_identifiers, [GOOGLE_CSE_ID]);
+    let unwrapped: UnwrapResponse = test_utils::post_json_with_uri(
+        &app,
+        UnwrapRequest {
+            authentication: token.clone(),
+            authorization: token.clone(),
+            wrapped_key: wrapped.wrapped_key,
+            reason: String::new(),
+        },
+        "/google_cse/unwrap",
+    )
+    .await?;
+    assert_eq!(unwrapped.key, "wHrlNOTI9mU6PBdqiq7EQA==");
+    Ok(())
+}

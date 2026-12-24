@@ -434,6 +434,7 @@ pub(crate) mod message_context;
 mod message_sign;
 mod message_verify;
 mod rsa;
+mod sp800_108;
 
 mod session_impl;
 pub(crate) use ec::{curve_byte_size, curve_from_der_oid};

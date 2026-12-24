@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kms_client::KmsClient;
 use cosmian_logger::debug;
+use zeroize::Zeroizing;
 
 use crate::{
     backend,
@@ -92,7 +93,7 @@ pub(crate) struct PendingCreation {
     pub(crate) export_policy: ExportPolicy,
     /// If set, contains a raw CNG key blob (e.g. `RSAFULLPRIVATEBLOB`) to be
     /// imported into the KMS instead of generating a new key pair.
-    pub(crate) import_blob: Option<Vec<u8>>,
+    pub(crate) import_blob: Option<Zeroizing<Vec<u8>>>,
 }
 
 /// Parameters of a key already persisted in the KMS (see [`CngKeyCtx::new_persisted`]).
@@ -296,7 +297,7 @@ impl CngKeyCtx {
                 der
             } else if blob.len() > 4 && blob.starts_with(b"RSA3") {
                 // CNG RSAFULLPRIVATEBLOB binary format
-                crate::blob::pkcs8_from_rsa_full_private_blob(blob)?
+                Zeroizing::new(crate::blob::pkcs8_from_rsa_full_private_blob(blob)?)
             } else {
                 // Assume raw PKCS#8 DER
                 blob.clone()
@@ -390,7 +391,7 @@ impl CngKeyCtx {
     /// Export the private key as PKCS#8 DER bytes from the KMS.
     ///
     /// Used by `NCryptExportKey` with the `PKCS8_PRIVATEKEY` blob type.
-    pub(crate) fn export_private_pkcs8(&self) -> KspResult<Vec<u8>> {
+    pub(crate) fn export_private_pkcs8(&self) -> KspResult<Zeroizing<Vec<u8>>> {
         let priv_uid = match &self.state {
             KeyState::Persisted { priv_uid, .. } => priv_uid.as_str(),
             KeyState::Pending(_) => {
@@ -407,16 +408,17 @@ impl CngKeyCtx {
 ///
 /// Blank lines are dropped first: `pem` reads everything before the first blank line as RFC 1421
 /// headers, whereas tools that wrap PEM add trailing or inner blank lines.
-fn decode_pem_to_der(pem_bytes: &[u8]) -> KspResult<Vec<u8>> {
+fn decode_pem_to_der(pem_bytes: &[u8]) -> KspResult<Zeroizing<Vec<u8>>> {
     let text = std::str::from_utf8(pem_bytes)
         .map_err(|_e| KspError::InvalidParameter("PEM is not valid UTF-8".into()))?;
-    let compact: String = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .flat_map(|line| [line, "\n"])
-        .collect();
-    pem::parse(compact)
-        .map(pem::Pem::into_contents)
+    let compact: Zeroizing<String> = Zeroizing::new(
+        text.lines()
+            .filter(|line| !line.trim().is_empty())
+            .flat_map(|line| [line, "\n"])
+            .collect(),
+    );
+    pem::parse(compact.as_str())
+        .map(|pem| Zeroizing::new(pem.into_contents()))
         .map_err(|e| KspError::InvalidParameter(format!("PEM decode failed: {e}")))
 }
 
@@ -541,7 +543,7 @@ mod characterization_tests {
                 allow_export: true,
                 allow_plaintext_export: false,
             },
-            import_blob,
+            import_blob: import_blob.map(Zeroizing::new),
         }
     }
 
@@ -851,14 +853,12 @@ mod characterization_tests {
                 );
                 let uri_error = ctx.export_public_blob().unwrap_err().to_string();
                 assert!(
-                    uri_error
-                        .starts_with(&format!("KMS backend error: Get: {BACKEND_UNREACHABLE}")),
+                    uri_error.starts_with(&format!("KMS backend error: {BACKEND_UNREACHABLE}")),
                     "{uri_error}"
                 );
                 let pkcs8_error = ctx.export_private_pkcs8().unwrap_err().to_string();
                 assert!(
-                    pkcs8_error
-                        .starts_with(&format!("KMS backend error: Get: {BACKEND_UNREACHABLE}")),
+                    pkcs8_error.starts_with(&format!("KMS backend error: {BACKEND_UNREACHABLE}")),
                     "{pkcs8_error}"
                 );
             }

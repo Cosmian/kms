@@ -6,10 +6,13 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::taggin
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AuditConfig, AuthVerifierConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig, HttpConfig,
-    IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig, RolesConfig,
-    ScepConfig, WorkspaceConfig, kv_config::KvConfig, logging::LoggingConfig, ui_config::UiConfig,
-    vault_config::VaultConfig,
+    AuditConfig, AuthVerifierConfig, CmcConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig,
+    HttpConfig, IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig,
+    RolesConfig, ScepConfig, TspConfig, WorkspaceConfig,
+    kv_config::KvConfig,
+    logging::LoggingConfig,
+    ui_config::UiConfig,
+    vault_config::{VaultConfig, VaultPkiConfig},
 };
 use crate::{
     config::{AzureEkmConfig, ProxyConfig, SocketServerConfig, TlsConfig},
@@ -108,6 +111,9 @@ pub enum RegionRole {
 
 const DEFAULT_USERNAME: &str = "admin";
 
+/// Default validity, in minutes, of a leader-region claim.
+const DEFAULT_REGION_LEADER_CLAIM_TTL_MINUTES: u32 = 5;
+
 impl Default for ClapConfig {
     fn default() -> Self {
         Self {
@@ -127,6 +133,8 @@ impl Default for ClapConfig {
             default_username: DEFAULT_USERNAME.to_owned(),
             force_default_username: false,
             region_role: RegionRole::default(),
+            region_id: None,
+            region_leader_claim_ttl_minutes: DEFAULT_REGION_LEADER_CLAIM_TTL_MINUTES,
             ms_dke_service_url: None,
             logging: LoggingConfig::default(),
             info: false,
@@ -147,6 +155,8 @@ impl Default for ClapConfig {
             azure_ekm_config: AzureEkmConfig::default(),
             auto_rotation_check_interval_secs: 0,
             metrics_count_interval_secs: 30,
+            expiry_alert_check_interval_secs: 86400,
+            expiry_alert_horizon_days: 30,
             keyset_warn_depth: 5,
             jwks_endpoint: JwksEndpointConfig::default(),
             secret_backends: SecretBackendConfig::default(),
@@ -157,7 +167,11 @@ impl Default for ClapConfig {
             ocsp: OcspConfig::default(),
             est: EstConfig::default(),
             scep: ScepConfig::default(),
+            tsp: TspConfig::default(),
+            cmc: CmcConfig::default(),
             templates: HashMap::new(),
+            issuer_profiles: HashMap::new(),
+            vault_pki: VaultPkiConfig::default(),
         }
     }
 }
@@ -199,6 +213,26 @@ pub struct ClapConfig {
         verbatim_doc_comment
     )]
     pub region_role: RegionRole,
+
+    /// Identifier of this node's region in a multi-region active-active deployment (letters,
+    /// digits, `.`, `_` and `-`, at most 64 characters). When set on a `leader` region, the
+    /// leader writes a claim to the replicated `parameters` table and refuses to start while
+    /// another region holds a claim younger than `region_leader_claim_ttl_minutes`: this
+    /// detects a second leader. Unset disables the check.
+    #[clap(long = "region-id", env = "KMS_REGION_ID", verbatim_doc_comment)]
+    pub region_id: Option<String>,
+
+    /// How long, in minutes, the leader claim of another region blocks the start of a leader
+    /// in this region. The running leader refreshes its claim, so after a leader is lost the
+    /// claim expires this long after its last refresh. Only used when `region_id` is set.
+    #[clap(
+        long = "region-leader-claim-ttl-minutes",
+        env = "KMS_REGION_LEADER_CLAIM_TTL_MINUTES",
+        default_value_t = DEFAULT_REGION_LEADER_CLAIM_TTL_MINUTES,
+        value_parser = clap::value_parser!(u32).range(crate::core::region_leader::CLAIM_TTL_MINUTES_RANGE),
+        verbatim_doc_comment
+    )]
+    pub region_leader_claim_ttl_minutes: u32,
 
     /// This setting enables the Microsoft Double Key Encryption service feature of this server.
     ///
@@ -413,6 +447,18 @@ pub struct ClapConfig {
     #[clap(long, default_value = "30", verbatim_doc_comment)]
     pub metrics_count_interval_secs: u64,
 
+    /// Interval in seconds between background checks for objects about to expire.
+    /// Each check logs one WARN line per object (any type with a Deactivation Date,
+    /// and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+    /// The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+    /// Default: 86400 (daily).
+    #[clap(long, default_value = "86400", verbatim_doc_comment)]
+    pub expiry_alert_check_interval_secs: u64,
+
+    /// Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+    #[clap(long, default_value = "30", verbatim_doc_comment)]
+    pub expiry_alert_horizon_days: u32,
+
     /// Depth at which a successful keyset chain decryption triggers a server-side warning.
     /// Keyset chain traversal is unbounded (stopped only by cycle detection);
     /// this threshold emits a warning log so operators can flag stale ciphertexts.
@@ -465,11 +511,35 @@ pub struct ClapConfig {
     #[serde(default)]
     pub scep: ScepConfig,
 
-    /// Certificate templates (`[templates.<name>]`) selectable by `est_template` /
-    /// `scep_template`. TOML-only: nested map configuration has no flat CLI surface.
+    /// TSP (RFC 3161) Timestamping Authority endpoint settings.
+    #[command(flatten)]
+    #[serde(default)]
+    pub tsp: TspConfig,
+
+    /// CMC (RFC 5272) Certificate Management over CMS endpoint settings.
+    #[command(flatten)]
+    #[serde(default)]
+    pub cmc: CmcConfig,
+
+    /// Certificate templates (`[templates.<name>]`) selectable by `est_template`,
+    /// `scep_template` and `cmc_template`. TOML-only: nested map configuration has no flat CLI surface.
     #[clap(skip)]
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub templates: HashMap<String, CertTemplate>,
+
+    /// Certificate issuance profiles bound to issuers (`[issuer_profiles]`): maps the tag of
+    /// a CA private key or certificate to the name of a `[templates.<name>]` section, enforced
+    /// on every `Certify` / `ReCertify` it signs. TOML-only: nested map configuration has no
+    /// flat CLI surface.
+    #[clap(skip)]
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub issuer_profiles: HashMap<String, String>,
+
+    /// Vault PKI mounts (`[[vault_pki.mounts]]`), each with its own CA key and issuance policy.
+    /// TOML-only: nested tables have no flat CLI surface.
+    #[clap(skip)]
+    #[serde(default, skip_serializing_if = "VaultPkiConfig::is_empty")]
+    pub vault_pki: VaultPkiConfig,
 }
 
 impl ClapConfig {
@@ -860,6 +930,7 @@ impl fmt::Debug for ClapConfig {
         let x = x.field("default username", &self.default_username);
         let x = x.field("force default username", &self.force_default_username);
         let x = x.field("region_role", &self.region_role);
+        let x = x.field("region_id", &self.region_id);
         let x = if self.google_cse_config.enable {
             x.field("google_cse_enable", &self.google_cse_config.enable)
                 .field(
@@ -968,6 +1039,11 @@ impl fmt::Debug for ClapConfig {
             "metrics_count_interval_secs",
             &self.metrics_count_interval_secs,
         );
+        let x = x.field(
+            "expiry_alert_check_interval_secs",
+            &self.expiry_alert_check_interval_secs,
+        );
+        let x = x.field("expiry_alert_horizon_days", &self.expiry_alert_horizon_days);
         let x = x.field("keyset_warn_depth", &self.keyset_warn_depth);
         let x = if self.auth_verifier.is_enabled() {
             x.field("auth_verifier_url", &self.auth_verifier.auth_verifier_url)

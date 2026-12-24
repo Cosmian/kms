@@ -186,6 +186,10 @@ status:
   message: "synced"       # human-readable last result
 ```
 
+A revoked (Deactivated or Compromised) KMS object is not synced: the reconcile fails with
+`Wrong_Key_Lifecycle_State` and the status shows `ready: "False"`. A target `Secret` synced
+before the revocation is left in place, with its last value.
+
 ---
 
 ## Using the admission webhook (inject mode)
@@ -193,7 +197,8 @@ status:
 The webhook mutates pods annotated with `kms.cosmian.com/inject: "true"`. It injects an
 init-container (`cosmian-kms-operator inject`) that:
 
-1. Fetches the requested KMS objects by UID.
+1. Fetches the requested KMS objects by UID. A revoked (Deactivated or Compromised) object
+   fails the init-container with `Wrong_Key_Lifecycle_State`, so the Pod does not start.
 2. Writes each secret value as a file inside a shared `emptyDir` volume.
 3. The main container finds the files at the configured mount path on startup.
 
@@ -253,7 +258,7 @@ secret value.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `KMSSecret` stuck in `ready: "False"` | KMS unreachable, wrong `secretId`, UID not in `allowed_uids_by_namespace`, or target `Secret` owned by something else | Check `status.message` and the operator logs; verify the UID with `ckms objects get <uid>` |
+| `KMSSecret` stuck in `ready: "False"` | KMS unreachable, wrong `secretId`, UID not in `allowed_uids_by_namespace`, or target `Secret` owned by something else | Check `status.message` and the operator logs; verify the UID with `ckms attributes get --id <uid>` |
 | Managed `Secret` not updated after rotation | `refreshInterval` not elapsed | Set a shorter `refreshInterval` or force reconcile by annotating the CRD |
 | Webhook rejecting pods | Webhook TLS mismatch | Rotate the webhook certificate and update the `MutatingWebhookConfiguration` |
 | Init-container crashloops | Invalid KMS URL or missing API key | Check init-container logs with `kubectl logs <pod> -c cosmian-kms-inject` |

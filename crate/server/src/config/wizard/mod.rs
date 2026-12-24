@@ -155,6 +155,7 @@ pub fn run_configure_wizard() -> KResult<()> {
     writeln!(std::io::stdout().lock(), "[1/10] Deployment profile")?;
     writeln!(std::io::stdout().lock(), "──────────────────────────")?;
     let (profile, region_role) = profile_wizard::configure_profile()?;
+    let region_id = profile_wizard::configure_region_id(profile, region_role)?;
     writeln!(std::io::stdout().lock())?;
 
     // ── [2/10] Database ───────────────────────────────────────────────────────
@@ -314,6 +315,7 @@ pub fn run_configure_wizard() -> KResult<()> {
         vendor_identification: advanced.vendor_identification,
         key_encryption_key: advanced.key_encryption_key,
         key_encryption_key_wrapping_algorithm: advanced.key_encryption_key_wrapping_algorithm,
+        previous_key_encryption_key: advanced.previous_key_encryption_key,
         hsm_transport_key: advanced.hsm_transport_key,
         default_unwrap_type: advanced.default_unwrap_type,
         roles: crate::config::RolesConfig {
@@ -328,12 +330,18 @@ pub fn run_configure_wizard() -> KResult<()> {
         azure_ekm_config: advanced.azure_ekm_config,
         aws_xks_config: advanced.aws_xks_config,
         kv: advanced.kv_config,
+        vault: advanced.vault,
+        vault_pki: advanced.vault_pki,
         est: advanced.est,
         scep: advanced.scep,
+        tsp: advanced.tsp,
+        cmc: advanced.cmc,
         templates: advanced.templates,
+        issuer_profiles: advanced.issuer_profiles,
         default_username: auth_result.default_username,
         force_default_username: auth_result.force_default_username,
         region_role,
+        region_id,
         ..ClapConfig::default()
     };
 

@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use super::KEY_PAIRS_ENDPOINT;
 use crate::{
     actions::{
-        certificates::import_certificate::ImportCertificateAction,
+        attributes::ensure_active, certificates::import_certificate::ImportCertificateAction,
         google::gmail_client::GmailClient,
     },
     error::{KmsCliError, result::KmsCliResult},
@@ -137,6 +137,28 @@ pub struct CreateKeyPairsAction {
     pub dry_run: bool,
 }
 
+/// The defaults of the CLI flags. The required arguments (`user_id`, `cse_key_id`,
+/// `subject_name`) are empty and must be set by the caller.
+impl Default for CreateKeyPairsAction {
+    fn default() -> Self {
+        Self {
+            user_id: String::new(),
+            cse_key_id: String::new(),
+            subject_name: String::new(),
+            rsa_private_key_id: None,
+            sensitive: false,
+            wrapping_key_id: None,
+            issuer_private_key_id: None,
+            leaf_certificate_extensions: None,
+            leaf_certificate_id: None,
+            leaf_certificate_pkcs12_file: None,
+            leaf_certificate_pkcs12_password: None,
+            number_of_days: 365,
+            dry_run: false,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct KeyPairInfo {
@@ -218,6 +240,14 @@ impl CreateKeyPairsAction {
                     attribute_reference: None,
                 })
                 .await?;
+            ensure_active(
+                id,
+                attributes_response
+                    .attributes
+                    .state
+                    .map(|state| state.to_string())
+                    .as_deref(),
+            )?;
             if attributes_response.attributes.object_type == Some(ObjectType::PrivateKey) {
                 if let Some(linked_public_key_id) = attributes_response
                     .attributes
@@ -305,9 +335,9 @@ impl CreateKeyPairsAction {
 
                 let mut attributes = Attributes {
                     object_type: Some(ObjectType::Certificate),
-                    certificate_attributes: Some(CertificateAttributes::parse_subject_line(
-                        &self.subject_name,
-                    )?),
+                    certificate_attributes: Some(Box::new(
+                        CertificateAttributes::parse_subject_line(&self.subject_name)?,
+                    )),
                     link: Some(vec![Link {
                         link_type: LinkType::PrivateKeyLink,
                         linked_object_identifier: LinkedObjectIdentifier::TextString(
@@ -498,5 +528,34 @@ mod characterization_tests {
         let json = serde_json::to_string(&build_key_pair_info()).unwrap();
         let parsed: KeyPairInfo = serde_json::from_str(&json).unwrap();
         assert_eq!(serde_json::to_string(&parsed).unwrap(), json);
+    }
+}
+
+#[cfg(test)]
+mod default_tests {
+    use clap::Parser;
+
+    use super::CreateKeyPairsAction;
+
+    /// `Default` is hand-written: it must keep mirroring the clap `default_value`s. The three
+    /// required arguments are empty in `Default`.
+    #[test]
+    fn default_matches_clap_defaults() {
+        let mut parsed = CreateKeyPairsAction::try_parse_from([
+            "create",
+            "user",
+            "--cse-key-id",
+            "cse",
+            "--subject-name",
+            "CN=x",
+        ])
+        .unwrap();
+        parsed.user_id.clear();
+        parsed.cse_key_id.clear();
+        parsed.subject_name.clear();
+        assert_eq!(
+            format!("{parsed:?}"),
+            format!("{:?}", CreateKeyPairsAction::default())
+        );
     }
 }

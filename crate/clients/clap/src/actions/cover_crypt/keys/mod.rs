@@ -9,8 +9,9 @@ use self::{
 };
 use crate::{
     actions::shared::{
-        ActivateKeyAction, ExportSecretDataOrKeyAction, ImportSecretDataOrKeyAction,
-        RevokeKeyAction, UnwrapSecretDataOrKeyAction, WrapSecretDataOrKeyAction, dispatch_run,
+        ActivateKeyAction, DisableKeyAction, EnableKeyAction, ExportSecretDataOrKeyAction,
+        ImportSecretDataOrKeyAction, RevokeKeyAction, UnwrapSecretDataOrKeyAction,
+        WrapSecretDataOrKeyAction, dispatch_run,
     },
     error::result::KmsCliResult,
 };
@@ -24,6 +25,8 @@ pub(crate) mod rekey;
 #[derive(Subcommand)]
 pub enum KeysCommands {
     Activate(ActivateKeyAction),
+    Disable(DisableKeyAction),
+    Enable(EnableKeyAction),
     CreateMasterKeyPair(CreateMasterKeyPairAction),
     CreateUserKey(CreateUserKeyAction),
     Export(ExportSecretDataOrKeyAction),
@@ -32,8 +35,7 @@ pub enum KeysCommands {
     Unwrap(UnwrapSecretDataOrKeyAction),
     /// Revoke a Covercrypt master or user decryption key.
     ///
-    /// Once a key is revoked, it can only be exported by the owner of the key,
-    /// using the --allow-revoked flag on the export function.
+    /// A revoked key can still be exported (KMIP 2.1 §6.1.19).
     ///
     /// Revoking a master public or private key will revoke the whole key pair
     /// and all the associated user decryption keys present in the KMS.
@@ -56,6 +58,8 @@ impl KeysCommands {
             kms_rest_client,
             [
                 Activate,
+                Disable,
+                Enable,
                 CreateUserKey,
                 Export,
                 Import,

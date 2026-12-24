@@ -255,6 +255,9 @@ To rotate a secret:
   to the node's disk.
 - Keep `allowed_uids_by_namespace` minimal: it is what stops a pod in one namespace from
   mounting another namespace's secrets through a crafted `SecretProviderClass`.
+- A revoked (Deactivated or Compromised) KMS object is not mounted: the mount fails with
+  `Wrong_Key_Lifecycle_State`. Revoking stops new mounts; it does not remove files
+  already mounted in running pods.
 - Use mutual TLS (`tls_cert`, `tls_key`, `ca_cert`) in production to authenticate the
   provider to the KMS server.
 
@@ -269,7 +272,7 @@ To rotate a secret:
 | `connection refused` to KMS | Wrong `server_url` or KMS unreachable | Verify `server_url` from inside the node |
 | `KMS UID '…' is not allowed for namespace '…'` | UID missing from `allowed_uids_by_namespace` | Add the UID under the pod's namespace and restart the provider |
 | `pod namespace missing` | `podInfoOnMount` disabled on the `CSIDriver` | Enable `podInfoOnMount: true` |
-| `object not found` in mount | Wrong `kmsUID` in `SecretProviderClass` | Verify the UID with `ckms objects get <uid>` |
+| `object not found` in mount | Wrong `kmsUID` in `SecretProviderClass` | Verify the UID with `ckms attributes get --id <uid>` |
 | File not updating on rotation | `enableSecretRotation` not enabled | Reinstall CSI driver with `--set enableSecretRotation=true` |
 
 ### Inspect provider logs

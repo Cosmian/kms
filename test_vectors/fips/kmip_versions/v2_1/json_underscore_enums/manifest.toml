@@ -1,0 +1,48 @@
+name = "KMIP 2.1 JSON normalized enumeration names"
+description = """
+Non-regression for #1681 item 10: KMIP Profiles 2.1 §5.5.1.1 normalized enumeration names \
+(SHA_256, SHA3_256, P_256) are accepted in JSON-TTLV requests like the Rust names.
+"""
+
+[[steps]]
+operation = "Hash"
+request = "step1_hash_sha_256.json"
+assert_success = true
+
+[steps.assert_fields]
+Data = "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"
+
+[[steps]]
+operation = "Hash"
+request = "step2_hash_sha3_256.json"
+assert_success = true
+
+[steps.assert_fields]
+Data = "3A985DA74FE225B2045C172D6BD390BD855F086E3E9D525B46BFE24511431532"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step3_create_keypair_p_256.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step4_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+RecommendedCurve = "P256"
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy_sk.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step6_destroy_pk.json"
+assert_success = true

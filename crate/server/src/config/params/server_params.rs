@@ -30,7 +30,7 @@ use crate::{
         },
         validate_tsa_url,
     },
-    core::operations::certify::template::CertTemplate,
+    core::operations::certify::{pki_mount::PkiMountPolicy, template::CertTemplate},
     error::KmsError,
     result::{KResult, KResultHelper},
     routes::aws_xks::AwsXksParams,
@@ -138,6 +138,10 @@ pub struct VaultParams {
     /// KMIP Label of the KMS key to use as the intermediate CA signing key.
     /// The key must already exist in the KMS (create it with `ckms ec create` or similar).
     pub pki_ca_key_label: String,
+
+    /// PKI mounts actually served: the `[[vault_pki.mounts]]` entries, or the single
+    /// unconstrained mount made of `pki_mount` and `pki_ca_key_label` when there are none.
+    pub pki_mounts: Vec<PkiMountPolicy>,
 
     /// Lifetime of vault token validation cache entries in seconds.
     /// The KMS caches successful `lookup-self` responses for this duration
@@ -250,6 +254,38 @@ impl fmt::Debug for ScepParams {
     }
 }
 
+/// TSP (RFC 3161) Timestamping Authority parameters.
+#[derive(Debug, Clone, Default)]
+pub struct TspParams {
+    /// Enable the TSA endpoint at `POST /tsp`.
+    pub enabled: bool,
+
+    /// UID of the TSA private key.
+    pub signing_key_uid: Option<String>,
+
+    /// TSA policy OID, in dotted form (validated at startup).
+    pub policy_oid: Option<String>,
+
+    /// `accuracy.seconds` of the tokens; 0 leaves the field out.
+    pub accuracy_seconds: u16,
+
+    /// Put the TSA certificate subject in the tokens.
+    pub include_tsa_name: bool,
+}
+
+/// CMC (RFC 5272) endpoint parameters.
+#[derive(Debug, Clone, Default)]
+pub struct CmcParams {
+    /// Enable the CMC endpoint at `POST /cmc`.
+    pub enabled: bool,
+
+    /// UID of the CA certificate that issues the certificates and signs the responses.
+    pub ca_uid: Option<String>,
+
+    /// Validated certificate template applied to every CMC certification request.
+    pub template: Option<CertTemplate>,
+}
+
 /// Where a server with no authentication method may bind.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum UnauthenticatedBind {
@@ -290,6 +326,10 @@ pub struct ServerParams {
     pub force_default_username: bool,
     /// The topological role of this KMS node's region in a multi-region active-active deployment
     pub region_role: RegionRole,
+    /// Identifier of this node's region; enables the second-leader check (leader claim) when set
+    pub region_id: Option<String>,
+    /// Validity, in minutes, of the leader claim written by a leader region
+    pub region_leader_claim_ttl_minutes: u32,
 
     /// The DB parameters may be supplied on the command line
     pub main_db_params: Option<MainDbParams>,
@@ -437,6 +477,12 @@ pub struct ServerParams {
     /// Interval in seconds between metrics COUNT refreshes; 0 disables them.
     pub metrics_count_interval_secs: u64,
 
+    /// Interval in seconds between expiry alert checks; 0 disables them.
+    pub expiry_alert_check_interval_secs: u64,
+
+    /// Look-ahead window, in days, of the expiry alert check.
+    pub expiry_alert_horizon_days: u32,
+
     /// Depth at which a successful keyset chain decryption triggers a warning.
     /// Keyset chain traversal is unbounded (stopped only by cycle detection); this
     /// threshold lets operators know when a ciphertext required walking many
@@ -509,6 +555,16 @@ pub struct ServerParams {
 
     /// SCEP (RFC 8894) parameters.
     pub scep: ScepParams,
+
+    /// TSP (RFC 3161) Timestamping Authority parameters.
+    pub tsp: TspParams,
+
+    /// CMC (RFC 5272) Certificate Management over CMS parameters.
+    pub cmc: CmcParams,
+    /// Issuance profiles by issuer key / certificate tag (`[issuer_profiles]` and the CA key
+    /// labels of the Vault PKI mounts): every `Certify` / `ReCertify` signed by an issuer
+    /// carrying one of these tags is checked against the profile.
+    pub issuer_profiles: HashMap<String, Arc<CertTemplate>>,
 }
 
 /// Resolved settings for signed audit checkpoints (validated by [`ServerParams::try_from`]).
@@ -829,6 +885,13 @@ impl ServerParams {
         if jwt_svid_auth_enabled {
             ensure_svid_providers_have_audience(identity_provider_configurations.as_deref())?;
         }
+        for issuer in issuers_without_audience(identity_provider_configurations.as_deref()) {
+            warn!(
+                "JWT provider `{issuer}` has no audience: any token it issued for another \
+                 application is accepted. Append the expected audience to `jwt_auth_provider` \
+                 (`issuer,jwks_uri,audience`)."
+            );
+        }
 
         // Determine whether CO users will come from the deprecated `privileged_users` path.
         // Used after `res` is built to preserve v5.26.0 behaviour: if the operator had
@@ -856,6 +919,14 @@ impl ServerParams {
                 db.db_name()
             )));
         }
+        let region_id = conf.region_id;
+        if let Some(region_id) = region_id.as_deref() {
+            crate::core::region_leader::validate_region_id(region_id)?;
+        }
+        // A config file bypasses the clap range: a TTL of 0 would turn the second-leader check off.
+        crate::core::region_leader::validate_claim_ttl_minutes(
+            conf.region_leader_claim_ttl_minutes,
+        )?;
         let audit_backend =
             Self::resolve_audit_backend(&conf.audit, &conf.workspace, main_db_params.as_ref())?;
         let audit_checkpoint = Self::resolve_audit_checkpoint(&conf.audit)?;
@@ -864,6 +935,17 @@ impl ServerParams {
             &conf.kv.mount,
             &conf.vault.transit_mount,
             &conf.vault.pki_mount,
+        )?;
+
+        let mut reserved_mounts = vec![conf.vault.transit_mount.as_str()];
+        if conf.kv.enabled {
+            reserved_mounts.push(kv_mount.as_str());
+        }
+        let pki_mounts = PkiMountPolicy::resolve_all(
+            &conf.vault_pki,
+            &conf.vault.pki_mount,
+            &conf.vault.pki_ca_key_label,
+            &reserved_mounts,
         )?;
 
         // EST / SCEP enrollment: resolve and validate the referenced certificate templates.
@@ -885,6 +967,35 @@ impl ServerParams {
             };
         let est_template = resolve_template("est_template", conf.est.template.as_deref())?;
         let scep_template = resolve_template("scep_template", conf.scep.template.as_deref())?;
+        let cmc_template = resolve_template("cmc_template", conf.cmc.template.as_deref())?;
+        let mut issuer_profiles = HashMap::new();
+        for (tag, name) in &conf.issuer_profiles {
+            // A padded tag would load but never match: the profile would silently not apply.
+            if tag.is_empty() || tag.trim() != tag {
+                return Err(KmsError::ServerError(format!(
+                    "[issuer_profiles]: the issuer tag \"{tag}\" must not be empty or start or end \
+                     with whitespace"
+                )));
+            }
+            if let Some(template) =
+                resolve_template(&format!("issuer_profiles.\"{tag}\""), Some(name))?
+            {
+                issuer_profiles.insert(tag.clone(), Arc::new(template));
+            }
+        }
+        for mount in &pki_mounts {
+            if let Some(profile) = &mount.profile
+                && issuer_profiles
+                    .insert(mount.ca_key_label.clone(), Arc::new(profile.clone()))
+                    .is_some()
+            {
+                return Err(KmsError::ServerError(format!(
+                    "the CA key label `{}` of vault PKI mount `{}` is also bound in \
+                     [issuer_profiles]: a CA key has one issuance profile",
+                    mount.ca_key_label, mount.name
+                )));
+            }
+        }
         // A shared enrollment secret is an online-guessable credential: refuse empty or very
         // short ones (lockout and the optional rate limiter slow guessing down, they do not
         // make a weak secret safe).
@@ -974,6 +1085,44 @@ impl ServerParams {
             }
         }
 
+        if conf.tsp.enabled {
+            let policy_is_dotted_oid = conf.tsp.policy_oid.as_deref().is_some_and(|oid| {
+                oid.split('.').count() >= 2
+                    && oid
+                        .split('.')
+                        .all(|arc| !arc.is_empty() && arc.bytes().all(|b| b.is_ascii_digit()))
+                    && openssl::asn1::Asn1Object::from_str(oid).is_ok()
+            });
+            if conf
+                .tsp
+                .signing_key_uid
+                .as_deref()
+                .is_none_or(|uid| uid.trim().is_empty())
+                || !policy_is_dotted_oid
+            {
+                return Err(KmsError::ServerError(
+                    "tsp_enabled = true requires tsp_signing_key_uid and tsp_policy_oid (a dotted \
+                     OID such as 1.3.6.1.4.1.99999.1)"
+                        .to_owned(),
+                ));
+            }
+        }
+
+        if conf.cmc.enabled && conf.cmc.ca_uid.as_deref().is_none_or(str::is_empty) {
+            return Err(KmsError::ServerError(
+                "cmc_enabled = true requires cmc_ca_uid (the CA certificate that issues the \
+                 certificates)"
+                    .to_owned(),
+            ));
+        }
+        if conf.cmc.enabled && cmc_template.is_none() {
+            return Err(KmsError::ServerError(
+                "cmc_enabled = true requires cmc_template: a [templates.<name>] section that \
+                 sets subject_cn_regex (or allow_any_identity = true)"
+                    .to_owned(),
+            ));
+        }
+
         let key_wrapping_algorithm = parse_kek_wrapping_algorithm(
             conf.key_encryption_key_wrapping_algorithm.as_deref(),
             conf.key_encryption_key.as_deref(),
@@ -1042,6 +1191,8 @@ impl ServerParams {
             default_username: conf.default_username,
             force_default_username: conf.force_default_username,
             region_role: conf.region_role,
+            region_id,
+            region_leader_claim_ttl_minutes: conf.region_leader_claim_ttl_minutes,
             api_token_id: conf.http.api_token_id,
             google_cse: conf.google_cse_config,
             ms_dke_service_url: conf.ms_dke_service_url,
@@ -1164,6 +1315,7 @@ impl ServerParams {
             },
             kmip_policy: KmipPolicyParams {
                 policy_id: kmip_policy_id,
+                json_spec_names: conf.kmip_policy.json_spec_names,
                 allowlists: KmipAllowlistsParams {
                     algorithms: kmip_allowlists.algorithms,
                     hashes: kmip_allowlists.hashes,
@@ -1216,6 +1368,27 @@ impl ServerParams {
             },
             keyset_warn_depth: conf.keyset_warn_depth,
             metrics_count_interval_secs: conf.metrics_count_interval_secs,
+            expiry_alert_check_interval_secs: {
+                let v = conf.expiry_alert_check_interval_secs;
+                // 0 means disabled; any non-zero value must be at least 60 seconds.
+                if v > 0 && v < 60 {
+                    return Err(KmsError::ServerError(format!(
+                        "expiry_alert_check_interval_secs must be 0 (disabled) or at least 60 \
+                         seconds; {v} is too small"
+                    )));
+                }
+                v
+            },
+            expiry_alert_horizon_days: {
+                let v = conf.expiry_alert_horizon_days;
+                // `now + horizon` panics once past year 9999; 100 years is far beyond any use.
+                if v > 36_500 {
+                    return Err(KmsError::ServerError(format!(
+                        "expiry_alert_horizon_days must be at most 36500 days; {v} is too large"
+                    )));
+                }
+                v
+            },
             jwks_endpoint: conf.jwks_endpoint,
             // Vault-compatible API — opt-in via config file or CLI flags.
             vault: VaultParams {
@@ -1237,6 +1410,7 @@ impl ServerParams {
                 transit_mount: conf.vault.transit_mount,
                 pki_mount: conf.vault.pki_mount,
                 pki_ca_key_label: conf.vault.pki_ca_key_label,
+                pki_mounts,
                 token_cache_ttl_secs: conf.vault.token_cache_ttl_secs,
             },
             kv: KvParams {
@@ -1286,6 +1460,19 @@ impl ServerParams {
                 allow_renewal_without_challenge: conf.scep.allow_renewal_without_challenge,
                 template: scep_template,
             },
+            tsp: TspParams {
+                enabled: conf.tsp.enabled,
+                signing_key_uid: conf.tsp.signing_key_uid,
+                policy_oid: conf.tsp.policy_oid,
+                accuracy_seconds: conf.tsp.accuracy_seconds,
+                include_tsa_name: conf.tsp.include_tsa_name,
+            },
+            cmc: CmcParams {
+                enabled: conf.cmc.enabled,
+                ca_uid: conf.cmc.ca_uid,
+                template: cmc_template,
+            },
+            issuer_profiles,
         };
 
         // Cross-field validation: force_default_username=true collapses all identities to a
@@ -1580,6 +1767,15 @@ fn parse_kek_wrapping_algorithm(
     }))
 }
 
+/// Issuers of the providers that accept a token whatever its `aud` claim.
+fn issuers_without_audience(providers: Option<&[IdpConfig]>) -> impl Iterator<Item = &str> {
+    providers
+        .into_iter()
+        .flatten()
+        .filter(|idp| idp.jwt_audience.is_none())
+        .map(|idp| idp.jwt_issuer_uri.as_str())
+}
+
 /// `--jwt-svid-auth` is global: it makes EVERY `--jwt-auth-provider` issuer accept SPIFFE
 /// subjects. A JWT-SVID is minted for a specific audience and workloads hold SVIDs for many
 /// services, so without an expected audience any SVID issued for another service could be
@@ -1616,6 +1812,7 @@ impl fmt::Debug for ServerParams {
             .field("default_username", &self.default_username)
             .field("force_default_username", &self.force_default_username)
             .field("region_role", &self.region_role)
+            .field("region_id", &self.region_id)
             .field("vendor_identification", &self.vendor_identification);
 
         if let Some(ref db_params) = self.main_db_params {
@@ -1641,6 +1838,9 @@ impl fmt::Debug for ServerParams {
             debug_struct.field("default_unwrap_types", unwrap_types);
         }
 
+        if self.kmip_policy.json_spec_names {
+            debug_struct.field("kmip_json_spec_names", &true);
+        }
         debug_struct.field("kmip_policy_id", &self.kmip_policy.policy_id);
         if self.kmip_policy.policy_id.is_none() {
             debug_struct.field(
@@ -1836,6 +2036,11 @@ impl fmt::Debug for ServerParams {
             "metrics_count_interval_secs",
             &self.metrics_count_interval_secs,
         );
+        debug_struct.field(
+            "expiry_alert_check_interval_secs",
+            &self.expiry_alert_check_interval_secs,
+        );
+        debug_struct.field("expiry_alert_horizon_days", &self.expiry_alert_horizon_days);
         debug_struct.field("keyset_warn_depth", &self.keyset_warn_depth);
         if self.jwks_endpoint.enabled {
             debug_struct
@@ -1868,6 +2073,15 @@ impl fmt::Debug for ServerParams {
                 .field("vault_transit_mount", &self.vault.transit_mount)
                 .field("vault_pki_mount", &self.vault.pki_mount)
                 .field("vault_pki_ca_key_label", &self.vault.pki_ca_key_label)
+                .field(
+                    "vault_pki_mounts",
+                    &self
+                        .vault
+                        .pki_mounts
+                        .iter()
+                        .map(|m| (&m.name, &m.ca_key_label))
+                        .collect::<Vec<_>>(),
+                )
                 .field(
                     "vault_token_cache_ttl_secs",
                     &self.vault.token_cache_ttl_secs,
@@ -1911,10 +2125,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, HashingAlgorithm,
-        PaddingMethod, ServerParams, ensure_svid_providers_have_audience, normalized_pg_authority,
-        parse_hsm_transport_key, parse_kek_wrapping_algorithm, parse_previous_kek,
-        resolve_kv_mount,
+        AuditBackendParams, BlockCipherMode, CertTemplate, CryptographicAlgorithm,
+        HashingAlgorithm, PaddingMethod, ServerParams, ensure_svid_providers_have_audience,
+        issuers_without_audience, normalized_pg_authority, parse_hsm_transport_key,
+        parse_kek_wrapping_algorithm, parse_previous_kek, resolve_kv_mount,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -1927,6 +2141,19 @@ mod tests {
             jwks_uri: None,
             jwt_audience: audience.map(|a| vec![a.to_owned()]),
         }
+    }
+
+    #[test]
+    fn providers_without_audience_are_reported() {
+        let providers = [
+            provider("https://with", Some("kms")),
+            provider("https://without", None),
+        ];
+        assert_eq!(
+            issuers_without_audience(Some(&providers)).collect::<Vec<_>>(),
+            ["https://without"]
+        );
+        assert_eq!(issuers_without_audience(None).count(), 0);
     }
 
     /// `--jwt-svid-auth` is global, so a single provider without an audience would let
@@ -1973,6 +2200,70 @@ mod tests {
             err.to_string()
                 .contains("region_role = follower requires a multi-region database"),
             "{err}"
+        );
+    }
+
+    /// `cmc_enabled = true` needs the issuing CA and an existing issuance template: an absent
+    /// or empty `cmc_ca_uid`, an absent `cmc_template` or one naming no section is refused.
+    #[test]
+    fn cmc_enabled_requires_a_ca_uid_and_a_template() {
+        let cmc_conf = |tmp: &TempDir, ca_uid: Option<String>, template: Option<&str>| {
+            let mut conf = minimal_config(tmp);
+            conf.templates.insert(
+                "cmc".to_owned(),
+                CertTemplate {
+                    allow_any_identity: true,
+                    ..CertTemplate::default()
+                },
+            );
+            conf.cmc = crate::config::CmcConfig {
+                enabled: true,
+                ca_uid,
+                template: template.map(str::to_owned),
+            };
+            conf
+        };
+        for (ca_uid, template, expected) in [
+            (None, Some("cmc"), "cmc_enabled = true requires cmc_ca_uid"),
+            (
+                Some(String::new()),
+                Some("cmc"),
+                "cmc_enabled = true requires cmc_ca_uid",
+            ),
+            (
+                Some("ca".to_owned()),
+                None,
+                "cmc_enabled = true requires cmc_template",
+            ),
+            (
+                Some("ca".to_owned()),
+                Some("other"),
+                "cmc_template = \"other\" does not match any [templates.other] section",
+            ),
+            (
+                Some("ca".to_owned()),
+                Some(""),
+                "cmc_template = \"\" does not match any [templates.] section",
+            ),
+            (
+                Some("ca".to_owned()),
+                Some("CMC"),
+                "cmc_template = \"CMC\" does not match any [templates.CMC] section",
+            ),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let err = ServerParams::try_from(cmc_conf(&tmp, ca_uid, template))
+                .expect_err("an incomplete CMC configuration must be refused");
+            assert!(err.to_string().contains(expected), "{err}");
+        }
+        let tmp = TempDir::new().unwrap();
+        let params = ServerParams::try_from(cmc_conf(&tmp, Some("ca".to_owned()), Some("cmc")))
+            .expect("a CA uid and a template are enough");
+        assert!(params.cmc.enabled);
+        assert_eq!(params.cmc.ca_uid.as_deref(), Some("ca"));
+        assert_eq!(
+            params.cmc.template.map(|template| template.name).as_deref(),
+            Some("cmc")
         );
     }
 

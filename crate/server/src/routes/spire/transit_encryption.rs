@@ -56,8 +56,9 @@ pub(crate) const AES256_GCM96: &str = "aes256-gcm96";
 /// Protected system tag prefix carrying the Vault key version of a symmetric transit key.
 const TRANSIT_VERSION_SYSTEM_TAG_PREFIX: &str = "_vault_transit_version:";
 
-/// Legacy mutable tag prefix kept for compatibility with nightly symmetric transit keys.
-const TRANSIT_VERSION_LEGACY_TAG_PREFIX: &str = "vault_transit_version:";
+/// Legacy mutable tag prefix kept alongside [`TRANSIT_VERSION_SYSTEM_TAG_PREFIX`] for
+/// compatibility with nightly symmetric transit keys.
+pub(crate) const TRANSIT_VERSION_TAG_PREFIX: &str = "vault_transit_version:";
 
 /// AES-GCM nonce length used by Vault (96 bits).
 const GCM_NONCE_LEN: usize = 12;
@@ -138,7 +139,7 @@ fn system_version_tag(version: u32) -> String {
 }
 
 fn legacy_version_tag(version: u32) -> String {
-    format!("{TRANSIT_VERSION_LEGACY_TAG_PREFIX}{version}")
+    format!("{TRANSIT_VERSION_TAG_PREFIX}{version}")
 }
 
 /// Format a Vault ciphertext: `vault:v{version}:{base64(nonce || ct || tag)}`.
@@ -277,7 +278,7 @@ pub(crate) async fn find_owned_symmetric_versions(
         let (version, is_protected) = if let Some(v) = parsed_system_version {
             (v, has_system_name)
         } else if let Some(v) = tags.iter().find_map(|t| {
-            t.strip_prefix(TRANSIT_VERSION_LEGACY_TAG_PREFIX)?
+            t.strip_prefix(TRANSIT_VERSION_TAG_PREFIX)?
                 .parse::<u32>()
                 .ok()
         }) {

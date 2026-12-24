@@ -6,7 +6,10 @@ use cosmian_kms_client::{
 use cosmian_kms_crypto::reexport::cosmian_cover_crypt::AccessPolicy;
 
 use crate::{
-    actions::{console, shared::ValidityDateArgs},
+    actions::{
+        console,
+        shared::{ValidityDateArgs, VendorAttributeArgs},
+    },
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
@@ -52,6 +55,10 @@ pub struct CreateUserKeyAction {
     /// Optional activation and deactivation dates of the new key.
     #[clap(flatten)]
     pub(crate) validity_dates: ValidityDateArgs,
+
+    /// Optional custom (vendor) attributes of the new object.
+    #[clap(flatten)]
+    pub(crate) vendor_attributes: VendorAttributeArgs,
 }
 
 impl CreateUserKeyAction {
@@ -68,6 +75,7 @@ impl CreateUserKeyAction {
             self.wrapping_key_id.as_ref(),
         )?;
         self.validity_dates.apply(&mut request.attributes)?;
+        self.vendor_attributes.apply(&mut request.attributes);
 
         let response = kms_rest_client
             .create(request)

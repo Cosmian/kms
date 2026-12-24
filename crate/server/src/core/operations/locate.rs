@@ -7,7 +7,7 @@ use cosmian_kms_server_database::reexport::{
         kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             kmip_attributes::Attributes,
-            kmip_operations::{Locate, LocateResponse},
+            kmip_operations::{LOCATE_DATE_ATTRIBUTES, Locate, LocateDateRange, LocateResponse},
             kmip_types::{RotateNameType, StorageStatusMask, UniqueIdentifier},
         },
     },
@@ -16,7 +16,11 @@ use cosmian_kms_server_database::reexport::{
 use cosmian_logger::{trace, warn};
 
 use crate::{
-    core::{KMS, retrieve_object_utils::lifecycle_transition, uid_utils::ObjectHandle},
+    core::{
+        KMS,
+        retrieve_object_utils::{is_hsm_admin_of, lifecycle_transition},
+        uid_utils::ObjectHandle,
+    },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -33,6 +37,62 @@ const MAX_LOCATE_ITEMS: i32 = 1000;
 /// unbounded offset would make every Locate scan and discard that many rows.
 const MAX_LOCATE_OFFSET_ITEMS: usize = 1_000_000;
 
+/// HSM visibility of `user`, as the store query options expect it: the routing prefixes of the
+/// HSM instances `user` administers, and the HSM uids granted to `user`, or `None` when no
+/// restriction applies (administrator of every instance, or no HSM).
+///
+/// An HSM admin lists every key of the instances they administer, not of the others. HSMs record
+/// no per-user permissions: a user who is not an HSM admin only sees the HSM keys granted to
+/// them. Resolving those grants first lets the HSM store look up just these keys, so every store
+/// returns only visible rows and a query limit never under-fills a page.
+pub(crate) async fn hsm_visibility(
+    kms: &KMS,
+    user: &UserId,
+) -> KResult<(Arc<BTreeSet<String>>, Option<Arc<BTreeSet<String>>>)> {
+    let hsm_admin_prefixes = hsm_admin_prefixes(kms, user);
+    // Every instance administered (vacuously so without HSM): no restriction.
+    if hsm_admin_prefixes.len() == kms.params.hsm_instances.len() {
+        return Ok((Arc::new(hsm_admin_prefixes), None));
+    }
+    let granted = kms
+        .database
+        .list_user_operations_granted(user)
+        .await?
+        .into_iter()
+        .filter(|(uid, (_, _, ops))| !ops.is_empty() && ObjectHandle::from(uid.as_str()).is_hsm())
+        .map(|(uid, _)| uid)
+        .collect::<BTreeSet<_>>();
+    Ok((Arc::new(hsm_admin_prefixes), Some(Arc::new(granted))))
+}
+
+/// Routing prefixes of the HSM instances `user` administers.
+pub(crate) fn hsm_admin_prefixes(kms: &KMS, user: &UserId) -> BTreeSet<String> {
+    kms.params
+        .hsm_instances
+        .iter()
+        .filter(|inst| is_hsm_admin_of(&kms.params.hsm_instances, &inst.prefix, user))
+        .map(|inst| inst.prefix.clone())
+        .collect()
+}
+
+/// Largest number of tags in one Locate filter: each tag adds an `INNER JOIN` to the query.
+const MAX_LOCATE_TAGS: usize = 32;
+
+/// A date range names one of the Date attributes (KMIP 2.1 §6.1.28); its bounds are inclusive
+/// whatever their order in the request.
+fn normalize_date_range(mut range: LocateDateRange) -> KResult<LocateDateRange> {
+    if !LOCATE_DATE_ATTRIBUTES.contains(&range.attribute_name.as_str()) {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            format!("Locate: {} is not a Date attribute", range.attribute_name),
+        ));
+    }
+    if range.start > range.end {
+        core::mem::swap(&mut range.start, &mut range.end);
+    }
+    Ok(range)
+}
+
 pub(crate) async fn locate(
     kms: &KMS,
     request: Locate,
@@ -48,6 +108,33 @@ pub(crate) async fn locate(
     }
     let storage_status_mask = request.storage_status_mask;
     let attributes = request.attributes;
+    // The stores match a Text String identifier only: a batch-relative one (Integer, ID
+    // Placeholder, ...) left unresolved by the batch, or sent outside one, would be ignored and
+    // return every object (KMIP 2.1 §6.1.28, #1680).
+    if let Some(uid) = attributes
+        .unique_identifier
+        .as_ref()
+        .filter(|uid| uid.as_str().is_none())
+    {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Feature_Not_Supported,
+            format!(
+                "Locate cannot filter on UniqueIdentifier {uid:?}: only a Text String is supported"
+            ),
+        ));
+    }
+    let tag_count = attributes.get_tags(kms.vendor_id()).len();
+    if tag_count > MAX_LOCATE_TAGS {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Server_Limit_Exceeded,
+            format!("Locate filters on {tag_count} tags; the maximum is {MAX_LOCATE_TAGS}"),
+        ));
+    }
+    let date_ranges = request
+        .date_ranges
+        .into_iter()
+        .map(normalize_date_range)
+        .collect::<KResult<Vec<_>>>()?;
     // Determine the effective state filter: prefer explicit parameter, else Attributes.state
     let effective_state = state.or(attributes.state);
 
@@ -90,11 +177,6 @@ pub(crate) async fn locate(
             unique_identifier: None,
         });
     }
-    let is_hsm_admin = kms
-        .params
-        .hsm_instances
-        .iter()
-        .any(|inst| inst.admin.iter().any(|a| a == "*" || a == user));
     let query_limit = offset.checked_add(effective_max).ok_or_else(|| {
         KmsError::InvalidRequest("OffsetItems and MaximumItems are too large".to_owned())
     })?;
@@ -110,24 +192,7 @@ pub(crate) async fn locate(
             unique_identifier: None,
         });
     }
-    // HSMs record no per-user permissions: a user who is not an HSM admin only sees the HSM
-    // keys granted to them. Resolving those grants first lets the HSM store look up just these
-    // keys, so every store returns only visible rows and `query_limit` never under-fills a page.
-    let hsm_granted_uids = if is_hsm_admin || kms.params.hsm_instances.is_empty() {
-        None
-    } else {
-        Some(Arc::new(
-            kms.database
-                .list_user_operations_granted(user)
-                .await?
-                .into_iter()
-                .filter(|(uid, (_, _, ops))| {
-                    !ops.is_empty() && ObjectHandle::from(uid.as_str()).is_hsm()
-                })
-                .map(|(uid, _)| uid)
-                .collect::<BTreeSet<_>>(),
-        ))
-    };
+    let (hsm_admin_prefixes, hsm_granted_uids) = hsm_visibility(kms, user).await?;
     let find_options = FindOptions {
         limit: Some(query_limit),
         destroyed: if include_destroyed {
@@ -140,6 +205,8 @@ pub(crate) async fn locate(
             DestroyedFilter::Exclude
         },
         hsm_granted_uids,
+        hsm_admin_prefixes,
+        date_ranges,
     };
     // Find all the objects that match the attributes.
     // CryptoOfficer ownership bypass: active COs call find_all (no user filter) and
@@ -342,8 +409,9 @@ mod tests {
         Err(InterfaceError::Default("not used by Locate".to_owned()))
     }
 
-    /// An HSM-like store holding three keys. Like `HsmStore`, it honours `limit` and
-    /// `hsm_granted_uids`; it records the options Locate passed.
+    /// An HSM-like store holding three keys. Like `HsmStore` for a non-admin, it honours `limit`
+    /// and `hsm_granted_uids` and answers an ownership query with nothing; it records the
+    /// options of the other queries.
     struct FakeHsmStore(Mutex<Vec<FindOptions>>);
 
     #[async_trait(?Send)]
@@ -416,10 +484,13 @@ mod tests {
             _: Option<&Attributes>,
             _: Option<State>,
             _: &UserId,
-            _: bool,
+            user_must_be_owner: bool,
             _: &str,
             options: &FindOptions,
         ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+            if user_must_be_owner {
+                return Ok(Vec::new());
+            }
             self.0
                 .lock()
                 .map_err(|e| InterfaceError::Default(e.to_string()))?
@@ -471,10 +542,8 @@ mod tests {
         }
     }
 
-    /// A user who is not an HSM admin sees only the HSM keys granted to them, and the store
-    /// query is bounded by `offset + maximum` without under-filling the page.
-    #[tokio::test]
-    async fn non_hsm_admin_locate_pages_only_granted_hsm_keys() -> KResult<()> {
+    /// A test KMS with the `hsm::fake` instance (administered by someone else) and its store.
+    async fn kms_with_fake_hsm() -> KResult<(crate::core::KMS, Arc<FakeHsmStore>)> {
         let mut kms = Arc::into_inner(test_kms().await?)
             .ok_or_else(|| KmsError::Default("test KMS is shared".to_owned()))?;
         let mut params = ServerParams::try_from(https_clap_config())?;
@@ -489,6 +558,111 @@ mod tests {
         kms.database
             .register_objects_store("hsm::fake", store.clone())
             .await;
+        Ok((kms, store))
+    }
+
+    /// The inventory of a user who is not an HSM admin lists the HSM keys granted `Get` to them,
+    /// not those granted only `Encrypt`.
+    #[tokio::test]
+    async fn non_hsm_admin_inventory_lists_readable_hsm_grants_only() -> KResult<()> {
+        use crate::core::inventory::{CbomQuery, MAX_CBOM_PAGE, cbom};
+
+        let (kms, _store) = kms_with_fake_hsm().await?;
+        let user = UserId::from("inventory-hsm@example.com");
+        for (uid, operation) in [
+            ("hsm::fake::0::a", KmipOperation::Get),
+            ("hsm::fake::0::b", KmipOperation::Encrypt),
+        ] {
+            kms.database
+                .grant_operations(uid, &user, HashSet::from([operation]))
+                .await?;
+        }
+        let document = cbom(
+            &kms,
+            &user,
+            &CbomQuery {
+                owner: None,
+                tags: vec![],
+                state: None,
+                offset: 0,
+                limit: MAX_CBOM_PAGE,
+            },
+        )
+        .await?;
+        let assets: Vec<_> = document["components"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["bom-ref"].as_str())
+            .filter(|r| r.starts_with("asset-"))
+            .collect();
+        if assets != ["asset-hsm::fake::0::a"] {
+            return Err(KmsError::Default(format!(
+                "expected only the readable HSM key, got {assets:?}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// `find_in_hsm_stores_with_options` skips the database store: a database key granted to
+    /// the user is found by `find_with_options`, not by the HSM-only find.
+    #[tokio::test]
+    async fn hsm_store_find_skips_the_database_store() -> KResult<()> {
+        let (kms, _store) = kms_with_fake_hsm().await?;
+        let user = UserId::from("hsm-find@example.com");
+        let db_uid = kms
+            .create(
+                Create {
+                    object_type: ObjectType::SymmetricKey,
+                    attributes: Attributes {
+                        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                        cryptographic_length: Some(256),
+                        ..Attributes::default()
+                    },
+                    protection_storage_masks: None,
+                },
+                &UserId::from("hsm-find-owner@example.com"),
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+        kms.database
+            .grant_operations(&db_uid, &user, HashSet::from([KmipOperation::Get]))
+            .await?;
+        let options = FindOptions {
+            hsm_granted_uids: Some(Arc::new(BTreeSet::from(["hsm::fake::0::a".to_owned()]))),
+            ..FindOptions::default()
+        };
+        let uids = |rows: Vec<(String, State, Attributes)>| {
+            let mut uids: Vec<_> = rows.into_iter().map(|(uid, _, _)| uid).collect();
+            uids.sort();
+            uids
+        };
+        let hsm_only = uids(
+            kms.database
+                .find_in_hsm_stores_with_options(None, None, &user, kms.vendor_id(), &options)
+                .await?,
+        );
+        let all = uids(
+            kms.database
+                .find_with_options(None, None, &user, false, kms.vendor_id(), &options)
+                .await?,
+        );
+        let mut expected_all = vec!["hsm::fake::0::a".to_owned(), db_uid];
+        expected_all.sort();
+        if hsm_only != ["hsm::fake::0::a"] || all != expected_all {
+            return Err(KmsError::Default(format!(
+                "HSM-only find {hsm_only:?}, full find {all:?}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// A user who is not an HSM admin sees only the HSM keys granted to them, and the store
+    /// query is bounded by `offset + maximum` without under-filling the page.
+    #[tokio::test]
+    async fn non_hsm_admin_locate_pages_only_granted_hsm_keys() -> KResult<()> {
+        let (kms, store) = kms_with_fake_hsm().await?;
         let user = UserId::from("locate-hsm@example.com");
         let granted = ["hsm::fake::0::b".to_owned(), "hsm::fake::0::c".to_owned()];
         for uid in &granted {
@@ -527,6 +701,8 @@ mod tests {
             limit: Some(2),
             destroyed: DestroyedFilter::Exclude,
             hsm_granted_uids: Some(Arc::new(BTreeSet::from(granted))),
+            hsm_admin_prefixes: Arc::default(),
+            date_ranges: Vec::new(),
         };
         if seen != [expected] {
             return Err(KmsError::Default(format!(

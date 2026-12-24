@@ -1,0 +1,9 @@
+{
+  "path": "/v1/cms/open",
+  "content_type": "application/json",
+  "body": [
+    {
+      "text": "{\"recipient_private_key_id\":\"cms-vector-key\",\"cms\":\"MIICCwYJKoZIhvcNAQcDoIIB_DCCAfgCAQAxggGjMIIBnwIBADBcMEQxCzAJBgNVBAYTAkZSMRkwFwYDVQQKDBBLTVMgVGVzdCBWZWN0b3JzMRowGAYDVQQDDBFjbXMgdmVjdG9yIHNpZ25lcgIUQ327JQdVldPUXtw7HUngOa9zR5owOAYJKoZIhvcNAQEHMCugDTALBglghkgBZQMEAgGhGjAYBgkqhkiG9w0BAQgwCwYJYIZIAWUDBAIBBIIBACMf7xcRVjhrfNGLitijcSwNsCt57ZjHE987z7kNnTrQnhd9w5hY3w5-yBVHBOup06myyORShw9ObqWOnggBv-dSrs6QwujspONUMBnFRnD--ySAb8Ury-RGwZ-So-f2puigMkuCHSLCC6R8Jr9_T8tgMx2lA2OC-WtP5J-APaTWLCE0Nb_rBtOLUuComgm-iAyOD7q74IApFLFwB_9YfOm2IX-0lR0MbNx07j1Z6fbAj4ZBzfcUDhDi1-Co1P5UAQXVWf5PmvEwvIRFWbz8HiStP4I3MdpREQRGLCOUGeL2mPnoVI-SuzWwR3a9E-U5L_zyggYei9DEsmQV3Ztjv68wTAYJKoZIhvcNAQcBMB0GCWCGSAFlAwQBAgQQ9XS7yjc9ruG_J63JnNQ8VoAgM0nZTEj6HG-9lhCAxJtYvr3zxIkXBn-cBy-1pAhteSg\"}"
+    }
+  ]
+}

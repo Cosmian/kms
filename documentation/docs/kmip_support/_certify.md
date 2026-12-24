@@ -47,7 +47,7 @@ The KMIP specification leaves several aspects of `Certify` open. In particular, 
 - how the X.509 certificate extensions (e.g. `basicConstraints`, `keyUsage`) are provided
 - how the subject name is provided when neither a CSR nor an existing certificate is given
 
-Eviden KMS fills these gaps with the conventions below, and offers 5 ways to generate a
+Eviden KMS fills these gaps with the conventions below, and offers 4 ways to generate a
 certificate:
 
 1. Providing a Certificate Signing Request (CSR)
@@ -55,7 +55,8 @@ certificate:
 3. Providing an existing certificate id to re-certify
 4. Generating a keypair then signing the public key to generate a certificate
    specifying a subject name and an algorithm
-5. Providing the Unique Identifier of a managed Certificate Request object
+
+A managed Certificate Request object cannot be used: Register and Import refuse to store one.
 
 The certificate starts `Pre-Active` unless the Activation Date of the request has passed.
 A Certificate Request Value requires a Certificate Request Type, otherwise the server returns `Invalid_Field`.
@@ -67,6 +68,26 @@ The signer is specified by providing an issuer private key id
 and/or an issuer certificate via the Links in the attributes of the request. If only
 one of this parameter is specified, the other one will be inferred
 from the links of the cryptographic object behind the provided parameter.
+
+The subject name of a certificate built from a public key comes from the request Attributes, given
+either as the standard `Certificate Subject *` attributes (KMIP 2.1 §4.6, e.g. `CertificateSubjectCN`,
+`CertificateSubjectO`, `CertificateSubjectC`) or as the Cosmian `CertificateAttributes` structure, or
+both. The two are merged; the same item with two different values returns `Invalid_Field`. With a
+CSR, the CSR subject wins and the subject attributes of the request are ignored.
+
+Get Attributes of a certificate returns, when they are not stored, the values the server derives
+from the certificate: `X509CertificateIdentifier` (issuer DER + serial number),
+`DigitalSignatureAlgorithm`, the `Certificate Subject *` / `Certificate Issuer *` items, and
+`X509CertificateIssuer` / `X509CertificateSubject` as KMIP 2.1 §4.62 / §4.63 Structures (DER
+Distinguished Name, empty for an empty subject, and the DER `GeneralName` of each Alternative Name). The two Structures are returned over
+binary TTLV only: the JSON endpoints `/kmip/2_1` (used by `ckms` and the Web UI) and `/kmip` leave
+them out, because earlier clients decode these tags as Text Strings.
+
+Register, Import and Certify store these values, except the two Structures (KMIP 2.1 §4.6:
+"Initially set by: Server"). On Register and Certify the server derives them from the certificate
+and ignores values supplied in the request. Import keeps supplied values (§6.1.25), and derives
+only the missing ones; the CA certificates of an imported PKCS#12 always take theirs from
+themselves.
 
 If no signer is provided, the certificate will be self-signed.
 A CSR is always signed by an existing issuer: the request is rejected if it carries no issuer link.
@@ -114,7 +135,7 @@ extendedKeyUsage=emailProtection
 crlDistributionPoints=URI:http://cse.example.com/crl.pem
 ```
 
-These extensions are embedded in the `Certify` request within the vendor attributes:
+These extensions are embedded in the `Certify` request within the vendor attributes. This is a KMIP vendor attribute because KMIP 2.1 `Certify` has no field for an X.509 extension file or a requested validity; see [Vendor Attributes](vendor_attributes.md).
 
 | KMIP version | Attribute | Value |
 |---|---|---|

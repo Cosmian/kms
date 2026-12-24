@@ -1,6 +1,7 @@
 mod build_certificate;
 mod certify_op;
 mod issuer;
+pub(crate) mod pki_mount;
 mod resolve_issuer;
 mod resolve_subject;
 pub(crate) mod rfc9608;
@@ -21,8 +22,8 @@ mod tests;
 
 // Re-export the public API of this module.
 // Re-export helpers used by sibling RFC submodules via `super::`.
+use build_certificate::pqc_signing_key_usage;
 pub(crate) use build_certificate::{build_and_sign_certificate, generate_serial_number};
-use build_certificate::{extension_config_is_ca, pqc_signing_key_usage};
 pub(crate) use certify_op::{certify, certify_for_owner};
 pub(crate) use issuer::IssuerKey;
 pub(crate) use resolve_issuer::{get_issuer, load_issuer_key};

@@ -52,19 +52,14 @@ pub struct EncryptAction {
 impl EncryptAction {
     pub async fn run(&self, kms_rest_client: KmsClient) -> KmsCliResult<()> {
         // Read the file(s) to encrypt
-        let (cryptographic_algorithm, mut data) = if self.input_files.len() > 1 {
-            (
-                CryptographicAlgorithm::CoverCryptBulk,
-                read_bytes_from_files_to_bulk(&self.input_files)
-                    .with_context(|| "Cannot read bytes from files to LEB-serialize them")?,
-            )
+        let is_bulk = self.input_files.len() > 1;
+        let mut data = if is_bulk {
+            read_bytes_from_files_to_bulk(&self.input_files)
+                .with_context(|| "Cannot read bytes from files to bulk-serialize them")?
         } else {
             let first_file = self.input_files.first().context("No input file provided")?;
-            (
-                CryptographicAlgorithm::CoverCrypt,
-                read_bytes_from_file(first_file)
-                    .with_context(|| "Cannot read bytes from files to LEB-serialize them")?,
-            )
+            read_bytes_from_file(first_file)
+                .with_context(|| "Cannot read bytes from the file to encrypt")?
         };
 
         // Recover the unique identifier or set of tags
@@ -80,7 +75,7 @@ impl EncryptAction {
                 .as_deref()
                 .map(|s| s.as_bytes().to_vec()),
             Some(CryptographicParameters {
-                cryptographic_algorithm: Some(cryptographic_algorithm),
+                cryptographic_algorithm: Some(CryptographicAlgorithm::CoverCrypt),
                 ..Default::default()
             }),
         )?;
@@ -99,7 +94,7 @@ impl EncryptAction {
             .to_vec();
 
         // Write the encrypted data
-        if cryptographic_algorithm == CryptographicAlgorithm::CoverCryptBulk {
+        if is_bulk {
             write_bulk_encrypted_data(&data, &self.input_files, self.output_file.as_ref())?;
         } else {
             let first_file = self.input_files.first().context("No input file provided")?;

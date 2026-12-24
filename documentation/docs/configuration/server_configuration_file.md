@@ -79,10 +79,10 @@ Configuration file loading precedence:
 
 ```bash
 # Explicit configuration file
-./cosmian-kms -c ./test_data/configs/server/auth/jwt.toml
+./cosmian-kms -c ./test_configs/server/auth/jwt.toml
 
 # Using an environment variable
-export COSMIAN_KMS_CONF=./test_data/configs/server/auth/jwt.toml
+export COSMIAN_KMS_CONF=./test_configs/server/auth/jwt.toml
 ./cosmian-kms
 ```
 
@@ -99,6 +99,18 @@ default_username = "admin"
 # A follower requires `PostgreSQL` with logical multi-master replication
 # or a `MySQL` Galera cluster.
 region_role = "leader"
+
+# Identifier of this node's region in a multi-region active-active deployment (letters,
+# digits, `.`, `_` and `-`, at most 64 characters). When set on a `leader` region, the
+# leader writes a claim to the replicated `parameters` table and refuses to start while
+# another region holds a claim younger than `region_leader_claim_ttl_minutes`: this
+# detects a second leader. Unset disables the check.
+# region_id = "<region id>"
+
+# How long, in minutes, the leader claim of another region blocks the start of a leader
+# in this region. The running leader refreshes its claim, so after a leader is lost the
+# claim expires this long after its last refresh. Only used when `region_id` is set.
+region_leader_claim_ttl_minutes = 5
 
 # When an authentication method is provided, perform the authentication
 # but always use the default username instead of the one provided by the authentication method
@@ -238,6 +250,16 @@ info = false
 # Set to 0 to disable both the startup seed and the periodic refresh.
 # Default: 30.
 # metrics_count_interval_secs = 30
+
+# Interval in seconds between background checks for objects about to expire.
+# Each check logs one WARN line per object (any type with a Deactivation Date,
+# and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+# The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+# Default: 86400 (daily).
+# expiry_alert_check_interval_secs = 86400
+
+# Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+# expiry_alert_horizon_days = 30
 
 # Check the database configuration documentation pages for more information
 [db]
@@ -454,6 +476,9 @@ log_to_syslog = false
 # The name of the rolling log file: <rolling_log_name>.YYYY-MM-DD.
 # Defaults to `kms` if not set.
 # rolling_log_name = "kms"
+# The number of daily rolling log files to keep; older ones are deleted at start-up and
+# then hourly. Defaults to 30. `0` keeps every file (the disk usage is then unbounded).
+# rolling_log_max_files = 30
 
 # Enable metering in addition to tracing when telemetry is enabled
 # enable_metering = false
@@ -514,6 +539,15 @@ azure_ekm_enable = false
 [aws_xks_config]
 # This setting turns on endpoints handling the AWS XKS feature
 aws_xks_enable = false
+
+[kmip]
+# Name tags and enumerations in `POST /kmip` JSON responses with the KMIP Profiles 2.1
+# §5.5.1.1 normalized names (e.g. `PKCS_12FriendlyName`, `PKCS1V1_5`, `SHA_256`) and send
+# extension values (0x80000000-0x8FFFFFFF) as hex (e.g. `0x80000001`).
+# Off by default for one release: Rust clients up to 5.31 (e.g. the PKCS#11 provider)
+# post JSON to `/kmip` and cannot decode these names. The default flips in a later release.
+# `/kmip/2_1` and binary TTLV responses are not affected.
+json_spec_names = false
 
 [kmip.allowlists]
 
@@ -585,6 +619,19 @@ vault_pki_ca_key_label = ""
 # for this duration to reduce round-trips on every transit/PKI request.
 # Set to `0` to disable caching. Defaults to `30`.
 vault_token_cache_ttl_secs = 0
+
+# Several PKI mounts, each with its own CA key and issuance policy (TOML only). When present,
+# `vault_pki_mount` and `vault_pki_ca_key_label` are ignored. Each mount is served at
+# `/v1/<name>/root/sign-intermediate`; any other `/v1/<name>/` is a 404. Grant `certify` on the
+# CA private key of a mount to the identities allowed to use it.
+# [[vault_pki.mounts]]
+# name = "eu-prod"
+# ca_key_label = "ca-eu-prod"
+# allowed_trust_domains = ["eu.example.org"]
+# uri_san_patterns = ["spiffe://eu\\.example\\.org/.*"]
+# max_ttl_days = 30
+# allowed_algorithms = ["prime256v1", "secp384r1"]
+# name_constraints = true
 
 [kv]
 # Enable the Vault KV v2-compatible `/<kv_mount>/` scope.
@@ -830,7 +877,50 @@ scep_allow_renewal_without_challenge = false
 # not the name a device asks for.
 # scep_template = "iot_device"
 
-# Certificate templates for EST / SCEP enrollment. Regular expressions are anchored.
+[tsp]
+# Enable the Timestamping Authority endpoint at `POST /tsp`.
+#
+# When `false` (default) the `/tsp` route returns 404.
+tsp_enabled = false
+# UID of the TSA certificate in the KMS, or of its private key (an RSA or elliptic-curve
+# key held by the KMS, not in an HSM). Must be set when `tsp_enabled = true`.
+#
+# The certificate must have an extended key usage whose only purpose is `timeStamping`,
+# marked critical (RFC 3161 §2.3), for example one issued with
+# `extendedKeyUsage = critical, timeStamping`, and be linked to the private key. The
+# `sign` right on the private key is required of every caller; grant it to the users of
+# the TSA. The certificate must not be a CA certificate: `cA`, `keyCertSign` and
+# `cRLSign` are refused.
+# tsp_signing_key_uid = "..."
+# TSA policy OID, in dotted form, put in every token (RFC 3161 §2.4.2).
+#
+# A request that names another policy is refused. Use an OID of an arc you own.
+# Must be set when `tsp_enabled = true`.
+# tsp_policy_oid = "1.3.6.1.4.1.99999.1"
+# `accuracy.seconds` put in every token: how far the TSA clock may differ from UTC
+# (RFC 3161 §2.4.2). `0` leaves the field out.
+tsp_accuracy_seconds = 1
+# Put the subject of the TSA certificate in the token (`TSTInfo.tsa`, RFC 3161 §2.4.2).
+tsp_include_tsa_name = true
+
+[cmc]
+# Enable the CMC endpoint at `POST /cmc`.
+#
+# When `false` (default) the `/cmc` route returns 404.
+cmc_enabled = false
+# UID of the CA certificate object in the KMS that signs the certificates issued through
+# CMC and the CMC responses. Its private key must be linked to the certificate and held by
+# the KMS (not a non-extractable HSM key). Must be set when `cmc_enabled = true`.
+# cmc_ca_uid = "..."
+# Name of the `[templates.<name>]` section whose issuance policy (key type and size,
+# EKU, Subject/SAN patterns, validity) is enforced on every CMC certification request.
+#
+# Required when `cmc_enabled = true`. A PKCS#10 request may only ask for the extensions
+# the template allows (no CA certificate), and every issued certificate carries the
+# enrolled-certificate policy: it is never accepted as a KMS user.
+# cmc_template = "..."
+
+# Certificate templates for EST / SCEP / CMC enrollment. Regular expressions are anchored.
 # [templates.iot_device]
 # name = "iot_device"
 # min_rsa_key_bits = 2048

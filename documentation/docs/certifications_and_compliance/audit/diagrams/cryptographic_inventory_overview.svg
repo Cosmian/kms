@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="790" height="392" viewBox="0 0 790 392" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">ckms, the Web UI or a REST client export the KMS cryptographic inventory as a CBOM</title>
+  <desc id="d">ckms inventory cbom, the Web UI Inventory page or a REST client call GET /v1/inventory/cbom. The KMS reads the keys and certificates the caller may see from the database and the HSM, and returns a CycloneDX 1.6 CBOM with one cryptographic asset per object, flagged vulnerable, at-risk, safe or unknown, without any key material.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c-kms">
+      <rect x="252" y="96" width="220" height="132" rx="10"/>
+    </clipPath>
+    <clipPath id="c-cbom">
+      <rect x="512" y="96" width="260" height="132" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M212 66L224 66Q232 66 232 74L232 154Q232 162 240 162L252 162" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M212 162L252 162" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M212 258L224 258Q232 258 232 250L232 170Q232 162 240 162L252 162" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M472 162L512 162" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M300 228L300 288" marker-end="url(#ah)"/>
+    <path class="edge" d="M440 228L440 288" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="24" width="200" height="84" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="26" y="34" width="20" height="20"/>
+    <text class="t" x="54" y="46">ckms</text>
+    <text class="s" x="54" y="62">inventory cbom</text>
+    <text class="s" x="54" y="78">--tag --state --owner</text>
+    <text class="s" x="54" y="94">follows every page</text>
+    <rect x="12" y="120" width="200" height="84" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="26" y="130" width="20" height="20"/>
+    <text class="t" x="54" y="142">Web UI</text>
+    <text class="s" x="54" y="158">Inventory page</text>
+    <text class="s" x="54" y="174">Download CBOM</text>
+    <text class="s" x="54" y="190">follows every page</text>
+    <rect x="12" y="216" width="200" height="84" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="26" y="226" width="20" height="20"/>
+    <text class="t" x="54" y="238">REST client</text>
+    <text class="s" x="54" y="254">GET /v1/inventory/cbom</text>
+    <text class="s" x="54" y="270">one page per request</text>
+    <text class="s" x="54" y="286">(limit, offset)</text>
+    <rect x="252" y="96" width="220" height="132" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="252" y="96" width="220" height="4" fill="#f14611" clip-path="url(#c-kms)"/>
+    <use href="#i-kms" x="352" y="110" width="20" height="20"/>
+    <text class="t" x="362" y="154" text-anchor="middle">KMS</text>
+    <text class="s" x="362" y="170" text-anchor="middle">visible objects only</text>
+    <text class="s" x="362" y="186" text-anchor="middle">quantum-safety verdict</text>
+    <text class="s" x="362" y="202" text-anchor="middle">per asset</text>
+    <text class="s" x="362" y="218" text-anchor="middle">never key material</text>
+    <rect x="512" y="96" width="260" height="132" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="512" y="96" width="260" height="4" fill="#2b8a94" clip-path="url(#c-cbom)"/>
+    <use href="#i-doc" x="632" y="110" width="20" height="20"/>
+    <text class="t" x="642" y="154" text-anchor="middle">CycloneDX 1.6 CBOM</text>
+    <text class="s" x="642" y="170" text-anchor="middle">one cryptographic-asset per</text>
+    <text class="s" x="642" y="186" text-anchor="middle">key and certificate:</text>
+    <text class="s" x="642" y="202" text-anchor="middle">vulnerable, at-risk,</text>
+    <text class="s" x="642" y="218" text-anchor="middle">safe or unknown</text>
+    <rect x="236" y="288" width="160" height="92" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="306" y="298" width="20" height="20"/>
+    <text class="t" x="316" y="338" text-anchor="middle">Database</text>
+    <text class="s" x="316" y="354" text-anchor="middle">keys, certificates,</text>
+    <text class="s" x="316" y="370" text-anchor="middle">grants</text>
+    <rect x="408" y="288" width="160" height="92" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-hsm" x="478" y="298" width="20" height="20"/>
+    <text class="t" x="488" y="338" text-anchor="middle">HSM</text>
+    <text class="s" x="488" y="354" text-anchor="middle">keys shown to HSM</text>
+    <text class="s" x="488" y="370" text-anchor="middle">admins and grantees</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

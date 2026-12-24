@@ -9,6 +9,7 @@ import { ActionResponse } from "../../components/common/ActionResponse";
 import KeyIdInput from "../../components/common/KeyIdInput";
 import type { Dayjs } from "dayjs";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
+import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 
 interface CovercryptMasterKeyFormData {
     specification: string;
@@ -191,6 +192,7 @@ const CovercryptMasterKeyForm: React.FC = () => {
                             </Checkbox>
                         </Form.Item>
                         <ValidityDateFields />
+                        <VendorAttributeFields />
                     </Card>
 
                     <Form.Item>

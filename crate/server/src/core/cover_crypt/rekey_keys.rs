@@ -21,9 +21,13 @@ use cosmian_kms_server_database::reexport::{
 };
 use cosmian_logger::trace;
 
-use super::KMS;
+use super::{KMS, with_indexed_tags};
 use crate::{
-    core::cover_crypt::locate_usk, error::KmsError, kms_bail, middlewares::UserId, result::KResult,
+    core::{cover_crypt::locate_usk, operations::disable_key::ensure_enabled},
+    error::KmsError,
+    kms_bail,
+    middlewares::UserId,
+    result::KResult,
 };
 
 /// KMIP `ReKey` for `CoverCrypt` master keys can be one of these actions:
@@ -263,22 +267,22 @@ async fn import_rekeyed_master_keys(
     mpk: KmipKeyUidObject,
 ) -> KResult<()> {
     let import_request = Import {
+        attributes: with_indexed_tags(kmip_server, &msk.0, msk.1.attributes()?.clone()).await?,
         unique_identifier: UniqueIdentifier::TextString(msk.0),
         object_type: ObjectType::PrivateKey,
         replace_existing: Some(true),
         key_wrap_type: None,
-        attributes: msk.1.attributes()?.clone(),
         object: msk.1,
     };
 
     kmip_server.import(import_request, owner).await?;
 
     let import_request = Import {
+        attributes: with_indexed_tags(kmip_server, &mpk.0, mpk.1.attributes()?.clone()).await?,
         unique_identifier: UniqueIdentifier::TextString(mpk.0),
         object_type: ObjectType::PublicKey,
         replace_existing: Some(true),
         key_wrap_type: None,
-        attributes: mpk.1.attributes()?.clone(),
         object: mpk.1,
     };
 
@@ -298,6 +302,12 @@ async fn update_all_active_usk(
     let res = locate_usk(kmip_server, msk_uid, None, Some(State::Active), owner).await?;
 
     if let Some(uids) = &res {
+        // All-or-nothing: a disabled user key refuses `Get`, so stop before any key is replaced.
+        for usk_uid in uids {
+            if let Some(owm) = kmip_server.database.retrieve_object_arc(usk_uid).await? {
+                ensure_enabled(&owm)?;
+            }
+        }
         let mut handler = UserDecryptionKeysHandler::instantiate(cover_crypt, msk);
         for usk_uid in uids {
             update_usk(&mut handler, usk_uid, kmip_server, owner).await?;
@@ -323,10 +333,17 @@ async fn update_usk(
         object_type: res.object_type,
         replace_existing: Some(true),
         key_wrap_type: None,
-        attributes: usk_obj
-            .attributes()
-            .map_err(|e| KmsError::Kmip21Error(ErrorReason::Attribute_Not_Found, e.to_string()))?
-            .clone(),
+        attributes: with_indexed_tags(
+            kmip_server,
+            usk_uid,
+            usk_obj
+                .attributes()
+                .map_err(|e| {
+                    KmsError::Kmip21Error(ErrorReason::Attribute_Not_Found, e.to_string())
+                })?
+                .clone(),
+        )
+        .await?,
         object: usk_obj,
     };
 

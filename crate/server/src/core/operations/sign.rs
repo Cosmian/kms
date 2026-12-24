@@ -5,13 +5,17 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             kmip_objects::Object,
             kmip_operations::{Sign, SignResponse},
-            kmip_types::{CryptographicParameters, KeyFormatType, UniqueIdentifier},
+            kmip_types::{
+                CryptographicAlgorithm, CryptographicParameters, KeyFormatType, UniqueIdentifier,
+            },
         },
     },
     cosmian_kms_crypto::{
+        CryptoError,
         crypto::{
             elliptic_curves::sign::{ecdsa_sign, eddsa_sign},
             rsa::sign::sign_rsa_with_pkey,
+            signature_scheme::{KeyFamily, SignInput, resolve_signature_scheme},
         },
         openssl::kmip_private_key_to_openssl,
     },
@@ -99,56 +103,120 @@ impl CryptoOpSpec for SignOp {
         uid: &str,
         prefix: &str,
     ) -> KResult<Self::Response> {
-        reject_multi_part_for_oracle(
-            Self::OP_NAME,
-            Part::classify(
-                request.init_indicator,
-                request.final_indicator,
-                request.correlation_value.as_deref(),
-            )?,
-        )?;
-        let lock = kms.crypto_oracles.read().await;
-        let crypto_oracle = lock.get(prefix).ok_or_else(|| {
-            KmsError::InvalidRequest(format!("Sign: unknown crypto oracle prefix: {prefix}"))
-        })?;
-        let (data, input_is_digest): (&[u8], bool) = match (&request.data, &request.digested_data) {
-            (Some(data), None) => (data.as_slice(), false),
-            (None, Some(digested_data)) => (digested_data.as_slice(), true),
-            (Some(_), Some(_)) => {
-                return Err(KmsError::InvalidRequest(
-                    "Sign request must not set both 'data' and 'digested_data' simultaneously"
-                        .to_owned(),
-                ));
-            }
-            (None, None) => {
-                return Err(KmsError::InvalidRequest(
-                    "Sign: no data or digested data provided for oracle signing".to_owned(),
-                ));
-            }
-        };
-        let signature = crypto_oracle
-            .sign(
-                uid,
-                data,
-                request.cryptographic_parameters.as_ref(),
-                input_is_digest,
-            )
-            .await
-            .map_err(|e| {
-                let reason = if matches!(e, InterfaceError::InvalidRequest(_)) {
-                    ErrorReason::Invalid_Field
-                } else {
-                    ErrorReason::Cryptographic_Failure
-                };
-                KmsError::Kmip21Error(reason, format!("Sign: crypto oracle error: {e}"))
-            })?;
-        debug!("user signed data via crypto oracle using: {uid}");
-        Ok(SignResponse {
-            unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
-            signature_data: Some(signature),
-            correlation_value: None,
-        })
+        sign_with_oracle(
+            kms,
+            request,
+            request.cryptographic_parameters.as_ref(),
+            uid,
+            prefix,
+        )
+        .await
     }
+
+    /// Request parameters override, stored attributes fill the missing ones (as locally).
+    async fn execute_oracle_with_object(
+        kms: &KMS,
+        request: &Self::Request,
+        owm: &ObjectWithMetadata,
+        prefix: &str,
+    ) -> KResult<Self::Response> {
+        let params = CryptographicParameters::merged_with_object(
+            request.cryptographic_parameters.clone(),
+            owm.object(),
+        );
+        reject_contradictory_oracle_scheme(
+            owm,
+            &params,
+            request.digested_data.as_ref().map(Vec::len),
+        )?;
+        sign_with_oracle(kms, request, Some(&params), owm.id(), prefix).await
+    }
+}
+
+/// Refuse on the crypto oracle path the contradictory signature parameters the software path
+/// refuses, with the same `Bad_Cryptographic_Parameters` reason. Unsupported algorithms are
+/// left to the oracle, which reports them itself.
+pub(super) fn reject_contradictory_oracle_scheme(
+    owm: &ObjectWithMetadata,
+    params: &CryptographicParameters,
+    digest_len: Option<usize>,
+) -> KResult<()> {
+    let family = match owm.resolve_key_algorithm() {
+        Some(CryptographicAlgorithm::RSA) => KeyFamily::Rsa,
+        // EC private keys converted from OpenSSL carry `ECDH`.
+        Some(
+            CryptographicAlgorithm::EC
+            | CryptographicAlgorithm::ECDSA
+            | CryptographicAlgorithm::ECDH,
+        ) => KeyFamily::Ec,
+        _ => return Ok(()),
+    };
+    // With no scheme parameter at all the oracle keeps its own per-key defaults.
+    if params.digital_signature_algorithm.is_none()
+        && params.padding_method.is_none()
+        && params.hashing_algorithm.is_none()
+    {
+        return Ok(());
+    }
+    let input = digest_len.map_or(SignInput::Raw, |len| SignInput::Digested { len });
+    match resolve_signature_scheme(params, family, input) {
+        Err(e @ CryptoError::BadCryptographicParameters(_)) => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Sign `request`'s data on the crypto oracle owning `prefix`, with `params`.
+async fn sign_with_oracle(
+    kms: &KMS,
+    request: &Sign,
+    params: Option<&CryptographicParameters>,
+    uid: &str,
+    prefix: &str,
+) -> KResult<SignResponse> {
+    reject_multi_part_for_oracle(
+        SignOp::OP_NAME,
+        Part::classify(
+            request.init_indicator,
+            request.final_indicator,
+            request.correlation_value.as_deref(),
+        )?,
+    )?;
+    let lock = kms.crypto_oracles.read().await;
+    let crypto_oracle = lock.get(prefix).ok_or_else(|| {
+        KmsError::InvalidRequest(format!("Sign: unknown crypto oracle prefix: {prefix}"))
+    })?;
+    let (data, input_is_digest): (&[u8], bool) = match (&request.data, &request.digested_data) {
+        (Some(data), None) => (data.as_slice(), false),
+        (None, Some(digested_data)) => (digested_data.as_slice(), true),
+        (Some(_), Some(_)) => {
+            return Err(KmsError::InvalidRequest(
+                "Sign request must not set both 'data' and 'digested_data' simultaneously"
+                    .to_owned(),
+            ));
+        }
+        (None, None) => {
+            return Err(KmsError::InvalidRequest(
+                "Sign: no data or digested data provided for oracle signing".to_owned(),
+            ));
+        }
+    };
+    let signature = crypto_oracle
+        .sign(uid, data, params, input_is_digest)
+        .await
+        .map_err(|e| {
+            let reason = if matches!(e, InterfaceError::InvalidRequest(_)) {
+                ErrorReason::Invalid_Field
+            } else {
+                ErrorReason::Cryptographic_Failure
+            };
+            KmsError::Kmip21Error(reason, format!("Sign: crypto oracle error: {e}"))
+        })?;
+    debug!("user signed data via crypto oracle using: {uid}");
+    Ok(SignResponse {
+        unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
+        signature_data: Some(signature),
+        correlation_value: None,
+    })
 }
 
 pub(crate) async fn sign(kms: &KMS, request: Sign, user: &UserId) -> KResult<SignResponse> {
@@ -303,16 +371,13 @@ fn sign_message(owm: &ObjectWithMetadata, request: &Sign) -> KResult<Vec<u8>> {
 
     // Resolve effective cryptographic parameters: request overrides, stored attributes fill missing
     let effective = Sign {
-        unique_identifier: None,
         cryptographic_parameters: Some(CryptographicParameters::merged_with_object(
             request.cryptographic_parameters.clone(),
             owm.object(),
         )),
         data: request.data.clone(),
         digested_data: request.digested_data.clone(),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
     sign_with_pkey(&effective, &private_key)
 }
@@ -330,4 +395,83 @@ fn sign_with_pkey(request: &Sign, private_key: &PKey<Private>) -> KResult<Vec<u8
         }
     };
     Ok(signature)
+}
+
+#[cfg(test)]
+mod tests {
+    use cosmian_kms_server_database::reexport::{
+        cosmian_kmip::{
+            kmip_0::kmip_types::{HashingAlgorithm, PaddingMethod, State},
+            kmip_2_1::{kmip_attributes::Attributes, kmip_types::DigitalSignatureAlgorithm},
+        },
+        cosmian_kms_crypto::openssl::openssl_private_key_to_kmip,
+    };
+    use openssl::{
+        ec::{EcGroup, EcKey},
+        nid::Nid,
+        rsa::Rsa,
+    };
+
+    use super::*;
+
+    fn owm(algorithm: CryptographicAlgorithm) -> ObjectWithMetadata {
+        let key = if algorithm == CryptographicAlgorithm::RSA {
+            PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap()
+        } else {
+            let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+            PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap()
+        };
+        ObjectWithMetadata::new(
+            "hsm::0::key".to_owned(),
+            openssl_private_key_to_kmip(&key, KeyFormatType::PKCS8, None).unwrap(),
+            "owner",
+            State::Active,
+            Attributes::default(),
+        )
+    }
+
+    fn is_bad(result: &KResult<()>) -> bool {
+        matches!(
+            result,
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Bad_Cryptographic_Parameters,
+                _
+            ))
+        )
+    }
+
+    /// The oracle path refuses the contradictions the software path refuses, and leaves
+    /// consistent, empty or merely unsupported parameters to the oracle.
+    #[test]
+    fn oracle_scheme_contradictions_are_bad_cryptographic_parameters() {
+        let rsa = owm(CryptographicAlgorithm::RSA);
+        let pss_with_pkcs1 = CryptographicParameters {
+            padding_method: Some(PaddingMethod::PSS),
+            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::SHA256WithRSAEncryption),
+            ..Default::default()
+        };
+        assert!(is_bad(&reject_contradictory_oracle_scheme(
+            &rsa,
+            &pss_with_pkcs1,
+            None
+        )));
+        let sha384 = CryptographicParameters {
+            hashing_algorithm: Some(HashingAlgorithm::SHA384),
+            ..Default::default()
+        };
+        assert!(is_bad(&reject_contradictory_oracle_scheme(
+            &owm(CryptographicAlgorithm::EC),
+            &sha384,
+            Some(32)
+        )));
+        reject_contradictory_oracle_scheme(&rsa, &sha384, Some(48)).unwrap();
+        reject_contradictory_oracle_scheme(&rsa, &CryptographicParameters::default(), Some(33))
+            .unwrap();
+        // An RSA key asked for ECDSA is the oracle's error (Invalid_Field), not ours.
+        let ecdsa = CryptographicParameters {
+            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
+            ..Default::default()
+        };
+        reject_contradictory_oracle_scheme(&rsa, &ecdsa, None).unwrap();
+    }
 }

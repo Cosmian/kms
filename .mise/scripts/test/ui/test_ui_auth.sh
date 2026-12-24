@@ -125,7 +125,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # Copy complete fixtures; only existing scalar values vary at runtime.
-cp "${REPO_ROOT}/test_data/configs/auth_verifier/ui_auth.toml" "${AUTH_CONF_FILE}"
+cp "${REPO_ROOT}/test_configs/auth_verifier/ui_auth.toml" "${AUTH_CONF_FILE}"
 set_toml_value "${AUTH_CONF_FILE}" host_port "${AUTH_PORT}"
 
 # ── 3. Authentication Verifier — start with pre-built binary ─────────────────
@@ -180,7 +180,7 @@ curl -ksSf --max-time 10 -o /dev/null -b "${ADMIN_COOKIES}" \
   "${AUTH_URL}/realms/kms/userpass"
 
 # Serve the UI on the API origin so the login session cookie is same-origin.
-cp "${REPO_ROOT}/test_data/configs/server/auth/ui_auth.toml" "${KMS_CONF_FILE}"
+cp "${REPO_ROOT}/test_configs/server/auth/ui_auth.toml" "${KMS_CONF_FILE}"
 set_toml_value "${KMS_CONF_FILE}" kms_public_url "\"http://localhost:${KMS_PORT}\""
 set_toml_value "${KMS_CONF_FILE}" port "${KMS_PORT}"
 set_toml_value "${KMS_CONF_FILE}" sqlite_path "\"${KMS_SQLITE_DIR}\""

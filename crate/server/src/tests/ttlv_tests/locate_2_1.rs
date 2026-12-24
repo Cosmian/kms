@@ -79,11 +79,8 @@ pub(super) fn locate_symmetric_keys(
                 ephemeral: None,
                 unique_batch_item_id: Some(b"12345".to_vec()),
                 request_payload: Operation::Locate(Box::new(Locate {
-                    maximum_items: None,
-                    offset_items: None,
-                    storage_status_mask: None,
-                    object_group_member: None,
                     attributes: attributes.into(),
+                    ..Default::default()
                 })),
                 message_extension: None,
             },

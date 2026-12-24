@@ -151,7 +151,7 @@ test runs execute concurrently on the same machine.
 
 ```bash
 # The DOCKER_IMAGE_NAME variable selects the image under test
-DOCKER_IMAGE_NAME=cosmian-kms:5.26.0-fips mise run test:pkg:docker --variant fips
+DOCKER_IMAGE_NAME=cosmian-kms:<VERSION>-fips mise run test:pkg:docker --variant fips
 
 # CI sets it to the GHCR arch-specific tag, e.g.:
 # DOCKER_IMAGE_NAME=ghcr.io/cosmian/kms-fips:fix-branch-amd64
@@ -176,10 +176,9 @@ DOCKER_IMAGE_NAME=cosmian-kms:5.26.0-fips mise run test:pkg:docker --variant fip
 The root `docker-compose.yml` is the **single place** where third-party test images and their versions are
 defined (databases, OpenBao/Vault, SIEM/observability stacks, Keycloak, nginx, busybox, curl, …).
 
-- A service that compose actually starts keeps its own `image:` there. An image only started through
-  `docker run`/`docker pull`, or referenced from another compose file or a Kubernetes manifest, is declared
-  as an image-only service in the `images` profile at the end of the file (`image:` and `profiles: [images]`,
-  nothing else; compose never starts it).
+- A service that compose actually starts keeps its own `image:` there. Services used by test scripts that only talk to each other or expose published ports to the host belong in the root `docker-compose.yml` under a dedicated profile with healthchecks and ephemeral loopback ports (`127.0.0.1::<port>`): `monitoring-test` (`otel-collector`, `victoria-metrics`, `grafana`), `siem-rsyslog` (`rsyslog`), `audit-opensearch` (`opensearch`), `audit-splunk` (`splunk`), and `secret-vault` (`vault`). Start them from scripts with an isolated `COMPOSE_PROJECT_NAME=kms-<test>-$$`, `docker compose --profile <name> up -d --wait <service...>` (naming the services so unprofiled DB services are not started), `docker compose port`, `docker compose logs` on failure, and `docker compose down -v --remove-orphans` in the cleanup trap.
+- Keep `docker compose --profile '*' config -q` valid with no test environment variables set (never use `${VAR:?}` in the root file, because `compose_image` parses the full config).
+- An image only started through `docker run`/`docker pull` (for example containers that must call back into a loopback-bound KMS on the host, or one-shot tools), or referenced from another compose file or a Kubernetes manifest, is declared as an image-only service in the `images` profile at the end of the file (`image:` and `profiles: [images]`, nothing else; compose never starts it).
 - Scripts read an image with `compose_image <service>` (`.mise/lib/common.sh`). Never write a literal
   `repo/name:tag` in a script, a task, a heredoc manifest or another compose file. Bump a version in the root
   file only.

@@ -155,8 +155,9 @@ certificate), or unauthenticated (for local dev/test only).
 | Key not found in KMS | `NTE_BAD_KEYSET` (`0x80090016`) |
 | Algorithm not in supported list | `NTE_BAD_ALGID` (`0x80090008`) |
 | Export requested on non-exportable key | `NTE_PERM` (`0x80090010`) |
+| Export of a revoked (Deactivated or Compromised) key | `NTE_FAIL` (`0x80090020`) |
 | Output buffer too small | `NTE_BUFFER_TOO_SMALL` (`0x80090028`) |
-| Any KMS REST error | `NTE_FAIL` (`0x8009002A`) |
+| Any KMS REST error | `NTE_FAIL` (`0x80090020`) |
 
 ---
 
@@ -188,7 +189,7 @@ alongside `ckms.exe`. Download and run the installer for your platform:
 ```powershell
 # Download the CLI installer (adjust the version number as needed)
 Invoke-WebRequest `
-    -Uri "https://package.cosmian.com/kms/5.30.0/windows/x86_64/non-fips/static-openssl/cosmian-kms-cli-non-fips-static-openssl_5.30.0_x86_64.exe" `
+    -Uri "https://package.cosmian.com/kms/5.31.0/windows/x86_64/non-fips/static-openssl/cosmian-kms-cli-non-fips-static-openssl_5.31.0_x86_64.exe" `
     -OutFile "$env:TEMP\cosmian-kms-cli.exe"
 
 # Run the installer (accepts the default installation directory)
@@ -245,7 +246,7 @@ Loading DLL: C:\Users\<user>\AppData\Local\Cosmian KMS CLI\cosmian_cng.dll
 All 15 verification step(s) PASSED.
 ```
 
-If any step shows `[FAIL]` with `NTE_FAIL (0x8009002A)`, the DLL cannot reach
+If any step shows `[FAIL]` with `NTE_FAIL (0x80090020)`, the DLL cannot reach
 the KMS server — check `ckms.toml` and network connectivity before proceeding.
 
 ### 4. Register the KSP (requires Administrator)
@@ -376,6 +377,8 @@ ckms locate --tag "cng-ksp::my-key"
   export policy is read from the KMS attributes and fails closed: private-key export
   (`NCryptExportKey` with a private blob type) returns `NTE_PERM` unless the KMS key is
   explicitly `Extractable=true` and neither `Sensitive` nor `NeverExtractable` is set.
+- `NCryptExportKey` refuses a revoked (Deactivated or Compromised) key, public or private,
+  although KMIP Get still returns a Deactivated key.
 - Use mTLS or bearer-token authentication in `ckms.toml` for production deployments.
 - Run `ckms cng register` as Administrator. The DLL path stored in the registry
   is read by the Windows LSASS process — only trusted, signed DLLs should be

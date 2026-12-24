@@ -20,9 +20,10 @@ use cosmian_logger::{debug, trace};
 const SECS_PER_DAY_MINUS_ONE: i64 = SECS_PER_DAY - 1;
 
 use super::policy::{
-    apply_hsm_validity_date, apply_kmip_tag_edit, check_grant, check_read_only,
-    check_rotation_attribute, check_sql_rotate_name, check_vendor_attribute, parse_kmip_user_tags,
-    read_only_error, validity_date_attribute,
+    apply_hsm_validity_date, apply_kmip_tag_edit, chacha20_iv_length_pin,
+    check_chacha20_iv_length_unchanged, check_deactivation_date_state, check_grant,
+    check_read_only, check_rotation_attribute, check_sql_rotate_name, check_vendor_attribute,
+    parse_kmip_user_tags, read_only_error, validity_date_attribute,
 };
 use crate::{
     core::{
@@ -202,8 +203,11 @@ pub(crate) async fn set_attribute(
         ));
     }
 
+    check_deactivation_date_state("SetAttribute", &request.new_attribute, owm.state())?;
+
     let validity_attribute = validity_date_attribute(&request.new_attribute);
     let (id, mut object, mut attributes) = owm.into_parts();
+    let iv_length_pin = chacha20_iv_length_pin(&object, &attributes);
     // Check if the attribute is allowed to be set
     with_common_simple_attributes! {
         match_set_attribute! { "SetAttribute", request.new_attribute, attributes, }
@@ -265,6 +269,7 @@ pub(crate) async fn set_attribute(
         }
     }
 
+    check_chacha20_iv_length_unchanged(iv_length_pin, &object, &attributes)?;
     attributes.last_change_date = Some(time_normalize()?);
 
     // For SQL keys: initialise keyset metadata when rotate_name is first set.

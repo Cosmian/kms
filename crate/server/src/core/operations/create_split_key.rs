@@ -21,8 +21,10 @@ use zeroize::Zeroizing;
 
 use crate::{
     core::{
-        KMS, operations::export_get::check_extractable_and_sensitive,
-        retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
+        KMS,
+        operations::{disable_key::ensure_enabled, export_get::check_extractable_and_sensitive},
+        retrieve_object_utils::retrieve_object_for_operation,
+        uid_utils::ObjectHandle,
         wrapping::wrap_and_cache,
     },
     error::KmsError,
@@ -325,6 +327,9 @@ pub(crate) async fn create_split_key(
     } else {
         None
     };
+    if let Some(owm) = &wrap_owm {
+        ensure_enabled(owm)?;
+    }
     let wrap_object = match &wrap_owm {
         Some(owm) => Some(kms.get_unwrapped(owm.id(), owm.object(), user).await?),
         None => None,
@@ -399,8 +404,9 @@ pub(crate) async fn create_split_key(
 
         // Build attributes for the share object — include crypto metadata so
         // GetAttributes and the WebUI Locate table can display algorithm / length / format.
-        // `sensitive = true` ensures Get/Export of a share require explicit key-wrapping
-        // (same protection as any other raw key material — CWE-312).
+        // `sensitive` defaults to true so Get/Export of a share require explicit key-wrapping
+        // (same protection as any other raw key material — CWE-312); a client-supplied
+        // value (KMIP 2.1 §4.55: "Initially set by: Client or Server") is honored.
         // KMIP 2.1 §4.57 / §6.1.10: a requested future Activation Date leaves the share Pre-Active.
         let activation_date = requested_attrs.activation_date.unwrap_or(now);
         let state = if activation_date > now {
@@ -424,7 +430,7 @@ pub(crate) async fn create_split_key(
                 .ok()
                 .and_then(|kb| kb.cryptographic_length),
             key_format_type: Some(KeyFormatType::Opaque),
-            sensitive: Some(true),
+            sensitive: requested_attrs.sensitive.or(Some(true)),
             ..Attributes::default()
         };
         let mut share_attrs = share_attrs;
@@ -869,6 +875,196 @@ mod tests {
         Ok(())
     }
 
+    /// KMIP 2.1 §4.55: Sensitive is "Initially set by: Client or Server"; a client value on
+    /// Create Split Key must reach the shares instead of being overridden by the server default.
+    #[tokio::test]
+    async fn split_key_shares_honor_client_sensitive() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::{
+            Create, GetAttributes,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("split-sensitive@example.com");
+        for requested in [None, Some(false), Some(true)] {
+            // A source key can be split only once.
+            let source = kms
+                .create(
+                    Create {
+                        object_type: ObjectType::SymmetricKey,
+                        attributes: Attributes {
+                            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                            cryptographic_length: Some(256),
+                            ..Attributes::default()
+                        },
+                        protection_storage_masks: None,
+                    },
+                    &user,
+                )
+                .await?;
+            let shares = kms
+                .create_split_key(
+                    CreateSplitKey {
+                        object_type: ObjectType::SplitKey,
+                        unique_identifier: Some(source.unique_identifier.clone()),
+                        split_key_parts: 2,
+                        split_key_threshold: 2,
+                        split_key_method: SplitKeyMethod::XOR,
+                        attributes: Some(Attributes {
+                            sensitive: requested,
+                            ..Attributes::default()
+                        }),
+                        prime_field_size: None,
+                        protection_storage_masks: None,
+                    },
+                    &user,
+                )
+                .await?
+                .unique_identifier;
+            for share in shares {
+                let attributes = kms
+                    .get_attributes(
+                        GetAttributes {
+                            unique_identifier: Some(share),
+                            attribute_reference: None,
+                        },
+                        &user,
+                    )
+                    .await?
+                    .attributes;
+                // Unrequested: the secure server default (shares need wrapping).
+                if attributes.sensitive != requested.or(Some(true)) {
+                    return Err(KmsError::Default(format!(
+                        "requested {requested:?}, share has {:?}",
+                        attributes.sensitive
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// KMIP 2.1 §4.55: a Sensitive share cannot be retrieved "unless it is wrapped by another
+    /// key": a Get wrapped by an AES key succeeds and unwraps to the stored share bytes.
+    #[tokio::test]
+    async fn create_split_key_share_wrapped_get() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::{
+            cosmian_kmip::{
+                kmip_0::kmip_types::BlockCipherMode,
+                kmip_2_1::{
+                    extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+                    kmip_data_structures::KeyWrappingSpecification,
+                    kmip_operations::Get,
+                    kmip_types::{
+                        CryptographicParameters, EncodingOption, EncryptionKeyInformation,
+                        WrappingMethod,
+                    },
+                    requests::symmetric_key_create_request,
+                },
+            },
+            cosmian_kms_crypto::crypto::symmetric::rfc5649::rfc5649_unwrap,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("split-wrapped-get@example.com");
+        let aes = || {
+            symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )
+        };
+        let source = kms.create(aes()?, &user).await?.unique_identifier;
+        let kek = kms.create(aes()?, &user).await?.unique_identifier;
+        let shares = kms
+            .create_split_key(
+                CreateSplitKey {
+                    object_type: ObjectType::SplitKey,
+                    unique_identifier: Some(source),
+                    split_key_parts: 3,
+                    split_key_threshold: 3,
+                    split_key_method: SplitKeyMethod::XOR,
+                    attributes: None,
+                    prime_field_size: None,
+                    protection_storage_masks: None,
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier;
+        let share = shares
+            .first()
+            .ok_or_else(|| KmsError::Default("no share".to_owned()))?;
+        let stored_bytes = |uid: String| {
+            let kms = kms.clone();
+            async move {
+                let owm = kms
+                    .database
+                    .retrieve_object(&uid)
+                    .await?
+                    .ok_or(KmsError::ItemNotFound(uid))?;
+                Ok::<_, KmsError>(owm.object().key_block()?.key_bytes()?)
+            }
+        };
+
+        // without a wrapping specification the sensitive share stays refused
+        let plain = kms
+            .get(
+                Get {
+                    unique_identifier: Some(share.clone()),
+                    ..Get::default()
+                },
+                &user,
+            )
+            .await;
+        if !matches!(plain, Err(KmsError::Kmip21Error(ErrorReason::Sensitive, _))) {
+            return Err(KmsError::Default(format!(
+                "an unwrapped Get of a sensitive share must be refused: {plain:?}"
+            )));
+        }
+
+        let wrapped = kms
+            .get(
+                Get {
+                    unique_identifier: Some(share.clone()),
+                    key_wrapping_specification: Some(KeyWrappingSpecification {
+                        wrapping_method: WrappingMethod::Encrypt,
+                        encryption_key_information: Some(EncryptionKeyInformation {
+                            unique_identifier: kek.clone(),
+                            cryptographic_parameters: Some(CryptographicParameters {
+                                block_cipher_mode: Some(BlockCipherMode::AESKeyWrapPadding),
+                                ..CryptographicParameters::default()
+                            }),
+                        }),
+                        encoding_option: Some(EncodingOption::NoEncoding),
+                        ..KeyWrappingSpecification::default()
+                    }),
+                    ..Get::default()
+                },
+                &user,
+            )
+            .await?
+            .object;
+        let key_block = wrapped.key_block()?;
+        if key_block.key_wrapping_data.is_none() {
+            return Err(KmsError::Default("the share is not wrapped".to_owned()));
+        }
+        let Some(KeyValue::ByteString(wrapped_bytes)) = &key_block.key_value else {
+            return Err(KmsError::Default("no wrapped byte string".to_owned()));
+        };
+        let kek_bytes = stored_bytes(kek.to_string()).await?;
+        let unwrapped = rfc5649_unwrap(wrapped_bytes, &kek_bytes)?;
+        if *unwrapped != *stored_bytes(share.to_string()).await? {
+            return Err(KmsError::Default(
+                "the unwrapped share differs from the stored one".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Issue #1490: a Sensitive or non-extractable key must not be split (the shares hold its
     /// plaintext); an ordinary key still splits, joins and returns the original bytes.
     #[tokio::test]
@@ -1027,43 +1223,6 @@ mod tests {
         let share_uid = format!("{actual_stored_uid}#1");
         assert!(share_uid.starts_with(actual_stored_uid));
         assert!(!share_uid.starts_with(request_identifier));
-    }
-
-    /// Verify that `JoinSplitKey` only reuses the source key UID for ceremony splits.
-    ///
-    /// - Ceremony splits: source key destroyed → UID from first share is safe to reuse
-    /// - Generic splits: source key still exists → use a fresh UUID to avoid collision
-    #[test]
-    fn test_join_split_key_uid_derivation() {
-        let ceremony_share_uid = "ceremony-key-2026#1".to_owned();
-        let derived = ceremony_share_uid
-            .rfind('#')
-            .map(|pos| ceremony_share_uid[..pos].to_owned());
-        assert_eq!(derived, Some("ceremony-key-2026".to_owned()));
-
-        // UUID-style share UIDs (no `#`) fall back to a new UUID — verify rfind returns None.
-        let uuid_share = "550e8400-e29b-41d4-a716-446655440000".to_owned();
-        assert!(uuid_share.rfind('#').is_none());
-
-        // For generic (non-ceremony) splits, the source key still exists.
-        // Using the derived UID would cause "already exists". The production code
-        // uses a fresh UUID for generic splits (all_ceremony_tagged = false).
-        // This test just verifies the derivation logic is correct for ceremony splits.
-        let is_ceremony = true;
-        let generic = false;
-        let first = "my-key#1".to_owned();
-        let ceremony_uid = if is_ceremony {
-            first.rfind('#').map(|pos| first[..pos].to_owned())
-        } else {
-            None
-        };
-        assert_eq!(ceremony_uid, Some("my-key".to_owned()));
-        let generic_uid: Option<String> = if generic {
-            first.rfind('#').map(|pos| first[..pos].to_owned())
-        } else {
-            None
-        };
-        assert!(generic_uid.is_none());
     }
 
     /// An oversized imported object is refused before any share is allocated or stored.

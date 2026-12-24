@@ -53,10 +53,10 @@ pub(crate) async fn stamp_aws_xks_tag(
     uid: &str,
 ) -> crate::result::KResult<bool> {
     let mut added = false;
-    kms.update_tags(uid, |tags| {
+    Box::pin(kms.update_tags(uid, |tags| {
         added = tags.insert(AWS_XKS_SYSTEM_TAG.to_owned());
         added
-    })
+    }))
     .await?;
     Ok(added)
 }

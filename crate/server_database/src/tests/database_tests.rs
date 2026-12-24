@@ -1149,6 +1149,56 @@ fn check_found(
     Ok(())
 }
 
+/// The administrator listing (`find_all`) filters on the stored tag set, not on the JSON tag
+/// copy in the attributes, which can be stale.
+///
+/// Guards: Cosmian/kms#1632
+pub(super) async fn find_all_uses_stored_tags_test<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    let owner = UserId::from("find_all_stored_tags_owner");
+    // Tags unique to this run, so that objects left by other tests never match.
+    let run = Uuid::new_v4();
+    let (stored, stale) = (format!("stored-{run}"), format!("stale-{run}"));
+    let mut bytes = vec![0_u8; 32];
+    KmsRng::new().seeded_csrng()?.fill_bytes(&mut bytes);
+    let key = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        bytes.as_slice(),
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| DbError::ServerError(e.to_string()))?;
+    let mut attributes = key.attributes()?.clone();
+    attributes.set_tags(VENDOR_ID_COSMIAN, [&stale])?;
+    let uid = Uuid::new_v4().to_string();
+    db.create(
+        Some(uid.clone()),
+        &owner,
+        &key,
+        &attributes,
+        &HashSet::from([stored.clone()]),
+    )
+    .await?;
+
+    let search = |tag: &String| -> DbResult<Attributes> {
+        let mut attributes = Attributes::default();
+        attributes.set_tags(VENDOR_ID_COSMIAN, [tag])?;
+        Ok(attributes)
+    };
+    let rows = db
+        .find_all(Some(&search(&stored)?), None, VENDOR_ID_COSMIAN)
+        .await?;
+    check_found("find_all, stored tag", &rows, &[&uid])?;
+    let rows = db
+        .find_all(Some(&search(&stale)?), None, VENDOR_ID_COSMIAN)
+        .await?;
+    check_found("find_all, stale copy", &rows, &[])?;
+
+    db.delete(&uid).await?;
+    Ok(())
+}
+
 /// Verify the Locate listing queries (`find_with_options` /
 /// `find_all_with_options`):
 /// - a tag search returns the objects carrying *all* the searched tags, once each;
@@ -1679,7 +1729,8 @@ pub(super) async fn gcm_invocations_test<DB: ObjectsStore>(db: &DB) -> DbResult<
 }
 
 /// Counters left behind by a KMS that was downgraded and deleted keys are purged at the next
-/// startup, so a reused UID does not inherit a stale count; counters of live objects survive.
+/// startup, so a reused UID does not inherit a stale count; counters of live objects and of HSM
+/// keys (which have no object row) survive.
 pub(super) async fn gcm_invocations_orphan_purge_test<DB, F, Fut>(
     db: &DB,
     reopen: F,
@@ -1710,6 +1761,8 @@ where
     let orphan_uid = Uuid::new_v4().to_string();
     assert_eq!(db.reserve_gcm_invocations(&orphan_uid, 5).await?, Some(5));
     assert_eq!(db.reserve_gcm_invocations(&live_uid, 5).await?, Some(5));
+    let hsm_uid = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    assert_eq!(db.reserve_gcm_invocations(&hsm_uid, 7).await?, Some(7));
 
     let reopened = reopen().await?;
     assert_eq!(
@@ -1720,7 +1773,120 @@ where
         reopened.reserve_gcm_invocations(&live_uid, 0).await?,
         Some(5)
     );
+    assert_eq!(
+        reopened.reserve_gcm_invocations(&hsm_uid, 0).await?,
+        Some(7)
+    );
     reopened.delete(&live_uid).await?;
+    reopened.delete_gcm_invocations(&hsm_uid).await?;
+    Ok(())
+}
+
+/// A NIST800-108-C derivation tuple is reserved once, atomically, and forever: a second or
+/// concurrent reservation of the same tuple fails, any other tuple succeeds, the highest counter
+/// is tracked per keyset, label and length, and the reservations survive the deletion of objects
+/// and the startup purges.
+pub(super) async fn derivation_reservations_test<DB, F, Fut>(db: &DB, reopen: F) -> DbResult<()>
+where
+    DB: ObjectsStore,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = DbResult<DB>>,
+{
+    log_init(None);
+    let keyset = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    let master = format!("{keyset}@2");
+    let label = "a".repeat(64);
+    let other_label = "b".repeat(64);
+
+    assert_eq!(db.max_derivation_counter(&keyset, &label, 256).await?, None);
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 5)
+            .await?
+    );
+    assert!(
+        !db.reserve_derivation(&master, &keyset, &label, 256, 5)
+            .await?,
+        "a reserved tuple must not be reserved again"
+    );
+    let (a, b) = tokio::join!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 6),
+        db.reserve_derivation(&master, &keyset, &label, 256, 6),
+    );
+    assert!(a? ^ b?, "exactly one concurrent reservation must win");
+    // any other counter, length, label or master key generation is another tuple
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 3)
+            .await?
+    );
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 128, 5)
+            .await?
+    );
+    assert!(
+        db.reserve_derivation(&master, &keyset, &other_label, 256, 9)
+            .await?
+    );
+    assert!(
+        db.reserve_derivation(&format!("{keyset}@1"), &keyset, &label, 256, 7)
+            .await?
+    );
+
+    // the highest counter per keyset, label and length, over every generation
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &label, 256).await?,
+        Some(7)
+    );
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &label, 128).await?,
+        Some(5)
+    );
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &other_label, 256)
+            .await?,
+        Some(9)
+    );
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &other_label, 128)
+            .await?,
+        None
+    );
+
+    // deleting the object that holds a derived key, then the startup purges, keep the tuple
+    let key = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &[7_u8; 32],
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )?;
+    let derived_uid = Uuid::new_v4().to_string();
+    db.create(
+        Some(derived_uid.clone()),
+        &UserId::from("derivation_owner"),
+        &key,
+        key.attributes()?,
+        &HashSet::new(),
+    )
+    .await?;
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 8)
+            .await?
+    );
+    db.delete(&derived_uid).await?;
+    let reopened = reopen().await?;
+    assert!(
+        !reopened
+            .reserve_derivation(&master, &keyset, &label, 256, 8)
+            .await?,
+        "a reservation must outlive the derived key and the startup purges"
+    );
+    assert_eq!(
+        reopened
+            .max_derivation_counter(&keyset, &label, 256)
+            .await?,
+        Some(8)
+    );
     Ok(())
 }
 

@@ -46,6 +46,25 @@ pub fn get_default_rolling_log_dir() -> PathBuf {
 /// File name prefix of the rolling log files when `rolling_log_name` is not set.
 const DEFAULT_ROLLING_LOG_NAME: &str = "kms";
 
+/// Daily files kept when `rolling_log_max_files` is not set (about one month).
+const DEFAULT_ROLLING_LOG_MAX_FILES: u32 = 30;
+
+/// Create the rolling log directory tree, `0750` on Unix: the log lines carry user identities,
+/// client addresses and object UIDs, so other local users must not traverse it. An existing
+/// directory (for instance the systemd `LogsDirectory`) keeps the mode its owner gave it.
+/// # Errors
+/// If the directory cannot be created.
+pub fn create_rolling_log_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o750);
+    }
+    builder.create(dir)
+}
+
 impl LoggingConfig {
     /// Directory and file name prefix of the rolling log files, or `None` when file logging is
     /// disabled with an empty `rolling_log_dir`. File logging is on by default so that the logs
@@ -65,6 +84,18 @@ impl LoggingConfig {
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| DEFAULT_ROLLING_LOG_NAME.to_owned());
         Some((dir, name))
+    }
+
+    /// Number of newest daily log files kept, or `None` to keep them all (`rolling_log_max_files = 0`).
+    #[must_use]
+    pub fn rolling_log_retention(&self) -> Option<usize> {
+        match self
+            .rolling_log_max_files
+            .unwrap_or(DEFAULT_ROLLING_LOG_MAX_FILES)
+        {
+            0 => None,
+            n => usize::try_from(n).ok(),
+        }
     }
 }
 
@@ -122,6 +153,11 @@ pub struct LoggingConfig {
     /// Defaults to `kms` if not set.
     #[clap(long, env("KMS_ROLLING_LOG_NAME"), verbatim_doc_comment)]
     pub rolling_log_name: Option<String>,
+
+    /// The number of daily rolling log files to keep; older ones are deleted at start-up and
+    /// then hourly. Defaults to 30. `0` keeps every file (the disk usage is then unbounded).
+    #[clap(long, env("KMS_ROLLING_LOG_MAX_FILES"), verbatim_doc_comment)]
+    pub rolling_log_max_files: Option<u32>,
 
     /// Enable metering in addition to tracing when telemetry is enabled
     #[clap(long, env("KMS_ENABLE_METERING"), default_value = "false")]
@@ -212,6 +248,34 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(from_toml.logging.rolling_log_target(), None);
+    }
+
+    #[test]
+    fn log_retention_defaults_to_thirty_and_zero_keeps_everything() {
+        let retention = |max| {
+            LoggingConfig {
+                rolling_log_max_files: max,
+                ..LoggingConfig::default()
+            }
+            .rolling_log_retention()
+        };
+        assert_eq!(retention(None), Some(30));
+        assert_eq!(retention(Some(7)), Some(7));
+        assert_eq!(retention(Some(0)), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rolling_log_dir_is_created_without_world_access() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("a/b");
+        create_rolling_log_dir(&dir).unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir) & 0o007, 0);
+        assert_eq!(mode(dir.parent().unwrap()) & 0o007, 0);
+        // idempotent on an existing directory
+        create_rolling_log_dir(&dir).unwrap();
     }
 
     #[cfg(target_os = "windows")]

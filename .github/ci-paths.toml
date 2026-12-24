@@ -30,7 +30,7 @@ full = '''
 | ^\.cargo/config\.toml$
 | ^\.config/
 | ^crate/crypto/(build\.rs|openssl_versions\.json)$
-| ^(test_data|\.github/reusable_scripts)$
+| ^(test_data|\.github/reusable_scripts)$ | ^test_vectors/ | ^test_configs/
 '''
 
 # Changed files that legitimately trigger nothing (docs, packaging, release, ungated jobs' inputs).
@@ -103,7 +103,7 @@ rust_build = '''
   ^crate/(?!.*\.md$)
 | ^kmip$
 | ^documentation/docs/google_cse/test_wrapped_private_key$
-| ^test_data$
+| ^test_data$ | ^test_vectors/ | ^test_configs/
 | ^pkg/kms\.toml$
 | ^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml)$
 | ^\.cargo/config\.toml$
@@ -237,6 +237,19 @@ variants = ["fips", "non-fips"]
 events = ["schedule", "tag", "workflow_dispatch"]
 timeout = 300
 
+[units."db:backup-restore"]
+# Backup, wipe, restore and verify per backend: sqlite, PostgreSQL (base backup + WAL PITR), PostgreSQL with pgBackRest,
+# MySQL (dump + binlog PITR), 2-node Galera (XtraBackup, SST), 2-region Spock (pg_basebackup, WAL).
+sets = ["db_core", "pg_store", "mysql_store"]
+files = '''
+  ^\.mise/tasks/test/db/backup-restore$
+| ^\.mise/scripts/test/db/(run_db_backup_restore|populate_db)\.sh$
+| ^\.mise/scripts/galera-ssl\.cnf$
+| ^\.mise/lib/multi_region_guards\.sh$
+'''
+variants = ["fips", "non-fips"]
+timeout = 30
+
 [units."db:openbao"]
 sets = ["db_core", "pg_store", "mysql_store"]
 files = '''
@@ -252,7 +265,7 @@ variants = ["fips", "non-fips"]
 # non-FIPS only, to avoid duplicating their job time.
 [units."db:pgedge"]
 sets = ["multi_region", "db_core", "db_shared", "pg_store"]
-files = '^\.mise/tasks/test/db/pgedge$ | ^\.mise/lib/multi_region_guards\.sh$ | ^crate/server/src/tests/pgedge_'
+files = '^\.mise/tasks/test/db/pgedge$ | ^\.mise/lib/multi_region_guards\.sh$ | ^crate/server/src/tests/pgedge_ | ^\.mise/scripts/ops/promote_region\.sh$'
 variants = ["fips", "non-fips"]
 
 [units."db:galera"]
@@ -262,7 +275,7 @@ variants = ["fips", "non-fips"]
 
 [units."db:multi-region-guards"]
 sets = ["multi_region", "db_core", "db_shared", "pg_store", "mysql_store"]
-files = '^\.mise/tasks/test/db/(pgedge|galera|multi-region-guards)$ | ^\.mise/lib/multi_region_guards\.sh$ | ^crate/server/src/tests/pgedge_'
+files = '^\.mise/tasks/test/db/(pgedge|galera|multi-region-guards)$ | ^\.mise/lib/multi_region_guards\.sh$ | ^crate/server/src/tests/pgedge_ | ^\.mise/scripts/ops/promote_region\.sh$'
 variants = ["non-fips"]
 
 [units.cloud]
@@ -427,7 +440,10 @@ variants = ["fips", "non-fips"]
 
 [units."interop:kmipkit"]
 sets = ["kmip_wire", "interop_shared"]
-files = '^\.mise/tasks/test/interop/kmipkit$ | ^\.mise/scripts/kmipkit-fixes\.patch$'
+files = '''
+  ^\.mise/tasks/test/interop/kmipkit$
+| ^\.mise/scripts/test/kmipkit/
+'''
 variants = ["non-fips"]
 
 [units."interop:mongodb"]
@@ -473,6 +489,15 @@ sets = ["kmip_wire", "interop_shared", "ci_setup"]
 files = '^\.mise/tasks/test/interop/pykmip$ | ^\.mise/scripts/test/interop/test_pykmip\.sh$ | ^\.mise/scripts/pykmip/'
 variants = ["non-fips"]
 
+[units."interop:python-client"]
+sets = ["kmip_wire", "interop_shared"]
+files = '''
+  ^crate/clients/(python|client|client_utils|ckms)/
+| ^\.mise/tasks/test/interop/python-client$
+| ^\.mise/scripts/test/interop/(test_python_client\.sh|requirements-python-client\.(in|txt))$
+'''
+variants = ["fips", "non-fips"]
+
 [units."interop:scylladb"]
 sets = ["kmip_wire", "interop_shared"]
 files = '^\.mise/tasks/test/interop/scylladb$'
@@ -512,7 +537,7 @@ no-fork-pr = true
 [units.windows-ui]
 strict = true
 sets = ["windows"]
-files = '^ui/ | ^crate/clients/wasm/ | ^crate/server/src/routes/ui_auth\.rs$ | ^\.mise/scripts/windows/test_ui\.ps1$ | ^test_data$'
+files = '^ui/ | ^crate/clients/wasm/ | ^crate/server/src/routes/ui_auth\.rs$ | ^\.mise/scripts/windows/test_ui\.ps1$ | ^test_data$ | ^test_vectors/ | ^test_configs/'
 setup = "windows"
 runners = ["windows-2022"]
 no-fork-pr = true
@@ -520,7 +545,7 @@ no-fork-pr = true
 [units.windows-cng-ksp]
 strict = true
 sets = ["windows"]
-files = '^crate/clients/(cng|pkcs11)/ | ^crate/clients/clap/src/actions/(cng|cng_verify)\.rs$ | ^\.mise/scripts/windows/test_cng_ksp\.ps1$ | ^test_data$'
+files = '^crate/clients/(cng|pkcs11)/ | ^crate/clients/clap/src/actions/(cng|cng_verify)\.rs$ | ^\.mise/scripts/windows/test_cng_ksp\.ps1$ | ^test_data$ | ^test_vectors/ | ^test_configs/'
 setup = "windows"
 runners = ["windows-2022"]
 no-fork-pr = true
@@ -560,7 +585,9 @@ files = '''
 | ^crate/(kmip|crypto|access|interfaces)/
 | ^crate/server_database/(?!src/stores/(redis|audit)/|src/stores/sql/(mysql\.rs|pgsql\.rs|pgsql_object_state_events\.sql|query_mysql\.sql)$)  # the test KMS runs on SQLite
 | ^crate/server/src/tests/ekm_provider\.rs$
-| ^test_data$  # submodule pointer: holds the mTLS fixture ekm_sql_server_mtls.toml and the client certificates
+| ^test_data$  # submodule pointer: holds the client certificates
+| ^test_configs/  # holds the mTLS fixture ekm_sql_server_mtls.toml
+| ^test_vectors/
 | ^\.mise/scripts/windows/test_ekm_sql_server\.ps1$
 '''
 setup = "windows"
@@ -578,7 +605,15 @@ mysql-mtls = ["db:mysql"]
 postgres-mtls = ["db:psql"]
 pg-failover-1 = ["db:psql"]
 pg-failover-2 = ["db:psql"]
-pgedge-1 = ["db:pgedge", "db:multi-region-guards"]
+pgedge-1 = ["db:pgedge", "db:multi-region-guards", "db:backup-restore"]
 pgedge-2 = ["db:pgedge", "db:multi-region-guards"]
-galera-1 = ["db:galera", "db:multi-region-guards"]
+galera-1 = ["db:galera", "db:multi-region-guards", "db:backup-restore"]
 galera-2 = ["db:galera", "db:multi-region-guards"]
+otel-collector = ["obs"]
+victoria-metrics = ["obs"]
+grafana = ["obs"]
+rsyslog = ["obs"]
+opensearch = ["obs"]
+splunk = ["obs"]
+vault = ["cloud"]
+prometheus = ["obs"]

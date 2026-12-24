@@ -3,7 +3,10 @@ use std::sync::Arc;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{ErrorReason, State},
-        kmip_2_1::{KmipOperation, kmip_attributes::Attributes},
+        kmip_2_1::{
+            KmipOperation, kmip_attributes::Attributes, kmip_objects::ObjectType,
+            kmip_types::LinkType,
+        },
         time_normalize,
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
@@ -12,11 +15,27 @@ use cosmian_logger::{trace, warn};
 use time::OffsetDateTime;
 
 use crate::{
-    core::{KMS, uid_utils::ObjectHandle},
+    config::HsmInstanceParams,
+    core::{
+        KMS, certificate::linked_id_str, operations::disable_key::disabled_error,
+        uid_utils::ObjectHandle,
+    },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
 };
+
+/// Whether `user` administers the HSM instance routed by `prefix`. Administration never carries
+/// over to another instance: the admin lists are per instance.
+pub(crate) fn is_hsm_admin_of(
+    hsm_instances: &[HsmInstanceParams],
+    prefix: &str,
+    user: &str,
+) -> bool {
+    hsm_instances
+        .iter()
+        .any(|inst| inst.prefix == prefix && inst.admin.iter().any(|a| a == "*" || a == user))
+}
 
 /// Retrieve a single object for a given operation type
 /// or the Get operation if not found.
@@ -35,6 +54,26 @@ pub(crate) async fn retrieve_object_for_operation(
     kms: &KMS,
     user: &UserId,
 ) -> KResult<Arc<ObjectWithMetadata>> {
+    retrieve_object(object_handle, operation_type, kms, user, false).await
+}
+
+/// [`retrieve_object_for_operation`] for the Timestamping Authority itself: the only caller
+/// allowed to `Sign` with the key reserved by `[tsp]` (see [`ensure_not_reserved_for_tsa`]).
+pub(crate) async fn retrieve_tsa_signing_key(
+    object_handle: ObjectHandle<'_>,
+    kms: &KMS,
+    user: &UserId,
+) -> KResult<Arc<ObjectWithMetadata>> {
+    retrieve_object(object_handle, KmipOperation::Sign, kms, user, true).await
+}
+
+async fn retrieve_object(
+    object_handle: ObjectHandle<'_>,
+    operation_type: KmipOperation,
+    kms: &KMS,
+    user: &UserId,
+    tsa: bool,
+) -> KResult<Arc<ObjectWithMetadata>> {
     // The handle can be a literal PKCS#12 password (see `resolve_pkcs12_password`): log its size only.
     trace!(
         "object_handle: <{} chars>, user: {user}, operation_type: {operation_type:?}",
@@ -48,6 +87,8 @@ pub(crate) async fn retrieve_object_for_operation(
         .into_values();
     // A snapshot re-read after persisting an automatic lifecycle transition is re-validated next.
     let mut refreshed_owm: Option<Arc<ObjectWithMetadata>> = None;
+    // A disabled match is skipped like an unauthorized one; refused only if no other candidate fits.
+    let mut disabled_refusal: Option<KmsError> = None;
     while let Some((mut owm, refreshed)) = refreshed_owm
         .take()
         .map(|owm| (owm, true))
@@ -112,6 +153,31 @@ pub(crate) async fn retrieve_object_for_operation(
                 "User {user} has permission for operation {operation_type:?} on object {}",
                 owm.id()
             );
+            // Checked once the caller is known to be authorized: refusing before would reveal
+            // which key the TSA uses.
+            if !tsa {
+                ensure_not_reserved_for_tsa(kms, &owm, operation_type).await?;
+            }
+            // Administrative disable (kill-switch): once the caller is known to be authorized,
+            // refuse every operation but attribute reads/writes and lifecycle changes, so an
+            // officer can still inspect, enable, revoke or destroy the object. Fail closed:
+            // an operation not listed here is refused.
+            if owm.is_disabled()
+                && !matches!(
+                    operation_type,
+                    KmipOperation::GetAttributes
+                        | KmipOperation::AddAttribute
+                        | KmipOperation::ModifyAttribute
+                        | KmipOperation::SetAttribute
+                        | KmipOperation::DeleteAttribute
+                        | KmipOperation::Activate
+                        | KmipOperation::Revoke
+                        | KmipOperation::Destroy
+                )
+            {
+                disabled_refusal.get_or_insert_with(|| disabled_error(owm.id()));
+                continue;
+            }
             // Compute effective state with lifecycle precedence:
             // - If the DB marks the object as Destroyed / Destroyed_Compromised / Compromised / Deactivated,
             //   NEVER override it with attribute-level values.
@@ -185,6 +251,8 @@ pub(crate) async fn retrieve_object_for_operation(
             if !skip_unwrap
                 && let Some(defaults) = &kms.params.default_unwrap_types
                 && defaults.contains(&owm.object().object_type())
+                // An hsm-bound object can only be unwrapped inside an HSM: the default never applies.
+                && !owm.attributes().is_hsm_bound(kms.vendor_id())
                 && state != State::Destroyed
                 && state != State::Destroyed_Compromised
             {
@@ -201,10 +269,82 @@ pub(crate) async fn retrieve_object_for_operation(
         );
     }
 
-    Err(KmsError::Kmip21Error(
-        ErrorReason::Object_Not_Found,
-        format!("object not found for identifier {object_handle}"),
-    ))
+    Err(disabled_refusal.unwrap_or_else(|| {
+        KmsError::Kmip21Error(
+            ErrorReason::Object_Not_Found,
+            format!("object not found for identifier {object_handle}"),
+        )
+    }))
+}
+
+/// RFC 3161 §2.1: the TSA key is used exclusively for time-stamp tokens. While `tsp_enabled`,
+/// refuse `Sign` and `Decrypt` (the RSA private-key operation is a signature over chosen bytes)
+/// and unwrapping with the TSA private key, whatever the caller's rights; the TSA signs through
+/// `routes::tsp`, which does not go through this check.
+///
+/// # Errors
+/// `InvalidRequest` when `object` is the reserved key and `operation` is `Sign` or `Decrypt`.
+pub(crate) async fn ensure_not_reserved_for_tsa(
+    kms: &KMS,
+    object: &ObjectWithMetadata,
+    operation: KmipOperation,
+) -> KResult<()> {
+    if matches!(operation, KmipOperation::Sign | KmipOperation::Decrypt) {
+        ensure_tsa_key_is_not_exported(kms, object).await?;
+    }
+    Ok(())
+}
+
+/// The reserved TSA private key never leaves the KMS: while `tsp_enabled`, refuse `Get`/`Export`
+/// of its material (plain, wrapped, or inside a PKCS#12) and the PKCS#7 export of the
+/// certificate, which is signed with it, whatever the caller's rights. Anyone able to read the
+/// key could forge time-stamp tokens offline with any `genTime`. The TSA certificate and the
+/// public key are not affected.
+///
+/// # Errors
+/// `InvalidRequest` when `object` is the reserved key.
+///
+/// The reserved key is the one named by `tsp_signing_key_uid`, the private key linked from the
+/// TSA certificate that UID names, or a private key whose own `CertificateLink` names it. The
+/// certificate's `PrivateKeyLink` is the link the TSA itself follows and does not change when
+/// the certificate is renewed, unlike the key's `CertificateLink`.
+pub(crate) async fn ensure_tsa_key_is_not_exported(
+    kms: &KMS,
+    object: &ObjectWithMetadata,
+) -> KResult<()> {
+    let tsp = &kms.params.tsp;
+    let Some(uid) = tsp.signing_key_uid.as_deref().filter(|_| tsp.enabled) else {
+        return Ok(());
+    };
+    if object.object().object_type() != ObjectType::PrivateKey {
+        return Ok(());
+    }
+    // Compare with the stored identifiers: the lookup of the configured UID may be
+    // case-insensitive (database collation) where `==` is not.
+    let configured = kms.database.retrieve_object_arc(uid).await?;
+    let tsa_uid = configured.as_ref().map_or(uid, |c| c.id());
+    let key_names_the_tsa_certificate = || {
+        object
+            .attributes()
+            .get_link(LinkType::CertificateLink)
+            .is_some_and(|link| linked_id_str(&link) == tsa_uid)
+    };
+    let certificate_names_the_key = || {
+        configured
+            .as_ref()
+            .filter(|c| c.object().object_type() == ObjectType::Certificate)
+            .and_then(|c| c.attributes().get_link(LinkType::PrivateKeyLink))
+            .is_some_and(|link| linked_id_str(&link) == object.id())
+    };
+    let reserved =
+        object.id() == tsa_uid || key_names_the_tsa_certificate() || certificate_names_the_key();
+    if reserved {
+        return Err(KmsError::InvalidRequest(format!(
+            "key {} is reserved for the Timestamping Authority (tsp_enabled)",
+            object.id()
+        )));
+    }
+    Ok(())
 }
 
 /// KMIP 2.1 §4.57 time-based transition due on an object in `state`: `PreActive` → Active once
@@ -283,16 +423,11 @@ pub(crate) async fn user_has_permission(
         return Ok(true);
     }
 
-    // HSM keys: admins have full access to all keys in their HSM instance(s).
-    if ObjectHandle::from(id).is_hsm() {
-        let is_hsm_admin = kms
-            .params
-            .hsm_instances
-            .iter()
-            .any(|inst| inst.admin.iter().any(|a| a == "*" || a == user));
-        if is_hsm_admin {
-            return Ok(true);
-        }
+    // HSM keys: admins have full access to all keys of their own HSM instance(s) only.
+    if let Some(prefix) = ObjectHandle::from(id).hsm_prefix()
+        && is_hsm_admin_of(&kms.params.hsm_instances, prefix, user)
+    {
+        return Ok(true);
     }
 
     let permissions = kms
@@ -346,10 +481,10 @@ mod tests {
     };
     use time::Duration;
 
-    use super::retrieve_object_for_operation;
+    use super::{is_hsm_admin_of, retrieve_object_for_operation};
     use crate::{
-        core::uid_utils::ObjectHandle, error::KmsError, middlewares::UserId, result::KResult,
-        tests::test_utils::test_kms,
+        config::HsmInstanceParams, core::uid_utils::ObjectHandle, error::KmsError,
+        middlewares::UserId, result::KResult, tests::test_utils::test_kms,
     };
 
     /// A time-based transition persisted during retrieval bumps the stored version: the
@@ -488,5 +623,26 @@ mod tests {
         assert_ne!(stored.attributes().rotate_interval, Some(42));
         assert_eq!(stored.version(), Some(version + 1));
         Ok(())
+    }
+
+    #[test]
+    fn hsm_admin_is_scoped_to_its_own_instance() {
+        let instance = |prefix: &str, admin: &str| HsmInstanceParams {
+            model: "m".to_owned(),
+            admin: vec![admin.to_owned()],
+            slot_passwords: std::collections::HashMap::new(),
+            prefix: prefix.to_owned(),
+        };
+        let instances = [
+            instance("hsm::a", "alice"),
+            instance("hsm::b", "carol"),
+            instance("hsm::w", "*"),
+        ];
+        assert!(is_hsm_admin_of(&instances, "hsm::a", "alice"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::b", "alice"));
+        assert!(is_hsm_admin_of(&instances, "hsm::w", "anyone"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::a", "carol"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::a", "bob"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::c", "alice"));
     }
 }

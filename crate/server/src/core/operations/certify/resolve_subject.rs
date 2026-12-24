@@ -1,8 +1,6 @@
 use std::default::Default;
 
 #[cfg(not(feature = "non-fips"))]
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_attributes::Attributes;
-#[cfg(not(feature = "non-fips"))]
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::CryptographicUsageMask,
     kmip_2_1::{
@@ -20,13 +18,17 @@ use cosmian_kms_server_database::reexport::{
         kmip_2_1::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
+            kmip_attributes::Attributes,
             kmip_objects::{Object, ObjectType},
             kmip_operations::{Certify, CreateKeyPair},
-            kmip_types::{CertificateRequestType, LinkType, UniqueIdentifier},
+            kmip_types::{
+                CertificateAttributes, CertificateRequestType, LinkType, UniqueIdentifier,
+            },
         },
     },
-    cosmian_kms_crypto::openssl::{
-        certificate_attributes_to_subject_name, kmip_certificate_to_openssl,
+    cosmian_kms_crypto::{
+        crypto::KeyPair,
+        openssl::{certificate_attributes_to_subject_name, kmip_certificate_to_openssl},
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
@@ -36,8 +38,10 @@ use openssl::x509::X509Req;
 use super::subject::{KeyPairData, Subject};
 use crate::{
     core::{
-        KMS, operations::create_key_pair::spawn_generate_key_pair,
-        retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
+        KMS,
+        operations::{create_key_pair::spawn_generate_key_pair, disable_key::ensure_enabled},
+        retrieve_object_utils::retrieve_object_for_operation,
+        uid_utils::ObjectHandle,
     },
     error::KmsError,
     kms_bail,
@@ -77,6 +81,8 @@ async fn authorize_destination_uid(
                 "User '{user}' does not own object '{uid_str}' and cannot certify over it"
             )));
         }
+        // Certifying over a disabled object would overwrite it and lift the disable.
+        ensure_enabled(existing)?;
     } else {
         kms.enforce_create_permission(user).await?;
     }
@@ -222,6 +228,94 @@ fn parse_csr(
     })
 }
 
+/// The subject requested in `attributes`: the standard `Certificate Subject *` attributes
+/// (KMIP 2.1 §4.6) merged into the Cosmian `CertificateAttributes`; `None` when neither is set.
+/// An item with a different value in each is `Invalid_Field`.
+fn requested_subject(attributes: &Attributes) -> KResult<Option<CertificateAttributes>> {
+    let mut merged = attributes
+        .certificate_attributes
+        .clone()
+        .unwrap_or_default();
+    let mut standard_set = false;
+    for (item, standard, vendor) in [
+        (
+            "CN",
+            &attributes.certificate_subject_cn,
+            &mut merged.certificate_subject_cn,
+        ),
+        (
+            "O",
+            &attributes.certificate_subject_o,
+            &mut merged.certificate_subject_o,
+        ),
+        (
+            "OU",
+            &attributes.certificate_subject_ou,
+            &mut merged.certificate_subject_ou,
+        ),
+        (
+            "Email",
+            &attributes.certificate_subject_email,
+            &mut merged.certificate_subject_email,
+        ),
+        (
+            "C",
+            &attributes.certificate_subject_c,
+            &mut merged.certificate_subject_c,
+        ),
+        (
+            "ST",
+            &attributes.certificate_subject_st,
+            &mut merged.certificate_subject_st,
+        ),
+        (
+            "L",
+            &attributes.certificate_subject_l,
+            &mut merged.certificate_subject_l,
+        ),
+        (
+            "UID",
+            &attributes.certificate_subject_uid,
+            &mut merged.certificate_subject_uid,
+        ),
+        (
+            "Serial Number",
+            &attributes.certificate_subject_serial_number,
+            &mut merged.certificate_subject_serial_number,
+        ),
+        (
+            "Title",
+            &attributes.certificate_subject_title,
+            &mut merged.certificate_subject_title,
+        ),
+        (
+            "DC",
+            &attributes.certificate_subject_dc,
+            &mut merged.certificate_subject_dc,
+        ),
+        (
+            "DN Qualifier",
+            &attributes.certificate_subject_dn_qualifier,
+            &mut merged.certificate_subject_dn_qualifier,
+        ),
+    ] {
+        let Some(standard) = standard else { continue };
+        standard_set = true;
+        if vendor.is_empty() {
+            standard.clone_into(vendor);
+        } else if vendor != standard {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Invalid_Field,
+                format!(
+                    "Certificate Subject {item} differs between CertificateAttributes and the \
+                     standard attribute"
+                ),
+            ));
+        }
+    }
+    Ok((standard_set || attributes.certificate_attributes.is_some()).then_some(*merged))
+}
+
 /// Determine the subject of the issued certificate.
 /// The subject can be recovered from different sources:
 /// - a public key and a subject name
@@ -324,7 +418,7 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
         )
     })?;
     let subject_name = certificate_attributes_to_subject_name(
-        attributes.certificate_attributes.as_ref().ok_or_else(|| {
+        &requested_subject(attributes)?.ok_or_else(|| {
             KmsError::InvalidRequest(
                 "Certify from Subject: the subject name is not found in the attributes".to_owned(),
             )
@@ -355,46 +449,8 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
 
     let sk_uid = UniqueIdentifier::default();
     let pk_uid = UniqueIdentifier::default();
-    // We expect the attributes to contain the cryptographic algorithm and parameters
-    #[cfg(not(feature = "non-fips"))]
-    let (private_attributes, public_attributes) = {
-        let cryptographic_algorithm = attributes.cryptographic_algorithm.ok_or_else(|| {
-            KmsError::InvalidRequest(
-                "Keypair creation: the cryptographic algorithm is missing".to_owned(),
-            )
-        })?;
-        let private_attributes = Attributes {
-            cryptographic_usage_mask: Some(cryptographic_usage_mask_private_key(
-                cryptographic_algorithm,
-            )?),
-            ..Default::default()
-        };
-        let public_attributes = Attributes {
-            cryptographic_usage_mask: Some(cryptographic_usage_mask_public_key(
-                cryptographic_algorithm,
-            )?),
-            ..Default::default()
-        };
-        (Some(private_attributes), Some(public_attributes))
-    };
-    #[cfg(feature = "non-fips")]
-    let (private_attributes, public_attributes) = (None, None);
-    let create_key_pair_request = CreateKeyPair {
-        common_attributes: Some(attributes.to_owned()),
-        private_key_attributes: private_attributes,
-        common_protection_storage_masks: None,
-        private_protection_storage_masks: None,
-        public_protection_storage_masks: None,
-        public_key_attributes: public_attributes,
-    };
     info!("Creating key pair for certification - private key: {sk_uid}, public key: {pk_uid}");
-    let key_pair = spawn_generate_key_pair(
-        kms,
-        create_key_pair_request,
-        sk_uid.to_string(),
-        pk_uid.to_string(),
-    )
-    .await?;
+    let key_pair = Box::pin(generate_certify_key_pair(kms, attributes, &sk_uid, &pk_uid)).await?;
     info!("Key pair created for certification");
 
     let certificate_id = attributes.unique_identifier.clone().unwrap_or_default();
@@ -418,4 +474,73 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
         }),
         subject_name,
     ))
+}
+
+/// FIPS: each key of the pair gets the FIPS usage mask of the requested algorithm, which
+/// `attributes` must therefore name.
+#[cfg(not(feature = "non-fips"))]
+async fn generate_certify_key_pair(
+    kms: &KMS,
+    attributes: &Attributes,
+    sk_uid: &UniqueIdentifier,
+    pk_uid: &UniqueIdentifier,
+) -> KResult<KeyPair> {
+    let cryptographic_algorithm = attributes.cryptographic_algorithm.ok_or_else(|| {
+        KmsError::InvalidRequest(
+            "Keypair creation: the cryptographic algorithm is missing".to_owned(),
+        )
+    })?;
+    let private_attributes = Attributes {
+        cryptographic_usage_mask: Some(cryptographic_usage_mask_private_key(
+            cryptographic_algorithm,
+        )?),
+        ..Default::default()
+    };
+    let public_attributes = Attributes {
+        cryptographic_usage_mask: Some(cryptographic_usage_mask_public_key(
+            cryptographic_algorithm,
+        )?),
+        ..Default::default()
+    };
+    spawn_certify_key_pair(
+        kms,
+        attributes,
+        (Some(private_attributes), Some(public_attributes)),
+        sk_uid,
+        pk_uid,
+    )
+    .await
+}
+
+/// Non-FIPS: Create Key Pair derives the usage mask of each key.
+#[cfg(feature = "non-fips")]
+async fn generate_certify_key_pair(
+    kms: &KMS,
+    attributes: &Attributes,
+    sk_uid: &UniqueIdentifier,
+    pk_uid: &UniqueIdentifier,
+) -> KResult<KeyPair> {
+    spawn_certify_key_pair(kms, attributes, (None, None), sk_uid, pk_uid).await
+}
+
+/// Generate the key pair of a Certify request from its `attributes`, without the Certificate
+/// Subject/Issuer items: KMIP 2.1 §4.6, they describe the certificate, not its key pair.
+async fn spawn_certify_key_pair(
+    kms: &KMS,
+    attributes: &Attributes,
+    (private_key_attributes, public_key_attributes): (Option<Attributes>, Option<Attributes>),
+    sk_uid: &UniqueIdentifier,
+    pk_uid: &UniqueIdentifier,
+) -> KResult<KeyPair> {
+    let mut common_attributes = attributes.to_owned();
+    for (_, value) in common_attributes.certificate_names_mut() {
+        *value = None;
+    }
+    let request = CreateKeyPair {
+        common_attributes: Some(common_attributes),
+        private_key_attributes,
+        public_key_attributes,
+        ..Default::default()
+    };
+    spawn_generate_key_pair(kms, request, sk_uid.to_string(), pk_uid.to_string()).await
 }
