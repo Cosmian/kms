@@ -65,7 +65,8 @@ fn certify_request(subject: Option<&str>, links: &[(LinkType, &str)]) -> KResult
     let mut attributes = Attributes {
         certificate_attributes: subject
             .map(CertificateAttributes::parse_subject_line)
-            .transpose()?,
+            .transpose()?
+            .map(Box::new),
         vendor_attributes: Some(vec![VendorAttribute {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             attribute_name: VENDOR_ATTR_X509_EXTENSION.to_owned(),

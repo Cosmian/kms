@@ -1,0 +1,220 @@
+{
+  "tag": "Certify",
+  "value": [
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "CertificateType",
+          "type": "Enumeration",
+          "value": "X509"
+        },
+        {
+          "tag": "CryptographicAlgorithm",
+          "type": "Enumeration",
+          "value": "RSA"
+        },
+        {
+          "tag": "CryptographicLength",
+          "type": "Integer",
+          "value": 2048
+        },
+        {
+          "tag": "Link",
+          "value": [
+            {
+              "tag": "LinkType",
+              "type": "Enumeration",
+              "value": "CertificateLink"
+            },
+            {
+              "tag": "LinkedObjectIdentifier",
+              "type": "TextString",
+              "value": "{{ca_cert_id}}"
+            }
+          ]
+        },
+        {
+          "tag": "Link",
+          "value": [
+            {
+              "tag": "LinkType",
+              "type": "Enumeration",
+              "value": "PrivateKeyLink"
+            },
+            {
+              "tag": "LinkedObjectIdentifier",
+              "type": "TextString",
+              "value": "{{ca_private_key_id}}"
+            }
+          ]
+        },
+        {
+          "tag": "CertificateAttributes",
+          "value": [
+            {
+              "tag": "CertificateSubjectCn",
+              "type": "TextString",
+              "value": "host.example.org"
+            },
+            {
+              "tag": "CertificateSubjectO",
+              "type": "TextString",
+              "value": "Cosmian"
+            },
+            {
+              "tag": "CertificateSubjectOu",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateSubjectEmail",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateSubjectC",
+              "type": "TextString",
+              "value": "FR"
+            },
+            {
+              "tag": "CertificateSubjectSt",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateSubjectL",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateSubjectUid",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateSubjectSerialNumber",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateSubjectTitle",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateSubjectDc",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateSubjectDnQualifier",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateIssuerCn",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateIssuerO",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateIssuerOu",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateIssuerEmail",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateIssuerC",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateIssuerSt",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateIssuerL",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateIssuerUid",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateIssuerSerialNumber",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateIssuerTitle",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateIssuerDc",
+              "type": "TextString",
+              "value": ""
+            },
+            {
+              "tag": "CertificateIssuerDnQualifier",
+              "type": "TextString",
+              "value": ""
+            }
+          ]
+        },
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "VendorIdentification",
+              "type": "TextString",
+              "value": "cosmian"
+            },
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "x509-extension"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "ByteString",
+              "value": "5B2076335F6361205D0A6261736963436F6E73747261696E74733D637269746963616C2C43413A46414C53450A657874656E6465644B657955736167653D736572766572417574680A7375626A656374416C744E616D653D444E533A686F73742E6578616D706C652E6F72670A"
+            }
+          ]
+        },
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "VendorIdentification",
+              "type": "TextString",
+              "value": "cosmian"
+            },
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "requested_validity_days"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "Integer",
+              "value": 31
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

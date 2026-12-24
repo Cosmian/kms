@@ -822,7 +822,15 @@ tsp_include_tsa_name = true
 # default_validity_days = 90
 # subject_cn_regex = "[a-z0-9-]+\\.iot\\.example\\.com"
 # SANs are default-deny: a CSR carrying a SAN type without a pattern below is refused, and
-# iPAddress / URI SANs (no pattern) need `allow_any_identity = true` with no `san_*_regex`.
+# iPAddress and other SANs (no pattern), and URI SANs without `san_uri_regex` /
+# `san_uri_trust_domains`, need `allow_any_identity = true` and none of `san_dns_regex`,
+# `san_email_regex`, `san_upn_regex`. The URI keys, when set, are enforced on their own.
+# san_uri_regex = "spiffe://example\\.com/.*"
+# san_uri_trust_domains = ["example.com"]
+# Accepted key algorithms (empty: RSA and `allowed_ec_curves`; `ed25519` only when listed).
+# allowed_algorithms = ["rsa", "prime256v1"]
+# Let a CA bound through `[issuer_profiles]` sign CA certificates (CA:TRUE, keyCertSign).
+# allow_ca = false
 # san_dns_regex = "[a-z0-9-]+\\.iot\\.example\\.com"
 # san_email_regex = ".*@example\\.com"
 # san_upn_regex = ".*@example\\.com"
@@ -830,6 +838,16 @@ tsp_include_tsa_name = true
 # accepts the `serialNumber`, `UID` and `emailAddress` subject attributes, and any SAN when no
 # `san_*_regex` is set).
 # allow_any_identity = false
+
+# Issuance profiles bound to issuers. The key is a tag of a CA private key or certificate and the
+# value the name of a `[templates.<name>]` section: every `Certify` / `ReCertify` (and
+# auto-rotation) signed by that issuer is then refused when the CSR, the requested extensions or
+# the validity violate the template (EKUs, CA:TRUE, keyCertSign, SAN / subject patterns, key type,
+# maximum validity); a request without validity gets `default_validity_days`. An issuer
+# without a tag is unconstrained. The tag must not also be the `ca_key_label` of a Vault PKI mount:
+# a mount carries its own profile.
+# [issuer_profiles]
+# web-ca = "iot_device"
 
 [audit]
 enabled = false

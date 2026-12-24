@@ -18,6 +18,10 @@ pub const UNKNOWN_LOCATE_ATTRIBUTE: &str = "Locate cannot filter on unknown attr
 /// `Unknown Enumeration` result reason.
 pub const UNKNOWN_ENUMERATION: &str = "Unknown enumeration value";
 
+/// Text carried by the decoding error of a Locate filter the server cannot evaluate.
+/// Servers map such errors to the `Feature Not Supported` result reason (KMIP 2.1 §6.1.28).
+pub const LOCATE_UNSUPPORTED_FILTER: &str = "Locate cannot filter on";
+
 #[derive(Debug, thiserror::Error)]
 #[error("{error}")]
 pub struct TtlvError {

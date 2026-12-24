@@ -256,6 +256,7 @@ impl RekeyOperation for CertificateRekey {
             &subject,
             certify_request,
             kms.params.kms_public_url.as_deref(),
+            user,
         ))
         .await?;
         let old_db_tags = kms.database.retrieve_tags(&candidate.uid).await?;

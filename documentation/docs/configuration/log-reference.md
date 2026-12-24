@@ -884,6 +884,8 @@ Crate path: `crate/server`
 | `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
 | `warn` | `[auto-rotate] Cannot record the renewal warning of {uid}: {e}` | `src/core/operations/auto_rotate.rs` | `uid`: key whose rotation is due; `e`: database error | The `expiring` warning is not sent this run; the next scheduled run retries it. |
 | `warn` | `[events] event {} not delivered to {}: {SATURATED}` | `src/core/events/dispatcher.rs` | event id, webhook URL, `SATURATED`: fixed reason text | The webhook already has 8 deliveries in flight (slow or unreachable receiver); the event is stored as a dead letter at once. |
+| `debug` | `alternative names not reported: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
+| `debug` | `certificate metadata of {} not derived: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
 | `debug` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
 | `debug` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
 | `error` | `KEY_{}: object {action}d by an administrator` | `src/core/operations/disable_key.rs` | `action` | - |
@@ -894,6 +896,17 @@ Crate path: `crate/server`
 | `info` | `POST /tsp: time-stamp response issued for {user}: serial {}, {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
 | `debug` | `POST /tsp from {user}: {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
 | `debug` | `original KACLS is this KACLS: unwrapping locally` | `src/routes/google_cse/operations.rs` | - | - |
+| `error` | `certify audit: the profile refusal event could not be queued` | `src/core/operations/certify/build_certificate.rs` | - | - |
+| `warn` | `` certify audit: `{user}` refused by the issuance profile `{}` of issuer {}: {reason} `` | `src/core/operations/certify/build_certificate.rs` | `user`, `reason` | - |
+| `warn` | `CMS verification failed: {reason}` | `src/routes/cms/mod.rs` | `reason` | - |
+| `debug` | `CMS open failed: {e}` | `src/core/operations/cms.rs` | `e` | - |
+| `debug` | `CMS open: invalid message: {e}` | `src/core/operations/cms.rs` | `e` | - |
+| `debug` | `CMS open: no certificate for the key: {e}` | `src/core/operations/cms.rs` | `e` | - |
+| `debug` | `CMS verify: invalid message: {e}` | `src/core/operations/cms.rs` | `e` | - |
+| `trace` | `POST /v1/cms/envelope` | `src/routes/cms/mod.rs` | - | - |
+| `trace` | `POST /v1/cms/open` | `src/routes/cms/mod.rs` | - | - |
+| `trace` | `POST /v1/cms/sign` | `src/routes/cms/mod.rs` | - | - |
+| `trace` | `POST /v1/cms/verify` | `src/routes/cms/mod.rs` | - | - |
 
 ### `cosmian_kms_server_database`
 
