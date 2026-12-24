@@ -95,6 +95,7 @@ impl std::fmt::Debug for VerifyContext {
     }
 }
 
+#[derive(Clone)]
 pub struct DecryptContext {
     pub remote_object_id: String,
     pub algorithm: EncryptionAlgorithm,
@@ -116,6 +117,7 @@ impl std::fmt::Debug for DecryptContext {
     }
 }
 
+#[derive(Clone)]
 pub struct EncryptContext {
     pub remote_object_id: String,
     pub algorithm: EncryptionAlgorithm,

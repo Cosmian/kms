@@ -23,8 +23,7 @@ pub enum KeysCommands {
     Unwrap(UnwrapSecretDataOrKeyAction),
     /// Revoke an FPE key.
     ///
-    /// When a key is revoked, it can only be exported by the owner of the key,
-    /// using the --allow-revoked flag on the export function.
+    /// A revoked key can still be exported (KMIP 2.1 §6.1.19).
     Revoke(RevokeKeyAction),
     Destroy(DestroyKeyAction),
 }

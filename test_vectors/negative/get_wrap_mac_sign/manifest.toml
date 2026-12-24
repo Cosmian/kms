@@ -1,0 +1,30 @@
+name = "Negative: Get wrapped with Wrapping Method MAC/sign"
+description = "KMIP 2.1 §11.62: only the Encrypt Wrapping Method is supported; MAC/sign is refused with Feature_Not_Supported (not Key_Wrap_Type_Not_Supported, which is about Key Wrap Type), while Encrypt with the same KEK succeeds (#1686, KMIPKit item 21g)"
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Create"
+request = "step2_create_kek.json"
+assert_success = true
+
+[steps.capture]
+kek_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step3_get_wrap_mac_sign.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+assert_error_contains = "only Encrypt is"
+
+[[steps]]
+operation = "Get"
+request = "step4_get_wrap_encrypt.json"
+assert_success = true

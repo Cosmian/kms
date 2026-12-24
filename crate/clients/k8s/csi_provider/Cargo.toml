@@ -49,4 +49,5 @@ tracing = { workspace = true }
 zeroize = { workspace = true, features = ["zeroize_derive"] }
 
 [dev-dependencies]
+test_kms_server = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
