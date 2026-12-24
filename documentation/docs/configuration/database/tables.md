@@ -364,8 +364,10 @@ public CDP endpoint (`GET /public/certificates/{issuer_id}/crl`) can serve the
 last signed CRL immediately after a server restart without requiring a manual
 `generate-crl` call.
 
-One row per CA certificate. The row is replaced atomically on every CRL regeneration
-(upsert on `issuer_id`).
+One row per CA certificate. A regenerated CRL replaces the row only when its `crl_number`
+is higher than the stored one for the same issuer (conditional upsert on `issuer_id`); a
+CRL with a lower or equal number is not stored, so the stored CRL Number never
+decreases (RFC 5280 §5.2.3).
 
 | Column | Type | Description |
 | ------ | ---- | ----------- |
@@ -376,7 +378,17 @@ One row per CA certificate. The row is replaced atomically on every CRL regenera
 | `next_update` | `VARCHAR(32)` | ISO-8601 UTC timestamp of CRL expiry (= `generated_at` + validity days). |
 
 The Redis-with-Findex backend stores each CRL as a JSON value under the key
-`crl:<issuer_id>`.
+`crl:<issuer_id>`, replaced by an atomic script under the same rule.
+
+**Downgrade.** SAFE. The schema is unchanged. A previous release replaces the row
+unconditionally, so a node still running it can lower the stored CRL Number: finish a
+rolling upgrade before relying on the rule.
+
+**Replication.** Cluster: the condition is evaluated by the shared database on the latest
+committed row. Galera: a conflicting concurrent write is aborted by certification and retried,
+then compared again. Spock (multi-region): replicated rows are applied last-update-wins without
+the condition, so CRLs are generated only in the leader region; after a leader change let the
+table replicate first.
 
 ## `ui_session_revocations`
 

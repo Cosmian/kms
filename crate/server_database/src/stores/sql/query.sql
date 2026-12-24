@@ -359,8 +359,9 @@ AND (attributes ->> 'ObjectType') IN ('SymmetricKey', 'PrivateKey', 'PublicKey',
 AND attributes -> 'DeactivationDate' IS NOT NULL;
 
 -- ── CRL persistence (RFC 5280 §5) ─────────────────────────────────────────────
--- One row per CA issuer. On regeneration the row is replaced in-place so that
--- the public CDP endpoint can resume serving the last signed CRL after restart.
+-- One row per CA issuer, so that the public CDP endpoint can resume serving the
+-- last signed CRL after restart. The row is replaced only by a CRL with a higher
+-- CRL Number (RFC 5280 §5.2.3), even when several nodes generate at once.
 
 -- name: create-table-crls
 CREATE TABLE IF NOT EXISTS crls (
@@ -379,7 +380,8 @@ INSERT INTO crls (issuer_id, crl_der, crl_number, generated_at, next_update)
         crl_der      = EXCLUDED.crl_der,
         crl_number   = EXCLUDED.crl_number,
         generated_at = EXCLUDED.generated_at,
-        next_update  = EXCLUDED.next_update;
+        next_update  = EXCLUDED.next_update
+    WHERE crls.crl_number < EXCLUDED.crl_number;
 
 -- name: select-crl
 SELECT crl_der, generated_at FROM crls WHERE issuer_id = $1;
