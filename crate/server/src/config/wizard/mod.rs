@@ -331,6 +331,8 @@ pub fn run_configure_wizard() -> KResult<()> {
         aws_xks_config: advanced.aws_xks_config,
         kv: advanced.kv_config,
         events: advanced.events,
+        vault: advanced.vault,
+        vault_pki: advanced.vault_pki,
         est: advanced.est,
         scep: advanced.scep,
         tsp: advanced.tsp,

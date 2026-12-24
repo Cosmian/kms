@@ -488,7 +488,6 @@ Crate path: `crate/server`
 | `warn` | `vault_api_enabled = true but vault_auth_verifier_url is not set —                      Vault-compatible API will NOT be registered.                      Set vault_auth_verifier_url in the server config.` | `src/start_kms_server.rs` | - | - |
 | `warn` | `{log_prefix}: validation failed: {e}; rejecting request` | `src/middlewares/spire_token.rs` | `log_prefix`, `e` | - |
 | `info` | `OIDC: discovered endpoints from {discovery_url}` | `src/start_kms_server.rs` | `discovery_url` | - |
-| `info` | `Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {pki_scope_path}, auth proxy at /v1/auth` | `src/start_kms_server.rs` | `transit_scope_path`, `pki_scope_path` | - |
 | `debug` | `AuthVerifier Middleware: an authenticated user was already found; skipping.` | `src/middlewares/auth_verifier/middleware.rs` | - | - |
 | `debug` | `` AuthVerifier Middleware: authenticated user `{}` `` | `src/middlewares/auth_verifier/middleware.rs` | - | - |
 | `debug` | `AuthVerifier Middleware: authentication failed: {e:?}` | `src/middlewares/auth_verifier/middleware.rs` | `e` | - |
@@ -497,7 +496,6 @@ Crate path: `crate/server`
 | `debug` | `OIDC: token_endpoint={token_endpoint}` | `src/start_kms_server.rs` | `token_endpoint` | - |
 | `debug` | `Session: request already authenticated, skipping` | `src/middlewares/session_auth.rs` | - | - |
 | `debug` | `SPIRE auth proxy → {target}` | `src/routes/spire/auth_proxy.rs` | `target` | - |
-| `debug` | `vault pki sign-intermediate: requested_validity_days={days} (from ttl='{ttl_str}')` | `src/routes/spire/pki.rs` | `days`, `ttl_str` | - |
 | `debug` | `vault pki: signed intermediate certificate uid={cert_uid}` | `src/routes/spire/pki.rs` | `cert_uid` | - |
 | `debug` | `vault pki: using CA private key uid={ca_private_key_uid}` | `src/routes/spire/pki.rs` | `ca_private_key_uid` | - |
 | `debug` | `vault transit: created EC key '{name}' type={}` | `src/routes/spire/transit.rs` | `name` | - |
@@ -840,6 +838,9 @@ Crate path: `crate/server`
 | `info` | `POST /events/subscriptions` | `src/routes/events.rs` | - | - |
 | `debug` | `[events] {} delivered to {}` | `src/core/events/dispatcher.rs` | - | - |
 | `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
+| `warn` | `` vault pki: mount `{}` refused a CSR from `{user}`: {reason} `` | `src/routes/spire/pki.rs` | `user`, `reason` | - |
+| `info` | `Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {}, auth proxy at /v1/auth` | `src/start_kms_server.rs` | `transit_scope_path` | - |
+| `debug` | `vault pki sign-intermediate: requested_validity_days={days}` | `src/routes/spire/pki.rs` | `days` | - |
 | `warn` | `CBOM: certificate {uid} is not valid DER, classified from its attributes: {e}` | `src/core/inventory/mod.rs` | `uid`, `e` | - |
 | `info` | `GET /v1/inventory/cbom {user}` | `src/routes/inventory.rs` | `user` | - |
 | `error` | `cannot re-wrap stored object {uid} from the previous key encryption key {kek}: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `kek`, `e` | `uid`: row that kept its old wrapping; `kek`: previous key encryption key; `e`: cause. Startup fails after the scan and the next start retries; keep the previous KEK available |
@@ -1462,6 +1463,7 @@ Crate path: `crate/clients/pkcs11/provider`
 | `error` | `C_Login: Auth Verifier login failed for user '{user}': {e}` | `src/lib.rs` | `user` = user name taken from the `<user>:<password>` PIN; `e` = login error returned by the Auth Verifier | Wrong credentials or Auth Verifier unreachable. The password is never logged. |
 | `error` | `C_Login: Auth Verifier requires TOTP, not supported for PKCS#11 login` | `src/lib.rs` | - | The account has a second factor enabled; use an account without TOTP or log in with a bearer token as PIN. |
 | `error` | `C_Login: PIN has the form <user>:<password> but [http_config.cosmian_conf] is not set in ckms.toml` | `src/lib.rs` | - | Add `[http_config.cosmian_conf]` to `ckms.toml`, or pass a bearer token as PIN. |
+| `debug` | `skipping revoked object {id}` | `src/kms_object.rs` | `id` | - |
 
 ### `cosmian_pkcs11_module`
 
