@@ -79,8 +79,11 @@ pub struct OutputFile {
 }
 
 enum OutputTarget {
-    /// Renamed over the destination on commit.
-    Temporary(NamedTempFile),
+    /// Renamed over `destination` (the output path, verbatim on Windows) on commit.
+    Temporary {
+        temp: NamedTempFile,
+        destination: PathBuf,
+    },
     /// Character device or FIFO: replacing it atomically is meaningless.
     InPlace(File),
 }
@@ -117,7 +120,7 @@ impl OutputFile {
             }
         };
         let target = match existing {
-            None => OutputTarget::Temporary(temporary_file(path, None, private)?),
+            None => temporary_file(path, None, private)?,
             Some(metadata) => {
                 let file_type = metadata.file_type();
                 if file_type.is_symlink() {
@@ -130,7 +133,7 @@ impl OutputFile {
                     return refuse("it is read-only");
                 }
                 if metadata.is_file() {
-                    OutputTarget::Temporary(temporary_file(path, Some(&metadata), private)?)
+                    temporary_file(path, Some(&metadata), private)?
                 } else if writable_in_place(file_type, private) {
                     OutputTarget::InPlace(open_in_place(path, private)?)
                 } else {
@@ -155,11 +158,11 @@ impl OutputFile {
         let Self { path, target } = self;
         match target {
             OutputTarget::InPlace(_) => Ok(()),
-            OutputTarget::Temporary(temp) => {
+            OutputTarget::Temporary { temp, destination } => {
                 temp.as_file().sync_all().with_context(|| {
                     format!("could not flush the output for {}", path.display())
                 })?;
-                temp.persist(&path)
+                temp.persist(&destination)
                     .map_err(|e| e.error)
                     .with_context(|| format!("could not replace {}", path.display()))?;
                 Ok(())
@@ -169,7 +172,7 @@ impl OutputFile {
 
     fn file(&mut self) -> &mut File {
         match &mut self.target {
-            OutputTarget::Temporary(temp) => temp.as_file_mut(),
+            OutputTarget::Temporary { temp, .. } => temp.as_file_mut(),
             OutputTarget::InPlace(file) => file,
         }
     }
@@ -208,17 +211,46 @@ fn default_public_mode(builder: &mut tempfile::Builder<'_, '_>) {
 #[cfg(not(unix))]
 fn default_public_mode(_builder: &mut tempfile::Builder<'_, '_>) {}
 
+/// The path the temporary file of `path` is renamed to: `path` in its absolute directory.
+fn rename_destination(path: &Path) -> Result<PathBuf, KmsClientError> {
+    let name = path.file_name().ok_or_else(|| {
+        KmsClientError::Default(format!(
+            "refusing to write {}: it has no file name",
+            path.display()
+        ))
+    })?;
+    let dir = absolute_dir(parent_dir(path))
+        .with_context(|| format!("could not create a temporary file for {}", path.display()))?;
+    Ok(dir.join(name))
+}
+
+#[cfg(not(windows))]
+fn absolute_dir(dir: &Path) -> io::Result<PathBuf> {
+    std::path::absolute(dir)
+}
+
+/// Verbatim (`\\?\`) path from `canonicalize`: tempfile passes the paths as given to
+/// `MoveFileExW`, which fails beyond `MAX_PATH` (260 characters) otherwise.
+#[cfg(windows)]
+fn absolute_dir(dir: &Path) -> io::Result<PathBuf> {
+    fs::canonicalize(dir)
+}
+
+fn parent_dir(path: &Path) -> &Path {
+    path.parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
 /// Create the temporary file of `path` in its directory, with the permissions described in
 /// [`OutputFile`]; `existing` is the regular file it will replace.
 fn temporary_file(
     path: &Path,
     existing: Option<&fs::Metadata>,
     private: bool,
-) -> Result<NamedTempFile, KmsClientError> {
-    let dir = path
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+) -> Result<OutputTarget, KmsClientError> {
+    let destination = rename_destination(path)?;
+    let dir = parent_dir(&destination);
     let mut builder = tempfile::Builder::new();
     // A fixed short prefix: deriving it from the file name would fail on names near NAME_MAX.
     builder.prefix(".ckms-").suffix(".tmp");
@@ -234,7 +266,7 @@ fn temporary_file(
             .set_permissions(metadata.permissions())
             .with_context(|| format!("could not copy the permissions of {}", path.display()))?;
     }
-    Ok(temp)
+    Ok(OutputTarget::Temporary { temp, destination })
 }
 
 /// Open the special file `path` for writing, refusing it when the opened file is no longer one
@@ -824,6 +856,17 @@ mod characterization_tests {
         let err = write_bytes_to_file(b"x", &orphan).unwrap_err().to_string();
         assert!(err.contains("could not create a temporary file"), "{err}");
         assert_eq!(entries(&scratch.0), ["dir"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path_without_file_name_is_refused() {
+        let scratch = Scratch::new("no_file_name");
+        let err = write_bytes_to_file(b"x", &scratch.path("missing/.."))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("it has no file name"), "{err}");
+        assert_eq!(entries(&scratch.0), Vec::<String>::new());
     }
 
     #[cfg(unix)]
