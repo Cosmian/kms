@@ -195,6 +195,7 @@ replays the steps sequentially.
 | KMIP Operations | `rekey_deactivated_fails` | Verifies that ReKey on a Destroyed symmetric key fails: a Destroyed key behaves as not found. | 4 |
 | KMIP Operations | `rekey_deactivated_succeeds` | Verifies that ReKey on a Deactivated key succeeds. Per KMIP §6.1.46, Wrong_Key_Lifecycle_State is NOT listed in the Re-Key error table, meaning Deactivated keys are eligible for rotation. | 9 |
 | KMIP Operations | `rekey_double_chain` | Verifies that re-keying twice creates a proper chain: K1→K2→K3. K1.ReplacementObjectLink=K2, K2.ReplacedObjectLink=K1, K2.ReplacementObjectLink=K3, K3.ReplacedObjectLink=K2. | 12 |
+| KMIP Operations | `rekey_keeps_user_tags` | Non-regression for #1632: the user tags of a key move to the key produced by ReKey, so a Locate by tag finds the replacement and no longer the replaced key. | 5 |
 | KMIP Operations | `rekey_keypair_change_algo_fails` | Verifies that ReKeyKeyPair rejects a request that tries to change the cryptographic algorithm (from EC to RSA). | 4 |
 | KMIP Operations | `rekey_keypair_deactivated_fails` | Verifies that ReKeyKeyPair on a Destroyed private key fails. | 6 |
 | KMIP Operations | `rekey_keypair_deactivated_succeeds` | Verifies that ReKeyKeyPair on a revoked/deactivated private key succeeds. Per KMIP §6.1.47, Wrong_Key_Lifecycle_State is NOT listed in the Re-Key Key Pair error table, meaning Deactivated keys are eligible for rotation. | 10 |
@@ -469,6 +470,7 @@ replays the steps sequentially.
 | Negative / Protocol | `negative/encrypt_rsa_with_aes_params` | KMIP 2.1 §6.1.17: RSA Encrypt with CryptographicAlgorithm AES is Unsupported_Cryptographic_Parameters, not General_Failure (#1686, KMIPKit item 18) | 2 |
 | Negative / Export | `negative/export/item_not_found` | Tests that Export expects Object_Not_Found | 1 |
 | Negative / Export | `negative/export/key_format_type_not_supported` | Tests that Export expects Key_Format_Type_Not_Supported | 2 |
+| Negative / Export | `negative/export/tsa_private_key_reserved` | With tsp_enabled, the private key named by tsp_signing_key_uid never leaves the KMS: Export, Get and Sign are refused. Its public key and other private keys stay exportable. | 7 |
 | Negative / Get | `negative/get/item_not_found` | Tests that Get expects Object_Not_Found | 1 |
 | Negative / Get | `negative/get/key_format_type_not_supported` | Tests that Get expects Key_Format_Type_Not_Supported | 2 |
 | Negative / GetAttributeList | `negative/get_attribute_list/item_not_found` | Tests that Get Attribute List expects Object_Not_Found | 1 |
