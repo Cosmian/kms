@@ -693,6 +693,7 @@ fn migration_config(rsa: &Rsa<Private>) -> GoogleCseConfig {
         jwks: build_jwks_manager_with_key(LOCAL_KID, rsa),
         jwt_audience: Some(vec!["kacls-migration".to_owned()]),
         accept_spiffe_subject: false,
+        accept_any_subject: false,
     }]);
     config
 }
@@ -774,6 +775,7 @@ async fn privileged_unwrap_drive_resource_checks_audience() {
         jwks: build_jwks_manager_with_key(LOCAL_KID, &rsa),
         jwt_audience: Some(vec!["kacls-migration".to_owned()]),
         accept_spiffe_subject: false,
+        accept_any_subject: false,
     }]);
     let app = validating_app_with_config(config).await;
 
@@ -928,6 +930,7 @@ async fn two_kacls(
             accept_invalid_certs: false,
         }),
         accept_spiffe_subject: false,
+        accept_any_subject: false,
     }]);
     let kms_b = Box::pin(test_utils::test_kms_with_google_cse(clap_b)).await;
     let app_b = test_utils::test_app_with_kms(kms_b.clone(), Some(config_b.clone())).await;

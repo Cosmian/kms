@@ -165,6 +165,7 @@ async fn certs_signature_verifies_with_signed_validation() {
             accept_invalid_certs: false,
         }),
         accept_spiffe_subject: false,
+        accept_any_subject: false,
     };
 
     let claims = config.validate_signed_token(&jwt, false).unwrap();

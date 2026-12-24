@@ -587,7 +587,7 @@ Crate path: `crate/server`
 | `trace` | `Extractable: {:?}` | `src/core/operations/attributes/add.rs` | - | - |
 | `trace` | `Set Attribute: Extractable: {:?}` | `src/core/operations/attributes/set.rs` | - | - |
 | `debug` | `[crl-refresh-cron] Skipping background CRL refresh on follower region` | `src/cron.rs` | - | - |
-| `warn` | `no email in JWT` | `src/middlewares/jwt/jwt_token_auth.rs` | - | Emitted when a validated JWT has no email claim and `--jwt-svid-auth` is not enabled or sub is not a valid SPIFFE ID |
+| `warn` | `no email in JWT` | `src/middlewares/jwt/jwt_token_auth.rs` | - | Emitted when a validated JWT has no email claim, `--jwt-subject-auth` is not enabled, and `--jwt-svid-auth` is not enabled or sub is not a valid SPIFFE ID |
 | `debug` | `JWT-SVID access granted to {sub}!` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub`: SPIFFE ID (URI) from JWT sub claim | Workload authenticated via SPIFFE JWT-SVID with full URI mapped to KMS UserId |
 | `debug` | `DeriveKey asymmetric operation completed successfully` | `src/core/operations/derive_key.rs` | - | Emitted after a non-FIPS X25519 ECDH `DeriveKey` request has validated both referenced keys, derived the shared secret, and persisted the resulting `SecretData` object. |
 | `warn` | `JWK serialization failed uid={uid}: {e}` | `src/routes/jwks.rs` | `uid`: unique identifier of the key object being published in the JWKS; `e`: the `serde_json` serialization error | Emitted when a typed `Jwk` fails to serialize to JSON; the affected key is skipped and omitted from the JWKS `keys` array rather than emitting an invalid `null` entry. |
@@ -881,6 +881,8 @@ Crate path: `crate/server`
 | `info` | `POST /tsp: time-stamp response issued for {user}: serial {}, {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
 | `debug` | `POST /tsp from {user}: {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
 | `debug` | `original KACLS is this KACLS: unwrapping locally` | `src/routes/google_cse/operations.rs` | - | - |
+| `warn` | `JWT for subject {sub} rejected: missing or empty 'aud' claim` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub` = `sub` claim of the token | `--jwt-subject-auth`: the token carries no usable audience; mint it for the KMS audience (e.g. a projected ServiceAccount token with `audience: cosmian-kms`). |
+| `debug` | `JWT subject access granted to {sub}` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub` = `sub` claim of the token | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1442,6 +1444,7 @@ Crate path: `crate/clients/pkcs11/provider`
 | `error` | `C_Login: Auth Verifier login failed for user '{user}': {e}` | `src/lib.rs` | `user` = user name taken from the `<user>:<password>` PIN; `e` = login error returned by the Auth Verifier | Wrong credentials or Auth Verifier unreachable. The password is never logged. |
 | `error` | `C_Login: Auth Verifier requires TOTP, not supported for PKCS#11 login` | `src/lib.rs` | - | The account has a second factor enabled; use an account without TOTP or log in with a bearer token as PIN. |
 | `error` | `C_Login: PIN has the form <user>:<password> but [http_config.cosmian_conf] is not set in ckms.toml` | `src/lib.rs` | - | Add `[http_config.cosmian_conf]` to `ckms.toml`, or pass a bearer token as PIN. |
+| `debug` | `skipping revoked object {id}` | `src/kms_object.rs` | `id` | - |
 
 ### `cosmian_pkcs11_module`
 

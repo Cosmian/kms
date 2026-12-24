@@ -1155,7 +1155,8 @@ pub async fn prepare_kms_server(
                     jwks: Arc::new(JwksManager::new(vec![jwks_uri], proxy_params).await?),
                     jwt_audience: idp_config.jwt_audience.clone(),
                     issuer_namespace: (index > 0).then(|| idp_config.jwt_issuer_uri.clone()),
-                    accept_spiffe_subject: kms_server.params.jwt_svid_auth_enabled,
+                    accept_spiffe_subject: kms_server.params.jwt_subject_auth.spiffe,
+                    accept_any_subject: kms_server.params.jwt_subject_auth.any,
                 });
             }
 
