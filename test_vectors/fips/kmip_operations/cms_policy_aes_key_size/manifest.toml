@@ -1,0 +1,46 @@
+name = "CMS REST endpoints: the AES key size allowlist applies to the content cipher"
+description = "Under a CUSTOM KMIP policy allowing only 256-bit AES keys, /v1/cms refuses an AES-128-CBC EnvelopedData, both requested by envelope and declared by an openssl cms message being opened (422), and still envelopes and opens with AES-256-CBC."
+server_config = "test_configs/server/test/kmip_policy_aes256.toml"
+
+# The certificate, then the private key linked to it
+[[steps]]
+operation = "Import"
+request = "step01_import_certificate.json"
+assert_success = true
+
+[[steps]]
+operation = "Import"
+request = "step02_import_private_key.json"
+assert_success = true
+
+# Negative: AES-128-CBC is outside aes_key_sizes, requested or declared by the message
+[[steps]]
+operation = "RawHttp"
+request = "step03_envelope_aes128.json"
+assert_success = false
+assert_http_status = 422
+
+[[steps]]
+operation = "RawHttp"
+request = "step04_open_openssl_aes128_envelope.json"
+assert_success = false
+assert_http_status = 422
+
+# Positive: AES-256-CBC round trip
+[[steps]]
+operation = "RawHttp"
+request = "step05_envelope_aes256.json"
+assert_success = true
+assert_http_status = 200
+
+[steps.capture]
+enveloped = "cms"
+
+[[steps]]
+operation = "RawHttp"
+request = "step06_open.json"
+assert_success = true
+assert_http_status = 200
+
+[steps.assert_fields]
+data = "Q01TIHZlY3RvciBjb250ZW50"

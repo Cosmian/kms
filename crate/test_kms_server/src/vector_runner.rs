@@ -49,6 +49,8 @@ static ONCE_VECTOR_HSM_KEK_UNCREATED: OnceCell<TestsContext> = OnceCell::const_n
 static ONCE_VECTOR_HSM: OnceCell<TestsContext> = OnceCell::const_new();
 /// Plain server with `[kmip] json_spec_names = true` (KMIP Profiles names in `/kmip` JSON).
 static ONCE_VECTOR_KMIP_JSON_SPEC_NAMES: OnceCell<TestsContext> = OnceCell::const_new();
+/// Plain server with a `CUSTOM` KMIP policy allowing only 256-bit AES keys.
+static ONCE_VECTOR_KMIP_POLICY_AES256: OnceCell<TestsContext> = OnceCell::const_new();
 /// Serialises **all** HSM test vectors that target the same `SoftHSM2` slot
 /// (`hsm_kek`, `hsm_kek_uncreated`, and `hsm` server types all use
 /// `HSM_SLOT_ID`).
@@ -328,7 +330,8 @@ pub struct TestStep {
     /// `assert_success = false`, because a dropped connection may be a server crash.
     #[serde(default)]
     pub expect_transport_error: bool,
-    /// `RawHttp` only: required HTTP status code of the response.
+    /// `RawHttp` only: required HTTP status code of the response. A JSON response that is not
+    /// TTLV (a REST endpoint answer) is searched by member name in `assert_fields` and `capture`.
     pub assert_http_status: Option<u16>,
 }
 
@@ -831,23 +834,34 @@ fn find_all_fields_in_json(value: &serde_json::Value, tag: &str) -> Vec<String> 
     results
 }
 
+/// The text of a leaf value; `None` for an array or object.
+fn leaf_text(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => None,
+        serde_json::Value::Null => Some(v.to_string()),
+    }
+}
+
 fn find_all_fields_impl(value: &serde_json::Value, tag: &str, out: &mut Vec<String>) {
     match value {
+        serde_json::Value::Object(map) if !map.contains_key("tag") => {
+            // A plain JSON body (REST answer of a `RawHttp` step): `tag` names a member.
+            if let Some(s) = map.get(tag).and_then(leaf_text) {
+                out.push(s);
+            }
+            for child in map.values() {
+                find_all_fields_impl(child, tag, out);
+            }
+        }
         serde_json::Value::Object(map) => {
             if let Some(serde_json::Value::String(t)) = map.get("tag")
                 && t == tag
-                && let Some(v) = map.get("value")
+                && let Some(s) = map.get("value").and_then(leaf_text)
             {
-                let s = match v {
-                    serde_json::Value::String(s) => Some(s.clone()),
-                    serde_json::Value::Number(n) => Some(n.to_string()),
-                    serde_json::Value::Bool(b) => Some(b.to_string()),
-                    serde_json::Value::Array(_) => None,
-                    _ => Some(v.to_string()),
-                };
-                if let Some(s) = s {
-                    out.push(s);
-                }
+                out.push(s);
             }
             if let Some(serde_json::Value::Array(children)) = map.get("value") {
                 for child in children {
@@ -1355,6 +1369,11 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
                 }
                 "test_configs/server/test/kmip_json_spec_names.toml" => {
                     ONCE_VECTOR_KMIP_JSON_SPEC_NAMES
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_configs/server/test/kmip_policy_aes256.toml" => {
+                    ONCE_VECTOR_KMIP_POLICY_AES256
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }
@@ -2064,6 +2083,14 @@ mod tests {
         assert!(kem_packed_part(&hex_data, "other").is_none());
         assert!(kem_packed_part(&hex_data[..hex_data.len() - 2], "kem_encapsulation").is_none());
         assert!(kem_packed_part(&format!("{hex_data}00"), "kem_encapsulation").is_none());
+    }
+
+    #[test]
+    fn plain_json_members_are_found_like_ttlv_tags() {
+        let body = serde_json::json!({"valid": true, "cms": "AQ", "inner": {"cms": "Ag"}});
+        assert_eq!(find_all_fields_in_json(&body, "valid"), ["true"]);
+        assert_eq!(find_all_fields_in_json(&body, "cms"), ["AQ", "Ag"]);
+        assert!(find_field_in_json(&body, "missing").is_none());
     }
 
     #[test]

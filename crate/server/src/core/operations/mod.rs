@@ -4,6 +4,7 @@ mod auto_rotate;
 pub(crate) mod batch_undo;
 pub(crate) mod certify;
 mod check;
+pub(crate) mod cms;
 pub(crate) mod constraints;
 mod create;
 mod create_key_pair;
