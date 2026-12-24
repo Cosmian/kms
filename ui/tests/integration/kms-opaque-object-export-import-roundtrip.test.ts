@@ -86,7 +86,7 @@ describe.sequential("KMS opaque object export/import roundtrip", () => {
                 : [];
             expect(locatedIds).toContain(secretId);
 
-            const exportReq = wasm.export_ttlv_request(secretId, false, "json-ttlv", undefined, undefined);
+            const exportReq = wasm.export_ttlv_request(secretId, false, "json-ttlv", undefined, undefined, false);
             const exportStr = await sendKmipRequest(exportReq, null, KMS_URL);
             const exported = await wasm.parse_export_ttlv_response(exportStr, "json-ttlv");
             const exportedBytes = toBytes(exported);

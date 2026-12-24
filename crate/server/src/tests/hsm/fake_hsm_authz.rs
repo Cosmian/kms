@@ -47,7 +47,7 @@ use cosmian_kms_server_database::reexport::{
                 CertificateAttributes, CryptographicAlgorithm, CryptographicParameters,
                 EncodingOption, EncryptionKeyInformation, KeyFormatType, Link, LinkType,
                 LinkedObjectIdentifier, RecommendedCurve, UniqueIdentifier, VendorAttribute,
-                VendorAttributeValue,
+                VendorAttributeValue, WrappingMethod,
             },
             requests::{
                 EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request,
@@ -2535,6 +2535,44 @@ async fn test_sensitive_hsm_key_export_refusals() -> KResult<()> {
     Ok(())
 }
 
+/// KMIP 2.1 §11.62: wrapping with an HSM key, or a sensitive HSM key leaving through
+/// `C_WrapKey`, supports only the Encrypt Wrapping Method; MAC/sign is `Feature_Not_Supported`.
+#[tokio::test]
+async fn test_hsm_wrap_mac_sign_is_feature_not_supported() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(rsa_aes_key_wrap_conf(false), false).await?;
+    let dek = create_aes_key(&kms, ADMIN).await?;
+    let mac_sign = |uid: &str| KeyWrappingSpecification {
+        wrapping_method: WrappingMethod::MACSign,
+        encryption_key_information: Some(EncryptionKeyInformation {
+            unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
+            cryptographic_parameters: None,
+        }),
+        ..KeyWrappingSpecification::default()
+    };
+    for uid in [dek.as_str(), EXTERNAL_AES] {
+        let refused = kms
+            .get(
+                Get {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+                    key_wrapping_specification: Some(mac_sign(HSM_KEY)),
+                    ..Get::default()
+                },
+                &UserId::from(ADMIN),
+            )
+            .await
+            .expect_err("only the Encrypt wrapping method is supported");
+        assert!(
+            matches!(
+                refused,
+                KmsError::Kmip21Error(ErrorReason::Feature_Not_Supported, _)
+            ),
+            "{uid}: {refused:?}"
+        );
+    }
+    assert_eq!(hsm.wrap_key_calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
 /// The mechanism is the requested one: `CKM_RSA_AES_KEY_WRAP` (RSA with padding None) gives the
 /// RSA block followed by the AES-KWP wrapped key.
 #[tokio::test]
@@ -3778,13 +3816,13 @@ async fn test_hsm_bound_attributes_are_read_only() -> KResult<()> {
                 unique_identifier: Some(text_uid(uid)),
                 new_attribute: attribute.clone(),
             };
-            assert_refused(kms.set_attribute(set, &admin).await, "server-managed");
+            assert_refused(kms.set_attribute(set, &admin).await, "read-only");
             let delete = DeleteAttribute {
                 unique_identifier: Some(text_uid(uid)),
                 current_attribute: Some(attribute),
                 attribute_references: None,
             };
-            assert_refused(kms.delete_attribute(delete, &admin).await, "server-managed");
+            assert_refused(kms.delete_attribute(delete, &admin).await, "read-only");
         }
     }
     let attributes = |uid: &str| {

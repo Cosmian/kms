@@ -11,8 +11,7 @@ use crate::{
 
 /// Revoke a certificate.
 ///
-/// When a certificate is revoked, it can only be exported by the owner of the certificate,
-/// using the --allow-revoked flag on the export function.
+/// A revoked certificate can still be exported (KMIP 2.1 §6.1.19).
 #[derive(Parser, Debug)]
 pub struct RevokeCertificateAction {
     #[clap(flatten)]

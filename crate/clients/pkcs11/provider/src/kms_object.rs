@@ -11,8 +11,9 @@ use ckms::{
         cosmian_kmip::{
             self,
             kmip_0::kmip_types::{
-                BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, MaskGenerator,
-                PaddingMethod, RevocationReason, RevocationReasonCode, SecretDataType,
+                BlockCipherMode, CryptographicUsageMask, ErrorReason, HashingAlgorithm,
+                MaskGenerator, PaddingMethod, RevocationReason, RevocationReasonCode,
+                SecretDataType, State,
             },
             kmip_2_1::{
                 extra::{
@@ -36,7 +37,6 @@ use ckms::{
         },
         cosmian_kms_client::{
             ExportObjectParams, KmsClient, KmsClientConfig, KmsClientError, batch_export_objects,
-            export_object,
         },
         cosmian_kms_crypto::crypto::KmsRng,
     },
@@ -239,13 +239,37 @@ fn is_export_denial(error: &KmsClientError) -> bool {
 }
 
 /// Export `key_ids` in one batch; if the server denies one of them, retry id by id and skip the
-/// denied objects.
+/// denied objects. Revoked (Deactivated or Compromised) objects are skipped too: Get returns them
+/// (KMIP 2.1), but a token must not offer a revoked certificate or key as a usable credential.
 ///
 /// The batch is all-or-nothing: one non-exportable object (e.g. a sensitive key that another
 /// client or test process tagged identically on a shared database) must not hide the others.
 /// Any other error (unreachable server, expired token, missing object, ...) is returned as is, so
 /// callers never mistake a failure for an empty listing.
 pub(crate) async fn batch_export_skipping_denied(
+    kms_rest_client: &KmsClient,
+    key_ids: Vec<String>,
+    params: impl Fn() -> ExportObjectParams<'static>,
+) -> Pkcs11Result<Vec<(UniqueIdentifier, Object, Attributes)>> {
+    let mut responses = batch_export_including_revoked(kms_rest_client, key_ids, params).await?;
+    responses.retain(|(id, _, attributes)| {
+        let revoked = is_revoked(attributes);
+        if revoked {
+            debug!("skipping revoked object {id}");
+        }
+        !revoked
+    });
+    Ok(responses)
+}
+
+const fn is_revoked(attributes: &Attributes) -> bool {
+    matches!(
+        attributes.state,
+        Some(State::Deactivated | State::Compromised)
+    )
+}
+
+async fn batch_export_including_revoked(
     kms_rest_client: &KmsClient,
     key_ids: Vec<String>,
     params: impl Fn() -> ExportObjectParams<'static>,
@@ -467,14 +491,17 @@ pub(crate) fn get_kms_object(
     )?
 }
 
+/// Get one object by id or tags. A revoked (Deactivated or Compromised) object is refused, as in
+/// the listings: Get returns it (KMIP 2.1), but a token must not use a revoked credential.
 pub(crate) async fn get_kms_object_async(
     kms_client: &KmsClient,
     object_id_or_tags: &str,
     key_format_type: KeyFormatType,
 ) -> Pkcs11Result<KmsObject> {
-    let (id, object, _) = export_object(
+    // Get + GetAttributes in one batch: the State comes from GetAttributes.
+    let mut responses = batch_export_objects(
         kms_client,
-        object_id_or_tags,
+        vec![object_id_or_tags.to_owned()],
         ExportObjectParams {
             unwrap: true,
             key_format_type: Some(key_format_type),
@@ -482,8 +509,18 @@ pub(crate) async fn get_kms_object_async(
         },
     )
     .await?;
-
-    // Get request does not return attributes, try to get them form the object
+    let (Some((id, object, stored_attributes)), None) = (responses.pop(), responses.pop()) else {
+        return Err(Pkcs11Error::ServerError(format!(
+            "expected exactly one object for {object_id_or_tags}"
+        )));
+    };
+    if is_revoked(&stored_attributes) {
+        return Err(Pkcs11Error::KmipError(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!("object {id} is revoked"),
+        ));
+    }
+    // the attributes of the exported key block, which match the requested key format
     let attributes = object.attributes().cloned().unwrap_or_default();
     Ok(KmsObject {
         remote_id: id.to_string(),

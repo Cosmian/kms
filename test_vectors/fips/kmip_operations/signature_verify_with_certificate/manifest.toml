@@ -1,0 +1,43 @@
+name = "Signature Verify with a Certificate"
+description = "KMIP 2.1 §2.1 / §6.1.56: a Certificate is a Managed Cryptographic Object; Signature Verify with a self-signed certificate's UID verifies a signature of its key pair (Valid) and rejects tampered data (Invalid) (#1686, KMIPKit item 21f)"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Certify"
+request = "step2_certify.json"
+assert_success = true
+
+[steps.capture]
+cert_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Sign"
+request = "step3_sign.json"
+assert_success = true
+
+[steps.capture]
+signature = "SignatureData"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step4_verify_with_certificate.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Valid"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step5_verify_tampered.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Invalid"

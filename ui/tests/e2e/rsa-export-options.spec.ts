@@ -11,7 +11,7 @@
  * Also covers:
  *   • Wrapping options with all wrapping algorithms
  *   • Unwrap before export checkbox
- *   • Allow revoked objects checkbox
+ *   • Allow destroyed objects checkbox (revoked keys export without it)
  *   • Export by tags
  */
 import { expect, Page, test } from "@playwright/test";
@@ -55,7 +55,7 @@ async function exportRsaKey(
     }
 
     if (opts?.allowRevoked) {
-        await page.locator("text=Allow revoked objects").click();
+        await page.locator("text=Allow destroyed objects").click();
     }
 
     const { text } = await submitAndWaitForDownload(page);
@@ -212,25 +212,38 @@ test.describe("RSA export — wrapping with RSA algorithms", () => {
     });
 });
 
+async function revokeRsaKey(page: Page, keyId: string): Promise<void> {
+    await gotoAndWait(page, "/ui/rsa/keys/revoke");
+    await page.fill('input[placeholder="Enter key ID"]', keyId);
+    await page.fill('textarea[placeholder="Enter the reason for key revocation"]', "E2E test");
+    expect(await submitAndWaitForResponse(page)).toMatch(/revoked/i);
+}
+
 // ===========================================================================
 // OPTION CHECKBOX TESTS
 // ===========================================================================
 
 test.describe("RSA export — option checkboxes", () => {
-    test("allow revoked objects", async ({ page }) => {
+    test("revoked key exports without allow destroyed", async ({ page }) => {
         const { privKeyId } = await createRsaKeyPair(page);
+        await revokeRsaKey(page, privKeyId);
+        await exportRsaKey(page, privKeyId, "JSON TTLV (default)");
+    });
 
-        // Revoke the key first
-        await gotoAndWait(page, "/ui/rsa/keys/revoke");
+    test("destroyed key needs allow destroyed", async ({ page }) => {
+        const { privKeyId } = await createRsaKeyPair(page);
+        await revokeRsaKey(page, privKeyId);
+        await gotoAndWait(page, "/ui/rsa/keys/destroy");
         await page.fill('input[placeholder="Enter key ID"]', privKeyId);
-        await page.fill('textarea[placeholder="Enter the reason for key revocation"]', "E2E test");
-        const revokeText = await submitAndWaitForResponse(page);
-        expect(revokeText).toMatch(/revoked/i);
+        expect(await submitAndWaitForResponse(page)).toMatch(/destroyed/i);
 
-        // Export with allow revoked
-        await exportRsaKey(page, privKeyId, "JSON TTLV (default)", {
-            allowRevoked: true,
-        });
+        // Without the box the UI sends a KMIP Get, which refuses destroyed objects.
+        await gotoAndWait(page, "/ui/rsa/keys/export");
+        await page.fill('input[placeholder="Enter key ID"]', privKeyId);
+        expect(await submitAndWaitForResponse(page)).toMatch(/Object_Destroyed/);
+
+        // With the box the UI sends a KMIP Export, which returns the object without key material.
+        await exportRsaKey(page, privKeyId, "JSON TTLV (default)", { allowRevoked: true });
     });
 });
 
