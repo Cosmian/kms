@@ -65,7 +65,11 @@ pub struct IdpAuthConfig {
     /// specify an audience (`issuer,jwks_uri,audience`), since a token minted for another
     /// service could otherwise be replayed against the KMS, and a distinct issuer, since
     /// subjects are only unique per issuer; otherwise the server refuses to start.
-    #[clap(long = "jwt-subject-auth", env = "KMS_JWT_SUBJECT_AUTH")]
+    #[clap(
+        long = "jwt-subject-auth",
+        id = "jwt_subject_auth",
+        env = "KMS_JWT_SUBJECT_AUTH"
+    )]
     #[serde(rename = "jwt_subject_auth")]
     pub subject_auth: bool,
 }
