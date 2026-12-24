@@ -159,7 +159,7 @@ impl VaultPkiConfig {
 pub struct PkiMountConfig {
     /// Mount name: a single URL path segment (`/v1/<name>/root/sign-intermediate`).
     /// Must differ from the other mounts, `vault_transit_mount`, `kv_mount`, `auth`, `crypto`,
-    /// `secrets`, `ssh` and `sys`.
+    /// `inventory`, `secrets`, `ssh` and `sys`.
     pub name: String,
     /// KMIP tag of the CA private key of this mount. Must be unique across mounts.
     pub ca_key_label: String,

@@ -4,7 +4,7 @@
 
 ## Bug Fixes
 
-- `sign-intermediate` on a configured mount refuses non-vetted CSR extensions (e.g. requester-chosen `crlDistributionPoints`), subject alternative names other than URIs (DNS, IP, e-mail) and RSA keys under 2048 bits (#1364).
+- `sign-intermediate` on a configured mount refuses non-vetted CSR extensions (e.g. requester-chosen `crlDistributionPoints`), a CSR `keyUsage` (it would be signed next to the server's own, as a duplicate extension), subject alternative names other than URIs (DNS, IP, e-mail) and RSA keys under 2048 bits (#1364).
 
 ## Security
 

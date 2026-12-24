@@ -6206,7 +6206,7 @@ paths:
             Missing or empty `uri_sans`; `csr` is not a single PEM `CERTIFICATE REQUEST`
             block or requests `basicConstraints`; or the request violates the mount policy
             (URI SAN, `ttl`, key algorithm, RSA key under 2048 bits, CSR extension other than
-            `subjectAltName`, `keyUsage` and `extendedKeyUsage`).
+            `subjectAltName` and `extendedKeyUsage`).
         '403':
           description: The caller does not hold the `certify` access right on the CA private key of the mount.
         '404':

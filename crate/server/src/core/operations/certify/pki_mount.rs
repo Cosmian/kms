@@ -23,7 +23,7 @@ use crate::{
 const ALGORITHMS: &[&str] = &["rsa", "prime256v1", "secp384r1", "secp521r1", "ed25519"];
 
 /// Other fixed scopes under `/v1/` (Vault auth proxy, `/v1/crypto`, KV UI mounts, secrets).
-const RESERVED_V1_SCOPES: &[&str] = &["auth", "crypto", "secrets", "ssh", "sys"];
+const RESERVED_V1_SCOPES: &[&str] = &["auth", "crypto", "inventory", "secrets", "ssh", "sys"];
 
 /// Validated policy of one PKI mount. Reusable by any issuance path that needs a CA key
 /// plus constraints; the route-specific parts live in `routes::spire::pki`.
@@ -262,8 +262,9 @@ impl PkiMountPolicy {
 
     /// Refuse a CSR (DER) requesting extensions a configured mount does not vet: `Certify`
     /// copies every one into the certificate (e.g. a `crlDistributionPoints` of the requester).
-    /// Subject alternative names other than URIs (DNS, IP, e-mail, ...) are refused too: the
-    /// policy only vets URI SANs, and the issued intermediate is a CA.
+    /// A `keyUsage` is refused too: the server sets its own, and a second one would be signed
+    /// next to it. Subject alternative names other than URIs (DNS, IP, e-mail, ...) are refused
+    /// as well: the policy only vets URI SANs, and the issued intermediate is a CA.
     ///
     /// # Errors
     /// A message for the client naming the offending extension or name.
@@ -274,22 +275,31 @@ impl PkiMountPolicy {
         check_requested_extensions(csr_der).map_err(|e| e.to_string())?;
         let (_, csr) =
             X509CertificationRequest::from_der(csr_der).map_err(|e| format!("invalid CSR: {e}"))?;
-        let non_uri = csr
-            .requested_extensions()
-            .into_iter()
-            .flatten()
-            .filter_map(|ext| match ext {
-                ParsedExtension::SubjectAlternativeName(san) => Some(&san.general_names),
-                _ => None,
-            })
-            .flatten()
-            .find(|name| !matches!(name, GeneralName::URI(_)));
-        non_uri.map_or(Ok(()), |name| {
-            Err(format!(
-                "CSR subject alternative name `{name}` is not a URI, refused by mount `{}`",
-                self.name
-            ))
-        })
+        for ext in csr.requested_extensions().into_iter().flatten() {
+            match ext {
+                ParsedExtension::KeyUsage(_) => {
+                    return Err(format!(
+                        "CSR keyUsage is refused by mount `{}`: the server sets it",
+                        self.name
+                    ));
+                }
+                ParsedExtension::SubjectAlternativeName(san) => {
+                    if let Some(name) = san
+                        .general_names
+                        .iter()
+                        .find(|name| !matches!(name, GeneralName::URI(_)))
+                    {
+                        return Err(format!(
+                            "CSR subject alternative name `{name}` is not a URI, refused by \
+                             mount `{}`",
+                            self.name
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Check the public key of the CSR (DER): its algorithm against `allowed_algorithms`, and,
@@ -407,6 +417,7 @@ mod tests {
         assert!(bad(mount("transit", "a")).contains("collides"));
         assert!(bad(mount("crypto", "a")).contains("collides"));
         assert!(bad(mount("ssh", "a")).contains("collides"));
+        assert!(bad(mount("inventory", "a")).contains("collides"));
         assert!(bad(mount("..", "a")).contains("single URL path segment"));
         let mut m = mount("a", "a");
         m.allowed_trust_domains = vec!["Bad Domain".to_owned()];

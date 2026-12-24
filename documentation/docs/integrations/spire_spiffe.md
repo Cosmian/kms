@@ -197,7 +197,7 @@ max_ttl_days = 90
 
 | Key | Required | Meaning |
 |---|---|---|
-| `name` | yes | Mount name, a single path segment. Unique, and different from `vault_transit_mount`, `kv_mount`, `auth`, `crypto`, `secrets`, `ssh` and `sys`. |
+| `name` | yes | Mount name, a single path segment. Unique, and different from `vault_transit_mount`, `kv_mount`, `auth`, `crypto`, `inventory`, `secrets`, `ssh` and `sys`. |
 | `ca_key_label` | yes | KMIP tag of the CA private key, owned by `default_username`. Unique across mounts: one CA per mount. |
 | `allowed_trust_domains` | no | SPIFFE trust domains of the CSR URI SANs (`spiffe://<domain>/...`). Lower-case letters, digits, `.`, `-`, `_`. |
 | `uri_san_patterns` | no | Regular expressions, anchored on the whole URI, that every CSR URI SAN must match (one of them). |
@@ -220,9 +220,10 @@ Behavior:
   is served exactly as before, with no policy.
 - The policy is checked on the CSR that is signed: `csr` must be one PEM `CERTIFICATE REQUEST`
   block (on every mount). On a configured mount the CSR may only request `subjectAltName` (URI
-  names only: a DNS, IP, e-mail or other name is refused), `keyUsage` (without
-  `keyCertSign`/`cRLSign`) and `extendedKeyUsage`, each at most once, and an RSA key must have at
-  least 2048 bits. The subject DN of the CSR is not checked. Violations are a `400` and are logged.
+  names only: a DNS, IP, e-mail or other name is refused) and `extendedKeyUsage`, each at most
+  once (the server sets `keyUsage` itself, so a CSR `keyUsage` is refused), and an RSA key must
+  have at least 2048 bits. The subject DN of the CSR is not checked. Violations are a `400` and
+  are logged.
   The CSR proof of possession is not verified.
 
 ### Two planes: data plane vs management plane
