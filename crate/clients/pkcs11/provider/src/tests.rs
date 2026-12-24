@@ -385,7 +385,7 @@ fn test_listing_skips_revoked_objects() -> Pkcs11Result<()> {
             .unique_identifier
             .to_string();
         kms_revoke_object_async(&client, &revoked_id).await?;
-        Ok::<_, Pkcs11Error>((client, active_id, revoked_id))
+        Ok::<_, Pkcs11Error>((std::sync::Arc::new(client), active_id, revoked_id))
     })?;
 
     let labels: Vec<String> =
