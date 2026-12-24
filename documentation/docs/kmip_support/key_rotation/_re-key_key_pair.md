@@ -37,6 +37,9 @@ the new public key gets `<private key uid>_pk`. It also rotates Covercrypt maste
   Stop and Deactivation Dates are shifted by the same amount. Without it these dates are copied.
 - The request Common, Private and Public Key `Attributes` are applied to the new keys, except the attributes the server
   manages (identity, links, names, lifecycle dates, state, rotation metadata).
+- The user tags of the existing keys (Covercrypt and HSM keys excepted) move to the new keys, as for
+  [Re-Key](_re-key.md#implementation). The `jwks` tag is copied instead: the existing public key stays in the JWKS
+  endpoint so that tokens signed before the rotation remain verifiable.
 - Active existing keys become Deactivated (Deactivation Date = now); keys in another state keep their state.
 
 For Covercrypt, by updating, through this operation, the Policy held by a master secret key in its Vendor Attributes,
