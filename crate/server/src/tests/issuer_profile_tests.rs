@@ -91,9 +91,9 @@ async fn make_ca(kms: &KMS, tag: Option<&str>) -> KResult<(String, String)> {
         cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
         cryptographic_length: Some(2048),
         activation_date: Some(time::OffsetDateTime::now_utc()),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
             "C=FR, O=KMS Test, CN=Profile CA",
-        )?),
+        )?)),
         ..Attributes::default()
     };
     attributes.set_x509_extension_file(VENDOR_ID_COSMIAN, CA_EXT.to_vec());
@@ -149,9 +149,9 @@ fn leaf_attributes(
 ) -> KResult<Attributes> {
     let mut attributes = Attributes {
         activation_date: Some(time::OffsetDateTime::now_utc()),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
             "C=FR, O=KMS Test, CN=host.example.org",
-        )?),
+        )?)),
         ..Attributes::default()
     };
     attributes.set_x509_extension_file(VENDOR_ID_COSMIAN, extension(request));
@@ -696,9 +696,9 @@ async fn tag_on_any_certificate_of_the_issuer_key_binds() -> KResult<()> {
         .unwrap()
         .to_string();
     let mut attributes = Attributes {
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
             "C=FR, O=KMS Test, CN=Profile CA copy",
-        )?),
+        )?)),
         ..Attributes::default()
     };
     attributes.set_x509_extension_file(VENDOR_ID_COSMIAN, CA_EXT.to_vec());
