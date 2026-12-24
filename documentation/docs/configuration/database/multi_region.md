@@ -307,14 +307,29 @@ runs the steps in order and stops at the first failure:
    leader start (see **Limits**): while the leader runs, check that the row exists in every region's database.
    `--claim-ttl-minutes` (1 to 1440, default 5) must equal the `region_leader_claim_ttl_minutes` of the old leader.
    `--force` deletes the claim instead: use it only once the old leader is fenced by other means.
-3. **Configuration**: it sets `region_role = "leader"` and `region_id` in the TOML file and keeps the previous file as
-   `<config>.bak`.
+3. **Configuration**: it sets `region_role = "leader"` and `region_id` in the TOML file, keeps the previous file as
+   `<config>.bak` and flushes the new file to disk with `sync`.
 4. **Restart**: it runs `--restart-cmd`, then prints `PROMOTE_REGION_OK region=<id> elapsed=<n>s`.
 
 The script reads and writes the claim with `psql "$DATABASE_URL"`; set `KMS_PROMOTE_SQL_CMD` to another SQL client that
 reads the statement on standard input (for example `mysql -N -B ...` on Galera). Restart every node of the promoted
 region, and set `region_role = "follower"` on the old leader region before it returns: it is refused as a leader while
 the new claim is fresh, and must be re-enabled as a follower.
+
+Two rules keep a hard power cut from bringing back an older role (field-tested on a two-region PostgreSQL + Spock
+deployment, where two regions acting as leader lost certificate revocations and diverged on rotated key versions):
+
+- **Every non-leader node says `follower` on disk.** The server default is `leader` (single-region deployments rely on
+  it), so in a multi-region deployment write `region_role = "follower"` explicitly in every node's configuration, and
+  make a node a leader only by promoting it. Only one region's files may say `leader` at any time.
+- **Run `sync` after changing the role.** `promote_region.sh` does it for the promoted region. When you demote a
+  region by hand (editing `region_role = "follower"`), run `sync` on each node before restarting it, so that a power
+  cut cannot restore the previous file content and bring back a second leader.
+
+**Planned switchover.** Demote first, then promote: set `region_role = "follower"` on the current leader region, run
+`sync`, restart its nodes one at a time, then run `promote_region.sh` for the new leader (the demoted region still
+answers on `/health`, so omit `--old-leader-url` and pass `--force`, which also deletes its claim). The data path is
+never interrupted; only CRL generation, ceremonies and auto-rotation pause, about 30 s in the field test.
 
 **Expected recovery time (RTO).** The detection time, plus the claim expiry (up to the TTL after the last refresh,
 5 minutes by default; use `--force` after fencing to skip it), plus the restart of the promoted region. CRLs issued by
