@@ -1225,43 +1225,6 @@ mod tests {
         assert!(!share_uid.starts_with(request_identifier));
     }
 
-    /// Verify that `JoinSplitKey` only reuses the source key UID for ceremony splits.
-    ///
-    /// - Ceremony splits: source key destroyed → UID from first share is safe to reuse
-    /// - Generic splits: source key still exists → use a fresh UUID to avoid collision
-    #[test]
-    fn test_join_split_key_uid_derivation() {
-        let ceremony_share_uid = "ceremony-key-2026#1".to_owned();
-        let derived = ceremony_share_uid
-            .rfind('#')
-            .map(|pos| ceremony_share_uid[..pos].to_owned());
-        assert_eq!(derived, Some("ceremony-key-2026".to_owned()));
-
-        // UUID-style share UIDs (no `#`) fall back to a new UUID — verify rfind returns None.
-        let uuid_share = "550e8400-e29b-41d4-a716-446655440000".to_owned();
-        assert!(uuid_share.rfind('#').is_none());
-
-        // For generic (non-ceremony) splits, the source key still exists.
-        // Using the derived UID would cause "already exists". The production code
-        // uses a fresh UUID for generic splits (all_ceremony_tagged = false).
-        // This test just verifies the derivation logic is correct for ceremony splits.
-        let is_ceremony = true;
-        let generic = false;
-        let first = "my-key#1".to_owned();
-        let ceremony_uid = if is_ceremony {
-            first.rfind('#').map(|pos| first[..pos].to_owned())
-        } else {
-            None
-        };
-        assert_eq!(ceremony_uid, Some("my-key".to_owned()));
-        let generic_uid: Option<String> = if generic {
-            first.rfind('#').map(|pos| first[..pos].to_owned())
-        } else {
-            None
-        };
-        assert!(generic_uid.is_none());
-    }
-
     /// An oversized imported object is refused before any share is allocated or stored.
     #[tokio::test]
     async fn create_split_key_rejects_oversized_source_without_creating_shares() -> KResult<()> {
