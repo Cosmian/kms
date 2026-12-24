@@ -1,0 +1,43 @@
+name = "RSA-2048 RSASSA-PSS verify with an explicit MGF1 hash"
+description = "Signs data with RSASSA-PSS (SHA-256, MGF1 SHA-1); SignatureVerify naming MGF1 SHA-256 is Invalid (no SHA-1 retry), naming none or SHA-1 is Valid (issue #1834)"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Sign"
+request = "step2_sign.json"
+assert_success = true
+
+[steps.capture]
+signature = "SignatureData"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step3_verify_mgf1_sha256.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Invalid"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step4_verify_no_mgf1.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Valid"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step5_verify_mgf1_sha1.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Valid"

@@ -647,7 +647,8 @@ impl Session {
         None
     }
 
-    /// Sign the provided data, or stored payload if data is not provided.
+    /// Sign the provided data, or the `C_SignUpdate` payload if data is not provided, or the
+    /// empty message when `C_SignUpdate` was never called.
     ///
     /// # Safety
     ///
@@ -692,9 +693,8 @@ impl Session {
                 return Err(ModuleError::BufferTooSmall);
             }
         }
-        let data = data
-            .or(sign_ctx.payload.as_deref())
-            .ok_or(ModuleError::OperationNotInitialized(0))?;
+        // No payload means an empty message (`C_SignInit` immediately followed by `C_SignFinal`).
+        let data = data.or(sign_ctx.payload.as_deref()).unwrap_or_default();
         // Variable-length algorithms (currently ECDSA) must sign to discover
         // the exact encoded length. The signature produced on the first call that
         // reaches this point (whether a NULL-buffer length query or a direct
@@ -859,10 +859,11 @@ impl Session {
     }
 
     /// Verify `signature` over the provided data (or accumulated `C_VerifyUpdate` payload if
-    /// data is not provided). A cryptographically invalid signature surfaces as
-    /// `ModuleError::SignatureInvalid`, which the `C_Verify`/`C_VerifyFinal` callers must not
-    /// mask as a generic error — PKCS#11 clients rely on `CKR_SIGNATURE_INVALID` specifically
-    /// to distinguish "verification failed" from "operation error".
+    /// data is not provided, or the empty message when there was none). A cryptographically
+    /// invalid signature surfaces as `ModuleError::SignatureInvalid`, which the
+    /// `C_Verify`/`C_VerifyFinal` callers must not mask as a generic error — PKCS#11 clients
+    /// rely on `CKR_SIGNATURE_INVALID` specifically to distinguish "verification failed" from
+    /// "operation error".
     pub(crate) fn verify(&mut self, data: Option<&[u8]>, signature: &[u8]) -> ModuleResult<()> {
         if let Some(mac_ctx) = self.mac_verify_ctx.take() {
             // No payload means an empty message (`C_VerifyInit` immediately followed by
@@ -886,9 +887,9 @@ impl Session {
         let Some(verify_ctx) = self.verify_ctx.take() else {
             return Err(ModuleError::OperationNotInitialized(0));
         };
-        let data = data
-            .or(verify_ctx.payload.as_deref())
-            .ok_or(ModuleError::OperationNotInitialized(0))?;
+        // No payload means an empty message (`C_VerifyInit` immediately followed by
+        // `C_VerifyFinal`).
+        let data = data.or(verify_ctx.payload.as_deref()).unwrap_or_default();
         verify_ctx
             .public_key
             .verify(&verify_ctx.algorithm, data, signature)
