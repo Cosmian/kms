@@ -49,7 +49,7 @@ use crate::{
         },
         retrieve_object_utils::{ensure_tsa_key_is_not_exported, retrieve_object_for_operation},
         uid_utils::{ObjectHandle, from_request},
-        wrapping::{wrap_object, wrap_sensitive_hsm_key},
+        wrapping::{ensure_wrapping_method_supported, wrap_object, wrap_sensitive_hsm_key},
     },
     error::KmsError,
     kms_bail,
@@ -97,11 +97,11 @@ pub(crate) fn check_extractable_and_sensitive(
     // For PKCS#12 export, the password is recovered from the key wrapping spec's
     // encryption_key_information. A dummy wrapping spec with no password would yield
     // an empty password and return sensitive key material unprotected.
-    // The export path never wraps PGP keys, Opaque Objects or Split Keys, so a wrapping
-    // specification does not protect them.
+    // The export path never wraps PGP keys or Opaque Objects, so a wrapping specification does
+    // not protect them.
     let unwrappable = matches!(
         owm.object().object_type(),
-        ObjectType::PGPKey | ObjectType::OpaqueObject | ObjectType::SplitKey
+        ObjectType::PGPKey | ObjectType::OpaqueObject
     );
     let is_wrapped = if is_pkcs12 {
         key_wrapping_specification
@@ -204,6 +204,10 @@ pub(crate) async fn export_get_with_protocol_version(
         ));
     }
 
+    // before any path that could return the object as stored and ignore the specification
+    if let Some(kws) = &request.key_wrapping_specification {
+        ensure_wrapping_method_supported(kws)?;
+    }
     let object_handle = from_request(request.unique_identifier.as_ref(), "Export")?;
     let owm = Box::pin(retrieve_object_for_operation(
         object_handle,
@@ -223,23 +227,6 @@ pub(crate) async fn export_get_with_protocol_version(
     // request to that file.
     if !is_distribution_artifact(kms, &owm).await {
         check_extractable_and_sensitive(&owm, &request.key_wrapping_specification, false)?;
-    }
-
-    // Revoked (Deactivated / Compromised) objects must NOT be accessible via Get (without
-    // allow_revoked). The client uses Export with allow_revoked=true when retrieval of a revoked
-    // object is explicitly requested. Enforce denial only for Get so that Export path continues
-    if operation_type == KmipOperation::Get && matches!(owm.state(), State::Deactivated) {
-        // the client only gets the generic DENIED: say why in the server log (a rotation leaves
-        // the previous version Deactivated, partners must target the Active one)
-        info!(
-            "Get of {} refused for {user}: the object is Deactivated; use Export (ckms \
-             --allow-revoked) or target the Active version",
-            owm.id()
-        );
-        return Err(KmsError::Kmip21Error(
-            ErrorReason::Permission_Denied,
-            "DENIED".to_owned(),
-        ));
     }
 
     let object_type = owm.object().object_type();
@@ -551,6 +538,15 @@ pub(crate) async fn export_get_with_protocol_version(
                 ObjectType::SplitKey,
             ))
             .await?;
+            // KMIP 2.1 §4.55: a Sensitive share leaves only wrapped, like a symmetric key
+            if let Some(kws) = &request.key_wrapping_specification {
+                if owm.object().is_wrapped() {
+                    let unwrapped =
+                        Box::pin(kms.get_unwrapped(owm.id(), owm.object(), user)).await?;
+                    set_unwrapped_object(&mut owm, unwrapped);
+                }
+                wrap_export_object(owm.object_mut(), kws, kms, user, strip_kmip2_0_rotate).await?;
+            }
         }
         ObjectType::CertificateRequest => {
             kms_bail!(
@@ -567,8 +563,40 @@ pub(crate) async fn export_get_with_protocol_version(
         owm.object().object_type()
     );
 
-    let (uid, object, attributes) = owm.into_parts();
+    let state = owm.state();
+    let (uid, mut object, attributes) = owm.into_parts();
+    if let Ok(key_block_attributes) = object.attributes_mut() {
+        refresh_lifecycle_attributes(key_block_attributes, &attributes, state);
+    }
     Ok(build_response(uid, object, attributes))
+}
+
+/// Replace the object by its unwrapped form, with its lifecycle attributes refreshed first: a
+/// re-wrap encodes the whole Key Value (`TTLVEncoding`), so it must not carry the values the
+/// object was stored wrapped with.
+fn set_unwrapped_object(owm: &mut ObjectWithMetadata, mut unwrapped: Object) {
+    if let Ok(key_block_attributes) = unwrapped.attributes_mut() {
+        refresh_lifecycle_attributes(key_block_attributes, owm.attributes(), owm.state());
+    }
+    owm.set_object(unwrapped);
+}
+
+/// Overwrite the lifecycle attributes the server maintains (State, and the dates and reason set
+/// by Activate and Revoke) in the returned key block with the object's current ones: a key
+/// block stored wrapped (e.g. under the server KEK) still carries the values it was wrapped with.
+fn refresh_lifecycle_attributes(key_block: &mut Attributes, current: &Attributes, state: State) {
+    key_block.state = Some(state);
+    key_block.activation_date = current.activation_date.or(key_block.activation_date);
+    key_block.deactivation_date = current.deactivation_date.or(key_block.deactivation_date);
+    key_block.compromise_date = current.compromise_date.or(key_block.compromise_date);
+    key_block.compromise_occurrence_date = current
+        .compromise_occurrence_date
+        .or(key_block.compromise_occurrence_date);
+    if current.revocation_reason.is_some() {
+        key_block
+            .revocation_reason
+            .clone_from(&current.revocation_reason);
+    }
 }
 /// Post-process a private key
 ///
@@ -712,7 +740,7 @@ async fn post_process_active_private_key(
             user,
         ))
         .await?;
-        object_with_metadata.set_object(unwrapped);
+        set_unwrapped_object(object_with_metadata, unwrapped);
     }
 
     let object = object_with_metadata.object_mut();
@@ -1258,7 +1286,7 @@ async fn unwrap_if_requested(
             // attributes
             *attributes = Some(Box::new(object_with_metadata.attributes().clone()));
         }
-        object_with_metadata.set_object(object);
+        set_unwrapped_object(object_with_metadata, object);
     }
     Ok(())
 }
@@ -1446,7 +1474,7 @@ async fn process_symmetric_key(
                 // Replace the object with the unwrapped representation and continue processing
                 // as an unwrapped symmetric key (so the normal export flow will return raw
                 // key bytes).
-                object_with_metadata.set_object(unwrapped);
+                set_unwrapped_object(object_with_metadata, unwrapped);
             } else {
                 return Err(KmsError::Kmip21Error(
                     ErrorReason::Key_Format_Type_Not_Supported,

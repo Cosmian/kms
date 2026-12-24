@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use super::KEY_PAIRS_ENDPOINT;
 use crate::{
     actions::{
-        certificates::import_certificate::ImportCertificateAction,
+        attributes::ensure_active, certificates::import_certificate::ImportCertificateAction,
         google::gmail_client::GmailClient,
     },
     error::{KmsCliError, result::KmsCliResult},
@@ -240,6 +240,14 @@ impl CreateKeyPairsAction {
                     attribute_reference: None,
                 })
                 .await?;
+            ensure_active(
+                id,
+                attributes_response
+                    .attributes
+                    .state
+                    .map(|state| state.to_string())
+                    .as_deref(),
+            )?;
             if attributes_response.attributes.object_type == Some(ObjectType::PrivateKey) {
                 if let Some(linked_public_key_id) = attributes_response
                     .attributes

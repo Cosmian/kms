@@ -16,7 +16,7 @@ use cosmian_kms_crypto::crypto::{
 
 use super::resolve_key::resolve_key_from_options;
 use crate::{
-    actions::{console, shared::SYMMETRIC_WRAPPING_KEY_SIZE},
+    actions::{attributes::ensure_key_active, console, shared::SYMMETRIC_WRAPPING_KEY_SIZE},
     cli_bail,
     error::result::KmsCliResult,
 };
@@ -113,6 +113,9 @@ impl WrapSecretDataOrKeyAction {
             )?;
             symmetric_key_object
         } else {
+            if let Some(wrap_key_id) = self.wrap_key_id.as_deref() {
+                ensure_key_active(&kms_rest_client, wrap_key_id).await?;
+            }
             resolve_key_from_options(
                 &kms_rest_client,
                 self.wrap_key_b64.as_deref(),

@@ -99,7 +99,7 @@ pub struct ExportSecretDataOrKeyAction {
     )]
     pub wrap_key_id: Option<String>,
 
-    /// Allow exporting revoked and destroyed keys.
+    /// Allow exporting destroyed keys (revoked keys are exported without this flag).
     /// The user must be the owner of the key.
     /// Destroyed keys have their key material removed.
     #[clap(
