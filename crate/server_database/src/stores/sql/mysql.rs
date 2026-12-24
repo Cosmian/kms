@@ -1766,22 +1766,35 @@ impl PermissionsStore for MySqlPool {
         crl_number: u64,
         generated_at: &str,
         next_update: &str,
-    ) -> InterfaceResult<()> {
+    ) -> InterfaceResult<bool> {
         let sql = mysql_query("upsert-crl")?;
 
         let crl_number_i = crl_number_to_sql(crl_number);
-        let mut conn = self
-            .pool
-            .get_conn()
-            .await
-            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        conn.exec_drop(
-            sql,
-            (issuer_id, crl_der, crl_number_i, generated_at, next_update),
-        )
-        .await
-        .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        Ok(())
+        for attempt in 0..MYSQL_DEADLOCK_MAX_RETRIES {
+            let mut conn = self.get_configured_conn().await?;
+            match conn
+                .exec_drop(
+                    sql,
+                    (issuer_id, crl_der, crl_number_i, generated_at, next_update),
+                )
+                .await
+            {
+                // 1 inserted, 2 updated, 0 kept a stored CRL with a CRL Number ≥ this one.
+                Ok(()) => return Ok(conn.affected_rows() > 0),
+                // Galera: the other node certified the same row first; the retry re-evaluates
+                // the condition against it instead of dropping a possibly higher CRL.
+                Err(mysql_async::Error::Server(e))
+                    if e.code == 1213 && attempt + 1 < MYSQL_DEADLOCK_MAX_RETRIES =>
+                {
+                    tokio::time::sleep(Duration::from_millis(mysql_deadlock_backoff_ms(attempt)))
+                        .await;
+                }
+                Err(e) => return Err(InterfaceError::from(DbError::from(e))),
+            }
+        }
+        Err(InterfaceError::from(DbError::DatabaseError(
+            "too much contention: too many attempts".to_owned(),
+        )))
     }
 
     async fn get_crl(&self, issuer_id: &str) -> InterfaceResult<Option<(Vec<u8>, String)>> {

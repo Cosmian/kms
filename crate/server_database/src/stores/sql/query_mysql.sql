@@ -457,7 +457,9 @@ AND JSON_UNQUOTE(JSON_EXTRACT(attributes, '$.ObjectType')) IN ('SymmetricKey', '
 AND JSON_EXTRACT(attributes, '$.DeactivationDate') IS NOT NULL;
 
 -- ── CRL persistence (MySQL-specific) ─────────────────────────────────────────
--- MySQL uses LONGBLOB for binary data and REPLACE INTO for upsert.
+-- MySQL uses LONGBLOB for binary data. The row is replaced only by a higher
+-- CRL Number; `crl_number` is assigned last because MySQL evaluates the
+-- assignments left to right against the already updated values.
 
 -- name: create-table-crls
 CREATE TABLE IF NOT EXISTS crls (
@@ -472,10 +474,10 @@ CREATE TABLE IF NOT EXISTS crls (
 INSERT INTO crls (issuer_id, crl_der, crl_number, generated_at, next_update)
     VALUES (?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
-        crl_der      = VALUES(crl_der),
-        crl_number   = VALUES(crl_number),
-        generated_at = VALUES(generated_at),
-        next_update  = VALUES(next_update);
+        crl_der      = IF(VALUES(crl_number) > crl_number, VALUES(crl_der), crl_der),
+        generated_at = IF(VALUES(crl_number) > crl_number, VALUES(generated_at), generated_at),
+        next_update  = IF(VALUES(crl_number) > crl_number, VALUES(next_update), next_update),
+        crl_number   = GREATEST(crl_number, VALUES(crl_number));
 
 -- name: select-crl
 SELECT crl_der, generated_at FROM crls WHERE issuer_id = ?;

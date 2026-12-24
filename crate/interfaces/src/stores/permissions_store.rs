@@ -134,11 +134,18 @@ pub trait PermissionsStore {
 
     // ── CRL persistence (RFC 5280 §5) ──────────────────────────────────────
 
-    /// Persist (or replace) the most recently generated CRL for `issuer_id`.
+    /// Persist the CRL for `issuer_id`, unless the stored one has a CRL Number
+    /// greater than or equal to `crl_number`.
     ///
     /// Called by `generate_crl` after every successful CRL signing so the
     /// public CDP endpoint can resume serving after a server restart without
     /// requiring a manual re-generation.
+    ///
+    /// The comparison is per issuer and atomic in the store: KMS instances sharing
+    /// a database can generate CRLs for one issuer at the same time, and the CRL
+    /// Number of the stored (published) CRL must never decrease (RFC 5280 §5.2.3).
+    ///
+    /// Returns `true` when the CRL was stored, `false` when the stored CRL was kept.
     ///
     /// # Arguments
     /// * `issuer_id`    — UID of the CA certificate (primary key)
@@ -153,7 +160,7 @@ pub trait PermissionsStore {
         crl_number: u64,
         generated_at: &str,
         next_update: &str,
-    ) -> InterfaceResult<()>;
+    ) -> InterfaceResult<bool>;
 
     /// Retrieve the persisted CRL DER bytes and generation timestamp for `issuer_id`.
     ///

@@ -2064,7 +2064,7 @@ impl PermissionsStore for SqlitePool {
         crl_number: u64,
         generated_at: &str,
         next_update: &str,
-    ) -> InterfaceResult<()> {
+    ) -> InterfaceResult<bool> {
         let sql: &'static str = sqlite_query("upsert-crl")?;
         let issuer_id_s = issuer_id.to_owned();
         let crl_der_v = crl_der.to_vec();
@@ -2072,11 +2072,13 @@ impl PermissionsStore for SqlitePool {
         let crl_number_i = crl_number_to_sql(crl_number);
         let generated_at_s = generated_at.to_owned();
         let next_update_s = next_update.to_owned();
-        self.writer
+        Ok(self
+            .writer
             .call(
-                move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                move |c: &mut rusqlite::Connection| -> Result<bool, rusqlite::Error> {
                     let tx = c.transaction()?;
-                    tx.execute(
+                    // 0 changes: the upsert `WHERE` kept a stored CRL with a CRL Number ≥ this one.
+                    let changes = tx.execute(
                         sql,
                         rusqlite::params![
                             issuer_id_s,
@@ -2087,11 +2089,10 @@ impl PermissionsStore for SqlitePool {
                         ],
                     )?;
                     tx.commit()?;
-                    Ok(())
+                    Ok(changes > 0)
                 },
             )
-            .await?;
-        Ok(())
+            .await?)
     }
 
     async fn get_crl(&self, issuer_id: &str) -> InterfaceResult<Option<(Vec<u8>, String)>> {

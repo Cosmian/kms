@@ -2004,7 +2004,34 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
         }
     }
 
-    // G11: the event tables replicate synchronously: a subscription made on node 1 is listed on
+    // G11: concurrent CRLs for one issuer on the two nodes: the higher CRL Number is stored on
+    // both, and a lower one written afterwards is refused (RFC 5280 §5.2.3, #1801).
+    let issuer = Uuid::new_v4().to_string();
+    let (t, n) = ("2026-02-01T00:00:00Z", "2026-03-01T00:00:00Z");
+    let (high, low) = tokio::join!(
+        my1.upsert_crl(&issuer, &[5], 105, t, n),
+        my2.upsert_crl(&issuer, &[3], 103, t, n)
+    );
+    if !high? {
+        return Err(DbError::ServerError(
+            "G11: the higher CRL Number must be stored".to_owned(),
+        ));
+    }
+    low?;
+    for (name, my) in [("my1", &my1), ("my2", &my2)] {
+        if my.get_crl(&issuer).await?.map(|(der, _)| der) != Some(vec![5]) {
+            return Err(DbError::ServerError(format!(
+                "G11 {name}: the stored CRL must be the one with CRL Number 105"
+            )));
+        }
+    }
+    if my2.upsert_crl(&issuer, &[4], 104, t, n).await? {
+        return Err(DbError::ServerError(
+            "G11: a lower CRL Number must not replace the stored CRL".to_owned(),
+        ));
+    }
+
+    // G12: the event tables replicate synchronously: a subscription made on node 1 is listed on
     // node 2, a dead letter written on node 2 is deleted from node 1, and a rotation warning is
     // claimed by exactly one node, also when both claim it at once (certification).
     let id = Uuid::new_v4().to_string();
@@ -2021,7 +2048,7 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
         .contains(&subscription)
     {
         return Err(DbError::ServerError(
-            "G11: event_subscriptions was not replicated".to_owned(),
+            "G12: event_subscriptions was not replicated".to_owned(),
         ));
     }
     let letter = EventDeadLetterRow {
@@ -2035,14 +2062,14 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
     my2.insert_event_dead_letter(&letter, 0).await?;
     if !my1.delete_event_dead_letter(&id).await? {
         return Err(DbError::ServerError(
-            "G11: event_dead_letters was not replicated".to_owned(),
+            "G12: event_dead_letters was not replicated".to_owned(),
         ));
     }
     if !my1.claim_expiry_warning(&id, 30, now, 0).await?
         || my2.claim_expiry_warning(&id, 30, now, 0).await?
     {
         return Err(DbError::ServerError(
-            "G11: event_expiry_warnings was not replicated".to_owned(),
+            "G12: event_expiry_warnings was not replicated".to_owned(),
         ));
     }
     let (r1, r2) = tokio::join!(
@@ -2051,7 +2078,7 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
     );
     if !(r1? ^ r2?) {
         return Err(DbError::ServerError(
-            "G11: a concurrent expiry warning was not claimed by exactly one node".to_owned(),
+            "G12: a concurrent expiry warning was not claimed by exactly one node".to_owned(),
         ));
     }
     my1.delete_event_subscription(&id).await?;
