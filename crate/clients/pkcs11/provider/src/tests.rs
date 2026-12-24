@@ -40,10 +40,11 @@ use cosmian_pkcs11_module::{
     },
     test_decrypt, test_encrypt,
     traits::{
-        AES_GMAC_IV_SIZE, Backend, KeyAlgorithm, MacAlgorithm, MacUsage, SignatureAlgorithm,
-        backend as registered_backend,
+        AES_GMAC_IV_SIZE, Backend, DigestType, KeyAlgorithm, MacAlgorithm, MacUsage,
+        SignatureAlgorithm, backend as registered_backend,
     },
 };
+use openssl::hash::MessageDigest;
 use pkcs11_sys::{
     CK_ATTRIBUTE, CK_FUNCTION_LIST, CK_INTERFACE, CK_INVALID_HANDLE, CK_OBJECT_CLASS,
     CK_PROFILE_ID, CK_ULONG, CK_USER_TYPE, CK_UTF8CHAR, CK_VERSION, CKA_CLASS, CKA_LABEL,
@@ -1005,6 +1006,86 @@ fn test_ssh_rsa_sign() -> Pkcs11Result<()> {
         error,
         cosmian_pkcs11_module::ModuleError::SignatureInvalid
     ));
+    Ok(())
+}
+
+/// `CKM_SHA{256,384,512}_RSA_PKCS_PSS` (PKCS#11 v3.1 §6.1.17, used by TLS 1.3 through
+/// `pkcs11-provider`): the KMS signs the message with RSASSA-PSS. The signature verifies as bare
+/// `CKM_RSA_PKCS_PSS` over the message digest, so the message was hashed exactly once.
+#[test]
+#[serial]
+fn test_rsa_pss_hash_and_sign() -> Pkcs11Result<()> {
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (owner_client_conf, sk_id, pk_id) = rt.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        let kms_rest_client = ctx.get_owner_client();
+        let (sk_id, pk_id) = create_rsa_ssh_keypair(&kms_rest_client, 2048).await;
+        (ctx.owner_client_config.clone(), sk_id, pk_id)
+    });
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?)?;
+    let message = b"TLS 1.3 CertificateVerify content";
+    let hashed = |digest: DigestType, salt_length: u64| SignatureAlgorithm::RsaPssHashed {
+        mask_generation_function: digest.clone(),
+        digest,
+        salt_length,
+    };
+
+    for (digest, md) in [
+        (DigestType::Sha256, MessageDigest::sha256()),
+        (DigestType::Sha384, MessageDigest::sha384()),
+        (DigestType::Sha512, MessageDigest::sha512()),
+    ] {
+        let salt_length = u64::try_from(md.size())?;
+        let algorithm = hashed(digest.clone(), salt_length);
+        let signature = backend.remote_sign(&sk_id, &algorithm, message, KeyAlgorithm::Rsa)?;
+        assert_eq!(signature.len(), 256, "RSA-2048 signature must be 256 bytes");
+        backend.remote_verify(&pk_id, &algorithm, message, &signature, KeyAlgorithm::Rsa)?;
+
+        let bare = SignatureAlgorithm::RsaPss {
+            digest: digest.clone(),
+            mask_generation_function: digest,
+            salt_length,
+        };
+        let message_digest =
+            openssl::hash::hash(md, message).map_err(|e| Pkcs11Error::Default(e.to_string()))?;
+        backend.remote_verify(
+            &pk_id,
+            &bare,
+            &message_digest,
+            &signature,
+            KeyAlgorithm::Rsa,
+        )?;
+
+        let mut tampered = signature.clone();
+        if let Some(first_byte) = tampered.first_mut() {
+            *first_byte ^= 0xFF;
+        }
+        for (data, signature) in [
+            (&message[..], &tampered[..]),
+            (b"another message", &signature[..]),
+        ] {
+            let error = backend
+                .remote_verify(&pk_id, &algorithm, data, signature, KeyAlgorithm::Rsa)
+                .expect_err("invalid signature must be rejected");
+            assert!(matches!(error, ModuleError::SignatureInvalid), "{error:?}");
+        }
+        // bare PSS takes a digest: the message itself is not what was signed
+        backend
+            .remote_verify(&pk_id, &bare, message, &signature, KeyAlgorithm::Rsa)
+            .expect_err("bare PSS over the message must not verify");
+    }
+
+    // edges: empty message, no salt, largest salt for RSA-2048/SHA-256 (k - 2 - hLen = 222)
+    for (data, salt_length) in [(&b""[..], 32), (&message[..], 0), (&message[..], 222)] {
+        let algorithm = hashed(DigestType::Sha256, salt_length);
+        let signature = backend.remote_sign(&sk_id, &algorithm, data, KeyAlgorithm::Rsa)?;
+        backend.remote_verify(&pk_id, &algorithm, data, &signature, KeyAlgorithm::Rsa)?;
+    }
+    let too_long_salt = hashed(DigestType::Sha256, 223);
+    backend
+        .remote_sign(&sk_id, &too_long_salt, message, KeyAlgorithm::Rsa)
+        .expect_err("a salt longer than k - 2 - hLen must be rejected");
     Ok(())
 }
 

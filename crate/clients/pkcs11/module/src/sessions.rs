@@ -196,7 +196,8 @@ impl Session {
                 | crate::traits::SignatureAlgorithm::RsaPkcs1v15Sha256
                 | crate::traits::SignatureAlgorithm::RsaPkcs1v15Sha384
                 | crate::traits::SignatureAlgorithm::RsaPkcs1v15Sha512
-                | crate::traits::SignatureAlgorithm::RsaPss { .. },
+                | crate::traits::SignatureAlgorithm::RsaPss { .. }
+                | crate::traits::SignatureAlgorithm::RsaPssHashed { .. },
                 KeyAlgorithm::Rsa,
             ) => Some(sign_ctx.private_key.key_size().div_ceil(8)),
             _ => None,

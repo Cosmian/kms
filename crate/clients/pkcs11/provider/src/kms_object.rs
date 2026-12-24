@@ -1241,14 +1241,20 @@ fn signature_algorithm_to_kmip_params(
             digest,
             mask_generation_function,
             salt_length,
+        }
+        | SignatureAlgorithm::RsaPssHashed {
+            digest,
+            mask_generation_function,
+            salt_length,
         } => {
-            // CKM_RSA_PKCS_PSS is a "bare" PSS mechanism (PKCS#11 v3.1 §6.4.7): per the
+            // CKM_RSA_PKCS_PSS is a "bare" PSS mechanism (PKCS#11 v3.1 §6.1.10): per the
             // spec, it "operate[s] only on the part of PKCS #1 that involves block
             // formatting and RSA, given a hash value; it does not compute a hash value
             // on the message to be signed." The caller (e.g. `pkcs11-tool --sign
             // --mechanism RSA-PKCS-PSS`) therefore always provides a pre-computed
             // digest, not the raw message — send it as `digested_data` (like CKM_ECDSA)
             // so the server does not hash it a second time.
+            // CKM_SHA{256,384,512}_RSA_PKCS_PSS (§6.1.17) take the message: send it as `data`.
             let hashing_algorithm = Some(digest_type_to_hashing_algorithm(digest));
             let mask_generator_hashing_algorithm =
                 Some(digest_type_to_hashing_algorithm(mask_generation_function));
@@ -1260,7 +1266,11 @@ fn signature_algorithm_to_kmip_params(
                 salt_length: Some(i32::try_from(*salt_length)?),
                 ..Default::default()
             };
-            (Some(cp), None, Some(data.to_vec()))
+            if matches!(algorithm, SignatureAlgorithm::RsaPssHashed { .. }) {
+                (Some(cp), Some(data.to_vec()), None)
+            } else {
+                (Some(cp), None, Some(data.to_vec()))
+            }
         }
     })
 }
@@ -1607,6 +1617,41 @@ pub(crate) fn key_algorithm_from_attributes(attributes: &Attributes) -> Pkcs11Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hash-and-sign PSS sends the message as `data`; bare PSS keeps sending a digest.
+    #[test]
+    fn rsa_pss_hashed_sends_the_message_and_bare_pss_the_digest() {
+        let input = b"message or digest";
+        let hashed = SignatureAlgorithm::RsaPssHashed {
+            digest: DigestType::Sha256,
+            mask_generation_function: DigestType::Sha512,
+            salt_length: 32,
+        };
+        let (cp, data, digested_data) = signature_algorithm_to_kmip_params(&hashed, input).unwrap();
+        assert_eq!(data.as_deref(), Some(&input[..]));
+        assert_eq!(digested_data, None);
+        let cp = cp.unwrap();
+        assert_eq!(
+            cp.digital_signature_algorithm,
+            Some(DigitalSignatureAlgorithm::RSASSAPSS)
+        );
+        assert_eq!(cp.hashing_algorithm, Some(HashingAlgorithm::SHA256));
+        assert_eq!(cp.mask_generator, Some(MaskGenerator::MFG1));
+        assert_eq!(
+            cp.mask_generator_hashing_algorithm,
+            Some(HashingAlgorithm::SHA512)
+        );
+        assert_eq!(cp.salt_length, Some(32));
+
+        let bare = SignatureAlgorithm::RsaPss {
+            digest: DigestType::Sha256,
+            mask_generation_function: DigestType::Sha256,
+            salt_length: 32,
+        };
+        let (_, data, digested_data) = signature_algorithm_to_kmip_params(&bare, input).unwrap();
+        assert_eq!(data, None);
+        assert_eq!(digested_data.as_deref(), Some(&input[..]));
+    }
 
     #[test]
     fn only_server_denials_are_skippable_export_errors() {
