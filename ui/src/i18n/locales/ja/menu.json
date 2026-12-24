@@ -136,6 +136,7 @@
     "certificates/certs/generate-crl": "CRL ダウンロード",
     "certificates/certs/generate-csr": "CSR 生成",
     "certificates/certs/timestamp": "タイムスタンプ",
+    "certificates/certs/cms": "CMS",
     "certificates/encrypt": "暗号化",
     "certificates/decrypt": "復号",
     "attributes": "属性",

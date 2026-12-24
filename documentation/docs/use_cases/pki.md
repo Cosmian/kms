@@ -21,6 +21,7 @@ storing, validating, and revoking certificates for both **classical** and
 | [RFC 6960](https://www.rfc-editor.org/rfc/rfc6960) | Online Certificate Status Protocol (OCSP) | Real-time certificate status |
 | [RFC 9654](https://www.rfc-editor.org/rfc/rfc9654) | OCSP Nonce Extension | OCSP request/response freshness |
 | [RFC 3161](https://www.rfc-editor.org/rfc/rfc3161) | Time-Stamp Protocol (TSA), with [RFC 5816](https://www.rfc-editor.org/rfc/rfc5816) | [Timestamping Authority](pki-tsa.md) |
+| [RFC 5652](https://www.rfc-editor.org/rfc/rfc5652) | Cryptographic Message Syntax (CMS) | `SignedData` and `EnvelopedData` with KMS-held keys |
 
 ### Not supported
 
@@ -270,3 +271,5 @@ See **[Revocation & CRL Distribution](pki-revocation.md)** for CRL generation,
 automatic CDP injection, the public distribution endpoint, and the `noRevAvail`
 extension. See **[OCSP Responder](pki-ocsp.md)** for real-time, per-certificate
 revocation status.
+See **[CMS signatures and envelopes](pki-cms.md)** for `SignedData` and `EnvelopedData`
+with KMS-held keys.

@@ -1421,6 +1421,24 @@ Options:
           [default: true]
           [possible values: true, false]
 
+      --cmc-enabled
+          Enable the CMC endpoint at `POST /cmc`.
+
+          When `false` (default) the `/cmc` route returns 404.
+
+      --cmc-ca-uid <CMC_CA_UID>
+          UID of the CA certificate object in the KMS that signs the certificates issued through
+          CMC and the CMC responses. Its private key must be linked to the certificate and held by
+          the KMS (not a non-extractable HSM key). Must be set when `cmc_enabled = true`.
+
+      --cmc-template <CMC_TEMPLATE>
+          Name of the `[templates.<name>]` section whose issuance policy (key type and size,
+          EKU, Subject/SAN patterns, validity) is enforced on every CMC certification request.
+
+          Required when `cmc_enabled = true`. A PKCS#10 request may only ask for the extensions
+          the template allows (no CA certificate), and every issued certificate carries the
+          enrolled-certificate policy: it is never accepted as a KMS user.
+
   -h, --help
           Print help (see a summary with '-h')
 

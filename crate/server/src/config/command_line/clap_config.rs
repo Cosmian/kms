@@ -6,9 +6,9 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::taggin
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AuditConfig, AuthVerifierConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig, HttpConfig,
-    IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig, RolesConfig,
-    ScepConfig, TspConfig, WorkspaceConfig,
+    AuditConfig, AuthVerifierConfig, CmcConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig,
+    HttpConfig, IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig,
+    RolesConfig, ScepConfig, TspConfig, WorkspaceConfig,
     kv_config::KvConfig,
     logging::LoggingConfig,
     ui_config::UiConfig,
@@ -168,7 +168,9 @@ impl Default for ClapConfig {
             est: EstConfig::default(),
             scep: ScepConfig::default(),
             tsp: TspConfig::default(),
+            cmc: CmcConfig::default(),
             templates: HashMap::new(),
+            issuer_profiles: HashMap::new(),
             vault_pki: VaultPkiConfig::default(),
         }
     }
@@ -514,11 +516,24 @@ pub struct ClapConfig {
     #[serde(default)]
     pub tsp: TspConfig,
 
-    /// Certificate templates (`[templates.<name>]`) selectable by `est_template` /
-    /// `scep_template`. TOML-only: nested map configuration has no flat CLI surface.
+    /// CMC (RFC 5272) Certificate Management over CMS endpoint settings.
+    #[command(flatten)]
+    #[serde(default)]
+    pub cmc: CmcConfig,
+
+    /// Certificate templates (`[templates.<name>]`) selectable by `est_template`,
+    /// `scep_template` and `cmc_template`. TOML-only: nested map configuration has no flat CLI surface.
     #[clap(skip)]
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub templates: HashMap<String, CertTemplate>,
+
+    /// Certificate issuance profiles bound to issuers (`[issuer_profiles]`): maps the tag of
+    /// a CA private key or certificate to the name of a `[templates.<name>]` section, enforced
+    /// on every `Certify` / `ReCertify` it signs. TOML-only: nested map configuration has no
+    /// flat CLI surface.
+    #[clap(skip)]
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub issuer_profiles: HashMap<String, String>,
 
     /// Vault PKI mounts (`[[vault_pki.mounts]]`), each with its own CA key and issuance policy.
     /// TOML-only: nested tables have no flat CLI surface.

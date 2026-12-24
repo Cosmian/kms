@@ -17,6 +17,7 @@ mod health_endpoint;
 mod hsm;
 #[cfg(feature = "non-fips")]
 mod hss_lms_tests;
+mod issuer_profile_tests;
 mod jose;
 mod jwks_endpoint;
 #[cfg(feature = "non-fips")]
