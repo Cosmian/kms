@@ -313,14 +313,29 @@ runs the steps in order and stops at the first failure:
    leader start (see **Limits**): while the leader runs, check that the row exists in every region's database.
    `--claim-ttl-minutes` (1 to 1440, default 5) must equal the `region_leader_claim_ttl_minutes` of the old leader.
    `--force` deletes the claim instead: use it only once the old leader is fenced by other means.
-3. **Configuration**: it sets `region_role = "leader"` and `region_id` in the TOML file and keeps the previous file as
-   `<config>.bak`.
+3. **Configuration**: it sets `region_role = "leader"` and `region_id` in the TOML file, keeps the previous file as
+   `<config>.bak` and flushes the new file to disk with `sync`.
 4. **Restart**: it runs `--restart-cmd`, then prints `PROMOTE_REGION_OK region=<id> elapsed=<n>s`.
 
 The script reads and writes the claim with `psql "$DATABASE_URL"`; set `KMS_PROMOTE_SQL_CMD` to another SQL client that
 reads the statement on standard input (for example `mysql -N -B ...` on Galera). Restart every node of the promoted
 region, and set `region_role = "follower"` on the old leader region before it returns: it is refused as a leader while
 the new claim is fresh, and must be re-enabled as a follower.
+
+Two rules keep a hard power cut from bringing back an older role (field-tested on a two-region PostgreSQL + Spock
+deployment, where two regions acting as leader lost certificate revocations and diverged on rotated key versions):
+
+- **Every non-leader node says `follower` on disk.** The server default is `leader` (single-region deployments rely on
+  it), so in a multi-region deployment write `region_role = "follower"` explicitly in every node's configuration, and
+  make a node a leader only by promoting it. Only one region's files may say `leader` at any time.
+- **Run `sync` after changing the role.** `promote_region.sh` does it for the promoted region. When you demote a
+  region by hand (editing `region_role = "follower"`), run `sync` on each node before restarting it, so that a power
+  cut cannot restore the previous file content and bring back a second leader.
+
+**Planned switchover.** Demote first, then promote: set `region_role = "follower"` on the current leader region, run
+`sync`, restart its nodes one at a time, then run `promote_region.sh` for the new leader (the demoted region still
+answers on `/health`, so omit `--old-leader-url` and pass `--force`, which also deletes its claim). The data path is
+never interrupted; only CRL generation, ceremonies and auto-rotation pause, about 30 s in the field test.
 
 **Expected recovery time (RTO).** The detection time, plus the claim expiry (up to the TTL after the last refresh,
 5 minutes by default; use `--force` after fencing to skip it), plus the restart of the promoted region. CRLs issued by
@@ -338,6 +353,111 @@ inserts it again: Spock skips the update of a row the other region never receive
 nodes: region A leads and generates a CRL, region A is lost, a second leader is refused, `promote_region.sh` promotes
 region B once the claim expired, region B generates CRLs, and the former leader is refused in turn. The test prints
 `FAILOVER_DRILL_RTO <seconds>`. Run the same steps in a pre-production environment before relying on them.
+
+## Operating Spock
+
+A 2-region field test of KMS 5.30.0 (PostgreSQL 18.7 and 16.16, Spock 5.0.15, two AWS regions, round-trip time about
+67 ms) kept every acknowledged key across KMS kills, PostgreSQL and host crashes, partitions, region loss, disk full,
+clock skew and rolling upgrades. Replication lag was about 37 ms and client-visible unavailability 3 s at most. It also
+showed which settings and procedures an operator must add: none of them needs a code change. The recovery point
+objective (RPO) equals the replication lag.
+
+### WAL retention
+
+With the default `max_slot_wal_keep_size = -1`, a replication slot keeps WAL for as long as its peer is absent, until
+the disk is full: about 13.6 GB per hour at 300 object creations per second.
+
+- Set `max_slot_wal_keep_size` to a bound that covers the longest outage you accept (for example the creation rate times
+  that duration). A peer that stays away longer loses its slot and must be rebuilt, see
+  [Rebuilding a destroyed region](#rebuilding-a-destroyed-region).
+- Put the WAL on a separate volume, so that a full WAL volume does not stop the data files.
+- Alert at 70 % of the WAL volume.
+
+### Apply errors
+
+The default `spock.exception_behaviour = transdiscard` drops a transaction that the peer rejects, silently: in the
+field test, 12 keys acknowledged in one region were missing in the other while the subscription still reported
+`replicating`.
+
+- Set `spock.exception_behaviour = sub_disable` in `postgresql.conf` on every node. Replication then stops at the
+  first error, and resumes without loss once the cause is fixed and the subscription is enabled again
+  (`spock.sub_enable`). Do not skip the failed transaction (`spock.alter_sub_skip_lsn`): that loses it.
+- Monitor `spock.exception_log` (any new row is an incident) and the subscription status.
+
+### Reconnection after a partition
+
+After the network was repaired, replication resumed only about 70 s later, and 119 s after an ACL drop that left the
+TCP connections hanging. Shorten both delays:
+
+- Add TCP keepalives to the DSN of every subscription, for example
+  `keepalives=1 keepalives_idle=10 keepalives_interval=5 keepalives_count=3`.
+- Lower `wal_sender_timeout` (default 60 s) on every node so that a publisher drops a dead subscriber sooner.
+
+Treat these values as a starting point and tune them against your own network: too short a timeout drops healthy
+connections during a latency spike.
+
+### Clock synchronization
+
+`last_update_wins` follows commit timestamps. With a +30 s skew, one region won 20 of 20 conflicts. The leader dates
+each CRL from its own clock: with a +10 min skew, a CRL was rejected as "not yet valid".
+
+- Run chrony (or an equivalent) on every database and KMS host.
+- Alert when a clock drifts by 1 s or more from the others.
+
+### Rebuilding a destroyed region
+
+Run on the surviving node, then on the new one:
+
+1. On the survivor, drop the orphan subscription (`spock.sub_drop`) and the replication slot of the lost region
+   (`pg_drop_replication_slot`, see `pg_replication_slots`). Without this the slot retains WAL, see
+   [WAL retention](#wal-retention).
+2. On the new node, create the subscription to the survivor with `spock.sub_create(..., synchronize_structure := true,
+   synchronize_data := true)`. The field test copied 2.3 M objects (5.9 GB) in 168 s. Then create the reverse
+   subscription on the survivor, without synchronization, because the replication is bidirectional.
+3. Add the tables to the replication set on the new node: `spock.repset_add_all_tables('default', ARRAY['public'])`,
+   then `spock.repset_remove_table('default', 'cluster_nodes')`.
+4. **Check the wiring.** `repset_add_all_tables` can deadlock with the apply worker of the freshly synchronized node.
+   The wiring then fails quietly, and outbound replication is mute while Spock reports `replicating`. On every node,
+   list the public tables missing from the replication set, and retry step 3 until the query returns no row:
+
+   ```sql
+   SELECT t.tablename FROM pg_tables t
+   WHERE t.schemaname = 'public' AND t.tablename <> 'cluster_nodes'
+     AND NOT EXISTS (SELECT 1 FROM spock.replication_set_table r
+                     WHERE r.set_reloid = format('public.%I', t.tablename)::regclass);
+   ```
+
+   This is the check of `mr_guard_replication_set_complete`, which `mise run test:db:multi-region-guards` runs only
+   against its own pgEdge test containers. Finish with the convergence check of the next section.
+
+### Health is not convergence
+
+`spock.sub_show_status()` showed `replicating` while the peer was stopped, and `/health` showed `UP` while replication
+ran in one direction only. Neither proves that the regions agree. Compare row counts and a checksum of `objects` in
+both directions on a schedule, and after any rebuild.
+
+### Promotion and restarts
+
+Restart the KMS nodes of a region **one at a time** when you change `region_role`: startup time grows with the
+database size, and restarting both nodes of a region at once cut its data path for 303 s. The startup time of
+releases before 5.32.0 grows with the object count ([#1758](https://github.com/Cosmian/kms/issues/1758)); on those,
+run `ALTER ROLE <kms_user> SET work_mem = '256MB'` on every node (role settings are not replicated) until you upgrade.
+
+### PKI and grants
+
+- Revoke certificates on the leader region. A revocation on a follower is accepted, but no CRL includes it until the
+  leader regenerates one (see [Operating notes](#operating-notes)).
+- Send `grant` and `revoke` of an object through one region only: concurrent changes of `read_access` drop one
+  side, and the field test saw a revocation undone after a partition. After a partition, compare `read_access`
+  across the regions.
+
+### Clients and load balancers
+
+- Probe `GET /health?strict=true`.
+- After a failure, keep an endpoint out of rotation for longer than 5 s: with a 5 s quarantine, a client that
+  preferred the failed region halved its throughput.
+- Before 5.32.0, an API-token KMS answered `401` instead of `503` when its database was down
+  ([#1759](https://github.com/Cosmian/kms/issues/1759)): treat a `401` from it as an outage.
 
 ## Operating notes
 
