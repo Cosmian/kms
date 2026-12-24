@@ -10,7 +10,6 @@
 
 Read these before deploying: they describe what the current provider stack supports.
 
-- **TLS 1.2 with RSA PKCS#1 v1.5 signatures only.** `libcosmian_pkcs11` does not advertise `CKM_SHA256_RSA_PKCS_PSS`, and `pkcs11-provider` 0.5 fails its RSA-PSS fallback, so the TLS 1.3 handshake (RSA-PSS only) does not complete with an RSA key ([#1584](https://github.com/Cosmian/kms/issues/1584)). Set `sslVersion = TLSv1.2` and restrict the signature algorithms as shown in step 3.
 - **Thread-model stunnel only.** `libcosmian_pkcs11` does not survive `fork()`: in a forked process the first PKCS#11 call hangs ([#1583](https://github.com/Cosmian/kms/issues/1583)). stunnel built with the pthread model (`stunnel -version` prints `Threading:PTHREAD`, the default on Linux and in nixpkgs) serves every connection from a thread of one process and works. A fork-model build, or `foreground = no` (stunnel daemonizes with a fork), is expected to hang the same way [INFERENCE: not tested].
 
 ---
@@ -80,7 +79,6 @@ openssl_conf = openssl_init
 
 [openssl_init]
 providers = provider_sect
-ssl_conf = ssl_sect
 
 [provider_sect]
 default = default_sect
@@ -93,17 +91,9 @@ activate = 1
 module = /path/to/ossl-modules/pkcs11.so
 pkcs11-module-path = /path/to/libcosmian_pkcs11.so
 activate = 1
-
-[ssl_sect]
-system_default = system_default_sect
-
-[system_default_sect]
-SignatureAlgorithms = RSA+SHA256
 ```
 
 `module` is the `pkcs11-provider` OpenSSL module (`pkcs11.dylib` on macOS); `pkcs11-module-path` is the Eviden KMS PKCS#11 library. The library reads the KMS URL and credentials from the `ckms` configuration: set `CKMS_CONF` in stunnel's environment if it is not `~/.cosmian/ckms.toml`.
-
-The `ssl_sect` part restricts every TLS context of the process to RSA PKCS#1 v1.5 signatures: stunnel 5.73 has no signature-algorithm option, and without it OpenSSL signs with RSA-PSS even in TLS 1.2, which the provider stack cannot do.
 
 Do not name an environment variable `PKCS11_PROVIDER_MODULE`: `pkcs11-provider` reads it and overrides `pkcs11-module-path` with its value.
 
@@ -115,11 +105,11 @@ foreground = yes      ; no daemonizing fork, see Constraints
 pid =
 
 [https]
-accept      = 127.0.0.1:8443
-connect     = 127.0.0.1:8080
-cert        = /etc/stunnel/tls/stunnel-tls.crt
-key         = /etc/stunnel/tls/stunnel-tls.key.pem
-sslVersion  = TLSv1.2
+accept        = 127.0.0.1:8443
+connect       = 127.0.0.1:8080
+cert          = /etc/stunnel/tls/stunnel-tls.crt
+key           = /etc/stunnel/tls/stunnel-tls.key.pem
+sslVersionMin = TLSv1.2
 ```
 
 ```bash
@@ -127,7 +117,7 @@ OPENSSL_CONF=/etc/stunnel/tls/openssl-pkcs11.cnf stunnel /etc/stunnel/stunnel.co
 curl --cacert stunnel-tls.crt https://localhost:8443/
 ```
 
-Under systemd, use `Type=simple` with `foreground = yes` and set `OPENSSL_CONF` and `CKMS_CONF` with `Environment=`. Each new handshake adds a `[Sign]` operation to the KMS log.
+Under systemd, use `Type=simple` with `foreground = yes` and set `OPENSSL_CONF` and `CKMS_CONF` with `Environment=`. Each new handshake adds a `[Sign]` operation to the KMS log. TLS 1.2 and TLS 1.3 both work; an RSA key signs with RSA-PSS through `CKM_SHA256_RSA_PKCS_PSS` unless the client only offers RSA PKCS#1 v1.5 (TLS 1.2).
 
 ---
 
@@ -137,4 +127,4 @@ Under systemd, use `Type=simple` with `foreground = yes` and set `OPENSSL_CONF` 
 mise run test:pkcs11:stunnel --variant non-fips
 ```
 
-The task runs inside the nix shell (`WITH_STUNNEL=1` adds stunnel, curl and `pkcs11-provider`). It starts a KMS from the `test_data` fixtures and a local HTTP backend, runs the steps above with the helper functions of `.mise/lib/pkcs11_tls.sh`, and asserts that no `PRIVATE KEY` is written to disk, that `curl` completes a verified handshake through stunnel, that the KMS logged a new `Sign` operation, and that a new handshake fails once the KMS is stopped. See the [test task reference](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).
+The task runs inside the nix shell (`WITH_STUNNEL=1` adds stunnel, curl and `pkcs11-provider`). It starts a KMS from the `test_data` fixtures and a local HTTP backend, runs the steps above with the helper functions of `.mise/lib/pkcs11_tls.sh`, and asserts that no `PRIVATE KEY` is written to disk, that `curl` and `openssl s_client` complete verified TLS 1.2 and TLS 1.3 (RSA-PSS) handshakes through stunnel (`openssl s_client` in TLS 1.2 restricted to RSA PKCS#1 v1.5), that the KMS logged new `Sign` operations, and that new TLS 1.2 and TLS 1.3 handshakes fail once the KMS is stopped. See the [test task reference](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).

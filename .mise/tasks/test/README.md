@@ -2013,7 +2013,7 @@ sequenceDiagram
 
 ### `test:pkcs11:nginx`
 
-[`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh) starts a plain-HTTP KMS from the `test_data` fixtures `server/auth/none.toml` and `client/default.toml` (only the port, host and `sqlite_path` / `server_url` values change), creates an RSA-2048 key pair and a self-signed `localhost` certificate with `ckms`, and starts nginx with the certificate file and, as `ssl_certificate_key`, a PEM file that holds only a `pkcs11:` URI. The OpenSSL configuration that loads `pkcs11-provider` is passed to the nginx process only. The test asserts that the key directory holds no `PRIVATE KEY`, that `curl --cacert` completes a TLS 1.2 handshake and gets nginx's response, that the KMS log shows at least one new KMIP `Sign`, and that, once the KMS is stopped, a new handshake fails. nginx runs with `master_process off` and TLS 1.2 (RSA PKCS#1 v1.5): see the constraints in the script header. The helper functions live in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) and are shared by the other PKCS#11 TLS tests.
+[`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh) starts a plain-HTTP KMS from the `test_data` fixtures `server/auth/none.toml` and `client/default.toml` (only the port, host and `sqlite_path` / `server_url` values change), creates an RSA-2048 key pair and a self-signed `localhost` certificate with `ckms`, and starts nginx with the certificate file and, as `ssl_certificate_key`, a PEM file that holds only a `pkcs11:` URI. The OpenSSL configuration that loads `pkcs11-provider` is passed to the nginx process only. The test asserts that the key directory holds no `PRIVATE KEY`; that `pkcs11_tls_check_handshake` (`curl --cacert` gets nginx's response, `openssl s_client` reports the negotiated version and server signature type, the KMS log shows at least one new KMIP `Sign`) passes for TLS 1.2 (`openssl s_client` restricted to `RSA+SHA256`: RSA PKCS#1 v1.5) and for TLS 1.3 (RSA-PSS through `CKM_SHA256_RSA_PKCS_PSS`, #1584); that the `pkcs11-provider` log holds no `Enable fallback for mechanism` line (the fallback fails with `Failure in sigver fallback`); and that, once the KMS is stopped, new TLS 1.2 and TLS 1.3 handshakes fail (`pkcs11_tls_check_handshakes_fail`). nginx runs with `master_process off`: see the constraints in the script header. The helper functions live in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) and are shared by the other PKCS#11 TLS tests.
 
 ```mermaid
 sequenceDiagram
@@ -2028,20 +2028,23 @@ sequenceDiagram
     Test->>Nginx: start with certificate file + pkcs11 URI key file
     Nginx->>Prov: load key by URI
     Prov->>KMS: locate key attributes
-    Curl->>Nginx: TLS 1.2 handshake
-    Nginx->>Prov: sign ServerKeyExchange
-    Prov->>KMS: KMIP Sign
-    KMS-->>Prov: signature
-    Prov-->>Nginx: signature
-    Nginx-->>Curl: handshake done + HTTP 200
-    Test->>Test: assert Sign logged by the KMS
+    loop TLS 1.2, then TLS 1.3
+        Curl->>Nginx: handshake (curl, then openssl s_client,<br/>RSA+SHA256 only in TLS 1.2)
+        Nginx->>Prov: sign ServerKeyExchange<br/>or CertificateVerify
+        Prov->>KMS: KMIP Sign (PKCS#1 v1.5<br/>or RSA-PSS over the message)
+        KMS-->>Prov: signature
+        Prov-->>Nginx: signature
+        Nginx-->>Curl: handshake done + HTTP 200
+        Test->>Test: assert version, signature type<br/>and Sign logged by the KMS
+    end
+    Test->>Test: assert no pkcs11-provider<br/>sign fallback
     Test->>KMS: stop
-    Test->>Curl: new handshake must fail
+    Test->>Curl: new TLS 1.2 and 1.3<br/>handshakes must fail
 ```
 
 ### `test:pkcs11:stunnel`
 
-[`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh) follows the same steps as `test:pkcs11:nginx` with stunnel in front of a local Python HTTP backend: the `key` of the stunnel service is a PEM file that holds only a `pkcs11:` URI, `curl --cacert` completes a TLS 1.2 handshake and reads the backend's response, the KMS log shows at least one new KMIP `Sign`, and a handshake fails once the KMS is stopped while stunnel keeps running (the module must not overflow the 64 KiB stack of stunnel's connection threads). The script refuses a fork-model stunnel build (`stunnel -version` must report `Threading:PTHREAD`) because `libcosmian_pkcs11` does not survive `fork()`. stunnel 5.73 has no signature-algorithm option, so RSA PKCS#1 v1.5 is forced by a `SignatureAlgorithms` entry in the `system_default` `ssl_conf` section appended to the OpenSSL configuration handed to stunnel only. The helpers in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) are reused unchanged.
+[`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh) follows the same steps as `test:pkcs11:nginx` with stunnel in front of a local Python HTTP backend: the `key` of the stunnel service is a PEM file that holds only a `pkcs11:` URI, `pkcs11_tls_check_handshake` passes for TLS 1.2 (`openssl s_client` restricted to `RSA+SHA256`: RSA PKCS#1 v1.5) and for TLS 1.3 (RSA-PSS, #1584) (`curl --cacert` reads the backend's response, `openssl s_client` reports the version and server signature type, the KMS log shows at least one new KMIP `Sign`), and new TLS 1.2 and TLS 1.3 handshakes fail once the KMS is stopped while stunnel keeps running (the module must not overflow the 64 KiB stack of stunnel's connection threads). The script refuses a fork-model stunnel build (`stunnel -version` must report `Threading:PTHREAD`) because `libcosmian_pkcs11` does not survive `fork()`. The service sets `sslVersionMin = TLSv1.2` and no signature-algorithm restriction: the client picks the version and the signature algorithms. The helpers in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) are reused unchanged.
 
 ```mermaid
 sequenceDiagram
@@ -2057,22 +2060,24 @@ sequenceDiagram
     Test->>Back: start python http.server
     Test->>Stunnel: start with certificate file + pkcs11 URI key file
     Stunnel->>Prov: load key by URI
-    Curl->>Stunnel: TLS 1.2 handshake
-    Stunnel->>Prov: sign ServerKeyExchange
-    Prov->>KMS: KMIP Sign
-    KMS-->>Prov: signature
-    Prov-->>Stunnel: signature
-    Stunnel->>Back: plain HTTP request
-    Back-->>Curl: HTTP 200 via stunnel
-    Test->>Test: assert Sign logged by the KMS
+    loop TLS 1.2, then TLS 1.3
+        Curl->>Stunnel: handshake (curl, then openssl s_client,<br/>RSA+SHA256 only in TLS 1.2)
+        Stunnel->>Prov: sign ServerKeyExchange<br/>or CertificateVerify
+        Prov->>KMS: KMIP Sign
+        KMS-->>Prov: signature
+        Prov-->>Stunnel: signature
+        Stunnel->>Back: plain HTTP request
+        Back-->>Curl: HTTP 200 via stunnel
+        Test->>Test: assert version, signature type<br/>and Sign logged by the KMS
+    end
     Test->>KMS: stop
-    Test->>Curl: new handshake must fail
+    Test->>Curl: new TLS 1.2 and 1.3<br/>handshakes must fail
     Test->>Stunnel: must still be running
 ```
 
 ### `test:pkcs11:haproxy`
 
-[`test_haproxy.sh`](../../scripts/test/pkcs11/test_haproxy.sh) follows the same steps as `test:pkcs11:stunnel` with HAProxy in front of a local Python HTTP backend: the `crt` file of the HAProxy `bind` line is the certificate followed by a PEM block that holds only a `pkcs11:` URI, `curl --cacert` completes a TLS 1.2 handshake and reads the backend's response, the KMS log shows at least one new KMIP `Sign`, and a handshake fails once the KMS is stopped. HAProxy is started in the foreground without `-W` and `-D` and the script checks that it has no child process, because `libcosmian_pkcs11` does not survive `fork()` (#1583). RSA PKCS#1 v1.5 is forced with `ssl-min-ver`/`ssl-max-ver TLSv1.2` and `sigalgs RSA+SHA256` on the `bind` line (#1584).
+[`test_haproxy.sh`](../../scripts/test/pkcs11/test_haproxy.sh) follows the same steps as `test:pkcs11:stunnel` with HAProxy in front of a local Python HTTP backend: the `crt` file of the HAProxy `bind` line is the certificate followed by a PEM block that holds only a `pkcs11:` URI, `pkcs11_tls_check_handshake` passes for TLS 1.2 (`openssl s_client` restricted to `RSA+SHA256`: RSA PKCS#1 v1.5) and for TLS 1.3 (RSA-PSS, #1584) (`curl --cacert` reads the backend's response, `openssl s_client` reports the version and server signature type, the KMS log shows at least one new KMIP `Sign`), and new TLS 1.2 and TLS 1.3 handshakes fail once the KMS is stopped. HAProxy is started in the foreground without `-W` and `-D` and the script checks that it has no child process, because `libcosmian_pkcs11` does not survive `fork()` (#1583). The `bind` line sets `ssl-min-ver TLSv1.2` and no signature-algorithm restriction.
 
 ```mermaid
 sequenceDiagram
@@ -2089,21 +2094,23 @@ sequenceDiagram
     Test->>HAProxy: start in foreground (no -W, no -D) with crt file = certificate + pkcs11 URI block
     HAProxy->>Prov: load key by URI
     Test->>Test: assert HAProxy has no child process
-    Curl->>HAProxy: TLS 1.2 handshake
-    HAProxy->>Prov: sign ServerKeyExchange
-    Prov->>KMS: KMIP Sign
-    KMS-->>Prov: signature
-    Prov-->>HAProxy: signature
-    HAProxy->>Back: plain HTTP request
-    Back-->>Curl: HTTP 200 via HAProxy
-    Test->>Test: assert Sign logged by the KMS
+    loop TLS 1.2, then TLS 1.3
+        Curl->>HAProxy: handshake (curl, then openssl s_client,<br/>RSA+SHA256 only in TLS 1.2)
+        HAProxy->>Prov: sign ServerKeyExchange<br/>or CertificateVerify
+        Prov->>KMS: KMIP Sign
+        KMS-->>Prov: signature
+        Prov-->>HAProxy: signature
+        HAProxy->>Back: plain HTTP request
+        Back-->>Curl: HTTP 200 via HAProxy
+        Test->>Test: assert version, signature type<br/>and Sign logged by the KMS
+    end
     Test->>KMS: stop
-    Test->>Curl: new handshake must fail
+    Test->>Curl: new TLS 1.2 and 1.3<br/>handshakes must fail
 ```
 
 ### `test:pkcs11:strongswan`
 
-[`test_strongswan.sh`](../../scripts/test/pkcs11/test_strongswan.sh) proves that two strongSwan peers establish an IKEv2 SA authenticated with certificates whose private keys exist only in the KMS. The KMS runs on the host; strongSwan runs in a privileged Linux container (network namespaces are Linux-only) built from [`strongswan/Dockerfile`](../../scripts/test/pkcs11/strongswan/Dockerfile), which also compiles `libcosmian_pkcs11.so` for Linux ([`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the `kms-strongswan-cache` volume). [`strongswan_peers.sh`](../../scripts/test/pkcs11/strongswan/strongswan_peers.sh) builds a bridge, two namespaces (`left` 10.99.0.2, `right` 10.99.0.3), a `socat` relay from the bridge address to the host KMS, and one `charon-systemd` per namespace with the `pkcs11` plugin and a `token` secret. The test asserts that no `PRIVATE KEY` is on disk, that no charon has a child process (#1583), that the left peer reaches ESTABLISHED/INSTALLED with `RSA_EMSA_PKCS1_SHA2_256` (RSA-PSS is not advertised, #1584), that the KMS log shows new `Sign` operations, that pings cross the ESP tunnel, and that no new IKE SA can be established once the KMS is stopped. The leaf is skipped when no Docker daemon is reachable (a failure in CI).
+[`test_strongswan.sh`](../../scripts/test/pkcs11/test_strongswan.sh) proves that two strongSwan peers establish an IKEv2 SA authenticated with certificates whose private keys exist only in the KMS. The KMS runs on the host; strongSwan runs in a privileged Linux container (network namespaces are Linux-only) built from [`strongswan/Dockerfile`](../../scripts/test/pkcs11/strongswan/Dockerfile), which also compiles `libcosmian_pkcs11.so` for Linux ([`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the `kms-strongswan-cache` volume). [`strongswan_peers.sh`](../../scripts/test/pkcs11/strongswan/strongswan_peers.sh) builds a bridge, two namespaces (`left` 10.99.0.2, `right` 10.99.0.3), a `socat` relay from the bridge address to the host KMS, and one `charon-systemd` per namespace with the `pkcs11` plugin and a `token` secret. The test asserts that no `PRIVATE KEY` is on disk, that no charon has a child process (#1583), that the left peer reaches ESTABLISHED/INSTALLED with `RSA_EMSA_PKCS1_SHA2_256`, that the KMS log shows new `Sign` operations, that pings cross the ESP tunnel, and that no new IKE SA can be established once the KMS is stopped. The leaf is skipped when no Docker daemon is reachable (a failure in CI).
 
 ```mermaid
 sequenceDiagram
@@ -2294,7 +2301,7 @@ sequenceDiagram
 
 ### `test:pkcs11:conformance`
 
-Non-FIPS only. Independent PKCS#11 v2/v3 conformance suite for `cosmian_pkcs11` ([`test_pkcs11_conformance.sh`](../../scripts/test/pkcs11/test_pkcs11_conformance.sh)) against a plain SQLite KMS: every mechanism the module implements is run against every PKCS#11 function it applies to with `pkcs11-tool`, and a `ctypes` harness ([`pkcs11_raw_abi_check.py`](../../scripts/test/pkcs11/pkcs11_raw_abi_check.py)) covers functions `pkcs11-tool` cannot reach. Each check prints one PASS/FAIL line.
+Non-FIPS only. Independent PKCS#11 v2/v3 conformance suite for `cosmian_pkcs11` ([`test_pkcs11_conformance.sh`](../../scripts/test/pkcs11/test_pkcs11_conformance.sh)) against a plain SQLite KMS: every mechanism the module implements is run against every PKCS#11 function it applies to with `pkcs11-tool`, and a `ctypes` harness ([`pkcs11_raw_abi_check.py`](../../scripts/test/pkcs11/pkcs11_raw_abi_check.py)) covers functions `pkcs11-tool` cannot reach. Each check prints one PASS/FAIL line. The hash-and-sign `CKM_SHA{256,384,512}_RSA_PKCS_PSS` rows (#1584) sign the message itself; ckms cross-verifies their signatures as bare RSASSA-PSS over the message digest.
 
 ```mermaid
 sequenceDiagram

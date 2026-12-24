@@ -21,7 +21,7 @@
 # Constraints of the current provider stack:
 #   - gpg-agent and ssh-agent start the module in a process of their own and never fork() after loading it:
 #     libcosmian_pkcs11 does not survive fork() (#1583).
-#   - Only RSA PKCS#1 v1.5 and ECDSA signatures are used; RSA-PSS is not advertised (#1584).
+#   - Only RSA PKCS#1 v1.5 and ECDSA signatures are used.
 #   - The module lists the certificates tagged gnupg-card (or $COSMIAN_PKCS11_GNUPG_KEY_TAG) and the
 #     keys tagged ssh-auth.
 #
