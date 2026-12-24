@@ -2162,6 +2162,20 @@
         "result": "{{count}} 個のシェアから鍵を正常に再構成しました。\n再構成された鍵の UID: {{uid}}",
         "resultFallback": "結合操作が完了しました。応答: {{response}}"
     },
+    "certificateTimestamp": {
+        "title": "タイムスタンプ",
+        "intro": "KMS のタイムスタンプ局 (TSA) に RFC 3161 タイムスタンプを要求します。ファイルはブラウザー内でハッシュ化 (SHA-256) され、KMS にはハッシュ値のみが送信されます。",
+        "note": "サーバーでタイムスタンプ局が有効になっている必要があります (tsp_enabled)。TSA キーに対する Sign 権限が必要です。ダウンロードした応答は 'ckms tsp verify' または 'openssl ts -verify' で検証してください。",
+        "inputFile": "タイムスタンプを付与するファイル",
+        "pleaseSelectFile": "ファイルを選択してください",
+        "uploadText": "クリックまたはファイルをこの領域にドラッグ",
+        "outputFile": "出力ファイル名",
+        "outputFileHelp": "既定ではファイル名に .tsr を付けた名前になります",
+        "enterOutputFile": "出力ファイル名を入力してください",
+        "submit": "タイムスタンプを要求",
+        "responseTitle": "タイムスタンプの結果",
+        "success": "タイムスタンプ応答を {{filename}} としてダウンロードしました"
+    },
     "certificateGenerateCrl": {
         "title": "CRL のダウンロード",
         "alertMessage": "CRL は公開配布ポイントからダウンロードされます。",

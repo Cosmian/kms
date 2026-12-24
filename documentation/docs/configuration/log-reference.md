@@ -877,6 +877,9 @@ Crate path: `crate/server`
 | `info` | `POST /keys/disable` | `src/routes/key_disable.rs` | - | - |
 | `info` | `POST /keys/enable` | `src/routes/key_disable.rs` | - | - |
 | `debug` | `{action}d key {id}` | `src/core/operations/disable_key.rs` | `action`, `id` | - |
+| `warn` | `the TSA certificate {uid} has no PrivateKeyLink attribute` | `src/routes/tsp/signer.rs` | `uid` | - |
+| `info` | `POST /tsp: time-stamp response issued for {user}: serial {}, {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
+| `debug` | `POST /tsp from {user}: {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
 | `debug` | `original KACLS is this KACLS: unwrapping locally` | `src/routes/google_cse/operations.rs` | - | - |
 
 ### `cosmian_kms_server_database`
