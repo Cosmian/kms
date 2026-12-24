@@ -13,7 +13,8 @@
 #               has fenced the old leader by other means (stop, network isolation, power off). An absent claim
 #               row counts as released: it is absent too when the claim never replicated to this region.
 #   3. Config:  set `region_role = "leader"` and `region_id = ID` in the TOML configuration file
-#               (the previous file is kept as <config>.bak).
+#               (the previous file is kept as <config>.bak) and flush it to disk with `sync`, so that a power
+#               cut right after the promotion cannot bring back the previous role.
 #   4. Restart: run --restart-cmd, which restarts the KMS with the updated file.
 #
 # The `parameters` table is read and written by the SQL client `psql "$DATABASE_URL" -X -A -t -q` that receives the
@@ -35,7 +36,7 @@ TIMEOUT=0
 FORCE=0
 RESTART_CMD=""
 
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() {
   echo "promote_region: $*" >&2
   exit 1
@@ -164,7 +165,8 @@ cp -p "${CONFIG}" "${CONFIG}.bak"
 mode="$(stat -c '%a' "${CONFIG}" 2>/dev/null || stat -f '%Lp' "${CONFIG}")"
 chmod "${mode}" "${tmp}"
 mv "${tmp}" "${CONFIG}"
-echo "  previous configuration saved to ${CONFIG}.bak"
+sync
+echo "  previous configuration saved to ${CONFIG}.bak; new role flushed to disk"
 
 echo "[4/4] Restart"
 if [ -n "${RESTART_CMD}" ]; then

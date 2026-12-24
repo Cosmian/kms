@@ -4193,6 +4193,8 @@ paths:
           description: Key access denied
         '404':
           description: Key not found
+        '422':
+          description: HSM key (`hsm::…`) — its tags are set at creation and cannot be changed
 
     delete:
       tags: [REST Crypto API]
@@ -4231,6 +4233,8 @@ paths:
           description: Key access denied
         '404':
           description: Key not found
+        '422':
+          description: HSM key (`hsm::…`) — its tags are set at creation and cannot be changed
 
     get:
       tags: [REST Crypto API]

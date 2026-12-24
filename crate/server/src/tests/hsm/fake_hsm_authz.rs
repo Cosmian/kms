@@ -3449,6 +3449,66 @@ async fn hsm_without_key_dates_refuses_dated_create() -> KResult<()> {
     Ok(())
 }
 
+/// A tag edit on an HSM key is refused instead of reported as saved: the HSM store keeps no
+/// tag written after the key was created.
+///
+/// Guards: Cosmian/kms#1632
+#[tokio::test]
+async fn hsm_key_tag_edit_is_refused() -> KResult<()> {
+    let kms = kms_with_fake_hsm(false).await?;
+    let result = kms
+        .update_tags(HSM_KEY, |tags| tags.insert("team-a".to_owned()))
+        .await;
+    assert!(
+        matches!(result, Err(KmsError::NotSupported(_))),
+        "{result:?}"
+    );
+    assert!(
+        !kms.database
+            .retrieve_tags(HSM_KEY)
+            .await?
+            .contains("team-a")
+    );
+    Ok(())
+}
+
+/// The REST tag routes answer a tag edit on an HSM key with 422, so the client is not told that
+/// tags were saved when the HSM store keeps none.
+///
+/// Guards: Cosmian/kms#1632
+#[tokio::test]
+async fn hsm_key_tag_edit_over_rest_returns_422() -> KResult<()> {
+    use actix_web::test::{TestRequest, call_service};
+
+    use crate::tests::test_utils;
+
+    // unauthenticated requests run as the default user: make it the HSM admin, so the request
+    // passes the permission check and reaches the tag edit itself
+    let mut conf = https_clap_config();
+    conf.default_username = ADMIN.to_owned();
+    let kms = kms_with_fake_hsm_conf(conf).await?;
+    let app = test_utils::test_app_with_kms(kms.clone(), None).await;
+    let uri = format!("/v1/crypto/keys/{HSM_KEY}/tags");
+    for request in [TestRequest::post(), TestRequest::delete()] {
+        let response = call_service(
+            &app,
+            request
+                .uri(&uri)
+                .set_json(serde_json::json!({"tags": ["team-a"]}))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(response.status(), 422);
+    }
+    assert!(
+        !kms.database
+            .retrieve_tags(HSM_KEY)
+            .await?
+            .contains("team-a")
+    );
+    Ok(())
+}
+
 /// `Import` `object` as `ADMIN` without unwrapping it, so it is stored as given; `hsm_bound`
 /// carries the `hsm-bound` marker (an Import request may carry it, it is stored as sent).
 async fn import_stored(kms: &KMS, object: Object, hsm_bound: bool) -> KResult<String> {
