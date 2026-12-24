@@ -562,7 +562,8 @@ graph LR
 Covers HSS/LMS (NIST SP 800-208) verification with the RFC 8554 Appendix F Test Case 1 fixtures
 (`fixtures/hss-lms-rfc8554-tc1.{pub,msg,sig}`): import in the `hss-lms-pub` format, `Valid` for the RFC
 signature, `Invalid` for a signature with one flipped bit, and refusal of a file that is not an HSS
-public key.
+public key. On Windows the Valid and Invalid tests are skipped: the vcpkg OpenSSL of Windows builds has
+no LMS, so the server refuses the import.
 
 ## Cloud Integrations
 

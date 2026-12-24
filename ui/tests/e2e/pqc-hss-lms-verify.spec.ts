@@ -3,7 +3,8 @@
  *
  * The KMS verifies only: import the RFC 8554 Appendix F Test Case 1 public key in the
  * `hss-lms-pub` format, then verify its signature (Valid) and a tampered copy (Invalid).
- * Non-FIPS servers only: the OpenSSL FIPS provider 3.5.9 has no LMS.
+ * Non-FIPS servers only: the OpenSSL FIPS provider 3.5.9 has no LMS. Windows servers link the vcpkg
+ * OpenSSL, which has no LMS either: the import is refused there, so the verify tests are skipped.
  */
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
@@ -13,6 +14,8 @@ import { fileURLToPath } from "url";
 import { extractUuid, gotoAndWait, selectOptionById, submitAndWaitForResponse, uploadFile, uploadFileNth, writeTempFile } from "./helpers";
 
 const FIPS_MODE = process.env.PLAYWRIGHT_FIPS_MODE === "true";
+// the Windows CI job runs the server on the same host as Playwright
+const NO_LMS_OPENSSL = process.platform === "win32";
 const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "hss-lms-rfc8554-tc1");
 
 async function importHssLmsPublicKey(page: Page): Promise<string> {
@@ -38,6 +41,7 @@ test.describe("HSS/LMS import → verify", () => {
     test.skip(FIPS_MODE, "HSS/LMS verification is available in non-FIPS builds only");
 
     test("RFC 8554 Test Case 1 signature is Valid", async ({ page }) => {
+        test.skip(NO_LMS_OPENSSL, "the vcpkg OpenSSL of Windows builds has no LMS");
         const keyId = await importHssLmsPublicKey(page);
         const text = await verify(page, keyId, `${FIXTURE}.sig`);
         expect(text).toMatch(/valid/i);
@@ -45,6 +49,7 @@ test.describe("HSS/LMS import → verify", () => {
     });
 
     test("a signature with one flipped bit is Invalid", async ({ page }) => {
+        test.skip(NO_LMS_OPENSSL, "the vcpkg OpenSSL of Windows builds has no LMS");
         const keyId = await importHssLmsPublicKey(page);
         const signature = fs.readFileSync(`${FIXTURE}.sig`);
         signature[100] ^= 1;
