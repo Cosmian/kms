@@ -484,8 +484,12 @@ run `ALTER ROLE <kms_user> SET work_mem = '256MB'` on every node (role settings 
   rules.
   Releases from 5.30.0 before 5.32.0 can instead keep the two objects diverged permanently
   (COSMIAN-2026-090, listed in `SECURITY.md`). Upgrade every region; to repair an
-  affected identifier, run on one node `UPDATE objects SET version = version WHERE id = ANY(ARRAY['<uid>', ...]);`
-  and the last commit then wins in every region (seconds, depending on the replication lag).
+  affected identifier, run
+  `UPDATE objects SET object = object || '', attributes = attributes || '{}'::jsonb WHERE id = ANY(ARRAY['<uid>', ...]);`
+  on the node that holds the object to keep: its row then replaces the other regions' row
+  (seconds, depending on the replication lag). The statement rewrites `object` and `attributes` on purpose:
+  replication does not resend an unchanged large (TOAST) value, so an `UPDATE` that leaves them untouched
+  would not repair a large key or certificate.
 - SQLite and Redis-with-Findex are not multi-region targets: a `region_role = "follower"` on them is rejected
   at startup.
 - Objects stored in an HSM do not replicate, including HSM-backed sub-CA keys: a region that signs CRLs or OCSP
