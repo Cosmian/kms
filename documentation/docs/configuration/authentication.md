@@ -219,13 +219,47 @@ JWT tokens must be passed in the HTTP Authorization header:
 Authorization: Bearer <JWT_TOKEN>
 ```
 
-The server extracts the username from the token's `email` claim.
+The server extracts the username from the token's `email` claim. Tokens with no `email` claim are rejected
+(`No email in JWT`), unless `--jwt-svid-auth` or `--jwt-subject-auth` is set (see
+[Tokens without an email claim](#tokens-without-an-email-claim)).
 
 ![JWT authentication: the client gets a token from the IdP and the KMS validates it](diagrams/authentication_jwt-flow.svg)
 
 JWT tokens (and UI OIDC logins) must carry `email_verified: true` (a JSON boolean or the string `"true"`); a token without it is rejected. Identity providers that omit the claim, such as Microsoft Entra ID access tokens, are not accepted.
 
 Users of the second and later `jwt_auth_provider` entries are identified as `email#<jwt_issuer_uri>` (for example `alice@example.com#https://login.example.com/`), so access rights and role lists for these users must use that form. Users of the first provider keep the bare `email`. Providers are taken in configuration order (command-line flags, or the TOML list). The same rule applies to the UI OIDC login: its identity is `email#<ui_oidc_issuer_url>` unless that URL is exactly the issuer of the first `jwt_auth_provider` (plain string comparison; a trailing slash makes them differ). Whitelisted Google CSE (KACLS) migration issuers are namespaced like secondary providers. The UI OIDC `id_token` must carry the `exp`, `iss`, `aud` and `sub` claims.
+
+#### Tokens without an email claim
+
+Some issuers never put an `email` claim in their tokens; Kubernetes projected ServiceAccount tokens only
+carry `sub = system:serviceaccount:<namespace>:<name>`. Enable `--jwt-subject-auth` (env
+`KMS_JWT_SUBJECT_AUTH`, `kms.toml`: `[idp_auth] jwt_subject_auth = true`) to identify such tokens by their `sub`
+claim:
+
+```toml
+[idp_auth]
+jwt_auth_provider = ["https://kubernetes.default.svc.cluster.local,https://kubernetes.default.svc/openid/v1/jwks,cosmian-kms"]
+jwt_subject_auth = true
+```
+
+With the flag set, a validated token (signature, issuer, audience, expiry) is resolved in this order:
+
+1. A token with an `email` claim is handled exactly as without the flag: `email_verified` must be `true`, and an
+   unverified email is rejected, never replaced by `sub`.
+2. A token with no `email` whose `sub` is a SPIFFE ID keeps the JWT-SVID identity when `--jwt-svid-auth` is also set.
+3. Any other token with no `email` is identified by its `sub` claim, suffixed `#<jwt_issuer_uri>` for the second
+   and later `jwt_auth_provider` entries, like an email. The token must carry a `sub` that is not blank, not `*`
+   and holds no control characters, and a non-empty `aud` claim.
+
+The flag is global: it applies to every `jwt_auth_provider` entry, so enable it only when the `sub` values of
+every configured provider can be trusted as KMS user names (an email-less machine token of an OIDC provider is
+then accepted too). The server refuses to start when the flag is set and a provider has no audience (a token
+minted for another service could otherwise be replayed against the KMS), or when two providers share an issuer
+(subjects are only unique per issuer). A `sub` that names an internal service identity or equals
+`default_username` is rejected.
+
+Grant access rights to the `sub` value, for example `system:serviceaccount:velo:svc`. See
+[Kubernetes ServiceAccount tokens](../integrations/kubernetes/serviceaccount-tokens.md) for a complete setup.
 
 #### Supported Signing Algorithms
 
@@ -348,6 +382,9 @@ This feature is particularly useful in scenarios where:
 - You're transitioning between authentication methods but need to maintain consistent audit trails
 
 When `force-default-username` is enabled with multiple authentication methods, the server will still cascade through the authentication methods, but always use the default username upon successful authentication.
+
+It does not admit JWTs that have no `email` claim: those are rejected during authentication, before the username
+is replaced. Use [`--jwt-subject-auth`](#tokens-without-an-email-claim) for them.
 
 ## Multi-Factor Authentication Examples
 

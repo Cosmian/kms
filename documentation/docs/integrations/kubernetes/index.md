@@ -9,6 +9,7 @@ server itself to deep integration with the Kubernetes secrets management ecosyst
 | [KMS Provider Plugin](kms-provider-plugin.md) | Encrypt Kubernetes Secrets at rest in etcd using the KMS v2 API |
 | [Secrets Store CSI Driver Provider](csi-provider.md) | Mount KMS-managed secrets as files inside pods |
 | [Kubernetes Operator](operator.md) | Sync KMS secrets into native `Secret` objects via a `KMSSecret` CRD |
+| [ServiceAccount Token Authentication](serviceaccount-tokens.md) | Authenticate workloads to the KMS with their projected ServiceAccount token (`--jwt-subject-auth`) |
 
 ![Three Kubernetes integrations use one Eviden KMS server deployed with Helm](diagrams/index_overview.svg)
 
