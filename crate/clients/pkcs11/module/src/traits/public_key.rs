@@ -29,6 +29,6 @@ pub trait PublicKey: Send + Sync {
     fn rsa_public_exponent(&self) -> ModuleResult<Vec<u8>> {
         Ok(self.rsa_public_key()?.e().to_vec())
     }
-    /// Return the EC P256 public key if the key is an EC key
-    fn ec_p256_public_key(&self) -> ModuleResult<openssl::ec::EcKey<openssl::pkey::Public>>;
+    /// Return the uncompressed SEC1 point (`04 ‖ x ‖ y`) if the key is a `CKK_EC` key
+    fn ec_point(&self) -> ModuleResult<Vec<u8>>;
 }

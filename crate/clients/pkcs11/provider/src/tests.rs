@@ -33,6 +33,7 @@ use cosmian_config_utils::ConfigUtils;
 use cosmian_logger::{debug, log_init};
 use cosmian_pkcs11_module::{
     ModuleError,
+    core::{attribute::AttributeType, object::Object as Pkcs11Object},
     pkcs11::{
         C_CloseSession, C_Finalize, C_FindObjects, C_FindObjectsFinal, C_FindObjectsInit,
         C_GetAttributeValue, C_Initialize, C_Login, C_LoginUser, C_OpenSession,
@@ -40,8 +41,9 @@ use cosmian_pkcs11_module::{
     },
     test_decrypt, test_encrypt,
     traits::{
-        AES_GMAC_IV_SIZE, Backend, KeyAlgorithm, MacAlgorithm, MacUsage, SignatureAlgorithm,
-        backend as registered_backend,
+        AES_GMAC_IV_SIZE, Backend, KeyAlgorithm, KeyProtection, MacAlgorithm, MacUsage,
+        PrivateKey as _, SearchOptions, SignatureAlgorithm, backend as registered_backend,
+        register_backend,
     },
 };
 use pkcs11_sys::{
@@ -68,6 +70,7 @@ use crate::{
         get_kms_disk_encryption_data_objects_async, get_kms_object, kms_import_object_async,
         kms_import_symmetric_key_async, kms_revoke_object_async,
     },
+    pkcs11_private_key::Pkcs11PrivateKey,
 };
 
 pub(crate) fn save_pkcs11_client_config() -> String {
@@ -1037,6 +1040,95 @@ fn test_ssh_ecdsa_p256_sign() -> Pkcs11Result<()> {
         !signature.is_empty(),
         "ECDSA P-256 signature must not be empty"
     );
+    Ok(())
+}
+
+/// Issue #1833: OpenSSL's `pkcs11-provider` loads an EC key only if the private key object
+/// serves `CKA_EC_POINT`. It must equal the public key's, come from the linked public key (so
+/// sensitive keys work), and fall back to the private key material when no key is linked.
+#[test]
+#[serial]
+fn test_ec_private_key_serves_the_public_key_ec_point() -> Pkcs11Result<()> {
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (owner_client_conf, pairs, sensitive_sk_id) = rt.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        let client = ctx.get_owner_client();
+        let p256 = create_ec_ssh_keypair(&client, RecommendedCurve::P256).await;
+        let p384 = create_ec_ssh_keypair(&client, RecommendedCurve::P384).await;
+        let req = create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            [COSMIAN_PKCS11_SSH_KEY_TAG],
+            RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
+            true,
+            None,
+        )
+        .expect("failed to build sensitive EC key pair request");
+        let sensitive = client
+            .create_key_pair(req)
+            .await
+            .expect("failed to create sensitive EC key pair");
+        let sensitive_pair = (
+            sensitive.private_key_unique_identifier.to_string(),
+            sensitive.public_key_unique_identifier.to_string(),
+        );
+        (
+            ctx.owner_client_config.clone(),
+            [(p256, 65), (p384, 97), (sensitive_pair.clone(), 65)],
+            sensitive_pair.0,
+        )
+    });
+
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf.clone())?)?;
+    // `Pkcs11PrivateKey::ec_point` reaches the KMS through the registered backend.
+    register_backend(Box::new(CliBackend::instantiate(
+        KmsClient::new_with_config(owner_client_conf)?,
+    )?));
+    let private_keys = backend.find_all_private_keys()?;
+    let (p256_sk_id, p256_pk_id) = pairs[0].0.clone();
+    for ((sk_id, pk_id), point_len) in pairs {
+        let sk = private_keys
+            .iter()
+            .find(|k| k.remote_id() == sk_id)
+            .expect("private key listed")
+            .clone();
+        let pk = backend.find_public_key(SearchOptions::Id(pk_id))?;
+        let point = pk.ec_point()?;
+        assert_eq!(point.len(), point_len);
+        assert_eq!(sk.ec_point()?, point, "{sk_id}");
+        let private_attr = Pkcs11Object::PrivateKey(sk).attribute(AttributeType::EcPoint)?;
+        assert!(private_attr.is_some(), "{sk_id}");
+        assert_eq!(
+            private_attr,
+            Pkcs11Object::PublicKey(pk).attribute(AttributeType::EcPoint)?
+        );
+    }
+
+    // No `PublicKeyLink`: derived from the exportable private key...
+    let unlinked = Pkcs11PrivateKey::new(
+        p256_sk_id,
+        KeyAlgorithm::EccP256,
+        256,
+        KeyProtection::default(),
+        None,
+    );
+    assert_eq!(
+        unlinked.ec_point()?,
+        backend
+            .find_public_key(SearchOptions::Id(p256_pk_id))?
+            .ec_point()?
+    );
+    // ...and unavailable (not an error) when the private key cannot be exported.
+    let unlinked_sensitive = Pkcs11Object::PrivateKey(std::sync::Arc::new(Pkcs11PrivateKey::new(
+        sensitive_sk_id,
+        KeyAlgorithm::EccP256,
+        256,
+        KeyProtection::default(),
+        None,
+    )));
+    assert_eq!(unlinked_sensitive.attribute(AttributeType::EcPoint)?, None);
     Ok(())
 }
 
