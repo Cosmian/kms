@@ -6,7 +6,7 @@ use cosmian_kms_client::KmsClient;
 
 use crate::{actions::labels::KEY_ID, error::result::KmsCliResult};
 
-/// Verify a PQC signature (ML-DSA or SLH-DSA) for a given data file.
+/// Verify a PQC signature (ML-DSA, SLH-DSA or HSS/LMS) for a given data file.
 #[derive(Parser, Debug)]
 #[clap(verbatim_doc_comment)]
 pub struct SignatureVerifyAction {

@@ -9,7 +9,7 @@ pub(crate) mod keys;
 pub(crate) mod sign;
 pub(crate) mod signature_verify;
 
-/// Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encapsulate, decapsulate, sign, and verify.
+/// Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encapsulate, decapsulate, sign, and verify (also HSS/LMS signatures).
 #[derive(Parser)]
 pub enum PqcCommands {
     #[command(subcommand)]
