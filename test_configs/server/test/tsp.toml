@@ -1,0 +1,37 @@
+# Test KMS server — plain HTTP, no authentication, Timestamping Authority (RFC 3161) enabled.
+# Bound to port 12160. Loaded by the negative/export/tsa_private_key_reserved vector
+# (vector_runner.rs, own singleton server) and by crate/clients/ckms/src/tests/tsp.rs.
+# The key or certificate named by tsp_signing_key_uid is created by the test itself;
+# the server does not need it at startup.
+
+default_username = "tech@cosmian.com"
+kms_public_url = "http://localhost:12160/google_cse"
+
+[http]
+insecure_allow_unauthenticated = true
+port = 12160
+hostname = "0.0.0.0"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "./sqlite-data-tsp-tests"
+clear_database = true
+
+[workspace]
+root_data_path = "/tmp/kms_test_workspace_12160"
+tmp_path = "/tmp"
+
+[google_cse_config]
+google_cse_enable = true
+google_cse_disable_tokens_validation = true
+google_cse_incoming_url_whitelist = ["https://cse.cosmian.com"]
+
+[ui_config]
+ui_index_html_folder = "ui/dist"
+
+[tsp]
+tsp_enabled = true
+tsp_signing_key_uid = "tsa_signing_key"
+tsp_policy_oid = "1.3.6.1.4.1.99999.1"
+tsp_accuracy_seconds = 1
+tsp_include_tsa_name = true

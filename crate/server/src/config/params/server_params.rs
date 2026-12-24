@@ -30,7 +30,7 @@ use crate::{
         },
         validate_tsa_url,
     },
-    core::operations::certify::template::CertTemplate,
+    core::operations::certify::{pki_mount::PkiMountPolicy, template::CertTemplate},
     error::KmsError,
     result::{KResult, KResultHelper},
     routes::aws_xks::AwsXksParams,
@@ -138,6 +138,10 @@ pub struct VaultParams {
     /// KMIP Label of the KMS key to use as the intermediate CA signing key.
     /// The key must already exist in the KMS (create it with `ckms ec create` or similar).
     pub pki_ca_key_label: String,
+
+    /// PKI mounts actually served: the `[[vault_pki.mounts]]` entries, or the single
+    /// unconstrained mount made of `pki_mount` and `pki_ca_key_label` when there are none.
+    pub pki_mounts: Vec<PkiMountPolicy>,
 
     /// Lifetime of vault token validation cache entries in seconds.
     /// The KMS caches successful `lookup-self` responses for this duration
@@ -248,6 +252,25 @@ impl fmt::Debug for ScepParams {
             .field("template", &self.template)
             .finish()
     }
+}
+
+/// TSP (RFC 3161) Timestamping Authority parameters.
+#[derive(Debug, Clone, Default)]
+pub struct TspParams {
+    /// Enable the TSA endpoint at `POST /tsp`.
+    pub enabled: bool,
+
+    /// UID of the TSA private key.
+    pub signing_key_uid: Option<String>,
+
+    /// TSA policy OID, in dotted form (validated at startup).
+    pub policy_oid: Option<String>,
+
+    /// `accuracy.seconds` of the tokens; 0 leaves the field out.
+    pub accuracy_seconds: u16,
+
+    /// Put the TSA certificate subject in the tokens.
+    pub include_tsa_name: bool,
 }
 
 /// Where a server with no authentication method may bind.
@@ -519,6 +542,9 @@ pub struct ServerParams {
 
     /// SCEP (RFC 8894) parameters.
     pub scep: ScepParams,
+
+    /// TSP (RFC 3161) Timestamping Authority parameters.
+    pub tsp: TspParams,
 }
 
 /// Resolved settings for signed audit checkpoints (validated by [`ServerParams::try_from`]).
@@ -891,6 +917,17 @@ impl ServerParams {
             &conf.vault.pki_mount,
         )?;
 
+        let mut reserved_mounts = vec![conf.vault.transit_mount.as_str()];
+        if conf.kv.enabled {
+            reserved_mounts.push(kv_mount.as_str());
+        }
+        let pki_mounts = PkiMountPolicy::resolve_all(
+            &conf.vault_pki,
+            &conf.vault.pki_mount,
+            &conf.vault.pki_ca_key_label,
+            &reserved_mounts,
+        )?;
+
         // EST / SCEP enrollment: resolve and validate the referenced certificate templates.
         let resolve_template =
             |cfg_key: &str, name: Option<&str>| -> KResult<Option<CertTemplate>> {
@@ -996,6 +1033,29 @@ impl ServerParams {
                      the CA certificate returned by GetCACert and observe or replay requests. \
                      Enable TLS, or have devices verify the CA fingerprint out of band."
                 );
+            }
+        }
+
+        if conf.tsp.enabled {
+            let policy_is_dotted_oid = conf.tsp.policy_oid.as_deref().is_some_and(|oid| {
+                oid.split('.').count() >= 2
+                    && oid
+                        .split('.')
+                        .all(|arc| !arc.is_empty() && arc.bytes().all(|b| b.is_ascii_digit()))
+                    && openssl::asn1::Asn1Object::from_str(oid).is_ok()
+            });
+            if conf
+                .tsp
+                .signing_key_uid
+                .as_deref()
+                .is_none_or(|uid| uid.trim().is_empty())
+                || !policy_is_dotted_oid
+            {
+                return Err(KmsError::ServerError(
+                    "tsp_enabled = true requires tsp_signing_key_uid and tsp_policy_oid (a dotted \
+                     OID such as 1.3.6.1.4.1.99999.1)"
+                        .to_owned(),
+                ));
             }
         }
 
@@ -1286,6 +1346,7 @@ impl ServerParams {
                 transit_mount: conf.vault.transit_mount,
                 pki_mount: conf.vault.pki_mount,
                 pki_ca_key_label: conf.vault.pki_ca_key_label,
+                pki_mounts,
                 token_cache_ttl_secs: conf.vault.token_cache_ttl_secs,
             },
             kv: KvParams {
@@ -1334,6 +1395,13 @@ impl ServerParams {
                 challenge_password: conf.scep.challenge_password,
                 allow_renewal_without_challenge: conf.scep.allow_renewal_without_challenge,
                 template: scep_template,
+            },
+            tsp: TspParams {
+                enabled: conf.tsp.enabled,
+                signing_key_uid: conf.tsp.signing_key_uid,
+                policy_oid: conf.tsp.policy_oid,
+                accuracy_seconds: conf.tsp.accuracy_seconds,
+                include_tsa_name: conf.tsp.include_tsa_name,
             },
         };
 
@@ -1935,6 +2003,15 @@ impl fmt::Debug for ServerParams {
                 .field("vault_transit_mount", &self.vault.transit_mount)
                 .field("vault_pki_mount", &self.vault.pki_mount)
                 .field("vault_pki_ca_key_label", &self.vault.pki_ca_key_label)
+                .field(
+                    "vault_pki_mounts",
+                    &self
+                        .vault
+                        .pki_mounts
+                        .iter()
+                        .map(|m| (&m.name, &m.ca_key_label))
+                        .collect::<Vec<_>>(),
+                )
                 .field(
                     "vault_token_cache_ttl_secs",
                     &self.vault.token_cache_ttl_secs,

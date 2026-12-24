@@ -620,6 +620,19 @@ vault_pki_ca_key_label = ""
 # Set to `0` to disable caching. Defaults to `30`.
 vault_token_cache_ttl_secs = 0
 
+# Several PKI mounts, each with its own CA key and issuance policy (TOML only). When present,
+# `vault_pki_mount` and `vault_pki_ca_key_label` are ignored. Each mount is served at
+# `/v1/<name>/root/sign-intermediate`; any other `/v1/<name>/` is a 404. Grant `certify` on the
+# CA private key of a mount to the identities allowed to use it.
+# [[vault_pki.mounts]]
+# name = "eu-prod"
+# ca_key_label = "ca-eu-prod"
+# allowed_trust_domains = ["eu.example.org"]
+# uri_san_patterns = ["spiffe://eu\\.example\\.org/.*"]
+# max_ttl_days = 30
+# allowed_algorithms = ["prime256v1", "secp384r1"]
+# name_constraints = true
+
 [kv]
 # Enable the Vault KV v2-compatible `/<kv_mount>/` scope.
 #
@@ -863,6 +876,32 @@ scep_allow_renewal_without_challenge = false
 # `allow_any_identity = true`): the enrollment secret authenticates a class of devices,
 # not the name a device asks for.
 # scep_template = "iot_device"
+
+[tsp]
+# Enable the Timestamping Authority endpoint at `POST /tsp`.
+#
+# When `false` (default) the `/tsp` route returns 404.
+tsp_enabled = false
+# UID of the TSA certificate in the KMS, or of its private key (an RSA or elliptic-curve
+# key held by the KMS, not in an HSM). Must be set when `tsp_enabled = true`.
+#
+# The certificate must have an extended key usage whose only purpose is `timeStamping`,
+# marked critical (RFC 3161 §2.3), for example one issued with
+# `extendedKeyUsage = critical, timeStamping`, and be linked to the private key. The
+# `sign` right on the private key is required of every caller; grant it to the users of
+# the TSA. The certificate must not be a CA certificate: `cA`, `keyCertSign` and
+# `cRLSign` are refused.
+# tsp_signing_key_uid = "..."
+# TSA policy OID, in dotted form, put in every token (RFC 3161 §2.4.2).
+#
+# A request that names another policy is refused. Use an OID of an arc you own.
+# Must be set when `tsp_enabled = true`.
+# tsp_policy_oid = "1.3.6.1.4.1.99999.1"
+# `accuracy.seconds` put in every token: how far the TSA clock may differ from UTC
+# (RFC 3161 §2.4.2). `0` leaves the field out.
+tsp_accuracy_seconds = 1
+# Put the subject of the TSA certificate in the token (`TSTInfo.tsa`, RFC 3161 §2.4.2).
+tsp_include_tsa_name = true
 
 # Certificate templates for EST / SCEP enrollment. Regular expressions are anchored.
 # [templates.iot_device]

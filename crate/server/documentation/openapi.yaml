@@ -2990,6 +2990,58 @@ paths:
         '500':
           description: Internal server error — signing failed
 
+  /tsp:
+    post:
+      tags: [Certificates]
+      summary: RFC 3161 Timestamping Authority
+      description: |
+        Answers an RFC 3161 `TimeStampReq` (HTTP binding: RFC 3161 §3.4) with a
+        `TimeStampResp` carrying a token signed by the TSA key `tsp_signing_key_uid`. The
+        token echoes the request nonce, carries the configured policy OID, accuracy and a
+        unique serial number, and its `ESSCertIDv2` uses SHA-256 (RFC 5816). SHA-256,
+        SHA-384 and SHA-512 imprints are accepted, SHA-1 is not.
+
+        A request the TSA refuses (malformed, unaccepted hash algorithm or policy) is
+        answered with HTTP 200 and a `TimeStampResp` whose status is `rejection`.
+
+        The caller needs the `Sign` permission on the TSA private key. The endpoint is
+        served only when `tsp_enabled = true`.
+      operationId: timestamp
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/timestamp-query:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: A DER `TimeStampResp` (granted, or rejected with a failure info)
+          content:
+            application/timestamp-reply:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Request body unreadable
+        '401':
+          description: Unauthorized — missing or invalid credentials, or role not permitted
+        '404':
+          description: TSA disabled (`tsp_enabled = false`, the default)
+        '413':
+          description: Request larger than 64 KiB
+        '415':
+          description: Content-Type is not `application/timestamp-query`
+        '422':
+          description: >-
+            The caller lacks the `Sign` permission on the TSA key, the key is not Active or not
+            an RSA or elliptic-curve key, or its certificate is not a valid TSA certificate
+        '500':
+          description: Internal server error — signing failed
+
   # ── REST Crypto API ──────────────────────────────────────────────────────────
 
   /public/certificates/{issuer_id}/crl:
@@ -3920,6 +3972,8 @@ paths:
           description: Key access denied
         '404':
           description: Key not found
+        '422':
+          description: HSM key (`hsm::…`) — its tags are set at creation and cannot be changed
 
     delete:
       tags: [REST Crypto API]
@@ -3958,6 +4012,8 @@ paths:
           description: Key access denied
         '404':
           description: Key not found
+        '422':
+          description: HSM key (`hsm::…`) — its tags are set at creation and cannot be changed
 
     get:
       tags: [REST Crypto API]
@@ -6159,9 +6215,14 @@ paths:
       tags: [Vault PKI]
       summary: Sign an intermediate CA CSR
       description: |
-        Sign a Certificate Signing Request (CSR) with the configured CA private key
-        (identified by `vault_pki_ca_key_label` in server config) and return the
-        signed certificate chain in Vault-compatible JSON.
+        Sign a Certificate Signing Request (CSR) with the CA private key of the mount
+        (`vault_pki_ca_key_label` for the default single mount, `ca_key_label` of a
+        `[[vault_pki.mounts]]` entry otherwise) and return the signed certificate chain
+        in Vault-compatible JSON. `/v1/pki/` stands for any configured mount name; a
+        path under no configured mount is a 404.
+
+        A mount may constrain the request: SPIFFE trust domains / URI SAN patterns of the
+        CSR, maximum `ttl`, accepted CSR key algorithms.
 
         The `ttl` field is parsed and forwarded to the KMS `Certify` operation as
         `requested_validity_days`. Supported formats: `"8760h"`, `"365d"`,
@@ -6197,9 +6258,17 @@ paths:
                   ca_chain:
                     - "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
         '400':
-          description: Missing or empty `uri_sans`, or `vault_pki_ca_key_label` not configured.
+          description: |
+            Missing or empty `uri_sans`; `csr` is not a single PEM `CERTIFICATE REQUEST`
+            block or requests `basicConstraints`; or the request violates the mount policy
+            (URI SAN, `ttl`, key algorithm, RSA key under 2048 bits, CSR extension other than
+            `subjectAltName` and `extendedKeyUsage`).
+        '403':
+          description: The caller does not hold the `certify` access right on the CA private key of the mount.
+        '404':
+          description: The path is under no configured PKI mount.
         '500':
-          description: Internal error (CSR parsing, CA key not found, Certify failure).
+          description: Internal error (CA key not configured or not found, Certify failure).
   # ── Vault Auth (transparent proxy) ─────────────────────────────────────────
 
   /v1/auth/{path}:

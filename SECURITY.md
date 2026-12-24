@@ -7,6 +7,7 @@
     - [2026](#2026)
       - [COSMIAN-2026-090 — Same UID created concurrently in two PostgreSQL multi-region regions kept different key material](#cosmian-2026-090--same-uid-created-concurrently-in-two-postgresql-multi-region-regions-kept-different-key-material)
       - [COSMIAN-2026-089 — CRL Number could decrease when several nodes or regions generated CRLs](#cosmian-2026-089--crl-number-could-decrease-when-several-nodes-or-regions-generated-crls)
+      - [COSMIAN-2026-088 — Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed](#cosmian-2026-088--vault-pki-sign-intermediate-checked-a-different-pem-block-than-the-csr-it-signed)
       - [COSMIAN-2026-087 — Windows installer upgrade backup of the configuration and data was readable by local users](#cosmian-2026-087--windows-installer-upgrade-backup-of-the-configuration-and-data-was-readable-by-local-users)
       - [COSMIAN-2026-086 — Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations](#cosmian-2026-086--object-tags-could-be-edited-by-users-holding-only-a-get-grant-and-reserved-system-tags-set-through-several-operations)
       - [COSMIAN-2026-085 — Windows server installer ran a LocalSystem service from a user-writable directory](#cosmian-2026-085--windows-server-installer-ran-a-localsystem-service-from-a-user-writable-directory)
@@ -185,6 +186,25 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 **Impact:** Relying parties use the CRL Number to decide which CRL supersedes another. A newer CRL carrying a lower number could be treated as older and ignored, so the revocations it added could be missed until the higher-numbered CRL expired.
 
 **Mitigation:** Upgrade to 5.32.0: each CRL Number is now at least the highest CRL Number stored in the database plus one. Until then, generate CRLs from a single node, and after a leader change restart the KMS of the new leader once the `crls` table has replicated, before it generates CRLs.
+
+---
+
+#### COSMIAN-2026-088 — Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Low |
+| Published  | Pending |
+| Affected   | 5.28.0, 5.29.0, 5.30.0, 5.31.0 |
+| Fixed in   | Unreleased ([PR #1596](https://github.com/Cosmian/kms/pull/1596)) |
+| Found by   | Self-review of PR #1596, December 2026 |
+| References | [#1364](https://github.com/Cosmian/kms/issues/1364), [Branch changelog](CHANGELOG/feat_multiple-intermediate-cas-per-kms-1364.md) |
+
+**Summary:** `POST|PUT /v1/<mount>/root/sign-intermediate` refuses a CSR that requests its own `basicConstraints`, because the server sets `CA:TRUE, pathlen:0` itself. The check and the signing parsed the `csr` PEM independently and could select different requests, so the request that was signed was not always the request that was checked.
+
+**Impact:** Only a caller holding the `certify` access right on the PKI CA key can call the route. Such a caller could obtain an intermediate CA certificate carrying a requester-chosen `basicConstraints` extension in addition to the server's one.
+
+**Mitigation:** The fix is not released yet ([PR #1596](https://github.com/Cosmian/kms/pull/1596)): the route accepts exactly one PEM `CERTIFICATE REQUEST` block and signs the DER it checked. Until a release ships it, grant `certify` on the PKI CA key only to trusted SPIRE servers, and inspect certificates issued by `sign-intermediate` for more than one `basicConstraints` extension.
 
 ---
 
@@ -2111,6 +2131,7 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 | ------------------- | -------- | ----------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
 | COSMIAN-2026-090    | Moderate | from 5.30.0 before 5.32.0 | 5.32.0 | Same UID created concurrently in two PostgreSQL multi-region regions kept different key material |
 | COSMIAN-2026-089    | Moderate | from 5.27.0 before 5.32.0 | 5.32.0 | CRL Number could decrease when several nodes or regions generated CRLs |
+| COSMIAN-2026-088    | Low | 5.28.0, 5.29.0, 5.30.0, 5.31.0 | Unreleased (PR #1596) | Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed |
 | COSMIAN-2026-087    | Moderate | from 5.30.0 before 5.31.0 | 5.31.0 | Windows installer upgrade backup of the configuration and data was readable by local users |
 | COSMIAN-2026-086    | Moderate | before 5.31.0 | 5.31.0 | Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations |
 | COSMIAN-2026-085    | High | from 5.0.0 before 5.30.0 | 5.30.0 | Windows server installer ran a LocalSystem service from a user-writable directory |

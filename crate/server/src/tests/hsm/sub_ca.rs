@@ -509,7 +509,7 @@ pub(super) async fn test_hsm_sub_ca() -> KResult<()> {
     let kms = test_kms_with_config(clap_config).await?;
     let root = certificate(&kms, &owner, &root_id).await?;
     let sub = certificate(&kms, &owner, &sub_id).await?;
-    // ReCertify deactivated the original leaf (Get is refused): the renewed one is checked
+    // ReCertify deactivated the original leaf: the renewed one is checked
     let leaf = certificate(&kms, &owner, &renewed_id).await?;
     assert_eq!(
         ocsp_status(&kms, &root, &sub, &leaf).await?,

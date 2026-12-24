@@ -1,0 +1,68 @@
+name = "Negative: Export - TSA private key is reserved"
+description = "With tsp_enabled, the private key named by tsp_signing_key_uid never leaves the KMS: Export, Get and Sign are refused. Its public key and other private keys stay exportable."
+server_config = "test_configs/server/test/tsp.toml"
+# One run only: the server_config singleton ignores the backend, and the UID below is fixed.
+backends = ["sqlite"]
+
+# Positive: the reserved UID (tsp_signing_key_uid in tsp.toml) is created like any key
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_tsa_keypair.json"
+assert_success = true
+
+[steps.assert_fields]
+PrivateKeyUniqueIdentifier = "tsa_signing_key"
+
+[steps.capture]
+tsa_private_key_id = "PrivateKeyUniqueIdentifier"
+tsa_public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step2_create_other_keypair.json"
+assert_success = true
+
+[steps.capture]
+other_private_key_id = "PrivateKeyUniqueIdentifier"
+
+# Negative: the TSA private key cannot be exported
+[[steps]]
+operation = "Export"
+request = "step3_export_tsa_private_key.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+assert_error_contains = "reserved for the Timestamping Authority"
+
+# Negative: Get returns the key material too
+[[steps]]
+operation = "Get"
+request = "step4_get_tsa_private_key.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+assert_error_contains = "reserved for the Timestamping Authority"
+
+# Edge: KMIP Sign with the TSA key is refused as well (only POST /tsp signs with it)
+[[steps]]
+operation = "Sign"
+request = "step5_sign_with_tsa_private_key.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+assert_error_contains = "reserved for the Timestamping Authority"
+
+# Positive: the TSA public key is not affected
+[[steps]]
+operation = "Export"
+request = "step6_export_tsa_public_key.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "PublicKey"
+
+# Positive: other private keys stay exportable
+[[steps]]
+operation = "Export"
+request = "step7_export_other_private_key.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "PrivateKey"

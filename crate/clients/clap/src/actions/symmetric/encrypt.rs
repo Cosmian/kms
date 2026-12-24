@@ -30,6 +30,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     actions::{
+        attributes::ensure_key_active,
         console,
         labels::KEY_ID,
         shared::get_key_uid,
@@ -406,6 +407,7 @@ impl EncryptAction {
         trace!("dek (len={})", dek.len());
 
         // First export the KEK locally
+        ensure_key_active(kms_rest_client, kek_id).await?;
         let wrapping_key = export_object(
             kms_rest_client,
             kek_id,

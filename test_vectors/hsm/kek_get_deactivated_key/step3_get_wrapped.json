@@ -1,0 +1,40 @@
+{
+  "tag": "Get",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key_id}}"
+    },
+    {
+      "tag": "KeyWrapType",
+      "type": "Enumeration",
+      "value": "NotWrapped"
+    },
+    {
+      "tag": "KeyWrappingSpecification",
+      "value": [
+        {
+          "tag": "WrappingMethod",
+          "type": "Enumeration",
+          "value": "Encrypt"
+        },
+        {
+          "tag": "EncryptionKeyInformation",
+          "value": [
+            {
+              "tag": "UniqueIdentifier",
+              "type": "TextString",
+              "value": "{{wrapping_key_id}}"
+            }
+          ]
+        },
+        {
+          "tag": "EncodingOption",
+          "type": "Enumeration",
+          "value": "TTLVEncoding"
+        }
+      ]
+    }
+  ]
+}

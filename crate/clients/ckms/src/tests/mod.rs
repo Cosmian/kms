@@ -51,6 +51,7 @@ mod ssh;
 #[cfg(feature = "non-fips")]
 mod support_bundle;
 mod symmetric;
+mod tsp;
 pub(crate) mod utils;
 mod vendor_id;
 

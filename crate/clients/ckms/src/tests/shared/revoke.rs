@@ -47,19 +47,16 @@ pub(crate) fn assert_revoked(cli_conf_path: &str, key_id: &str) -> CosmianResult
     // create a temp dir
     let tmp_dir = TempDir::new()?;
     let tmp_path = tmp_dir.path();
-    // should not be able to Get....
-    assert!(
-        export_key(ExportKeyParams {
-            cli_conf_path: cli_conf_path.to_owned(),
-            sub_command: "ec".to_owned(),
-            key_id: key_id.to_owned(),
-            key_file: tmp_path.join("output.export").to_str().unwrap().to_owned(),
-            ..Default::default()
-        })
-        .is_err()
-    );
+    // KMIP 2.1 §6.1.19: Get returns a Deactivated object....
+    export_key(ExportKeyParams {
+        cli_conf_path: cli_conf_path.to_owned(),
+        sub_command: "ec".to_owned(),
+        key_id: key_id.to_owned(),
+        key_file: tmp_path.join("output.export").to_str().unwrap().to_owned(),
+        ..Default::default()
+    })?;
 
-    // but should be able to Export....
+    // ...and so does Export
     export_key(ExportKeyParams {
         cli_conf_path: cli_conf_path.to_owned(),
         sub_command: "ec".to_owned(),

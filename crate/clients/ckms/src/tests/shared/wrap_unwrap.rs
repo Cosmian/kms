@@ -21,7 +21,7 @@ use crate::{
     tests::{
         cover_crypt::master_key_pair::create_cc_master_key_pair,
         elliptic_curve::create_key_pair::create_ec_key_pair,
-        shared::export::export_key,
+        shared::{export::export_key, revoke},
         symmetric::create_key::create_symmetric_key,
         utils::{ckms_bin, extract_uids::extract_wrapping_key, owner_config, recover_cmd_logs},
     },
@@ -144,6 +144,61 @@ pub(crate) fn unwrap(args: UnwrapArgs<'_>) -> CosmianResult<()> {
     Err(CosmianError::Default(
         std::str::from_utf8(&output.stderr)?.to_owned(),
     ))
+}
+
+/// KMIP 2.1 §4.57: a revoked (Deactivated) key unwraps what it wrapped, but `keys wrap
+/// --wrap-key-id` refuses to wrap anything new with it.
+#[tokio::test]
+async fn test_wrap_refuses_a_revoked_wrapping_key() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let owner_client_conf_path = owner_config(ctx);
+    let temp_dir = TempDir::new()?;
+    let key_file = temp_dir.path().join("key.json");
+
+    let key_id = create_symmetric_key(&owner_client_conf_path, &[])?;
+    let wrapping_key_id = create_symmetric_key(&owner_client_conf_path, &[])?;
+    export_key(ExportKeyParams {
+        cli_conf_path: owner_client_conf_path.clone(),
+        sub_command: "sym".to_owned(),
+        key_id,
+        key_file: key_file.to_str().unwrap().to_owned(),
+        ..Default::default()
+    })?;
+    let wrap_with_key_id = || {
+        wrap(WrapArgs {
+            cli_conf_path: &owner_client_conf_path,
+            sub_command: "sym",
+            key_file_in: &key_file,
+            key_file_out: None,
+            wrap_password: None,
+            wrap_key_b64: None,
+            wrap_key_id: Some(wrapping_key_id.clone()),
+            wrap_key_file: None,
+        })
+    };
+    wrap_with_key_id()?;
+
+    revoke(&owner_client_conf_path, "sym", &wrapping_key_id, "test")?;
+    unwrap(UnwrapArgs {
+        cli_conf_path: &owner_client_conf_path,
+        sub_command: "sym",
+        key_file_in: &key_file,
+        key_file_out: None,
+        unwrap_password: None,
+        unwrap_key_b64: None,
+        unwrap_key_id: Some(wrapping_key_id.clone()),
+        unwrap_key_file: None,
+    })?;
+    assert!(
+        read_object_from_json_ttlv_file(&key_file)?
+            .key_wrapping_data()
+            .is_none()
+    );
+
+    let err = wrap_with_key_id().unwrap_err();
+    assert!(err.to_string().contains("is not Active"), "{err}");
+    Ok(())
 }
 
 #[tokio::test]
