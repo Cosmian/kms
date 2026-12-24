@@ -95,6 +95,7 @@ replays the steps sequentially.
 | Asymmetric | `ec_p521_sign_verify` | Creates a NIST P-521 key pair, signs data with ECDSA, verifies the signature | 3 |
 | Asymmetric | `eddsa_ed25519_sign` | Creates an Ed25519 key pair, signs data with EdDSA, verifies the signature | 3 |
 | Asymmetric | `eddsa_ed448_sign` | Creates an Ed448 key pair (non-FIPS), signs data, verifies the signature | 3 |
+| Asymmetric | `hss_lms_import_rejected` | A FIPS build refuses the RFC 8554 Test Case 1 HSS public key with Feature_Not_Supported: the OpenSSL FIPS provider 3.5.9 has no LMS | 1 |
 | Asymmetric | `ml_dsa_44_export_raw` | Creates a ML-DSA-44 key pair (PKCS8 format), exports both private and public keys as Raw format | 3 |
 | Asymmetric | `ml_kem_768_export_raw` | Creates a ML-KEM-768 key pair (PKCS8 format), exports both private and public keys as Raw format | 3 |
 | Asymmetric | `rsa2048_aes_key_wrap` | Creates an RSA-2048 key pair, wraps 32-byte AES key material with RSA-AES (PaddingMethod=None), then unwraps and verifies | 3 |
@@ -478,6 +479,8 @@ replays the steps sequentially.
 | Negative / Protocol | `negative/get_wrap_mac_sign` | KMIP 2.1 §11.62: only the Encrypt Wrapping Method is supported; MAC/sign is refused with Feature_Not_Supported (not Key_Wrap_Type_Not_Supported, which is about Key Wrap Type), while Encrypt with the same KEK succeeds (#1686, KMIPKit item 21g) | 4 |
 | Negative / Hash | `negative/hash/hash_missing_algorithm` | Tests that Hash operation fails when CryptographicParameters has no HashingAlgorithm | 1 |
 | Negative / Hash | `negative/hash/hash_unknown_correlation_value` | KMIP 2.1 §6.1.24.1: a Correlation Value the server never issued returns Invalid_Correlation_Value | 1 |
+| Negative / Import | `negative/import/hss_lms_malformed_public_key` | Import refuses an HSS public key whose level count is 9 (RFC 8554 section 6 allows 1 to 8) with Invalid_Field | 1 |
+| Negative / Import | `negative/import/hss_lms_private_key_rejected` | The KMS is verify-only for stateful hash-based signatures (NIST SP 800-208): Import of an HSS/LMS private key fails with Feature_Not_Supported | 1 |
 | Negative / Import | `negative/import/invalid_field` | Tests that Import rejects a request whose Object Type differs from the type of the supplied object with Invalid_Field (KMIP 2.1 Table 240) | 1 |
 | Negative / Import | `negative/import/invalid_message` | Tests that Import expects Invalid_Message | 1 |
 | Negative / Import | `negative/import/object_already_exists` | Tests that Import of an existing Unique Identifier without Replace Existing fails with Object_Already_Exists (KMIP 2.1 Table 240) | 2 |
@@ -604,6 +607,7 @@ replays the steps sequentially.
 | non-FIPS / ChaCha20 | `non-fips/chacha20_with_explicit_cryptographic_params` | Creates a ChaCha20 key, encrypts with an explicit CryptographicParameters block specifying the ChaCha20 algorithm and a client-provided 8-byte nonce, then decrypts and verifies the plaintext | 3 |
 | non-FIPS | `non-fips/covercrypt_bulk_encrypt_decrypt` | A Covercrypt Encrypt whose plaintext is a serialized BulkData (0x8787 prefix) returns a BulkData of ciphertexts sharing one encapsulation; Decrypt of that BulkData returns the BulkData of plaintexts, including an empty item. A BulkData item too short to hold an encapsulation is rejected. A single plaintext that only starts with a valid BulkData prefix, or with an overlong LEB128 count, round-trips whole. | 9 |
 | non-FIPS | `non-fips/derive_key_x25519` | Creates two X25519 key pairs, derives a non-exportable shared secret with DeriveKey, and verifies the stored SecretData attributes | 14 |
+| non-FIPS | `non-fips/hss_lms_import_verify` | Imports the RFC 8554 Appendix F Test Case 1 HSS public key (L = 2, LMS_SHA256_M32_H5, LMOTS_SHA256_N32_W8) in Raw format, checks the server-set algorithm and length, verifies the RFC signature (Valid), a signature with one flipped bit (Invalid) and refuses Digested Data (Invalid_Field) | 5 |
 | **Keyset Resolution** | | | |
 | Keyset | `keyset_chain_skips_expired_window` | Creates a symmetric key (gen-0), sets a rotate_name, encrypts with the gen-0 UID, then performs a ReKey to create gen-1.  Sets ProtectStopDate in the past on gen-1 (the newest key in the chain).  Decrypts with the bare keyset name. | 9 |
 | Keyset / Decrypt | `keyset_decrypt_at_first` | Creates a symmetric key, assigns a rotate_name, encrypts with the original key UID, performs a ReKey, then decrypts using name@first. Verifies that @first resolves to gen-0 for decryption. | 8 |

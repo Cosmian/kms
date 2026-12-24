@@ -395,6 +395,36 @@ The `Sign` operation is used to perform digital signature operations on provided
 | EdDSA      | Ed25519, Ed448                                   | Yes                                              | See [FIPS-186.5](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.186-5.pdf).                                             |
 | ML-DSA     | ML-DSA-44, ML-DSA-65, ML-DSA-87                  | Yes                                              | Lattice-based signatures. NIST [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final). Supersedes CRYSTALS-Dilithium.      |
 | SLH-DSA    | SLH-DSA-SHA2/SHAKE-128/192/256-s/f (12 variants) | Yes                                              | Hash-based signatures. NIST [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final). Supersedes SPHINCS+.                   |
+| HSS/LMS    | HSS/LMS public key only (verification)           | No                                               | Stateful hash-based signatures, verify-only. NIST [SP 800-208](https://csrc.nist.gov/pubs/sp/800/208/final), [RFC 8554](https://www.rfc-editor.org/rfc/rfc8554). See [HSS/LMS](#hsslms--stateful-hash-based-signature-verification). |
+
+### HSS/LMS — stateful hash-based signature verification
+
+HSS/LMS ([RFC 8554](https://www.rfc-editor.org/rfc/rfc8554), approved by
+[NIST SP 800-208](https://csrc.nist.gov/pubs/sp/800/208/final)) signs with one-time keys whose
+counter must never be reused. The KMS **verifies only**: it stores HSS/LMS public keys and answers
+`SignatureVerify`, but refuses HSS/LMS private keys (`Feature_Not_Supported`), key generation and
+`Sign`. A replicated KMS cannot guarantee that a one-time key is used once.
+
+- **Builds**: non-FIPS only. OpenSSL 3.6 verifies LMS in its default provider (configured with
+  `enable-lms`); the pinned OpenSSL FIPS provider 3.5.9 has no LMS. Windows builds, whose OpenSSL
+  comes from vcpkg without `enable-lms`, refuse HSS/LMS keys (`Feature_Not_Supported`).
+- **Parameter sets**: every LMS and LM-OTS type of SP 800-208 §4: SHA-256/192, SHA-256/256,
+  SHAKE256/192 and SHAKE256/256, tree heights H5 to H25, Winternitz W1 to W8; the LMS and LM-OTS
+  types of one key, and every level of an HSS key, use the hash function of the top-level tree.
+  HSS keys have 1 to 8 levels.
+- **KMIP mapping**: `Cryptographic Algorithm` extension value `HSS_LMS` (`0x8880000A`), Key Format
+  Type `Raw`. The Key Material is the HSS public key, RFC 8554 §6.1 encoding
+  `u32str(L) || pub[0]`. The server sets the `Cryptographic Length` to the top-level node size
+  (192 or 256 bits) and, when the request has none, the `Cryptographic Usage Mask` to `Verify`.
+- **Signatures**: `Signature Data` is the HSS signature, RFC 8554 §6.2 encoding. A plain LMS key or
+  signature (for example from NIST ACVP) is HSS with `L = 1`: prefix the public key with `00000001`
+  and the signature with `00000000`.
+- **Requests**: `Data` only; `Digested Data` is refused (`Invalid_Field`) because LMS hashes the
+  message itself. Multi-part `SignatureVerify` is supported. Cryptographic parameters are ignored.
+  A malformed signature returns `Invalid`; a malformed public key is refused at import
+  (`Invalid_Field`).
+- **Not supported**: SubjectPublicKeyInfo / PEM keys (RFC 9708) and X.509 certificates with HSS/LMS
+  keys, XMSS.
 
 ### Digital Signature Operations
 
@@ -533,6 +563,12 @@ NIST FIPS 202 (SHA-3 family):
 
 - NIST.FIPS.205, Stateless Hash-Based Digital Signature Standard, *August 13, 2024*
     - Specification for SLH-DSA (supersedes SPHINCS+). Hash-based digital signatures using SHA2 or SHAKE, 12 parameter sets.
+
+- NIST.SP.800-208, Recommendation for Stateful Hash-Based Signature Schemes, *October 2020*
+    - Approves LMS/HSS and XMSS/XMSS^MT, adds the SHA-256/192 and SHAKE256 parameter sets. The KMS verifies HSS/LMS signatures only.
+
+- RFC 8554, Leighton-Micali Hash-Based Signatures, *April 2019*
+    - LMS, LM-OTS and HSS algorithms and encodings; Appendix F test cases are used as KMS test vectors.
 
 - NIST.FIPS.800-135r1, Recommendation for Existing Application-Specific Key Derivation Functions,
   *December 2011*

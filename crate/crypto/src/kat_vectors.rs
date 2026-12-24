@@ -497,6 +497,20 @@ pub struct PqcVerifyGroup {
     pub tests: Vec<SignatureTest>,
 }
 
+/// HSS/LMS verification vectors sharing one public key.
+#[derive(Debug, Clone, Deserialize)]
+pub struct HssLmsVerifyGroup {
+    /// Where the vector comes from.
+    pub source: String,
+    /// Parameter-set name.
+    pub parameter_set: String,
+    /// HSS public key, RFC 8554 §6.1 encoding.
+    #[serde(deserialize_with = "from_hex")]
+    pub public_key: Vec<u8>,
+    /// Checks against this key (HSS signatures, RFC 8554 §6.2 encoding).
+    pub tests: Vec<SignatureTest>,
+}
+
 fn from_hex<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
     hex::decode(String::deserialize(d)?).map_err(serde::de::Error::custom)
 }
@@ -700,4 +714,9 @@ pub fn ml_dsa_verify_groups() -> CryptoResult<Vec<PqcVerifyGroup>> {
 /// SLH-DSA verification vectors: NIST ACVP.
 pub fn slh_dsa_verify_groups() -> CryptoResult<Vec<PqcVerifyGroup>> {
     load("slh_dsa_verify.json")
+}
+
+/// HSS/LMS verification vectors: NIST ACVP LMS (wrapped as HSS `L = 1`), RFC 8554 Appendix F.
+pub fn hss_lms_verify_groups() -> CryptoResult<Vec<HssLmsVerifyGroup>> {
+    load("hss_lms_verify.json")
 }

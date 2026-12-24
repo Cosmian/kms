@@ -180,3 +180,46 @@ async fn test_create_x448_ml_kem_1024_refused_in_fips_build() -> KResult<()> {
     );
     Ok(())
 }
+
+/// The OpenSSL FIPS provider 3.5.9 has no LMS: a FIPS build refuses HSS/LMS public keys.
+#[cfg(not(feature = "non-fips"))]
+#[tokio::test]
+async fn test_import_hss_lms_public_key_refused_in_fips_build() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::ErrorReason,
+        kmip_2_1::{
+            kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
+            kmip_objects::PublicKey,
+        },
+    };
+    use zeroize::Zeroizing;
+
+    log_init(option_env!("RUST_LOG"));
+    let kms = test_kms().await?;
+    let owner = UserId::from("pqchsslmsfips");
+    // RFC 8554 Test Case 1 public key header (L = 2, LMS_SHA256_M32_H5, LMOTS_SHA256_N32_W8)
+    let mut bytes = vec![0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 4];
+    bytes.resize(60, 0x5a);
+    let object = Object::PublicKey(PublicKey {
+        key_block: KeyBlock {
+            key_format_type: KeyFormatType::Raw,
+            key_compression_type: None,
+            key_value: Some(KeyValue::Structure {
+                key_material: KeyMaterial::ByteString(Zeroizing::new(bytes).into()),
+                attributes: None,
+            }),
+            cryptographic_algorithm: Some(CryptographicAlgorithm::HSS_LMS),
+            cryptographic_length: None,
+            key_wrapping_data: None,
+        },
+    });
+    let result = reimport_public_key(&kms, &owner, &object).await;
+    assert!(
+        matches!(
+            result,
+            Err(KmsError::Kmip21Error(ErrorReason::Feature_Not_Supported, _))
+        ),
+        "{result:?}"
+    );
+    Ok(())
+}

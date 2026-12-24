@@ -214,6 +214,8 @@ pub(crate) fn classify_key(
         }
         // Generic McEliece: the parameter set, hence the category, is unknown.
         A::McEliece => AlgorithmClass::new("McEliece", "kem", None, QuantumSafety::Safe, None),
+        // SP 800-208 assigns no NIST category to HSS/LMS.
+        A::HSS_LMS => AlgorithmClass::new("HSS-LMS", "signature", None, QuantumSafety::Safe, None),
         A::CoverCrypt | A::ConfigurableKEM => AlgorithmClass::new(
             format!("{algorithm:?}"),
             "kem",
@@ -508,6 +510,11 @@ mod tests {
         assert_eq!(
             (mceliece.safety, mceliece.nist_level),
             (QuantumSafety::Safe, None)
+        );
+        let hss = classify_key(Some(A::HSS_LMS), Some(256), None);
+        assert_eq!(
+            (hss.name.as_str(), hss.primitive, hss.safety, hss.nist_level),
+            ("HSS-LMS", "signature", QuantumSafety::Safe, None)
         );
         assert_eq!(
             classify_key(Some(A::MLDSA_65), None, None).bom_ref(),

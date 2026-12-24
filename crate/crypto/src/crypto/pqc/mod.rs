@@ -1,3 +1,5 @@
+#[cfg(feature = "non-fips")]
+pub mod hss_lms;
 pub mod hybrid_kem;
 pub mod ml_dsa;
 pub mod ml_kem;

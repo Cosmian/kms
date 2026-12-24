@@ -185,6 +185,10 @@ pub struct TestManifest {
     /// time): `build.rs` generates none for it.
     #[serde(default)]
     pub custom_test: bool,
+    /// Reason the vector cannot run on Windows (e.g. a feature missing from the vcpkg OpenSSL):
+    /// `build.rs` generates its test under `#[cfg(not(target_os = "windows"))]`.
+    #[serde(default)]
+    pub skip_windows: Option<String>,
     /// Ordered list of KMIP request steps to execute
     pub steps: Vec<TestStep>,
 }

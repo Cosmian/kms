@@ -222,6 +222,8 @@ fn non_fips_only_algorithms() -> Vec<CryptographicAlgorithm> {
         // Configurable KEM (PQC/hybrid KEM selection at runtime).
         CryptographicAlgorithm::ConfigurableKEM,
         CryptographicAlgorithm::X448MLKEM1024,
+        // HSS/LMS verification (SP 800-208); OpenSSL's FIPS provider 3.5.9 has no LMS.
+        CryptographicAlgorithm::HSS_LMS,
     ]
 }
 
@@ -231,12 +233,15 @@ const fn non_fips_only_algorithms() -> Vec<CryptographicAlgorithm> {
     Vec::new()
 }
 
-/// Hybrid KEM algorithms of the `PQC` preset that only exist in non-FIPS builds.
+/// Algorithms of the `PQC` preset that only exist in non-FIPS builds.
 /// `ConfigurableKEM` is left out: a key with only a classical component carries no ML-KEM
 /// algorithm to check, so the preset could not tell it from a classical key.
 #[cfg(feature = "non-fips")]
 fn non_fips_only_pqc_algorithms() -> Vec<CryptographicAlgorithm> {
-    vec![CryptographicAlgorithm::X448MLKEM1024]
+    vec![
+        CryptographicAlgorithm::X448MLKEM1024,
+        CryptographicAlgorithm::HSS_LMS,
+    ]
 }
 
 /// FIPS builds have no extra `PQC`-allowlisted algorithm.
