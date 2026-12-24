@@ -610,6 +610,8 @@ enable key discovery (for example the JWKS endpoint returns only keys tagged
   and cannot be created or deleted through these endpoints.
 - All write operations are **idempotent**: adding an existing tag or removing a
   missing tag has no effect.
+- The tags of an HSM key (`hsm::…`) are set when the key is created: adding or
+  removing them through these endpoints returns `422`.
 
 ---
 
@@ -647,6 +649,7 @@ operation (sorted, system tags excluded).
 | `400`  | Empty tag string or `_`-prefixed (system) tag supplied |
 | `403`  | Key access denied |
 | `404`  | Key not found |
+| `422`  | HSM key: its tags cannot be changed |
 
 #### curl example
 
@@ -693,6 +696,7 @@ The `tags` array reflects the **remaining** user tags after removal.
 | `400`  | Empty tag string or `_`-prefixed (system) tag supplied |
 | `403`  | Key access denied |
 | `404`  | Key not found |
+| `422`  | HSM key: its tags cannot be changed |
 
 #### curl example
 

@@ -1,0 +1,32 @@
+name = "NIST Key Type is set at creation only"
+description = "KMIP 2.1 §4.34: NIST Key Type is set by the client at Create or Register; Add Attribute and Set Attribute return Read_Only_Attribute with a read-only (not server-managed) message (#1686)"
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+NISTKeyType = "SymmetricDataEncryptionKey"
+
+[[steps]]
+operation = "AddAttribute"
+request = "step3_add_nist_key_type.json"
+assert_success = false
+assert_error_reason = "Read_Only_Attribute"
+assert_error_contains = "read-only and cannot be added by a client"
+
+[[steps]]
+operation = "SetAttribute"
+request = "step4_set_nist_key_type.json"
+assert_success = false
+assert_error_reason = "Read_Only_Attribute"
+assert_error_contains = "read-only and cannot be set by a client"

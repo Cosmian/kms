@@ -4,7 +4,7 @@ use ckms::{
     config::{CKMS_CONF_ENV, ClientConfig},
     reexport::cosmian_kms_cli_actions::reexport::{
         cosmian_kmip::{
-            kmip_0::kmip_types::State,
+            kmip_0::kmip_types::{ErrorReason, State},
             kmip_2_1::{
                 extra::VENDOR_ID_COSMIAN,
                 kmip_attributes::Attributes,
@@ -65,8 +65,8 @@ use crate::{
     error::{Pkcs11Error, result::Pkcs11Result},
     kms_object::{
         batch_export_skipping_denied, get_kms_disk_encryption_data_objects,
-        get_kms_disk_encryption_data_objects_async, kms_import_object_async,
-        kms_import_symmetric_key_async,
+        get_kms_disk_encryption_data_objects_async, get_kms_object, kms_import_object_async,
+        kms_import_symmetric_key_async, kms_revoke_object_async,
     },
 };
 
@@ -321,7 +321,7 @@ fn test_disk_encryption_listing_skips_non_exportable_keys() -> Result<(), Pkcs11
                 [COSMIAN_PKCS11_DISK_ENCRYPTION_TAG, "sensitive-vol"],
             )?)
             .await?;
-        Ok::<_, Pkcs11Error>(client)
+        Ok::<_, Pkcs11Error>(std::sync::Arc::new(client))
     })?;
 
     let labels: Vec<String> = get_kms_disk_encryption_data_objects(
@@ -344,6 +344,78 @@ fn test_disk_encryption_listing_skips_non_exportable_keys() -> Result<(), Pkcs11
         ExportObjectParams::default,
     ));
     assert!(missing.is_err(), "a missing object must be an error");
+    Ok(())
+}
+
+/// Get returns Deactivated objects (KMIP 2.1), so the token must drop a revoked key or
+/// certificate itself: PAM and Kerberos PKINIT must not find a revoked credential.
+#[test]
+#[serial]
+fn test_listing_skips_revoked_objects() -> Pkcs11Result<()> {
+    // own tag: the shared disk-encryption tag is counted by other tests on the same server
+    const TAG: &str = "revoked-listing-test";
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (client, active_id, revoked_id) = rt.block_on(async {
+        let client = start_default_test_kms_server().await.get_owner_client();
+        let active_id = client
+            .create(requests::symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                128,
+                CryptographicAlgorithm::AES,
+                [TAG, "active-vol"],
+                false,
+                None,
+            )?)
+            .await?
+            .unique_identifier
+            .to_string();
+        let revoked_id = client
+            .create(requests::symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                128,
+                CryptographicAlgorithm::AES,
+                [TAG, "revoked-vol"],
+                false,
+                None,
+            )?)
+            .await?
+            .unique_identifier
+            .to_string();
+        kms_revoke_object_async(&client, &revoked_id).await?;
+        Ok::<_, Pkcs11Error>((client, active_id, revoked_id))
+    })?;
+
+    let labels: Vec<String> =
+        get_kms_disk_encryption_data_objects(&client, VENDOR_ID_COSMIAN, TAG)?
+            .into_iter()
+            .map(|o| o.remote_id)
+            .collect();
+    assert!(
+        !labels.contains(&"revoked-vol".to_owned()),
+        "a revoked key must not be listed, got {labels:?}"
+    );
+    assert!(
+        labels.contains(&"active-vol".to_owned()),
+        "an active key must be listed, got {labels:?}"
+    );
+
+    // a lookup by id refuses the revoked key too
+    get_kms_object(&client, &active_id, KeyFormatType::Raw)?;
+    let revoked = get_kms_object(&client, &revoked_id, KeyFormatType::Raw);
+    assert!(
+        matches!(
+            revoked,
+            Err(Pkcs11Error::KmipError(
+                ErrorReason::Wrong_Key_Lifecycle_State,
+                _
+            ))
+        ),
+        "a revoked key must not be found by id, got {:?}",
+        revoked.map(|o| o.remote_id)
+    );
     Ok(())
 }
 

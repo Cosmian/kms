@@ -3,7 +3,7 @@ use cosmian_kms_server_database::reexport::{
         kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason, State},
         kmip_2_1::{
             KmipOperation,
-            kmip_objects::{Object, ObjectType},
+            kmip_objects::{Certificate, Object, ObjectType},
             kmip_operations::{SignatureVerify, SignatureVerifyResponse},
             kmip_types::{CryptographicParameters, UniqueIdentifier, ValidityIndicator},
         },
@@ -18,7 +18,10 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::{debug, trace};
-use openssl::pkey::{Id, PKey, Public};
+use openssl::{
+    pkey::{Id, PKey, Public},
+    x509::X509,
+};
 
 use super::{pgp_ops, sign::reject_contradictory_oracle_scheme};
 use crate::{
@@ -78,10 +81,14 @@ impl CryptoOpSpec for SignatureVerifyOp {
             // the public component is extracted at execution time.
             // Use Verify mask with lenient=true so imported keys without an explicit mask
             // still work.
-            Object::PublicKey { .. } | Object::PrivateKey { .. } => {
+            // KMIP 2.1 §2.1: a Certificate is a Managed Cryptographic Object; its public key
+            // verifies (no chain or trust validation), as for Encrypt
+            Object::PublicKey { .. }
+            | Object::PrivateKey { .. }
+            | Object::PGPKey { .. }
+            | Object::Certificate { .. } => {
                 owm.has_usage_mask(CryptographicUsageMask::Verify, true)
             }
-            Object::PGPKey { .. } => owm.has_usage_mask(CryptographicUsageMask::Verify, true),
             _ => false,
         }
     }
@@ -336,6 +343,12 @@ fn resolve_oracle_verify_input(request: &SignatureVerify) -> KResult<(&[u8], boo
 ///
 /// Returns an error if the object is not a valid key type for verification.
 fn extract_verification_key(object: &Object) -> KResult<PKey<Public>> {
+    if let Object::Certificate(Certificate {
+        certificate_value, ..
+    }) = object
+    {
+        return Ok(X509::from_der(certificate_value)?.public_key()?);
+    }
     match object.object_type() {
         ObjectType::PublicKey => Ok(kmip_public_key_to_openssl(object)?),
         ObjectType::PrivateKey => {

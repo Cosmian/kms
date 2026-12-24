@@ -845,7 +845,6 @@ Crate path: `crate/server`
 | `error` | `cannot re-wrap stored object {uid} from the previous key encryption key {kek}: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `kek`, `e` | `uid`: row that kept its old wrapping; `kek`: previous key encryption key; `e`: cause. Startup fails after the scan and the next start retries; keep the previous KEK available |
 | `error` | `cannot re-wrap stored object {uid} with rsa-aes-key-wrap: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `e` | - |
 | `warn` | `Skipping key uid={uid} from JWKS (unwrap failed): {e}` | `src/routes/jwks.rs` | `uid`, `e` | - |
-| `info` | `Get of {} refused for {user}: the object is Deactivated; use Export (ckms --allow-revoked) or target the Active version` | `src/core/operations/export_get.rs` | `user` | - |
 | `info` | `key_encryption_key {kek} no longer uses rsa-aes-key-wrap: the re-wrap marker is cleared` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `info` | `migrating stored objects from the previous key encryption key {previous}{} to {kek}` | `src/core/wrapping/wrap.rs` | `previous`: previous key encryption key UID; `kek`: current `key_encryption_key` | Start of the one-time migration (`previous_key_encryption_key` or `kek_row_bound`) |
 | `info` | `re-wrapped {bound} stored objects from the previous key encryption key {kek} ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`: rows re-wrapped under the new KEK; `kek`: previous KEK; `failed`: rows left wrapped by it | Any `failed` > 0 fails startup |
@@ -890,6 +889,9 @@ Crate path: `crate/server`
 | `info` | `POST /keys/disable` | `src/routes/key_disable.rs` | - | - |
 | `info` | `POST /keys/enable` | `src/routes/key_disable.rs` | - | - |
 | `debug` | `{action}d key {id}` | `src/core/operations/disable_key.rs` | `action`, `id` | - |
+| `warn` | `the TSA certificate {uid} has no PrivateKeyLink attribute` | `src/routes/tsp/signer.rs` | `uid` | - |
+| `info` | `POST /tsp: time-stamp response issued for {user}: serial {}, {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
+| `debug` | `POST /tsp from {user}: {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
 | `debug` | `original KACLS is this KACLS: unwrapping locally` | `src/routes/google_cse/operations.rs` | - | - |
 
 ### `cosmian_kms_server_database`

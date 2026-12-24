@@ -30,6 +30,7 @@ pub mod shared;
 pub mod ssh;
 pub mod support_bundle;
 pub mod symmetric;
+pub mod tsp;
 pub mod vault;
 pub mod version;
 

@@ -25,7 +25,7 @@ use super::PromptResultExt;
 use crate::{
     config::{
         AzureEkmConfig, EstConfig, EventsConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId,
-        KvConfig, ScepConfig, TlsConfig, UiConfig, WorkspaceConfig,
+        KvConfig, ScepConfig, TlsConfig, TspConfig, UiConfig, WorkspaceConfig,
     },
     core::operations::certify::template::CertTemplate,
     error::KmsError,
@@ -56,6 +56,7 @@ pub struct AdvancedConfig {
     pub events: EventsConfig,
     pub est: EstConfig,
     pub scep: ScepConfig,
+    pub tsp: TspConfig,
     pub templates: HashMap<String, CertTemplate>,
     pub ui_config: UiConfig,
 }
@@ -299,6 +300,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
 
     // ── Vault KV ──────────────────────────────────────────────────────────────
     let kv_config = configure_kv(&theme)?;
+    let tsp = configure_tsp(&theme)?;
 
     // ── Key lifecycle events ──────────────────────────────────────────────────
     let events = configure_events(&theme)?;
@@ -350,6 +352,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         events,
         est,
         scep,
+        tsp,
         templates,
         ui_config: ui,
     })
@@ -415,6 +418,35 @@ fn configure_kv(theme: &ColorfulTheme) -> KResult<KvConfig> {
         enabled,
         mount,
         ttl_check_interval_secs,
+    })
+}
+
+/// RFC 3161 Timestamping Authority. The TSA key and its `timeStamping` certificate must
+/// already exist in the KMS (see the TSP documentation).
+fn configure_tsp(theme: &ColorfulTheme) -> KResult<TspConfig> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Enable the RFC 3161 Timestamping Authority endpoint (POST /tsp)?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    if !enabled {
+        return Ok(TspConfig::default());
+    }
+    let signing_key_uid: String = Input::with_theme(theme)
+        .with_prompt(
+            "TSA: unique identifier of the TSA private key (linked to a timeStamping certificate)",
+        )
+        .interact_text()
+        .prompt_err()?;
+    let policy_oid: String = Input::with_theme(theme)
+        .with_prompt("TSA: policy OID put in every token (dotted form, from an arc you own)")
+        .interact_text()
+        .prompt_err()?;
+    Ok(TspConfig {
+        enabled,
+        signing_key_uid: Some(signing_key_uid.trim().to_owned()),
+        policy_oid: Some(policy_oid.trim().to_owned()),
+        ..TspConfig::default()
     })
 }
 

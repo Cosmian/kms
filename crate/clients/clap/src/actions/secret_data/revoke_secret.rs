@@ -11,8 +11,7 @@ use crate::{
 
 /// Revoke a secret data.
 ///
-/// When a secret data is revoked, it can only be exported by the owner of the secret data.
-/// using the --allow-revoked flag on the export function.
+/// A revoked secret data can still be exported (KMIP 2.1 §6.1.19).
 #[derive(Parser, Debug)]
 pub struct RevokeSecretDataAction {
     #[clap(flatten)]

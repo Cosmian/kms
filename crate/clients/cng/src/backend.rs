@@ -30,7 +30,7 @@ use ckms::{
             },
             time_normalize,
         },
-        cosmian_kms_client::{ExportObjectParams, KmsClient, KmsClientError, export_object},
+        cosmian_kms_client::{KmsClient, KmsClientError, get_unrevoked_object},
     },
 };
 use cosmian_logger::{debug, trace};
@@ -275,16 +275,7 @@ pub fn export_policy_from_attributes(attrs: &Attributes) -> (bool, bool) {
 /// format when `KeyFormatType::PKCS8` is requested.
 pub fn export_public_key_spki(client: &KmsClient, uid: &str) -> KspResult<Vec<u8>> {
     debug!("CNG KSP: export_public_key_spki uid={uid}");
-    RUNTIME.block_on(async {
-        let params = ExportObjectParams {
-            key_format_type: Some(KeyFormatType::PKCS8),
-            ..ExportObjectParams::new()
-        };
-        let (_, obj, _) = export_object(client, uid, params)
-            .await
-            .map_err(|e| KspError::Backend(e.to_string()))?;
-        key_bytes_from_object(&obj)
-    })
+    key_bytes_from_object(&get_unrevoked_pkcs8(client, uid)?)
 }
 
 /// Export a private key from the KMS in PKCS#8 DER format.
@@ -293,16 +284,21 @@ pub fn export_public_key_spki(client: &KmsClient, uid: &str) -> KspResult<Vec<u8
 /// (e.g. Intune `Export-IntunePrivateKey`).
 pub fn export_private_key_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Zeroizing<Vec<u8>>> {
     debug!("CNG KSP: export_private_key_pkcs8 uid={uid}");
-    RUNTIME.block_on(async {
-        let params = ExportObjectParams {
-            key_format_type: Some(KeyFormatType::PKCS8),
-            ..ExportObjectParams::new()
-        };
-        let (_, obj, _) = export_object(client, uid, params)
-            .await
-            .map_err(|e| KspError::Backend(e.to_string()))?;
-        key_bytes_from_object(&obj).map(Zeroizing::new)
-    })
+    key_bytes_from_object(&get_unrevoked_pkcs8(client, uid)?).map(Zeroizing::new)
+}
+
+/// Get the key `uid` in PKCS#8, refusing a revoked (Deactivated or Compromised) one.
+///
+/// KMIP Get returns Deactivated keys (KMIP 2.1 §6.1.19), but the KSP must not hand out a
+/// revoked credential; the PKCS#11 provider applies the same rule.
+fn get_unrevoked_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Object> {
+    RUNTIME
+        .block_on(get_unrevoked_object(
+            client,
+            uid,
+            Some(KeyFormatType::PKCS8),
+        ))
+        .map_err(|e| KspError::Backend(e.to_string()))
 }
 
 /// Import an RSA private key (PKCS#8 DER) into the KMS and return

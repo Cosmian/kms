@@ -6,7 +6,7 @@ pub use command_line::*;
 pub use params::{
     AuditBackendParams, AuditCheckpointParams, EstParams, EventsParams, HsmInstanceParams,
     KmipPolicyParams, OcspParams, OpenTelemetryConfig, ProxyParams, ScepParams, ServerParams,
-    TlsParams, UiParams, UnauthenticatedBind, VaultParams,
+    TlsParams, TspParams, UiParams, UnauthenticatedBind, VaultParams,
 };
 
 #[derive(Debug, Clone)]

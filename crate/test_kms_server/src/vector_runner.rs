@@ -25,6 +25,9 @@ static ONCE_VECTOR_POSTGRESQL: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for the Set Constraints vector (`cert_constraints.toml`): the constraint set
 /// is server-wide, so it must not leak into other vectors.
 static ONCE_VECTOR_CERT_CONSTRAINTS: OnceCell<TestsContext> = OnceCell::const_new();
+/// Singleton server for the TSA vector (`test/tsp.toml`): `tsp_enabled` reserves a key UID
+/// server-wide, so it must not leak into other vectors.
+static ONCE_VECTOR_TSP: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `MySQL` backend.
 static ONCE_VECTOR_MYSQL: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `Redis-findex` backend.
@@ -1330,6 +1333,11 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
                 }
                 "test_configs/server/auth/cert_constraints.toml" => {
                     ONCE_VECTOR_CERT_CONSTRAINTS
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_configs/server/test/tsp.toml" => {
+                    ONCE_VECTOR_TSP
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }
