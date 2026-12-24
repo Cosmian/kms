@@ -24,6 +24,7 @@ use crate::{
         KMS,
         operations::disable_key::ensure_enabled,
         otel_metrics::outcome_label,
+        retrieve_object_utils::ensure_not_reserved_for_tsa,
         uid_utils::ObjectHandle,
         wrapping::{
             ecdh_kek::{ecdh_kek_unwrap, is_ecdh_kek},
@@ -325,6 +326,7 @@ async fn authorized_kms_unwrapping_key(
         }
     }
     ensure_enabled(&unwrapping_key)?;
+    ensure_not_reserved_for_tsa(kms, &unwrapping_key, KmipOperation::Decrypt).await?;
     // check active state
     if unwrapping_key.state() != State::Active {
         return Err(KmsError::NotSupported(format!(

@@ -465,6 +465,7 @@ replays the steps sequentially.
 | Negative / Protocol | `negative/encrypt_rsa_with_aes_params` | KMIP 2.1 §6.1.17: RSA Encrypt with CryptographicAlgorithm AES is Unsupported_Cryptographic_Parameters, not General_Failure (#1686, KMIPKit item 18) | 2 |
 | Negative / Export | `negative/export/item_not_found` | Tests that Export expects Object_Not_Found | 1 |
 | Negative / Export | `negative/export/key_format_type_not_supported` | Tests that Export expects Key_Format_Type_Not_Supported | 2 |
+| Negative / Export | `negative/export/tsa_private_key_reserved` | With tsp_enabled, the private key named by tsp_signing_key_uid never leaves the KMS: Export, Get and Sign are refused. Its public key and other private keys stay exportable. | 7 |
 | Negative / Get | `negative/get/item_not_found` | Tests that Get expects Object_Not_Found | 1 |
 | Negative / Get | `negative/get/key_format_type_not_supported` | Tests that Get expects Key_Format_Type_Not_Supported | 2 |
 | Negative / GetAttributeList | `negative/get_attribute_list/item_not_found` | Tests that Get Attribute List expects Object_Not_Found | 1 |
