@@ -108,8 +108,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(fs::create_dir_all(&main_prefix));
 
     // Build the main OpenSSL if not present. It never contains a FIPS provider built from
-    // the main sources: that provider is not CMVP-validated.
-    if !main_prefix.join("lib/libcrypto.a").exists() {
+    // the main sources: that provider is not CMVP-validated. A non-FIPS tree cached before
+    // `enable-lms` was added still defines `OPENSSL_NO_LMS` and is rebuilt.
+    let lms_missing = !fips_mode
+        && fs::read_to_string(main_prefix.join("include/openssl/configuration.h"))
+            .is_ok_and(|h| h.contains("define OPENSSL_NO_LMS"));
+    if lms_missing || !main_prefix.join("lib/libcrypto.a").exists() {
         drop(build_and_install_openssl(&OpensslBuildParams {
             workspace_root: &workspace_root,
             build_root: &build_root,
@@ -385,6 +389,8 @@ fn build_and_install_openssl(params: &OpensslBuildParams) -> Result<(), String> 
     }
     if enable_legacy {
         configure_args.insert(1, "enable-legacy");
+        // LMS (SP 800-208) verification is default-disabled in OpenSSL 3.6.
+        configure_args.insert(1, "enable-lms");
     }
     run_cmd(
         Command::new("perl")
