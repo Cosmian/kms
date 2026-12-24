@@ -135,9 +135,13 @@ replays the steps sequentially.
 | KMIP Operations | `batch_create_get` | Sends a single JSON RequestMessage with BatchCount=2: first BatchItem creates an AES-256 key, second BatchItem gets it back. Both items must succeed. Exercises the JSON batch endpoint. | 2 |
 | KMIP Operations | `batch_hash_query` | Sends a single binary KMIP RequestMessage with BatchCount=3: Hash(SHA-256), Hash(SHA-384), and Query in one binary request. All three BatchItems must succeed. Exercises the binary batch endpoint with BatchOrderOption=true and stateless independent operations. | 1 |
 | KMIP Operations | `certify_chain` | Creates a 3-level X.509 chain: | 26 |
+| KMIP Operations | `certify_issuer_profile` | The server binds the tag `vector-profiled-ca` to the `web` issuance profile | 8 |
 | KMIP Operations | `certify_revoke_validate` | Creates a self-signed certificate, validates it (valid), revokes it, then re-validates (invalid) | 10 |
+| KMIP Operations | `certify_standard_subject_attributes` | Certify with the standard Certificate Subject CN/O/C attributes, then Get Attributes and a conflict. | 5 |
 | KMIP Operations | `certify_validate` | Creates an EC key pair, self-signs a certificate, validates it, then cleans up | 9 |
 | KMIP Operations | `check` | Creates a key, checks its usage mask, activates it, checks again | 4 |
+| KMIP Operations | `cms_policy_aes_key_size` | Under a CUSTOM KMIP policy allowing only 256-bit AES keys, /v1/cms refuses an AES-128-CBC EnvelopedData, both requested by envelope and declared by an openssl cms message being opened (422), and still envelopes and opens with AES-256-CBC. | 6 |
+| KMIP Operations | `cms_rest_endpoints` | Imports an RSA-2048 key and its self-signed certificate (digitalSignature, keyEncipherment), then drives /v1/cms: a SignedData round trip, an EnvelopedData round trip, an EnvelopedData made by openssl cms (RSAES-OAEP SHA-256, AES-256-CBC) opened by the KMS, and the refusals of malformed messages (400) and of SHA-1 and DES-EDE3-CBC (422). | 11 |
 | KMIP Operations | `create_key_pair_ec_length_256_no_curve` | CreateKeyPair EC with CryptographicLength 256, Sign/Verify usage and no RecommendedCurve creates a P-256 key pair that signs and verifies (#1685, KMIPKit item 19) | 4 |
 | KMIP Operations | `create_split_key_sensitive` | A share created with Sensitive=false reports Sensitive=false; with Sensitive omitted the share stays Sensitive=true (KMIP 2.1 section 4.55: initially set by Client or Server). | 6 |
 | KMIP Operations | `create_split_key_sss` | Creates an AES-256 symmetric key, splits it into 2 shares using XOR-based split knowledge | 14 |
@@ -153,6 +157,8 @@ replays the steps sequentially.
 | KMIP Operations | `discover_versions` | Queries supported KMIP protocol versions from the server | 1 |
 | KMIP Operations | `get_attribute_list` | Creates a key and retrieves the list of its attribute names | 4 |
 | KMIP Operations | `get_attributes` | Creates a symmetric key, retrieves its attributes, then cleans up | 4 |
+| KMIP Operations | `get_attributes_certificate_json_endpoints` | The JSON endpoints /kmip/2_1 and /kmip leave out the X.509 Certificate Issuer and Subject Structures. | 3 |
+| KMIP Operations | `get_attributes_certificate_server_set` | Get Attributes of a registered certificate and opaque object returns the server-set metadata. | 4 |
 | KMIP Operations | `get_deactivated_key` | KMIP 2.1 §6.1.19: Get does not forbid a Deactivated object (§4.57 only forbids applying protection with it). An active AES key revoked with reason Unspecified (Deactivated) is still returned by Get, with its key material and its current State. | 4 |
 | KMIP Operations | `get_x509_public_key` | Non-regression for #1702: Get of a public key with Key Format Type X509 returns the SubjectPublicKeyInfo DER instead of failing. | 4 |
 | KMIP Operations | `hash_sha256` | Computes a SHA-256 hash of data | 1 |
@@ -185,6 +191,7 @@ replays the steps sequentially.
 | KMIP Operations | `recertify_self_signed` | Creates a self-signed certificate, performs ReCertify to rotate it, and verifies the new certificate has a fresh UID and Active state. | 11 |
 | KMIP Operations | `recertify_with_links` | Verifies that ReCertify properly sets ReplacementObjectLink on the old certificate and ReplacedObjectLink on the new certificate, forming a bidirectional chain. Also verifies that the new certificate is in Active state. | 12 |
 | KMIP Operations | `recertify_with_offset` | Verifies that ReCertify with Offset=0 produces an Active certificate, and ReCertify with Offset=86400 (24h future) produces a PreActive certificate. | 21 |
+| KMIP Operations | `register_certificate_derives_metadata` | Register with a supplied CertificateSubjectCN stores the CN of the certificate, not the supplied one. | 4 |
 | KMIP Operations | `register_export` | Registers a pre-existing AES key, retrieves it with Get, exports it, then destroys | 5 |
 | KMIP Operations | `rekey` | Creates an AES key, re-keys it, and verifies the new key works for encryption | 5 |
 | KMIP Operations | `rekey_compromised_succeeds` | Verifies that ReKey on a Compromised key succeeds. Per the spec, Active, Deactivated, and Compromised keys can be rotated. Only PreActive and Destroyed states are rejected. | 8 |
@@ -489,6 +496,7 @@ replays the steps sequentially.
 | Negative / Lifecycle | `negative/lifecycle/encrypt_pre_active_key` | Tests that encryption fails when using a key that has not been activated (no ActivationDate) | 2 |
 | Negative / Lifecycle | `negative/lifecycle/reactivate_deactivated` | Tests that activating a deactivated (revoked) key fails | 4 |
 | Negative / Locate | `negative/locate/unknown_attribute` | Regression for #1680: a Locate filter on an attribute name that is not a KMIP attribute is refused with Invalid_Attribute. | 5 |
+| Negative / Locate | `negative/locate/x509_name_structure` | Locate by an X.509 Certificate Issuer Structure returns Feature_Not_Supported. | 2 |
 | Negative / MAC | `negative/mac/item_not_found` | Tests that MAC expects Item_Not_Found | 1 |
 | Negative / MAC | `negative/mac/mac_verify_wrong_data` | Tests that MAC verification returns Invalid when data does not match the MAC | 3 |
 | Negative / MAC | `negative/mac/mac_with_non_hmac_key` | Tests that MAC operation fails when using an AES key without proper HMAC algorithm parameters | 2 |

@@ -88,6 +88,11 @@ pub(crate) async fn register(
     {
         request.attributes.digest = super::digest::registration_digests(&request.object)?;
     }
+    // KMIP 2.1 §4.6, §4.22, §4.61: the server sets the certificate metadata on Register from the
+    // certificate, whatever the client supplied (only Import keeps supplied values, §6.1.25).
+    if request.object_type == ObjectType::Certificate {
+        super::attributes::clear_certificate_metadata(&mut request.attributes);
+    }
     // KMIP 2.1 §4.24: Fresh SHALL be True for a new object unless the client registers it False.
     request.attributes.fresh.get_or_insert(true);
 

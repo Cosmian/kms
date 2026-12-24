@@ -1,0 +1,20 @@
+{
+  "tag": "Locate",
+  "value": [
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "ObjectType",
+          "type": "Enumeration",
+          "value": "Certificate"
+        },
+        {
+          "tag": "CertificateSubjectCN",
+          "type": "TextString",
+          "value": "kmipkit leaf"
+        }
+      ]
+    }
+  ]
+}

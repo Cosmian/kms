@@ -703,7 +703,7 @@ mod tests {
         use cosmian_kmip::kmip_2_1::kmip_types::CertificateAttributes;
         let parse = |s: &str| CertificateAttributes::parse_subject_line(s).unwrap();
         let filter = Attributes {
-            certificate_attributes: Some(parse("CN=x")),
+            certificate_attributes: Some(Box::new(parse("CN=x"))),
             ..Attributes::default()
         };
         let criteria = criteria(&filter, "cosmian", &[]).unwrap();
@@ -711,12 +711,12 @@ mod tests {
         assert_eq!(criteria[0].leaves.len(), 1);
 
         let stored = Attributes {
-            certificate_attributes: Some(parse("CN=x,O=acme,C=FR")),
+            certificate_attributes: Some(Box::new(parse("CN=x,O=acme,C=FR"))),
             ..Attributes::default()
         };
         assert!(matches(&index_entries(&stored).unwrap(), &criteria));
         let other = Attributes {
-            certificate_attributes: Some(parse("CN=y,O=acme")),
+            certificate_attributes: Some(Box::new(parse("CN=y,O=acme"))),
             ..Attributes::default()
         };
         assert!(!matches(&index_entries(&other).unwrap(), &criteria));
@@ -760,7 +760,7 @@ mod tests {
             "dept",
             VendorAttributeValue::TextString("fin".to_owned()),
         );
-        all_fields! {
+        let (attributes, count) = all_fields! {
             activation_date: Some(ts(1)),
             alternative_name: Some(AlternativeName {
                 alternative_name_type: AlternativeNameType::URI,
@@ -773,9 +773,33 @@ mod tests {
             }),
             archive_date: Some(ts(2)),
             attribute_index: Some(1),
-            certificate_attributes: Some(
+            certificate_attributes: Some(Box::new(
                 CertificateAttributes::parse_subject_line("CN=x").unwrap(),
-            ),
+            )),
+            certificate_issuer_c: Some("FR".to_owned()),
+            certificate_issuer_cn: Some("issuer".to_owned()),
+            certificate_issuer_dc: Some("example".to_owned()),
+            certificate_issuer_dn_qualifier: Some("dnq".to_owned()),
+            certificate_issuer_email: Some("ca@example.com".to_owned()),
+            certificate_issuer_l: Some("Paris".to_owned()),
+            certificate_issuer_o: Some("ca-org".to_owned()),
+            certificate_issuer_ou: Some("ca-unit".to_owned()),
+            certificate_issuer_serial_number: Some("1".to_owned()),
+            certificate_issuer_st: Some("IDF".to_owned()),
+            certificate_issuer_title: Some("ca-title".to_owned()),
+            certificate_issuer_uid: Some("ca-uid".to_owned()),
+            certificate_subject_c: Some("DE".to_owned()),
+            certificate_subject_cn: Some("subject".to_owned()),
+            certificate_subject_dc: Some("acme".to_owned()),
+            certificate_subject_dn_qualifier: Some("sdnq".to_owned()),
+            certificate_subject_email: Some("me@acme.com".to_owned()),
+            certificate_subject_l: Some("Berlin".to_owned()),
+            certificate_subject_o: Some("acme".to_owned()),
+            certificate_subject_ou: Some("unit".to_owned()),
+            certificate_subject_serial_number: Some("2".to_owned()),
+            certificate_subject_st: Some("BE".to_owned()),
+            certificate_subject_title: Some("title".to_owned()),
+            certificate_subject_uid: Some("uid".to_owned()),
             certificate_type: Some(CertificateType::X509),
             certificate_length: Some(1024),
             comment: Some("comment".to_owned()),
@@ -873,7 +897,12 @@ mod tests {
             }),
             x_509_certificate_issuer: Some("CN=issuer".to_owned()),
             x_509_certificate_subject: Some("CN=subject".to_owned()),
-        }
+            // Response-only KMIP 2.1 §4.62/§4.63 Structures: never deserialized nor stored, and
+            // they share the tag of the Text String form, so they are left out (not counted).
+            x_509_certificate_issuer_structure: None,
+            x_509_certificate_subject_structure: None,
+        };
+        (attributes, count - 2)
     }
 
     /// Locate refuses a filter tag that is not an `Attributes` field (#1680): the tag every

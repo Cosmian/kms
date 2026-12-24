@@ -819,7 +819,24 @@ tsp_accuracy_seconds = 1
 # Put the subject of the TSA certificate in the token (`TSTInfo.tsa`, RFC 3161 §2.4.2).
 tsp_include_tsa_name = true
 
-# Certificate templates for EST / SCEP enrollment. Regular expressions are anchored.
+[cmc]
+# Enable the CMC endpoint at `POST /cmc`.
+#
+# When `false` (default) the `/cmc` route returns 404.
+cmc_enabled = false
+# UID of the CA certificate object in the KMS that signs the certificates issued through
+# CMC and the CMC responses. Its private key must be linked to the certificate and held by
+# the KMS (not a non-extractable HSM key). Must be set when `cmc_enabled = true`.
+# cmc_ca_uid = "..."
+# Name of the `[templates.<name>]` section whose issuance policy (key type and size,
+# EKU, Subject/SAN patterns, validity) is enforced on every CMC certification request.
+#
+# Required when `cmc_enabled = true`. A PKCS#10 request may only ask for the extensions
+# the template allows (no CA certificate), and every issued certificate carries the
+# enrolled-certificate policy: it is never accepted as a KMS user.
+# cmc_template = "..."
+
+# Certificate templates for EST / SCEP / CMC enrollment. Regular expressions are anchored.
 # [templates.iot_device]
 # name = "iot_device"
 # min_rsa_key_bits = 2048
@@ -829,7 +846,15 @@ tsp_include_tsa_name = true
 # default_validity_days = 90
 # subject_cn_regex = "[a-z0-9-]+\\.iot\\.example\\.com"
 # SANs are default-deny: a CSR carrying a SAN type without a pattern below is refused, and
-# iPAddress / URI SANs (no pattern) need `allow_any_identity = true` with no `san_*_regex`.
+# iPAddress and other SANs (no pattern), and URI SANs without `san_uri_regex` /
+# `san_uri_trust_domains`, need `allow_any_identity = true` and none of `san_dns_regex`,
+# `san_email_regex`, `san_upn_regex`. The URI keys, when set, are enforced on their own.
+# san_uri_regex = "spiffe://example\\.com/.*"
+# san_uri_trust_domains = ["example.com"]
+# Accepted key algorithms (empty: RSA and `allowed_ec_curves`; `ed25519` only when listed).
+# allowed_algorithms = ["rsa", "prime256v1"]
+# Let a CA bound through `[issuer_profiles]` sign CA certificates (CA:TRUE, keyCertSign).
+# allow_ca = false
 # san_dns_regex = "[a-z0-9-]+\\.iot\\.example\\.com"
 # san_email_regex = ".*@example\\.com"
 # san_upn_regex = ".*@example\\.com"
@@ -837,6 +862,16 @@ tsp_include_tsa_name = true
 # accepts the `serialNumber`, `UID` and `emailAddress` subject attributes, and any SAN when no
 # `san_*_regex` is set).
 # allow_any_identity = false
+
+# Issuance profiles bound to issuers. The key is a tag of a CA private key or certificate and the
+# value the name of a `[templates.<name>]` section: every `Certify` / `ReCertify` (and
+# auto-rotation) signed by that issuer is then refused when the CSR, the requested extensions or
+# the validity violate the template (EKUs, CA:TRUE, keyCertSign, SAN / subject patterns, key type,
+# maximum validity); a request without validity gets `default_validity_days`. An issuer
+# without a tag is unconstrained. The tag must not also be the `ca_key_label` of a Vault PKI mount:
+# a mount carries its own profile.
+# [issuer_profiles]
+# web-ca = "iot_device"
 
 [audit]
 enabled = false

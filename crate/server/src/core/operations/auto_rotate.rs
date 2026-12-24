@@ -901,9 +901,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=initial-date-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -979,9 +979,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=policy-at-creation-test",
-                )?),
+                )?)),
                 rotate_automatic: Some(true),
                 rotate_interval: Some(3600), // 1 hour
                 ..Attributes::default()
@@ -1041,9 +1041,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=auto-rotate-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -1303,9 +1303,9 @@ mod tests {
                 cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                 cryptographic_length: Some(2048),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=keypair-rotation-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -1435,9 +1435,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=keyset-uid-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -1553,9 +1553,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=elapsed-lifecycle-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()

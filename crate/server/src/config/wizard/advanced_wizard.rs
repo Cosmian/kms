@@ -25,9 +25,9 @@ use strum::{IntoEnumIterator, VariantArray as _};
 use super::PromptResultExt;
 use crate::{
     config::{
-        AzureEkmConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId, KvConfig,
-        PkiMountConfig, ScepConfig, TlsConfig, TspConfig, UiConfig, VaultConfig, VaultPkiConfig,
-        WorkspaceConfig,
+        AzureEkmConfig, CmcConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId,
+        KvConfig, PkiMountConfig, ScepConfig, TlsConfig, TspConfig, UiConfig, VaultConfig,
+        VaultPkiConfig, WorkspaceConfig,
     },
     core::operations::certify::template::CertTemplate,
     error::KmsError,
@@ -37,6 +37,16 @@ use crate::{
 
 /// Name of the certificate template the wizard generates for EST / SCEP.
 const ENROLLMENT_TEMPLATE: &str = "enrollment";
+/// Name of the certificate template the wizard generates for CMC.
+const CMC_TEMPLATE: &str = "cmc";
+
+/// Whether `r`, alone and anchored, is a valid template regular expression.
+fn valid_regex(r: &str) -> Result<(), String> {
+    regex::Regex::new(r.trim())
+        .and_then(|_| regex::Regex::new(&format!("^(?:{})$", r.trim())))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
 
 pub struct AdvancedConfig {
     pub workspace: WorkspaceConfig,
@@ -60,7 +70,9 @@ pub struct AdvancedConfig {
     pub est: EstConfig,
     pub scep: ScepConfig,
     pub tsp: TspConfig,
+    pub cmc: CmcConfig,
     pub templates: HashMap<String, CertTemplate>,
+    pub issuer_profiles: HashMap<String, String>,
     pub ui_config: UiConfig,
 }
 
@@ -304,6 +316,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     // ── Vault KV ──────────────────────────────────────────────────────────────
     let kv_config = configure_kv(&theme)?;
     let tsp = configure_tsp(&theme)?;
+    let (cmc, cmc_template) = configure_cmc(&theme)?;
 
     // ── Vault-compatible API (transit + PKI mounts) ──────────────────────────
     let (vault, vault_pki) = configure_vault(&theme)?;
@@ -333,7 +346,9 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     ui.enable = true;
 
     // ── EST / SCEP enrollment ─────────────────────────────────────────────────
-    let (est, scep, templates) = configure_enrollment(&theme, tls)?;
+    let (est, scep, mut templates) = configure_enrollment(&theme, tls)?;
+    templates.extend(cmc_template);
+    let issuer_profiles = configure_issuer_profiles(&theme, &mut templates)?;
 
     Ok(AdvancedConfig {
         workspace,
@@ -357,9 +372,84 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         est,
         scep,
         tsp,
+        cmc,
         templates,
+        issuer_profiles,
         ui_config: ui,
     })
+}
+
+/// Bind certificate issuance profiles to CA key tags: every `Certify` / `ReCertify` signed by an
+/// issuer carrying the tag is checked against the profile (one `[templates.<name>]` section per
+/// binding). The server re-validates every value at startup.
+fn configure_issuer_profiles(
+    theme: &ColorfulTheme,
+    templates: &mut HashMap<String, CertTemplate>,
+) -> KResult<HashMap<String, String>> {
+    let mut issuer_profiles = HashMap::new();
+    while Confirm::with_theme(theme)
+        .with_prompt(if issuer_profiles.is_empty() {
+            "Bind a certificate issuance profile to a CA key tag (enforced on every Certify)?"
+        } else {
+            "Bind another issuance profile?"
+        })
+        .default(false)
+        .interact()
+        .prompt_err()?
+    {
+        let tag: String = Input::with_theme(theme)
+            .with_prompt("Tag of the CA private key or certificate")
+            .interact_text()
+            .prompt_err()?;
+        let tag = tag.trim().to_owned();
+        let ekus = prompt_list(
+            theme,
+            "Allowed Extended Key Usages, comma-separated (empty = clientAuth)",
+        )?;
+        let max_validity: u32 = Input::with_theme(theme)
+            .with_prompt("Maximum certificate validity in days")
+            .default(365)
+            .interact_text()
+            .prompt_err()?;
+        let cn_regex: String = Input::with_theme(theme)
+            .with_prompt("Regular expression every subject CN must match, anchored (`.*` = any)")
+            .interact_text()
+            .prompt_err()?;
+        let san_dns_regex: String = Input::with_theme(theme)
+            .with_prompt(
+                "Regular expression every DNS SAN must match, anchored (empty = refuse DNS SANs)",
+            )
+            .allow_empty(true)
+            .interact_text()
+            .prompt_err()?;
+        let allow_ca = Confirm::with_theme(theme)
+            .with_prompt("Let this issuer sign CA certificates (CA:TRUE)?")
+            .default(false)
+            .interact()
+            .prompt_err()?;
+        // named after the tag: binding a tag again replaces its template instead of orphaning it
+        let name = format!("issuer_{tag}");
+        let defaults = CertTemplate::default();
+        templates.insert(
+            name.clone(),
+            CertTemplate {
+                name: name.clone(),
+                allowed_ekus: if ekus.is_empty() {
+                    defaults.allowed_ekus
+                } else {
+                    ekus
+                },
+                max_validity_days: max_validity,
+                default_validity_days: max_validity.min(defaults.default_validity_days),
+                subject_cn_regex: Some(cn_regex.trim().to_owned()),
+                san_dns_regex: Some(san_dns_regex.trim().to_owned()).filter(|r| !r.is_empty()),
+                allow_ca,
+                ..CertTemplate::default()
+            },
+        );
+        issuer_profiles.insert(tag, name);
+    }
+    Ok(issuer_profiles)
 }
 
 /// Comma-separated prompt, empty answer = empty list.
@@ -530,6 +620,44 @@ fn configure_tsp(theme: &ColorfulTheme) -> KResult<TspConfig> {
         policy_oid: Some(policy_oid.trim().to_owned()),
         ..TspConfig::default()
     })
+}
+
+/// RFC 5272 Certificate Management over CMS, and the issuance template it requires. The CA
+/// certificate and its private key must already exist in the KMS (see the CMC documentation).
+fn configure_cmc(theme: &ColorfulTheme) -> KResult<(CmcConfig, Option<(String, CertTemplate)>)> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Enable the RFC 5272 CMC endpoint (POST /cmc)?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    if !enabled {
+        return Ok((CmcConfig::default(), None));
+    }
+    let ca_uid: String = Input::with_theme(theme)
+        .with_prompt("CMC: unique identifier of the CA certificate that issues the certificates")
+        .interact_text()
+        .prompt_err()?;
+    let cn_regex: String = Input::with_theme(theme)
+        .with_prompt(
+            "CMC: regular expression every subject CN must match, anchored (`.*` accepts any CN)",
+        )
+        .default(".*".to_owned())
+        .validate_with(|r: &String| valid_regex(r))
+        .interact_text()
+        .prompt_err()?;
+    let template = CertTemplate {
+        name: CMC_TEMPLATE.to_owned(),
+        subject_cn_regex: Some(cn_regex.trim().to_owned()),
+        ..CertTemplate::default()
+    };
+    Ok((
+        CmcConfig {
+            enabled,
+            ca_uid: Some(ca_uid.trim().to_owned()),
+            template: Some(CMC_TEMPLATE.to_owned()),
+        },
+        Some((CMC_TEMPLATE.to_owned(), template)),
+    ))
 }
 
 fn configure_google_cse(theme: &ColorfulTheme) -> KResult<GoogleCseConfig> {
@@ -714,18 +842,12 @@ fn configure_enrollment(
 
     // The enrollment secret authenticates a class of devices, not the name a device asks for:
     // the template must constrain the subject CN (`.*` explicitly accepts any CN).
-    let valid_regex = |r: &String| -> Result<(), String> {
-        regex::Regex::new(r.trim())
-            .and_then(|_| regex::Regex::new(&format!("^(?:{})$", r.trim())))
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    };
     let cn_regex: String = Input::with_theme(theme)
         .with_prompt(
             "Regular expression every enrolled subject CN must match, anchored \
              (required; `.*` accepts any CN)",
         )
-        .validate_with(valid_regex)
+        .validate_with(|r: &String| valid_regex(r))
         .interact_text()
         .prompt_err()?;
     // SANs are default-deny: without a pattern, CSRs carrying DNS SANs are refused.
@@ -735,7 +857,7 @@ fn configure_enrollment(
              (leave blank to refuse CSRs with DNS SANs)",
         )
         .allow_empty(true)
-        .validate_with(valid_regex)
+        .validate_with(|r: &String| valid_regex(r))
         .interact_text()
         .prompt_err()?;
     templates.insert(
