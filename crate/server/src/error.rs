@@ -10,7 +10,7 @@ use cosmian_kms_server_database::{
             KmipError,
             kmip_0::kmip_types::ErrorReason,
             kmip_1_4::kmip_types::ResultReason,
-            ttlv::{TtlvError, UNKNOWN_LOCATE_ATTRIBUTE},
+            ttlv::{LOCATE_UNSUPPORTED_FILTER, TtlvError, UNKNOWN_LOCATE_ATTRIBUTE},
         },
         cosmian_kms_crypto::CryptoError,
         cosmian_kms_interfaces::InterfaceError,
@@ -121,8 +121,11 @@ impl KmsError {
 
 impl From<TtlvError> for KmsError {
     fn from(e: TtlvError) -> Self {
+        // UNKNOWN_LOCATE_ATTRIBUTE starts with LOCATE_UNSUPPORTED_FILTER: test it first.
         let reason = if e.error.contains(UNKNOWN_LOCATE_ATTRIBUTE) {
             ErrorReason::Invalid_Attribute
+        } else if e.error.contains(LOCATE_UNSUPPORTED_FILTER) {
+            ErrorReason::Feature_Not_Supported
         } else {
             ErrorReason::Codec_Error
         };

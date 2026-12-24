@@ -172,9 +172,9 @@ async fn make_kms_inner(
         cryptographic_length: Some(3072),
         // only Active keys may sign certificates (KMIP 2.1 §4.57)
         activation_date: Some(time_normalize()?),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
             "C=FR, O=KMS Test, CN=Enrollment Test CA",
-        )?),
+        )?)),
         vendor_attributes: Some(vec![VendorAttribute {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             attribute_name: VENDOR_ATTR_X509_EXTENSION.to_owned(),

@@ -126,7 +126,9 @@ pub(crate) async fn certify(
         cryptographic_length: Some(2048),
         key_format_type: None,
         activation_date: Some(time::OffsetDateTime::now_utc()),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(&subject_name)?),
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+            &subject_name,
+        )?)),
         link: if links.is_empty() { None } else { Some(links) },
         vendor_attributes: Some(vec![VendorAttribute {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
@@ -1561,7 +1563,9 @@ async fn test_certify_rejects_reserved_uid_star() -> KResult<()> {
         cryptographic_length: Some(2048),
         key_format_type: None,
         activation_date: Some(time::OffsetDateTime::now_utc()),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(subject_name)?),
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+            subject_name,
+        )?)),
         ..Attributes::default()
     };
     let result = kms
@@ -1629,7 +1633,9 @@ async fn test_certify_cannot_overwrite_victim_object() -> KResult<()> {
         cryptographic_length: Some(2048),
         key_format_type: None,
         activation_date: Some(time::OffsetDateTime::now_utc()),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(subject_name)?),
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+            subject_name,
+        )?)),
         link: Some(links),
         ..Attributes::default()
     };

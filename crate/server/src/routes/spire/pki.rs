@@ -717,9 +717,9 @@ mod characterization_tests {
         let attributes = Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
             cryptographic_length: Some(2048),
-            certificate_attributes: Some(CertificateAttributes::parse_subject_line(&format!(
-                "C=FR, O=KMS Test, CN={common_name}"
-            ))?),
+            certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+                &format!("C=FR, O=KMS Test, CN={common_name}"),
+            )?)),
             vendor_attributes: Some(vec![VendorAttribute {
                 vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
                 attribute_name: VENDOR_ATTR_X509_EXTENSION.to_owned(),

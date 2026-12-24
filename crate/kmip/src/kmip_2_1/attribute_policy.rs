@@ -52,6 +52,30 @@ impl Tag {
                 | Self::X509CertificateIdentifier
                 | Self::X509CertificateIssuer
                 | Self::X509CertificateSubject
+                | Self::CertificateSubjectCN
+                | Self::CertificateSubjectO
+                | Self::CertificateSubjectOU
+                | Self::CertificateSubjectEmail
+                | Self::CertificateSubjectC
+                | Self::CertificateSubjectST
+                | Self::CertificateSubjectL
+                | Self::CertificateSubjectUID
+                | Self::CertificateSubjectSerialNumber
+                | Self::CertificateSubjectTitle
+                | Self::CertificateSubjectDC
+                | Self::CertificateSubjectDNQualifier
+                | Self::CertificateIssuerCN
+                | Self::CertificateIssuerO
+                | Self::CertificateIssuerOU
+                | Self::CertificateIssuerEmail
+                | Self::CertificateIssuerC
+                | Self::CertificateIssuerST
+                | Self::CertificateIssuerL
+                | Self::CertificateIssuerUID
+                | Self::CertificateIssuerSerialNumber
+                | Self::CertificateIssuerTitle
+                | Self::CertificateIssuerDC
+                | Self::CertificateIssuerDNQualifier
                 // Server-maintained, not modifiable by the client (§4.3, §4.24, §4.29,
                 // §4.33, §4.57); `RotateLatest` is the keyset head the server moves.
                 | Self::AlwaysSensitive

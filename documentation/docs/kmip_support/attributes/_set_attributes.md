@@ -20,7 +20,8 @@ The following attributes are **read-only** for `SetAttribute` (KMIP 2.1 §6.1.51
 - `CryptographicAlgorithm`, `CryptographicDomainParameters`, `CryptographicLength`, `DigitalSignatureAlgorithm`,
   `NISTKeyType`, `Digest`, `RandomNumberGenerator`, `ProtectionStorageMasks`
 - `CertificateType`, `CertificateLength`, `CertificateAttributes`, `X509CertificateIdentifier`,
-  `X509CertificateSubject`, `X509CertificateIssuer`
+  `X509CertificateSubject`, `X509CertificateIssuer`, and the 24 `Certificate Subject *` / `Certificate Issuer *`
+  attributes (`CertificateSubjectCN` ... `CertificateIssuerDNQualifier`)
 - `InitialDate`, `LastChangeDate`, `OriginalCreationDate`, `ArchiveDate`, `DestroyDate`, `CompromiseDate`,
   `CompromiseOccurrenceDate`, `Fresh`
 - `State` (use Revoke and Destroy to change it)

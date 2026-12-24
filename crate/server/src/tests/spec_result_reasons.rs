@@ -187,9 +187,9 @@ async fn test_signature_verify_with_certificate() -> KResult<()> {
             Certify {
                 unique_identifier: Some(key_pair.public_key_unique_identifier),
                 attributes: Some(Attributes {
-                    certificate_attributes: Some(CertificateAttributes::parse_subject_line(
-                        "CN=signature-verify",
-                    )?),
+                    certificate_attributes: Some(Box::new(
+                        CertificateAttributes::parse_subject_line("CN=signature-verify")?,
+                    )),
                     activation_date: Some(time::OffsetDateTime::now_utc()),
                     ..Attributes::default()
                 }),

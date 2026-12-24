@@ -320,6 +320,31 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_public_key<T: HasPublic>(
     .map_err(|e| wrap_policy_error(e, operation_tag, "denied by algorithm policy"))
 }
 
+/// The KMIP Digital Signature Algorithm (KMIP 2.1 §11.17) of an X.509 signature algorithm NID.
+pub(crate) fn digital_signature_algorithm_of(nid: Nid) -> Option<DigitalSignatureAlgorithm> {
+    Some(match nid {
+        Nid::MD5WITHRSAENCRYPTION => DigitalSignatureAlgorithm::MD5WithRSAEncryption,
+        Nid::SHA1WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA1WithRSAEncryption,
+        Nid::SHA224WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA224WithRSAEncryption,
+        Nid::SHA256WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA256WithRSAEncryption,
+        Nid::SHA384WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA384WithRSAEncryption,
+        Nid::SHA512WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA512WithRSAEncryption,
+        Nid::RSASSAPSS => DigitalSignatureAlgorithm::RSASSAPSS,
+        Nid::ECDSA_WITH_SHA1 => DigitalSignatureAlgorithm::ECDSAWithSHA1,
+        Nid::ECDSA_WITH_SHA224 => DigitalSignatureAlgorithm::ECDSAWithSHA224,
+        Nid::ECDSA_WITH_SHA256 => DigitalSignatureAlgorithm::ECDSAWithSHA256,
+        Nid::ECDSA_WITH_SHA384 => DigitalSignatureAlgorithm::ECDSAWithSHA384,
+        Nid::ECDSA_WITH_SHA512 => DigitalSignatureAlgorithm::ECDSAWithSHA512,
+        // `rust-openssl` has no constants for the RSA-with-SHA-3 NIDs: resolve them by name.
+        _ => {
+            return SHA3_RSA_SIGNATURES
+                .iter()
+                .find(|(name, _)| nid != Nid::UNDEF && nid_by_name(name) == nid)
+                .map(|(_, sig)| *sig);
+        }
+    })
+}
+
 /// Certify from a PKCS#10 request: its public key and, for RSA and EC keys (whose signature
 /// names a hash), its signature algorithm must satisfy the active algorithm policy.
 pub(crate) fn enforce_kmip_algorithm_policy_for_csr(
@@ -338,35 +363,14 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_csr(
     let (_, req) = X509CertificationRequest::from_der(&der)
         .map_err(|e| KmsError::InvalidRequest(format!("CSR cannot be parsed: {e}")))?;
     let oid = req.signature_algorithm.algorithm.to_id_string();
-    let nid = nid_of(&oid);
-    let sig = match nid {
-        Nid::MD5WITHRSAENCRYPTION => DigitalSignatureAlgorithm::MD5WithRSAEncryption,
-        Nid::SHA1WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA1WithRSAEncryption,
-        Nid::SHA224WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA224WithRSAEncryption,
-        Nid::SHA256WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA256WithRSAEncryption,
-        Nid::SHA384WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA384WithRSAEncryption,
-        Nid::SHA512WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA512WithRSAEncryption,
-        Nid::RSASSAPSS => DigitalSignatureAlgorithm::RSASSAPSS,
-        Nid::ECDSA_WITH_SHA1 => DigitalSignatureAlgorithm::ECDSAWithSHA1,
-        Nid::ECDSA_WITH_SHA224 => DigitalSignatureAlgorithm::ECDSAWithSHA224,
-        Nid::ECDSA_WITH_SHA256 => DigitalSignatureAlgorithm::ECDSAWithSHA256,
-        Nid::ECDSA_WITH_SHA384 => DigitalSignatureAlgorithm::ECDSAWithSHA384,
-        Nid::ECDSA_WITH_SHA512 => DigitalSignatureAlgorithm::ECDSAWithSHA512,
-        // `rust-openssl` has no constants for the RSA-with-SHA-3 NIDs: resolve them by name.
-        _ => SHA3_RSA_SIGNATURES
-            .iter()
-            .find(|(name, _)| nid != Nid::UNDEF && nid_by_name(name) == nid)
-            .map(|(_, sig)| *sig)
-            .ok_or_else(|| {
-                KmsError::Kmip21Error(
-                    ErrorReason::Constraint_Violation,
-                    format!(
-                        "Certify: CSR signature algorithm {oid} is not covered by the algorithm \
-                         policy"
-                    ),
-                )
-            })?,
-    };
+    let sig = digital_signature_algorithm_of(nid_of(&oid)).ok_or_else(|| {
+        KmsError::Kmip21Error(
+            ErrorReason::Constraint_Violation,
+            format!(
+                "Certify: CSR signature algorithm {oid} is not covered by the algorithm policy"
+            ),
+        )
+    })?;
     let wl = KmipWhitelists::from_params(&params.kmip_policy);
     validate_signature_algorithm(sig, wl.signature_algorithms.as_ref())
         .map_err(|e| wrap_policy_error(e, "Certify", "denied by algorithm policy"))
