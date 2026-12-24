@@ -477,7 +477,11 @@ run `ALTER ROLE <kms_user> SET work_mem = '256MB'` on every node (role settings 
   replication settles. During the replication lag, the two regions serve different key material for that
   identifier. Make client-chosen identifiers unique per region (or let the server generate them), retry an
   ambiguous `Create` only on the region that received it, and do not modify that identifier in either region
-  until replication has settled.
+  until replication has settled. A lifecycle change (for example `Destroy`) made in either region before then
+  leaves the two `objects` rows different until the next write to that object, or until the `UPDATE` below is run.
+  Deleting the identifier in one region while both creations are in flight can leave the object present in only
+  one region for good: this is a Spock delete/insert crossing that no release repairs, so avoid it by the same
+  rules.
   Releases from 5.30.0 before 5.32.0 can instead keep the two objects diverged permanently
   (COSMIAN-2026-090, listed in `SECURITY.md`). Upgrade every region; to repair an
   affected identifier, run on one node `UPDATE objects SET version = version WHERE id = ANY(ARRAY['<uid>', ...]);`
