@@ -2103,14 +2103,19 @@ mod tests {
     #[test]
     fn certificate_identity_uses_the_pem_pair() {
         let mut http = owner_http_config();
+        let root = Path::new("/repo");
         identity(Some("u.crt"), Some("u.key"), None)
-            .apply(&mut http, Path::new("/repo"))
+            .apply(&mut http, root)
             .unwrap();
+        // Joined like the runner does, so the separator matches on Windows too.
         assert_eq!(
             http.tls_client_pem_cert_path.as_deref(),
-            Some("/repo/u.crt")
+            root.join("u.crt").to_str()
         );
-        assert_eq!(http.tls_client_pem_key_path.as_deref(), Some("/repo/u.key"));
+        assert_eq!(
+            http.tls_client_pem_key_path.as_deref(),
+            root.join("u.key").to_str()
+        );
         assert!(http.tls_client_pkcs12_path.is_none());
     }
 
