@@ -1,12 +1,13 @@
 use std::{
     fs::{self, File},
-    io::Write,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
 use cosmian_kms_client_utils::export_utils::tag_from_object;
 use cosmian_logger::info;
 use serde::{Serialize, de::DeserializeOwned};
+use tempfile::NamedTempFile;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -55,17 +56,226 @@ pub fn read_object_from_json_ttlv_file(object_file: &PathBuf) -> Result<Object, 
     read_object_from_json_ttlv_bytes(&bytes)
 }
 
-/// Write all bytes to a file
+/// A command output written atomically: the bytes go to a temporary file (`.ckms-XXXXXX.tmp`) in
+/// the destination directory, which [`OutputFile::commit`] flushes to disk and renames over the
+/// destination.
+///
+/// Until `commit`, the destination keeps its previous content (or stays absent); dropping an
+/// uncommitted `OutputFile` (a failed command) deletes the temporary file, but a killed process
+/// leaves it behind. The rename replaces the destination name only: a hard-linked destination
+/// leaves its other names untouched.
+///
+/// - A destination that is a symbolic link (`/dev/stdout` included) is refused: the link is never
+///   written through. So is a directory or a read-only file.
+/// - A character device (`/dev/null`) is written in place, without a temporary file and without
+///   touching its permissions; so is a FIFO, for public outputs only, since a FIFO planted by
+///   another user must never receive a secret. Other special files are refused.
+/// - The output file belongs to the running user. A private output is readable by its owner only
+///   (0600 on Unix); a public one keeps the permission bits of the file it replaces, or gets the
+///   default `umask` mode when new.
+pub struct OutputFile {
+    path: PathBuf,
+    target: OutputTarget,
+}
+
+enum OutputTarget {
+    /// Renamed over the destination on commit.
+    Temporary(NamedTempFile),
+    /// Character device or FIFO: replacing it atomically is meaningless.
+    InPlace(File),
+}
+
+impl OutputFile {
+    /// Start writing the public output `path` (see [`OutputFile`]).
+    /// # Errors
+    /// If `path` is a symbolic link, a directory, a read-only file or an unsupported special
+    /// file, or the temporary file cannot be created.
+    pub fn create(path: &impl AsRef<Path>) -> Result<Self, KmsClientError> {
+        Self::open(path.as_ref(), false)
+    }
+
+    /// Start writing the output `path`, readable by its owner only (see [`OutputFile`]).
+    /// # Errors
+    /// If `path` is a symbolic link, a directory, a read-only file or a special file other than
+    /// a character device, or the temporary file cannot be created.
+    pub fn create_private(path: &impl AsRef<Path>) -> Result<Self, KmsClientError> {
+        Self::open(path.as_ref(), true)
+    }
+
+    fn open(path: &Path, private: bool) -> Result<Self, KmsClientError> {
+        let refuse = |reason: &str| {
+            Err(KmsClientError::Default(format!(
+                "refusing to write {}: {reason}",
+                path.display()
+            )))
+        };
+        let existing = match fs::symlink_metadata(path) {
+            Ok(metadata) => Some(metadata),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => {
+                return Err(e).with_context(|| format!("could not inspect {}", path.display()));
+            }
+        };
+        let target = match existing {
+            None => OutputTarget::Temporary(temporary_file(path, None, private)?),
+            Some(metadata) => {
+                let file_type = metadata.file_type();
+                if file_type.is_symlink() {
+                    return refuse("it is a symbolic link; pass the path of its target");
+                }
+                if file_type.is_dir() {
+                    return refuse("it is a directory");
+                }
+                if metadata.permissions().readonly() {
+                    return refuse("it is read-only");
+                }
+                if metadata.is_file() {
+                    OutputTarget::Temporary(temporary_file(path, Some(&metadata), private)?)
+                } else if writable_in_place(file_type, private) {
+                    OutputTarget::InPlace(open_in_place(path, private)?)
+                } else {
+                    return refuse(
+                        "only regular files, character devices and, for non-secret outputs, \
+                         FIFOs can be written",
+                    );
+                }
+            }
+        };
+        Ok(Self {
+            path: path.to_path_buf(),
+            target,
+        })
+    }
+
+    /// Flush the output to disk and rename it over the destination.
+    /// # Errors
+    /// If the data cannot be synced or the destination cannot be replaced; the destination is
+    /// then left as it was.
+    pub fn commit(self) -> Result<(), KmsClientError> {
+        let Self { path, target } = self;
+        match target {
+            OutputTarget::InPlace(_) => Ok(()),
+            OutputTarget::Temporary(temp) => {
+                temp.as_file().sync_all().with_context(|| {
+                    format!("could not flush the output for {}", path.display())
+                })?;
+                temp.persist(&path)
+                    .map_err(|e| e.error)
+                    .with_context(|| format!("could not replace {}", path.display()))?;
+                Ok(())
+            }
+        }
+    }
+
+    fn file(&mut self) -> &mut File {
+        match &mut self.target {
+            OutputTarget::Temporary(temp) => temp.as_file_mut(),
+            OutputTarget::InPlace(file) => file,
+        }
+    }
+
+    fn write_all_and_commit(mut self, bytes: &[u8]) -> Result<(), KmsClientError> {
+        self.write_all(bytes).with_context(|| {
+            format!(
+                "failed writing {} bytes to {}",
+                bytes.len(),
+                self.path.display()
+            )
+        })?;
+        self.commit()
+    }
+}
+
+impl Write for OutputFile {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.file().write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file().flush()
+    }
+}
+
+/// Same creation mode as `fs::write` (0666, the kernel applies the `umask`) instead of
+/// tempfile's owner-only default.
+#[cfg(unix)]
+fn default_public_mode(builder: &mut tempfile::Builder<'_, '_>) {
+    use std::os::unix::fs::PermissionsExt;
+    builder.permissions(fs::Permissions::from_mode(0o666));
+}
+
+/// Same creation mode as `fs::write`: the platform default.
+#[cfg(not(unix))]
+fn default_public_mode(_builder: &mut tempfile::Builder<'_, '_>) {}
+
+/// Create the temporary file of `path` in its directory, with the permissions described in
+/// [`OutputFile`]; `existing` is the regular file it will replace.
+fn temporary_file(
+    path: &Path,
+    existing: Option<&fs::Metadata>,
+    private: bool,
+) -> Result<NamedTempFile, KmsClientError> {
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut builder = tempfile::Builder::new();
+    // A fixed short prefix: deriving it from the file name would fail on names near NAME_MAX.
+    builder.prefix(".ckms-").suffix(".tmp");
+    if !private && existing.is_none() {
+        default_public_mode(&mut builder);
+    }
+    // tempfile creates the file with `O_EXCL`, owner-only (0600 on Unix) by default.
+    let temp = builder
+        .tempfile_in(dir)
+        .with_context(|| format!("could not create a temporary file for {}", path.display()))?;
+    if let (false, Some(metadata)) = (private, existing) {
+        temp.as_file()
+            .set_permissions(metadata.permissions())
+            .with_context(|| format!("could not copy the permissions of {}", path.display()))?;
+    }
+    Ok(temp)
+}
+
+/// Open the special file `path` for writing, refusing it when the opened file is no longer one
+/// that may receive the output (for example a symbolic link to a regular file swapped in after
+/// the check): nothing is ever written in place into a regular file.
+fn open_in_place(path: &Path, private: bool) -> Result<File, KmsClientError> {
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .with_context(|| format!("could not open {}", path.display()))?;
+    let opened = file
+        .metadata()
+        .with_context(|| format!("could not inspect {}", path.display()))?;
+    if opened.is_file() || !writable_in_place(opened.file_type(), private) {
+        return Err(KmsClientError::Default(format!(
+            "refusing to write {}: it was replaced while being opened",
+            path.display()
+        )));
+    }
+    Ok(file)
+}
+
+/// Character devices cannot be created by unprivileged users; a FIFO can, so it only receives
+/// public outputs.
+#[cfg(unix)]
+fn writable_in_place(file_type: fs::FileType, private: bool) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    file_type.is_char_device() || (!private && file_type.is_fifo())
+}
+
+/// On Windows, special files (`NUL`) keep the in-place write of earlier releases.
+#[cfg(not(unix))]
+fn writable_in_place(_file_type: fs::FileType, _private: bool) -> bool {
+    true
+}
+
+/// Write all bytes to a file, atomically (see [`OutputFile`]).
 /// # Errors
-/// If the file cannot be opened or written, an error is returned.
+/// If the file cannot be created, written or renamed, an error is returned.
 pub fn write_bytes_to_file(bytes: &[u8], file: &impl AsRef<Path>) -> Result<(), KmsClientError> {
-    fs::write(file, bytes).with_context(|| {
-        format!(
-            "failed writing {} bytes to {}",
-            bytes.len(),
-            file.as_ref().display()
-        )
-    })
+    OutputFile::create(file)?.write_all_and_commit(bytes)
 }
 
 /// On Unix, make `options` create the file readable and writable by its owner only (0600) when
@@ -83,51 +293,15 @@ pub fn restrict_to_owner(options: &mut fs::OpenOptions, private: bool) {
 #[cfg(not(unix))]
 pub fn restrict_to_owner(_options: &mut fs::OpenOptions, _private: bool) {}
 
-// `mode` only applies to files that are created: reset an existing file too.
-#[cfg(unix)]
-fn reset_to_owner_only(file: &File) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    file.set_permissions(fs::Permissions::from_mode(0o600))
-}
-
-#[cfg(not(unix))]
-fn reset_to_owner_only(_file: &File) -> std::io::Result<()> {
-    Ok(())
-}
-
-/// Create or truncate `file` for writing, readable by its owner only (0600 on Unix), an existing
-/// file included.
+/// Write `bytes` to `file` atomically, readable by its owner only, an existing file included
+/// (see [`OutputFile::create_private`]).
 /// # Errors
-/// If the file cannot be created or its permissions restricted, an error is returned.
-pub fn create_private_file(file: &impl AsRef<Path>) -> Result<File, KmsClientError> {
-    let path = file.as_ref();
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    restrict_to_owner(&mut options, true);
-    let f = options
-        .open(path)
-        .with_context(|| format!("could not create the file {}", path.display()))?;
-    reset_to_owner_only(&f)
-        .with_context(|| format!("could not restrict the permissions of {}", path.display()))?;
-    Ok(f)
-}
-
-/// Write `bytes` to `file`, readable by its owner only (see [`create_private_file`]).
-/// # Errors
-/// If the file cannot be created or written, an error is returned.
+/// If the file cannot be created, written or renamed, an error is returned.
 pub fn write_private_bytes_to_file(
     bytes: &[u8],
     file: &impl AsRef<Path>,
 ) -> Result<(), KmsClientError> {
-    create_private_file(file)?
-        .write_all(bytes)
-        .with_context(|| {
-            format!(
-                "failed writing {} bytes to {}",
-                bytes.len(),
-                file.as_ref().display()
-            )
-        })
+    OutputFile::create_private(file)?.write_all_and_commit(bytes)
 }
 
 /// Write a JSON object to a file
@@ -320,9 +494,10 @@ mod characterization_tests {
 
     use std::path::PathBuf;
 
-    #[cfg(unix)]
-    use super::write_private_bytes_to_file;
-    use super::{read_bytes_from_file, write_bulk_decrypted_data, write_bulk_encrypted_data};
+    use super::{
+        OutputFile, read_bytes_from_file, write_bulk_decrypted_data, write_bulk_encrypted_data,
+        write_bytes_to_file, write_private_bytes_to_file,
+    };
     use crate::cosmian_kmip::kmip_2_1::extra::BulkData;
 
     fn bulk(chunks: &[&[u8]]) -> Vec<u8> {
@@ -572,11 +747,212 @@ mod characterization_tests {
         std::fs::write(&existing, b"old content").unwrap();
         std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o644)).unwrap();
         write_private_bytes_to_file(b"x", &existing).unwrap();
+        assert_eq!(entries(&scratch.0), ["existing", "new"]);
         for (path, content) in [(&new, &b"new"[..]), (&existing, &b"x"[..])] {
             let mode = std::fs::metadata(path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "{}", path.display());
             assert_eq!(std::fs::read(path).unwrap(), content);
         }
+    }
+
+    /// Names in `dir`, sorted: proves no temporary file is left behind.
+    fn entries(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn write_bytes_to_file_creates_and_replaces_without_leftovers() {
+        let scratch = Scratch::new("atomic_write");
+        let out = scratch.path("out");
+        write_bytes_to_file(b"first", &out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"first");
+        write_private_bytes_to_file(b"second", &out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"second");
+        write_bytes_to_file(b"", &out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"");
+        assert_eq!(entries(&scratch.0), ["out"]);
+    }
+
+    #[test]
+    fn uncommitted_output_leaves_the_destination_as_it_was() {
+        use std::io::Write;
+
+        let scratch = Scratch::new("uncommitted");
+        let existing = scratch.path("existing");
+        std::fs::write(&existing, b"previous").unwrap();
+        let mut output = OutputFile::create_private(&existing).unwrap();
+        output.write_all(b"partial").unwrap();
+        drop(output);
+        assert_eq!(std::fs::read(&existing).unwrap(), b"previous");
+
+        let absent = scratch.path("absent");
+        let mut output = OutputFile::create(&absent).unwrap();
+        output.write_all(b"partial").unwrap();
+        drop(output);
+        assert!(!absent.exists());
+        assert_eq!(entries(&scratch.0), ["existing"]);
+    }
+
+    #[test]
+    fn hard_linked_output_keeps_the_other_name_intact() {
+        let scratch = Scratch::new("hard_link");
+        let input = scratch.path("input");
+        let out = scratch.path("out");
+        std::fs::write(&input, b"input data").unwrap();
+        std::fs::hard_link(&input, &out).unwrap();
+        write_private_bytes_to_file(b"output", &out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"output");
+        assert_eq!(std::fs::read(&input).unwrap(), b"input data");
+    }
+
+    #[test]
+    fn directory_or_missing_parent_is_refused() {
+        let scratch = Scratch::new("bad_destination");
+        let dir = scratch.path("dir");
+        std::fs::create_dir(&dir).unwrap();
+        let err = write_bytes_to_file(b"x", &dir).unwrap_err().to_string();
+        assert!(err.contains("it is a directory"), "{err}");
+        assert!(dir.is_dir());
+        assert_eq!(entries(&dir), Vec::<String>::new());
+
+        let orphan = scratch.path("missing/out");
+        let err = write_bytes_to_file(b"x", &orphan).unwrap_err().to_string();
+        assert!(err.contains("could not create a temporary file"), "{err}");
+        assert_eq!(entries(&scratch.0), ["dir"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_output_is_refused_and_left_untouched() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("symlink");
+        let target = scratch.path("target");
+        std::fs::write(&target, b"target data").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let link = scratch.path("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        for result in [
+            write_private_bytes_to_file(b"x", &link),
+            write_bytes_to_file(b"x", &link),
+        ] {
+            let err = result.unwrap_err().to_string();
+            assert!(err.contains("it is a symbolic link"), "{err}");
+        }
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(&target).unwrap(), b"target data");
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o644);
+
+        let dangling = scratch.path("dangling");
+        let missing = scratch.path("missing");
+        std::os::unix::fs::symlink(&missing, &dangling).unwrap();
+        let err = write_private_bytes_to_file(b"x", &dangling)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("it is a symbolic link"), "{err}");
+        assert!(!missing.exists());
+        assert_eq!(entries(&scratch.0), ["dangling", "link", "target"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn public_output_keeps_or_defaults_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("public_mode");
+        let existing = scratch.path("existing");
+        std::fs::write(&existing, b"old").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_bytes_to_file(b"new", &existing).unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&existing), 0o640);
+
+        let reference = scratch.path("reference");
+        std::fs::write(&reference, b"").unwrap();
+        let new = scratch.path("new");
+        write_bytes_to_file(b"new", &new).unwrap();
+        assert_eq!(mode(&new), mode(&reference));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_receives_public_outputs_only() {
+        use std::io::Read;
+
+        let scratch = Scratch::new("fifo");
+        let fifo = scratch.path("fifo");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let err = write_private_bytes_to_file(b"secret", &fifo)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("only regular files, character devices"),
+            "{err}"
+        );
+
+        let reader_path = fifo.clone();
+        let reader = std::thread::spawn(move || {
+            let mut received = Vec::new();
+            std::fs::File::open(reader_path)
+                .unwrap()
+                .read_to_end(&mut received)
+                .unwrap();
+            received
+        });
+        write_bytes_to_file(b"public", &fifo).unwrap();
+        assert_eq!(reader.join().unwrap(), b"public");
+        assert_eq!(entries(&scratch.0), ["fifo"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_destination_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("read_only");
+        let existing = scratch.path("existing");
+        std::fs::write(&existing, b"protected").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o444)).unwrap();
+        for result in [
+            write_bytes_to_file(b"x", &existing),
+            write_private_bytes_to_file(b"x", &existing),
+        ] {
+            let err = result.unwrap_err().to_string();
+            assert!(err.contains("it is read-only"), "{err}");
+        }
+        assert_eq!(std::fs::read(&existing).unwrap(), b"protected");
+        assert_eq!(entries(&scratch.0), ["existing"]);
+    }
+
+    #[test]
+    fn name_at_the_length_limit_is_written() {
+        let scratch = Scratch::new("long_name");
+        let name = "n".repeat(255);
+        write_bytes_to_file(b"x", &scratch.path(&name)).unwrap();
+        assert_eq!(entries(&scratch.0), [name]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn device_output_is_written_in_place() {
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+        let dev_null = std::path::Path::new("/dev/null");
+        let before = std::fs::metadata(dev_null).unwrap().permissions().mode();
+        write_private_bytes_to_file(b"discarded", &dev_null).unwrap();
+        let after = std::fs::metadata(dev_null).unwrap();
+        assert!(after.file_type().is_char_device());
+        assert_eq!(after.permissions().mode(), before);
     }
 
     #[test]
