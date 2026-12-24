@@ -262,6 +262,7 @@ replays the steps sequentially.
 | Access Control | `crypto_officer_role_allowed_ops` | CryptoOfficer can perform lifecycle operations: Create, Locate, GetAttributes, Destroy. | 4 |
 | Access Control | `grant_access_aes` | Owner creates AES key, grants user access, user can Get/Encrypt/Decrypt, owner destroys key | 7 |
 | Access Control | `grant_partial_permissions` | Owner grants only Get; user Get succeeds and Encrypt is denied | 6 |
+| Access Control | `jwt_subject_identity` | Issue #1817: with `jwt_subject_auth = true`, a Kubernetes projected ServiceAccount token (no `email`, | 7 |
 | Access Control | `operator_role_blocked_lifecycle` | Operator role cannot perform lifecycle operations (Create, CreateKeyPair) without explicit Create grant. | 2 |
 | Access Control | `owner_full_permissions` | Owner performs Get/Encrypt/Decrypt/Revoke/Destroy without grants | 6 |
 | Access Control | `privilege_escalation_activate_without_permission` | Owner creates a PreActive AES key, grants user only Encrypt. User's Activate attempt is denied because Encrypt grant does not imply Activate permission. | 6 |
