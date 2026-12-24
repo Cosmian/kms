@@ -895,18 +895,25 @@ Crate path: `crate/server`
 | `warn` | `the TSA certificate {uid} has no PrivateKeyLink attribute` | `src/routes/tsp/signer.rs` | `uid` | - |
 | `info` | `POST /tsp: time-stamp response issued for {user}: serial {}, {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
 | `debug` | `POST /tsp from {user}: {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
-| `debug` | `original KACLS is this KACLS: unwrapping locally` | `src/routes/google_cse/operations.rs` | - | - |
-| `error` | `certify audit: the profile refusal event could not be queued` | `src/core/operations/certify/build_certificate.rs` | - | - |
-| `warn` | `` certify audit: `{user}` refused by the issuance profile `{}` of issuer {}: {reason} `` | `src/core/operations/certify/build_certificate.rs` | `user`, `reason` | - |
+| `warn` | `CMC: request refused: {}` | `src/core/operations/cmc.rs` | - | - |
+| `warn` | `CMC: request {} refused: {}` | `src/core/operations/cmc.rs` | - | - |
+| `warn` | `CMC: revocation {} refused: {}` | `src/core/operations/cmc.rs` | - | - |
 | `warn` | `CMS verification failed: {reason}` | `src/routes/cms/mod.rs` | `reason` | - |
+| `info` | `POST /cmc: response for {user}: {} bytes` | `src/routes/cmc/mod.rs` | `user` | - |
+| `debug` | `CMC: request signed by {:?}` | `src/core/operations/cmc.rs` | - | - |
 | `debug` | `CMS open failed: {e}` | `src/core/operations/cms.rs` | `e` | - |
 | `debug` | `CMS open: invalid message: {e}` | `src/core/operations/cms.rs` | `e` | - |
 | `debug` | `CMS open: no certificate for the key: {e}` | `src/core/operations/cms.rs` | `e` | - |
 | `debug` | `CMS verify: invalid message: {e}` | `src/core/operations/cms.rs` | `e` | - |
+| `debug` | `original KACLS is this KACLS: unwrapping locally` | `src/routes/google_cse/operations.rs` | - | - |
+| `error` | `certify audit: the profile refusal event could not be queued` | `src/core/operations/certify/build_certificate.rs` | - | - |
+| `warn` | `` certify audit: `{user}` refused by the issuance profile `{}` of issuer {}: {reason} `` | `src/core/operations/certify/build_certificate.rs` | `user`, `reason` | - |
+| `debug` | `POST /cmc from {user}: {} byte request` | `src/routes/cmc/mod.rs` | `user` | - |
 | `trace` | `POST /v1/cms/envelope` | `src/routes/cms/mod.rs` | - | - |
 | `trace` | `POST /v1/cms/open` | `src/routes/cms/mod.rs` | - | - |
 | `trace` | `POST /v1/cms/sign` | `src/routes/cms/mod.rs` | - | - |
 | `trace` | `POST /v1/cms/verify` | `src/routes/cms/mod.rs` | - | - |
+| `warn` | `CMC: cannot delete the public key {key_uid}: {e}` | `src/core/operations/cmc.rs` | `key_uid`, `e` | - |
 
 ### `cosmian_kms_server_database`
 

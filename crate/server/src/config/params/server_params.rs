@@ -273,6 +273,19 @@ pub struct TspParams {
     pub include_tsa_name: bool,
 }
 
+/// CMC (RFC 5272) endpoint parameters.
+#[derive(Debug, Clone, Default)]
+pub struct CmcParams {
+    /// Enable the CMC endpoint at `POST /cmc`.
+    pub enabled: bool,
+
+    /// UID of the CA certificate that issues the certificates and signs the responses.
+    pub ca_uid: Option<String>,
+
+    /// Validated certificate template applied to every CMC certification request.
+    pub template: Option<CertTemplate>,
+}
+
 /// Where a server with no authentication method may bind.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum UnauthenticatedBind {
@@ -549,6 +562,8 @@ pub struct ServerParams {
     /// TSP (RFC 3161) Timestamping Authority parameters.
     pub tsp: TspParams,
 
+    /// CMC (RFC 5272) Certificate Management over CMS parameters.
+    pub cmc: CmcParams,
     /// Issuance profiles by issuer key / certificate tag (`[issuer_profiles]` and the CA key
     /// labels of the Vault PKI mounts): every `Certify` / `ReCertify` signed by an issuer
     /// carrying one of these tags is checked against the profile.
@@ -986,6 +1001,7 @@ impl ServerParams {
             };
         let est_template = resolve_template("est_template", conf.est.template.as_deref())?;
         let scep_template = resolve_template("scep_template", conf.scep.template.as_deref())?;
+        let cmc_template = resolve_template("cmc_template", conf.cmc.template.as_deref())?;
         let mut issuer_profiles = HashMap::new();
         for (tag, name) in &conf.issuer_profiles {
             // A padded tag would load but never match: the profile would silently not apply.
@@ -1124,6 +1140,21 @@ impl ServerParams {
                         .to_owned(),
                 ));
             }
+        }
+
+        if conf.cmc.enabled && conf.cmc.ca_uid.as_deref().is_none_or(str::is_empty) {
+            return Err(KmsError::ServerError(
+                "cmc_enabled = true requires cmc_ca_uid (the CA certificate that issues the \
+                 certificates)"
+                    .to_owned(),
+            ));
+        }
+        if conf.cmc.enabled && cmc_template.is_none() {
+            return Err(KmsError::ServerError(
+                "cmc_enabled = true requires cmc_template: a [templates.<name>] section that \
+                 sets subject_cn_regex (or allow_any_identity = true)"
+                    .to_owned(),
+            ));
         }
 
         let key_wrapping_algorithm = parse_kek_wrapping_algorithm(
@@ -1470,6 +1501,11 @@ impl ServerParams {
                 policy_oid: conf.tsp.policy_oid,
                 accuracy_seconds: conf.tsp.accuracy_seconds,
                 include_tsa_name: conf.tsp.include_tsa_name,
+            },
+            cmc: CmcParams {
+                enabled: conf.cmc.enabled,
+                ca_uid: conf.cmc.ca_uid,
+                template: cmc_template,
             },
             issuer_profiles,
         };
@@ -2125,10 +2161,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, HashingAlgorithm,
-        PaddingMethod, ServerParams, ensure_svid_providers_have_audience, issuers_without_audience,
-        normalized_pg_authority, parse_hsm_transport_key, parse_kek_wrapping_algorithm,
-        parse_previous_kek, resolve_kv_mount,
+        AuditBackendParams, BlockCipherMode, CertTemplate, CryptographicAlgorithm,
+        HashingAlgorithm, PaddingMethod, ServerParams, ensure_svid_providers_have_audience,
+        issuers_without_audience, normalized_pg_authority, parse_hsm_transport_key,
+        parse_kek_wrapping_algorithm, parse_previous_kek, resolve_kv_mount,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -2200,6 +2236,70 @@ mod tests {
             err.to_string()
                 .contains("region_role = follower requires a multi-region database"),
             "{err}"
+        );
+    }
+
+    /// `cmc_enabled = true` needs the issuing CA and an existing issuance template: an absent
+    /// or empty `cmc_ca_uid`, an absent `cmc_template` or one naming no section is refused.
+    #[test]
+    fn cmc_enabled_requires_a_ca_uid_and_a_template() {
+        let cmc_conf = |tmp: &TempDir, ca_uid: Option<String>, template: Option<&str>| {
+            let mut conf = minimal_config(tmp);
+            conf.templates.insert(
+                "cmc".to_owned(),
+                CertTemplate {
+                    allow_any_identity: true,
+                    ..CertTemplate::default()
+                },
+            );
+            conf.cmc = crate::config::CmcConfig {
+                enabled: true,
+                ca_uid,
+                template: template.map(str::to_owned),
+            };
+            conf
+        };
+        for (ca_uid, template, expected) in [
+            (None, Some("cmc"), "cmc_enabled = true requires cmc_ca_uid"),
+            (
+                Some(String::new()),
+                Some("cmc"),
+                "cmc_enabled = true requires cmc_ca_uid",
+            ),
+            (
+                Some("ca".to_owned()),
+                None,
+                "cmc_enabled = true requires cmc_template",
+            ),
+            (
+                Some("ca".to_owned()),
+                Some("other"),
+                "cmc_template = \"other\" does not match any [templates.other] section",
+            ),
+            (
+                Some("ca".to_owned()),
+                Some(""),
+                "cmc_template = \"\" does not match any [templates.] section",
+            ),
+            (
+                Some("ca".to_owned()),
+                Some("CMC"),
+                "cmc_template = \"CMC\" does not match any [templates.CMC] section",
+            ),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let err = ServerParams::try_from(cmc_conf(&tmp, ca_uid, template))
+                .expect_err("an incomplete CMC configuration must be refused");
+            assert!(err.to_string().contains(expected), "{err}");
+        }
+        let tmp = TempDir::new().unwrap();
+        let params = ServerParams::try_from(cmc_conf(&tmp, Some("ca".to_owned()), Some("cmc")))
+            .expect("a CA uid and a template are enough");
+        assert!(params.cmc.enabled);
+        assert_eq!(params.cmc.ca_uid.as_deref(), Some("ca"));
+        assert_eq!(
+            params.cmc.template.map(|template| template.name).as_deref(),
+            Some("cmc")
         );
     }
 

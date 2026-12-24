@@ -2,7 +2,8 @@
 //!
 //! A [`CertTemplate`] is the single profile type constraining what an issuer may sign: key type
 //! and size, Extended Key Usages, Subject / SAN patterns, CA capability and validity. It is
-//! enforced on EST (RFC 7030) and SCEP (RFC 8894) CSRs through [`CertTemplate::apply`], and,
+//! enforced on EST (RFC 7030), SCEP (RFC 8894) and CMC (RFC 5272) requests through
+//! [`CertTemplate::apply`] (or [`CertTemplate::apply_to_key`] for a CRMF request), and,
 //! when it is bound to an issuer key (`[issuer_profiles]`, or a Vault PKI mount's CA key), on
 //! every certificate `Certify` / `ReCertify` signs through [`CertTemplate::check_certificate`].
 //! A Vault PKI mount's policy resolves to a `CertTemplate` too (see `pki_mount`).
@@ -13,7 +14,7 @@ use cosmian_kms_server_database::reexport::{
 };
 use openssl::{
     nid::Nid,
-    pkey::{Id, PKey, Public},
+    pkey::{HasPublic, Id, PKeyRef},
     x509::{X509NameRef, X509Ref, X509Req},
 };
 use regex::Regex;
@@ -387,8 +388,8 @@ pub(crate) fn check_requested_extensions(csr_der: &[u8]) -> KResult<()> {
     Ok(())
 }
 
-/// `certificatePolicies` OID (Cosmian arc) stamped on every certificate issued through EST or
-/// SCEP. It marks the certificate as a device identity: `user_from_client_certificate` refuses
+/// `certificatePolicies` OID (Cosmian arc) stamped on every certificate issued through EST,
+/// SCEP or CMC. It marks the certificate as a device identity: `user_from_client_certificate` refuses
 /// to turn such a certificate into a KMS user, whatever its CN, so a device cannot enroll the
 /// name of an existing user and then authenticate to the KMS API with it.
 pub(crate) const ENROLLED_CERTIFICATE_POLICY_OID: &str = "1.3.6.1.4.1.16376.9.2.1";
@@ -506,7 +507,7 @@ impl CertTemplate {
         Ok(requests)
     }
 
-    fn check_public_key(&self, public_key: &PKey<Public>) -> KResult<()> {
+    fn check_public_key<T: HasPublic>(&self, public_key: &PKeyRef<T>) -> KResult<()> {
         let algorithm = match public_key.id() {
             Id::RSA => "rsa".to_owned(),
             Id::ED25519 => "ed25519".to_owned(),
@@ -743,7 +744,8 @@ impl CertTemplate {
     /// # Errors
     /// Names the violated constraint.
     pub(crate) fn check_certificate(&self, certificate: &X509Ref) -> KResult<()> {
-        self.check_public_key(&certificate.public_key()?)?;
+        let public_key = certificate.public_key()?;
+        self.check_public_key(&public_key)?;
         let der = certificate.to_der()?;
         let (_, parsed) = X509Certificate::from_der(&der)
             .map_err(|e| invalid(format!("certificate cannot be validated: {e}")))?;
@@ -840,6 +842,32 @@ impl CertTemplate {
         attributes: &mut Attributes,
     ) -> KResult<()> {
         let requests = self.validate_csr(csr)?;
+        self.set_issuance_controls(requests.ekus.is_none(), vendor_id, attributes)
+    }
+
+    /// Validate a request for `public_key` under `subject` that carries no extension (a CRMF
+    /// template: its extensions are refused before), then write the issuance controls as
+    /// [`Self::apply`] does. The proof of possession is the caller's.
+    pub(crate) fn apply_to_key<T: HasPublic>(
+        &self,
+        public_key: &PKeyRef<T>,
+        subject: &X509NameRef,
+        vendor_id: &str,
+        attributes: &mut Attributes,
+    ) -> KResult<()> {
+        self.check_public_key(public_key)?;
+        self.check_subject(subject)?;
+        self.set_issuance_controls(true, vendor_id, attributes)
+    }
+
+    /// The template validity, the enrolled-certificate marker policy and, when `inject_ekus`,
+    /// the template EKUs.
+    fn set_issuance_controls(
+        &self,
+        inject_ekus: bool,
+        vendor_id: &str,
+        attributes: &mut Attributes,
+    ) -> KResult<()> {
         let days = i32::try_from(self.default_validity_days.min(self.max_validity_days))
             .map_err(|e| invalid(format!("validity out of range: {e}")))?;
         attributes.set_requested_validity_days(vendor_id, days);
@@ -849,7 +877,7 @@ impl CertTemplate {
         // certificatePolicies (`ALLOWED_CSR_EXTENSIONS`), so only the server sets it.
         let mut extensions =
             format!("[v3_ca]\ncertificatePolicies={ENROLLED_CERTIFICATE_POLICY_OID}\n");
-        if requests.ekus.is_none() {
+        if inject_ekus {
             let oids = self
                 .allowed_ekus
                 .iter()
@@ -867,7 +895,7 @@ mod tests {
     use openssl::{
         ec::{EcGroup, EcKey},
         hash::MessageDigest,
-        pkey::Private,
+        pkey::{PKey, Private},
         rsa::Rsa,
         stack::Stack,
         x509::{X509NameBuilder, X509Req, extension::ExtendedKeyUsage},
