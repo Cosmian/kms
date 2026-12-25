@@ -1034,7 +1034,13 @@
         "accessibleNo": "否（无密码）",
         "noSlots": "未配置插槽",
         "errorFetching": "获取 HSM 状态出错：{{error}}",
-        "errorCard": "错误"
+        "errorCard": "错误",
+        "reload": "重新加载配置",
+        "reloadIntro": "重新加载配置会在不重启的情况下应用服务器配置文件中的 HSM 设置（PIN、插槽、HSM 实例、HSM 管理员）。其他设置需要重启。",
+        "reloadUnchanged": "HSM 配置未更改。",
+        "reloadDone": "HSM 配置已重新加载。新增：{{added}}。移除：{{removed}}。更改：{{changed}}。",
+        "reloadPinNotVerified": "另一个会话使令牌保持登录状态，无法验证以下插槽的新 PIN：{{slots}}。",
+        "reloadError": "HSM 配置未重新加载，之前的配置仍然有效：{{error}}"
     },
     "serverHealth": {
         "title": "服务器健康状态",

@@ -11,6 +11,9 @@
 ### CLI
 - Add `ckms server hsm-reload`: reloads the HSM configuration of the server (Crypto Officer) and prints the changes
 
+### Web UI
+- HSM Status: **Reload configuration** button (Crypto Officers) showing the changes, with a warning when a new PIN could not be checked
+
 ## Bug Fixes
 
 ### Config

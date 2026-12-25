@@ -1034,7 +1034,13 @@
         "accessibleNo": "Non (pas de mot de passe)",
         "noSlots": "Aucun slot configuré",
         "errorFetching": "Erreur lors de la récupération de l'état du HSM : {{error}}",
-        "errorCard": "Erreur"
+        "errorCard": "Erreur",
+        "reload": "Recharger la configuration",
+        "reloadIntro": "Recharger la configuration applique les paramètres HSM du fichier de configuration du serveur (codes PIN, slots, instances HSM, administrateurs HSM) sans redémarrage. Les autres paramètres nécessitent un redémarrage.",
+        "reloadUnchanged": "La configuration HSM est inchangée.",
+        "reloadDone": "Configuration HSM rechargée. Ajoutées : {{added}}. Supprimées : {{removed}}. Modifiées : {{changed}}.",
+        "reloadPinNotVerified": "Le nouveau code PIN de ces slots n'a pas pu être vérifié, une autre session garde le jeton connecté : {{slots}}.",
+        "reloadError": "La configuration HSM n'a pas été rechargée ; la précédente reste en vigueur : {{error}}"
     },
     "serverHealth": {
         "title": "Santé du serveur",

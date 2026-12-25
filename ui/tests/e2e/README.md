@@ -832,6 +832,20 @@ graph LR
     K["Proxy 503, own body"] --> L["Red marker<br/>Layout still renders"]
 ```
 
+### hsm-reload
+
+Tests the **Reload configuration** button of the HSM Status page (`/ui/hsm-status`, `POST /hsm/reload`).
+`/ui/config` is mocked (HSM configured, Crypto Officer or not) and `/hsm/reload` is mocked to reach
+answers the test server cannot produce on demand; the server-side reload is covered by Rust tests.
+
+```mermaid
+graph LR
+    A[Crypto Officer, changes] --> B["Added, removed and<br/>changed prefixes listed"]
+    C[Crypto Officer, no change] --> D["Configuration<br/>unchanged"]
+    E["Refused, HTTP 422"] --> F["Not reloaded message<br/>server text inert"]
+    G[Not a Crypto Officer] --> H[No reload button]
+```
+
 ### inventory-flow
 
 Tests the Cryptographic Inventory page (`/ui/inventory`, `GET /v1/inventory/cbom`). The first test
