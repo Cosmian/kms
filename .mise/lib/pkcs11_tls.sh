@@ -18,6 +18,10 @@
 #   pkcs11_tls_start_kms <work_dir>                   — start a plain-HTTP KMS from test_data fixtures
 #   pkcs11_tls_provision_key_cert <label> <outdir>    — RSA-2048 key pair + self-signed server cert
 #   pkcs11_tls_write_openssl_conf <outfile>           — OpenSSL 3 config loading pkcs11-provider
+#   pkcs11_tls_check_handshake <port> <ca> <body> <tls-version> <peer-sig-regex> [<sigalgs>]
+#                                                     — verified handshake signed by the KMS
+#   pkcs11_tls_check_handshakes_fail <port> <ca> <server-name>
+#                                                     — TLS 1.2 and 1.3 handshakes fail (KMS stopped)
 #
 # Globals set:
 #   KMS_URL, KMS_PORT, KMS_PID, KMS_CKMS_CONF, CKMS_CONF   (pkcs11_tls_start_kms)
@@ -137,6 +141,72 @@ pkcs11_tls_provision_key_cert() {
 
   "${ckms_bin}" certificates export --certificate-id "${PKCS11_TLS_CERT_ID}" --format pem "${outdir}/${label}.crt" >/dev/null
   _pkcs11_tls_write_key_uri_pem "pkcs11:id=${PKCS11_TLS_KEY_ID};type=private" "${outdir}/${label}.key.pem"
+}
+
+# Number of KMIP `Sign` operations in the KMS log so far.
+_pkcs11_tls_sign_ops() { grep -c '\[Sign\]' "${KMS_LOG_FILE}" || true; }
+
+# Check that a TLS server on 127.0.0.1:<port> signs its handshake with the KMS-held key:
+#   - curl, restricted to TLS <tls-version> (1.2 or 1.3), verifies the certificate against <ca> and
+#     receives <body>;
+#   - `openssl s_client` (the shell's OpenSSL, without pkcs11-provider), restricted to the same
+#     version and, when given, to the signature algorithms <sigalgs> (e.g. RSA+SHA256), negotiates
+#     <tls-version> and reports a server signature type matching the extended regex <peer-sig-regex>;
+#   - the KMS log shows at least one new KMIP `Sign`.
+# Requires: KMS_LOG_FILE (pkcs11_tls_start_kms).
+# Usage: pkcs11_tls_check_handshake <port> <ca> <body> <tls-version> <peer-sig-regex> [<sigalgs>]
+pkcs11_tls_check_handshake() {
+  local port="$1" ca="$2" body="$3" version="$4" peer_sig="$5" sigalgs="${6:-}"
+  local signs_before signs_after response s_client_out s_client_args=()
+  local curl_args=(--max-time 30 --cacert "${ca}" "--tlsv${version}" --tls-max "${version}" "https://localhost:${port}/")
+  signs_before="$(_pkcs11_tls_sign_ops)"
+
+  if ! response="$(curl --silent --show-error "${curl_args[@]}")"; then
+    echo "ERROR: TLS ${version} handshake on port ${port} failed; verbose retry:" >&2
+    curl --verbose "${curl_args[@]}" >&2 || true
+    return 1
+  fi
+  if [ "${response}" != "${body}" ]; then
+    echo "ERROR: unexpected response on port ${port}: ${response}" >&2
+    return 1
+  fi
+
+  s_client_args=(-connect "127.0.0.1:${port}" -servername localhost -CAfile "${ca}" -verify_return_error
+    "-tls1_${version#1.}")
+  if [ -n "${sigalgs}" ]; then s_client_args+=(-sigalgs "${sigalgs}"); fi
+  if ! s_client_out="$(openssl s_client "${s_client_args[@]}" </dev/null 2>&1)"; then
+    echo "${s_client_out}" >&2
+    echo "ERROR: openssl s_client ${s_client_args[*]} failed" >&2
+    return 1
+  fi
+  if ! grep -q "New, TLSv${version}," <<<"${s_client_out}" ||
+    ! grep -Eq "Peer signature type: (${peer_sig})" <<<"${s_client_out}"; then
+    echo "${s_client_out}" >&2
+    echo "ERROR: expected TLSv${version} and a server signature matching '${peer_sig}' on port ${port}" >&2
+    return 1
+  fi
+
+  signs_after="$(_pkcs11_tls_sign_ops)"
+  if [ "${signs_after}" -le "${signs_before}" ]; then
+    echo "ERROR: no KMIP Sign operation reached the KMS during the TLS ${version} handshakes" >&2
+    return 1
+  fi
+  echo "OK: TLS ${version} ($(grep -E 'Peer signature type' <<<"${s_client_out}")) on port ${port}; the KMS served $((signs_after - signs_before)) KMIP Sign operation(s)."
+}
+
+# Check that neither a TLS 1.2 nor a TLS 1.3 handshake with 127.0.0.1:<port> completes (run once the
+# KMS is stopped: <server-name> cannot sign without it).
+# Usage: pkcs11_tls_check_handshakes_fail <port> <ca> <server-name>
+pkcs11_tls_check_handshakes_fail() {
+  local port="$1" ca="$2" name="$3" version
+  for version in 1.2 1.3; do
+    if curl --silent --max-time 30 --cacert "${ca}" "--tlsv${version}" --tls-max "${version}" \
+      "https://localhost:${port}/" >/dev/null 2>&1; then
+      echo "ERROR: ${name} completed a TLS ${version} handshake with the KMS stopped" >&2
+      return 1
+    fi
+  done
+  echo "OK: with the KMS stopped, the TLS 1.2 and TLS 1.3 handshakes with ${name} fail."
 }
 
 # Write an OpenSSL 3 configuration that loads the default provider and pkcs11-provider, the latter

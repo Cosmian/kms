@@ -8,14 +8,16 @@
 #   1. A KMS (test_data fixtures) creates an RSA-2048 key pair and a self-signed server certificate.
 #   2. nginx is configured with the certificate file and, as `ssl_certificate_key`, a PEM file that
 #      contains only a `pkcs11:` URI (pkcs11_tls_provision_key_cert). No private key is on disk.
-#   3. curl completes a verified TLS handshake and receives nginx's response, and the KMS server log
-#      shows the KMIP `Sign` operation(s) that served the handshake.
-#   4. After the KMS is stopped, a new handshake fails: nginx cannot sign without the KMS.
+#   3. Verified handshakes (curl + openssl s_client, pkcs11_tls_check_handshake), each served by
+#      KMIP `Sign` operations in the KMS log:
+#        - TLS 1.2: openssl s_client restricted to RSA+SHA256 gets a PKCS#1 v1.5 signature
+#          (CKM_SHA256_RSA_PKCS); curl is not restricted;
+#        - TLS 1.3: RSA-PSS signature through CKM_SHA256_RSA_PKCS_PSS (#1584).
+#      The pkcs11-provider log must show no sign fallback (OpenSSL hashing, then a bare mechanism).
+#   4. After the KMS is stopped, new TLS 1.2 and TLS 1.3 handshakes fail: nginx cannot sign without
+#      the KMS.
 #
-# Constraints of the current provider stack, reflected in the nginx configuration below:
-#   - TLS 1.2 with RSA PKCS#1 v1.5 signatures. libcosmian_pkcs11 advertises CKM_RSA_PKCS_PSS but not
-#     CKM_SHA256_RSA_PKCS_PSS, and pkcs11-provider 0.5 fails its PSS fallback, so the TLS 1.3 (RSA-PSS
-#     only) handshake does not complete.
+# Constraint of the current provider stack, reflected in the nginx configuration below:
 #   - `master_process off`: libcosmian_pkcs11 owns a Tokio runtime and a KMS client created before
 #     nginx forks its workers; in a forked worker they no longer run and the first PKCS#11 call hangs.
 #
@@ -109,6 +111,7 @@ pkcs11_tls_write_openssl_conf "${OPENSSL_CONF_FILE}"
 NGINX_PORT="$(kms_pick_free_port)"
 NGINX_PREFIX="${WORK_DIR}/nginx"
 NGINX_CONF_FILE="${NGINX_PREFIX}/nginx-tls.cfg"
+BODY="hello from nginx, TLS key held by the KMS"
 mkdir -p "${NGINX_PREFIX}"
 cat >"${NGINX_CONF_FILE}" <<EOF
 daemon off;
@@ -127,9 +130,8 @@ http {
     listen 127.0.0.1:${NGINX_PORT} ssl;
     ssl_certificate ${PKI_DIR}/nginx-tls.crt;
     ssl_certificate_key ${PKI_DIR}/nginx-tls.key.pem;
-    ssl_protocols TLSv1.2;
-    ssl_conf_command SignatureAlgorithms RSA+SHA256;
-    location / { return 200 "hello from nginx, TLS key held by the KMS\n"; }
+    ssl_protocols TLSv1.2 TLSv1.3;
+    location / { return 200 "${BODY}\n"; }
   }
 }
 EOF
@@ -143,33 +145,19 @@ PKCS11_PROVIDER_DEBUG="file:${NGINX_PREFIX}/provider.log" COSMIAN_PKCS11_LOGGING
 NGINX_PID=$!
 wait_for_port 127.0.0.1 "${NGINX_PORT}" 30
 
-# ── TLS handshake served by the KMS ──────────────────────────────────────────
-sign_ops() { { grep -c '\[Sign\]' "${KMS_LOG_FILE}" || true; }; }
-signs_before="$(sign_ops)"
-
-if ! response="$(curl --silent --show-error --max-time 30 --cacert "${PKI_DIR}/nginx-tls.crt" \
-  "https://localhost:${NGINX_PORT}/")"; then
-  echo "ERROR: TLS handshake with nginx failed; verbose retry:" >&2
-  curl --verbose --max-time 30 --cacert "${PKI_DIR}/nginx-tls.crt" "https://localhost:${NGINX_PORT}/" >&2 || true
+# ── TLS handshakes served by the KMS ─────────────────────────────────────────
+pkcs11_tls_check_handshake "${NGINX_PORT}" "${PKI_DIR}/nginx-tls.crt" "${BODY}" 1.2 'rsa_pkcs1|RSA$' RSA+SHA256
+pkcs11_tls_check_handshake "${NGINX_PORT}" "${PKI_DIR}/nginx-tls.crt" "${BODY}" 1.3 'rsa_pss|RSA-PSS'
+# RSA-PSS goes through CKM_SHA256_RSA_PKCS_PSS, not the pkcs11-provider sign fallback that fails with
+# "Failure in sigver fallback" (#1584).
+if grep -q "Enable fallback for mechanism" "${NGINX_PREFIX}/provider.log"; then
+  echo "ERROR: pkcs11-provider fell back to OpenSSL hashing for an RSA signature" >&2
   exit 1
 fi
-echo "nginx answered: ${response}"
-[ "${response}" = "hello from nginx, TLS key held by the KMS" ]
-
-signs_after="$(sign_ops)"
-if [ "${signs_after}" -le "${signs_before}" ]; then
-  echo "ERROR: no KMIP Sign operation reached the KMS during the TLS handshake" >&2
-  exit 1
-fi
-echo "OK: verified TLS handshake; the KMS served $((signs_after - signs_before)) KMIP Sign operation(s)."
 
 # ── Negative control: without the KMS, nginx cannot complete a handshake ─────
 kms_stop
-if curl --silent --max-time 30 --cacert "${PKI_DIR}/nginx-tls.crt" "https://localhost:${NGINX_PORT}/" >/dev/null 2>&1; then
-  echo "ERROR: nginx completed a TLS handshake with the KMS stopped" >&2
-  exit 1
-fi
-echo "OK: with the KMS stopped, the TLS handshake fails."
+pkcs11_tls_check_handshakes_fail "${NGINX_PORT}" "${PKI_DIR}/nginx-tls.crt" nginx
 
 echo "========================================="
 echo "nginx PKCS#11 TLS integration test passed!"
