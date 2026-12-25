@@ -724,7 +724,7 @@ impl ObjectsStore for HsmStore {
 
         // A private key creation `hsm_keypair_algorithm` did not recognize: say which algorithm.
         if let Some((uid, attributes)) = operations.iter().find_map(|op| match op {
-            AtomicOperation::Create((uid, _owner, object, attributes, _tags))
+            AtomicOperation::Create((uid, _owner, object, attributes, _tags, _domain))
                 if object.object_type() == ObjectType::PrivateKey =>
             {
                 Some((uid, attributes))
@@ -2295,7 +2295,7 @@ fn is_asymmetric_keypair_creation(
     HsmKeypairAlgorithm,
 )> {
     operations.iter().find_map(|op| match op {
-        AtomicOperation::Create((uid, _owner, object, attributes, tags)) => {
+        AtomicOperation::Create((uid, _owner, object, attributes, tags, _domain)) => {
             if object.object_type() != ObjectType::PrivateKey {
                 return None;
             }
@@ -3314,6 +3314,7 @@ mod tests {
             object,
             attributes,
             HashSet::new(),
+            String::new(),
         ));
         let Err(InterfaceError::InvalidRequest(message)) =
             store.atomic(&UserId::from("admin"), &[operation]).await

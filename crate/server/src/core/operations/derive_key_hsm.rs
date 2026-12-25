@@ -33,6 +33,7 @@ use super::derive_key::requested_derived_object_id;
 use crate::{
     core::{
         KMS,
+        opa::request_domain,
         retrieve_object_utils::user_has_permission,
         uid_utils::{ObjectHandle, resolve_uid_or_keyset},
     },
@@ -190,7 +191,7 @@ pub(crate) async fn derive_key_nist800_108c(
             &derived.object,
             &derived.attributes,
             &derived.tags,
-            "",
+            &request_domain(),
         )
         .await
         .map_err(|e| {

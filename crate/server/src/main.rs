@@ -214,6 +214,8 @@ mod tests {
                 // Set to true only when the provider(s) above are SPIFFE-aware (e.g. a
                 // SPIRE OIDC Discovery Provider) issuing JWT-SVIDs with no `email` claim.
                 jwt_svid_auth: false,
+                // Issuers whose `roles` / `as_rid` claims feed OPA authorization.
+                trust_authorization_claims: Some(vec!["jwt issuer uri 1".to_owned()]),
             },
             ui_config: UiConfig {
                 enable: true,
@@ -322,6 +324,7 @@ proxy_exclusion_list = ["domain1", "domain2"]
 [idp_auth]
 jwt_auth_provider = ["jwt issuer uri 1,jwks uri 1,jwt audience 1", "jwt issuer uri 2,jwks uri 2,jwt audience 2"]
 jwt_svid_auth = false
+jwt_trust_authorization_claims = ["jwt issuer uri 1"]
 
 [auth_verifier]
 auth_verifier_accept_invalid_certs = false

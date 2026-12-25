@@ -12,7 +12,7 @@ use cosmian_kms_server_database::reexport::{
 use crate::{
     core::{
         KMS,
-        opa::{OpaMode, OpaUserContext},
+        opa::OpaMode,
         retrieve_object_utils::user_has_permission,
         uid_utils::{ObjectHandle, from_request},
     },
@@ -250,6 +250,17 @@ impl KMS {
 
     // ─── Operation-level authorization ─────────────────────────────────────
 
+    /// Effective OPA mode: `Disabled` unless an OPA client is configured.
+    ///
+    /// Every authorization gate branches on this single value, so that a gate cannot
+    /// consult OPA while another one silently skips it.
+    pub(crate) fn opa_mode(&self) -> OpaMode {
+        match (&self.opa_client, &self.params.opa_params) {
+            (Some(_), Some(params)) => params.mode,
+            _ => OpaMode::Disabled,
+        }
+    }
+
     /// Enforce that the caller has `Create` access-right.
     ///
     /// When `crypto_officer.users` is configured, the user must either:
@@ -284,12 +295,7 @@ impl KMS {
         // authoritative gatekeeper for Create for every non-privileged user.
         // This ensures that roles like Auditor, User, or no-role are denied by
         // the OPA policy even when no explicit crypto-officer list is set.
-        let opa_mode = self
-            .params
-            .opa_params
-            .as_ref()
-            .map_or(OpaMode::Disabled, |p| p.mode);
-        if self.opa_client.is_some() && opa_mode != OpaMode::Disabled {
+        if self.opa_mode() != OpaMode::Disabled {
             if is_crypto_officer {
                 return Ok(());
             }
@@ -331,12 +337,18 @@ impl KMS {
     ///
     /// Returns `true` if the user is the owner or has been explicitly granted
     /// the requested operation.
+    ///
+    /// When OPA is active, the decision is delegated to [`user_has_permission`] so that
+    /// ownership or a database grant cannot bypass the OPA policy.
     pub(crate) async fn user_can_perform_operation(
         &self,
         owm: &ObjectWithMetadata,
         user: &UserId,
         operation: &KmipOperation,
     ) -> KResult<bool> {
+        if self.opa_mode() != OpaMode::Disabled {
+            return user_has_permission(user, Some(owm), operation, self).await;
+        }
         if user == owm.owner() {
             return Ok(true);
         }
@@ -514,22 +526,6 @@ impl KMS {
 
         Ok(())
     }
-
-    /// Extract the per-request OPA user context (roles + domain) from the request.
-    /// Call this in route handlers that perform OPA-guarded operations and wrap the
-    /// async work in `OPA_USER_CONTEXT.scope(ctx, fut).await`.
-    pub(crate) fn extract_opa_context(&self, req_http: &HttpRequest) -> OpaUserContext {
-        if self.params.force_default_username {
-            return OpaUserContext::default();
-        }
-        req_http
-            .extensions()
-            .get::<AuthenticatedUser>()
-            .map_or_else(OpaUserContext::default, |au| OpaUserContext {
-                roles: au.roles.clone(),
-                domain: au.domain.clone(),
-            })
-    }
 }
 
 #[cfg(test)]
@@ -550,6 +546,96 @@ mod tests {
         let default_user = UserId::from(kms.params.default_username.as_str());
 
         assert!(kms.enforce_create_permission(&default_user).await.is_err());
+        Ok(())
+    }
+
+    /// An object owned by `owner`, never persisted: the gates read only its owner and id.
+    fn owned_object(owner: &UserId) -> ObjectWithMetadata {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_0::kmip_types::State,
+            kmip_2_1::{
+                kmip_attributes::Attributes,
+                kmip_objects::{Object, OpaqueObject},
+                kmip_types::OpaqueDataType,
+            },
+        };
+        ObjectWithMetadata::new(
+            "opa-owned-object".to_owned(),
+            Object::OpaqueObject(OpaqueObject {
+                opaque_data_type: OpaqueDataType::Unknown,
+                opaque_data_value: Vec::new(),
+            }),
+            owner.clone(),
+            State::Active,
+            Attributes::default(),
+            String::new(),
+        )
+    }
+
+    /// S5: in `exclusive` mode, ownership does not bypass OPA on the crypto and lifecycle
+    /// gates; an unreachable OPA fails closed even for the owner.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "the assertions verify that the owner is denied"
+    )]
+    async fn exclusive_opa_denies_owner_on_operation_gates() -> KResult<()> {
+        let mut config = crate::tests::test_utils::https_clap_config();
+        config.opa.opa_url = Some("http://127.0.0.1:0".to_owned());
+        config.opa.opa_mode = "exclusive".to_owned();
+        let kms = crate::tests::test_utils::test_kms_with_config(config).await?;
+        let owner = UserId::from("owner@example.com");
+        let owm = owned_object(&owner);
+
+        assert_eq!(kms.opa_mode(), OpaMode::Exclusive);
+        assert!(
+            !kms.is_owm_authorized_with_get_wildcard(&owm, &owner, KmipOperation::Encrypt)
+                .await?
+        );
+        assert!(
+            !kms.user_can_perform_operation(&owm, &owner, &KmipOperation::Destroy)
+                .await?
+        );
+        // Not in the database: the uid variant denies without asking OPA.
+        assert!(
+            !kms.is_user_authorized_with_get_wildcard(owm.id(), &owner, KmipOperation::Encrypt)
+                .await?
+        );
+        Ok(())
+    }
+
+    /// With OPA disabled, the owner keeps its implicit rights and a non-grantee stays denied.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "the assertions verify the legacy owner and grant checks"
+    )]
+    async fn disabled_opa_allows_owner_on_operation_gates() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms_with_config(
+            crate::tests::test_utils::https_clap_config(),
+        )
+        .await?;
+        let owner = UserId::from("owner@example.com");
+        let other = UserId::from("other@example.com");
+        let owm = owned_object(&owner);
+
+        assert_eq!(kms.opa_mode(), OpaMode::Disabled);
+        assert!(
+            kms.is_owm_authorized_with_get_wildcard(&owm, &owner, KmipOperation::Encrypt)
+                .await?
+        );
+        assert!(
+            kms.user_can_perform_operation(&owm, &owner, &KmipOperation::Destroy)
+                .await?
+        );
+        assert!(
+            !kms.is_owm_authorized_with_get_wildcard(&owm, &other, KmipOperation::Encrypt)
+                .await?
+        );
+        assert!(
+            !kms.user_can_perform_operation(&owm, &other, &KmipOperation::Destroy)
+                .await?
+        );
         Ok(())
     }
 }

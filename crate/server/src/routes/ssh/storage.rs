@@ -15,7 +15,12 @@ use openssl::{hash::MessageDigest, pkey::PKey, sign::Signer};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
-use crate::{core::KMS, error::KmsError, middlewares::UserId, result::KResult};
+use crate::{
+    core::{KMS, opa::request_domain},
+    error::KmsError,
+    middlewares::UserId,
+    result::KResult,
+};
 
 const SSH_RECORD_TAG: &str = "_ssh_api";
 /// HMAC domain of the SSH record UIDs, distinct from every other use of the internal UID key.
@@ -157,7 +162,14 @@ async fn save_record<T: Serialize>(
                 tags: Some(tags),
             }
         }
-        None => AtomicOperation::Create((uid, owner.clone(), object, attributes, tags)),
+        None => AtomicOperation::Create((
+            uid,
+            owner.clone(),
+            object,
+            attributes,
+            tags,
+            request_domain(),
+        )),
     };
     kms.database.atomic(&owner, &[operation]).await?;
     Ok(())
@@ -278,6 +290,7 @@ mod tests {
                     object,
                     attributes,
                     HashSet::from([SSH_RECORD_TAG.to_owned()]),
+                    String::new(),
                 ))],
             )
             .await?;

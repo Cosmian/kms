@@ -56,12 +56,15 @@ unrestricted access:
 | ---- | ------------------ | :------------: |
 | `SuperAdmin` | All KMIP operations | No |
 | `DomainAdmin` | All implemented KMIP operations | **Yes** |
-| `CryptoOfficer` | create, create_key_pair, import, get, get_attribute_list, export, locate, get_attributes, set_attribute, modify_attribute, delete_attribute, add_attribute, activate, certify, revoke, destroy, rekey, rekey_key_pair, re_certify, register, join_split_key | **Yes** |
-| `Auditor` | locate, get_attributes, list_access, query_access, mac_verify | **Yes** |
-| `User` | encrypt, decrypt, sign, signature_verify, mac, mac_verify, derive_key, locate, get_attributes | **Yes** |
+| `CryptoOfficer` | create, import, certify, validate, get, export, locate, get_attributes, set_attribute, modify_attribute, delete_attribute, add_attribute, activate, revoke, destroy, rekey | **Yes** |
+| `Auditor` | locate, get_attributes | **Yes** |
+| `User` | encrypt, decrypt, sign, signature_verify, mac, derive_key, validate, locate, get_attributes | **Yes** |
 
-The `Auditor` role has no `get`: `get` returns the key material, which an auditor does not need to
-inspect the state of the keys (`get_attributes` does). In the reference policy, unsupported
+The names are the `operation` values the KMS sends. Several KMIP operations share one:
+`CreateKeyPair` is `create`, `Register` is `import`, `ReKeyKeyPair` is `rekey` and `MACVerify` is
+`mac`. The `Auditor` role has no `get`: `get` returns the key material, which an auditor does not
+need to inspect the state of the keys (`get_attributes` does); it has no `mac` either, since `mac`
+also computes tags with the key. In the reference policy, unsupported
 operations are denied by default for role-based access, and each role is limited to its listed
 operations. Every dispatchable operation is evaluated by OPA in the active modes; the server does
 not dispatch unsupported KMIP operations.
@@ -102,13 +105,12 @@ Domain-based isolation enforces "within own domain" scoping for `DomainAdmin`,
     accessible to their owner but invisible to domain-scoped role rules. Only
     `SuperAdmin` can access them via the role path.
 
-!!! warning "Where the domain is recorded"
-    Only the `Create` operation stamps the creator's domain on the new object. Objects produced
-    by `CreateKeyPair`, `Import`, `Certify`, `DeriveKey`, `ReKey` and the other operations that
-    write objects atomically are stored with an empty domain, so the domain-scoped roles cannot
-    reach them: only their owner and the `SuperAdmin`s can. The Redis-Findex backend does not
-    persist the domain at all, so with it every object has an empty domain. The server logs a
-    warning at startup when OPA is combined with Redis-Findex.
+!!! note "Where the domain is recorded"
+    Every operation that creates objects (`Create`, `CreateKeyPair`, `Import`, `Register`,
+    `Certify`, `DeriveKey`, split-key operations, KV secrets…) stamps them with the caller's
+    domain. `ReKey`, `ReKeyKeyPair` and automatic rotation give the replacement key the domain
+    of the key it replaces. Replacing an existing object (`Import` with `replace_existing`)
+    keeps its domain: an object never moves to another domain.
 
 ---
 
@@ -132,15 +134,28 @@ For every dispatchable KMIP operation (in Modes 2 and 3), the KMS sends:
 
 | Field | Source | Default |
 | ----- | ------ | ------- |
-| `user` | JWT verified `email` (`email#issuer` for the second and later JWT providers; `sub` for Authentication Verifier tokens and SPIFFE JWT-SVIDs) / TLS CN / API-token id | — |
-| `user_domain` | JWT `as_rid` (legacy alias `as_domain`) | `""` |
-| `roles` | JWT `roles` (RFC 9068) | `[]` |
+| `user` | JWT verified `email` (`email#issuer` for the second and later JWT providers; `sub` for Authentication Verifier tokens and SPIFFE JWT-SVIDs) / TLS CN / `default_username` for API-token callers | — |
+| `user_domain` | JWT `as_rid` (legacy alias `as_domain`) of a trusted issuer (see below) | `""` |
+| `roles` | JWT `roles` (RFC 9068) of a trusted issuer (see below) | `[]` |
 | `operation` | KMIP operation name (snake_case) | — |
 | `object_uid` | Target object UID | `"*"` |
 | `object_domain` | `objects.domain` column | `user_domain` |
 | `is_owner` | `user == object.owner` | `false` |
 
 Response: `{"result": true}`. Any error or non-`true` value → `false` (fail-closed).
+
+The `roles` and `as_rid` claims are read from Authentication Verifier tokens (`[auth_verifier]`)
+and, for a third-party identity provider configured with `jwt_auth_provider`, only when its
+issuer URI is listed in `jwt_trust_authorization_claims` (`--jwt-trust-authorization-claims`,
+`KMS_JWT_TRUST_AUTHORIZATION_CLAIMS`). The other providers still authenticate their users, with
+no roles and no domain: list only an identity provider whose administrators alone can set these
+claims. The Web UI OIDC login has the equivalent `ui_oidc_trust_authorization_claims` setting.
+
+Every natively authenticated route (KMIP, access rights, KV, tokenization, Microsoft DKE…) sends
+the caller's roles and domain. Routes with their own authentication (Google CSE, AWS XKS,
+Azure EKM, SPIRE) carry no roles. When OPA is enabled, a Web UI session lasts at most 1 hour
+instead of 24 hours, because it caches the roles and domain of the login: a role revoked at the
+identity provider stops applying within the hour.
 
 ---
 

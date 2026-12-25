@@ -71,6 +71,7 @@ pub(super) async fn tx_and_list<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
             symmetric_key_1.clone(),
             symmetric_key_1.attributes()?.clone(),
             HashSet::new(),
+            String::new(),
         )),
         AtomicOperation::Create((
             uid_2.clone(),
@@ -78,6 +79,7 @@ pub(super) async fn tx_and_list<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
             symmetric_key_2.clone(),
             symmetric_key_2.attributes()?.clone(),
             HashSet::new(),
+            String::new(),
         )),
     ];
     db.atomic(&UserId::from(owner), &operations).await?;
@@ -156,6 +158,7 @@ pub(super) async fn atomic<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
                 symmetric_key_1.clone(),
                 symmetric_key_1.attributes()?.clone(),
                 HashSet::new(),
+                String::new(),
             )),
             AtomicOperation::Create((
                 uid_2.clone(),
@@ -163,6 +166,7 @@ pub(super) async fn atomic<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
                 symmetric_key_2.clone(),
                 symmetric_key_2.attributes()?.clone(),
                 HashSet::new(),
+                String::new(),
             )),
         ],
     )
@@ -181,6 +185,7 @@ pub(super) async fn atomic<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
                     symmetric_key_1.clone(),
                     symmetric_key_1.attributes()?.clone(),
                     HashSet::new(),
+                    String::new(),
                 )),
                 AtomicOperation::Create((
                     uid_2.clone(),
@@ -188,6 +193,7 @@ pub(super) async fn atomic<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
                     symmetric_key_2.clone(),
                     symmetric_key_2.attributes()?.clone(),
                     HashSet::new(),
+                    String::new(),
                 )),
             ],
         )
@@ -209,6 +215,7 @@ pub(super) async fn atomic<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
                 symmetric_key_1.attributes()?.clone(),
                 Some(HashSet::new()),
                 State::Deactivated,
+                String::new(),
             )),
             AtomicOperation::Upsert((
                 uid_2.clone(),
@@ -216,6 +223,7 @@ pub(super) async fn atomic<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
                 symmetric_key_2.attributes()?.clone(),
                 Some(HashSet::new()),
                 State::Deactivated,
+                String::new(),
             )),
         ],
     )
@@ -403,6 +411,7 @@ pub(super) async fn compare_and_swap_test<DB: ObjectsStore>(db: &DB) -> DbResult
                         first.clone(),
                         first.attributes()?.clone(),
                         HashSet::new(),
+                        String::new(),
                     )),
                     cas(&uid, stored_version(db, &uid).await?, &first)?,
                 ],
@@ -439,6 +448,7 @@ pub(super) async fn compare_and_swap_test<DB: ObjectsStore>(db: &DB) -> DbResult
                 object.clone(),
                 object.attributes()?.clone(),
                 HashSet::new(),
+                String::new(),
             )),
         ])
     };
@@ -556,6 +566,7 @@ pub(super) async fn upsert<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
             attributes.clone(),
             Some(HashSet::new()),
             State::Deactivated,
+            String::new(),
         ))],
     )
     .await?;
@@ -584,6 +595,7 @@ pub(super) async fn upsert<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
             attributes.clone(),
             Some(HashSet::new()),
             State::Active,
+            String::new(),
         ))],
     )
     .await?;
@@ -1619,6 +1631,7 @@ pub(super) async fn update_if_version_test<DB: ObjectsStore>(db: &DB) -> DbResul
                     object.clone(),
                     attributes.clone(),
                     rejected_tags.clone(),
+                    String::new(),
                 )),
                 AtomicOperation::UpdateObject((
                     companion_uid.clone(),
@@ -1670,6 +1683,7 @@ pub(super) async fn update_if_version_test<DB: ObjectsStore>(db: &DB) -> DbResul
                 updated_attributes.clone(),
                 Some(updated_tags.clone()),
                 State::Active,
+                String::new(),
             )),
             State::Active,
             false,
@@ -2054,6 +2068,7 @@ pub(super) async fn lifecycle_state_contract_test<DB: ObjectsStore>(db: &DB) -> 
             attrs.clone(),
             None,
             State::Active,
+            String::new(),
         ))],
     )
     .await?;

@@ -605,13 +605,20 @@ pub(crate) async fn execute_rekey<T: RekeyOperation>(
     let mut persist_ops = op
         .prepare_finalization(kms, user, &candidates, &replacements)
         .await?;
-    persist_ops.extend(replacements.as_ref().iter().map(|r| {
+    // A replacement keeps the OPA domain of the object it replaces (key pairs: same index).
+    let candidates = candidates.as_ref();
+    persist_ops.extend(replacements.as_ref().iter().enumerate().map(|(index, r)| {
+        let domain = candidates
+            .get(index)
+            .or_else(|| candidates.first())
+            .map_or_else(String::new, |candidate| candidate.owm.domain().to_owned());
         AtomicOperation::Create((
             r.new_uid.clone(),
             user.to_owned(),
             r.object.clone(),
             r.attributes.clone(),
             r.tags.clone(),
+            domain,
         ))
     }));
     kms.constraints.check_new_objects(&persist_ops)?;

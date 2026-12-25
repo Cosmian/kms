@@ -5,6 +5,11 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Serialize};
 
 /// The OPA evaluation mode for the KMS permission layer.
+///
+/// An active mode covers every authorization gate: object access (`Get`, `Locate`…), the
+/// `Create` gate, the crypto operations (Encrypt, Decrypt, Sign, MAC…) and the lifecycle
+/// operations (Destroy, Revoke, Rekey, attribute changes…). Ownership and database grants
+/// never bypass it (see `Enforcing` for the native Crypto Officer exception).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum OpaMode {

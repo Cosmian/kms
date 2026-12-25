@@ -2295,14 +2295,18 @@ pub(super) async fn delete_(uid: &str, tx: &mut Transaction<'_>) -> DbResult<()>
 }
 
 pub(super) async fn upsert_(
-    uid: &str,
     owner: &str,
-    object: &Object,
-    attributes: &Attributes,
-    tags: Option<&HashSet<String>>,
-    state: State,
+    (uid, object, attributes, tags, state, domain): &(
+        String,
+        Object,
+        Attributes,
+        Option<HashSet<String>>,
+        State,
+        String,
+    ),
     tx: &mut Transaction<'_>,
 ) -> DbResult<()> {
+    let (uid, tags, state) = (uid.as_str(), tags.as_ref(), *state);
     let object_json = serde_json::to_string(object).map_err(|e| {
         DbError::ConversionError(format!("failed serializing the object to JSON: {e}").into())
     })?;
@@ -2347,8 +2351,8 @@ pub(super) async fn upsert_(
                 state.to_string(),
                 owner,
                 wrapping_key_id,
-                // Only KMIP Create stamps a domain; an upserted object has none (fail-closed).
-                "",
+                // Only a new row takes the domain; the update branch above keeps the stored one.
+                domain.as_str(),
             ),
         )
         .await
@@ -2608,9 +2612,17 @@ pub(super) async fn atomic_(
     let mut uids = Vec::with_capacity(operations.len());
     for operation in operations {
         match operation {
-            AtomicOperation::Create((uid, _owner_field, object, attributes, tags)) => {
-                if let Err(e) =
-                    create_(Some(uid.clone()), owner, object, attributes, tags, "", tx).await
+            AtomicOperation::Create((uid, _owner_field, object, attributes, tags, domain)) => {
+                if let Err(e) = create_(
+                    Some(uid.clone()),
+                    owner,
+                    object,
+                    attributes,
+                    tags,
+                    domain,
+                    tx,
+                )
+                .await
                 {
                     // Keep the typed reason so callers still see `ObjectAlreadyExists`.
                     if matches!(
@@ -2700,9 +2712,9 @@ pub(super) async fn atomic_(
                 }
                 uids.push(uid.clone());
             }
-            AtomicOperation::Upsert((uid, object, attributes, tags, state)) => {
-                upsert_(uid, owner, object, attributes, tags.as_ref(), *state, tx).await?;
-                uids.push(uid.clone());
+            AtomicOperation::Upsert(upsert) => {
+                upsert_(owner, upsert, tx).await?;
+                uids.push(upsert.0.clone());
             }
             AtomicOperation::Delete(uid) => {
                 if let Err(e) = delete_(uid, tx).await {

@@ -2164,6 +2164,8 @@ mod tests {
             issuer_namespace: None,
             jwks: Arc::new(JwksManager::new(vec![], None).await.expect("jwks manager")),
             accept_spiffe_subject: true,
+            // The issuer is trusted with `roles`/`as_rid`, which the session must keep.
+            trust_authorization_claims: true,
         }]);
         let app = test::init_service(
             App::new()

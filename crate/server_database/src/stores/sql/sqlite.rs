@@ -2321,6 +2321,7 @@ enum OwnedOp {
         state_s: String,
         tags: HashSet<String>,
         index: Vec<IndexEntry>,
+        domain: String,
     },
     Upsert {
         uid: String,
@@ -2330,6 +2331,7 @@ enum OwnedOp {
         tags: Option<HashSet<String>>,
         state_s: String,
         index: Vec<IndexEntry>,
+        domain: String,
     },
     UpdateObject {
         uid: String,
@@ -2359,7 +2361,7 @@ enum OwnedOp {
 impl OwnedOp {
     fn from_atomic(op: &AtomicOperation) -> DbResult<Self> {
         match op {
-            AtomicOperation::Create((uid, _owner, obj, attrs, tags)) => {
+            AtomicOperation::Create((uid, _owner, obj, attrs, tags, domain)) => {
                 let object_json = serde_json::to_string(obj).map_err(|e| {
                     DbError::DatabaseError(format!("failed serializing the object to JSON: {e}"))
                 })?;
@@ -2378,9 +2380,10 @@ impl OwnedOp {
                     state_s,
                     tags: tags.clone(),
                     index: index_entries(attrs)?.into_iter().collect(),
+                    domain: domain.clone(),
                 })
             }
-            AtomicOperation::Upsert((uid, obj, attrs, tags, state)) => {
+            AtomicOperation::Upsert((uid, obj, attrs, tags, state, domain)) => {
                 let object_json = serde_json::to_string(obj).map_err(|e| {
                     DbError::DatabaseError(format!("failed serializing the object to JSON: {e}"))
                 })?;
@@ -2399,6 +2402,7 @@ impl OwnedOp {
                     tags: tags.clone(),
                     state_s,
                     index: index_entries(attrs)?.into_iter().collect(),
+                    domain: domain.clone(),
                 })
             }
             AtomicOperation::UpdateObject((uid, obj, attrs, tags)) => {
@@ -2502,6 +2506,7 @@ fn apply_owned_ops(
                 state_s,
                 tags,
                 index,
+                domain,
             } => {
                 let mut stmt = tx.prepare_cached(exists_obj_sql)?;
                 let exists = stmt.exists(params_from_iter([uid]))?;
@@ -2520,7 +2525,7 @@ fn apply_owned_ops(
                         state_s,
                         owner,
                         wrapping_key_id,
-                        "",
+                        domain,
                     ],
                 )?;
                 for tag in tags {
@@ -2537,6 +2542,7 @@ fn apply_owned_ops(
                 tags,
                 state_s,
                 index,
+                domain,
             } => {
                 let rows_affected = tx.execute(
                     ups_obj_sql,
@@ -2547,6 +2553,7 @@ fn apply_owned_ops(
                         state_s,
                         owner,
                         wrapping_key_id,
+                        domain,
                     ],
                 )?;
                 if rows_affected == 0 {
@@ -2911,6 +2918,7 @@ mod tests {
                 object.clone(),
                 attributes.clone(),
                 std::collections::HashSet::new(),
+                String::new(),
             )),
             AtomicOperation::Create((
                 "dup".to_owned(),
@@ -2918,6 +2926,7 @@ mod tests {
                 object,
                 attributes,
                 std::collections::HashSet::new(),
+                String::new(),
             )),
         ];
         let creates =

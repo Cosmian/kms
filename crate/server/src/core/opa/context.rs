@@ -7,9 +7,9 @@
 //! set before an `.await` may therefore be invisible — or, worse, belong to a
 //! *different* request — when the task resumes on another thread.
 //!
-//! Route handlers that perform OPA-guarded operations must wrap their async work
-//! in `OPA_USER_CONTEXT.scope(ctx, fut).await` to set the context for the
-//! duration of that future.
+//! `ensure_auth_middleware` sets the context, with `OPA_USER_CONTEXT.scope(ctx, fut)`,
+//! around every request of a natively authenticated scope, so handlers never set it
+//! themselves.
 
 use tokio::task_local;
 
@@ -24,7 +24,7 @@ pub(crate) struct OpaUserContext {
 
 task_local! {
     /// Task-local OPA user context.  Valid only within a `scope()` block set by
-    /// the route handler.  Defaults to an empty context if accessed outside a scope
+    /// `ensure_auth_middleware`.  Defaults to an empty context if accessed outside a scope
     /// (e.g. in tests that do not configure OPA), which results in fail-closed OPA
     /// behavior.
     pub(crate) static OPA_USER_CONTEXT: OpaUserContext;
@@ -34,6 +34,16 @@ task_local! {
 /// Returns an empty (zero-privilege) context when called outside a scope.
 pub(crate) fn get_opa_user_context() -> OpaUserContext {
     OPA_USER_CONTEXT.try_with(Clone::clone).unwrap_or_default()
+}
+
+/// OPA domain to stamp on an object the current request creates (`""` when the caller has
+/// none, or outside a request scope), so domain-scoped policy rules can match it later.
+pub(crate) fn request_domain() -> String {
+    OPA_USER_CONTEXT
+        .try_with(|ctx| ctx.domain.clone())
+        .ok()
+        .flatten()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -3,8 +3,9 @@
 # Endpoint evaluated by KMS: POST /v1/data/kms/allow
 #
 # Input document (all fields are strings unless noted):
-#   input.user            — authenticated identity: JWT `email` claim (falling back to `sub`),
-#                           TLS client-certificate CN, or API-token id
+#   input.user            — authenticated identity: JWT `email` claim (`sub` for Authentication
+#                           Verifier tokens and SPIFFE JWT-SVIDs), TLS client-certificate CN, or
+#                           the KMS `default_username` for API-token callers
 #   input.user_domain     — domain from the `as_rid` JWT private claim (`as_domain` is accepted
 #                           as a legacy alias); "" when the token has no domain claim and for
 #                           non-JWT auth schemes
@@ -70,11 +71,19 @@ allow if {
 # CryptoOfficer — key lifecycle operations, scoped to domain.
 # (FIPS 140-3 §7.4; NIST SP 800-57 Part 2 §4.3 "Key Management Officer")
 # ---------------------------------------------------------------------------
+# Operation names are the `KmipOperation` strings the KMS sends (crate/kmip/src/kmip_2_1/mod.rs):
+# create, certify, decrypt, derive_key, destroy, encrypt, export, get, get_attributes, hash,
+# import, locate, mac, revoke, rekey, sign, signature_verify, validate, set_attribute,
+# modify_attribute, add_attribute, delete_attribute, activate. Several KMIP operations share a
+# name: CreateKeyPair is "create", Register is "import", ReKeyKeyPair is "rekey", MACVerify is
+# "mac".
 crypto_officer_ops := {
-    # Key creation and ingest
+    # Key creation and ingest (Create, CreateKeyPair, Import, Register)
     "create",
-    "create_key_pair",
     "import",
+    # Certificate issuance and validation
+    "certify",
+    "validate",
     # Key retrieval and export
     "get",
     "export",
@@ -88,12 +97,9 @@ crypto_officer_ops := {
     # Key lifecycle management
     "activate",
     "revoke",
-    "archive",
-    "recover",
     "destroy",
-    # Re-keying
+    # Re-keying (ReKey, ReKeyKeyPair)
     "rekey",
-    "rekey_key_pair",
 }
 
 allow if {
@@ -108,7 +114,8 @@ allow if {
 #  NIST SP 800-53 AU-9; PCI-DSS v4.0 Req 10)
 #
 # `get` is deliberately absent: it returns the key material, which an auditor
-# does not need to inspect the state of the keys (`get_attributes` does).
+# does not need to inspect the state of the keys (`get_attributes` does). `mac` is absent
+# too: the KMS sends it for both MAC and MACVerify, and MAC computes tags with the key.
 #
 # SSD constraint: must not be the same identity as CryptoOfficer in the same
 # domain — enforced at role-assignment time, not in this policy.
@@ -116,10 +123,6 @@ allow if {
 auditor_ops := {
     "locate",
     "get_attributes",
-    "list_access",
-    "query_access",
-    # MAC/verify operations expose no key material
-    "mac_verify",
 }
 
 allow if {
@@ -137,9 +140,10 @@ user_ops := {
     "decrypt",
     "sign",
     "signature_verify",
+    # MAC and MACVerify
     "mac",
-    "mac_verify",
     "derive_key",
+    "validate",
     # Locating and reading attributes of delegated objects is necessary
     # for the User to build valid KMIP requests
     "locate",

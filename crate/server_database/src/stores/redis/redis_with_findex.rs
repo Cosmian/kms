@@ -859,7 +859,6 @@ impl RedisWithFindex {
                         db_object.attributes.unwrap_or_default(),
                         Some(tags),
                     ))],
-                    None,
                 )
                 .await
             {
@@ -903,7 +902,6 @@ impl RedisWithFindex {
                         attributes,
                         db_object.tags,
                     ))],
-                    None,
                 )
                 .await
             {
@@ -955,10 +953,9 @@ impl RedisWithFindex {
         &self,
         user: Option<&UserId>,
         operations: &[AtomicOperation],
-        domain: Option<&str>,
     ) -> DbResult<Vec<String>> {
         for attempt in 0..MAX_ATOMIC_CAS_ATTEMPTS {
-            match self.try_atomic(user, operations, domain).await? {
+            match self.try_atomic(user, operations).await? {
                 AtomicAttempt::Committed(uids) => return Ok(uids),
                 AtomicAttempt::Retry => tokio::time::sleep(retry_backoff(attempt)).await,
             }
@@ -978,12 +975,10 @@ impl RedisWithFindex {
         &self,
         user: Option<&UserId>,
         operations: &[AtomicOperation],
-        domain: Option<&str>,
     ) -> DbResult<AtomicAttempt> {
         let mut attempt = Attempt::default();
         for operation in operations {
-            self.apply_operation(user, operation, domain, &mut attempt)
-                .await?;
+            self.apply_operation(user, operation, &mut attempt).await?;
         }
         let (script_ops, index_diffs) = build_batch(&attempt.uids);
         match self.objects_db.atomic_script(&script_ops).await? {
@@ -1009,12 +1004,11 @@ impl RedisWithFindex {
         &self,
         user: Option<&UserId>,
         operation: &AtomicOperation,
-        domain: Option<&str>,
         attempt: &mut Attempt,
     ) -> DbResult<()> {
         match operation {
             AtomicOperation::Create(create) => {
-                Self::apply_create(user, domain, create, attempt)?;
+                Self::apply_create(user, create, attempt)?;
             }
             AtomicOperation::Upsert(upsert) => self.apply_upsert(user, upsert, attempt).await?,
             AtomicOperation::UpdateObject((uid, object, attributes, tags)) => {
@@ -1136,13 +1130,13 @@ impl RedisWithFindex {
 
     fn apply_create(
         user: Option<&UserId>,
-        domain: Option<&str>,
-        (uid, _owner, object, attributes, tags): &(
+        (uid, _owner, object, attributes, tags, domain): &(
             String,
             UserId,
             Object,
             Attributes,
             HashSet<String>,
+            String,
         ),
         attempt: &mut Attempt,
     ) -> DbResult<()> {
@@ -1153,7 +1147,7 @@ impl RedisWithFindex {
             Some(tags.clone()),
             attributes.clone(),
         );
-        domain.unwrap_or_default().clone_into(&mut db_object.domain);
+        domain.clone_into(&mut db_object.domain);
         // New objects are always live.
         attempt.add_live(1, is_key_type(db_object.object_type));
         match attempt.uids.get_mut(uid) {
@@ -1189,12 +1183,13 @@ impl RedisWithFindex {
     async fn apply_upsert(
         &self,
         user: Option<&UserId>,
-        (uid, object, attributes, tags, state): &(
+        (uid, object, attributes, tags, state, domain): &(
             String,
             Object,
             Attributes,
             Option<HashSet<String>>,
             State,
+            String,
         ),
         attempt: &mut Attempt,
     ) -> DbResult<()> {
@@ -1229,9 +1224,10 @@ impl RedisWithFindex {
             attributes.clone(),
         );
         db_object.version = old_obj.as_ref().map_or(0, |o| o.version + 1);
+        // An existing object keeps its domain; only a new row takes the operation's.
         db_object.domain = old_obj
             .as_ref()
-            .map_or_else(String::new, |o| o.domain.clone());
+            .map_or_else(|| domain.clone(), |o| o.domain.clone());
         let new_live = i64::from(is_live(*state));
         let is_key = is_key_type(db_object.object_type);
         entry.current = Some(db_object);
@@ -1480,9 +1476,9 @@ impl ObjectsStore for RedisWithFindex {
             object.clone(),
             attributes.clone(),
             tags.clone(),
+            domain.to_owned(),
         ));
-        self.run_atomic(Some(owner), &[operation], Some(domain))
-            .await?;
+        self.run_atomic(Some(owner), &[operation]).await?;
         Ok(uid)
     }
 
@@ -1532,7 +1528,7 @@ impl ObjectsStore for RedisWithFindex {
             attributes.clone(),
             tags.cloned(),
         ));
-        self.run_atomic(None, &[operation], None).await?;
+        self.run_atomic(None, &[operation]).await?;
         Ok(())
     }
 
@@ -1540,14 +1536,13 @@ impl ObjectsStore for RedisWithFindex {
         self.run_atomic(
             None,
             &[AtomicOperation::UpdateState((uid.to_owned(), state))],
-            None,
         )
         .await?;
         Ok(())
     }
 
     async fn delete(&self, uid: &str) -> InterfaceResult<()> {
-        self.run_atomic(None, &[AtomicOperation::Delete(uid.to_owned())], None)
+        self.run_atomic(None, &[AtomicOperation::Delete(uid.to_owned())])
             .await?;
         Ok(())
     }
@@ -1557,7 +1552,7 @@ impl ObjectsStore for RedisWithFindex {
         user: &UserId,
         operations: &[AtomicOperation],
     ) -> InterfaceResult<Vec<String>> {
-        Ok(self.run_atomic(Some(user), operations, None).await?)
+        Ok(self.run_atomic(Some(user), operations).await?)
     }
 
     /// Test if an object identified by its `uid` is currently owned by `owner`

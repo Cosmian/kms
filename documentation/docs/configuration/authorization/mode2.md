@@ -27,8 +27,12 @@ opa_mode = "exclusive"
   Eviden Authentication Server. The JWT must contain the `roles` and `as_rid` claims
   (the legacy name `as_domain` is accepted as an alias; a bare `domain` claim is not read).
   A token without a domain claim carries no domain and is denied by every role-based rule.
+  A third-party identity provider configured with `jwt_auth_provider` supplies these claims
+  only when its issuer is listed in `jwt_trust_authorization_claims` (see the
+  [overview](index.md#opa-input-document)).
 - **Non-JWT auth is fail-closed** — mTLS and API token users receive `roles: []` in the
-  OPA input, causing all role-based rules to evaluate to `false`.
+  OPA input, causing all role-based rules to evaluate to `false`. An API-token caller acts as
+  `default_username`.
 - **Native KMS permissions are ignored** — ownership is represented by `input.is_owner`
   in the OPA policy; database grants and native Crypto Officer status do not bypass or
   override the OPA decision.

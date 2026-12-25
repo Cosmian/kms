@@ -49,6 +49,33 @@ pub struct IdpAuthConfig {
     /// a SPIFFE-aware JWKS source (e.g. a SPIRE OIDC Discovery Provider).
     #[clap(long, env = "KMS_JWT_SVID_AUTH")]
     pub jwt_svid_auth: bool,
+
+    /// Issuers trusted to assign OPA roles and object domains.
+    ///
+    /// The `roles` and `as_rid` claims of a bearer JWT become the caller's OPA roles and
+    /// object domain only when the token was validated by a `--jwt-auth-provider` whose
+    /// issuer URI (first field of its configuration) is listed here. Tokens from any other
+    /// issuer still authenticate, but with no roles and no domain.
+    ///
+    /// Not set by default: a generic identity provider often lets users or tenant admins
+    /// set arbitrary claims, which would let them grant themselves roles. Each value must
+    /// equal the issuer URI of a configured `--jwt-auth-provider`, otherwise the server
+    /// refuses to start.
+    ///
+    /// Example: --jwt-trust-authorization-claims="https://auth.example.com"
+    ///
+    /// This argument can be repeated or given as a comma-separated list.
+    #[clap(
+        verbatim_doc_comment,
+        long = "jwt-trust-authorization-claims",
+        id = "jwt_trust_authorization_claims",
+        value_name = "JWT_TRUST_AUTHORIZATION_CLAIMS",
+        env = "KMS_JWT_TRUST_AUTHORIZATION_CLAIMS",
+        action = clap::ArgAction::Append,
+        value_delimiter = ','
+    )]
+    #[serde(rename = "jwt_trust_authorization_claims")]
+    pub trust_authorization_claims: Option<Vec<String>>,
 }
 
 impl IdpAuthConfig {
@@ -74,8 +101,19 @@ impl IdpAuthConfig {
     /// deduplicated, keeping the position of the first occurrence; the first provider is the one
     /// whose users keep the bare `email` identity. The entire audience list is compared
     /// for equality when determining duplicates.
+    ///
+    /// A provider whose issuer URI is listed in `jwt_trust_authorization_claims` gets
+    /// `trust_authorization_claims = true`; a listed issuer matching no provider is an error.
     pub(crate) fn extract_idp_configs(self) -> Result<Option<Vec<IdpConfigStruct>>, KmsError> {
-        self.jwt_auth_provider
+        let trusted_issuers: HashSet<String> = self
+            .trust_authorization_claims
+            .unwrap_or_default()
+            .into_iter()
+            .map(|issuer| issuer.trim().to_owned())
+            .filter(|issuer| !issuer.is_empty())
+            .collect();
+        let configs = self
+            .jwt_auth_provider
             .map(|provider_configs| {
                 // Exact duplicates (same full triple) are dropped; order is the configuration order
                 type IdpKey = (String, Option<String>, Option<Vec<String>>);
@@ -114,6 +152,7 @@ impl IdpAuthConfig {
                     });
 
                     let idp_config = IdpConfigStruct {
+                        trust_authorization_claims: trusted_issuers.contains(&jwt_issuer_uri),
                         jwt_issuer_uri: jwt_issuer_uri.clone(),
                         jwks_uri: jwks_uri.clone(),
                         jwt_audience: jwt_audience.clone(),
@@ -128,12 +167,27 @@ impl IdpAuthConfig {
 
                 Ok(configs)
             })
-            .transpose()
+            .transpose()?;
+
+        // A typo would otherwise silently drop every role of the intended issuer
+        if let Some(unknown) = trusted_issuers.iter().find(|issuer| {
+            !configs
+                .iter()
+                .flatten()
+                .any(|config| &config.jwt_issuer_uri == *issuer)
+        }) {
+            return Err(KmsError::InvalidRequest(format!(
+                "`jwt_trust_authorization_claims` lists `{unknown}`, which is not the issuer URI \
+                 of any configured `jwt_auth_provider`"
+            )));
+        }
+        Ok(configs)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use clap::Parser;
     use cosmian_logger::{info, log_init};
 
     use crate::config::IdpAuthConfig;
@@ -148,7 +202,7 @@ mod tests {
                 "https://issuer1.com,https://jwks1.com,key1,key2".to_owned(), // Duplicate
                 "https://issuer3.com,,".to_owned(),
             ]),
-            jwt_svid_auth: false,
+            ..IdpAuthConfig::default()
         };
         let extracted = idp_list.extract_idp_configs().unwrap().unwrap();
         assert_eq!(extracted.len(), 3); // One duplicate should be removed
@@ -162,7 +216,7 @@ mod tests {
         providers.push("https://issuer0.com".to_owned()); // duplicate of the first
         let extracted = IdpAuthConfig {
             jwt_auth_provider: Some(providers),
-            jwt_svid_auth: false,
+            ..IdpAuthConfig::default()
         }
         .extract_idp_configs()
         .unwrap()
@@ -190,8 +244,76 @@ mod tests {
                 "https://issuer1.com,https://jwks1.com,key1".to_owned(),
             ]),
             jwt_svid_auth: true,
+            trust_authorization_claims: None,
         };
         let extracted = idp_list.extract_idp_configs().unwrap().unwrap();
         assert_eq!(extracted.len(), 1);
+    }
+
+    #[derive(Parser)]
+    struct Cli {
+        #[clap(flatten)]
+        idp_auth: IdpAuthConfig,
+    }
+
+    /// Only providers whose issuer is listed are trusted with `roles`/`as_rid`; the
+    /// option accepts both repeated and comma-separated values.
+    #[test]
+    fn trusted_issuers_are_parsed_and_applied_per_provider() {
+        let cli = Cli::try_parse_from([
+            "kms",
+            "--jwt-auth-provider=https://a.com,,aud",
+            "--jwt-auth-provider=https://b.com",
+            "--jwt-auth-provider=https://c.com",
+            "--jwt-auth-provider=https://d.com",
+            "--jwt-trust-authorization-claims=https://a.com,https://c.com",
+            "--jwt-trust-authorization-claims=https://d.com",
+        ])
+        .expect("valid command line");
+        let trusted: Vec<(String, bool)> = cli
+            .idp_auth
+            .extract_idp_configs()
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.jwt_issuer_uri, c.trust_authorization_claims))
+            .collect();
+        assert_eq!(
+            trusted,
+            [
+                ("https://a.com".to_owned(), true),
+                ("https://b.com".to_owned(), false),
+                ("https://c.com".to_owned(), true),
+                ("https://d.com".to_owned(), true),
+            ]
+        );
+    }
+
+    /// Default: no provider is trusted with authorization claims.
+    #[test]
+    fn providers_are_untrusted_by_default() {
+        let extracted = IdpAuthConfig {
+            jwt_auth_provider: Some(vec!["https://a.com".to_owned()]),
+            ..IdpAuthConfig::default()
+        }
+        .extract_idp_configs()
+        .unwrap()
+        .unwrap();
+        assert!(!extracted[0].trust_authorization_claims);
+    }
+
+    /// A trusted issuer that matches no provider (typo, or no provider at all) refuses startup.
+    #[test]
+    fn trusted_issuer_without_provider_is_rejected() {
+        for jwt_auth_provider in [Some(vec!["https://a.com".to_owned()]), None] {
+            let error = IdpAuthConfig {
+                jwt_auth_provider,
+                trust_authorization_claims: Some(vec!["https://typo.com".to_owned()]),
+                ..IdpAuthConfig::default()
+            }
+            .extract_idp_configs()
+            .expect_err("an unknown trusted issuer must be refused");
+            assert!(error.to_string().contains("https://typo.com"), "{error}");
+        }
     }
 }

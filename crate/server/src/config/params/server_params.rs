@@ -1480,18 +1480,6 @@ impl ServerParams {
             }
         }
 
-        // The Redis-Findex store keeps no per-object domain: every object reads back with an
-        // empty one, which the domain-scoped OPA rules never match. That fails closed, but the
-        // domain-based roles become unusable, so tell the operator at startup.
-        if res.opa_params.is_some() && res.main_db_params.as_ref().is_some_and(is_redis_findex) {
-            warn!(
-                "OPA is enabled with the Redis-Findex backend, which does not store the \
-                 per-object domain: the DomainAdmin, CryptoOfficer, Auditor and User roles can \
-                 never act on other users' objects (only SuperAdmins can). Use SQLite, \
-                 PostgreSQL or MySQL for domain-based RBAC."
-            );
-        }
-
         debug!("{res:#?}");
 
         Ok(res)
@@ -1833,18 +1821,6 @@ fn validate_opa_url(url: &str) -> KResult<()> {
         );
     }
     Ok(())
-}
-
-/// Whether `db` is the Redis-Findex backend, which does not persist the per-object domain.
-#[cfg(feature = "non-fips")]
-const fn is_redis_findex(db: &MainDbParams) -> bool {
-    matches!(db, MainDbParams::RedisFindex(..))
-}
-
-/// Whether `db` is the Redis-Findex backend (never compiled in FIPS mode).
-#[cfg(not(feature = "non-fips"))]
-const fn is_redis_findex(_db: &MainDbParams) -> bool {
-    false
 }
 
 /// Derive the ceremony record sealing keys that do not need the database.
@@ -2239,6 +2215,7 @@ mod tests {
             jwt_issuer_uri: issuer.to_owned(),
             jwks_uri: None,
             jwt_audience: audience.map(|a| vec![a.to_owned()]),
+            trust_authorization_claims: false,
         }
     }
 

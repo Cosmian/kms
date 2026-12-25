@@ -281,6 +281,12 @@ pub struct JwtConfig {
     /// Defaults to `false` so existing OIDC/IdP issuers keep requiring `email`. Only set
     /// from the operator-controlled `--jwt-svid-auth` flag; Google CSE issuers never set it.
     pub accept_spiffe_subject: bool,
+    /// When `true`, the `roles` and `as_rid` claims of this issuer's tokens become the
+    /// caller's OPA roles and object domain. Defaults to `false`: a generic `IdP` often
+    /// lets users or tenant admins set arbitrary claims, so trusting it would let them grant
+    /// themselves roles. Only set from `--jwt-trust-authorization-claims`; Google CSE and
+    /// KACLS issuers never set it.
+    pub trust_authorization_claims: bool,
 }
 
 impl JwtConfig {

@@ -1,0 +1,31 @@
+# =============================================================================
+# KMS server — OPA RBAC integration tests (Phase 2 of the opa_rbac test task)
+# =============================================================================
+#
+# Loaded by .mise/scripts/test/test_opa_rbac.sh (Phase 2), which copies this file to a
+# temporary path and substitutes the per-run values of `port`, `sqlite_path` and `opa_url`.
+# No paired Auth Verifier: the KMS is built with `--features insecure` and accepts the
+# unsigned JWTs the script crafts, whose `iss` is `test`.
+#
+# Bound port (replaced at run time): 19981.
+# =============================================================================
+
+[http]
+hostname = "127.0.0.1"
+port = 19981
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms-opa-rbac-integration"
+clear_database = true
+
+# Enforcing mode: OPA decides, the native KMS check stays for Crypto Officers and HSM keys.
+[opa]
+opa_url = "http://127.0.0.1:8181"
+opa_mode = "enforcing"
+
+# The JWKS URI is never fetched with `--features insecure`.
+[idp_auth]
+jwt_auth_provider = ["test,http://127.0.0.1:1/jwks-not-fetched-in-insecure-mode"]
+# The crafted tokens carry the `roles` and `as_rid` claims OPA decides on.
+jwt_trust_authorization_claims = ["test"]

@@ -1,17 +1,30 @@
 //! Authentication configuration step of the KMS configuration wizard.
 //!
-//! Covers: API key, JWT / OIDC, client certificate (mTLS), default username and
-//! UI OIDC settings.
+//! Covers: API key, JWT / OIDC, client certificate (mTLS), OPA authorization, default
+//! username and UI OIDC settings.
 
 use std::io::Write as _;
 
-use dialoguer::{Confirm, Input, MultiSelect, theme::ColorfulTheme};
+use dialoguer::{Confirm, Input, MultiSelect, Select, theme::ColorfulTheme};
 
 use super::PromptResultExt;
 use crate::{
-    config::{AuthVerifierConfig, HttpConfig, IdpAuthConfig, OidcConfig, UiConfig},
+    config::{AuthVerifierConfig, HttpConfig, IdpAuthConfig, OidcConfig, OpaConfig, UiConfig},
     result::KResult,
 };
+
+/// `--opa-mode` values offered when OPA is enabled (`disabled` is the "no" answer).
+pub(super) const OPA_MODES: [&str; 2] = ["exclusive", "enforcing"];
+
+/// Wizard-side check of `--opa-url`: the server refuses to start unless it is an `http(s)` URL,
+/// so catch the mistake at the prompt rather than in the written config.
+pub(super) fn check_opa_url(input: &str) -> Result<(), &'static str> {
+    match url::Url::parse(input.trim()) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") => Ok(()),
+        Ok(_) => Err("The OPA URL must use http:// or https://"),
+        Err(_) => Err("Not a valid URL (e.g. http://localhost:8181)"),
+    }
+}
 
 /// `true` when a `ISSUER_URI[,JWKS_URI[,AUDIENCE...]]` provider string has a non-empty audience.
 fn provider_has_audience(provider: &str) -> bool {
@@ -21,11 +34,16 @@ fn provider_has_audience(provider: &str) -> bool {
         .any(|audience| !audience.trim().is_empty())
 }
 
+/// Issuer URI (first field) of a `ISSUER_URI[,JWKS_URI[,AUDIENCE...]]` provider string: the
+/// value `jwt_trust_authorization_claims` must repeat to trust that provider's claims.
+fn provider_issuer(provider: &str) -> &str {
+    provider.split(',').next().unwrap_or_default().trim()
+}
+
 /// Append `audience` to a provider string that has none, keeping the (possibly empty) JWKS URI.
 fn with_audience(provider: &str, audience: &str) -> String {
-    let mut parts = provider.split(',');
-    let issuer = parts.next().unwrap_or_default().trim();
-    let jwks_uri = parts.next().unwrap_or_default().trim();
+    let issuer = provider_issuer(provider);
+    let jwks_uri = provider.split(',').nth(1).unwrap_or_default().trim();
     format!("{issuer},{jwks_uri},{audience}")
 }
 
@@ -33,6 +51,8 @@ pub(crate) struct AuthWizardResult {
     pub(crate) idp_auth: IdpAuthConfig,
     /// Auth Verifier server configuration to wire into `ClapConfig.auth_verifier`.
     pub(crate) auth_verifier: AuthVerifierConfig,
+    /// OPA authorization sidecar configuration to wire into `ClapConfig.opa`.
+    pub(crate) opa: OpaConfig,
     pub(crate) default_username: String,
     pub(crate) force_default_username: bool,
 }
@@ -83,6 +103,7 @@ pub(crate) fn configure_auth(
 
     // JWT / OIDC
     let mut jwt_providers: Vec<String> = Vec::new();
+    let mut jwt_trusted_issuers: Vec<String> = Vec::new();
     let mut jwt_svid_auth = false;
     let mut ui_oidc = OidcConfig::default();
     let mut auth_verifier = AuthVerifierConfig::default();
@@ -101,6 +122,18 @@ pub(crate) fn configure_auth(
                 .prompt_err()?;
             if provider.trim().is_empty() {
                 break;
+            }
+            // Without this, the server ignores the provider's `roles` / `as_rid` claims: only
+            // an IdP whose administrators control those claims may feed OPA authorization.
+            let trust_claims = Confirm::with_theme(&theme)
+                .with_prompt(
+                    "Trust this provider's `roles` and `as_rid` claims for authorization (OPA)?",
+                )
+                .default(false)
+                .interact()
+                .prompt_err()?;
+            if trust_claims {
+                jwt_trusted_issuers.push(provider_issuer(&provider).to_owned());
             }
             jwt_providers.push(provider);
             let add_more = Confirm::with_theme(&theme)
@@ -276,6 +309,8 @@ pub(crate) fn configure_auth(
         )?;
     }
 
+    let opa = configure_opa(&theme)?;
+
     // Default username
     let default_username: String = Input::with_theme(&theme)
         .with_prompt("Default username (used when no auth method resolves a user)")
@@ -299,16 +334,92 @@ pub(crate) fn configure_auth(
                 Some(jwt_providers)
             },
             jwt_svid_auth,
+            trust_authorization_claims: if jwt_trusted_issuers.is_empty() {
+                None
+            } else {
+                Some(jwt_trusted_issuers)
+            },
         },
         auth_verifier,
+        opa,
         default_username,
         force_default_username,
     })
 }
 
+/// OPA authorization step: enabled → mode → URL. Declining keeps the `disabled` default.
+fn configure_opa(theme: &ColorfulTheme) -> KResult<OpaConfig> {
+    let enable = Confirm::with_theme(theme)
+        .with_prompt(
+            "Delegate authorization to an OPA (Open Policy Agent) sidecar, using the roles and \
+             domain of trusted tokens?",
+        )
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    if !enable {
+        return Ok(OpaConfig::default());
+    }
+    let mode = Select::with_theme(theme)
+        .with_prompt(
+            "OPA mode: exclusive (OPA only) or enforcing (OPA authoritative; Crypto Officers \
+             and HSM objects keep the KMS checks)",
+        )
+        .items(&OPA_MODES)
+        .default(0)
+        .interact()
+        .prompt_err()?;
+    let opa_url: String = Input::with_theme(theme)
+        .with_prompt(
+            "OPA base URL (keep it on loopback or a trusted network, e.g. http://localhost:8181)",
+        )
+        .validate_with(|input: &String| check_opa_url(input))
+        .interact_text()
+        .prompt_err()?;
+    Ok(OpaConfig {
+        opa_url: Some(opa_url.trim().to_owned()),
+        opa_mode: OPA_MODES
+            .get(mode)
+            .copied()
+            .unwrap_or("enforcing")
+            .to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{provider_has_audience, with_audience};
+    use super::{OPA_MODES, check_opa_url, provider_has_audience, provider_issuer, with_audience};
+    use crate::core::opa::OpaMode;
+
+    #[test]
+    fn opa_url_check_accepts_http_urls_only() {
+        assert_eq!(check_opa_url("http://localhost:8181"), Ok(()));
+        assert_eq!(check_opa_url(" https://opa.example.org:8181/ "), Ok(()));
+        for bad in ["", "localhost:8181", "ftp://opa.example.org", "not a url"] {
+            assert!(check_opa_url(bad).is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    /// Every offered mode is an active mode the server parses: the wizard can neither write
+    /// a mode the server refuses nor a `disabled` mode alongside a URL.
+    #[test]
+    fn offered_opa_modes_are_active_server_modes() {
+        let modes: Vec<OpaMode> = OPA_MODES
+            .iter()
+            .map(|m| m.parse().expect("valid mode"))
+            .collect();
+        assert_eq!(modes, [OpaMode::Exclusive, OpaMode::Enforcing]);
+    }
+
+    #[test]
+    fn provider_issuer_is_the_trimmed_first_field() {
+        assert_eq!(provider_issuer(" https://issuer "), "https://issuer");
+        assert_eq!(
+            provider_issuer("https://issuer,https://issuer/jwks,aud"),
+            "https://issuer"
+        );
+        assert_ne!(provider_issuer(",https://issuer"), "https://issuer");
+    }
 
     #[test]
     fn detects_missing_audience() {

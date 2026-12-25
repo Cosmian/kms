@@ -140,6 +140,7 @@ pub(super) async fn owner<DB: ObjectsStore + PermissionsStore>(db: &DB) -> DbRes
         symmetric_key.attributes()?.clone(),
         Some(attacker_tags),
         State::Active,
+        String::new(),
     ));
 
     let upsert_err = db

@@ -268,7 +268,7 @@ services:
   #   cargo build -p auth_verifier
   #
   # The binary is mounted from the local build output.
-  # The kms_opa_rbac.toml config declares the five roles that match kms.rego.
+  # The kms_opa_rbac_docker.toml config declares the five roles that match kms.rego.
   #
   # Endpoints:
   #   GET  https://localhost:8443/.well-known/jwks.json — JWKS (the KMS validates tokens against it)
@@ -290,22 +290,15 @@ services:
       # Pre-built binary (build with: cd authentication && cargo build -p auth_verifier)
       - ./authentication/target/debug/auth_verifier:/usr/local/bin/auth_verifier:ro
       # KMS OPA RBAC configuration with roles matching test_configs/opa/kms.rego
-      - ./test_configs/auth_verifier/kms_opa_rbac.toml:/config/kms_opa_rbac.toml:ro
+      - ./test_configs/auth_verifier/kms_opa_rbac_docker.toml:/config/kms_opa_rbac.toml:ro
       # TLS certificates (shared with the authentication submodule test suite)
       - ./authentication/server/src/tests/certificates/ec:/certs:ro
       # Persistent SQLite database (survives container restarts)
       - auth_verifier_data:/data
     environment:
       - RUST_LOG=auth_verifier=info
-    # Override cert paths to absolute paths as seen inside the container
-    command: >
-      /bin/sh -c "
-        sed
-          -e 's|server/src/tests/certificates/ec/|/certs/|g'
-          -e 's|connection_url = \"sqlite:///tmp/kms_opa_rbac_auth.db\"|connection_url = \"sqlite:///data/kms_opa_rbac_auth.db\"|'
-          /config/kms_opa_rbac.toml > /tmp/auth_verifier_runtime.toml &&
-        /usr/local/bin/auth_verifier /tmp/auth_verifier_runtime.toml
-      "
+    # The fixture already uses the container paths (/certs, /data).
+    command: [/usr/local/bin/auth_verifier, /config/kms_opa_rbac.toml]
     healthcheck:
       # debian:bookworm-slim ships no curl, and the test certificate is not valid for
       # `localhost`: probe the TLS port with a plain TCP connect instead of `curl -k`.

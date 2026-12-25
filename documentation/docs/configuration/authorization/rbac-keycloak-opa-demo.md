@@ -86,6 +86,7 @@ The matching server configuration is the complete fixture `test_configs/server/r
 jwt_auth_provider = [
   "https://keycloak.localhost:8443/realms/kms,https://keycloak.localhost:8443/realms/kms/protocol/openid-connect/certs,cosmian-kms",
 ]
+jwt_trust_authorization_claims = ["https://keycloak.localhost:8443/realms/kms"]
 
 [opa]
 opa_url  = "http://opa:8181"
@@ -96,7 +97,7 @@ The second field of `jwt_auth_provider` is the JWKS URI of the realm, `<issuer>/
 
 ## Known limitations
 
-- **Several operations on someone else's key use the native KMS grants, not OPA.** In the current server, a non-owner calling Encrypt or Revoke is not checked by OPA, even in exclusive mode: a caller that the policy would allow but that has no native grant gets `Item_Not_Found`. The server code applies the same native-only check to Decrypt, Sign, SignatureVerify, MAC, MACVerify, Destroy and Rekey, which the demo does not exercise. Get, GetAttributes and Activate are decided by OPA. `verify.sh` therefore checks Encrypt and Revoke against OPA only. Locate is not decided by OPA either: it returns the objects the caller owns or holds a native grant on, so a role-holder does not list the other objects of its domain (a native Crypto Officer, a role this stack does not configure, lists every matching object).
+- **`verify.sh` checks Encrypt and Revoke against OPA only.** The KMS sends them to OPA like Get, GetAttributes and Activate (and so are Decrypt, Sign, SignatureVerify, MAC, MACVerify, Destroy and Rekey), but running them would revoke the shared target keys or need one Active key per caller. Locate is not decided by OPA: it returns the objects the caller owns or holds a native grant on, so a role-holder does not list the other objects of its domain (a native Crypto Officer, a role this stack does not configure, lists every matching object).
 - **UI authorization claims require a trusted identity provider.** The demo opts in to the administrator-controlled roles and domain in the Keycloak UI ID token. An existing UI session keeps its claims until it expires, no later than the ID token; role changes are not immediate.
 - **A user without a domain is denied on every key it does not own.** Its token carries no `as_rid` claim, so the KMS sends OPA an empty `user_domain`, and `same_domain` in `kms.rego` requires both the user domain and the object domain to be non-empty and equal. Such a user, like an object created without a domain, matches no role rule: only the owner of the key and a `SuperAdmin` are allowed. The realm makes the `domain` attribute mandatory when an administrator creates a user; give a `domain` attribute to every user you add to the realm file as well.
 - **Demo security posture.** The public client `kms-demo` uses the password grant, Keycloak runs with its embedded development database and the certificates come from the public test CA. A production deployment uses the authorization code flow, a production database and its own PKI.

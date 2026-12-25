@@ -1344,6 +1344,7 @@ mod tests {
             key,
             attributes,
             HashSet::new(),
+            String::new(),
         ))];
         let result = db.atomic(&owner, &operations).await;
         let err = result.expect_err("atomic Create with uid '*' must fail");
@@ -1367,6 +1368,7 @@ mod tests {
             attributes,
             Some(HashSet::new()),
             State::Active,
+            String::new(),
         ))];
         let result = db.atomic(&owner, &operations).await;
         let err = result.expect_err("atomic Upsert with uid '*' must fail");
@@ -2432,6 +2434,7 @@ mod characterization_tests {
                 k1.clone(),
                 attrs(&k1),
                 HashSet::new(),
+                String::new(),
             )),
             AtomicOperation::Create((
                 "char-a".to_owned(),
@@ -2439,6 +2442,7 @@ mod characterization_tests {
                 k2.clone(),
                 attrs(&k2),
                 HashSet::from(["tag-1".to_owned()]),
+                String::new(),
             )),
         ];
         let ids = db.atomic(&owner, &operations).await.unwrap();
@@ -2470,6 +2474,7 @@ mod characterization_tests {
                         k1.clone(),
                         attrs(&k1),
                         HashSet::new(),
+                        String::new(),
                     )),
                     AtomicOperation::Create((
                         "char-2".to_owned(),
@@ -2477,6 +2482,7 @@ mod characterization_tests {
                         k2.clone(),
                         attrs(&k2),
                         HashSet::new(),
+                        String::new(),
                     )),
                 ],
             )
@@ -2506,6 +2512,7 @@ mod characterization_tests {
                         attrs(&k3),
                         Some(HashSet::new()),
                         State::Active,
+                        String::new(),
                     )),
                     AtomicOperation::Delete("char-2".to_owned()),
                 ],
@@ -2545,6 +2552,7 @@ mod characterization_tests {
                 k.clone(),
                 attrs(&k),
                 HashSet::new(),
+                String::new(),
             )),
         ];
         let err = db.atomic(&owner, &operations).await.unwrap_err();

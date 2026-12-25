@@ -666,6 +666,7 @@ mod tests {
                 jwt_audience: None,
                 jwks: std::sync::Arc::new(jwks),
                 accept_spiffe_subject: false,
+                trust_authorization_claims: false,
             }
         }
         let rotated = std::sync::Arc::new(AtomicBool::new(false));

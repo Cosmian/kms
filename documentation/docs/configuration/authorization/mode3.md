@@ -11,7 +11,7 @@ It still applies in two cases:
 - **HSM-backed objects** must also pass the native KMS permission system (owner, HSM admin or
   explicit grant) after OPA has allowed the request.
 
-Several operations never reach OPA, in Mode 3 as in [Mode 2](mode2.md): Locate, Encrypt, Decrypt, Sign, SignatureVerify, MAC, MACVerify, Revoke, Destroy and Rekey are authorized from the native KMS ownership and grants only (see the second warning below).
+Every operation on an object queries OPA, in Mode 3 as in [Mode 2](mode2.md), including the cryptographic (Encrypt, Decrypt, Sign, SignatureVerify, MAC, MACVerify) and lifecycle (Revoke, Destroy, Rekey) operations. Locate is the exception: it lists the objects the caller owns or holds a native grant on (see the second warning below).
 
 ```toml
 # kms.toml — Mode 3
@@ -54,8 +54,8 @@ over Mode 2 when:
     To restrict access per object, express the rule in the Rego policy (for example with
     `input.is_owner`).
 
-!!! warning "The policy does not control every operation"
-    Locate, Encrypt, Decrypt, Sign, SignatureVerify, MAC, MACVerify, Revoke, Destroy and Rekey on a key owned by someone else are authorized from the native KMS ownership and grants only. OPA is not queried for them: a caller that the policy would allow but that has no native grant is refused (Locate returns it nothing), and a native grant is honored even where the policy would deny. Restrict these operations with native grants, not with the Rego policy.
+!!! warning "Locate is not decided by the policy"
+    Locate returns the objects the caller owns or holds a native grant on, without querying OPA: a role-holder does not list the other objects of its domain, although the policy lets it act on them by identifier.
 
 !!! warning "An activated Crypto Officer is outside the policy"
     An activated Crypto Officer skips OPA on every non-HSM object and is granted every operation on it, **across domains** and whatever the ownership or grants (each use is logged as `CRYPTO_OFFICER_ACCESS` on the `audit` log target). `Locate` returns it every matching object of the database. Keep `crypto_officer.users` small and trusted, since the Rego policy cannot restrict these users.
@@ -65,7 +65,7 @@ over Mode 2 when:
 ## Who decides what
 
 *Native Crypto Officer* means a user listed in `crypto_officer_users`, whether already activated or
-still waiting for the ceremony to complete. The table covers the operations that query OPA: Locate, Encrypt, Decrypt, Sign, SignatureVerify, MAC, MACVerify, Revoke, Destroy and Rekey are decided by the native KMS only (see the warnings above).
+still waiting for the ceremony to complete. The table covers every operation but Locate (see the warnings above).
 
 | Caller | Object | Decided by |
 | ------ | ------ | ---------- |
@@ -78,7 +78,7 @@ still waiting for the ceremony to complete. The table covers the operations that
 
 ## Sequence diagram
 
-The diagrams of this page describe the operations that query OPA, not Locate, Encrypt, Decrypt, Sign, SignatureVerify, MAC, MACVerify, Revoke, Destroy and Rekey.
+The diagrams of this page describe every operation but Locate.
 
 ![Mode 3 request: OPA decides, then the native KMS check for HSM-backed objects](diagrams/mode3_request-flow.svg)
 
@@ -107,7 +107,7 @@ The ceremony super-admin (the activated Crypto Officer of the XOR split-key [key
 
 ## Interaction scenarios
 
-*Other caller* means anyone who is not a native Crypto Officer. All rows but the last one describe operations that query OPA.
+*Other caller* means anyone who is not a native Crypto Officer. All rows but the last one describe operations that query OPA, which is every operation but Locate.
 
 | Caller and object | OPA decision | Native KMS decision | Final result | Explanation |
 | ----------------- | :----------: | :-----------------: | :----------: | ----------- |
@@ -120,7 +120,7 @@ The ceremony super-admin (the activated Crypto Officer of the XOR split-key [key
 | Any caller, HSM-backed object | Allow | Allow (owner, HSM admin or grant) | **Granted** | Both must allow |
 | Any caller, HSM-backed object | Allow | Deny | **Denied** | The native KMS check vetoes the OPA allow |
 | Any caller, HSM-backed object | Deny | *(not evaluated)* | **Denied** | OPA veto |
-| Any caller, Locate, Encrypt, Decrypt, Sign, SignatureVerify, MAC, MACVerify, Revoke, Destroy or Rekey | *(not queried)* | Allow (owner or explicit grant) or deny | **Native decision** | The policy cannot allow or deny these operations |
+| Any caller, Locate | *(not queried)* | Owned or granted objects only | **Native decision** | The policy cannot widen or narrow the list |
 
 ---
 
@@ -153,17 +153,16 @@ An `activate` grant on `key-123` would not change the result, because a grant ne
 denial. Carol would need the `CryptoOfficer` role (`activate` belongs to `crypto_officer_ops` in the
 reference policy), or the policy would have to be extended.
 
-Alice destroys `key-123`, or encrypts with it:
+Alice destroys `key-123`, then tries to encrypt with another key of Bob:
 
 ```text
-OPA:        not queried (Destroy and Encrypt are authorized from the native KMS only)
-Native KMS: Alice is not the owner, holds no grant and is not a native Crypto Officer → Deny ✗
-Final:      Denied
+Destroy:  OPA: CryptoOfficer + same domain + "destroy" in crypto_officer_ops → Allow ✓ → Granted
+Encrypt:  OPA: "encrypt" is not in crypto_officer_ops → Deny ✗ → Denied
 ```
 
-The policy would allow Alice to destroy `key-123` (`destroy` is in `crypto_officer_ops`), but it is not
-asked, so the request is still refused. Conversely, an `encrypt` grant on `key-123` would let Alice
-encrypt with it although the policy does not allow `encrypt` for her role.
+Cryptographic and lifecycle operations follow the policy like the others: an `encrypt` grant on Bob's
+key would not let Alice encrypt with it, and Bob himself encrypts with his keys through the owner
+rule of the policy.
 
 ---
 
@@ -171,13 +170,13 @@ encrypt with it although the policy does not allow `encrypt` for her role.
 
 | Aspect | Mode 2 (Exclusive) | Mode 3 (Enforcing) |
 | ------ | :----------------: | :----------------: |
-| OPA consulted | Yes, except for Locate, Encrypt, Decrypt, Sign, SignatureVerify, MAC, MACVerify, Revoke, Destroy and Rekey | Yes, except for the same operations and for native Crypto Officers on non-HSM objects |
+| OPA consulted | Yes, except for Locate | Yes, except for Locate and for native Crypto Officers on non-HSM objects |
 | OPA deny = final deny | Yes | Yes |
 | OPA allow sufficient | Yes | Yes, except on HSM-backed objects |
 | Native KMS consulted | No | Only for native Crypto Officers (non-HSM objects) and HSM-backed objects |
 | Native KMS can veto an OPA allow | N/A | Only on HSM-backed objects |
-| Ceremony super-admin | Active only for the operations that never reach OPA | Active (native Crypto Officers skip OPA) |
-| Per-object grants used | Only for the operations that never reach OPA | Only for those operations, native Crypto Officers and HSM-backed objects |
+| Ceremony super-admin | Active only for Locate | Active (native Crypto Officers skip OPA) |
+| Per-object grants used | Only for Locate | Only for Locate, native Crypto Officers and HSM-backed objects |
 | HSM admin bypass | No | **Yes** (HSM-backed objects, after OPA allows) |
 
 ---

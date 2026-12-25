@@ -6,7 +6,8 @@ use tempfile::TempDir;
 use self::{
     database_tests::{crud, get_or_insert_parameter, tx_and_list, upsert},
     domain_migration_test::{
-        mysql_domain_column_upgrade, pgsql_domain_column_upgrade, sqlite_domain_column_upgrade,
+        atomic_operations_stamp_domain, mysql_domain_column_upgrade, pgsql_domain_column_upgrade,
+        sqlite_domain_column_upgrade,
     },
     find_attributes_test::find_attributes,
     json_access_test::json_access,
@@ -141,6 +142,7 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     Box::pin(test_issue_940()).await?;
     test_protected_parameters().await?;
     Box::pin(json_access(&get_redis_with_findex().await?)).await?;
+    atomic_operations_stamp_domain(&get_redis_with_findex().await?).await?;
     Box::pin(find_attributes(&get_redis_with_findex().await?)).await?;
     locate_index(&get_redis_with_findex().await?).await?;
     locate_each_attribute(&get_redis_with_findex().await?).await?;
@@ -215,6 +217,7 @@ pub(crate) async fn test_db_sqlite() -> DbResult<()> {
         std::fs::remove_file(&db_file)?;
     }
     Box::pin(json_access(&get_sqlite(&db_file).await?)).await?;
+    atomic_operations_stamp_domain(&get_sqlite(&db_file).await?).await?;
     Box::pin(find_attributes(&get_sqlite(&db_file).await?)).await?;
     locate_index(&get_sqlite(&db_file).await?).await?;
     locate_each_attribute(&get_sqlite(&db_file).await?).await?;
@@ -307,6 +310,7 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     // This drops a column in the shared test database, so run before the other DB tests.
     pgsql_domain_column_upgrade(pgsql_url()).await?;
     Box::pin(json_access(&get_pgsql().await?)).await?;
+    atomic_operations_stamp_domain(&get_pgsql().await?).await?;
     Box::pin(find_attributes(&get_pgsql().await?)).await?;
     locate_index(&get_pgsql().await?).await?;
     locate_each_attribute(&get_pgsql().await?).await?;
@@ -902,6 +906,7 @@ pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
             key_obj.clone(),
             attrs.clone(),
             HashSet::new(),
+            String::new(),
         ))],
     )
     .await?;
@@ -1271,6 +1276,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
                     key_obj.clone(),
                     Attributes::default(),
                     HashSet::new(),
+                    String::new(),
                 ))],
             )
             .await?;
@@ -1676,6 +1682,7 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
     // This drops a column in the shared test database, so run before the other DB tests.
     mysql_domain_column_upgrade(mysql_url()).await?;
     Box::pin(json_access(&get_mysql().await?)).await?;
+    atomic_operations_stamp_domain(&get_mysql().await?).await?;
     Box::pin(find_attributes(&get_mysql().await?)).await?;
     locate_index(&get_mysql().await?).await?;
     locate_each_attribute(&get_mysql().await?).await?;
@@ -1801,6 +1808,7 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
                     key_obj.clone(),
                     Attributes::default(),
                     HashSet::new(),
+                    String::new(),
                 ))],
             )
             .await?;

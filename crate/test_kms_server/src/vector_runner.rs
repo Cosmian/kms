@@ -2596,6 +2596,9 @@ ObjectType = "SymmetricKey"
                             cfg.idp_auth.jwt_auth_provider = Some(vec![format!(
                                 "cosmian-auth-test,{auth_url_c}/.well-known/jwks.json"
                             )]);
+                            // The OPA roles and domain come from this issuer's tokens.
+                            cfg.idp_auth.trust_authorization_claims =
+                                Some(vec!["cosmian-auth-test".to_owned()]);
                             // Disable Google CSE: auth/plain.toml enables it, but server
                             // startup tries to create the CSE RSA key as the default user
                             // who has no OPA roles → denied in enforcing/exclusive mode.
@@ -2765,6 +2768,28 @@ ObjectType = "SymmetricKey"
             ));
         };
         run_test_vector_with_context("test_vectors/opa/mode_exclusive_user_role_denied", ctx).await
+    }
+
+    /// OPA positive: a `User`-role JWT encrypts with a same-domain key it neither owns nor
+    /// holds a grant on. Cryptographic operations are decided by OPA (`encrypt` ∈ `user_ops`),
+    /// not by the native ownership and grants.
+    ///
+    /// Requires `KMS_OPA_URL` + `KMS_AUTH_SERVER_URL`; JWT env vars are provisioned by
+    /// `mise test:opa_rbac` / `provision_opa_users.sh`.
+    #[tokio::test]
+    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    async fn test_vec_opa_mode_exclusive_user_encrypt_allowed() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        let Some(ctx) =
+            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED, "exclusive").await?
+        else {
+            return Err(KmsClientError::Default(
+                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
+                    .to_owned(),
+            ));
+        };
+        run_test_vector_with_context("test_vectors/opa/mode_exclusive_user_encrypt_allowed", ctx)
+            .await
     }
 
     /// OPA negative: cross-domain isolation — `CryptoOfficer` in domain `kms-opa-other`

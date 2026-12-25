@@ -12,6 +12,24 @@ source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/nix_helpers.sh"
 kms_init_env "${usage_variant:-non-fips}" "${usage_link:-static}"
 setup_test_logging
+
+# ── Build auth_verifier BEFORE entering the nix shell (Phase 3) ──────────────
+# The authentication submodule requires a newer rustc than the KMS nix shell
+# provides: build it with the host toolchain, as test:ui:auth does. ensure_nix_shell
+# re-execs this script inside the nix shell, so this block only runs on the host.
+# Without the submodule, test_opa_rbac.sh skips Phase 3 with a warning.
+if [ "${IN_NIX_SHELL:-0}" != "1" ]; then
+  AUTH_VERIFIER_REPO="$(get_repo_root)/authentication"
+  if [ -f "${AUTH_VERIFIER_REPO}/Cargo.toml" ]; then
+    echo "==> Building auth_verifier (host toolchain) …"
+    # A failed build is not fatal: test_opa_rbac.sh then reports Phase 3 as skipped.
+    (
+      cd "${AUTH_VERIFIER_REPO}"
+      cargo build -p auth_verifier
+    ) || echo "WARNING: auth_verifier host build failed; Phase 3 will be skipped" >&2
+  fi
+fi
+
 ensure_nix_shell
 
 print_header "Running OPA RBAC end-to-end tests (${VARIANT_NAME})"

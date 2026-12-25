@@ -73,6 +73,7 @@ pub(crate) mod issue_940_repro {
             object.attributes()?.clone(),
             tags,
             State::PreActive,
+            String::new(),
         )))
     }
 
@@ -235,6 +236,7 @@ pub(crate) mod issue_940_repro {
                     object.clone(),
                     object.attributes()?.clone(),
                     HashSet::new(),
+                    String::new(),
                 )),
             ])
         };
@@ -298,6 +300,7 @@ pub(crate) mod issue_940_repro {
                 object.clone(),
                 object.attributes()?.clone(),
                 HashSet::from([format!("tag-{uid}")]),
+                String::new(),
             )))
         };
         store.atomic(&owner, &[create()?]).await?;
@@ -318,6 +321,7 @@ pub(crate) mod issue_940_repro {
                 object.clone(),
                 object.attributes()?.clone(),
                 HashSet::new(),
+                String::new(),
             )),
         ];
         let error = store
@@ -396,6 +400,7 @@ pub(crate) mod issue_940_repro {
                     object.clone(),
                     object.attributes()?.clone(),
                     HashSet::new(),
+                    String::new(),
                 )),
                 AtomicOperation::Delete(uid.clone()),
             ])

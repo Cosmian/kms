@@ -10,14 +10,17 @@
 
 use std::{collections::HashSet, path::Path};
 
-use cosmian_kmip::kmip_2_1::{
-    extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
-    kmip_types::CryptographicAlgorithm, requests::create_symmetric_key_kmip_object,
+use cosmian_kmip::{
+    kmip_0::kmip_types::State,
+    kmip_2_1::{
+        extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+        kmip_types::CryptographicAlgorithm, requests::create_symmetric_key_kmip_object,
+    },
 };
 use cosmian_kms_crypto::{
     crypto::KmsRng, reexport::cosmian_crypto_core::reexport::rand_core::RngCore,
 };
-use cosmian_kms_interfaces::{ObjectsStore, UserId};
+use cosmian_kms_interfaces::{AtomicOperation, ObjectsStore, UserId};
 use cosmian_logger::reexport::tracing;
 use mysql_async::prelude::Queryable;
 use uuid::Uuid;
@@ -77,6 +80,83 @@ async fn check_upgraded<DB: ObjectsStore>(db: &DB, legacy_uid: &str) -> DbResult
         return Err(DbError::ServerError(format!(
             "domain 'tenant_a' was not persisted, got '{}'",
             stamped.domain()
+        )));
+    }
+    Ok(())
+}
+
+/// Domain stored for `uid`.
+async fn stored_domain<DB: ObjectsStore>(db: &DB, uid: &str) -> DbResult<String> {
+    Ok(db
+        .retrieve(uid)
+        .await?
+        .ok_or_else(|| DbError::ServerError(format!("object {uid} not found")))?
+        .domain()
+        .to_owned())
+}
+
+/// S6: objects created through `atomic()` batches (`CreateKeyPair`, `Import`, `Certify`, `Rekey`…)
+/// carry the domain of their `AtomicOperation`, and an `Upsert` of an existing object keeps
+/// the domain it was stored with (an upsert never moves an object to another domain).
+pub(super) async fn atomic_operations_stamp_domain<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    let owner = UserId::from(OWNER);
+    let template = store_key(db, "").await?;
+    let template = db
+        .retrieve(&template)
+        .await?
+        .ok_or_else(|| DbError::ServerError("template key not found".to_owned()))?;
+    let object = template.object().clone();
+    let attributes = template.attributes().clone();
+    let (created, upserted) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    db.atomic(
+        &owner,
+        &[
+            AtomicOperation::Create((
+                created.clone(),
+                owner.clone(),
+                object.clone(),
+                attributes.clone(),
+                HashSet::new(),
+                "tenant_a".to_owned(),
+            )),
+            AtomicOperation::Upsert((
+                upserted.clone(),
+                object.clone(),
+                attributes.clone(),
+                None,
+                State::Active,
+                "tenant_a".to_owned(),
+            )),
+        ],
+    )
+    .await?;
+    for (uid, step) in [
+        (&created, "atomic Create"),
+        (&upserted, "atomic Upsert (new row)"),
+    ] {
+        let domain = stored_domain(db, uid).await?;
+        if domain != "tenant_a" {
+            return Err(DbError::ServerError(format!(
+                "{step}: domain 'tenant_a' was not persisted, got '{domain}'"
+            )));
+        }
+    }
+    db.atomic(
+        &owner,
+        &[AtomicOperation::Upsert((
+            upserted.clone(),
+            object,
+            attributes,
+            None,
+            State::Active,
+            "tenant_b".to_owned(),
+        ))],
+    )
+    .await?;
+    let domain = stored_domain(db, &upserted).await?;
+    if domain != "tenant_a" {
+        return Err(DbError::ServerError(format!(
+            "an upsert of an existing object must keep its domain 'tenant_a', got '{domain}'"
         )));
     }
     Ok(())

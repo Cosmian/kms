@@ -1219,7 +1219,7 @@ impl ObjectsStore for PgPool {
             let mut uids = Vec::with_capacity(operations.len());
             for op in operations {
                 match op {
-                    AtomicOperation::Create((uid, owner, object, attributes, tags)) => {
+                    AtomicOperation::Create((uid, owner, object, attributes, tags, domain)) => {
                         // inline create within same transaction
                         let object_json = serde_json::to_string(object).map_err(DbError::from)?;
                         let attrs_param = Json(attributes);
@@ -1233,7 +1233,6 @@ impl ObjectsStore for PgPool {
                             .await
                             .map_err(DbError::from)?;
                         let owner_s: &str = owner;
-                        let domain = "";
                         tx.execute(
                             &stmt,
                             &[
@@ -1395,7 +1394,7 @@ impl ObjectsStore for PgPool {
                         insert_state_event(tx, uid, *state).await?;
                         uids.push(uid.clone());
                     }
-                    AtomicOperation::Upsert((uid, object, attributes, tags, state)) => {
+                    AtomicOperation::Upsert((uid, object, attributes, tags, state, domain)) => {
                         let object_json = serde_json::to_string(object).map_err(DbError::from)?;
                         let attrs_param = Json(attributes);
                         let wrapping_key_id = object.wrapping_key_uid();
@@ -1415,6 +1414,7 @@ impl ObjectsStore for PgPool {
                                     &st,
                                     &user,
                                     &wrapping_key_id,
+                                    &domain,
                                 ],
                             )
                             .await

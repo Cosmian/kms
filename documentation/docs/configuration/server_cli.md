@@ -497,6 +497,25 @@ Options:
 
           [env: KMS_JWT_SVID_AUTH=]
 
+      --jwt-trust-authorization-claims <JWT_TRUST_AUTHORIZATION_CLAIMS>
+          Issuers trusted to assign OPA roles and object domains.
+
+          The `roles` and `as_rid` claims of a bearer JWT become the caller's OPA roles and
+          object domain only when the token was validated by a `--jwt-auth-provider` whose
+          issuer URI (first field of its configuration) is listed here. Tokens from any other
+          issuer still authenticate, but with no roles and no domain.
+
+          Not set by default: a generic identity provider often lets users or tenant admins
+          set arbitrary claims, which would let them grant themselves roles. Each value must
+          equal the issuer URI of a configured `--jwt-auth-provider`, otherwise the server
+          refuses to start.
+
+          Example: --jwt-trust-authorization-claims="https://auth.example.com"
+
+          This argument can be repeated or given as a comma-separated list.
+
+          [env: KMS_JWT_TRUST_AUTHORIZATION_CLAIMS=]
+
       --enable
           Disable the embedded web UI. When set to false, the UI HTML assets are not served and all `/ui/` routes return 404
 

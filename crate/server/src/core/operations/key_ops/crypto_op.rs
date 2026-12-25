@@ -48,6 +48,7 @@ use time::OffsetDateTime;
 use crate::{
     core::{
         KMS,
+        opa::OpaMode,
         operations::{
             algorithm_policy::enforce_kmip_algorithm_policy_for_retrieved_key,
             digest::digest,
@@ -55,7 +56,7 @@ use crate::{
             rekey::versioned_update_op,
         },
         otel_metrics::outcome_label,
-        retrieve_object_utils::ensure_not_reserved_for_tsa,
+        retrieve_object_utils::{ensure_not_reserved_for_tsa, user_has_permission},
         uid_utils::{
             KeysetVersion, ObjectHandle, as_keyset_ref, parse_keyset_identifier,
             resolve_keyset_to_single_uid, resolve_uids, walk_keyset_chain,
@@ -828,12 +829,22 @@ impl KMS {
     /// [`Self::is_owm_authorized_with_get_wildcard`]: it reads the owner from the
     /// in-memory object and avoids the extra `is_object_owned_by` database
     /// round-trip performed here.
+    ///
+    /// When OPA is active, the object is loaded and the decision delegated to
+    /// [`user_has_permission`], so that ownership or a grant cannot bypass the OPA
+    /// policy; an object absent from the database is denied.
     pub(crate) async fn is_user_authorized_with_get_wildcard(
         &self,
         uid: &str,
         user: &UserId,
         operation: KmipOperation,
     ) -> KResult<bool> {
+        if self.opa_mode() != OpaMode::Disabled {
+            return match self.database.retrieve_object_arc(uid).await? {
+                Some(owm) => user_has_permission(user, Some(&*owm), &operation, self).await,
+                None => Ok(false),
+            };
+        }
         if self.database.is_object_owned_by(uid, user).await? {
             return Ok(true);
         }
@@ -846,12 +857,18 @@ impl KMS {
     /// from the object cache), so the ownership check costs no database query.
     /// Non-owners fall back to the granted-operation lookup. This removes one
     /// database round-trip per cryptographic operation on the owner hot-path.
+    ///
+    /// When OPA is active, the decision is delegated to [`user_has_permission`], so
+    /// that ownership or a grant cannot bypass the OPA policy.
     pub(crate) async fn is_owm_authorized_with_get_wildcard(
         &self,
         owm: &ObjectWithMetadata,
         user: &UserId,
         operation: KmipOperation,
     ) -> KResult<bool> {
+        if self.opa_mode() != OpaMode::Disabled {
+            return user_has_permission(user, Some(owm), &operation, self).await;
+        }
         if owm.owner() == user {
             return Ok(true);
         }

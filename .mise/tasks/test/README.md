@@ -3052,7 +3052,7 @@ sequenceDiagram
 
 ### `test:opa_rbac`
 
-**Description:** OPA RBAC end-to-end tests (non-FIPS by default; Docker required). `.mise/scripts/test/test_opa_rbac.sh` starts an OPA container loading `test_configs/opa/kms.rego`, provisions the Authentication Verifier users and realms with `test_configs/auth_verifier/provision_opa_users.sh`, then runs the `test_vectors/opa/*` vectors (hand-written tests in `crate/test_kms_server/src/vector_runner.rs`, `custom_test = true`) and the policy checks that pin the `kms.rego` rules.
+**Description:** OPA RBAC end-to-end tests (non-FIPS by default; Docker required). The task first builds `auth_verifier` from the `authentication` submodule with the host toolchain, before entering the nix shell, whose rustc is older than the one the submodule needs. `.mise/scripts/test/test_opa_rbac.sh` starts an OPA container loading `test_configs/opa/kms.rego` and runs the policy checks that pin its rules (Phase 1), starts a KMS from the fixture `test_configs/server/rbac/opa_rbac_integration.toml` and checks KMIP requests against OPA (Phase 2), then starts the Authentication Verifier from the fixture `test_configs/auth_verifier/opa_rbac_integration.toml`, provisions its users and realms with `test_configs/auth_verifier/provision_opa_users.sh` and runs the `test_vectors/opa/*` vectors (hand-written tests in `crate/test_kms_server/src/vector_runner.rs`, `custom_test = true`) (Phase 3). Phase 3 is skipped with a warning when the `auth_verifier` binary cannot be built.
 
 ---
 

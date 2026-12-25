@@ -185,7 +185,7 @@ While the ceremony is active, the CryptoOfficer can manage all keys in the KMS:
 ![An active CryptoOfficer gets and locates keys owned by another user](diagrams/key_ceremony_active-use.svg)
 
 !!! warning "An active CryptoOfficer is outside the OPA policy"
-    An active CryptoOfficer is granted every operation on every non-HSM object, **across domains**, and `Locate` returns every matching object of the database. With OPA in `enforcing` mode the Rego policy cannot restrict these users (see [Mode 3](mode3.md)), and the operations that never reach OPA are always checked natively. Each use is logged as `CRYPTO_OFFICER_ACCESS` on the `audit` log target, so monitor it and keep `crypto_officer_users` small and trusted.
+    An active CryptoOfficer is granted every operation on every non-HSM object, **across domains**, and `Locate` returns every matching object of the database. With OPA in `enforcing` mode the Rego policy cannot restrict these users (see [Mode 3](mode3.md)), and Locate, which never reaches OPA, is always checked natively. Each use is logged as `CRYPTO_OFFICER_ACCESS` on the `audit` log target, so monitor it and keep `crypto_officer_users` small and trusted.
 
 ### Phase 4: Revocation
 

@@ -42,11 +42,13 @@ tls_key_file  = "test_data/certificates/client_server/server/keycloak.localhost.
 # serve /.well-known/jwks.json. The last item is the required `aud` claim,
 # added to access tokens by the audience mapper of the realm.
 # The KMS reads the flat `roles` and `as_rid` claims and uses `email` as the
-# user identity.
+# user identity. It uses `roles` and `as_rid` only from the issuers listed in
+# `jwt_trust_authorization_claims`: the demo realm lets only administrators set them.
 [idp_auth]
 jwt_auth_provider = [
   "https://keycloak.localhost:8443/realms/kms,https://keycloak.localhost:8443/realms/kms/protocol/openid-connect/certs,cosmian-kms",
 ]
+jwt_trust_authorization_claims = ["https://keycloak.localhost:8443/realms/kms"]
 
 # OPA evaluates test_configs/opa/kms.rego for the operations routed through it.
 # `opa` is the Compose service name; patch it to http://127.0.0.1:8181 on a host.

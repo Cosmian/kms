@@ -36,7 +36,7 @@ use uuid::Uuid;
 use crate::middlewares::UserId;
 use crate::{
     config::ServerParams,
-    core::{KMS, uid_utils::ObjectHandle, wrapping::wrap_and_cache},
+    core::{KMS, opa::request_domain, uid_utils::ObjectHandle, wrapping::wrap_and_cache},
     error::KmsError,
     kms_bail,
     result::KResult,
@@ -264,6 +264,7 @@ pub(crate) async fn create_key_pair_with_system_tags(
             private_key,
             private_key_attributes,
             private_key_tags,
+            request_domain(),
         )),
         AtomicOperation::Create((
             pk_uid.clone(),
@@ -271,6 +272,7 @@ pub(crate) async fn create_key_pair_with_system_tags(
             public_key,
             public_key_attributes,
             public_key_tags,
+            request_domain(),
         )),
     ];
     kms.constraints.check_new_objects(&operations)?;
@@ -850,6 +852,51 @@ mod tests {
                 Some(Some(4)),
                 "{uid}"
             );
+        }
+        Ok(())
+    }
+
+    /// S6: both keys of a pair are stamped with the caller's OPA domain (they are created in
+    /// one `atomic()` batch, not through `ObjectsStore::create`), and a caller without a
+    /// domain stamps none.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "tests: a panic is the failure signal"
+    )]
+    async fn key_pair_is_stamped_with_the_caller_domain() -> KResult<()> {
+        use crate::core::opa::{OPA_USER_CONTEXT, OpaUserContext};
+
+        let kms = test_kms().await?;
+        let user = UserId::from("user");
+        for (domain, expected) in [(Some("acme".to_owned()), "acme"), (None, "")] {
+            let request = create_ec_key_pair_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                EMPTY_TAGS,
+                RecommendedCurve::P256,
+                EcKeyUsage::SignAndKeyAgreement,
+                false,
+                None,
+            )?;
+            let context = OpaUserContext {
+                roles: Vec::new(),
+                domain,
+            };
+            let pair = OPA_USER_CONTEXT
+                .scope(context, kms.create_key_pair(request, &user))
+                .await?;
+            for uid in [
+                pair.private_key_unique_identifier,
+                pair.public_key_unique_identifier,
+            ] {
+                let stored = kms
+                    .database
+                    .retrieve_object(&uid.to_string())
+                    .await?
+                    .ok_or_else(|| KmsError::ItemNotFound(uid.to_string()))?;
+                assert_eq!(stored.domain(), expected, "{uid}");
+            }
         }
         Ok(())
     }

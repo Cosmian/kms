@@ -182,6 +182,7 @@ async fn seed(db: &Database, n: usize, extra_attrs: usize) {
                     object,
                     attributes,
                     tags,
+                    String::new(),
                 ))
             })
             .collect();

@@ -11,9 +11,9 @@
 #
 # In `exclusive` mode OPA is the only authority: an allowed non-owner access can
 # only come from the policy in test_configs/opa/kms.rego. Create, Get, GetAttributes
-# and Activate are checked end to end. Encrypt and Revoke on a key owned by someone
-# else are authorized by the native KMS grants, not by OPA, so they are only checked
-# against OPA (section 4).
+# and Activate are checked end to end. Encrypt and Revoke are decided by OPA too, but
+# they would change the state of the shared target keys (Revoke) or need a dedicated
+# Active key per caller (Encrypt), so they are only checked against OPA (section 4).
 #
 # Usage:        ./verify.sh          (after `docker compose up -d --wait`)
 # Requires:     bash 4+, curl, jq, base64
@@ -334,7 +334,7 @@ printf '  %-38s' "officer@acme.com Encrypt (own key)"
 run_case officer@acme.com Encrypt "$KEY_BY_OFFICER" acme.com true
 echo " (Encrypt is not in the CryptoOfficer role: only ownership allows it)"
 
-section "4. Policy only (OPA queried directly): the KMS authorizes these on keys of others with native grants"
+section "4. Policy only (OPA queried directly): decided by OPA too, not run so the shared keys keep their state"
 printf '  %-38s' USER
 printf '%-15s' "${POLICY_ONLY_OPERATIONS[@]}"
 echo

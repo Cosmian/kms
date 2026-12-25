@@ -480,6 +480,12 @@ async fn opa_decision(
 
 /// Check if a user has permission to perform an operation on an object.
 ///
+/// When OPA is active, this is the single OPA gate: the crypto and lifecycle gates
+/// (`KMS::is_owm_authorized_with_get_wildcard`, `KMS::is_user_authorized_with_get_wildcard`,
+/// `KMS::user_can_perform_operation`) delegate here, so Encrypt, Decrypt, Sign, Destroy,
+/// Revoke, etc. are covered too. The KMS permission logic below must therefore never call
+/// those gates (it would recurse).
+///
 /// When OPA is configured, its mode decides which checks run:
 ///  * `disabled`: only the KMS permission logic below runs.
 ///  * `exclusive`: OPA alone decides; the KMS permission logic is skipped.
@@ -510,13 +516,8 @@ pub(crate) async fn user_has_permission(
     kms: &KMS,
 ) -> KResult<bool> {
     // ── OPA evaluation (Phase 8, Step 20) ───────────────────────────────────
-    if let Some(ref opa_client) = kms.opa_client {
-        let mode = kms
-            .params
-            .opa_params
-            .as_ref()
-            .map_or(OpaMode::Disabled, |p| p.mode);
-
+    if let Some(opa_client) = &kms.opa_client {
+        let mode = kms.opa_mode();
         match mode {
             OpaMode::Disabled => { /* fall through to legacy logic */ }
             OpaMode::Exclusive => {

@@ -284,6 +284,8 @@ assert_opa "CryptoOfficer can destroy in own domain" "true" \
   "$(opa_input "co@acme.com" "acme.com" '["CryptoOfficer"]' "destroy" "uid-1" "acme.com" "false")"
 assert_opa "CryptoOfficer denied in other domain" "false" \
   "$(opa_input "co@acme.com" "acme.com" '["CryptoOfficer"]' "create" "*" "other.com" "false")"
+assert_opa "CryptoOfficer can certify in own domain" "true" \
+  "$(opa_input "co@acme.com" "acme.com" '["CryptoOfficer"]' "certify" "uid-1" "acme.com" "false")"
 assert_opa "CryptoOfficer denied encrypt (User-only op)" "false" \
   "$(opa_input "co@acme.com" "acme.com" '["CryptoOfficer"]' "encrypt" "*" "acme.com" "false")"
 
@@ -301,6 +303,9 @@ assert_opa "Auditor denied get (key material)" "false" \
   "$(opa_input "au@acme.com" "acme.com" '["Auditor"]' "get" "uid-1" "acme.com" "false")"
 assert_opa "Auditor can locate in own domain" "true" \
   "$(opa_input "au@acme.com" "acme.com" '["Auditor"]' "locate" "*" "acme.com" "false")"
+# The KMS sends `mac` for both MAC and MACVerify: computing tags is a key use, not metadata.
+assert_opa "Auditor denied mac" "false" \
+  "$(opa_input "au@acme.com" "acme.com" '["Auditor"]' "mac" "uid-1" "acme.com" "false")"
 
 # User — crypto-use only, no lifecycle
 assert_opa "User can encrypt in own domain" "true" \
@@ -310,6 +315,8 @@ assert_opa "User can decrypt in own domain" "true" \
 # KmipOperation's Display string for the KMIP Signature Verify operation.
 assert_opa "User can signature_verify in own domain" "true" \
   "$(opa_input "u@acme.com" "acme.com" '["User"]' "signature_verify" "uid-1" "acme.com" "false")"
+assert_opa "User can mac (MAC and MACVerify) in own domain" "true" \
+  "$(opa_input "u@acme.com" "acme.com" '["User"]' "mac" "uid-1" "acme.com" "false")"
 assert_opa "User denied create" "false" \
   "$(opa_input "u@acme.com" "acme.com" '["User"]' "create" "*" "acme.com" "false")"
 assert_opa "User denied destroy" "false" \
@@ -386,26 +393,11 @@ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc \
 SQLITE_PATH="$(mktemp -d -t kms-opa-rbac-XXXXXX)"
 KMS_CONF_PATH="$(mktemp -t kms-opa-rbac-conf-XXXXXX.toml)"
 
-# jwt_auth_provider format: "issuer,jwks_uri,audience1,audience2"
-# With --features insecure, jwt signature and expiry are not verified.
-# Any non-empty issuer value works; the JWKS URI is never fetched.
-cat >"${KMS_CONF_PATH}" <<EOF
-[http]
-hostname = "127.0.0.1"
-port = ${KMS_PORT}
-
-[db]
-database_type = "sqlite"
-sqlite_path = "${SQLITE_PATH}"
-clear_database = true
-
-[opa]
-opa_url = "${OPA_URL}"
-opa_mode = "enforcing"
-
-[idp_auth]
-jwt_auth_provider = ["test,http://127.0.0.1:1/jwks-not-fetched-in-insecure-mode"]
-EOF
+# Complete fixture copied to a temp file; only the per-run values are substituted.
+cp "${REPO_ROOT}/test_configs/server/rbac/opa_rbac_integration.toml" "${KMS_CONF_PATH}"
+set_toml_value "${KMS_CONF_PATH}" port "${KMS_PORT}"
+set_toml_value "${KMS_CONF_PATH}" sqlite_path "\"${SQLITE_PATH}\""
+set_toml_value "${KMS_CONF_PATH}" opa_url "\"${OPA_URL}\""
 
 echo "==> Starting KMS (enforcing OPA mode)..."
 # shellcheck disable=SC2068
@@ -581,32 +573,11 @@ if [[ "${PHASE3_SKIPPED:-false}" != "true" ]]; then
   AUTH_DB_DIR=$(mktemp -d -t kms-opa-auth-db-XXXXXX)
   CA_CERT="${REPO_ROOT}/authentication/server/src/tests/certificates/ec/auth.ca.pem"
 
-  # Write a minimal auth verifier config (dev mode, ephemeral SQLite).
-  cat >"${AUTH_VERIFIER_CONF}" <<EOF
-host_name = "127.0.0.1"
-host_port = ${AUTH_SERVER_PORT}
-roles = ["SuperAdmin","DomainAdmin","CryptoOfficer","Auditor","User"]
-admin_ui_path = "admin-ui/dist"
-
-[log]
-level = "error"
-
-[tls_params]
-server_private_key = "server/src/tests/certificates/ec/auth.server.key.pem"
-server_certificate = "server/src/tests/certificates/ec/auth.server.cert.pem"
-server_ca_chain    = "server/src/tests/certificates/ec/auth.ca.pem"
-
-[session_jwt_params]
-jwt_ec_private_key = "server/src/tests/certificates/ec/auth.server.key.pem"
-jwt_ec_public_key  = "server/src/tests/certificates/ec/auth.server.cert.pem"
-
-[database_params]
-auto_init_schema = true
-backend = "sqlite"
-connection_url = "sqlite://${AUTH_DB_DIR}/auth.db"
-
-allowed_origins = ["${KMS_URL}"]
-EOF
+  # Complete fixture copied to a temp file; only the per-run values are substituted.
+  cp "${REPO_ROOT}/test_configs/auth_verifier/opa_rbac_integration.toml" "${AUTH_VERIFIER_CONF}"
+  set_toml_value "${AUTH_VERIFIER_CONF}" host_port "${AUTH_SERVER_PORT}"
+  set_toml_value "${AUTH_VERIFIER_CONF}" connection_url "\"sqlite://${AUTH_DB_DIR}/auth.db\""
+  set_toml_value "${AUTH_VERIFIER_CONF}" allowed_origins "[\"${KMS_URL}\"]"
 
   # ── Start auth verifier ───────────────────────────────────────────────────
   echo "==> Starting auth verifier on port ${AUTH_SERVER_PORT}..."

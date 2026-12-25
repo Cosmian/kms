@@ -324,6 +324,7 @@ impl KMS {
                             old_owm.object().clone(),
                             fresh_attributes(old_attrs),
                             HashSet::new(),
+                            old_owm.domain().to_owned(),
                         )),
                         AtomicOperation::Create((
                             new_pk_uid.clone(),
@@ -331,6 +332,7 @@ impl KMS {
                             old_pk_owm.object().clone(),
                             fresh_attributes(old_pk_owm.attributes()),
                             HashSet::new(),
+                            old_pk_owm.domain().to_owned(),
                         )),
                     ],
                 )

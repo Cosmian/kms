@@ -1158,6 +1158,7 @@ pub async fn prepare_kms_server(
                     jwt_audience: idp_config.jwt_audience.clone(),
                     issuer_namespace: (index > 0).then(|| idp_config.jwt_issuer_uri.clone()),
                     accept_spiffe_subject: kms_server.params.jwt_svid_auth_enabled,
+                    trust_authorization_claims: idp_config.trust_authorization_claims,
                 });
             }
 
@@ -1449,11 +1450,10 @@ pub async fn prepare_kms_server(
     }
     // Logout revocations go to the KMS database, so every instance behind a load balancer
     // sees them.
-    let ui_session_cookie = Data::new(UiSessionCookie::new(
-        session_key,
-        session_cookie_secure,
-        kms_server.clone(),
-    ));
+    let ui_session_cookie = Data::new(
+        UiSessionCookie::new(session_key, session_cookie_secure, kms_server.clone())
+            .with_opa_session_lifetime(kms_server.params.opa_params.is_some()),
+    );
     // One limiter for all workers: the quotas are per process, not per worker.
     let login_as_limiter = Data::new(LoginAsLimiter::new(
         kms_server.params.audit_trusted_proxy_cidrs.clone(),
