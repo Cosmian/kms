@@ -388,6 +388,13 @@ impl Session {
         self.object_handles_cache.insert(object_id.to_vec(), handle)
     }
 
+    /// Drop this session without `C_Logout`: the login state belongs to the application and the
+    /// token, so a logout would also log out the other HSM instances of this process sharing the
+    /// token (PKCS#11 v2.40 §5.6). Closing the last session of the application logs it out anyway.
+    pub(crate) fn close_keeping_login(mut self) {
+        self.logging_in = false;
+    }
+
     /// Close the session and log out if necessary
     pub fn close(&self) -> HResult<()> {
         if self.logging_in {
