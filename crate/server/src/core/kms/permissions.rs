@@ -572,35 +572,43 @@ mod tests {
         )
     }
 
-    /// S5: in `exclusive` mode, ownership does not bypass OPA on the crypto and lifecycle
-    /// gates; an unreachable OPA fails closed even for the owner.
+    /// S5: in both active modes, ownership does not bypass OPA on the crypto and lifecycle
+    /// gates; an unreachable OPA fails closed even for the owner (not a Crypto Officer).
     #[tokio::test]
     #[expect(
         clippy::panic_in_result_fn,
         reason = "the assertions verify that the owner is denied"
     )]
-    async fn exclusive_opa_denies_owner_on_operation_gates() -> KResult<()> {
-        let mut config = crate::tests::test_utils::https_clap_config();
-        config.opa.opa_url = Some("http://127.0.0.1:0".to_owned());
-        config.opa.opa_mode = "exclusive".to_owned();
-        let kms = crate::tests::test_utils::test_kms_with_config(config).await?;
-        let owner = UserId::from("owner@example.com");
-        let owm = owned_object(&owner);
+    async fn active_opa_denies_owner_on_operation_gates() -> KResult<()> {
+        for (mode_name, mode) in [
+            ("exclusive", OpaMode::Exclusive),
+            ("enforcing", OpaMode::Enforcing),
+        ] {
+            let mut config = crate::tests::test_utils::https_clap_config();
+            config.opa.opa_url = Some("http://127.0.0.1:0".to_owned());
+            config.opa.opa_mode = mode_name.to_owned();
+            let kms = crate::tests::test_utils::test_kms_with_config(config).await?;
+            let owner = UserId::from("owner@example.com");
+            let owm = owned_object(&owner);
 
-        assert_eq!(kms.opa_mode(), OpaMode::Exclusive);
-        assert!(
-            !kms.is_owm_authorized_with_get_wildcard(&owm, &owner, KmipOperation::Encrypt)
-                .await?
-        );
-        assert!(
-            !kms.user_can_perform_operation(&owm, &owner, &KmipOperation::Destroy)
-                .await?
-        );
-        // Not in the database: the uid variant denies without asking OPA.
-        assert!(
-            !kms.is_user_authorized_with_get_wildcard(owm.id(), &owner, KmipOperation::Encrypt)
-                .await?
-        );
+            assert_eq!(kms.opa_mode(), mode);
+            assert!(
+                !kms.is_owm_authorized_with_get_wildcard(&owm, &owner, KmipOperation::Encrypt)
+                    .await?,
+                "{mode_name}"
+            );
+            assert!(
+                !kms.user_can_perform_operation(&owm, &owner, &KmipOperation::Destroy)
+                    .await?,
+                "{mode_name}"
+            );
+            // Not in the database: the uid variant denies without asking OPA.
+            assert!(
+                !kms.is_user_authorized_with_get_wildcard(owm.id(), &owner, KmipOperation::Encrypt)
+                    .await?,
+                "{mode_name}"
+            );
+        }
         Ok(())
     }
 

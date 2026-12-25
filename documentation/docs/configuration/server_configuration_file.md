@@ -436,6 +436,23 @@ hostname = "0.0.0.0"
 # Disabled by default: enabling it only makes sense when the configured issuer(s) are a SPIFFE-aware JWKS source (e.g. a SPIRE OIDC Discovery Provider).
 # jwt_svid_auth = false
 
+# Issuers trusted to assign OPA roles and object domains.
+#
+# The `roles` and `as_rid` claims of a bearer JWT become the caller's OPA roles and
+# object domain only when the token was validated by a `--jwt-auth-provider` whose
+# issuer URI (first field of its configuration) is listed here. Tokens from any other
+# issuer still authenticate, but with no roles and no domain.
+#
+# Not set by default: a generic identity provider often lets users or tenant admins
+# set arbitrary claims, which would let them grant themselves roles. Each value must
+# equal the issuer URI of a configured `--jwt-auth-provider`, otherwise the server
+# refuses to start.
+#
+# Example: --jwt-trust-authorization-claims="https://auth.example.com"
+#
+# This argument can be repeated or given as a comma-separated list.
+# jwt_trust_authorization_claims = ["https://keycloak.example.com/auth/realms/myrealm"]
+
 [workspace]
 # The root folder where the KMS will store its data A relative path is taken relative to the user's HOME directory
 # root_data_path = "./cosmian-kms"

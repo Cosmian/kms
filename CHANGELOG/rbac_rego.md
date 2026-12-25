@@ -13,6 +13,7 @@
 - Add OPA prompts (enable, mode, URL) to the server configuration wizard
 - When OPA is enabled, the cryptographic and lifecycle operations (Encrypt, Decrypt, Sign, SignatureVerify, MAC, MACVerify, Revoke, Destroy, Rekey, attribute changes, key wrapping and unwrapping) are authorized by OPA like the other operations, in both modes: ownership or a native grant no longer bypasses the policy (Locate still lists the owned and granted objects)
 - The OPA user context (roles and domain) is set for every natively authenticated route (KMIP, access rights, KV, tokenization, Microsoft DKE…), not only `/kmip` and `/access`
+- `GET /access/create` answers with the same gate as the Create operations, so with OPA enabled the Web UI no longer offers key creation that OPA would refuse
 - When OPA is enabled, a Web UI session lasts at most 1 hour instead of 24 hours, so roles cached in the session cookie stop applying within the hour after an identity-provider revocation
 - Wire OPA authorization into `user_has_permission()` with mode-dependent behavior:
     - Exclusive: OPA is the sole decision maker
@@ -84,7 +85,7 @@
 ## Bug Fixes
 
 - PostgreSQL backup documentation: the WAL `archive_command` now copies each segment to a temporary name and renames it, so a server crash during the copy no longer leaves a truncated segment that stops point-in-time recovery with `archive file ... has wrong size` (the `test:db:backup-restore` task uses the same command)
-- Web UI SPIFFE JWT-SVID session login (`POST /ui/login_svid`) now keeps the SVID's `roles` and `domain` claims in the session, like the Auth Verifier login, so OPA evaluates the same context as for bearer tokens
+- Web UI SPIFFE JWT-SVID session login (`POST /ui/login_svid`) now keeps the SVID's `roles` and `domain` claims in the session when its issuer is listed in `--jwt-trust-authorization-claims`, so OPA evaluates the same context as for bearer tokens
 - `UserClaim` JWT deserialization: add `#[serde(default)]` to the `aud` field so a JWT without an `aud` claim no longer fails with "missing field `aud`"; the audience is still enforced when the provider declares one (third field of `--jwt-auth-provider`), in which case a token without `aud` is rejected
 - JWT middleware (`handle_jwt`): remove panicking `actix_identity::Identity::extract` call; the JWT bearer-token middleware reads directly from the `Authorization: Bearer` header — session cookie auth is handled by the dedicated `SessionAuth` middleware and must not be mixed into the OIDC JWT path
 - OPA denied test servers: merge `exclusive_denied` and `enforcing_denied` into a single shared `ONCE_VECTOR_OPA_DENIED` singleton to avoid concurrent macOS Keychain PKCS#12 loading failures (`OSStatus -26276`) when both servers start in parallel
