@@ -67,7 +67,12 @@ fn subject_dn(x509: &X509) -> String {
         .entries()
         .map(|entry| {
             let key = entry.object().nid().short_name().unwrap_or("OID");
-            format!("{key}={}", String::from_utf8_lossy(entry.data().as_slice()))
+            // to_string decodes BMPString / UniversalString; lossy raw bytes only if that fails
+            let value = entry
+                .data()
+                .to_string()
+                .unwrap_or_else(|_| String::from_utf8_lossy(entry.data().as_slice()).into_owned());
+            format!("{key}={value}")
         })
         .collect::<Vec<_>>()
         .join(",")
@@ -339,11 +344,32 @@ pub(crate) async fn list_certificates(
 
 #[cfg(test)]
 mod tests {
+    use openssl::{
+        asn1::Asn1Type,
+        nid::Nid,
+        x509::{X509, X509NameBuilder},
+    };
     use time::macros::datetime;
 
-    use super::{threshold_to_warn, window};
+    use super::{subject_dn, threshold_to_warn, window};
 
     const THRESHOLDS: [u32; 3] = [1, 7, 30];
+
+    #[test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "tests: a panic is the failure signal"
+    )]
+    fn subject_dn_decodes_bmp_strings() -> Result<(), openssl::error::ErrorStack> {
+        let mut name = X509NameBuilder::new()?;
+        name.append_entry_by_nid(Nid::COUNTRYNAME, "FR")?;
+        // "dev" as UTF-16BE bytes, the BMPString encoding
+        name.append_entry_by_nid_with_type(Nid::COMMONNAME, "\0d\0e\0v", Asn1Type::BMPSTRING)?;
+        let mut x509 = X509::builder()?;
+        x509.set_subject_name(&name.build())?;
+        assert_eq!(subject_dn(&x509.build()), "C=FR,CN=dev");
+        Ok(())
+    }
 
     #[test]
     fn window_is_the_smallest_threshold_containing_the_time() {
