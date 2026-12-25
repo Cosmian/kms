@@ -6,10 +6,12 @@ use cosmian_kms_cli_actions::reexport::{
     },
 };
 
+#[cfg(feature = "non-fips")]
+use crate::tests::utils::owner_config;
 use crate::{
     config::CKMS_CONF_ENV,
     error::{CosmianError, result::CosmianResult},
-    tests::utils::{extract_uids::extract_unique_identifier, owner_config, recover_cmd_logs},
+    tests::utils::{extract_uids::extract_unique_identifier, recover_cmd_logs},
 };
 #[cfg(feature = "non-fips")]
 use test_kms_server::start_default_test_kms_server;
@@ -149,15 +151,8 @@ async fn test_certificate_import_different_format() -> CosmianResult<()> {
         sub_command: "certificates",
         key_file: "../../../test_data/certificates/exported_certificate_ttlv.json",
         format: &CertificateInputFormat::JsonTtlv,
-        pkcs12_password: None,
-        certificate_id: None,
-        private_key_id: None,
-        public_key_id: None,
-        issuer_certificate_id: None,
-        tags: None,
-        key_usage_vec: None,
-        unwrap: false,
         replace_existing: true,
+        ..Default::default()
     })?;
 
     // import as PEM
@@ -166,15 +161,8 @@ async fn test_certificate_import_different_format() -> CosmianResult<()> {
         sub_command: "certificates",
         key_file: "../../../test_data/certificates/ca.crt",
         format: &CertificateInputFormat::Pem,
-        pkcs12_password: None,
-        certificate_id: None,
-        private_key_id: None,
-        public_key_id: None,
-        issuer_certificate_id: None,
-        tags: None,
-        key_usage_vec: None,
-        unwrap: false,
         replace_existing: true,
+        ..Default::default()
     })?;
 
     // import a chain
@@ -183,15 +171,9 @@ async fn test_certificate_import_different_format() -> CosmianResult<()> {
         sub_command: "certificates",
         key_file: "../../../test_data/certificates/mozilla_IncludedRootsPEM.txt",
         format: &CertificateInputFormat::Chain,
-        pkcs12_password: None,
-        certificate_id: None,
-        private_key_id: None,
-        public_key_id: None,
-        issuer_certificate_id: None,
         tags: Some(&["import_chain"]),
-        key_usage_vec: None,
-        unwrap: false,
         replace_existing: true,
+        ..Default::default()
     })?;
 
     // import a PKCS12
@@ -201,14 +183,9 @@ async fn test_certificate_import_different_format() -> CosmianResult<()> {
         key_file: "../../../test_data/certificates/p12/output.p12",
         format: &CertificateInputFormat::Pkcs12,
         pkcs12_password: Some("secret"),
-        certificate_id: None,
-        private_key_id: None,
-        public_key_id: None,
-        issuer_certificate_id: None,
         tags: Some(&["import_pkcs12"]),
-        key_usage_vec: None,
-        unwrap: false,
         replace_existing: true,
+        ..Default::default()
     })?;
 
     Ok(())

@@ -73,6 +73,17 @@ grep -rn "\.unwrap()\|\.expect(\|panic!\|todo!\|unimplemented!\|process::exit\|p
 | **Functional** | `crate/server/src/tests/<feature>_tests.rs` | `cargo test -p cosmian_kms_server <feature>_tests` | End-to-end operation through `KMS::` API; covers happy paths, error cases, format variants |
 | **Security/non-regression** | Same file as functional or a dedicated `_security.rs` | Same runner | Replay of every security invariant: enforcement, boundary values, restart monotonicity, invalid inputs |
 
+### Positive, negative and edge tests (mandatory)
+
+Every new or changed behavior (config setting, policy, operation, parser, flag, wire format) ships all three kinds, in the layer that owns it:
+
+- **Positive**: valid input is accepted and the observable result is asserted, not only the absence of an error.
+- **Negative**: invalid, forbidden or unauthorized input is rejected, and the test asserts the error kind or message. An unknown value, a value outside an allowlist and a denied caller each get one.
+- **Edge**: boundaries and malformed input: empty and absent versus empty, minimum, maximum and just past either, NUL bytes, wrong case, surrounding whitespace, duplicates, a list with several entries where any one must match.
+- A security enforcement point also needs the negative test that fails when the check is removed.
+- A test pair is not complete if only one side can fail: make the positive test use a value the negative test would reject, and vice versa.
+- When one kind is genuinely impossible, say why in the test module or the commit message; never omit it silently.
+
 ### Mandatory content per layer
 
 **Unit tests** (file: same file as the code, `#[cfg(test)]` submodule):
@@ -115,7 +126,7 @@ grep -rn "\.unwrap()\|\.expect(\|panic!\|todo!\|unimplemented!\|process::exit\|p
 crl.rs (unit)                  ← test_build_empty_crl, test_build_crl_with_entries,
                                   test_crl_reason_asn1_tag_is_enumerated
 permissions_test.rs (DB)       ← crl_persistence() — empty, upsert, max, list, replace
-crl_tests.rs (functional)      ← 14 tests covering all paths, endpoints, formats
+crl_tests.rs (functional)      ← tests covering all paths, endpoints, formats
 crl_tests.rs (security)        ← cRLSign enforcement, reason code mapping, restart monotonicity
 ```
 
@@ -137,11 +148,8 @@ Study this file before implementing tests for any new cryptographic feature.
 
 // ... imports ...
 
-async fn make_kms() -> KResult<Arc<KMS>> {
-    init_openssl_providers_for_tests();
-    Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(https_clap_config())?)).await?)
-        .map(Ok)  // adjust to project idiom
-}
+// Use crate::tests::test_utils::{test_kms, test_kms_with_config} (§ Test KMS servers);
+// start each test with `let kms = test_kms().await?;`
 
 // ── Functional tests ──────────────────────────────────────────────────────────
 #[tokio::test]
@@ -161,7 +169,7 @@ async fn test_<feature>_rejects_invalid_input() -> KResult<()> { ... }
 - Register every new test module in `crate/server/src/tests/mod.rs`.
 - Every test asserts an observable result: a value, a state transition or an error substring (`assert!(err.to_string().contains("..."))`). `is_ok()`, `is_err()`, a bare `?`, `a || !a` and `assert!(true)` are not assertions. Assert the error *kind/message*, not just "an error occurred".
 - A missing prerequisite (HSM, DB, env var, network) is `#[ignore = "<missing infrastructure>"]` or a hard failure — never `eprintln!` + `return Ok(())`, which reports as a pass. Reasons such as "to be fixed", "noisy", "flaky" are forbidden.
-- Never hard-code a TCP port. Bind `127.0.0.1:0`, keep the listener and hand it to the code under test (pattern: `crate/test_kms_server/src/test_server.rs`, `ttlv_tests/mod.rs`). A deliberately unreachable address comes from a `:0` listener that is bound, read, then dropped — never from `9998` or `1xxxx` literals. Never bind, drop, then reuse a port for a live server.
+- Never hard-code a TCP port. Bind `127.0.0.1:0`, keep the listener and hand it to the code under test (pattern: `crate/test_kms_server/src/test_server.rs`, `crate/server/src/tests/ttlv_tests/mod.rs`). A deliberately unreachable address comes from a `:0` listener that is bound, read, then dropped — never from `9998` or `1xxxx` literals. Never bind, drop, then reuse a port for a live server.
 - Temporary files use `tempfile::TempDir` / `NamedTempFile`; never a fixed name under `std::env::temp_dir()` or `/tmp`.
 - Never use `sleep` to wait for a condition: pre-bind the listener, poll with a deadline, or use `tokio::time::pause()` + `advance()` for TTL tests. A real sleep needs a one-line comment saying what elapses.
 - Use `#[serial]` only with a one-line comment naming the global state it protects.
@@ -169,7 +177,7 @@ async fn test_<feature>_rejects_invalid_input() -> KResult<()> { ... }
 
 ### Test KMS servers
 
-- Never call `KMS::instantiate`, `start_kms_server` or `ServerParams::try_from` in a test. If a variant is missing, add a helper first: a singleton goes through `start_singleton_from_toml` in `crate/test_kms_server/src/test_server.rs` with its own `OnceCell` and a complete fixture under `test_data/configs/server/` (per `test-configs.instructions.md`); a one-off server uses `start_test_server_with_patch`; inside `crate/server`, extend `tests/test_utils.rs`. The `no-direct-kms-instantiate` pre-commit hook enforces this for `crate/server/src`.
+- Never call `KMS::instantiate`, `start_kms_server` or `ServerParams::try_from` in a test. If a variant is missing, add a helper first: a singleton goes through `start_singleton_from_toml` in `crate/test_kms_server/src/test_server.rs` with its own `OnceCell` and a complete fixture under `test_configs/server/` (per `test-configs.instructions.md`); a one-off server uses `start_test_server_with_patch`; inside `crate/server`, extend `tests/test_utils.rs`. The `no-direct-kms-instantiate` pre-commit hook enforces this for `crate/server/src`.
 - Inside `crate/server` (no `test_kms_server` dependency: cycle): use `test_kms()`, `test_kms_with_config(cfg)` (patch `https_clap_config()` / `https_clap_config_opts(url)`), `test_app*` for in-process Actix services, and `ttlv_tests::get_client()` for the binary KMIP socket server.
 - Servers from `start_default_test_kms_server*()` are process-wide singletons per configuration, and `start_test_kms_server_with_config` shares the default server's `ONCE` cell: whichever test runs first wins. A test that counts or `Locate`s objects uses unique tags/UIDs generated for that test.
 - Reuse before writing a helper: `crate/test_kms_server` (incl. `mock_gmail.rs` for one-shot mock HTTP servers) and the helpers below.
@@ -198,11 +206,12 @@ Every other crate uses the `test_kms_server` helpers:
 
 - All public items (`pub fn`, `pub struct`, `pub enum`, `pub trait`) require `///` doc comments; every module carries `//!`.
 - Public items document the applicable `# Errors` (any `Result`), `# Panics` (any reachable panic) and `# Safety` (every `unsafe fn`) sections.
+- Every vendor attribute name (a `VENDOR_ATTR_*` constant or an `x-cosmian-*` name) has a row in `documentation/docs/kmip_support/vendor_attributes.md` (8 columns, in the section of its feature); the `check-vendor-attributes` hook and sync rule 4.14 enforce it.
 
 ## Clippy and lint suppression — zero new `#[allow]` / `#[expect]` policy
 
 - Zero warnings (`cargo clippy-all`). Fix the lint; never silence one to make code compile faster.
-- **Zero clippy suppressions in non-test, handwritten source.** `#[allow(clippy::…)]` and `#[expect(clippy::…)]` are both forbidden there. Refactor, rename, regroup parameters, box a large variant, or remove the dead code instead. Lint levels are set in the root `Cargo.toml` (`[workspace.lints]`) and `clippy.toml` only.
+- **Zero clippy suppressions in non-test, handwritten source.** `#[allow(clippy::…)]` and `#[expect(clippy::…)]` are both forbidden there. Refactor, rename, regroup parameters, box a large variant, or remove the dead code instead. Lint levels are set in the root `Cargo.toml` (`[workspace.lints]`) and `clippy.toml` only (with the sole exception of generated-code `*_proto` crates — see below).
 - **Test code** (inside `#[cfg(test)]`, `#[test]`/`#[tokio::test]` fns, files under `tests/` or `benches/`, files named `*tests*.rs`, and the `crate/test_kms_server` crate) may use only `#[expect(<lint>, reason = "…")]`, and only for a lint that actually fires: an unfulfilled expectation is itself a warning. `clippy.toml` already sets `allow-unwrap-in-tests`, `allow-expect-in-tests`, `allow-panic-in-tests`, `allow-print-in-tests`, `allow-indexing-slicing-in-tests` and `allow-dbg-in-tests`, so those lints need no attribute. Never use `#[allow(…)]` in tests.
 - **Non-clippy rustc exceptions** that are genuinely required (`unsafe_code` for FFI, ABI names such as `non_camel_case_types` / `non_snake_case`, a still-required `deprecated` call) use `#[expect(<lint>, reason = "<specific why>")]`, never `#[allow]`. Every `unsafe` block also keeps its `// SAFETY:` comment.
 - **Dead code, unused imports and unused variables are removed**, not silenced. No `#[allow(warnings)]`, no source-level `#![deny(warnings)]` / `#![allow(warnings)]`.
@@ -244,7 +253,7 @@ Every match must be test code using `expect` with a `reason`, a non-clippy rustc
 - Never suppress those lints (nor `clippy::style` / `clippy::all`), never override their level, and never add another `clippy.toml`; review must reject any of these.
 - A dependency adds a new entropy API: add it to `clippy.toml` with `allow-invalid = true`.
 - The lint cannot see the following, so review must reject them: FFI declarations of OpenSSL `RAND_*` / `BN_*rand*` outside `crypto/src/crypto/rng/mod.rs`, reads of `/dev/urandom`, and shelling out to `openssl rand`.
-- Accepted exceptions: OpenSSL key generation (RSA / EC / EdDSA / SLH-DSA / hybrid KEM) and Covercrypt, which have no injection point; `uuid::Uuid::new_v4` identifiers; the `oauth2` PKCE/CSRF helpers in `cosmian_kms_client`, which does not depend on `cosmian_kms_crypto`.
+- Accepted exceptions: OpenSSL key generation (RSA / EC / EdDSA / SLH-DSA / hybrid KEM) and Covercrypt, which have no injection point; `uuid::Uuid::new_v4` identifiers.
 
 ## Style
 

@@ -79,7 +79,7 @@ describe.sequential("KMS locate/export/import roundtrip", () => {
             const locatedIds = Array.isArray(locateResp.UniqueIdentifier) ? (locateResp.UniqueIdentifier as string[]) : [];
             expect(locatedIds).toContain(keyId);
 
-            const exportReq = wasm.export_ttlv_request(keyId, false, "json-ttlv", undefined, undefined);
+            const exportReq = wasm.export_ttlv_request(keyId, false, "json-ttlv", undefined, undefined, false);
             const exportStr = await sendKmipRequest(exportReq, null, KMS_URL);
             const exported = await wasm.parse_export_ttlv_response(exportStr, "json-ttlv");
             const exportedBytes = toBytes(exported);

@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="312" viewBox="0 0 820 312" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">The KMS reaches Cloud KMS HSM keys through Google's PKCS#11 library</title>
+  <desc id="d">The Eviden KMS loads Google's libkmsp11.so PKCS#11 library. The library reads a YAML file naming the Cloud KMS key ring and authenticates to Google Cloud with service account credentials; the keys are HSM-protected Cloud KMS key versions.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="52" width="168" height="108" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="252" y="52" width="224" height="108" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="624" y="72" width="176" height="100" rx="10"/>
+    </clipPath>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="604" y="16" width="208" height="180" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="616" y="36" fill="#6e7781">GOOGLE CLOUD</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M176 106L252 106" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M476 122L624 122" marker-end="url(#ah)"/>
+    <path class="edge" d="M300 220L300 160" marker-end="url(#ah)"/>
+    <path class="edge" d="M440 220L440 160" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="8" y="52" width="168" height="108" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="52" width="168" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="82" y="62" width="20" height="20"/>
+    <rect x="252" y="52" width="224" height="108" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="252" y="52" width="224" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-gear" x="354" y="62" width="20" height="20"/>
+    <rect x="624" y="72" width="176" height="100" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="624" y="72" width="176" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-cloud" x="702" y="86" width="20" height="20"/>
+    <rect x="168" y="220" width="224" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="212.8" y="230" width="20" height="20"/>
+    <rect x="408" y="220" width="224" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="433.8" y="230" width="20" height="20"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="92" y="102" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="92" y="118" text-anchor="middle">hsm_model =<tspan x="92" dy="16">"gcp_cloud_hsm"</tspan><tspan x="92" dy="16">slot, placeholder PIN</tspan></text>
+    <text class="t" x="364" y="102" text-anchor="middle">libkmsp11.so</text>
+    <text class="s" x="364" y="118" text-anchor="middle">Google PKCS#11 v2.40<tspan x="364" dy="16">GCP_CLOUD_HSM_PKCS11_LIB</tspan><tspan x="364" dy="16">C_Login is a no-op</tspan></text>
+    <text class="t" x="712" y="126" text-anchor="middle">Cloud KMS key ring</text>
+    <text class="s" x="712" y="142" text-anchor="middle">HSM-protected<tspan x="712" dy="16">key versions</tspan></text>
+    <text class="t" x="294" y="244" text-anchor="middle">PKCS#11 config</text>
+    <text class="s" x="280" y="260" text-anchor="middle">KMS_PKCS11_CONFIG (YAML)<tspan x="280" dy="16">tokens: key_ring, label</tspan></text>
+    <text class="t" x="534" y="244" text-anchor="middle">Service account key</text>
+    <text class="s" x="520" y="260" text-anchor="middle">GOOGLE_APPLICATION_<tspan x="520" dy="16">CREDENTIALS (JSON)</tspan></text>
+    <rect x="181.85" y="96" width="64" height="20" rx="9" fill="#ffffff" stroke="#d0d7de"/>
+    <text class="lbl" x="214" y="111" text-anchor="middle" fill="#1a1a1a">PKCS#11</text>
+    <rect x="480.25" y="104" width="120" height="36" rx="9" fill="#ffffff" stroke="#d0d7de"/>
+    <text class="lbl" x="540" y="119" text-anchor="middle" fill="#1a1a1a">service account<tspan x="540" dy="16">credentials</tspan></text>
+  </g>
+</svg>

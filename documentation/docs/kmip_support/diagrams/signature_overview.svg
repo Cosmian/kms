@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="352" viewBox="0 0 820 352" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Sign and SignatureVerify: key check, then signature generation or verification</title>
+  <desc id="d">A client sends a Sign or SignatureVerify request as a KMIP JSON message to the /kmip/2_1 endpoint. The KMS loads the key from the database or an HSM, checks its state, type and usage mask, signs with RSA, ECDSA or OpenPGP or verifies the signature, and returns SignatureData or a ValidityIndicator.</desc>
+  <defs>
+    <style>
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="350" y="80" width="430" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="350" y="220" width="430" height="88" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="20" y="40" width="270" height="292" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="32" y="60" fill="#1565c0">KMIP CLIENT</text>
+    <rect class="zone" x="330" y="40" width="470" height="292" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="342" y="60" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M274 108L350 108" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M350 248L274 248" marker-end="url(#ah-open)"/>
+    <path class="edge hot" d="M565 184L565 220" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="36" y="80" width="238" height="104" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="50" y="104">Sign / SignatureVerify</text>
+    <text class="s" x="50" y="122">HTTP POST to /kmip/2_1</text>
+    <text class="s" x="50" y="138">Unique Identifier of the key</text>
+    <text class="s" x="50" y="154">Data or digested data</text>
+    <text class="s" x="50" y="170">SignatureData (verify)</text>
+    <rect x="36" y="220" width="238" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="50" y="244">Response</text>
+    <text class="s" x="50" y="262">Sign: SignatureData</text>
+    <text class="s" x="50" y="278">Verify: ValidityIndicator</text>
+    <rect x="350" y="80" width="430" height="104" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="350" y="80" width="430" height="4" fill="#2b8a94" clip-path="url(#c1)"/>
+    <use href="#i-db" x="364" y="88" width="20" height="20"/>
+    <text class="t" x="392" y="104">Load and check the key</text>
+    <text class="s" x="392" y="122">database or HSM; Sign needs an Active key</text>
+    <text class="s" x="392" y="138">Verify also accepts Deactivated, Compromised keys</text>
+    <text class="s" x="392" y="154">wrong state: Wrong_Key_Lifecycle_State</text>
+    <text class="s" x="392" y="170">no Sign usage: Incompatible_Cryptographic_Usage_Mask</text>
+    <rect x="350" y="220" width="430" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="350" y="220" width="430" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-key" x="364" y="228" width="20" height="20"/>
+    <text class="t" x="392" y="244">Sign or verify</text>
+    <text class="s" x="392" y="262">RSA-PKCS#1 v1.5, RSA-PSS, ECDSA: SHA-256/384/512</text>
+    <text class="s" x="392" y="278">Ed25519: verification only for imported keys</text>
+    <text class="s" x="392" y="294">OpenPGP detached signature (non-FIPS, PGPKey)</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

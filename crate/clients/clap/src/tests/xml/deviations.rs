@@ -155,6 +155,12 @@ const DIGEST_KFT_10: &str = "SERVER BUG: KMIP 1.0 Digest (Table 58) is Hashing A
 /// Accepted single-check deviations. Add a row only with a concrete cause; a row that a
 /// passing vector does not use fails the run.
 pub(crate) const DEVIATIONS: &[Deviation] = &[
+    dev(
+        "TC-PGP-1-14",
+        3,
+        "get_attribute_list.names",
+        PGP_REGISTER_USAGE_MASK,
+    ),
     dev("CS-BC-M-13-13", 1, "encrypt.iv", RANDOM_IV),
     dev("CS-BC-M-13-14", 1, "encrypt.iv", RANDOM_IV),
     dev("CS-BC-M-13-20", 1, "encrypt.iv", RANDOM_IV),
@@ -426,10 +432,9 @@ const VALIDITY_14: &str = "KMIP 1.4 Table 236 (Signature Verify) and Table 240 (
                            the Validity Indicator REQUIRED; the 1.4 draft omits it from the \
                            intermediate multi-part responses (only 2.x makes it 'No for \
                            multi-part'), so the 1.4 response cannot be parsed";
-const RSA_DIGEST_16: &str = "Sign of 16-byte Digested Data with no Cryptographic Parameters: the \
-                             server signs RSA-PSS/SHA-256 and OpenSSL rejects the 16-byte digest, \
-                             Cryptographic Failure \"invalid digest length\" (as \
-                             TC-RSA-SIGN-DIGESTEDDATA-1-21)";
+const RSA_DIGEST_16: &str = "Sign of 16-byte Digested Data with no Cryptographic Parameters: no \
+                             signature hash has a 16-byte output, so the server cannot infer one, \
+                             Bad Cryptographic Parameters \"cannot infer the hashing algorithm\"";
 const ECDSA_DIGEST_16: &str = "Sign of 16-byte Digested Data on a P-256 key: Sign accepts it, but \
                               Signature Verify of that digest is refused, Cryptographic Failure \
                               \"SHA-256 digest for verify must be exactly 32 bytes\" (a shorter \
@@ -454,16 +459,26 @@ const X509_NAME_STRUCT: &str = "the library models X.509 Certificate Issuer/Subj
                                 Strings, whereas KMIP 1.4 Tables 76/78 (2.1 Tables 153/155) \
                                 define Structures (Issuer/Subject Distinguished Name ...): the \
                                 vector's structured values cannot be parsed";
-const PKCS12_PASSWORD_LINK: &str = "DEVIATION: Register of a PKCS#12 private key resolves the linked \
-                                    Password Secret Data (KMIP 2.0/2.1 Link Type) but reports a \
-                                    PreActive password as Bad_Password (\"not Active\") instead of \
-                                    Wrong_Key_Lifecycle_State; the later certificate attributes \
-                                    are also expected flat (as TC-IMPEXP-5-20)";
+const PKCS12_LOCATE_NORMALIZED_TAG: &str = "the vector Locates by the normalized tag \
+                                            X_509CertificateIdentifier, which the decoder does \
+                                            not map to an attribute yet (#1767): Locate refuses \
+                                            the unknown name instead of ignoring it and \
+                                            returning every object (#1680). Behind it, \
+                                            DEVIATION: Register of a PKCS#12 private key \
+                                            resolves the linked Password Secret Data but reports \
+                                            a PreActive password as Bad_Password (\"not Active\") \
+                                            instead of Wrong_Key_Lifecycle_State; the later \
+                                            certificate attributes are also expected flat (as \
+                                            TC-IMPEXP-5-20)";
 const PGP_ALT_NAMES: &str = "registers a PGP Key with four Alternative Name instances (KMIP 2.1 \
                              Table 32: multiple instances permitted); the library Attributes hold \
-                             one (2.x: \"duplicate field `AlternativeName`\") and Register of a \
-                             PGP Key is refused (\"Register is not yet supported for objects of \
-                             type : PGPKey\")";
+                             one (2.x: \"duplicate field `AlternativeName`\")";
+const PGP_REGISTER_USAGE_MASK: &str = "the server gives a registered PGP Key a Cryptographic Usage \
+                                       Mask when the request has none (pgp_ops, as for Import); \
+                                       the vector's Get Attribute List does not list it";
+const PGP_REGISTER_GET_1X: &str = "Register of a PGP Key succeeds, but Get of it in KMIP 1.4 \
+                                    fails: the server cannot encode the OpenPGP Key Format Type \
+                                    in KMIP 1.x";
 const OTP: &str = "One Time Pad scenario: TC-OTP-SETUP-n-13 registers a OneTimePad Secret Data, \
                    each TC-OTP-n first Locates it by name (the SETUP file runs after it, and a \
                    Locate expectation may not introduce placeholders), then Encrypts with it: the \
@@ -514,15 +529,18 @@ const LOCATED_ITEMS_BACKFILL: &str = "the vector omits Located Items after a Loc
                                       all 5 matches); the library XML parser backfills it with \
                                       the number of returned UIDs (ttlv/xml/parser.rs), so the \
                                       expectation becomes 1 and the server's omission mismatches";
-const LOCATE_DATE_RANGE: &str = "KMIP 2.0 Locate with a date range (two Original Creation Date \
-                                 instances, §6.1.27 \"a time or a time range\"): the 2.x \
-                                 Attributes model holds one instance";
 const OFFSET_13_ORDER: &str = "OASIS 1.3 draft inconsistent: its first Locate expects the five \
                                keys newest first ($UNIQUE_IDENTIFIER_4..0), the following Maximum \
                                Items/Offset Items Locates expect them oldest first (_0, _1, _2, \
                                then _3 _4); KMIP 1.3/1.4 set no order, the server returns newest \
                                first (KMIP 2.1 §6.1.28) as the consistent 1.4 twins expect (_4, \
                                _3, ...), which pass";
+const VENDOR_NOW_DATETIME: &str = "Vendor Attribute of type DateTime set to $NOW in a request: the \
+                                   request now carries the real date and the server returns the \
+                                   stored value unchanged, while the response expectation \
+                                   `$NOW` is the epoch and, unlike the header and object date \
+                                   attributes, is not matched as 'any date' inside vendor \
+                                   attribute values";
 const VENDOR_SINGLE_INSTANCE: &str = "Add Attribute of a second instance of Vendor Attribute \
                                       tc/Set: the server keeps one instance per Vendor \
                                       Identification and Attribute Name (add.rs, \
@@ -666,9 +684,8 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     ),
     (
         "TC-RSA-SIGN-DIGESTEDDATA-1-21",
-        "invalid digest length",
-        "Sign of 16-byte Digested Data with no Cryptographic Parameters: the server signs \
-         RSA-PSS/SHA-256 and OpenSSL rejects it, Cryptographic Failure \"invalid digest length\"",
+        "cannot infer the hashing algorithm",
+        RSA_DIGEST_16,
     ),
     ("CS-RNG-O-2-13", "RNGSeedResponse", RNG_PARTIAL),
     ("CS-RNG-O-2-14", "RNGSeedResponse", RNG_PARTIAL),
@@ -832,8 +849,28 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     ),
     (
         "TC-OFFSET-1-20",
-        "duplicate field `OriginalCreationDate`",
-        LOCATE_DATE_RANGE,
+        "located_items expected=Some(1) actual=None",
+        LOCATED_ITEMS_BACKFILL,
+    ),
+    (
+        "TL-M-3-13",
+        "Attributes.vendor_attributes mismatch",
+        VENDOR_NOW_DATETIME,
+    ),
+    (
+        "TL-M-3-14",
+        "Attributes.vendor_attributes mismatch",
+        VENDOR_NOW_DATETIME,
+    ),
+    (
+        "TL-M-3-20",
+        "Attributes.vendor_attributes mismatch",
+        VENDOR_NOW_DATETIME,
+    ),
+    (
+        "TL-M-3-21",
+        "Attributes.vendor_attributes mismatch",
+        VENDOR_NOW_DATETIME,
     ),
     (
         "TC-OFFSET-2-13",
@@ -927,12 +964,12 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     ),
     (
         "TC-RSA-SIGN-DIGESTEDDATA-1-14",
-        "invalid digest length",
+        "cannot infer the hashing algorithm",
         RSA_DIGEST_16,
     ),
     (
         "TC-RSA-SIGN-DIGESTEDDATA-1-20",
-        "invalid digest length",
+        "cannot infer the hashing algorithm",
         RSA_DIGEST_16,
     ),
     (
@@ -977,11 +1014,15 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
         "tag='AttributeValue' actual=Structure",
         X509_NAME_STRUCT,
     ),
-    ("TC-PKCS12-2-20", "password object", PKCS12_PASSWORD_LINK),
+    (
+        "TC-PKCS12-2-20",
+        "Locate cannot filter on unknown attribute X_509CertificateIdentifier",
+        PKCS12_LOCATE_NORMALIZED_TAG,
+    ),
     (
         "TC-PGP-1-14",
-        "Register is not yet supported for objects of type : PGPKey",
-        PGP_ALT_NAMES,
+        "Key Format Type: OpenPgpSecretKey, is not supported in KMIP 1.4",
+        PGP_REGISTER_GET_1X,
     ),
     (
         "TC-PGP-1-20",

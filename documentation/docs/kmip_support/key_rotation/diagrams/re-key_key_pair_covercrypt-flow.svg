@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="500" viewBox="0 0 820 500" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Re-Key Key Pair on a Covercrypt master key: policy edit and key re-keying</title>
+  <desc id="d">The client sends Re-Key Key Pair for a Covercrypt master secret key with the hex-encoded RotateAttributes JSON in the cover_crypt_policy_edit_action Vendor Attribute. The KMS updates the Policy of the master secret key and of the Master Public Key, re-keys the non-revoked User Decryption Keys holding the rotated attributes, and returns the key identifiers.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="30" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="390" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="110" y1="68" x2="110" y2="476"/>
+    <line class="life" x1="470" y1="68" x2="470" y2="476"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M110 120L465 120" marker-end="url(#ah)"/>
+    <path class="edge" d="M475 164L498 164Q506 164 506 172L506 180Q506 188 498 188L476 188" marker-end="url(#ah)"/>
+    <path class="edge" d="M475 236L498 236Q506 236 506 244L506 252Q506 260 498 260L476 260" marker-end="url(#ah)"/>
+    <path class="edge" d="M475 308L498 308Q506 308 506 316L506 324Q506 332 498 332L476 332" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M465 388L115 388" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="30" y="16" width="160" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="30" y="16" width="160" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="44" y="32" width="20" height="20"/>
+    <text class="t" x="72" y="46">KMIP client</text>
+    <rect x="390" y="16" width="160" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="390" y="16" width="160" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="404" y="32" width="20" height="20"/>
+    <text class="t" x="432" y="46">Eviden KMS</text>
+    <rect x="465" y="112" width="10" height="276" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="70" y="408" width="440" height="48" rx="6" class="note" stroke-width="1.2"/>
+    <text class="s" x="290.0" y="428" text-anchor="middle">Re-keyed keys decrypt ciphertexts encrypted</text>
+    <text class="s" x="290.0" y="444" text-anchor="middle">before and after the rotation</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="290" y="96" text-anchor="middle">ReKeyKeyPair (master secret key UID,</text>
+    <text class="lbl" x="290" y="112" text-anchor="middle">Vendor Attribute cover_crypt_policy_edit_action)</text>
+    <circle cx="88" cy="120" r="10" fill="#f14611"/>
+    <text class="num" x="88" y="124" text-anchor="middle">1</text>
+    <text class="lbl" x="516" y="181" text-anchor="start">Rotate the listed attributes in the</text>
+    <circle cx="453" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="453" y="168" text-anchor="middle">2</text>
+    <text class="lbl" x="516" y="197" text-anchor="start">Policy of the master secret key</text>
+    <text class="lbl" x="516" y="253" text-anchor="start">Update the Policy held by the</text>
+    <circle cx="453" cy="236" r="10" fill="#f14611"/>
+    <text class="num" x="453" y="240" text-anchor="middle">3</text>
+    <text class="lbl" x="516" y="269" text-anchor="start">Master Public Key</text>
+    <text class="lbl" x="516" y="325" text-anchor="start">Re-key all non-revoked User Decryption</text>
+    <circle cx="453" cy="308" r="10" fill="#f14611"/>
+    <text class="num" x="453" y="312" text-anchor="middle">4</text>
+    <text class="lbl" x="516" y="341" text-anchor="start">Keys holding the rotated attributes</text>
+    <text class="lbl" x="290" y="364" text-anchor="middle">Private and Public Key</text>
+    <text class="lbl" x="290" y="380" text-anchor="middle">Unique Identifiers</text>
+    <circle cx="487" cy="388" r="10" fill="#f14611"/>
+    <text class="num" x="487" y="392" text-anchor="middle">5</text>
+  </g>
+</svg>

@@ -1,17 +1,17 @@
 use std::{
     fs::{self, File},
-    io::Read,
+    io::Write,
     path::{Path, PathBuf},
 };
 
-use cosmian_crypto_core::bytes_ser_de::{Deserializer, Serializer};
 use cosmian_kms_client_utils::export_utils::tag_from_object;
 use cosmian_logger::info;
 use serde::{Serialize, de::DeserializeOwned};
+use zeroize::Zeroizing;
 
 use crate::{
     cosmian_kmip::{
-        kmip_2_1::kmip_objects::Object,
+        kmip_2_1::{extra::BulkData, kmip_objects::Object},
         ttlv::{TTLV, from_ttlv, to_ttlv},
     },
     error::{KmsClientError, result::KmsClientResultHelper},
@@ -21,13 +21,7 @@ use crate::{
 /// # Errors
 /// If the file cannot be opened or read, an error is returned.
 pub fn read_bytes_from_file(file: &impl AsRef<Path>) -> Result<Vec<u8>, KmsClientError> {
-    let mut buffer = Vec::new();
-    File::open(file)
-        .with_context(|| format!("could not open the file {}", file.as_ref().display()))?
-        .read_to_end(&mut buffer)
-        .with_context(|| format!("could not read the file {}", file.as_ref().display()))?;
-
-    Ok(buffer)
+    fs::read(file).with_context(|| format!("could not read the file {}", file.as_ref().display()))
 }
 
 /// Read an object T from a JSON file
@@ -74,6 +68,68 @@ pub fn write_bytes_to_file(bytes: &[u8], file: &impl AsRef<Path>) -> Result<(), 
     })
 }
 
+/// On Unix, make `options` create the file readable and writable by its owner only (0600) when
+/// `private`; no-op on other platforms.
+#[cfg(unix)]
+pub fn restrict_to_owner(options: &mut fs::OpenOptions, private: bool) {
+    use std::os::unix::fs::OpenOptionsExt;
+    if private {
+        options.mode(0o600);
+    }
+}
+
+/// On Unix, make `options` create the file readable and writable by its owner only (0600) when
+/// `private`; no-op on other platforms.
+#[cfg(not(unix))]
+pub fn restrict_to_owner(_options: &mut fs::OpenOptions, _private: bool) {}
+
+// `mode` only applies to files that are created: reset an existing file too.
+#[cfg(unix)]
+fn reset_to_owner_only(file: &File) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    file.set_permissions(fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+fn reset_to_owner_only(_file: &File) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Create or truncate `file` for writing, readable by its owner only (0600 on Unix), an existing
+/// file included.
+/// # Errors
+/// If the file cannot be created or its permissions restricted, an error is returned.
+pub fn create_private_file(file: &impl AsRef<Path>) -> Result<File, KmsClientError> {
+    let path = file.as_ref();
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    restrict_to_owner(&mut options, true);
+    let f = options
+        .open(path)
+        .with_context(|| format!("could not create the file {}", path.display()))?;
+    reset_to_owner_only(&f)
+        .with_context(|| format!("could not restrict the permissions of {}", path.display()))?;
+    Ok(f)
+}
+
+/// Write `bytes` to `file`, readable by its owner only (see [`create_private_file`]).
+/// # Errors
+/// If the file cannot be created or written, an error is returned.
+pub fn write_private_bytes_to_file(
+    bytes: &[u8],
+    file: &impl AsRef<Path>,
+) -> Result<(), KmsClientError> {
+    create_private_file(file)?
+        .write_all(bytes)
+        .with_context(|| {
+            format!(
+                "failed writing {} bytes to {}",
+                bytes.len(),
+                file.as_ref().display()
+            )
+        })
+}
+
 /// Write a JSON object to a file
 /// # Errors
 /// If the file cannot be opened or written, an error is returned.
@@ -98,7 +154,10 @@ pub fn write_kmip_object_to_file(
 ) -> Result<(), KmsClientError> {
     let mut ttlv = to_ttlv(kmip_object)?;
     ttlv.tag = tag_from_object(kmip_object).into();
-    write_json_object_to_file(&ttlv, object_file)
+    // The object can be a private key.
+    let bytes =
+        serde_json::to_vec(&ttlv).context("failed writing the object from the json object")?;
+    write_private_bytes_to_file(&bytes, object_file)
 }
 
 /// Write the decrypted data to a file
@@ -117,7 +176,8 @@ pub fn write_single_decrypted_data(
         std::clone::Clone::clone,
     );
 
-    write_bytes_to_file(plaintext, &output_file).context("failed to write the decrypted file")?;
+    write_private_bytes_to_file(plaintext, &output_file)
+        .context("failed to write the decrypted file")?;
 
     info!("The decrypted file is available at {output_file:?}");
     Ok(())
@@ -148,28 +208,16 @@ pub fn write_single_encrypted_data(
 }
 
 /// Read all bytes from multiple files and serialize them
-/// into a unique vector using LEB128 serialization (bulk mode)
+/// into a unique vector as a generic `BulkData` (bulk mode)
 /// # Errors
 /// If the file cannot be opened or read, an error is returned.
 pub fn read_bytes_from_files_to_bulk(input_files: &[PathBuf]) -> Result<Vec<u8>, KmsClientError> {
-    let mut ser = Serializer::new();
-
-    // number of files to decrypt
-    let nb_input_files = u64::try_from(input_files.len()).map_err(|e| {
-        KmsClientError::Conversion(format!(
-            "number of input files is too big for architecture: {} bytes. Error: {e}",
-            input_files.len()
-        ))
-    })?;
-    ser.write_leb128_u64(nb_input_files)?;
-
-    input_files.iter().try_for_each(|input_file| {
-        let content = read_bytes_from_file(input_file)?;
-        ser.write_vec(&content)?;
-        Ok::<_, KmsClientError>(())
-    })?;
-
-    Ok(ser.finalize().to_vec())
+    let contents = input_files
+        .iter()
+        .map(|input_file| read_bytes_from_file(input_file).map(Zeroizing::new))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut serialized = BulkData::new(contents).serialize()?;
+    Ok(std::mem::take(&mut *serialized))
 }
 
 /// Write bulk decrypted data
@@ -185,21 +233,10 @@ pub fn write_bulk_decrypted_data(
     input_files: &[PathBuf],
     output_file: Option<&PathBuf>,
 ) -> Result<(), KmsClientError> {
-    let mut de = Deserializer::new(plaintext);
+    let bulk = BulkData::deserialize(plaintext)?;
+    let nb_chunks = bulk.len();
 
-    // number of decrypted chunks
-    let nb_chunks = {
-        let len = de.read_leb128_u64()?;
-        usize::try_from(len).map_err(|e| {
-            KmsClientError::Conversion(format!(
-                "size of vector is too big for architecture: {len} bytes. Error: {e}",
-            ))
-        })?
-    };
-
-    (0..nb_chunks).try_for_each(|idx| {
-        let chunk_data = de.read_vec_as_ref()?;
-
+    bulk.iter().enumerate().try_for_each(|(idx, chunk_data)| {
         // Write plaintext data to its own file
         // Reuse input file names if there are multiple inputs (and ignore `output_file`)
         let input_file = input_files.get(idx).ok_or_else(|| {
@@ -221,7 +258,7 @@ pub fn write_bulk_decrypted_data(
             ),
         };
 
-        write_bytes_to_file(chunk_data, &output_file)?;
+        write_private_bytes_to_file(chunk_data, &output_file)?;
 
         info!("The decrypted file is available at {output_file:?}");
         Ok(())
@@ -245,21 +282,10 @@ pub fn write_bulk_encrypted_data(
     input_files: &[PathBuf],
     output_file: Option<&PathBuf>,
 ) -> Result<(), KmsClientError> {
-    let mut de = Deserializer::new(plaintext);
+    let bulk = BulkData::deserialize(plaintext)?;
+    let nb_chunks = bulk.len();
 
-    // number of encrypted chunks
-    let nb_chunks = {
-        let len = de.read_leb128_u64()?;
-        usize::try_from(len).map_err(|e| {
-            KmsClientError::Conversion(format!(
-                "size of vector is too big for architecture: {len} bytes. Error: {e}",
-            ))
-        })?
-    };
-
-    (0..nb_chunks).try_for_each(|idx| {
-        let chunk_data = de.read_vec_as_ref()?;
-
+    bulk.iter().enumerate().try_for_each(|(idx, chunk_data)| {
         // Write encrypted data to its own file
         // Reuse input file names if there are multiple inputs (and ignore `output_file`)
         let input_file = input_files.get(idx).ok_or_else(|| {
@@ -294,18 +320,16 @@ mod characterization_tests {
 
     use std::path::PathBuf;
 
-    use cosmian_crypto_core::bytes_ser_de::Serializer;
-
-    use super::{write_bulk_decrypted_data, write_bulk_encrypted_data};
+    #[cfg(unix)]
+    use super::write_private_bytes_to_file;
+    use super::{read_bytes_from_file, write_bulk_decrypted_data, write_bulk_encrypted_data};
+    use crate::cosmian_kmip::kmip_2_1::extra::BulkData;
 
     fn bulk(chunks: &[&[u8]]) -> Vec<u8> {
-        let mut ser = Serializer::new();
-        ser.write_leb128_u64(u64::try_from(chunks.len()).unwrap())
-            .unwrap();
-        for chunk in chunks {
-            ser.write_vec(chunk).unwrap();
-        }
-        ser.finalize().to_vec()
+        BulkData::from(chunks.iter().map(|c| c.to_vec()).collect::<Vec<_>>())
+            .serialize()
+            .unwrap()
+            .to_vec()
     }
 
     /// A fresh, empty, uniquely named scratch directory removed on drop.
@@ -534,5 +558,39 @@ mod characterization_tests {
             "Invalid conversion: missing input file for chunk 1"
         );
         assert_eq!(std::fs::read(scratch.path("a.plain")).unwrap(), b"one");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_private_bytes_to_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("private_write");
+        let new = scratch.path("new");
+        write_private_bytes_to_file(b"new", &new).unwrap();
+        let existing = scratch.path("existing");
+        std::fs::write(&existing, b"old content").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private_bytes_to_file(b"x", &existing).unwrap();
+        for (path, content) in [(&new, &b"new"[..]), (&existing, &b"x"[..])] {
+            let mode = std::fs::metadata(path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{}", path.display());
+            assert_eq!(std::fs::read(path).unwrap(), content);
+        }
+    }
+
+    #[test]
+    fn read_bytes_from_file_returns_the_content_or_names_the_path() {
+        let scratch = Scratch::new("read_bytes");
+        let file = scratch.path("data.bin");
+        std::fs::write(&file, [1_u8, 2, 3]).unwrap();
+        assert_eq!(read_bytes_from_file(&file).unwrap(), vec![1, 2, 3]);
+
+        let missing = scratch.path("missing.bin");
+        let err = read_bytes_from_file(&missing).unwrap_err().to_string();
+        assert!(
+            err.contains(&format!("could not read the file {}", missing.display())),
+            "{err}"
+        );
     }
 }

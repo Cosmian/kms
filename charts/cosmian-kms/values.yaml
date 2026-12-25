@@ -5,6 +5,17 @@
 
 replicaCount: 1
 
+# -- Deployment update strategy. `Recreate` (default) stops the running pods before
+# starting the new ones: an upgrade that migrates the database, such as
+# <= 5.29.x -> 5.30, must not run two KMS versions at once, a single replica
+# included (RollingUpdate surges a second pod). Set `type: RollingUpdate` only for
+# an upgrade whose release notes allow two versions on one database. With
+# `Recreate` the chart renders `rollingUpdate: null` so that `helm upgrade` clears
+# the block Kubernetes defaulted on an existing release. A `rollingUpdate` override
+# (`maxSurge`, `maxUnavailable`) needs `type: RollingUpdate`: it is ignored with `Recreate`.
+strategy:
+  type: Recreate
+
 image:
   repository: ghcr.io/cosmian/kms
   pullPolicy: IfNotPresent
@@ -97,7 +108,10 @@ startupProbe:
     path: /health
     port: http
     scheme: HTTP
-  failureThreshold: 30
+  # 60 min: a second replica waits up to 31 min for the migration lock, and the first
+  # start after an upgrade runs the database migration and the KEK row binding before
+  # the server listens. A crashing process still restarts at once.
+  failureThreshold: 720
   periodSeconds: 5
 
 # Liveness/readiness probes hit the KMS /health endpoint.
@@ -189,6 +203,8 @@ initContainers: []
 kms:
   # -- The default username used when no authentication method is configured.
   defaultUsername: admin
+  # -- Development only: allow non-loopback binds without authentication.
+  insecureAllowUnauthenticated: false
   # -- HTTP server hostname to bind to inside the container.
   hostname: 0.0.0.0
   # -- HTTP server port. Must match `service.port` / probe port unless overridden.
@@ -196,7 +212,17 @@ kms:
   # -- Comma-separated list of origins allowed for CORS. Required for Web UI deployments.
   corsAllowedOrigins: ''
   # -- Number of actix-web worker threads. Leave empty to let actix-web decide.
-  serverWorkers: ''
+  httpWorkers: ''
+  # -- Role of this release's region in a multi-region active-active deployment:
+  # `leader` or `follower` (rendered as KMS_REGION_ROLE). Leave empty for a single-region
+  # deployment (the server default is `leader`). Exactly one region is the leader; only
+  # it generates CRLs and activates or revokes Crypto Officer ceremonies, a follower
+  # answers HTTP 422. `follower` requires `kms.database.type` postgresql or mysql.
+  # See examples/multi-region/.
+  regionRole: ''
+  # -- Set to true on every release of a multi-region deployment. The chart then refuses an
+  # empty `regionRole`, which would make the region a second leader. Leave false for a single region.
+  multiRegion: false
   # -- Maximum requests per second per IP; leave empty to disable rate limiting.
   rateLimitPerSecond: ''
   # -- Enable the /.well-known/jwks.json endpoint.

@@ -1,7 +1,6 @@
 use std::{io::Write as _, path::PathBuf};
 
 use clap::{CommandFactory, Parser, Subcommand};
-use cosmian_config_utils::ConfigUtils;
 use cosmian_kms_cli_actions::{
     actions::kms_actions::KmsActions,
     reexport::cosmian_kms_client::{
@@ -176,7 +175,16 @@ pub async fn ckms_main() -> CosmianResult<()> {
         return audit_action.process().map_err(Into::into);
     }
 
-    let mut config = ClientConfig::load(cli.conf_path.clone())?;
+    // Short-circuit: `pkcs11 verify` loads the library under test with its own client.
+    if let CliCommands::Kms(kms) = &cli.command
+        && let KmsActions::Pkcs11(pkcs11) = kms.as_ref()
+        && let Some(result) = pkcs11.run_verify_standalone()
+    {
+        return result.map_err(Into::into);
+    }
+
+    let mut saved_config = ClientConfig::load(cli.conf_path.clone())?;
+    let mut config = saved_config.clone();
 
     // Handle KMS configuration
     if let Some(url) = cli.url.clone() {
@@ -190,10 +198,15 @@ pub async fn ckms_main() -> CosmianResult<()> {
     update_headers_config(&mut config, &cli.headers);
     update_proxy_config(&mut config, &cli.proxy)?;
 
-    trace!("Configuration: {config:#?}");
+    if config.kms_config.http_config.accept_invalid_certs {
+        writeln!(
+            std::io::stderr().lock(),
+            "WARNING: TLS certificate verification of the KMS server is disabled \
+             (accept_invalid_certs)"
+        )?;
+    }
 
-    // Instantiate the KMS client
-    let kms_rest_client = KmsClient::new_with_config(config.kms_config.clone())?;
+    trace!("Configuration: {config:#?}");
 
     match &cli.command {
         CliCommands::Markdown(action) => {
@@ -205,15 +218,41 @@ pub async fn ckms_main() -> CosmianResult<()> {
             return Ok(());
         }
         CliCommands::Kms(kms_actions) => {
+            // `secret://` values are resolved in memory only, and only here: `configure`
+            // must keep working when a secret backend is unreachable.
+            let resolved = config.resolve_secrets()?;
+            let kms_rest_client = KmsClient::new_with_config(resolved.kms_config.clone())?;
             let new_kms_config = Box::pin(kms_actions.process(kms_rest_client)).await?;
-            if config.kms_config != new_kms_config {
-                config.kms_config = new_kms_config;
-                config.save(cli.conf_path.clone())?;
+            // Only Login/Logout change the config: persist their credentials, never the
+            // one-off command-line overrides.
+            if resolved.kms_config != new_kms_config {
+                merge_persisted(
+                    &mut saved_config.kms_config.http_config,
+                    &resolved.kms_config.http_config,
+                    new_kms_config.http_config,
+                );
+                saved_config.save(cli.conf_path.clone())?;
             }
         }
     }
 
     Ok(())
+}
+
+/// Copies into `saved` only what a command changed (`new` vs `old`): a value resolved from
+/// `secret://` must never replace its reference in the saved file.
+fn merge_persisted(saved: &mut HttpClientConfig, old: &HttpClientConfig, new: HttpClientConfig) {
+    if new.access_token != old.access_token {
+        saved.access_token = new.access_token;
+    }
+    if new.vault_token != old.vault_token {
+        saved.vault_token = new.vault_token;
+    }
+    if let (Some(saved_oauth), Some(new_oauth)) = (saved.oauth2_conf.as_mut(), new.oauth2_conf)
+        && old.oauth2_conf.as_ref().map(|o| &o.refresh_token) != Some(&new_oauth.refresh_token)
+    {
+        saved_oauth.refresh_token = new_oauth.refresh_token;
+    }
 }
 
 /// Authentication method offered by the configure wizard (order matches the prompt items).
@@ -351,6 +390,10 @@ fn configure_http(label: &str, http: &mut HttpClientConfig) -> CosmianResult<()>
     prompt_optional!(
         http.cipher_suites,
         "TLS cipher suites (colon-separated, e.g. TLS_AES_256_GCM_SHA384, leave empty for default)"
+    );
+    prompt_optional!(
+        http.tls_groups,
+        "TLS key-exchange groups (colon-separated, e.g. X25519MLKEM768:SecP256r1MLKEM768, leave empty for default)"
     );
 
     let add_headers = Confirm::new()
@@ -572,11 +615,7 @@ fn run_configure_wizard(mut config: ClientConfig) -> CosmianResult<()> {
         default_path.display()
     )?;
     config
-        .to_toml(
-            default_path
-                .to_str()
-                .ok_or_else(|| cli_error!("Invalid default path encoding"))?,
-        )
+        .save_to(&default_path)
         .map_err(|e| cli_error!("Failed to write configuration: {e}"))?;
 
     info!("Configuration saved at {}", default_path.display());
@@ -589,7 +628,30 @@ fn run_configure_wizard(mut config: ClientConfig) -> CosmianResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::AuthChoice;
+    use cosmian_kms_cli_actions::reexport::cosmian_kms_client::reexport::cosmian_http_client::HttpClientConfig;
+
+    use super::{AuthChoice, merge_persisted};
+
+    fn config(access: &str, vault: &str) -> HttpClientConfig {
+        HttpClientConfig {
+            access_token: Some(access.to_owned()),
+            vault_token: Some(vault.to_owned()),
+            ..HttpClientConfig::default()
+        }
+    }
+
+    #[test]
+    fn merge_persisted_keeps_secret_references_and_copies_changes() {
+        let old = config("resolved-jwt", "resolved-vault");
+        // Only the vault token changed: the `secret://` access token stays a reference.
+        let mut saved = config("secret://kms/jwt", "secret://kms/vault");
+        merge_persisted(&mut saved, &old, config("resolved-jwt", "new-vault"));
+        assert_eq!(saved.access_token.as_deref(), Some("secret://kms/jwt"));
+        assert_eq!(saved.vault_token.as_deref(), Some("new-vault"));
+        // A new access token (`ckms login`) replaces the reference.
+        merge_persisted(&mut saved, &old, config("new-jwt", "resolved-vault"));
+        assert_eq!(saved.access_token.as_deref(), Some("new-jwt"));
+    }
 
     #[test]
     fn auth_choice_from_index_follows_the_prompt_order() {

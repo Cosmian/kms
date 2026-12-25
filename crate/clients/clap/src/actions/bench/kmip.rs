@@ -1,6 +1,4 @@
 #[cfg(feature = "non-fips")]
-use cosmian_kms_client::kmip_2_1::requests::create_pqc_key_pair_request;
-#[cfg(feature = "non-fips")]
 use cosmian_kms_client::reexport::cosmian_kms_client_utils::configurable_kem_utils::{
     KemAlgorithm, build_create_configurable_kem_keypair_request,
 };
@@ -23,13 +21,13 @@ use cosmian_kms_client::{
             RecommendedCurve, UniqueIdentifier,
         },
         requests::{
-            create_ec_key_pair_request, create_rsa_key_pair_request, decrypt_request,
-            encrypt_request, symmetric_key_create_request,
+            EcKeyUsage, create_ec_key_pair_request, create_pqc_key_pair_request,
+            create_rsa_key_pair_request, decrypt_request, encrypt_request,
+            symmetric_key_create_request,
         },
     },
 };
-#[cfg(feature = "non-fips")]
-use cosmian_kms_crypto::crypto::kem::unpack_kem_encapsulation;
+use cosmian_kms_crypto::crypto::{is_fips_build, pqc::unpack_kem_encapsulation};
 use criterion::{BenchmarkId, Criterion, Throughput};
 use sha2::{Digest as _, Sha256};
 use tokio::runtime::Runtime;
@@ -38,14 +36,14 @@ use zeroize::Zeroizing;
 #[cfg(feature = "non-fips")]
 use super::helpers::{
     aes_gcm_siv_params, bench_uid, chacha20_params, kem_params, remove_leftover_key,
-    rsa_pkcs15_params, try_create_ec_kp_no_fips, try_create_pqc_kp, try_create_sym_key,
+    rsa_pkcs15_params, try_create_ec_kp_no_fips, try_create_sym_key,
 };
 use super::{
     helpers::{
         HsmKeyLedger, aes_cbc_params, aes_gcm_params, aes_xts_params, create_rsa_kp,
-        create_sym_key, hsm_rsa_pkcs1v15_encrypt_params, hsm_rsa_pkcs1v15_sign_params, hsm_uid,
-        rsa_kwp_params, rsa_oaep_params, rsa_oaep_sha1_params, try_create_ec_kp,
-        try_create_hsm_ec_kp, try_create_hsm_rsa_kp, try_create_hsm_sym_key, with_fips_ec_masks,
+        create_sym_key, hsm_rsa_encrypt_variants, hsm_rsa_pkcs1v15_sign_params, hsm_uid,
+        rsa_kwp_params, rsa_oaep_params, try_create_ec_kp, try_create_hsm_ec_kp,
+        try_create_hsm_rsa_kp, try_create_hsm_sym_key, try_create_pqc_kp, with_fips_ec_masks,
         with_fips_rsa_masks, with_private_key_uid,
     },
     transport::{Transport, bench_message_id, bench_op, bench_op_id, timed_group},
@@ -111,7 +109,6 @@ pub(super) fn bench_encrypt(
     #[cfg(feature = "non-fips")]
     bench_kem(c, client, rt, transport)?;
 
-    #[cfg(feature = "non-fips")]
     bench_pqc_kem(c, client, rt, transport)?;
     Ok(())
 }
@@ -138,7 +135,7 @@ pub(super) fn bench_encrypt_aes_gcm(
         let enc_req = Encrypt {
             unique_identifier: Some(key_id.clone()),
             cryptographic_parameters: Some(params.clone()),
-            data: Some(Zeroizing::new(vec![1_u8; 64])),
+            data: Some(vec![1_u8; 64].into()),
             ..Default::default()
         };
 
@@ -161,7 +158,7 @@ pub(super) fn bench_encrypt_aes_gcm(
         let dec_req = Decrypt {
             unique_identifier: Some(key_id),
             cryptographic_parameters: Some(params.clone()),
-            data: Some(enc_resp.data.unwrap_or_default()),
+            data: Some(enc_resp.data.unwrap_or_default().to_vec()),
             i_v_counter_nonce: enc_resp.i_v_counter_nonce,
             authenticated_encryption_tag: enc_resp.authenticated_encryption_tag,
             ..Default::default()
@@ -206,7 +203,7 @@ pub(super) fn bench_encrypt_chacha20(
     let enc_req = Encrypt {
         unique_identifier: Some(key_id.clone()),
         cryptographic_parameters: Some(params.clone()),
-        data: Some(Zeroizing::new(vec![1_u8; 64])),
+        data: Some(vec![1_u8; 64].into()),
         ..Default::default()
     };
     bench_op(
@@ -224,7 +221,7 @@ pub(super) fn bench_encrypt_chacha20(
     let dec_req = Decrypt {
         unique_identifier: Some(key_id),
         cryptographic_parameters: Some(params),
-        data: Some(enc_resp.data.unwrap_or_default()),
+        data: Some(enc_resp.data.unwrap_or_default().to_vec()),
         i_v_counter_nonce: enc_resp.i_v_counter_nonce,
         authenticated_encryption_tag: enc_resp.authenticated_encryption_tag,
         ..Default::default()
@@ -295,7 +292,7 @@ fn bench_rsa_encrypt_family(
         let enc_resp = rt
             .block_on(client.encrypt(enc_req))
             .context("pre-encrypt for decrypt")?;
-        let ct = enc_resp.data.unwrap_or_default();
+        let ct = enc_resp.data.unwrap_or_default().to_vec();
         let dec_req = Decrypt {
             unique_identifier: Some(priv_id),
             cryptographic_parameters: Some(params.clone()),
@@ -340,8 +337,8 @@ pub(super) fn bench_encrypt_aes_xts(
         let enc_req = Encrypt {
             unique_identifier: Some(key_id.clone()),
             cryptographic_parameters: Some(params.clone()),
-            data: Some(Zeroizing::new(vec![1_u8; 64])),
-            i_v_counter_nonce: Some(vec![0_u8; 16]),
+            data: Some(vec![1_u8; 64].into()),
+            i_v_counter_nonce: Some(vec![0_u8; 16].into()),
             ..Default::default()
         };
 
@@ -368,7 +365,7 @@ pub(super) fn bench_encrypt_aes_xts(
         let dec_req = Decrypt {
             unique_identifier: Some(key_id),
             cryptographic_parameters: Some(params.clone()),
-            data: Some(enc_resp.data.unwrap_or_default()),
+            data: Some(enc_resp.data.unwrap_or_default().to_vec()),
             i_v_counter_nonce: enc_resp.i_v_counter_nonce,
             ..Default::default()
         };
@@ -409,7 +406,7 @@ pub(super) fn bench_encrypt_aes_gcm_siv(
         let enc_req = Encrypt {
             unique_identifier: Some(key_id.clone()),
             cryptographic_parameters: Some(params.clone()),
-            data: Some(Zeroizing::new(vec![1_u8; 64])),
+            data: Some(vec![1_u8; 64].into()),
             ..Default::default()
         };
 
@@ -435,7 +432,7 @@ pub(super) fn bench_encrypt_aes_gcm_siv(
         let dec_req = Decrypt {
             unique_identifier: Some(key_id),
             cryptographic_parameters: Some(params.clone()),
-            data: Some(enc_resp.data.unwrap_or_default()),
+            data: Some(enc_resp.data.unwrap_or_default().to_vec()),
             i_v_counter_nonce: enc_resp.i_v_counter_nonce,
             authenticated_encryption_tag: enc_resp.authenticated_encryption_tag,
             ..Default::default()
@@ -500,7 +497,7 @@ pub(super) fn bench_encrypt_ecies(
         let enc_resp = rt
             .block_on(client.encrypt(enc_req))
             .context("pre-encrypt for decrypt")?;
-        let ct = enc_resp.data.unwrap_or_default();
+        let ct = enc_resp.data.unwrap_or_default().to_vec();
         let dec_req = decrypt_request(&priv_id.to_string(), None, ct, None, None, None);
         bench_op_id(
             &mut group,
@@ -555,7 +552,7 @@ pub(super) fn bench_encrypt_salsa(
     let enc_resp = rt
         .block_on(client.encrypt(enc_req))
         .context("pre-encrypt for decrypt")?;
-    let ct = enc_resp.data.unwrap_or_default();
+    let ct = enc_resp.data.unwrap_or_default().to_vec();
     let dec_req = decrypt_request(&priv_id.to_string(), None, ct, None, None, None);
     bench_op(
         &mut group,
@@ -669,7 +666,7 @@ pub(super) fn bench_encrypt_covercrypt(
     let enc_resp = rt
         .block_on(client.encrypt(enc_req))
         .context("pre-encrypt for decrypt")?;
-    let ct = enc_resp.data.unwrap_or_default();
+    let ct = enc_resp.data.unwrap_or_default().to_vec();
     let dec_req = decrypt_request(
         &usk_str,
         None,
@@ -801,7 +798,6 @@ fn bench_kem(
     Ok(())
 }
 
-#[cfg(feature = "non-fips")]
 fn bench_pqc_kem(
     c: &mut Criterion,
     client: &KmsClient,
@@ -814,6 +810,7 @@ fn bench_pqc_kem(
         ("ML-KEM-768", CryptographicAlgorithm::MLKEM_768),
         ("ML-KEM-1024", CryptographicAlgorithm::MLKEM_1024),
         ("X25519MLKEM768", CryptographicAlgorithm::X25519MLKEM768),
+        #[cfg(feature = "non-fips")]
         ("X448MLKEM1024", CryptographicAlgorithm::X448MLKEM1024),
     ];
 
@@ -973,8 +970,16 @@ pub(super) fn bench_key_creation(
             ("p521", RecommendedCurve::P521),
         ] {
             let req = with_fips_ec_masks(
-                create_ec_key_pair_request(&vid, None, Vec::<String>::new(), curve, false, None)
-                    .context("EC kp request")?,
+                create_ec_key_pair_request(
+                    &vid,
+                    None,
+                    Vec::<String>::new(),
+                    curve,
+                    EcKeyUsage::SignAndKeyAgreement,
+                    false,
+                    None,
+                )
+                .context("EC kp request")?,
             );
             bench_op(
                 &mut group,
@@ -985,10 +990,10 @@ pub(super) fn bench_key_creation(
                 Operation::CreateKeyPair(Box::new(req)),
             )?;
         }
-        #[cfg(feature = "non-fips")]
         for (label, curve) in [
             ("ed25519", RecommendedCurve::CURVEED25519),
             ("ed448", RecommendedCurve::CURVEED448),
+            #[cfg(feature = "non-fips")]
             ("secp256k1", RecommendedCurve::SECP256K1),
         ] {
             if try_create_ec_kp(rt, client, &format!("probe-ec-{label}"), curve).is_some() {
@@ -998,6 +1003,7 @@ pub(super) fn bench_key_creation(
                         None,
                         Vec::<String>::new(),
                         curve,
+                        EcKeyUsage::SignAndKeyAgreement,
                         false,
                         None,
                     )
@@ -1114,14 +1120,14 @@ pub(super) fn bench_key_creation(
         group.finish();
     }
 
-    // PQC key pairs (non-FIPS)
-    #[cfg(feature = "non-fips")]
+    // PQC key pairs
     {
         let pqc_algos: &[(&str, CryptographicAlgorithm)] = &[
             ("ML-KEM-512", CryptographicAlgorithm::MLKEM_512),
             ("ML-KEM-768", CryptographicAlgorithm::MLKEM_768),
             ("ML-KEM-1024", CryptographicAlgorithm::MLKEM_1024),
             ("X25519MLKEM768", CryptographicAlgorithm::X25519MLKEM768),
+            #[cfg(feature = "non-fips")]
             ("X448MLKEM1024", CryptographicAlgorithm::X448MLKEM1024),
             ("ML-DSA-44", CryptographicAlgorithm::MLDSA_44),
             ("ML-DSA-65", CryptographicAlgorithm::MLDSA_65),
@@ -1202,45 +1208,24 @@ pub(super) fn bench_sign_verify(
         bench_ec_sign(c, client, rt, transport, label, curve, Some(algo))?;
     }
 
-    // Non-FIPS EC signature algorithms
-    #[cfg(feature = "non-fips")]
-    {
-        bench_ec_sign(
-            c,
-            client,
-            rt,
-            transport,
+    // secp256k1 (non-FIPS) and EdDSA
+    for (label, curve, algo) in [
+        #[cfg(feature = "non-fips")]
+        (
             "ecdsa-secp256k1",
             RecommendedCurve::SECP256K1,
             Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
-        )?;
-
-        bench_ec_sign(
-            c,
-            client,
-            rt,
-            transport,
-            "eddsa-ed25519",
-            RecommendedCurve::CURVEED25519,
-            None,
-        )?;
-
-        bench_ec_sign(
-            c,
-            client,
-            rt,
-            transport,
-            "eddsa-ed448",
-            RecommendedCurve::CURVEED448,
-            None,
-        )?;
+        ),
+        ("eddsa-ed25519", RecommendedCurve::CURVEED25519, None),
+        ("eddsa-ed448", RecommendedCurve::CURVEED448, None),
+    ] {
+        bench_ec_sign(c, client, rt, transport, label, curve, algo)?;
     }
 
     // RSA-PSS
     bench_rsa_pss_sign(c, client, rt, transport)?;
 
-    // PQC signature algorithms (non-FIPS)
-    #[cfg(feature = "non-fips")]
+    // PQC signature algorithms
     bench_pqc_sign(
         c,
         client,
@@ -1254,7 +1239,6 @@ pub(super) fn bench_sign_verify(
         ],
     )?;
 
-    #[cfg(feature = "non-fips")]
     bench_pqc_sign(
         c,
         client,
@@ -1297,7 +1281,7 @@ fn bench_ec_sign(
     let sign_req = Sign {
         unique_identifier: Some(priv_id),
         cryptographic_parameters: sign_params.clone(),
-        data: Some(message.clone()),
+        data: Some(message.clone().into()),
         ..Default::default()
     };
     let Ok(sign_resp) = rt.block_on(client.sign(sign_req.clone())) else {
@@ -1356,7 +1340,7 @@ fn bench_rsa_pss_sign(
         let sign_req = Sign {
             unique_identifier: Some(priv_id),
             cryptographic_parameters: sign_params.clone(),
-            data: Some(message.clone()),
+            data: Some(message.clone().into()),
             ..Default::default()
         };
         let Ok(sign_resp) = rt.block_on(client.sign(sign_req.clone())) else {
@@ -1397,7 +1381,6 @@ fn bench_rsa_pss_sign(
     Ok(())
 }
 
-#[cfg(feature = "non-fips")]
 fn bench_pqc_sign(
     c: &mut Criterion,
     client: &KmsClient,
@@ -1422,7 +1405,7 @@ fn bench_pqc_sign(
         let sign_req = Sign {
             unique_identifier: Some(priv_id),
             cryptographic_parameters: None,
-            data: Some(message.clone()),
+            data: Some(message.clone().into()),
             ..Default::default()
         };
         let Ok(sign_resp) = rt.block_on(client.sign(sign_req.clone())) else {
@@ -1476,23 +1459,12 @@ fn bench_pqc_sign(
 // - Sign: RSA-PSS, RSA-PKCS1v15 hash-and-sign (SHA1/256/384/512), ECDSA
 //   (P-256/P-384 — requires `digested_data`/prehashed input because SoftHSM2
 //   only implements raw `CKM_ECDSA`, not the combined `CKM_ECDSA_SHA*`
-//   mechanisms), EdDSA (Ed25519/Ed448, non-FIPS only — pure, un-hashed
+//   mechanisms), EdDSA (Ed25519/Ed448 — pure, un-hashed
 //   `CKM_EDDSA`, requires `cryptographic_algorithm` set to `Ed25519`/`Ed448`
 //   in the request with no `digital_signature_algorithm` and no
 //   `digested_data`, exactly mirroring `ckms ec sign`'s own request
 //   construction; omitting `cryptographic_parameters` entirely also works,
 //   since the server then falls back to the key's own stored curve).
-// - `Verify` is NOT implemented for HSM-resident keys at all yet (any
-//   algorithm), so it is intentionally omitted (unlike the software
-//   `sign-verify` benches, which cover both directions).
-// - P-521 key creation is NOT covered: `crate/crypto/src/crypto/
-//   elliptic_curves/operation.rs` derives `cryptographic_length` from the
-//   generated private scalar's serialized byte length rather than the
-//   curve's nominal bit length, which can under-count P-521 (66-byte keys
-//   occasionally serialize to 65 bytes) and makes `HSM::create_keypair`
-//   reject the resulting length ("valid values are 224, 256, 384, 521") —
-//   reproduced 3/3 attempts in this environment. Pre-existing bug unrelated
-//   to this benchmark; tracked as a follow-up rather than fixed here.
 // - The bare (un-hashed) `SigningAlgorithm::RsaPkcsV15` variant — a raw
 //   `CKM_RSA_PKCS` sign over a caller-supplied `DigestInfo` blob — is not
 //   reachable via ordinary `Sign` KMIP requests (`from_kmip` always infers a
@@ -1518,21 +1490,27 @@ pub(super) fn bench_hsm_encrypt(
     let slug = transport.slug();
     let ledger = HsmKeyLedger::new();
 
-    // AES-GCM
-    if let Some(key_id) = try_create_hsm_sym_key(
-        rt,
-        client,
-        hsm_prefix,
-        "encrypt-aes-gcm-256",
-        256,
-        CryptographicAlgorithm::AES,
-        &ledger,
-    ) {
+    // AES-GCM. A FIPS build refuses it on an HSM that does not generate the IV itself
+    // (FIPS 140-3 IG C.H), as SoftHSM2 and Kryoptic do not.
+    if let Some(key_id) = (!is_fips_build())
+        .then(|| {
+            try_create_hsm_sym_key(
+                rt,
+                client,
+                hsm_prefix,
+                "encrypt-aes-gcm-256",
+                256,
+                CryptographicAlgorithm::AES,
+                &ledger,
+            )
+        })
+        .flatten()
+    {
         let mut group = timed_group(c, format!("{slug}/encrypt/hsm-aes-gcm"));
         let enc_req = Encrypt {
             unique_identifier: Some(key_id),
             cryptographic_parameters: Some(aes_gcm_params()),
-            data: Some(Zeroizing::new(vec![1_u8; 64])),
+            data: Some(vec![1_u8; 64].into()),
             ..Default::default()
         };
         bench_op(
@@ -1563,8 +1541,8 @@ pub(super) fn bench_hsm_encrypt(
         let enc_req = Encrypt {
             unique_identifier: Some(key_id),
             cryptographic_parameters: Some(aes_cbc_params()),
-            data: Some(Zeroizing::new(vec![1_u8; 64])),
-            i_v_counter_nonce: Some(vec![0_u8; 16]),
+            data: Some(vec![1_u8; 64].into()),
+            i_v_counter_nonce: Some(vec![0_u8; 16].into()),
             ..Default::default()
         };
         bench_op(
@@ -1588,16 +1566,14 @@ pub(super) fn bench_hsm_encrypt(
     if let Some((pub_id, _priv_id)) =
         try_create_hsm_rsa_kp(rt, client, hsm_prefix, "encrypt-rsa-2048", 2048, &ledger)
     {
-        for (label, params) in [
-            ("hsm-rsa-oaep", rsa_oaep_params()),
-            ("hsm-rsa-oaep-sha1", rsa_oaep_sha1_params()),
-            ("hsm-rsa-pkcs1v15", hsm_rsa_pkcs1v15_encrypt_params()),
-        ] {
+        // A FIPS build keeps only RSA-OAEP-SHA256 (see `hsm_rsa_encrypt_variants`).
+        for (label, params) in hsm_rsa_encrypt_variants() {
+            let label = format!("hsm-{label}");
             let mut group = timed_group(c, format!("{slug}/encrypt/{label}"));
             let enc_req = Encrypt {
                 unique_identifier: Some(pub_id.clone()),
                 cryptographic_parameters: Some(params),
-                data: Some(Zeroizing::new(vec![1_u8; 64])),
+                data: Some(vec![1_u8; 64].into()),
                 ..Default::default()
             };
             bench_op(
@@ -1624,8 +1600,7 @@ pub(super) fn bench_hsm_encrypt(
     Ok(())
 }
 
-/// HSM `EdDSA` sign benchmarks (Ed25519/Ed448 are non-FIPS).
-#[cfg(feature = "non-fips")]
+/// HSM `EdDSA` sign benchmarks.
 const HSM_EDDSA_SIGN: [(&str, RecommendedCurve, CryptographicAlgorithm); 2] = [
     (
         "eddsa-ed25519",
@@ -1638,19 +1613,12 @@ const HSM_EDDSA_SIGN: [(&str, RecommendedCurve, CryptographicAlgorithm); 2] = [
         CryptographicAlgorithm::Ed448,
     ),
 ];
-/// No HSM `EdDSA` sign benchmark in a FIPS build.
-#[cfg(not(feature = "non-fips"))]
-const HSM_EDDSA_SIGN: [(&str, RecommendedCurve, CryptographicAlgorithm); 0] = [];
 
-/// HSM `EdDSA` key-creation benchmarks (Ed25519/Ed448 are non-FIPS).
-#[cfg(feature = "non-fips")]
+/// HSM `EdDSA` key-creation benchmarks.
 const HSM_EDDSA_KEY_CREATION: [(&str, RecommendedCurve); 2] = [
     ("hsm-ed25519", RecommendedCurve::CURVEED25519),
     ("hsm-ed448", RecommendedCurve::CURVEED448),
 ];
-/// No HSM `EdDSA` key-creation benchmark in a FIPS build.
-#[cfg(not(feature = "non-fips"))]
-const HSM_EDDSA_KEY_CREATION: [(&str, RecommendedCurve); 0] = [];
 
 pub(super) fn bench_hsm_sign_verify(
     c: &mut Criterion,
@@ -1673,7 +1641,7 @@ pub(super) fn bench_hsm_sign_verify(
                 digital_signature_algorithm: Some(DigitalSignatureAlgorithm::RSASSAPSS),
                 ..Default::default()
             }),
-            data: Some(message.clone()),
+            data: Some(message.clone().into()),
             ..Default::default()
         };
         bench_op(
@@ -1723,7 +1691,7 @@ pub(super) fn bench_hsm_sign_verify(
             let sign_req = Sign {
                 unique_identifier: Some(priv_id.clone()),
                 cryptographic_parameters: Some(hsm_rsa_pkcs1v15_sign_params(dsa)),
-                data: Some(message.clone()),
+                data: Some(message.clone().into()),
                 ..Default::default()
             };
             bench_op(
@@ -1784,7 +1752,7 @@ pub(super) fn bench_hsm_sign_verify(
         group.finish();
     }
 
-    // EdDSA (Ed25519/Ed448, non-FIPS) — pure, un-hashed CKM_EDDSA. Verified
+    // EdDSA (Ed25519/Ed448) — pure, un-hashed CKM_EDDSA. Verified
     // working end-to-end against a live SoftHSM2 2.6.1 token: the request
     // must set `cryptographic_algorithm` to `Ed25519`/`Ed448` (mirroring
     // `ckms ec sign`'s own request construction — see module docs above) with
@@ -1808,7 +1776,7 @@ pub(super) fn bench_hsm_sign_verify(
                 cryptographic_algorithm: Some(algorithm),
                 ..Default::default()
             }),
-            data: Some(message.clone()),
+            data: Some(message.clone().into()),
             ..Default::default()
         };
         let mut group = timed_group(c, format!("{slug}/sign-verify/hsm-{label}"));
@@ -1901,6 +1869,7 @@ pub(super) fn bench_hsm_key_creation(
             None,
             Vec::<String>::new(),
             RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
             true, // sensitive: HSMs (e.g. Luna) may refuse extractable private keys
             None,
         )
@@ -1919,7 +1888,7 @@ pub(super) fn bench_hsm_key_creation(
         group.finish();
     }
 
-    // EdDSA key pairs (Ed25519/Ed448, non-FIPS). Key creation succeeds
+    // EdDSA key pairs (Ed25519/Ed448). Key creation succeeds
     // unconditionally on SoftHSM2 (unlike P-521, see module docs above).
     for (label, curve) in HSM_EDDSA_KEY_CREATION {
         let mut group = timed_group(c, format!("{slug}/key-creation/{label}"));
@@ -1928,6 +1897,7 @@ pub(super) fn bench_hsm_key_creation(
             None,
             Vec::<String>::new(),
             curve,
+            EcKeyUsage::SignAndKeyAgreement,
             true, // sensitive: HSMs (e.g. Luna) may refuse extractable private keys
             None,
         )
@@ -2048,7 +2018,7 @@ pub(super) fn bench_batch_aes_bulk(
             let pre_resp = rt
                 .block_on(client.encrypt(req.clone()))
                 .context("pre-encrypt bulk request")?;
-            let ciphertext = pre_resp.data.unwrap_or_default();
+            let ciphertext = pre_resp.data.unwrap_or_default().to_vec();
             let dec_req =
                 decrypt_request(&key_str, None, ciphertext, None, None, Some(params.clone()));
 
@@ -2123,7 +2093,7 @@ pub(super) fn bench_batch_rsa_message(
         let pre_resp = rt
             .block_on(client.encrypt(pre_req))
             .context("pre-encrypt")?;
-        let ciphertext = pre_resp.data.unwrap_or_default();
+        let ciphertext = pre_resp.data.unwrap_or_default().to_vec();
 
         let rsa_batch_sizes: &[usize] = if sanity { &[1] } else { &[1, 10, 50, 100] };
         for n in rsa_batch_sizes.iter().copied() {

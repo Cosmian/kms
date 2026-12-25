@@ -3,6 +3,8 @@
 **Versions**: `v5.29.0`
 **Generated**: 2026-10-13
 
+![Benchmark architecture](diagrams/architecture.svg)
+
 ---
 
 ## Benchmark Environment
@@ -82,33 +84,6 @@ Vulnerability Vmscape:                   Not affected
 ---
 
 ## Architecture
-
-```mermaid
-graph TB
-    subgraph cli["Local: ckms CLI"]
-        ckms["<b>ckms bench --hsm</b>"]
-    end
-
-    subgraph srv["Local KMS Server"]
-        kmip["KMIP 2.1<br/>(HTTP)"]
-        oracle["CryptoOracle<br/>(HSM Router)"]
-    end
-
-    subgraph hsm["luna"]
-        pkcs11["PKCS#11 Slot"]
-        hsm_keys["ECDSA<br/>(HSM-resident)"]
-    end
-
-    ckms -->|HTTP| kmip
-    kmip --> oracle
-    oracle -->|C_Sign| pkcs11
-    pkcs11 --> hsm_keys
-
-    style ckms fill:#4A90E2
-    style kmip fill:#7ED321
-    style oracle fill:#FF6B6B
-    style pkcs11 fill:#BD10E0
-```
 
 **Components**:
 

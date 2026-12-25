@@ -41,14 +41,14 @@ fn cfg() -> HResult<shared::HsmTestConfig> {
 #[test]
 #[ignore = "Requires Linux, Crypt2pay PKCS#11 library, and HSM environment"]
 fn test_hsm_crypt2pay_all() -> HResult<()> {
-    crypt2pay_all(crypt2pay_aes_gcm_encrypt)
+    crypt2pay_all(shared::aes_gcm_encrypt_if_hsm_generates_iv)
 }
 
 // Hardware and the simulator can both lack HSM-generated AES-GCM IVs in FIPS mode.
 #[test]
 #[ignore = "Requires Linux, Crypt2pay PKCS#11 library, and the Crypt2pay simulator"]
 fn test_crypt2pay_simulator_all() -> HResult<()> {
-    crypt2pay_all(simulator_aes_gcm_encrypt)
+    crypt2pay_all(shared::aes_gcm_encrypt_token_without_iv_generation)
 }
 
 fn crypt2pay_all(aes_gcm_check: fn(&Arc<SlotManager>) -> HResult<()>) -> HResult<()> {
@@ -64,6 +64,8 @@ fn crypt2pay_all(aes_gcm_check: fn(&Arc<SlotManager>) -> HResult<()>) -> HResult
     let before = shared::object_handles(&slot)?;
     shared::generate_aes_key(&slot)?;
     shared::generate_rsa_keypair(&slot)?;
+    shared::wrap_key_through_hsm_trait(&hsm, &cfg)?;
+    shared::kek_and_transport_scenarios(&hsm, &cfg)?;
     shared::generate_ec_keypair(&slot)?;
     shared::rsa_key_wrap(&slot, RsaOaepDigest::SHA256)?;
     shared::rsa_pkcs_encrypt(&slot)?;
@@ -81,48 +83,11 @@ fn crypt2pay_all(aes_gcm_check: fn(&Arc<SlotManager>) -> HResult<()>) -> HResult
     shared::get_key_metadata(&slot)?;
     shared::list_objects(&slot)?;
     shared::search_incompatible_key(&hsm, &cfg)?;
+    shared::key_distribution_matches_capability(&hsm, &cfg)?;
     shared::destroy_created_since(&slot, &before)?;
     Ok(())
 }
 
-#[cfg(not(feature = "non-fips"))]
-fn simulator_aes_gcm_encrypt(slot: &Arc<SlotManager>) -> HResult<()> {
-    let Err(error) = shared::aes_gcm_encrypt(slot) else {
-        return Err(HError::Default(
-            "The simulator accepted AES-GCM without generating an IV in FIPS mode".to_owned(),
-        ));
-    };
-    if !error.to_string().contains("did not generate an AES-GCM IV") {
-        return Err(error);
-    }
-    Ok(())
-}
-
-#[cfg(feature = "non-fips")]
-fn simulator_aes_gcm_encrypt(slot: &Arc<SlotManager>) -> HResult<()> {
-    shared::aes_gcm_encrypt(slot)
-}
-
-#[cfg(not(feature = "non-fips"))]
-fn crypt2pay_aes_gcm_encrypt(slot: &Arc<SlotManager>) -> HResult<()> {
-    match shared::aes_gcm_encrypt(slot) {
-        Ok(()) => Ok(()),
-        Err(error) if error.to_string().contains("did not generate an AES-GCM IV") => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-#[cfg(feature = "non-fips")]
-fn crypt2pay_aes_gcm_encrypt(slot: &Arc<SlotManager>) -> HResult<()> {
-    shared::aes_gcm_encrypt(slot)
-}
-
-#[cfg(not(feature = "non-fips"))]
-fn ec_signatures(slot: &Arc<SlotManager>) -> HResult<()> {
-    shared::ecdsa_sign_all_curves_and_hashes(slot)
-}
-
-#[cfg(feature = "non-fips")]
 fn ec_signatures(slot: &Arc<SlotManager>) -> HResult<()> {
     shared::ecdsa_sign_all_curves_and_hashes(slot)?;
     shared::eddsa_sign_all_curves(slot)
@@ -160,7 +125,7 @@ fn test_hsm_crypt2pay_exportable_aes_key() -> HResult<()> {
 #[ignore = "Requires Linux, Crypt2pay PKCS#11 library, and HSM environment"]
 fn test_hsm_crypt2pay_aes_gcm_encrypt() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<Crypt2payCapabilityProvider>(&cfg()?)?;
-    crypt2pay_aes_gcm_encrypt(&slot)
+    shared::aes_gcm_encrypt_if_hsm_generates_iv(&slot)
 }
 
 #[test]
@@ -197,4 +162,29 @@ fn test_hsm_crypt2pay_zz_cleanup_test_objects() -> HResult<()> {
         ));
     }
     Ok(())
+}
+
+/// First of the two phases of the RSA certificate transport key test (`tests::hsm::test_hsm_transport_key_certificate` of
+/// `cosmian_kms_server` is the second): load the public key of a new RSA certificate in the HSM
+/// and write its PKCS#12 in `HSM_TRANSPORT_KEY_DIR`. A token that keeps a loaded key in its own key store
+/// shows it to a later process only, hence two test processes.
+#[test]
+#[ignore = "Requires Linux, Crypt2pay PKCS#11 library, and HSM environment"]
+fn crypt2pay_provision_transport_key() -> HResult<()> {
+    let dir = std::env::var("HSM_TRANSPORT_KEY_DIR")
+        .map_err(|e| HError::Default(format!("HSM_TRANSPORT_KEY_DIR must be set: {e}")))?;
+    let cfg = cfg()?;
+    let hsm = shared::instantiate::<Crypt2payCapabilityProvider>(&cfg)?;
+    shared::provision_rsa_transport_key(&hsm, &cfg, std::path::Path::new(&dir), "tk_cert")
+}
+
+/// Last phase of the RSA certificate transport key test: destroy the copy loaded by the provisioning test.
+#[test]
+#[ignore = "Requires Linux, Crypt2pay PKCS#11 library, and HSM environment"]
+fn crypt2pay_destroy_transport_key() -> HResult<()> {
+    let dir = std::env::var("HSM_TRANSPORT_KEY_DIR")
+        .map_err(|e| HError::Default(format!("HSM_TRANSPORT_KEY_DIR must be set: {e}")))?;
+    let cfg = cfg()?;
+    let hsm = shared::instantiate::<Crypt2payCapabilityProvider>(&cfg)?;
+    shared::destroy_rsa_transport_key(&hsm, &cfg, std::path::Path::new(&dir), "tk_cert")
 }

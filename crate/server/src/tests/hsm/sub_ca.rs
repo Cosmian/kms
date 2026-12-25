@@ -24,7 +24,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             LinkedObjectIdentifier, RecommendedCurve, UniqueIdentifier, VendorAttribute,
             VendorAttributeValue,
         },
-        requests::{create_ec_key_pair_request, create_rsa_key_pair_request},
+        requests::{EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request},
     },
 };
 use openssl::{
@@ -65,7 +65,8 @@ fn certify_request(subject: Option<&str>, links: &[(LinkType, &str)]) -> KResult
     let mut attributes = Attributes {
         certificate_attributes: subject
             .map(CertificateAttributes::parse_subject_line)
-            .transpose()?,
+            .transpose()?
+            .map(Box::new),
         vendor_attributes: Some(vec![VendorAttribute {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             attribute_name: VENDOR_ATTR_X509_EXTENSION.to_owned(),
@@ -199,7 +200,7 @@ async fn ocsp_status(
 ) -> KResult<OpenSslOcspStatus> {
     let app = test::init_service(
         App::new()
-            .app_data(Data::new(kms.clone()))
+            .app_data(Data::from(kms.clone()))
             .service(ocsp::post_ocsp),
     )
     .await;
@@ -427,13 +428,9 @@ pub(super) async fn test_hsm_sub_ca() -> KResult<()> {
     let renewed_id = kms
         .recertify(
             ReCertify {
-                certificate_request_unique_identifier: None,
                 unique_identifier: Some(UniqueIdentifier::TextString(leaf_id)),
-                certificate_request_type: None,
-                certificate_request_value: None,
-                offset: None,
                 attributes: Some(renew_attributes),
-                protection_storage_masks: None,
+                ..Default::default()
             },
             &owner,
         )
@@ -482,18 +479,18 @@ pub(super) async fn test_hsm_sub_ca() -> KResult<()> {
 
     // An extractable (non-sensitive) HSM key never signs a CSR: the key must stay in the HSM.
     let extractable_sk_id = as_hsm_uid!(slot, Uuid::new_v4());
-    kms.create_key_pair(
-        create_rsa_key_pair_request(
-            VENDOR_ID_COSMIAN,
-            Some(UniqueIdentifier::TextString(extractable_sk_id.clone())),
-            EMPTY_TAGS,
-            2048,
-            false,
-            None,
-        )?,
-        &owner,
-    )
-    .await?;
+    let mut extractable_request = create_rsa_key_pair_request(
+        VENDOR_ID_COSMIAN,
+        Some(UniqueIdentifier::TextString(extractable_sk_id.clone())),
+        EMPTY_TAGS,
+        2048,
+        false,
+        None,
+    )?;
+    if let Some(private_key_attributes) = extractable_request.private_key_attributes.as_mut() {
+        private_key_attributes.sensitive = Some(false);
+    }
+    kms.create_key_pair(extractable_request, &owner).await?;
     let result = generate_csr(&kms, &extractable_sk_id, "CN=Extractable", &owner).await;
     assert!(
         matches!(&result, Err(KmsError::InvalidRequest(msg)) if msg.contains("is extractable")),
@@ -513,7 +510,7 @@ pub(super) async fn test_hsm_sub_ca() -> KResult<()> {
     let kms = test_kms_with_config(clap_config).await?;
     let root = certificate(&kms, &owner, &root_id).await?;
     let sub = certificate(&kms, &owner, &sub_id).await?;
-    // ReCertify deactivated the original leaf (Get is refused): the renewed one is checked
+    // ReCertify deactivated the original leaf: the renewed one is checked
     let leaf = certificate(&kms, &owner, &renewed_id).await?;
     assert_eq!(
         ocsp_status(&kms, &root, &sub, &leaf).await?,
@@ -569,7 +566,6 @@ pub(super) async fn test_hsm_sub_ca() -> KResult<()> {
 }
 
 /// Sub-CA with an Ed25519 HSM key, signed by an RSA HSM root.
-#[cfg(feature = "non-fips")]
 pub(super) async fn test_hsm_sub_ca_ed25519() -> KResult<()> {
     let owner_name = Uuid::new_v4().to_string();
     let owner = UserId::from(owner_name.as_str());
@@ -590,6 +586,7 @@ pub(super) async fn test_hsm_sub_ca_ed25519() -> KResult<()> {
             Some(UniqueIdentifier::TextString(ed_sk_id.clone())),
             EMPTY_TAGS,
             RecommendedCurve::CURVEED25519,
+            EcKeyUsage::SignAndKeyAgreement,
             true,
             None,
         )
@@ -625,6 +622,7 @@ pub(super) async fn test_hsm_sub_ca_ec() -> KResult<()> {
                 Some(UniqueIdentifier::TextString(sk_id.clone())),
                 EMPTY_TAGS,
                 curve,
+                EcKeyUsage::SignAndKeyAgreement,
                 true,
                 None,
             )

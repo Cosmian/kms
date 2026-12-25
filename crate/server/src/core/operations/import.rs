@@ -7,10 +7,11 @@ use cosmian_kms_server_database::reexport::{
         self, creation_time,
         kmip_0::kmip_types::{CertificateType, KeyWrapType, State},
         kmip_2_1::{
+            KmipOperation,
             extra::tagging::{
                 SYSTEM_TAG_CERTIFICATE, SYSTEM_TAG_OPAQUE_OBJECT, SYSTEM_TAG_PGP_KEY,
                 SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_PUBLIC_KEY, SYSTEM_TAG_SECRET_DATA,
-                SYSTEM_TAG_SYMMETRIC_KEY, set_certificate_serial_tag,
+                SYSTEM_TAG_SYMMETRIC_KEY, is_recomputed_system_tag, set_certificate_serial_tag,
             },
             kmip_attributes::Attributes,
             kmip_data_structures::KeyValue,
@@ -35,11 +36,22 @@ use openssl::x509::X509;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::pgp_ops;
+use super::{
+    attributes::{
+        policy::{check_attributes_rotate_name_type, reject_server_vendor_attributes},
+        reset_certificate_metadata, set_certificate_metadata,
+    },
+    pgp_ops,
+};
 use crate::{
     core::{
         KMS,
-        operations::{export_get::resolve_pkcs12_password, validate::verify_crls},
+        operations::{
+            disable_key::ensure_enabled,
+            export_get::resolve_pkcs12_password,
+            validate::{CrlVerdict, verify_crls},
+        },
+        retrieve_object_utils::retrieve_object_for_operation,
         uid_utils::ObjectHandle,
         wrapping::{unwrap_object, wrap_and_cache},
     },
@@ -48,6 +60,61 @@ use crate::{
     middlewares::UserId,
     result::KResult,
 };
+
+/// Maximum number of linked certificates followed when collecting the issuer chain.
+const MAX_ISSUER_CHAIN_DEPTH: usize = 8;
+
+/// In non-FIPS mode a missing `CryptographicUsageMask` defaults to `Unrestricted`.
+#[cfg(feature = "non-fips")]
+const fn default_usage_mask_unrestricted(attributes: &mut Attributes) {
+    if attributes.cryptographic_usage_mask.is_none() {
+        attributes.cryptographic_usage_mask = Some(CryptographicUsageMask::Unrestricted);
+    }
+}
+
+/// FIPS mode keeps the usage mask as supplied.
+#[cfg(not(feature = "non-fips"))]
+const fn default_usage_mask_unrestricted(_attributes: &mut Attributes) {}
+
+/// Collect the issuers of an imported certificate by following the `CertificateLink` of the
+/// import attributes, then that of each stored certificate, up to the root. The result is
+/// ordered root first. Any lookup or parse failure ends the walk: the CRL check then runs on
+/// what was gathered so far (possibly the leaf alone).
+async fn linked_issuer_chain(kms: &KMS, attributes: &Attributes, user: &UserId) -> Vec<X509> {
+    let mut chain = Vec::new();
+    let mut seen = HashSet::new();
+    let mut next = attributes.get_link(LinkType::CertificateLink);
+    while let Some(link) = next.take() {
+        let uid = link.to_string();
+        if chain.len() >= MAX_ISSUER_CHAIN_DEPTH || !seen.insert(uid.clone()) {
+            break;
+        }
+        let Ok(owm) = Box::pin(retrieve_object_for_operation(
+            ObjectHandle::from(&uid),
+            KmipOperation::Get,
+            kms,
+            user,
+        ))
+        .await
+        else {
+            break;
+        };
+        let Object::Certificate(Certificate {
+            certificate_value, ..
+        }) = owm.object()
+        else {
+            break;
+        };
+        let Ok(x509) = X509::from_der(certificate_value) else {
+            break;
+        };
+        chain.push(x509);
+        next = owm.attributes().get_link(LinkType::CertificateLink);
+    }
+    // an HTTP(S) CRL signature can only be verified against certificates of the checked chain
+    chain.reverse();
+    chain
+}
 
 /// Initial lifecycle state of an imported or registered object (KMIP 2.1 §3.1.7):
 /// `Active` if `ActivationDate` is present and `<= now`, `PreActive` otherwise.
@@ -88,6 +155,11 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
     // To import an object, ensure the user has the `Create` access right.
     // The `Create` right implicitly grants permission for Create, Import, and Register operations.
     kms.enforce_create_permission(user).await?;
+    reject_server_vendor_attributes(&request.attributes)?;
+    check_attributes_rotate_name_type("Import", &request.attributes)?;
+    if let Ok(obj_attrs) = request.object.attributes() {
+        check_attributes_rotate_name_type("Import", obj_attrs)?;
+    }
 
     // When replace_existing is requested with an explicit UID, verify the caller owns the
     // target object. Without this check, any user with Create rights could overwrite another
@@ -101,12 +173,23 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
             "User '{user}' does not own object '{uid_str}' and cannot replace it"
         )));
     }
+    // A replacement rewrites attributes and tags, which would silently lift a disable.
+    if request.replace_existing.unwrap_or(false)
+        && let Some(uid_str) = request.unique_identifier.as_str().filter(|s| !s.is_empty())
+        && let Some(existing) = kms.database.retrieve_object_arc(uid_str).await?
+    {
+        ensure_enabled(&existing)?;
+    }
 
     let mut request = request;
     if request.object_type != request.object.object_type() {
         kms_bail!(KmsError::InconsistentOperation(
             "Specified object type does not match the type of object to import.".to_owned()
         ))
+    }
+    // A wrapped key addressed to an HSM is unwrapped by the HSM, never by the KMS.
+    if ObjectHandle::from(request.unique_identifier.as_str().unwrap_or_default()).is_hsm() {
+        return Box::pin(super::import_hsm::import_into_hsm(kms, request, user)).await;
     }
 
     // KMIP 2.1 §6.1.25: "all attributes MUST be set to the supplied values rather than any
@@ -127,14 +210,19 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
             }) = &request.object
             && let Ok(cert) = X509::from_der(certificate_value)
         {
+            // An HTTP(S) CRL signature can only be verified against certificates of the
+            // checked chain: put the linked issuers (root first) before the leaf (#1461).
+            let mut chain = linked_issuer_chain(kms, &request.attributes, user).await;
+            chain.push(cert);
             match verify_crls(
-                vec![cert],
+                chain,
                 kms.params.proxy_params.as_ref(),
                 kms.params.kms_public_url.as_deref(),
+                true,
             )
             .await
             {
-                Err(KmsError::Certificate(_)) => {
+                Ok(CrlVerdict::Revoked) => {
                     debug!(
                         "Import: certificate is revoked per CRL check, \
                                  setting state to Compromised"
@@ -142,13 +230,15 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
                     desired_state = State::Compromised;
                 }
                 Err(e) => {
-                    // Network or other transient errors: log and proceed with Active
+                    // A CRL that cannot be fetched, parsed or verified (blocked or
+                    // unreachable distribution point, oversized body, bad signature,
+                    // expired CRL) is not evidence of revocation: keep the desired state.
                     warn!(
                         "Import: CRL check could not be completed ({e}), \
                                  proceeding with {desired_state:?} state"
                     );
                 }
-                Ok(_) => {}
+                Ok(CrlVerdict::NotRevoked) => {}
             }
         }
         desired_state
@@ -160,7 +250,7 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
     }
 
     // process the request based on the object type,
-    let (uid, operations) = match request.object.object_type() {
+    let (uid, mut operations) = match request.object.object_type() {
         ObjectType::SymmetricKey => Box::pin(process_symmetric_key(kms, request, user)).await?,
         ObjectType::Certificate => process_certificate(kms.vendor_id(), request, user)?,
         ObjectType::PublicKey => Box::pin(process_public_key(kms, request, user)).await?,
@@ -174,6 +264,7 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
             )));
         }
     };
+    preserve_existing_system_feature_tags(kms, &mut operations).await?;
     kms.constraints.check_new_objects(&operations)?;
     // execute the operations
     kms.database.atomic(user, &operations).await?;
@@ -182,6 +273,34 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
     Ok(ImportResponse {
         unique_identifier: UniqueIdentifier::TextString(uid),
     })
+}
+
+/// Keep server-owned `_`-prefixed feature tags (such as `_aws_xks` or `_azure_ekm`) when
+/// replace-mode `Import` overwrites an existing owned UID, while still refreshing object-type
+/// and `_serial=` tags from the newly imported object.
+async fn preserve_existing_system_feature_tags(
+    kms: &KMS,
+    operations: &mut [AtomicOperation],
+) -> KResult<()> {
+    for operation in operations {
+        if let AtomicOperation::Upsert((op_uid, object, attributes, Some(tags), _state)) = operation
+        {
+            let existing_tags = kms.database.retrieve_tags(op_uid).await?;
+            let mut added = false;
+            for tag in existing_tags {
+                if tag.starts_with('_') && !is_recomputed_system_tag(&tag) && tags.insert(tag) {
+                    added = true;
+                }
+            }
+            if added {
+                attributes.set_tags(kms.vendor_id(), tags.iter())?;
+                if let Ok(object_attributes) = object.attributes_mut() {
+                    object_attributes.set_tags(kms.vendor_id(), tags.iter())?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// If the user specified tags, we will use these and remove them from the request.
@@ -204,7 +323,7 @@ pub(super) fn recover_tags(
             ..
         }) = key_block.key_value.as_ref()
     {
-        return attributes.get_tags(vendor_id);
+        return without_system_tags(attributes.get_tags(vendor_id));
     }
     HashSet::new()
 }
@@ -257,6 +376,7 @@ pub(super) async fn process_symmetric_key(
     if attributes.always_sensitive.is_none() {
         attributes.initialize_always_sensitive();
     }
+    attributes.reset_usage_limits_count();
     attributes.initialize_never_extractable();
     // make sure we have a CryptographicAlgorithm set; default to AES
     if attributes.cryptographic_algorithm.is_none() {
@@ -278,12 +398,10 @@ pub(super) async fn process_symmetric_key(
     }
 
     // force the usage mask to unrestricted if not in FIPS mode
-    #[cfg(feature = "non-fips")]
-    // In non-FIPS mode, if no CryptographicUsageMask has been specified,
-    // default to Unrestricted.
-    if attributes.cryptographic_usage_mask.is_none() {
-        attributes.set_cryptographic_usage_mask(Some(CryptographicUsageMask::Unrestricted));
-    }
+    default_usage_mask_unrestricted(&mut attributes);
+
+    // Import and Register (which shares this path) of a ChaCha20 key.
+    super::attributes::policy::check_chacha20_iv_length_valid(&object, &attributes)?;
 
     // Replace updated attributes in the object structure.
     if let Ok(key_block) = object.key_block_mut()
@@ -362,7 +480,8 @@ pub(super) fn process_certificate(
     attributes.object_type = Some(ObjectType::Certificate);
     attributes.unique_identifier = Some(UniqueIdentifier::TextString(uid.clone()));
     // set the certificate attributes
-    attributes.certificate_attributes = Some(cert_attrs);
+    attributes.certificate_attributes = Some(Box::new(cert_attrs));
+    set_certificate_metadata(&mut attributes, &certificate)?;
     // Set Certificate Length as the DER length, per KMIP guidance
     attributes.certificate_length = cert_len;
     // KMIP 2.1 §4.21: the server SHALL set the Digest (SHA-256 of the Certificate Value) when
@@ -384,10 +503,7 @@ pub(super) fn process_certificate(
     }
 
     // if not in FIPS mode, set the CryptographicUsageMask to Unrestricted
-    #[cfg(feature = "non-fips")]
-    if attributes.cryptographic_usage_mask.is_none() {
-        attributes.cryptographic_usage_mask = Some(CryptographicUsageMask::Unrestricted);
-    }
+    default_usage_mask_unrestricted(&mut attributes);
 
     Ok((
         uid.clone(),
@@ -442,14 +558,13 @@ pub(super) async fn process_public_key(
     if attributes.always_sensitive.is_none() {
         attributes.initialize_always_sensitive();
     }
+    attributes.reset_usage_limits_count();
 
     // If the key is not wrapped and has no generic OpenSSL/PKCS8 representation (CoverCrypt,
     // ConfigurableKEM, or a native hybrid KEM group), skip OpenSSL normalization and store it in
     // its original KeyFormatType. Encrypt/Decrypt dispatch on these formats directly from the
     // stored raw bytes (see core/operations/{encrypt,decrypt}.rs), so no PKCS8 form is needed or
     // possible: OpenSSL 3.6 cannot serialize X25519MLKEM768/X448MLKEM1024 to DER at all.
-    // TODO: remove CoverCrypt/ConfigurableKEM from this exception when support for SPKI is added
-    // TODO: https://github.com/Cosmian/cover_crypt/issues/118
     {
         let object_key_block = object.key_block()?;
         if object_key_block.key_wrapping_data.is_none()
@@ -481,12 +596,7 @@ pub(super) async fn process_public_key(
         }
     }
 
-    #[cfg(feature = "non-fips")]
-    // In non-FIPS mode, if no CryptographicUsageMask has been specified,
-    // default to Unrestricted.
-    if attributes.cryptographic_usage_mask.is_none() {
-        attributes.cryptographic_usage_mask = Some(CryptographicUsageMask::Unrestricted);
-    }
+    default_usage_mask_unrestricted(&mut attributes);
     // set the tags in the attributes
     attributes.set_tags(kms.vendor_id(), &tags)?;
     // set the unique identifier
@@ -585,8 +695,6 @@ pub(super) async fn process_private_key(
     // its original KeyFormatType. Encrypt/Decrypt dispatch on these formats directly from the
     // stored raw bytes (see core/operations/{encrypt,decrypt}.rs), so no PKCS8 form is needed or
     // possible: OpenSSL 3.6 cannot serialize X25519MLKEM768/X448MLKEM1024 to DER at all.
-    // TODO: remove CoverCrypt/ConfigurableKEM from this exception when support for SPKI is added
-    // TODO: https://github.com/Cosmian/cover_crypt/issues/118
     {
         let object_key_block = object.key_block()?;
         if object_key_block.key_wrapping_data.is_none()
@@ -627,12 +735,7 @@ pub(super) async fn process_private_key(
         attributes.fresh = requested_fresh;
     }
 
-    #[cfg(feature = "non-fips")]
-    // In non-FIPS mode, if no CryptographicUsageMask has been specified,
-    // default to Unrestricted.
-    if attributes.cryptographic_usage_mask.is_none() {
-        attributes.cryptographic_usage_mask = Some(CryptographicUsageMask::Unrestricted);
-    }
+    default_usage_mask_unrestricted(&mut attributes);
     // set the tags in the attributes
     attributes.set_tags(kms.vendor_id(), &tags)?;
     // set the unique identifier
@@ -648,6 +751,7 @@ pub(super) async fn process_private_key(
     if attributes.always_sensitive.is_none() {
         attributes.initialize_always_sensitive();
     }
+    attributes.reset_usage_limits_count();
     attributes.initialize_never_extractable();
 
     // Replace updated attributes in the object structure if the object is not wrapped.
@@ -892,6 +996,11 @@ async fn process_pkcs12(
             LinkType::PKCS12CertificateLink,
             LinkedObjectIdentifier::TextString(leaf_certificate_id.clone()),
         );
+        // `hsm_transport_key` finds the HSM copy of a certificate key through this link
+        attributes.set_link(
+            LinkType::PublicKeyLink,
+            LinkedObjectIdentifier::TextString(public_key_id.clone()),
+        );
     }
     trace!("Private key linked to leaf certificate");
 
@@ -944,11 +1053,17 @@ async fn process_pkcs12(
             key_format_type: Some(KeyFormatType::X509),
             object_type: Some(ObjectType::Certificate),
             unique_identifier: Some(UniqueIdentifier::TextString(leaf_certificate_id.clone())),
-            certificate_attributes: Some(leaf_certificate_attributes),
+            certificate_attributes: Some(Box::new(leaf_certificate_attributes)),
             ..Attributes::default()
         },
         true,
     );
+    if let Object::Certificate(Certificate {
+        certificate_value, ..
+    }) = &leaf_certificate
+    {
+        set_certificate_metadata(&mut leaf_attributes, &X509::from_der(certificate_value)?)?;
+    }
     // Ensure InitialDate is set for PKCS#12-derived leaf certificate
     if leaf_attributes.initial_date.is_none() {
         leaf_attributes.initial_date = Some(creation_time()?);
@@ -1013,11 +1128,18 @@ async fn process_pkcs12(
                 unique_identifier: Some(UniqueIdentifier::TextString(
                     chain_certificate_uid.clone(),
                 )),
-                certificate_attributes: Some(chain_certificate_attributes),
+                certificate_attributes: Some(Box::new(chain_certificate_attributes)),
                 ..Attributes::default()
             },
             true,
         );
+        if let Object::Certificate(Certificate {
+            certificate_value, ..
+        }) = &chain_certificate
+        {
+            // The request attributes describe the imported PKCS#12 (its leaf), not a CA above it
+            reset_certificate_metadata(&mut chain_attributes, &X509::from_der(certificate_value)?)?;
+        }
         // Ensure InitialDate is set for PKCS#12-derived chain certificate
         if chain_attributes.initial_date.is_none() {
             chain_attributes.initial_date = Some(creation_time()?);
@@ -1101,15 +1223,11 @@ pub(super) async fn process_secret_data(
     if attributes.always_sensitive.is_none() {
         attributes.initialize_always_sensitive();
     }
+    attributes.reset_usage_limits_count();
     attributes.initialize_never_extractable();
 
     // force the usage mask to unrestricted if not in FIPS mode
-    #[cfg(feature = "non-fips")]
-    // In non-FIPS mode, if no CryptographicUsageMask has been specified,
-    // default to Unrestricted.
-    if attributes.cryptographic_usage_mask.is_none() {
-        attributes.set_cryptographic_usage_mask(Some(CryptographicUsageMask::Unrestricted));
-    }
+    default_usage_mask_unrestricted(&mut attributes);
 
     // Replace updated attributes in the object structure.
     if let Ok(key_block) = object.key_block_mut()
@@ -1183,6 +1301,7 @@ pub(super) async fn process_pgp_key(
     if attributes.always_sensitive.is_none() {
         attributes.initialize_always_sensitive();
     }
+    attributes.reset_usage_limits_count();
     attributes.initialize_never_extractable();
 
     if let Ok(key_block) = object.key_block_mut()
@@ -1238,6 +1357,12 @@ pub(super) fn process_opaque_object(
     let mut attributes = request.attributes;
     // force the object type to be OpaqueObject
     attributes.object_type = Some(ObjectType::OpaqueObject);
+    // KMIP 2.1 §4.37: the server sets the Opaque Data Type from the object; an imported value wins
+    if attributes.opaque_data_type.is_none()
+        && let Object::OpaqueObject(opaque) = &request.object
+    {
+        attributes.opaque_data_type = Some(opaque.opaque_data_type);
+    }
     // set the unique identifier
     attributes.unique_identifier = Some(UniqueIdentifier::TextString(uid.clone()));
 
@@ -1257,6 +1382,35 @@ pub(super) fn process_opaque_object(
     ))
 }
 
+/// Tags embedded in an imported object's own attributes are client-controlled too.
+#[cfg(test)]
+mod recover_tags_tests {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::SecretDataType, kmip_2_1::requests::create_secret_data_kmip_object,
+    };
+
+    use super::*;
+
+    #[test]
+    fn embedded_system_tags_are_dropped() {
+        let mut attributes = Attributes::default();
+        attributes
+            .set_tags("cosmian", ["_kv::metadata", "_kv::meta::app/key", "mine"])
+            .expect("tags are settable");
+        let object = create_secret_data_kmip_object(
+            "cosmian",
+            b"secret",
+            SecretDataType::Password,
+            &attributes,
+        )
+        .expect("secret data object is built");
+        assert_eq!(
+            recover_tags("cosmian", &Attributes::default(), &object),
+            HashSet::from(["mine".to_owned()])
+        );
+    }
+}
+
 #[cfg(all(test, feature = "non-fips"))]
 #[expect(
     clippy::panic_in_result_fn,
@@ -1273,12 +1427,9 @@ mod tests {
     use super::*;
     use crate::tests::test_utils::test_kms;
 
-    /// A PKCS#12 import must not let the caller set system tags (such as the
-    /// `_enrolled_serial:` index trusted by the enrollment renewal check) on the objects it
-    /// creates. Non-FIPS only: the FIPS provider has no PKCS12KDF to compute or check the MAC.
-    #[tokio::test]
-    async fn pkcs12_import_drops_system_tags() -> KResult<()> {
-        let kms = test_kms().await?;
+    /// Import a self-signed RSA certificate and its key as a PKCS#12 with the given user tags;
+    /// returns the UID of the private key.
+    async fn import_test_pkcs12(kms: &KMS, tags: &[&str]) -> KResult<String> {
         let key = PKey::from_rsa(Rsa::generate(2048)?)?;
         let mut name = X509NameBuilder::new()?;
         name.append_entry_by_text("CN", "p12")?;
@@ -1303,7 +1454,7 @@ mod tests {
             LinkType::PKCS12PasswordLink,
             LinkedObjectIdentifier::TextString("secret".to_owned()),
         );
-        attributes.set_tags(kms.vendor_id(), ["_enrolled_serial:ca:01", "mine"])?;
+        attributes.set_tags(kms.vendor_id(), tags.iter().copied())?;
         let sk_uid = kms
             .import(
                 Import {
@@ -1322,6 +1473,16 @@ mod tests {
             .await?
             .unique_identifier
             .to_string();
+        Ok(sk_uid)
+    }
+
+    /// A PKCS#12 import must not let the caller set system tags (such as the
+    /// `_enrolled_serial:` index trusted by the enrollment renewal check) on the objects it
+    /// creates. Non-FIPS only: the FIPS provider has no PKCS12KDF to compute or check the MAC.
+    #[tokio::test]
+    async fn pkcs12_import_drops_system_tags() -> KResult<()> {
+        let kms = test_kms().await?;
+        let sk_uid = import_test_pkcs12(&kms, &["_enrolled_serial:ca:01", "mine"]).await?;
 
         let leaf_uid = sk_uid.strip_suffix(SYSTEM_TAG_PRIVATE_KEY).unwrap();
         for uid in [
@@ -1336,6 +1497,119 @@ mod tests {
                 "{uid}: {tags:?}"
             );
         }
+        Ok(())
+    }
+
+    /// The private key of an imported PKCS#12 points to the public key of its certificate:
+    /// `hsm_transport_key` finds the HSM copy of a certificate key through that link.
+    #[tokio::test]
+    async fn pkcs12_import_links_private_key_to_public_key() -> KResult<()> {
+        let kms = test_kms().await?;
+        let sk_uid = import_test_pkcs12(&kms, &["mine"]).await?;
+        let leaf_uid = sk_uid.strip_suffix(SYSTEM_TAG_PRIVATE_KEY).unwrap();
+        let sk = kms
+            .database
+            .retrieve_object_arc(&sk_uid)
+            .await?
+            .expect("imported private key");
+        assert_eq!(
+            sk.attributes()
+                .get_link(LinkType::PublicKeyLink)
+                .map(|l| l.to_string()),
+            Some(format!("{leaf_uid}{SYSTEM_TAG_PUBLIC_KEY}"))
+        );
+        Ok(())
+    }
+
+    /// The Certificate Subject items supplied with a PKCS#12 import describe its leaf (Import
+    /// keeps supplied values, KMIP 2.1 §6.1.25); each CA certificate of the chain stores its own.
+    #[tokio::test]
+    async fn pkcs12_chain_certificate_metadata_comes_from_each_certificate() -> KResult<()> {
+        let kms = test_kms().await?;
+        let ca_key = PKey::from_rsa(Rsa::generate(2048)?)?;
+        let leaf_key = PKey::from_rsa(Rsa::generate(2048)?)?;
+        let certificate = |cn: &str, key: &PKey<openssl::pkey::Private>, issuer: Option<&X509>| {
+            let mut name = X509NameBuilder::new()?;
+            name.append_entry_by_text("CN", cn)?;
+            let name = name.build();
+            let mut cert = X509::builder()?;
+            cert.set_version(2)?;
+            cert.set_subject_name(&name)?;
+            cert.set_issuer_name(issuer.map_or(&*name, |i| i.subject_name()))?;
+            cert.set_pubkey(key)?;
+            cert.set_not_before(&*Asn1Time::days_from_now(0)?)?;
+            cert.set_not_after(&*Asn1Time::days_from_now(1)?)?;
+            cert.sign(&ca_key, MessageDigest::sha256())?;
+            KResult::Ok(cert.build())
+        };
+        let ca = certificate("p12 ca", &ca_key, None)?;
+        let leaf = certificate("p12 leaf", &leaf_key, Some(&ca))?;
+        let mut chain = openssl::stack::Stack::new()?;
+        chain.push(ca)?;
+        let p12 = Pkcs12::builder()
+            .name("p12")
+            .pkey(&leaf_key)
+            .cert(&leaf)
+            .ca(chain)
+            .build2("secret")?;
+        let mut attributes = Attributes {
+            certificate_subject_cn: Some("supplied".to_owned()),
+            ..Attributes::default()
+        };
+        attributes.set_link(
+            LinkType::PKCS12PasswordLink,
+            LinkedObjectIdentifier::TextString("secret".to_owned()),
+        );
+        let sk_uid = kms
+            .import(
+                Import {
+                    unique_identifier: UniqueIdentifier::TextString(String::new()),
+                    object_type: ObjectType::PrivateKey,
+                    replace_existing: None,
+                    key_wrap_type: None,
+                    attributes,
+                    object: build_private_key_from_der_bytes(
+                        KeyFormatType::PKCS12,
+                        Zeroizing::new(p12.to_der()?),
+                    ),
+                },
+                &UserId::from("p12_importer"),
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+        let leaf_uid = sk_uid.strip_suffix(SYSTEM_TAG_PRIVATE_KEY).unwrap();
+        let stored = |uid: String| {
+            let kms = &kms;
+            async move {
+                KResult::Ok(
+                    kms.database
+                        .retrieve_object_arc(&uid)
+                        .await?
+                        .expect("imported certificate")
+                        .attributes()
+                        .clone(),
+                )
+            }
+        };
+        let leaf_attributes = stored(leaf_uid.to_owned()).await?;
+        assert_eq!(
+            leaf_attributes.certificate_subject_cn.as_deref(),
+            Some("supplied")
+        );
+        let ca_uid = leaf_attributes
+            .get_link(LinkType::CertificateLink)
+            .expect("leaf links to its CA")
+            .to_string();
+        let ca_attributes = stored(ca_uid).await?;
+        assert_eq!(
+            ca_attributes.certificate_subject_cn.as_deref(),
+            Some("p12 ca")
+        );
+        assert_eq!(
+            ca_attributes.certificate_issuer_cn.as_deref(),
+            Some("p12 ca")
+        );
         Ok(())
     }
 }

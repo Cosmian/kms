@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="564" viewBox="0 0 820 564" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Mode 1 request: the KMS authenticates, loads the object and checks permission</title>
+  <desc id="d">The client sends a KMIP request with credentials; the KMS authenticates it, retrieves the object with its owner, state and grants from the database and evaluates the permission. If granted, the KMS executes the operation and returns the response; if denied, the client receives Object Not Found.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="40" y="16" width="140" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="305" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="610" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="16" y="340" width="788" height="184" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M16 340h39.2v14l-8 8h-31.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="16" y1="460" x2="804" y2="460" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line class="life" x1="110" y1="68" x2="110" y2="548"/>
+    <line class="life" x1="380" y1="68" x2="380" y2="548"/>
+    <line class="life" x1="690" y1="68" x2="690" y2="548"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M110 112L378 112" marker-end="url(#ah)"/>
+    <path class="edge" d="M380 148L408 148Q416 148 416 156L416 162Q416 170 408 170L382 170" marker-end="url(#ah)"/>
+    <path class="edge" d="M380 216L688 216" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M690 260L382 260" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M380 292L408 292Q416 292 416 300L416 306Q416 314 408 314L382 314" marker-end="url(#ah)"/>
+    <path class="edge" d="M380 392L688 392" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M380 436L112 436" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M380 504L112 504" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="40" y="16" width="140" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="40" y="16" width="140" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="73" y="32" width="20" height="20"/>
+    <text class="t" x="101" y="47">Client</text>
+    <rect x="305" y="16" width="150" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="305" y="16" width="150" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="328" y="32" width="20" height="20"/>
+    <text class="t" x="356" y="47">KMS Server</text>
+    <rect x="610" y="16" width="160" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="610" y="16" width="160" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="630" y="32" width="20" height="20"/>
+    <text class="t" x="658" y="47">KMS Database</text>
+  </g>
+  <g id="labels">
+    <text class="zl" x="24" y="356">ALT</text>
+    <text class="s" x="63.2" y="356" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[Granted]</text>
+    <text class="s" x="24" y="476" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[Denied]</text>
+    <text class="lbl" x="245" y="104" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">KMIP request + credentials</text>
+    <circle cx="88" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="88" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="424" y="152" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Authenticate (JWT / mTLS / API token)</text>
+    <circle cx="358" cy="148" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="152" text-anchor="middle">2</text>
+    <text class="lbl" x="535" y="208" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">retrieve_objects(uid_or_tags)</text>
+    <circle cx="358" cy="216" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="220" text-anchor="middle">3</text>
+    <text class="lbl" x="535" y="252" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">ObjectWithMetadata (owner, state, grants)</text>
+    <circle cx="712" cy="260" r="10" fill="#f14611"/>
+    <text class="num" x="712" y="264" text-anchor="middle">4</text>
+    <text class="lbl" x="424" y="296" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Evaluate permission (see flowchart below)</text>
+    <circle cx="358" cy="292" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="296" text-anchor="middle">5</text>
+    <text class="lbl" x="535" y="384" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Execute KMIP operation</text>
+    <circle cx="358" cy="392" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="396" text-anchor="middle">6</text>
+    <text class="lbl" x="245" y="428" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">KMIP response (success)</text>
+    <circle cx="402" cy="436" r="10" fill="#f14611"/>
+    <text class="num" x="402" y="440" text-anchor="middle">7</text>
+    <text class="lbl" x="245" y="496" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Error: Object Not Found</text>
+    <circle cx="402" cy="504" r="10" fill="#f14611"/>
+    <text class="num" x="402" y="508" text-anchor="middle">8</text>
+  </g>
+</svg>

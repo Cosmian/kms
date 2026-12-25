@@ -6,6 +6,8 @@ services:
     hostname: cosmian-kms
     environment:
       - OTEL_RESOURCE_ATTRIBUTES=host.name=cosmian-kms # This sets the "host.name" attribute for all telemetry emitted by the KMS, which is useful for filtering in Grafana Explore and dashboards
+      - KMS_INSECURE_ALLOW_UNAUTHENTICATED=true # demo only: no authentication method is configured
+      - KMS_TLS_P12_PASSWORD=${KMS_P12_PASSWORD} # via the environment: a --tls-p12-password flag would show in the process list
     profiles:
       - kms-local
     volumes:
@@ -18,14 +20,13 @@ services:
       - /root/cosmian-kms/sqlite-data
       - --tls-p12-file
       - /root/cosmian-kms/kms.p12
-      - --tls-p12-password
-      - ${KMS_P12_PASSWORD}
       - --hostname
       - 0.0.0.0
       - --port
       - '9998'
       - --otlp
       - http://otel-collector:4317
+      - --otlp-allow-insecure # plaintext gRPC on the private compose network only
       - --enable-metering
     ports:
       - 9998:9998
@@ -45,7 +46,7 @@ services:
       - kms-observability
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:latest
+    image: otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
     container_name: otel-collector
     command: [--config=/etc/otel-collector-config.yaml]
     volumes:
@@ -65,10 +66,10 @@ services:
       - kms-observability
 
   victoria-metrics:
-    image: victoriametrics/victoria-metrics:latest
+    image: victoriametrics/victoria-metrics:v1.157.0@sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20
     container_name: victoria-metrics
     ports:
-      - 8428:8428
+      - 127.0.0.1:8428:8428
     command:
       - --storageDataPath=/victoria-metrics-data
       - --retentionPeriod=${METRICS_RETENTION_MONTHS}
@@ -78,6 +79,8 @@ services:
     volumes:
       - victoria-data:/victoria-metrics-data
       - ./prometheus.yml:/etc/prometheus/prometheus.yml
+      - ${PROMSCRAPE_EXTRA:-./scrape.d/none.yml}:/etc/prometheus/scrape-extra.yml:ro
+      - ${KMS_HEALTH_TARGETS:-./kms-health-targets.yml}:/etc/prometheus/kms-health-targets.yml
     healthcheck:
       disable: true
     depends_on:
@@ -87,7 +90,7 @@ services:
       - kms-observability
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf
     container_name: grafana
     ports:
       - 3000:3000
@@ -109,6 +112,111 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+    depends_on:
+      victoria-metrics:
+        condition: service_started
+    networks:
+      - kms-observability
+
+  # ---- Multi-region (profiles `replication` and `galera`) ----
+  # One postgres_exporter per replication node (profile `replication`, PostgreSQL with Spock). The
+  # node URIs and the monitoring credentials come from .env; the exporters reach the nodes over the
+  # kms-observability network.
+  postgres-exporter-1:
+    image: prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
+    container_name: postgres-exporter-1
+    profiles:
+      - replication
+    command:
+      - --config.file=
+      - --extend.query-path=/etc/postgres-exporter-queries.yaml
+    environment:
+      - DATA_SOURCE_URI=${PG_NODE_1_URI:-}
+      - DATA_SOURCE_USER=${PG_MONITOR_USER:-}
+      - DATA_SOURCE_PASS=${PG_MONITOR_PASSWORD:-}
+    volumes:
+      - ./postgres-exporter-queries.yaml:/etc/postgres-exporter-queries.yaml:ro
+    networks:
+      - kms-observability
+
+  postgres-exporter-2:
+    image: prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
+    container_name: postgres-exporter-2
+    profiles:
+      - replication
+    command:
+      - --config.file=
+      - --extend.query-path=/etc/postgres-exporter-queries.yaml
+    environment:
+      - DATA_SOURCE_URI=${PG_NODE_2_URI:-}
+      - DATA_SOURCE_USER=${PG_MONITOR_USER:-}
+      - DATA_SOURCE_PASS=${PG_MONITOR_PASSWORD:-}
+    volumes:
+      - ./postgres-exporter-queries.yaml:/etc/postgres-exporter-queries.yaml:ro
+    networks:
+      - kms-observability
+
+  # One mysqld_exporter per Galera node (profile `galera`).
+  mysqld-exporter-1:
+    image: prom/mysqld-exporter:v0.21.0@sha256:afad0c59a154fea24ca5ea0e6f95f2b0b168601b111266963dc8a347715b5318
+    container_name: mysqld-exporter-1
+    profiles:
+      - galera
+    command:
+      - --mysqld.address=${GALERA_NODE_1_ADDR:-}
+      - --mysqld.username=${MYSQL_MONITOR_USER:-}
+    environment:
+      - MYSQLD_EXPORTER_PASSWORD=${MYSQL_MONITOR_PASSWORD:-}
+    networks:
+      - kms-observability
+
+  mysqld-exporter-2:
+    image: prom/mysqld-exporter:v0.21.0@sha256:afad0c59a154fea24ca5ea0e6f95f2b0b168601b111266963dc8a347715b5318
+    container_name: mysqld-exporter-2
+    profiles:
+      - galera
+    command:
+      - --mysqld.address=${GALERA_NODE_2_ADDR:-}
+      - --mysqld.username=${MYSQL_MONITOR_USER:-}
+    environment:
+      - MYSQLD_EXPORTER_PASSWORD=${MYSQL_MONITOR_PASSWORD:-}
+    networks:
+      - kms-observability
+
+  # Probes `GET /health?strict=true` of each region (targets in kms-health-targets.yml): a region
+  # that is DEGRADED answers 503 there, so probe_success is 1 only for a fully healthy region.
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.30.0@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e
+    container_name: blackbox-exporter
+    profiles:
+      - replication
+      - galera
+    volumes:
+      - ./blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    networks:
+      - kms-observability
+
+  # Evaluates alert-rules.yml on VictoriaMetrics. No notifier is configured (-notifier.blackhole):
+  # the firing alerts are stored as the ALERTS series, shown by the dashboard and listed at
+  # http://localhost:8880/vmalert/. Replace the flag by -notifier.url to send them to an Alertmanager.
+  vmalert:
+    image: victoriametrics/vmalert:v1.157.0@sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd
+    container_name: vmalert
+    profiles:
+      - replication
+      - galera
+    command:
+      - -datasource.url=http://victoria-metrics:8428
+      - -remoteWrite.url=http://victoria-metrics:8428
+      - -remoteRead.url=http://victoria-metrics:8428
+      - -rule=/etc/vmalert/alert-rules.yml
+      - -evaluationInterval=15s
+      - -notifier.blackhole
+      - -httpListenAddr=:8880
+    ports:
+      - 127.0.0.1:8880:8880
+    volumes:
+      - ./alert-rules.yml:/etc/vmalert/alert-rules.yml:ro
     depends_on:
       victoria-metrics:
         condition: service_started

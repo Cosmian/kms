@@ -25,42 +25,18 @@ else
   mise run test:obs:audit-fixture --output "${AUDIT_FILE}"
 fi
 SPLUNK_HOST=127.0.0.1
-SPLUNK_MGMT_PORT=8089
-SPLUNK_HEC_PORT=8088
-CONTAINER_NAME="kms-audit-compat-splunk-$$"
-audit_compat_container_cleanup_trap "${CONTAINER_NAME}"
+COMPOSE_PROJECT="kms-audit-splunk-$$"
+audit_compat_compose_cleanup_trap "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-splunk
 HEC_TOKEN="$(python3 -c 'import uuid; print(uuid.uuid4())')"
 
-print_status "Starting ephemeral Splunk container (no volume, --rm)"
-# splunk/splunk has no native arm64 manifest; force amd64 (emulated via Rosetta/QEMU
-# on Apple Silicon, native on GitHub Actions ubuntu-24.04 runners).
-# SPLUNK_GENERAL_TERMS is required in addition to SPLUNK_START_ARGS since the image
-# started enforcing acceptance of the current Splunk General Terms separately.
-# Pinned to the current stable release (not :latest) so this test stays reproducible;
-# bump deliberately when a new Splunk version ships, see:
-# https://hub.docker.com/r/splunk/splunk/tags
-docker run -d --rm --name "${CONTAINER_NAME}" \
-  --platform linux/amd64 \
-  -p "${SPLUNK_MGMT_PORT}:8089" \
-  -p "${SPLUNK_HEC_PORT}:8088" \
-  -e "SPLUNK_START_ARGS=--accept-license" \
-  -e "SPLUNK_GENERAL_TERMS=--accept-sgt-current-at-splunk-com" \
-  -e "SPLUNK_PASSWORD=${SPLUNK_PASSWORD}" \
-  splunk/splunk:10.4.2 >/dev/null
+print_status "Starting ephemeral Splunk service via docker compose (--profile audit-splunk; this can take a few minutes)"
+export SPLUNK_PASSWORD
+audit_compat_compose "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-splunk up -d --wait splunk
 
-print_status "Waiting for Splunk management API to become ready (this can take a few minutes)"
-mgmt_ready=false
-for _ in $(seq 1 120); do
-  if curl -fsSk -u "admin:${SPLUNK_PASSWORD}" \
-    "https://${SPLUNK_HOST}:${SPLUNK_MGMT_PORT}/services/server/info?output_mode=json" >/dev/null 2>&1; then
-    mgmt_ready=true
-    break
-  fi
-  sleep 5
-done
-if [ "${mgmt_ready}" != "true" ]; then
-  print_error "Splunk management API never became ready"
-fi
+SPLUNK_MGMT_PORT="$(audit_compat_compose "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-splunk port splunk 8089 | head -n1 | sed 's/.*://')"
+SPLUNK_HEC_PORT="$(audit_compat_compose "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-splunk port splunk 8088 | head -n1 | sed 's/.*://')"
+[ -n "${SPLUNK_MGMT_PORT}" ] || print_error "Could not resolve published Splunk management port"
+[ -n "${SPLUNK_HEC_PORT}" ] || print_error "Could not resolve published Splunk HEC port"
 
 print_status "Enabling HTTP Event Collector and registering a token (sourcetype=_json)"
 curl -fsSk -u "admin:${SPLUNK_PASSWORD}" \
@@ -77,10 +53,10 @@ curl -fsSk -u "admin:${SPLUNK_PASSWORD}" \
 
 PYTHON_BIN=$(audit_compat_python "${REPO_ROOT}")
 
-"${PYTHON_BIN}" "${REPO_ROOT}/.mise/scripts/test/validate_audit_compat.py" \
+"${PYTHON_BIN}" "${REPO_ROOT}/.mise/scripts/test/obs/validate_audit_compat.py" \
   --backend splunk \
   --file "${AUDIT_FILE}" \
-  --fields-file "${REPO_ROOT}/.mise/scripts/test/fixtures/schemas/kms-audit-fields.json" \
+  --fields-file "${REPO_ROOT}/.mise/scripts/test/obs/fixtures/schemas/kms-audit-fields.json" \
   --scheme https \
   --insecure \
   --host "${SPLUNK_HOST}" \

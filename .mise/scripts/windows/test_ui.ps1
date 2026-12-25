@@ -13,7 +13,7 @@
 #
 # Prerequisite tools expected on PATH (installed by the CI workflow steps):
 #   • cargo / rustup  (with wasm32-unknown-unknown target)
-#   • wasm-pack       (cargo install wasm-pack --locked)
+#   • wasm-pack       (cargo install --locked wasm-pack@0.15.1)
 #   • pnpm            (corepack enable pnpm; version and sha512 pinned in ui/package.json)
 # =============================================================================
 
@@ -85,7 +85,9 @@ Copy-Item (Join-Path $PkgSrc "*") -Destination $PkgDst -Recurse -Force
 Write-Host "==> Installing UI dependencies ..." -ForegroundColor Cyan
 Push-Location $UiDir
 try {
-    Invoke-Checked $pnpmCmd @("install", "--frozen-lockfile")
+    # `copy`, not the default hardlinks: on a ReFS volume TypeScript's native realpath resolves a
+    # hardlinked node_modules file to its pnpm store path and `tsc -b` fails with TS6231.
+    Invoke-Checked $pnpmCmd @("install", "--frozen-lockfile", "--package-import-method=copy")
 
     Write-Host "==> Building UI (VITE_KMS_URL=http://127.0.0.1:9998, VITE_DEV_MODE=true) ..." -ForegroundColor Cyan
     # Write a .env.production.local file so Vite picks up the variables even
@@ -152,7 +154,9 @@ $PreviewPort = Get-FreeTcpPort -StartPort 5173 -EndPort 5190
 
 # Launch the pre-built binary directly — startup is near-instant.
 $oldRustLog = $env:RUST_LOG
+$oldUiEnable = $env:KMS_UI_ENABLE
 $env:RUST_LOG = "cosmian_kms_server=info,cosmian_kms_server_database=info"
+$env:KMS_UI_ENABLE = "false"
 try {
     $KmsProc = Start-Process -FilePath $KmsBin `
         -ArgumentList @(
@@ -161,6 +165,7 @@ try {
         "--hostname", "127.0.0.1",
         "--port", "9998",
         "--vendor-identification", "test_vendor",
+        "--kv-enabled",
         "--cors-allowed-origins", "http://127.0.0.1:$PreviewPort"
     ) `
         -PassThru -NoNewWindow -WorkingDirectory $RepoRoot `
@@ -169,6 +174,7 @@ try {
 }
 finally {
     $env:RUST_LOG = $oldRustLog
+    $env:KMS_UI_ENABLE = $oldUiEnable
 }
 
 Write-Host "==> Waiting for KMS to be ready ..." -ForegroundColor Cyan

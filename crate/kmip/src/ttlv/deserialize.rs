@@ -1,17 +1,20 @@
 use core::fmt;
-use std::str::FromStr;
+use std::{borrow::Cow, str::FromStr};
 
 use cosmian_logger::trace;
 use serde::{
     Deserialize,
-    de::{self, MapAccess, SeqAccess, Visitor},
+    de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor},
 };
 use serde_json::Value;
 use time::{OffsetDateTime, format_description::well_known::Iso8601};
 use tracing::instrument;
 
 use super::{TTLV, kmip_big_int::KmipBigInt};
-use crate::ttlv::{KmipEnumerationVariant, TTLValue};
+use crate::{
+    kmip_1_4, kmip_2_1,
+    ttlv::{KmipEnumerationVariant, TTLValue},
+};
 
 /// Hex string decoded directly into bytes, without an intermediate `String`.
 struct HexBytes(Vec<u8>);
@@ -27,9 +30,12 @@ impl<'de> Deserialize<'de> for HexBytes {
             }
 
             fn visit_str<E: de::Error>(self, v: &str) -> Result<HexBytes, E> {
-                hex::decode(v)
-                    .map(HexBytes)
-                    .map_err(|_e| E::custom(format!("Invalid value for a ByteString: {v}")))
+                hex::decode(v).map(HexBytes).map_err(|_e| {
+                    E::custom(format!(
+                        "Invalid value for a ByteString: not a hex string of {} chars",
+                        v.len()
+                    ))
+                })
             }
         }
         deserializer.deserialize_str(HexVisitor)
@@ -87,7 +93,7 @@ impl<'de> Deserialize<'de> for TTLV {
             {
                 let mut tag: Option<String> = None;
                 let mut typ: Option<String> = None;
-                let mut value: Option<TTLValue> = None;
+                let mut value: Option<Pending> = None;
 
                 while let Some(key) = map.next_key()? {
                     match key {
@@ -107,128 +113,29 @@ impl<'de> Deserialize<'de> for TTLV {
                             if value.is_some() {
                                 return Err(de::Error::duplicate_field("value"));
                             }
-                            let typ = typ.as_deref().unwrap_or("Structure");
-                            value = Some(match typ {
-                                "Structure" => TTLValue::Structure(map.next_value()?),
-                                "Integer" => {
-                                    let i_64 = deserialize_integer(&map.next_value()?)?;
-                                    let i_32 = i_64.try_into().map_err(|e| {
-                                        de::Error::custom(format!(
-                                            "Invalid value for i32: {i_64}. Error: {e}",
-                                        ))
-                                    })?;
-                                    TTLValue::Integer(i_32)
-                                }
-                                "LongInteger" => {
-                                    let i_64 = deserialize_integer(&map.next_value()?)?;
-                                    TTLValue::LongInteger(i_64)
-                                }
-                                "BigInteger" => {
-                                    let hex: String = map.next_value()?;
-                                    if hex.get(0..2).ok_or_else(|| {
-                                        de::Error::custom(format!(
-                                            "visit_map: indexing slicing failed for BigInteger \
-                                             0..2: {hex}"
-                                        ))
-                                    })? != "0x"
-                                    {
-                                        return Err(de::Error::custom(format!(
-                                            "Invalid value for Mask: {hex}"
-                                        )));
-                                    }
-                                    let bytes = hex::decode(hex.get(2..).ok_or_else(|| {
-                                        de::Error::custom(format!(
-                                            "visit_map: indexing slicing failed for BigInteger \
-                                             2..: {hex}"
-                                        ))
-                                    })?)
-                                    .map_err(|_e| {
-                                        de::Error::custom(format!("Invalid value for Mask: {hex}"))
-                                    })?;
-                                    // build the `KmipBigInt` using the bytes representation.
-                                    let v = KmipBigInt::from_signed_bytes_be(bytes.as_slice());
-                                    TTLValue::BigInteger(v)
-                                }
-                                "Enumeration" => {
-                                    trace!("visit_map: Enumeration");
-                                    let e: KmipEnumerationVariant = map.next_value()?;
-                                    TTLValue::Enumeration(e)
-                                }
-                                "Boolean" => {
-                                    let b = map.next_value()?;
-                                    TTLValue::Boolean(b)
-                                }
-                                "TextString" => {
-                                    let s = map.next_value()?;
-                                    TTLValue::TextString(s)
-                                }
-                                "ByteString" => {
-                                    TTLValue::ByteString(map.next_value::<HexBytes>()?.0)
-                                }
-                                "DateTime" => {
-                                    let d: String = map.next_value()?;
-                                    let date = if d.starts_with("0x") {
-                                        parse_hex_time::<V>(&d, HexTimeUnit::Seconds)?
-                                    } else {
-                                        OffsetDateTime::parse(&d, &Iso8601::DEFAULT).map_err(
-                                            |_e| {
-                                                de::Error::custom(format!(
-                                                    "Invalid value for an RFC3339 date: {d}"
-                                                ))
-                                            },
-                                        )?
-                                    };
-                                    TTLValue::DateTime(date)
-                                }
-                                "Interval" => TTLValue::Interval(map.next_value()?),
-                                "DateTimeExtended" => {
-                                    let hex: String = map.next_value()?;
-                                    if hex.get(0..2).ok_or_else(|| {
-                                        de::Error::custom(format!(
-                                            "visit_map: indexing slicing failed for \
-                                             DateTimeExtended 0..2: {hex}"
-                                        ))
-                                    })? != "0x"
-                                    {
-                                        return Err(de::Error::custom(format!(
-                                            "Invalid value for DateTimeExtended hex String: {hex} \
-                                             (should start with 0x)"
-                                        )));
-                                    }
-                                    let bytes = hex::decode(hex.get(2..).ok_or_else(|| {
-                                        de::Error::custom(format!(
-                                            "visit_map: indexing slicing failed for \
-                                             DateTimeExtended 2..: {hex}"
-                                        ))
-                                    })?)
-                                    .map_err(|_e| {
-                                        de::Error::custom(format!(
-                                            "Invalid value for DateTimeExtended: {hex}"
-                                        ))
-                                    })?;
-                                    let dte = i128::from(u64::from_be_bytes(
-                                        bytes.as_slice().try_into().map_err(|e| {
-                                            de::Error::custom(format!(
-                                                "Invalid value for i128 hex String: {hex}. Error: \
-                                                 {e}",
-                                            ))
-                                        })?,
-                                    ));
-                                    TTLValue::DateTimeExtended(dte)
-                                }
-                                t => return Err(de::Error::custom(format!("Unknown type: {t}"))),
+                            value = Some(match typ.as_deref() {
+                                Some(t) => Pending::Decoded(map.next_value_seed(TypedValue(t))?),
+                                None => map.next_value::<Pending>()?,
                             });
                         }
                     }
                 }
                 let tag_str = tag.ok_or_else(|| de::Error::missing_field("tag"))?;
-                let tag = match crate::kmip_2_1::kmip_types::Tag::from_str(&tag_str) {
-                    Ok(known) if <&'static str>::from(known) == tag_str => {
-                        std::borrow::Cow::Borrowed(known.into())
-                    }
-                    _ => std::borrow::Cow::Owned(tag_str),
+                let tag = resolve_tag(tag_str);
+                let value = match value.ok_or_else(|| de::Error::missing_field("value"))? {
+                    Pending::Decoded(v) => v,
+                    Pending::Structure(children) => match typ.as_deref() {
+                        None | Some("Structure") => TTLValue::Structure(children),
+                        Some(t) => {
+                            return Err(de::Error::custom(format!(
+                                "Invalid value for {t}: an array"
+                            )));
+                        }
+                    },
+                    Pending::Scalar(v) => TypedValue(typ.as_deref().unwrap_or("Structure"))
+                        .deserialize(v)
+                        .map_err(de::Error::custom)?,
                 };
-                let value = value.ok_or_else(|| de::Error::missing_field("value"))?;
                 Ok(TTLV { tag, value })
             }
         }
@@ -236,6 +143,202 @@ impl<'de> Deserialize<'de> for TTLV {
         const FIELDS: &[&str] = &["tag", "value"];
         deserializer.deserialize_struct("TTLV", FIELDS, TTLVVisitor)
     }
+}
+
+/// Decodes a JSON `value` as the TTLV `type` that names it.
+struct TypedValue<'a>(&'a str);
+
+impl<'de> DeserializeSeed<'de> for TypedValue<'_> {
+    type Value = TTLValue;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<TTLValue, D::Error> {
+        Ok(match self.0 {
+            "Structure" => TTLValue::Structure(Vec::deserialize(deserializer)?),
+            "Integer" => {
+                let i_64 = deserialize_integer(&Value::deserialize(deserializer)?)?;
+                let i_32 = i_64.try_into().map_err(|e| {
+                    de::Error::custom(format!("Invalid value for i32: {i_64}. Error: {e}"))
+                })?;
+                TTLValue::Integer(i_32)
+            }
+            "LongInteger" => {
+                let i_64 = deserialize_integer(&Value::deserialize(deserializer)?)?;
+                TTLValue::LongInteger(i_64)
+            }
+            "BigInteger" => {
+                let hex = String::deserialize(deserializer)?;
+                if hex.get(0..2).ok_or_else(|| {
+                    de::Error::custom(format!(
+                        "visit_map: indexing slicing failed for BigInteger \
+                         0..2 ({} chars)",
+                        hex.len()
+                    ))
+                })? != "0x"
+                {
+                    return Err(de::Error::custom(format!(
+                        "Invalid value for Mask: missing 0x prefix ({} chars)",
+                        hex.len()
+                    )));
+                }
+                let bytes = hex::decode(hex.get(2..).ok_or_else(|| {
+                    de::Error::custom(format!(
+                        "visit_map: indexing slicing failed for BigInteger \
+                         2.. ({} chars)",
+                        hex.len()
+                    ))
+                })?)
+                .map_err(|_e| {
+                    de::Error::custom(format!(
+                        "Invalid value for Mask: not a hex string ({} chars)",
+                        hex.len()
+                    ))
+                })?;
+                // build the `KmipBigInt` using the bytes representation.
+                let v = KmipBigInt::from_signed_bytes_be(bytes.as_slice());
+                TTLValue::BigInteger(v)
+            }
+            "Enumeration" => {
+                trace!("visit_map: Enumeration");
+                let e = KmipEnumerationVariant::deserialize(deserializer)?;
+                TTLValue::Enumeration(e)
+            }
+            "Boolean" => {
+                let b = bool::deserialize(deserializer)?;
+                TTLValue::Boolean(b)
+            }
+            "TextString" => {
+                let s = String::deserialize(deserializer)?;
+                TTLValue::TextString(s)
+            }
+            "ByteString" => TTLValue::ByteString(HexBytes::deserialize(deserializer)?.0),
+            "DateTime" => {
+                let date_str = String::deserialize(deserializer)?;
+                let date = if date_str.starts_with("0x") {
+                    parse_hex_time::<D::Error>(&date_str, HexTimeUnit::Seconds)?
+                } else {
+                    OffsetDateTime::parse(&date_str, &Iso8601::DEFAULT).map_err(|_e| {
+                        de::Error::custom(format!("Invalid value for an RFC3339 date: {date_str}"))
+                    })?
+                };
+                TTLValue::DateTime(date)
+            }
+            "Interval" => TTLValue::Interval(u32::deserialize(deserializer)?),
+            "DateTimeExtended" => {
+                let hex = String::deserialize(deserializer)?;
+                if hex.get(0..2).ok_or_else(|| {
+                    de::Error::custom(format!(
+                        "visit_map: indexing slicing failed for \
+                         DateTimeExtended 0..2: {hex}"
+                    ))
+                })? != "0x"
+                {
+                    return Err(de::Error::custom(format!(
+                        "Invalid value for DateTimeExtended hex String: {hex} \
+                         (should start with 0x)"
+                    )));
+                }
+                let bytes = hex::decode(hex.get(2..).ok_or_else(|| {
+                    de::Error::custom(format!(
+                        "visit_map: indexing slicing failed for \
+                         DateTimeExtended 2..: {hex}"
+                    ))
+                })?)
+                .map_err(|_e| {
+                    de::Error::custom(format!("Invalid value for DateTimeExtended: {hex}"))
+                })?;
+                let dte = i128::from(u64::from_be_bytes(bytes.as_slice().try_into().map_err(
+                    |e| {
+                        de::Error::custom(format!(
+                            "Invalid value for i128 hex String: {hex}. Error: \
+                             {e}",
+                        ))
+                    },
+                )?));
+                TTLValue::DateTimeExtended(dte)
+            }
+            t => return Err(de::Error::custom(format!("Unknown type: {t}"))),
+        })
+    }
+}
+
+/// A JSON `value`, read before or without `type` (KMIP Profiles 2.1 §5.5.1.6 does not order
+/// the keys). An array can only be a Structure and is decoded at once; any other value is
+/// kept until the end of the object, when its type is known.
+enum Pending {
+    Decoded(TTLValue),
+    Structure(Vec<TTLV>),
+    Scalar(Value),
+}
+
+impl<'de> Deserialize<'de> for Pending {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PendingVisitor;
+
+        impl<'de> Visitor<'de> for PendingVisitor {
+            type Value = Pending;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a TTLV value")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Pending, A::Error> {
+                let mut children = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(child) = seq.next_element::<TTLV>()? {
+                    children.push(child);
+                }
+                Ok(Pending::Structure(children))
+            }
+
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Pending, E> {
+                Ok(Pending::Scalar(Value::Bool(v)))
+            }
+
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Pending, E> {
+                Ok(Pending::Scalar(Value::from(v)))
+            }
+
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Pending, E> {
+                Ok(Pending::Scalar(Value::from(v)))
+            }
+
+            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Pending, E> {
+                Ok(Pending::Scalar(Value::from(v)))
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Pending, E> {
+                Ok(Pending::Scalar(Value::from(v)))
+            }
+
+            fn visit_string<E: de::Error>(self, v: String) -> Result<Pending, E> {
+                Ok(Pending::Scalar(Value::from(v)))
+            }
+        }
+
+        deserializer.deserialize_any(PendingVisitor)
+    }
+}
+
+/// Resolves a JSON tag to its KMIP name: a `0x` + 6 hex digits tag (KMIP Profiles 2.1
+/// §5.5.1.3) and a normalized alias (e.g. `PKCS_12FriendlyName`) both become the name the
+/// rest of the crate matches on. Unknown tags are kept as sent.
+fn resolve_tag(tag: String) -> Cow<'static, str> {
+    if let Some(hex) = tag
+        .strip_prefix("0x")
+        .or_else(|| tag.strip_prefix("0X"))
+        .filter(|h| h.len() == 6)
+    {
+        let known = u32::from_str_radix(hex, 16).ok().and_then(|v| {
+            kmip_2_1::kmip_types::Tag::from_repr(v)
+                .map(<&'static str>::from)
+                .or_else(|| kmip_1_4::kmip_types::Tag::from_repr(v).map(<&'static str>::from))
+        });
+        return known.map_or(Cow::Owned(tag), Cow::Borrowed);
+    }
+    kmip_2_1::kmip_types::Tag::from_str(&tag)
+        .map_or(Cow::Owned(tag), |known| Cow::Borrowed(known.into()))
 }
 
 fn deserialize_integer<E>(v: &Value) -> Result<i64, E>
@@ -282,10 +385,7 @@ enum HexTimeUnit {
 /// Parse a hex string into a `OffsetDateTime`.
 /// The hex string is expected to be in big-endian format
 /// and in the format `0x<hex>`.
-fn parse_hex_time<'de, V>(hex: &str, unit: HexTimeUnit) -> Result<OffsetDateTime, V::Error>
-where
-    V: MapAccess<'de>,
-{
+fn parse_hex_time<E: de::Error>(hex: &str, unit: HexTimeUnit) -> Result<OffsetDateTime, E> {
     let bytes = hex::decode(hex.get(2..).ok_or_else(|| {
         de::Error::custom(format!(
             "visit_map: indexing slicing failed for DateTimeExtended 2..: {hex}"
@@ -349,7 +449,7 @@ impl<'de> Deserialize<'de> for KmipEnumerationVariant {
             where
                 E: de::Error,
             {
-                trace!("visit_str: {}", v);
+                trace!("visit_str: {} chars", v.len());
                 if v.starts_with("0x") {
                     let hex_string = v.get(2..).ok_or_else(|| {
                         de::Error::custom("Invalid hex string for enumeration value: {v}")

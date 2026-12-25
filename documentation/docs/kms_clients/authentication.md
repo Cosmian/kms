@@ -2,6 +2,8 @@
 
 This guide explains how to configure authentication for the KMS CLI when connecting to the KMS.
 
+![ckms authentication methods towards the KMS server](diagrams/authentication_overview.svg)
+
 ## Configuration File
 
 The CLI reads its configuration from a TOML file:
@@ -45,7 +47,7 @@ server_url = "https://kms.example.com:9998"
 access_token = "<JWT_BEARER_TOKEN>"
 ```
 
-> See [`test_data/configs/client/jwt.toml`](https://github.com/Cosmian/test_data/blob/main/configs/client/jwt.toml)
+> See [`test_configs/client/jwt.toml`](https://github.com/Cosmian/kms/blob/develop/test_configs/client/jwt.toml)
 > for a full example combining `access_token`, `oauth2_conf`, and `database_secret`.
 
 When the server enforces an API token (a symmetric key registered server-side via
@@ -76,7 +78,7 @@ tls_client_pem_cert_path = "/path/to/client.crt"
 tls_client_pem_key_path = "/path/to/client.key"
 ```
 
-> Full example: [`test_data/configs/client/pem_cert_auth.toml`](https://github.com/Cosmian/test_data/blob/main/configs/client/pem_cert_auth.toml)
+> Full example: [`test_configs/client/pem_cert.toml`](https://github.com/Cosmian/kms/blob/develop/test_configs/client/pem_cert.toml)
 
 Combined with a bearer token (multi-factor authentication):
 
@@ -92,7 +94,7 @@ tls_client_pem_key_path = "/path/to/client.key"
 access_token = "<JWT_BEARER_TOKEN>"
 ```
 
-> Full example: `test_data/configs/client/pem_cert_and_token_auth.toml`
+> Full example: `test_configs/client/pem_cert_and_token_auth.toml`
 
 ### PKCS#12 format (non-FIPS only)
 
@@ -111,7 +113,7 @@ tls_client_pkcs12_path = "/path/to/client.p12"
 tls_client_pkcs12_password = "changeit"
 ```
 
-> Full example: `test_data/configs/client/pkcs12_cert_auth.toml`
+> Full example: `test_configs/client/pkcs12_cert_auth.toml`
 
 ### Using the `ckms configure` wizard
 
@@ -151,6 +153,8 @@ Each product has its own `http_config` section with these options:
 | `server_url` | URL of the server | Yes |
 | `accept_invalid_certs` | Accept self-signed certificates (set to "true") | No |
 | `verified_cert` | PEM certificate for pinning | No |
+
+For `ckms login cosmian`, the `cosmian_conf.server_url` of the Auth Verifier must be `https` (plain `http` is accepted only for loopback hosts), because the username and password are sent as HTTP Basic credentials.
 
 For KMS, you can also configure Gmail API access for S/MIME operations - see the [S/MIME Gmail service account configuration](./smime_gmail.md).
 
@@ -259,6 +263,16 @@ When running `ckms login`:
 3. The browser redirects to a local endpoint (<http://localhost:17899/authorization>)
 4. The CLI captures the token and saves it in your configuration file
 
+![ckms login OAuth2 flow with the identity provider](diagrams/authentication_oauth2-login.svg)
+
+`ckms login` and `ckms logout` save only the obtained tokens (`access_token`, `vault_token` and the
+OAuth `refresh_token`). One-off `--url`, `--accept-invalid-certs`, `--header` and `--proxy-*` flags
+apply to that command only; use `ckms configure` to persist transport settings. `ckms` prints a
+warning whenever certificate verification is disabled.
+
+`ckms.toml`, exported keys and decrypted files are written readable by their owner only (mode 0600
+on Linux/macOS; an existing file is reset to 0600).
+
 ## Corporate Network / Forward Proxy
 
 When the KMS CLI is used inside a corporate network, the system HTTP proxy may intercept
@@ -277,22 +291,22 @@ Set `NO_PROXY` before running the CLI:
 ```bash
 # Linux / macOS
 export NO_PROXY="kms-host"
-ckms kms locate
+ckms locate
 
 # Windows (PowerShell)
 $env:NO_PROXY = "kms-host"
-cosmian.exe kms locate
+ckms.exe locate
 ```
 
 ### Option 2 — CLI flags (one-off, requires `--proxy-url`)
 
 `--proxy-exclusion-list` only takes effect when `--proxy-url` is also supplied:
 
-```bash
-cosmian.exe \
-  --proxy-url="http://corp-proxy.example.com:8080" \
-  --proxy-exclusion-list="kms-host" \
-  kms locate
+```powershell
+ckms.exe `
+  --proxy-url="http://corp-proxy.example.com:8080" `
+  --proxy-exclusion-list="kms-host" `
+  locate
 ```
 
 Equivalent environment variables (persist for the shell session):

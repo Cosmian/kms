@@ -1,0 +1,10 @@
+{
+  "tag": "Export",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{tsa_public_key_id}}"
+    }
+  ]
+}

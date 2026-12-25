@@ -12,22 +12,17 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import {
+    addTag,
     createEcKeyPair,
     createRsaKeyPair,
     createSymKey,
+    extractCount,
     extractUuid,
     gotoAndWait,
     selectOptionById,
     submitAndWaitForResponse,
     UI_READY_TIMEOUT,
 } from "./helpers";
-
-/** Extract the numeric count from a locate response string like "5 Object(s) located." */
-function extractCount(text: string): number {
-    const countMatch = text.match(/(\d+)\s*object/i);
-    expect(countMatch).not.toBeNull();
-    return Number.parseInt(countMatch![1], 10);
-}
 
 /** Count visible table rows on the current page. */
 async function countTableRows(page: Page): Promise<number> {
@@ -99,8 +94,8 @@ test.describe("Locate filters – algorithm", () => {
         await createEcKeyPair(page);
 
         await gotoAndWait(page, "/ui/locate");
-        // EC keys created with NIST P-256 are stored as ECDH (see build_algorithm_from_curve).
-        await selectOptionById(page, "#cryptographicAlgorithm", "ECDH");
+        // EC keys created with NIST P-256 are stored as EC (see build_algorithm).
+        await selectOptionById(page, "#cryptographicAlgorithm", "EC");
         const text = await submitAndWaitForResponse(page);
         expect(text).toMatch(/objects?\s+located/i);
         expect(extractCount(text)).toBeGreaterThanOrEqual(1);
@@ -202,6 +197,52 @@ test.describe("Locate filters – combined", () => {
         const text = await submitAndWaitForResponse(page);
         expect(text).toMatch(/objects?\s+located/i);
         expect(extractCount(text)).toBeGreaterThanOrEqual(1);
+    });
+});
+
+test.describe("Locate filters – attributes and date ranges", () => {
+    // equivalent to: ckms locate --date-range InitialDate=0..4102444800
+    test("locate by a date range containing the creation date finds keys", async ({ page }) => {
+        await createSymKey(page);
+
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#dateRanges", "InitialDate=0..4102444800");
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/objects?\s+located/i);
+        expect(extractCount(text)).toBeGreaterThanOrEqual(1);
+    });
+
+    test("locate by a date range in the past finds nothing", async ({ page }) => {
+        await createSymKey(page);
+
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#dateRanges", "InitialDate=0..1");
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/0 object/i);
+    });
+
+    // equivalent to: ckms locate --vendor-attribute acme:no-such-attribute=00
+    test("locate by a custom attribute nobody carries finds nothing", async ({ page }) => {
+        await createSymKey(page);
+
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", "acme:no-such-attribute=00");
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/0 object/i);
+    });
+
+    test("an unknown custom attribute type is reported", async ({ page }) => {
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", "acme:env=float:1");
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/unknown attribute type/i);
+    });
+
+    test("a malformed date range is reported", async ({ page }) => {
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#dateRanges", "Birthday=1..2");
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/unknown Date attribute/i);
     });
 });
 

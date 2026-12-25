@@ -85,7 +85,7 @@ services:
     ports:
       - 127.0.0.1:9998:9998
     volumes:
-      - ../../test_data/configs/server/rbac/keycloak_opa.toml:/etc/cosmian/kms.toml:ro
+      - ../../test_configs/server/rbac/keycloak_opa.toml:/etc/cosmian/kms.toml:ro
       - ../../test_data/certificates/client_server/server/keycloak.localhost.crt:/repo/test_data/certificates/client_server/server/keycloak.localhost.crt:ro
       - ../../test_data/certificates/client_server/server/keycloak.localhost.key:/repo/test_data/certificates/client_server/server/keycloak.localhost.key:ro
       - ../../test_data/certificates/client_server/ca/ca.crt:/repo/test_data/certificates/client_server/ca/ca.crt:ro

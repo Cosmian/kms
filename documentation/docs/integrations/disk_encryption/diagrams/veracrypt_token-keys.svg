@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="592" viewBox="0 0 820 592" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Veracrypt lists KMS keys as token files, then mounts a volume</title>
+  <desc id="d">Veracrypt asks the PKCS#11 provider for token files; the provider finds the KMS keys tagged disk-encryption and returns them labelled by their first user tag. To mount, Veracrypt reads the chosen token file; the provider gets the key from the KMS, which requires Get access for the machine, and returns it to Veracrypt.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="53.3" y="16" width="180" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="320" y="16" width="180" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="586.7" y="16" width="180" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="143.3" y1="68" x2="143.3" y2="568"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="568"/>
+    <line class="life" x1="676.7" y1="68" x2="676.7" y2="568"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M143.3 108H410" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 160H671.7" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M671.7 204H410" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M410 256H143.3" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M143.3 308H410" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 360H671.7" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M671.7 404H410" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M410 448H143.3" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="53.3" y="16" width="180" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="53.3" y="16" width="180" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-lock" x="63.3" y="32" width="20" height="20"/>
+    <text class="t" x="159.3" y="47" text-anchor="middle">Veracrypt</text>
+    <rect x="320" y="16" width="180" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="320" y="16" width="180" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-app" x="330" y="32" width="20" height="20"/>
+    <text class="t" x="426" y="47" text-anchor="middle">PKCS#11 provider</text>
+    <rect x="586.7" y="16" width="180" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="586.7" y="16" width="180" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="596.7" y="32" width="20" height="20"/>
+    <text class="t" x="692.7" y="47" text-anchor="middle">Eviden KMS</text>
+    <rect x="43.33333333333334" y="472" width="200.0" height="48" rx="6" class="note" stroke-width="1.2"/>
+    <text class="s" x="143.3" y="494" text-anchor="middle">Volume mounted with</text>
+    <text class="s" x="143.3" y="510" text-anchor="middle">the key as keyfile</text>
+    <rect x="671.7" y="152" width="10" height="60" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="671.7" y="352" width="10" height="60" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="276.7" y="100" text-anchor="middle">List token files</text>
+    <circle cx="121.3" cy="108" r="10" fill="#f14611"/>
+    <text class="num" x="121.3" y="112" text-anchor="middle">1</text>
+    <text class="lbl" x="543.3" y="136" text-anchor="middle">Find keys tagged</text>
+    <text class="lbl" x="543.3" y="152" text-anchor="middle">disk-encryption</text>
+    <circle cx="388" cy="160" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="164" text-anchor="middle">2</text>
+    <text class="lbl" x="543.3" y="196" text-anchor="middle">Keys and their tags</text>
+    <circle cx="693.7" cy="204" r="10" fill="#f14611"/>
+    <text class="num" x="693.7" y="208" text-anchor="middle">3</text>
+    <text class="lbl" x="276.7" y="232" text-anchor="middle">Token files, labelled by</text>
+    <text class="lbl" x="276.7" y="248" text-anchor="middle">their first user tag (vol1)</text>
+    <circle cx="432" cy="256" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="260" text-anchor="middle">4</text>
+    <text class="lbl" x="276.7" y="284" text-anchor="middle">Read token file</text>
+    <text class="lbl" x="276.7" y="300" text-anchor="middle">token://slot/1/file/vol1</text>
+    <circle cx="121.3" cy="308" r="10" fill="#f14611"/>
+    <text class="num" x="121.3" y="312" text-anchor="middle">5</text>
+    <text class="lbl" x="543.3" y="336" text-anchor="middle">Get key (Get access</text>
+    <text class="lbl" x="543.3" y="352" text-anchor="middle">granted to machine CN)</text>
+    <circle cx="388" cy="360" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="364" text-anchor="middle">6</text>
+    <text class="lbl" x="543.3" y="396" text-anchor="middle">Key material</text>
+    <circle cx="693.7" cy="404" r="10" fill="#f14611"/>
+    <text class="num" x="693.7" y="408" text-anchor="middle">7</text>
+    <text class="lbl" x="276.7" y="440" text-anchor="middle">Token file data (CKO_DATA)</text>
+    <circle cx="432" cy="448" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="452" text-anchor="middle">8</text>
+  </g>
+</svg>

@@ -1,5 +1,6 @@
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
+        LenDisplay,
         kmip_0::kmip_types::State,
         kmip_2_1::{
             extra::VENDOR_ATTR_X509_EXTENSION,
@@ -28,6 +29,7 @@ use crate::{
             },
             key_ops::ObjectLifecycleExt,
         },
+        wrapping::wrap_and_cache,
     },
     middlewares::UserId,
     result::KResult,
@@ -103,15 +105,17 @@ pub(crate) async fn certify_for_owner(
 ) -> KResult<CertifyResponse> {
     // The CSR is not logged: a SCEP PKCSReq carries the enrollment challengePassword in it.
     trace!(
-        "Certify: unique_identifier={:?}, request type={:?}, request value: {} bytes",
+        "Certify: unique_identifier={:?}, request type={:?}, request value: {}",
         request.unique_identifier,
         request.certificate_request_type,
-        request
-            .certificate_request_value
-            .as_ref()
-            .map_or(0, Vec::len)
+        request.certificate_request_value.len_display()
     );
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
+    if let Some(attrs) = &request.attributes {
+        crate::core::operations::attributes::policy::check_attributes_rotate_name_type(
+            "Certify", attrs,
+        )?;
+    }
 
     // To generate the certificate, we really want to compose the following functions
     // generate_x509(get_issuer(get_subject)))
@@ -128,6 +132,7 @@ pub(crate) async fn certify_for_owner(
         &subject,
         request,
         kms.params.kms_public_url.as_deref(),
+        user,
     ))
     .await?;
     // KMIP 2.1 §4.57 transition 1: a new object starts Pre-Active unless the request
@@ -141,7 +146,8 @@ pub(crate) async fn certify_for_owner(
     attributes.state = Some(state);
 
     let (operations, unique_identifier) = match subject {
-        Subject::X509Req(unique_identifier, _) | Subject::Certificate(unique_identifier, _, _) => {
+        Subject::X509Req(unique_identifier, _)
+        | Subject::Certificate(unique_identifier, _, _, _) => {
             trace!("Certify X509Req or Certificate:{unique_identifier}");
             (
                 vec![
@@ -252,8 +258,30 @@ pub(crate) async fn certify_for_owner(
             } else {
                 trace!("Certificate attributes links: None");
             }
-            let private_key_attrs = keypair_data.private_key_object.attributes()?.clone();
-            let public_key_attrs = keypair_data.public_key_object.attributes()?.clone();
+            let mut private_key_attrs = keypair_data.private_key_object.attributes()?.clone();
+            let mut public_key_attrs = keypair_data.public_key_object.attributes()?.clone();
+            // Apply the server key encryption key, as `CreateKeyPair` does, and record the
+            // resulting WrappingKeyLink in the stored attributes.
+            Box::pin(wrap_and_cache(
+                kms,
+                owner,
+                &keypair_data.private_key_id,
+                &mut keypair_data.private_key_object,
+            ))
+            .await?;
+            keypair_data
+                .private_key_object
+                .copy_wrapping_key_link_to(&mut private_key_attrs);
+            Box::pin(wrap_and_cache(
+                kms,
+                owner,
+                &keypair_data.public_key_id,
+                &mut keypair_data.public_key_object,
+            ))
+            .await?;
+            keypair_data
+                .public_key_object
+                .copy_wrapping_key_link_to(&mut public_key_attrs);
             (
                 vec![
                     // upsert the private key

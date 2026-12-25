@@ -5,6 +5,8 @@ This document covers PKCE (Proof Key for Code Exchange) authentication with the 
 1. **CLI / API clients** — the `ckms` command-line tool and any direct API client uses PKCE to authenticate *against* the KMS server.  Client secrets are optional in this flow.
 2. **KMS Web UI** — the browser-based UI uses PKCE to log users in *through* an OIDC Identity Provider (IDP).  PKCE is **mandatory** for the web UI flow and cannot be disabled.
 
+![CLI and Web UI authenticate through an OIDC identity provider with PKCE](diagrams/pkce_authentication_overview.svg)
+
 ## Overview
 
 PKCE enhances the security of OAuth 2.0 authentication flows by eliminating the need for client secrets. This makes it particularly valuable for:
@@ -39,6 +41,8 @@ PKCE enhances the security of OAuth 2.0 authentication flows by eliminating the 
 ## Web UI — Configuring Your Identity Provider
 
 The KMS web UI login flow is a strict OIDC Authorization Code + PKCE flow.  Every parameter listed below is **hardcoded** by the server; your IDP application must be configured to match them exactly.
+
+![Web UI login with the authorization code flow and PKCE](diagrams/pkce_authentication_ui-login.svg)
 
 ### Mandatory IDP Application Settings
 
@@ -96,6 +100,8 @@ ui_oidc_client_secret = "your-secret-here"
 ## CLI / API Client — PKCE with Optional Client Secret
 
 The KMS CLI (`ckms`) and API clients use PKCE to authenticate against the KMS server.  The client secret is optional in this flow.
+
+![ckms login with PKCE, then a bearer JWT validated by the KMS](diagrams/pkce_authentication_cli-login.svg)
 
 ### Example: Entra ID
 

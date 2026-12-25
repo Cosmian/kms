@@ -4,6 +4,8 @@ Step-by-step configuration guide for running Mode 2 (exclusive OPA) or
 Mode 3 (enforcing OPA, with the native KMS permission system kept for Crypto Officers and HSM-backed objects)
 with an OPA sidecar and the Cosmian Authentication Verifier as the JWT issuer.
 
+![OPA + Authentication Verifier: JWT issuance, KMS validation and OPA decision](diagrams/opa-authverifier-setup_overview.svg)
+
 ---
 
 ## Step 1 — Authentication Verifier: issuing JWTs with role claims
@@ -12,16 +14,16 @@ The KMS reads these JWT claims for RBAC:
 
 | Claim | RFC | Content | Example |
 |---|---|---|---|
-| `email` | OIDC standard claim | User identity of a third-party IdP token, forwarded to OPA as `input.user`. Used when present and not blank. Authentication Verifier tokens carry none | `"alice@acme.com"` |
-| `sub` | RFC 7519 §4.1.2 | Identity of an Authentication Verifier token; for a third-party token, the fallback when `email` is absent or blank. A third-party token with neither is rejected | `"alice"` |
+| `email` | OIDC standard claim | User identity of a third-party IdP token, forwarded to OPA as `input.user`. Used when present and not blank, and only with `email_verified: true`. Authentication Verifier tokens carry none | `"alice@acme.com"` |
+| `sub` | RFC 7519 §4.1.2 | Identity of an Authentication Verifier token. A third-party token without a verified `email` is rejected, except a SPIFFE JWT-SVID (`spiffe://` subject) of a provider configured with `--jwt-svid-auth` | `"alice"` |
 | `roles` | RFC 9068 §2.2.3.1 | Array of role strings | `["CryptoOfficer"]` |
 | `as_rid` | private (RFC 7519 §4.3) | Realm ID = tenant domain (forwarded as `input.user_domain`) | `"acme.com"` |
 
 !!! note "Domain claim"
     The KMS reads the domain from **`as_rid`** (Cosmian Authentication Verifier) and accepts **`as_domain`** as a legacy alias. A bare `domain` claim is **not** read: a token that only carries `domain` has no domain, and every domain-scoped role denies it. Third-party IdPs must map their tenant field to `as_rid`.
 
-!!! warning "The identity is not namespaced"
-    The identity is the `email` (or `sub`) value alone: the KMS does not add the issuer or the realm to it. Two realms, or two issuers listed in `jwt_auth_provider`, that issue the same value are the same user for the KMS (same ownership, same native grants). Only trust issuers whose identity namespace you control, and do not let users choose their own `email`.
+!!! warning "Identity namespaces"
+    Users of the first `jwt_auth_provider` are identified by their bare `email`; users of the second and later providers are identified as `email#<jwt_issuer_uri>` (see [Authentication](../authentication.md)). The realm is never added to the identity: two Authentication Verifier realms that issue the same `sub` are the same user for the KMS (same ownership, same native grants). The `roles` and `as_rid` claims of every configured provider reach OPA unchanged, so only configure issuers whose role and domain assignments you control, and do not let users choose their own `email`.
 
 ### Cosmian Authentication Verifier (recommended)
 

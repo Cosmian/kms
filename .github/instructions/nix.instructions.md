@@ -18,23 +18,23 @@ When CI reports a hash mismatch:
 
 1. **Verify intent**: Check if `Cargo.lock` or `ui/pnpm-lock.yaml` actually changed in this PR.
 2. **If unintentional**: Revert the lock file change.
-3. **If intentional**: Retrieve the correct hash from the CI log output (`got: sha256-...`) and update the corresponding file in `nix/expected-hashes/`.
+3. **If intentional**: Do **not** renew the hash in the PR, and do not edit `nix/expected-hashes/`. The nightly workflow (`nightly.yml` → `generated-nix-hashes.yml`) recomputes and commits them. See `lockfile-hashes.instructions.md`. Only a nightly run, or an explicit user request, may renew them.
 
 ## CI entry point
 
-All CI runs go through Nix:
+All CI runs go through MISE (Nix builds are MISE tasks such as `build:docker`, `package:deb`):
 
 ```bash
-mise run [--variant fips|non-fips] [--link static|dynamic] <task>
+mise run <task> [--variant fips|non-fips] [--link static|dynamic]
 ```
 
 ## OpenSSL bootstrap
 
-- `nix/openssl.nix` handles the OpenSSL 3.6.5 build for Nix environments.
+- `nix/openssl.nix` builds the main or FIPS provider OpenSSL (`opensslEntry`) from the versions pinned in `crate/crypto/openssl_versions.json`.
 - `nix/openssl-fips-bootstrap.c` + `nix/openssl-fips-bootstrap.nix` handle FIPS module initialization.
 
 ## Best practices
 
 - Pin all inputs — never use `fetchurl` without a hash.
 - Keep derivations minimal — build logic belongs in `build.rs` or `Makefile`, not Nix.
-- Test locally with `nix-build` before pushing hash changes.
+- Test `.nix` expression changes locally with `nix-build` before pushing. This never means renewing vendor hashes: those are left to the nightly build (`lockfile-hashes.instructions.md`).

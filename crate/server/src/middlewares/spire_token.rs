@@ -3,16 +3,13 @@
 //! Reads `X-Vault-Token` from the request header (wire protocol header used by
 //! the SPIRE vault plugin), computes `SHA-256(token)`, and checks a 30-second
 //! in-memory cache.  On a cache miss, calls
-//! `GET /auth/token/lookup-self` on the auth-verifier instance and
+//! `GET /v1/auth/token/lookup-self` on the auth-verifier instance and
 //! caches the result.  Injects both [`SpireAuthenticatedUser`] and
 //! [`AuthenticatedUser`] into request extensions so that the KMS permission
 //! system correctly attributes requests to the caller instead of falling back
 //! to `default_username`.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use actix_web::{
     Error, HttpMessage,
@@ -21,7 +18,6 @@ use actix_web::{
     middleware::{Next, from_fn},
 };
 use cosmian_logger::{debug, trace, warn};
-use dashmap::DashMap;
 use serde::Deserialize;
 use url::Url;
 
@@ -40,82 +36,47 @@ pub(crate) struct SpireAuthenticatedUser {
     pub(crate) policies: Vec<String>,
 }
 
-/// Single entry in the token validation cache.
-#[derive(Clone)]
-struct CacheEntry {
-    user: SpireAuthenticatedUser,
-    expires_at: Instant,
-}
-
 /// Shared cache of validated SPIRE app tokens.
 ///
 /// Key: SHA-256 of the raw token bytes (32 bytes → stored as `[u8; 32]`).
-/// Value: cached lookup result + expiry time.
+/// Value: the cached lookup result. Entries expire `ttl` after insertion and the entry count
+/// is bounded by `max_capacity` (`TinyLFU` eviction), so resident memory stays bounded without a
+/// background sweeper task.
 pub(crate) struct SpireTokenCache {
-    inner: DashMap<[u8; 32], CacheEntry>,
-    ttl: Duration,
-    max_entries: usize,
+    inner: moka::sync::Cache<[u8; 32], SpireAuthenticatedUser>,
 }
 
-/// Number of cached entries that triggers an opportunistic sweep of expired
-/// entries on `insert`. This bounds resident memory to roughly the number of
-/// *unexpired* tokens rather than every token ever validated, without needing a
-/// background sweeper task.
-const DEFAULT_MAX_ENTRIES: usize = 100_000;
+/// Longest cache TTL (100 years); moka rejects anything above 1000 years.
+const MAX_TTL_SECS: u64 = 100 * 365 * 24 * 3600;
+
+/// Maximum number of cached tokens.
+const DEFAULT_MAX_ENTRIES: u64 = 100_000;
 
 impl SpireTokenCache {
     pub(crate) fn new(ttl_secs: u64) -> Arc<Self> {
         Self::with_max_entries(ttl_secs, DEFAULT_MAX_ENTRIES)
     }
 
-    fn with_max_entries(ttl_secs: u64, max_entries: usize) -> Arc<Self> {
+    fn with_max_entries(ttl_secs: u64, max_entries: u64) -> Arc<Self> {
         Arc::new(Self {
-            inner: DashMap::new(),
-            ttl: Duration::from_secs(ttl_secs),
-            max_entries,
+            inner: moka::sync::Cache::builder()
+                // moka panics above 1000 years; the TTL is an unbounded operator setting.
+                .time_to_live(Duration::from_secs(ttl_secs.min(MAX_TTL_SECS)))
+                .max_capacity(max_entries)
+                .build(),
         })
     }
 
-    /// Remove every expired entry from the cache.
-    ///
-    /// Called opportunistically from `insert` once the cache grows past
-    /// `max_entries`, so a token that validates once and is never presented
-    /// again (client crash, superseded login, revoked token) cannot linger past
-    /// its TTL. Failed validations are never cached, so only genuine expiries
-    /// are swept here.
-    fn evict_expired(&self) {
-        let now = Instant::now();
-        self.inner.retain(|_, entry| entry.expires_at > now);
-    }
-
     pub(super) fn lookup(&self, hash: &[u8; 32]) -> Option<SpireAuthenticatedUser> {
-        if let Some(entry) = self.inner.get(hash)
-            && entry.expires_at > Instant::now()
-        {
-            return Some(entry.user.clone());
-        }
-        // Expired — remove
-        self.inner.remove(hash);
-        None
+        self.inner.get(hash)
     }
 
     pub(super) fn insert(&self, hash: [u8; 32], user: SpireAuthenticatedUser) {
-        // Opportunistically bound memory: purge accumulated expired entries
-        // before the map can grow without limit.
-        if self.inner.len() >= self.max_entries {
-            self.evict_expired();
-        }
-        self.inner.insert(
-            hash,
-            CacheEntry {
-                user,
-                expires_at: Instant::now() + self.ttl,
-            },
-        );
+        self.inner.insert(hash, user);
     }
 }
 
-/// Minimal response shape from `GET /auth/token/lookup-self`.
+/// Minimal response shape from `GET /v1/auth/token/lookup-self`.
 #[derive(Deserialize)]
 struct LookupSelfResponse {
     data: LookupSelfData,
@@ -135,9 +96,11 @@ async fn validate_against_auth_verifier(
     client: &reqwest::Client,
     default_username: &str,
 ) -> Result<SpireAuthenticatedUser, String> {
-    let url = auth_verifier_url
-        .join("/auth/token/lookup-self")
-        .map_err(|e| format!("invalid auth_verifier_url: {e}"))?;
+    // Plain concatenation (not `Url::join`) keeps any base path, e.g. `https://host/vault`.
+    let url = format!(
+        "{}/v1/auth/token/lookup-self",
+        auth_verifier_url.as_str().trim_end_matches('/')
+    );
 
     let resp = client
         .get(url)
@@ -361,7 +324,7 @@ where
 /// Middleware order (last `.wrap()` runs first):
 /// - Reads `X-Vault-Token` (wire protocol header used by the SPIRE vault plugin)
 /// - Checks/updates the 30-second in-memory cache
-/// - On miss: calls auth-verifier `GET /auth/token/lookup-self`
+/// - On miss: calls auth-verifier `GET /v1/auth/token/lookup-self`
 /// - Injects both [`SpireAuthenticatedUser`] and [`AuthenticatedUser`] into extensions
 ///
 /// Returns `403 Forbidden` when the header is absent or the token is invalid.
@@ -410,7 +373,8 @@ where
 /// exactly once rather than twice.
 ///
 /// Behaviour:
-/// - **Header absent** → pass through to the next middleware (native auth takes over).
+/// - **Header absent** → pass through to the next middleware (native auth takes over). When
+///   no other method authenticates the request, the scope's `ensure_auth` answers `401`.
 /// - **Header present, token valid** → inject [`AuthenticatedUser`]; subsequent native-auth
 ///   middlewares detect the already-present extension and skip their own checks.
 /// - **Header present, token invalid** → `403 Forbidden` (fail closed — do not fall through
@@ -553,6 +517,24 @@ mod tests {
         assert!(cache.lookup(&hash).is_none(), "should be expired after TTL");
     }
 
+    /// An expired token can be inserted again and is served from the cache with the new value.
+    #[test]
+    fn cache_entry_can_be_reinserted_after_expiry() {
+        let cache = SpireTokenCache::new(1);
+        let hash = compute_hash("reinsert-me");
+        let user = |policies: Vec<String>| SpireAuthenticatedUser {
+            entity: "again".into(),
+            policies,
+        };
+        cache.insert(hash, user(vec![]));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(cache.lookup(&hash).is_none(), "expired after TTL");
+        cache.insert(hash, user(vec!["p".into()]));
+        let found = cache.lookup(&hash).expect("served after re-insert");
+        assert_eq!(found.entity, "again");
+        assert_eq!(found.policies, vec!["p"]);
+    }
+
     /// Insert, then lookup with a different hash returns None.
     #[test]
     fn cache_lookup_wrong_hash_returns_none() {
@@ -561,49 +543,52 @@ mod tests {
         assert!(cache.lookup(&wrong_hash).is_none());
     }
 
-    /// Once the cache grows past `max_entries`, the next insert sweeps expired
-    /// entries so tokens that were never looked up again cannot linger forever.
+    /// `0` disables caching and a huge TTL must not panic at startup.
     #[test]
-    fn cache_evicts_expired_entries_when_over_capacity() {
-        // ttl = 0 → every inserted entry is immediately expired; cap = 3.
-        let cache = SpireTokenCache::with_max_entries(0, 3);
-        for i in 0..3 {
+    fn cache_ttl_edge_values() {
+        let user = || SpireAuthenticatedUser {
+            entity: "e".into(),
+            policies: vec![],
+        };
+        let hash = compute_hash("edge");
+        let disabled = SpireTokenCache::new(0);
+        disabled.insert(hash, user());
+        assert!(disabled.lookup(&hash).is_none());
+        let long = SpireTokenCache::new(u64::MAX);
+        long.insert(hash, user());
+        assert!(long.lookup(&hash).is_some());
+    }
+
+    /// The entry count never exceeds the configured capacity.
+    #[test]
+    fn cache_is_bounded_by_max_entries() {
+        let cache = SpireTokenCache::with_max_entries(60, 3);
+        for i in 0..10 {
             cache.insert(
-                compute_hash(&format!("stale-{i}")),
+                compute_hash(&format!("token-{i}")),
                 SpireAuthenticatedUser {
                     entity: format!("e{i}"),
                     policies: vec![],
                 },
             );
         }
-        assert_eq!(cache.inner.len(), 3, "cap reached with stale entries");
-
-        // The 4th insert trips the sweep, purging the 3 expired entries first.
-        cache.insert(
-            compute_hash("stale-3"),
-            SpireAuthenticatedUser {
-                entity: "e3".into(),
-                policies: vec![],
-            },
-        );
-        assert_eq!(
-            cache.inner.len(),
-            1,
-            "expired entries swept, only the newest insert remains"
-        );
+        cache.inner.run_pending_tasks();
+        assert!(cache.inner.entry_count() <= 3);
     }
 
     // ── auth-verifier lookup-self ────────────────────────────────────────
 
-    /// Start a local auth-verifier answering `GET /auth/token/lookup-self` with `body`
+    /// Start a local auth-verifier answering `GET /v1/auth/token/lookup-self` with `body`
     /// for token `good-token` only (HTTP 403 otherwise). Returns its base URL.
-    fn spawn_mock_auth_verifier(body: serde_json::Value) -> Url {
+    fn spawn_mock_auth_verifier(prefix: &str, body: serde_json::Value) -> Url {
+        let route = format!("{prefix}/v1/auth/token/lookup-self");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = actix_web::HttpServer::new(move || {
             let body = body.clone();
+            let route = route.clone();
             App::new().route(
-                "/auth/token/lookup-self",
+                &route,
                 web::get().to(move |req: actix_web::HttpRequest| {
                     let body = body.clone();
                     async move {
@@ -628,12 +613,30 @@ mod tests {
         Url::parse(&format!("http://127.0.0.1:{port}")).unwrap()
     }
 
+    /// A base path in `vault_auth_verifier_url` is preserved.
+    #[actix_web::test]
+    async fn lookup_self_keeps_base_path() {
+        let url = spawn_mock_auth_verifier(
+            "/prefix",
+            serde_json::json!({"data": {"entity_id": "alice"}}),
+        );
+        let url = Url::parse(&format!("{url}prefix/")).unwrap();
+        let user =
+            validate_against_auth_verifier("good-token", &url, &reqwest::Client::new(), "admin")
+                .await
+                .unwrap();
+        assert_eq!(user.entity, "spire:alice");
+    }
+
     /// The `policies` returned by `lookup-self` are surfaced on the authenticated user.
     #[actix_web::test]
     async fn lookup_self_surfaces_policies() {
-        let url = spawn_mock_auth_verifier(serde_json::json!({
-            "data": {"entity_id": "alice", "policies": ["default", "kms-admin"], "ttl": 60}
-        }));
+        let url = spawn_mock_auth_verifier(
+            "",
+            serde_json::json!({
+                "data": {"entity_id": "alice", "policies": ["default", "kms-admin"], "ttl": 60}
+            }),
+        );
         let user =
             validate_against_auth_verifier("good-token", &url, &reqwest::Client::new(), "admin")
                 .await
@@ -645,7 +648,7 @@ mod tests {
     /// A `lookup-self` payload without `policies` still authenticates (empty policy list).
     #[actix_web::test]
     async fn lookup_self_without_policies_defaults_to_empty() {
-        let url = spawn_mock_auth_verifier(serde_json::json!({"data": {"entity_id": "bob"}}));
+        let url = spawn_mock_auth_verifier("", serde_json::json!({"data": {"entity_id": "bob"}}));
         let user =
             validate_against_auth_verifier("good-token", &url, &reqwest::Client::new(), "admin")
                 .await
@@ -657,9 +660,12 @@ mod tests {
     /// An auth-verifier rejection is an error, never an empty-policy user.
     #[actix_web::test]
     async fn lookup_self_rejected_token_is_an_error() {
-        let url = spawn_mock_auth_verifier(serde_json::json!({
-            "data": {"entity_id": "alice", "policies": ["default"]}
-        }));
+        let url = spawn_mock_auth_verifier(
+            "",
+            serde_json::json!({
+                "data": {"entity_id": "alice", "policies": ["default"]}
+            }),
+        );
         let err =
             validate_against_auth_verifier("bad-token", &url, &reqwest::Client::new(), "admin")
                 .await
@@ -671,9 +677,12 @@ mod tests {
     /// injects the `SpireAuthenticatedUser` with its policies, and caches it.
     #[actix_web::test]
     async fn middleware_cache_miss_injects_policies_and_caches() {
-        let url = spawn_mock_auth_verifier(serde_json::json!({
-            "data": {"entity_id": "carol", "policies": ["p1", "p2"]}
-        }));
+        let url = spawn_mock_auth_verifier(
+            "",
+            serde_json::json!({
+                "data": {"entity_id": "carol", "policies": ["p1", "p2"]}
+            }),
+        );
         let cache = SpireTokenCache::new(30);
         let app = actix_web::test::init_service(
             App::new()

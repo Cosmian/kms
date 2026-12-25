@@ -120,4 +120,21 @@ test.describe("Covercrypt", () => {
         await gotoAndWait(page, "/ui/cc/decrypt");
         await expect(page.locator('[data-testid="submit-btn"]')).toBeVisible({ timeout: UI_READY_TIMEOUT });
     });
+
+    test("add a dimension and an attribute to the access structure", async ({ page }) => {
+        const { masterPrivKeyId } = await createMasterKeyPair(page);
+
+        await gotoAndWait(page, "/ui/cc/access-structure");
+        await page.fill("#masterSecretKeyId", masterPrivKeyId);
+        await selectOption(page, "access-structure-operation-select", "Add a dimension");
+        await page.fill("#dimension", "Region");
+        await page.fill('input[placeholder="Attribute name"]', "EU");
+        const dimensionText = await submitAndWaitForResponse(page);
+        expect(dimensionText).toMatch(/Add a dimension: done/i);
+
+        await selectOption(page, "access-structure-operation-select", "Add an attribute");
+        await page.fill("#attribute", "Region::US");
+        const attributeText = await submitAndWaitForResponse(page);
+        expect(attributeText).toMatch(/Add an attribute: done/i);
+    });
 });

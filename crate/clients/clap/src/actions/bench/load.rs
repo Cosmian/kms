@@ -20,24 +20,22 @@ use cosmian_kms_client::{
         requests::{create_rsa_key_pair_request, encrypt_request, symmetric_key_create_request},
     },
 };
+use cosmian_kms_crypto::crypto::is_fips_build;
 use num_traits::ToPrimitive as _;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use tokio::runtime::Runtime;
 use zeroize::Zeroizing;
 
-#[cfg(feature = "non-fips")]
-use super::jose::jose_try_create_okp_kp;
 use super::{
     helpers::{
-        HsmKeyLedger, aes_cbc_params, aes_gcm_params, create_sym_key,
-        hsm_rsa_pkcs1v15_encrypt_params, hsm_rsa_pkcs1v15_sign_params, hsm_uid, rsa_oaep_params,
-        rsa_oaep_sha1_params, try_create_ec_kp, try_create_hsm_ec_kp, try_create_hsm_rsa_kp,
-        try_create_hsm_sym_key,
+        HsmKeyLedger, aes_cbc_params, aes_gcm_params, create_sym_key, hsm_rsa_encrypt_variants,
+        hsm_rsa_pkcs1v15_sign_params, hsm_uid, try_create_ec_kp, try_create_hsm_ec_kp,
+        try_create_hsm_rsa_kp, try_create_hsm_sym_key,
     },
     jose::{
         jose_create_sym_key, jose_rsa_oaep_decrypt_body, jose_try_create_ec_kp,
-        jose_try_create_rsa_kp,
+        jose_try_create_okp_kp, jose_try_create_rsa_kp,
     },
     output::criterion_home,
     transport::{make_wire_request, to_wire_bytes, wire_response_ok},
@@ -52,7 +50,7 @@ use crate::error::{
 // =============================================================================
 
 /// Throughput and latency percentiles for one operation at one concurrency level.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub(crate) struct LoadResult {
     /// Operation name (mirrors criterion group IDs where applicable).
     pub operation: String,
@@ -281,7 +279,6 @@ fn preserialized_wire_op(
 }
 
 /// Push a prepared optional op, or skip it with a notice when it cannot be serialized.
-#[cfg(feature = "non-fips")]
 fn push_op(ops: &mut Vec<PreparedLoadOp>, op: KmsCliResult<PreparedLoadOp>) {
     match op {
         Ok(op) => ops.push(op),
@@ -366,7 +363,7 @@ fn prepare_load_ops(
         let req = Encrypt {
             unique_identifier: Some(key_id),
             cryptographic_parameters: Some(aes_gcm_params()),
-            data: Some(Zeroizing::new(vec![1_u8; plaintext_size])),
+            data: Some(vec![1_u8; plaintext_size].into()),
             ..Default::default()
         };
         ops.push(preserialized_op(
@@ -396,7 +393,7 @@ fn prepare_load_ops(
                     digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
                     ..Default::default()
                 }),
-                data: Some(Zeroizing::new(vec![0x42_u8; 32])),
+                data: Some(vec![0x42_u8; 32].into()),
                 ..Default::default()
             };
             ops.push(preserialized_op(
@@ -408,6 +405,7 @@ fn prepare_load_ops(
             eprintln!("[load] ECDSA P-256 key creation failed, skipping sign load test");
         }
 
+        push_eddsa_json_sign_op(rt, client, &mut ops);
         push_non_fips_json_sign_ops(rt, client, &mut ops);
     }
 
@@ -451,7 +449,7 @@ fn prepare_load_ops(
         let req = Encrypt {
             unique_identifier: Some(key_id),
             cryptographic_parameters: Some(aes_gcm_params()),
-            data: Some(Zeroizing::new(vec![1_u8; plaintext_size])),
+            data: Some(vec![1_u8; plaintext_size].into()),
             ..Default::default()
         };
         ops.push(preserialized_wire_op(
@@ -474,7 +472,7 @@ fn prepare_load_ops(
                     digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
                     ..Default::default()
                 }),
-                data: Some(Zeroizing::new(vec![0x42_u8; 32])),
+                data: Some(vec![0x42_u8; 32].into()),
                 ..Default::default()
             };
             ops.push(preserialized_wire_op(
@@ -484,6 +482,7 @@ fn prepare_load_ops(
             )?);
         }
 
+        push_eddsa_wire_sign_op(rt, client, &mut ops);
         push_non_fips_wire_sign_ops(rt, client, &mut ops);
     }
 
@@ -539,9 +538,8 @@ fn prepare_load_ops(
     Ok(ops)
 }
 
-/// TTLV-JSON sign load ops on the non-FIPS curves (Ed25519, secp256k1).
-#[cfg(feature = "non-fips")]
-fn push_non_fips_json_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<PreparedLoadOp>) {
+/// TTLV-JSON sign load ops on the `EdDSA` curve (Ed25519) and, in non-FIPS builds, secp256k1.
+fn push_eddsa_json_sign_op(rt: &Runtime, client: &KmsClient, ops: &mut Vec<PreparedLoadOp>) {
     if let Some((_, priv_id)) = try_create_ec_kp(
         rt,
         client,
@@ -552,7 +550,7 @@ fn push_non_fips_json_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<P
         // EdDSA based on the key's own cryptographic algorithm (Ed25519).
         let req = Sign {
             unique_identifier: Some(priv_id),
-            data: Some(Zeroizing::new(vec![0x42_u8; 32])),
+            data: Some(vec![0x42_u8; 32].into()),
             ..Default::default()
         };
         push_op(
@@ -566,7 +564,11 @@ fn push_non_fips_json_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<P
     } else {
         eprintln!("[load] Ed25519 key creation failed, skipping sign load test");
     }
+}
 
+/// TTLV-JSON sign load op on secp256k1 (non-FIPS).
+#[cfg(feature = "non-fips")]
+fn push_non_fips_json_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<PreparedLoadOp>) {
     if let Some((_, priv_id)) = try_create_ec_kp(
         rt,
         client,
@@ -579,7 +581,7 @@ fn push_non_fips_json_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<P
                 digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
                 ..Default::default()
             }),
-            data: Some(Zeroizing::new(vec![0x42_u8; 32])),
+            data: Some(vec![0x42_u8; 32].into()),
             ..Default::default()
         };
         push_op(
@@ -595,7 +597,7 @@ fn push_non_fips_json_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<P
     }
 }
 
-/// FIPS build: Ed25519 and secp256k1 are not FIPS-approved, nothing to add.
+/// FIPS build: secp256k1 is not FIPS-approved, nothing to add.
 #[cfg(not(feature = "non-fips"))]
 const fn push_non_fips_json_sign_ops(
     _rt: &Runtime,
@@ -604,9 +606,8 @@ const fn push_non_fips_json_sign_ops(
 ) {
 }
 
-/// TTLV-bytes sign load ops on the non-FIPS curves (Ed25519, secp256k1).
-#[cfg(feature = "non-fips")]
-fn push_non_fips_wire_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<PreparedLoadOp>) {
+/// TTLV-bytes sign load op on the `EdDSA` curve (Ed25519).
+fn push_eddsa_wire_sign_op(rt: &Runtime, client: &KmsClient, ops: &mut Vec<PreparedLoadOp>) {
     if let Some((_, priv_id)) = try_create_ec_kp(
         rt,
         client,
@@ -615,7 +616,7 @@ fn push_non_fips_wire_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<P
     ) {
         let req = Sign {
             unique_identifier: Some(priv_id),
-            data: Some(Zeroizing::new(vec![0x42_u8; 32])),
+            data: Some(vec![0x42_u8; 32].into()),
             ..Default::default()
         };
         push_op(
@@ -627,7 +628,11 @@ fn push_non_fips_wire_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<P
             ),
         );
     }
+}
 
+/// TTLV-bytes sign load op on secp256k1 (non-FIPS).
+#[cfg(feature = "non-fips")]
+fn push_non_fips_wire_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<PreparedLoadOp>) {
     if let Some((_, priv_id)) = try_create_ec_kp(
         rt,
         client,
@@ -640,7 +645,7 @@ fn push_non_fips_wire_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<P
                 digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
                 ..Default::default()
             }),
-            data: Some(Zeroizing::new(vec![0x42_u8; 32])),
+            data: Some(vec![0x42_u8; 32].into()),
             ..Default::default()
         };
         push_op(
@@ -654,7 +659,7 @@ fn push_non_fips_wire_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<P
     }
 }
 
-/// FIPS build: Ed25519 and secp256k1 are not FIPS-approved, nothing to add.
+/// FIPS build: secp256k1 is not FIPS-approved, nothing to add.
 #[cfg(not(feature = "non-fips"))]
 const fn push_non_fips_wire_sign_ops(
     _rt: &Runtime,
@@ -664,7 +669,6 @@ const fn push_non_fips_wire_sign_ops(
 }
 
 /// JOSE `EdDSA` (Ed25519) sign load op.
-#[cfg(feature = "non-fips")]
 fn push_jose_eddsa_sign_op(rt: &Runtime, client: &KmsClient, ops: &mut Vec<PreparedLoadOp>) {
     if let Some((priv_kid, _pub_kid)) = jose_try_create_okp_kp(rt, client) {
         let jose_sign_req = JoseSignReq {
@@ -683,15 +687,6 @@ fn push_jose_eddsa_sign_op(rt: &Runtime, client: &KmsClient, ops: &mut Vec<Prepa
     } else {
         eprintln!("[load] JOSE EdDSA key creation failed, skipping JOSE sign load test");
     }
-}
-
-/// FIPS build: Ed25519 is not FIPS-approved, nothing to add.
-#[cfg(not(feature = "non-fips"))]
-const fn push_jose_eddsa_sign_op(
-    _rt: &Runtime,
-    _client: &KmsClient,
-    _ops: &mut Vec<PreparedLoadOp>,
-) {
 }
 
 /// JOSE RSA-OAEP decrypt load ops: one replayed token (CEK cache hit when the cache is on) and
@@ -806,19 +801,26 @@ fn prepare_hsm_load_ops(
     }
 
     if needs_encrypt {
-        if let Some(key_id) = try_create_hsm_sym_key(
-            rt,
-            client,
-            hsm_prefix,
-            "load-encrypt-aes-gcm-256",
-            256,
-            CryptographicAlgorithm::AES,
-            ledger,
-        ) {
+        // A FIPS build refuses AES-GCM on an HSM that does not generate the IV itself
+        // (FIPS 140-3 IG C.H).
+        if let Some(key_id) = (!is_fips_build())
+            .then(|| {
+                try_create_hsm_sym_key(
+                    rt,
+                    client,
+                    hsm_prefix,
+                    "load-encrypt-aes-gcm-256",
+                    256,
+                    CryptographicAlgorithm::AES,
+                    ledger,
+                )
+            })
+            .flatten()
+        {
             let req = Encrypt {
                 unique_identifier: Some(key_id),
                 cryptographic_parameters: Some(aes_gcm_params()),
-                data: Some(Zeroizing::new(vec![1_u8; plaintext_size])),
+                data: Some(vec![1_u8; plaintext_size].into()),
                 ..Default::default()
             };
             if run_json {
@@ -840,15 +842,12 @@ fn prepare_hsm_load_ops(
             2048,
             ledger,
         ) {
-            for (label, params) in [
-                ("rsa-oaep", rsa_oaep_params()),
-                ("rsa-oaep-sha1", rsa_oaep_sha1_params()),
-                ("rsa-pkcs1v15", hsm_rsa_pkcs1v15_encrypt_params()),
-            ] {
+            // A FIPS build keeps only RSA-OAEP-SHA256 (see `hsm_rsa_encrypt_variants`).
+            for (label, params) in hsm_rsa_encrypt_variants() {
                 let req = Encrypt {
                     unique_identifier: Some(pub_id.clone()),
                     cryptographic_parameters: Some(params),
-                    data: Some(Zeroizing::new(vec![1_u8; plaintext_size.min(190)])),
+                    data: Some(vec![1_u8; plaintext_size.min(190)].into()),
                     ..Default::default()
                 };
                 if run_json {
@@ -876,8 +875,8 @@ fn prepare_hsm_load_ops(
             let req = Encrypt {
                 unique_identifier: Some(key_id),
                 cryptographic_parameters: Some(aes_cbc_params()),
-                data: Some(Zeroizing::new(vec![1_u8; plaintext_size])),
-                i_v_counter_nonce: Some(vec![0_u8; 16]),
+                data: Some(vec![1_u8; plaintext_size].into()),
+                i_v_counter_nonce: Some(vec![0_u8; 16].into()),
                 ..Default::default()
             };
             if run_json {
@@ -908,7 +907,7 @@ fn prepare_hsm_load_ops(
                     digital_signature_algorithm: Some(DigitalSignatureAlgorithm::RSASSAPSS),
                     ..Default::default()
                 }),
-                data: Some(Zeroizing::new(vec![0x42_u8; 32])),
+                data: Some(vec![0x42_u8; 32].into()),
                 ..Default::default()
             };
             if run_json {
@@ -953,7 +952,7 @@ fn prepare_hsm_load_ops(
                 let req = Sign {
                     unique_identifier: Some(priv_id.clone()),
                     cryptographic_parameters: Some(hsm_rsa_pkcs1v15_sign_params(dsa)),
-                    data: Some(Zeroizing::new(vec![0x42_u8; 32])),
+                    data: Some(vec![0x42_u8; 32].into()),
                     ..Default::default()
                 };
                 if run_json {
@@ -1011,7 +1010,6 @@ fn prepare_hsm_load_ops(
 /// module docs in `kmip.rs`'s "HSM-RESIDENT BENCHMARKS" section for why
 /// `cryptographic_algorithm` must be set explicitly (mirrors `ckms ec sign`'s
 /// own request construction).
-#[cfg(feature = "non-fips")]
 fn push_hsm_eddsa_sign_ops(
     rt: &Runtime,
     client: &KmsClient,
@@ -1048,7 +1046,7 @@ fn push_hsm_eddsa_sign_ops(
                     cryptographic_algorithm: Some(algorithm),
                     ..Default::default()
                 }),
-                data: Some(Zeroizing::new(vec![0x42_u8; 32])),
+                data: Some(vec![0x42_u8; 32].into()),
                 ..Default::default()
             };
             if run_json {
@@ -1058,18 +1056,6 @@ fn push_hsm_eddsa_sign_ops(
             eprintln!("[load] HSM {label} not available, skipping HSM sign load test");
         }
     }
-}
-
-/// FIPS build: `EdDSA` is not FIPS-approved, nothing to add.
-#[cfg(not(feature = "non-fips"))]
-const fn push_hsm_eddsa_sign_ops(
-    _rt: &Runtime,
-    _client: &KmsClient,
-    _hsm_prefix: &str,
-    _ledger: &HsmKeyLedger,
-    _run_json: bool,
-    _ops: &mut Vec<PreparedLoadOp>,
-) {
 }
 
 /// Spawn `concurrency` OS threads, each with a dedicated single-threaded tokio
@@ -1099,13 +1085,7 @@ fn run_load_level(
     if concurrency == 0 {
         return LoadResult {
             operation: op.name().to_owned(),
-            concurrency: 0,
-            throughput_rps: 0.0,
-            p50_ms: 0.0,
-            p95_ms: 0.0,
-            p99_ms: 0.0,
-            samples: 0,
-            errors: 0,
+            ..Default::default()
         };
     }
 

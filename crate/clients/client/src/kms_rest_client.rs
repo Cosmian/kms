@@ -52,6 +52,107 @@ use crate::{
     http_client::HttpClient,
 };
 
+/// Filters and page of `GET /v1/inventory/cbom`; unset fields are not sent.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct CbomRequest {
+    /// Only objects owned by this user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Comma-separated tags the objects must all carry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<String>,
+    /// Only objects in this KMIP state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Number of assets to skip.
+    pub offset: usize,
+    /// Page size; the server default and maximum apply when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+const CBOM_PROPERTY_PREFIX: &str = "cosmian:cbom-";
+
+fn cbom_property<'a>(page: &'a serde_json::Value, name: &str) -> Option<&'a str> {
+    page.pointer("/metadata/properties")?
+        .as_array()?
+        .iter()
+        .find(|p| p.get("name").and_then(serde_json::Value::as_str) == Some(name))
+        .and_then(|p| p.get("value")?.as_str())
+}
+
+/// Offset of the next page, when the server reports one.
+fn next_cbom_offset(page: &serde_json::Value) -> Option<usize> {
+    cbom_property(page, "cosmian:cbom-next-offset")?
+        .parse()
+        .ok()
+}
+
+/// Append the components of `page` to `merged` (algorithms are shared between pages) and
+/// recompute the `cosmian:cbom-*` counters over the merged assets.
+fn merge_cbom_page(merged: &mut serde_json::Value, mut page: serde_json::Value) {
+    let next = cbom_property(&page, "cosmian:cbom-next-offset").map(str::to_owned);
+    let Some(components) = merged
+        .get_mut("components")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    let bom_ref = |c: &serde_json::Value| c.get("bom-ref")?.as_str().map(str::to_owned);
+    let mut seen: std::collections::HashSet<String> =
+        components.iter().filter_map(bom_ref).collect();
+    let new_components = match page.get_mut("components").map(serde_json::Value::take) {
+        Some(serde_json::Value::Array(components)) => components,
+        _ => Vec::new(),
+    }
+    .into_iter()
+    .filter(|c| bom_ref(c).is_some_and(|bom_ref| seen.insert(bom_ref)))
+    .collect::<Vec<_>>();
+    components.extend(new_components);
+    let assets = components
+        .iter()
+        .filter(|c| {
+            c.pointer("/cryptoProperties/assetType")
+                .and_then(serde_json::Value::as_str)
+                != Some("algorithm")
+        })
+        .collect::<Vec<_>>();
+    let count = |safety: &str| {
+        assets
+            .iter()
+            .filter(|c| {
+                c.get("properties")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|properties| {
+                        properties.iter().any(|p| {
+                            p.get("name").and_then(serde_json::Value::as_str)
+                                == Some("cosmian:quantum-safety")
+                                && p.get("value").and_then(serde_json::Value::as_str)
+                                    == Some(safety)
+                        })
+                    })
+            })
+            .count()
+    };
+    let mut properties = vec![serde_json::json!({
+        "name": "cosmian:cbom-assets",
+        "value": assets.len().to_string(),
+    })];
+    for safety in ["vulnerable", "at-risk", "safe", "unknown"] {
+        properties.push(serde_json::json!({
+            "name": format!("{CBOM_PROPERTY_PREFIX}{safety}"),
+            "value": count(safety).to_string(),
+        }));
+    }
+    // keep the cursor of the last page so the caller's loop sees the end
+    if let Some(next) = next {
+        properties.push(serde_json::json!({ "name": "cosmian:cbom-next-offset", "value": next }));
+    }
+    if let Some(slot) = merged.pointer_mut("/metadata/properties") {
+        *slot = serde_json::Value::Array(properties);
+    }
+}
+
 /// A struct implementing some of the 50+ operations a KMIP client should implement:
 /// <https://www.oasis-open.org/committees/tc_home.php?wg_abbrev=kmip>
 #[derive(Clone)]
@@ -737,7 +838,6 @@ impl KmsClient {
         &self,
         request: RequestMessage,
     ) -> Result<ResponseMessage, KmsClientError> {
-        // This uses the /kmip endpoint, which is the default endpoint for the KMS server
         self.post_message(&request).await
     }
 
@@ -770,12 +870,73 @@ impl KmsClient {
         self.get_no_ttlv("/access/owned", None::<&()>).await
     }
 
+    /// Fetch one page of the cryptographic inventory (`GET /v1/inventory/cbom`).
+    pub async fn cbom_page(
+        &self,
+        request: &CbomRequest,
+    ) -> Result<serde_json::Value, KmsClientError> {
+        self.get_no_ttlv("/v1/inventory/cbom", Some(request)).await
+    }
+
+    /// Fetch the whole cryptographic inventory as a single `CycloneDX` CBOM, following the
+    /// server pagination (`cosmian:cbom-next-offset`) and merging the pages.
+    pub async fn cbom(&self, request: &CbomRequest) -> Result<serde_json::Value, KmsClientError> {
+        let mut request = request.clone();
+        let mut merged = self.cbom_page(&request).await?;
+        while let Some(next) = next_cbom_offset(&merged) {
+            // a cursor that does not advance would loop forever
+            if next <= request.offset {
+                break;
+            }
+            request.offset = next;
+            let page = self.cbom_page(&request).await?;
+            merge_cbom_page(&mut merged, page);
+        }
+        Ok(merged)
+    }
+
     /// This operation requests the server to list all the object for
     /// which access rights have been obtained for the current user.
     pub async fn list_access_rights_obtained(
         &self,
     ) -> Result<Vec<AccessRightsObtainedResponse>, KmsClientError> {
         self.get_no_ttlv("/access/obtained", None::<&()>).await
+    }
+
+    /// Disable (`disabled == true`) or enable (reversible kill-switch) one object by unique
+    /// identifier, or every object carrying all the given tags. Returns the identifiers written.
+    pub async fn set_keys_disabled(
+        &self,
+        disabled: bool,
+        unique_identifier: Option<&str>,
+        tags: Option<&[String]>,
+    ) -> Result<Vec<String>, KmsClientError> {
+        #[derive(Serialize)]
+        struct KeyDisableRequest<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            unique_identifier: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            tags: Option<&'a [String]>,
+        }
+        #[derive(serde::Deserialize)]
+        struct KeyDisableResponse {
+            unique_identifiers: Vec<String>,
+        }
+        let endpoint = if disabled {
+            "/keys/disable"
+        } else {
+            "/keys/enable"
+        };
+        let response: KeyDisableResponse = self
+            .post_no_ttlv(
+                endpoint,
+                Some(&KeyDisableRequest {
+                    unique_identifier,
+                    tags,
+                }),
+            )
+            .await?;
+        Ok(response.unique_identifiers)
     }
 
     /// Return the Crypto Officer role configuration and ceremony activation status.
@@ -832,6 +993,12 @@ impl KmsClient {
         self.get_no_ttlv("/version", None::<&()>).await
     }
 
+    /// Download the support bundle (`.tar.gz`, secrets removed, identities pseudonymized).
+    /// Requires an active Crypto Officer.
+    pub async fn support_bundle(&self) -> Result<Vec<u8>, KmsClientError> {
+        self.get_bytes("/support/bundle", None::<&()>).await
+    }
+
     /// This operation requests `google_cse` status of the server
     pub async fn google_cse_status(&self) -> Result<StatusResponse, KmsClientError> {
         self.get_no_ttlv("/google_cse/status", None::<&()>).await
@@ -863,19 +1030,32 @@ impl KmsClient {
         R: serde::de::DeserializeOwned + Sized + 'static,
         O: Serialize + Sync,
     {
-        let server_url = format!("{}{endpoint}", self.client.server_url);
-        info!("GET {server_url}");
-        let response = match data {
-            Some(d) => self.client.get_with_query(&server_url, d).await?,
-            None => self.client.get(&server_url).await?,
-        };
-
-        let status_code = response.status;
-        if status_code.is_success() {
+        let response = self.get_response(endpoint, data).await?;
+        if response.status.is_success() {
             return Ok(response.json::<R>()?);
         }
+        Err(process_error_response(endpoint, response.status, &response))
+    }
 
-        Err(process_error_response(endpoint, status_code, &response))
+    /// Like [`Self::get_no_ttlv`], but `404 Not Found` yields `None`: Vault answers an empty KV
+    /// `LIST` with 404.
+    pub async fn get_no_ttlv_or_not_found<R, O>(
+        &self,
+        endpoint: &str,
+        data: Option<&O>,
+    ) -> Result<Option<R>, KmsClientError>
+    where
+        R: serde::de::DeserializeOwned + Sized + 'static,
+        O: Serialize + Sync,
+    {
+        let response = self.get_response(endpoint, data).await?;
+        if response.status == http::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if response.status.is_success() {
+            return Ok(Some(response.json::<R>()?));
+        }
+        Err(process_error_response(endpoint, response.status, &response))
     }
 
     /// Perform a GET request and return the raw response bytes.
@@ -889,19 +1069,42 @@ impl KmsClient {
     where
         O: Serialize + Sync,
     {
-        let server_url = format!("{}{endpoint}", self.client.server_url);
-        info!("GET {server_url}");
-        let response = match data {
-            Some(d) => self.client.get_with_query(&server_url, d).await?,
-            None => self.client.get(&server_url).await?,
-        };
-
-        let status_code = response.status;
-        if status_code.is_success() {
+        let response = self.get_response(endpoint, data).await?;
+        if response.status.is_success() {
             return Ok(response.bytes().to_vec());
         }
+        Err(process_error_response(endpoint, response.status, &response))
+    }
 
-        Err(process_error_response(endpoint, status_code, &response))
+    /// POST a DER RFC 3161 `TimeStampReq` to the time-stamping authority endpoint (`/tsp`) and
+    /// return the DER `TimeStampResp`.
+    pub async fn timestamp(&self, request_der: Vec<u8>) -> Result<Vec<u8>, KmsClientError> {
+        let server_url = format!("{}/tsp", self.client.server_url);
+        let response = self
+            .client
+            .post_bytes(&server_url, request_der, "application/timestamp-query")
+            .await?;
+        if response.status.is_success() {
+            return Ok(response.bytes().to_vec());
+        }
+        Err(process_error_response("/tsp", response.status, &response))
+    }
+
+    /// Send a GET request to `endpoint`, with `data` as query parameters.
+    async fn get_response<O>(
+        &self,
+        endpoint: &str,
+        data: Option<&O>,
+    ) -> Result<crate::http_client::HttpResponse, KmsClientError>
+    where
+        O: Serialize + Sync,
+    {
+        let server_url = format!("{}{endpoint}", self.client.server_url);
+        info!("GET {server_url}");
+        Ok(match data {
+            Some(d) => self.client.get_with_query(&server_url, d).await?,
+            None => self.client.get(&server_url).await?,
+        })
     }
 
     pub async fn delete_no_ttlv<O, R>(&self, endpoint: &str, data: &O) -> Result<R, KmsClientError>
@@ -920,6 +1123,38 @@ impl KmsClient {
         Err(process_error_response(endpoint, status_code, &response))
     }
 
+    /// Perform a DELETE request whose success response carries no body (e.g. `204 No Content`).
+    pub async fn delete_no_content(&self, endpoint: &str) -> Result<(), KmsClientError> {
+        let server_url = format!("{}{endpoint}", self.client.server_url);
+        let response = self.client.delete_json(&server_url, &()).await?;
+
+        let status_code = response.status;
+        if status_code.is_success() {
+            return Ok(());
+        }
+
+        Err(process_error_response(endpoint, status_code, &response))
+    }
+
+    /// PUT `data` as JSON; the success response carries no body (e.g. `204 No Content`).
+    /// The request body is never logged.
+    pub async fn put_no_content<O>(&self, endpoint: &str, data: &O) -> Result<(), KmsClientError>
+    where
+        O: Serialize + Sync,
+    {
+        let server_url = format!("{}{endpoint}", self.client.server_url);
+        let response = self.client.put_json(&server_url, data).await?;
+
+        let status_code = response.status;
+        if status_code.is_success() {
+            return Ok(());
+        }
+
+        Err(process_error_response(endpoint, status_code, &response))
+    }
+
+    /// POST `data` as JSON. Request and response bodies may carry secrets (e.g. KV values),
+    /// so they are never logged.
     pub async fn post_no_ttlv<O, R>(
         &self,
         endpoint: &str,
@@ -927,28 +1162,17 @@ impl KmsClient {
     ) -> Result<R, KmsClientError>
     where
         O: Serialize + Sync,
-        R: serde::de::DeserializeOwned + Sized + Serialize + 'static,
+        R: serde::de::DeserializeOwned + Sized + 'static,
     {
         let server_url = format!("{}{endpoint}", self.client.server_url);
         let response = match data {
-            Some(d) => {
-                trace!(
-                    "==>\n{}",
-                    serde_json::to_string_pretty(&d).unwrap_or_else(|_| "[N/A]".to_owned())
-                );
-                self.client.post_json(&server_url, d).await?
-            }
+            Some(d) => self.client.post_json(&server_url, d).await?,
             None => self.client.post_empty(&server_url).await?,
         };
 
         let status_code = response.status;
         if status_code.is_success() {
-            let result = response.json::<R>()?;
-            trace!(
-                "<==\n{}",
-                serde_json::to_string_pretty(&result).unwrap_or_else(|_| "[N/A]".to_owned())
-            );
-            return Ok(result);
+            return Ok(response.json::<R>()?);
         }
 
         Err(process_error_response(endpoint, status_code, &response))
@@ -1014,11 +1238,15 @@ impl KmsClient {
         self.send_ttlv_request("/kmip/2_1", kmip_request).await
     }
 
+    /// Posts `request_message` as JSON TTLV to `/kmip/2_1`, whose responses keep the server's
+    /// enumeration names on every server since 5.0. `/kmip` JSON responses may use the KMIP
+    /// Profiles 2.1 names instead (`[kmip] json_spec_names`), which this client does not
+    /// decode.
     pub async fn post_message(
         &self,
         request_message: &RequestMessage,
     ) -> Result<ResponseMessage, KmsClientError> {
-        self.send_ttlv_request("/kmip", request_message).await
+        self.send_ttlv_request("/kmip/2_1", request_message).await
     }
 
     /// Sends a KMIP 2.x [`RequestMessage`] as binary TTLV to the `/kmip`
@@ -1066,7 +1294,6 @@ fn handle_error(
     response: &crate::http_client::HttpResponse,
 ) -> String {
     let text = response.text().unwrap_or_default();
-    trace!("Error response on {endpoint}: status={status}, body={text}");
 
     format!(
         "{}: {}",
@@ -1081,4 +1308,48 @@ fn handle_error(
             text
         }
     )
+}
+
+#[cfg(test)]
+mod cbom_tests {
+    use serde_json::{Value, json};
+
+    use super::{merge_cbom_page, next_cbom_offset};
+
+    fn asset(id: &str, safety: &str) -> Value {
+        json!({"bom-ref": id, "cryptoProperties": {"assetType": "certificate"},
+               "properties": [{"name": "cosmian:quantum-safety", "value": safety}]})
+    }
+
+    fn page(next: Option<&str>, components: &[Value]) -> Value {
+        let properties: Vec<Value> = next
+            .into_iter()
+            .map(|n| json!({"name": "cosmian:cbom-next-offset", "value": n}))
+            .collect();
+        json!({"metadata": {"properties": properties}, "components": components})
+    }
+
+    #[test]
+    fn pages_are_merged_without_duplicate_algorithms() {
+        let alg =
+            json!({"bom-ref": "alg-rsa-2048", "cryptoProperties": {"assetType": "algorithm"}});
+        let mut merged = page(Some("2"), &[alg.clone(), asset("a", "vulnerable")]);
+        assert_eq!(next_cbom_offset(&merged), Some(2));
+        merge_cbom_page(&mut merged, page(None, &[alg, asset("b", "safe")]));
+        assert_eq!(merged["components"].as_array().map(Vec::len), Some(3));
+        assert_eq!(next_cbom_offset(&merged), None);
+        let props = merged["metadata"]["properties"].to_string();
+        assert!(
+            props.contains("\"cosmian:cbom-assets\",\"value\":\"2\""),
+            "{props}"
+        );
+        assert!(
+            props.contains("\"cosmian:cbom-vulnerable\",\"value\":\"1\""),
+            "{props}"
+        );
+        assert!(
+            props.contains("\"cosmian:cbom-safe\",\"value\":\"1\""),
+            "{props}"
+        );
+    }
 }

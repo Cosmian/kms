@@ -5,17 +5,7 @@ or its HSM, while the **root CA** stays on a separate, offline KMS. The online K
 generates a PKCS#10 certificate signing request (CSR) for the sub-CA key; the offline
 root signs it.
 
-```mermaid
-sequenceDiagram
-    participant Online as Online KMS<br/>(HSM)
-    participant Root as Offline root KMS
-    Online->>Online: create sensitive key pair
-    Online->>Online: generate-csr (signed by the HSM key)
-    Online->>Root: subca.csr (file transfer)
-    Root->>Root: certify the CSR with the root key
-    Root->>Online: sub-CA certificate (file transfer)
-    Online->>Online: import certificate, link it to the key
-```
+![Sub-CA signing with an offline root KMS](diagrams/pki-sub-ca-csr_offline-root.svg)
 
 ## 1. Create a non-extractable key on the online KMS
 

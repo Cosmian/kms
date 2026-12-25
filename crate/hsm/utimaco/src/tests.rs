@@ -42,6 +42,7 @@ fn test_hsm_utimaco_all() -> HResult<()> {
     shared::destroy_all(&slot)?;
     shared::generate_aes_key(&slot)?;
     shared::generate_rsa_keypair(&slot)?;
+    shared::wrap_key_through_hsm_trait(&hsm, &cfg)?;
     // generate_ec_keypair, aes_cbc_encrypt, aes_cbc_multi_round, rsa_pss_sign_all_algorithms,
     // and ecdsa_sign_all_curves_and_hashes are deliberately NOT called here (unlike every
     // other backend's composite): added together, they make `test_hsm_utimaco_all` abort
@@ -64,6 +65,7 @@ fn test_hsm_utimaco_all() -> HResult<()> {
     shared::get_key_metadata(&slot)?;
     shared::list_objects(&slot)?;
     shared::search_incompatible_key(&hsm, &cfg)?;
+    shared::key_distribution_matches_capability(&hsm, &cfg)?;
     shared::destroy_all(&slot)?;
     Ok(())
 }
@@ -116,7 +118,6 @@ fn test_hsm_utimaco_multi_threaded_rsa_encrypt_decrypt_test() -> HResult<()> {
 /// only the new `CKM_EC_EDWARDS_KEY_PAIR_GEN`/`CKM_EDDSA` mechanisms. Not added to
 /// `test_hsm_utimaco_all`: see the exclusion comment on that function — EC/ECDSA-adjacent
 /// mechanisms combined with the rest of the aggregator are documented to abort the simulator.
-#[cfg(feature = "non-fips")]
 #[test]
 #[ignore = "Requires Linux, Utimaco PKCS#11 library, and HSM environment"]
 fn test_hsm_utimaco_eddsa_sign_all_curves() -> HResult<()> {

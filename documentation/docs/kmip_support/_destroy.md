@@ -1,5 +1,7 @@
 # Destroy
 
+![Destroy: permission and state checks, then key material destroyed](diagrams/destroy_overview.svg)
+
 ## Specification
 
 This operation is used to indicate to the server that the key material for the specified Managed Object SHALL be

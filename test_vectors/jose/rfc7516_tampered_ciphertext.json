@@ -1,0 +1,21 @@
+{
+  "_comment": "RFC 7516 \u2014 Tampered ciphertext must be rejected",
+  "_source": "https://www.rfc-editor.org/rfc/rfc7516#section-5.2",
+  "type": "encrypt_decrypt_tamper_reject",
+  "algorithm": "dir",
+  "enc": "A256GCM",
+  "subtype": "tamper_ciphertext",
+  "request": {
+    "alg": "dir",
+    "enc": "A256GCM",
+    "data_plaintext": "This message tests that tampered ciphertext bytes are rejected by AES-GCM"
+  },
+  "tamper": {
+    "field": "ciphertext",
+    "_comment": "After encryption, flip the first byte of the base64url-encoded ciphertext"
+  },
+  "key": {
+    "kty": "oct",
+    "alg": "A256GCM"
+  }
+}

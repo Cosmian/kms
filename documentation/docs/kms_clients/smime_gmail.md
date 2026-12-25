@@ -7,6 +7,8 @@ identities and keypairs easily from the ckms.
 
 This configuration is mandatory for `ckms google` subcommands.
 
+![ckms google uses the Gmail service account configured in ckms.toml](diagrams/smime_gmail_overview.svg)
+
 The `gmail_api_conf` field is a TOML object with the following fields:
 
 - `type`
@@ -23,6 +25,8 @@ The `gmail_api_conf` field is a TOML object with the following fields:
 
 I can be retrieved directly from a TOML file downloaded from Google interface when creating
 and configuring the service account (following Google documentation).
+
+![Gmail service account token flow used by ckms google](diagrams/smime_gmail_token-flow.svg)
 
 Example:
 

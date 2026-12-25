@@ -1,0 +1,132 @@
+name = "JoinSplitKey: ceremony reconstruction when the source UID is taken"
+description = """
+Regression for issue #1785. A Crypto Officer stamps a key with the ceremony attribute and
+splits it: the server purges the source key. The first JoinSplitKey reuses the source UID.
+A second JoinSplitKey on the same shares, and a third one after that key is destroyed but
+not purged, must both succeed under a new UID instead of failing with Object_Already_Exists.
+"""
+server_config = "test_configs/server/auth/cert_roles.toml"
+
+# owner.client@acme.com is listed in crypto_officer_users with require_ceremony = false:
+# an active Crypto Officer, so the split is a ceremony split and the join needs no grant.
+[identities.owner]
+client_cert = "test_data/certificates/client_server/owner/owner.client.acme.com.crt"
+client_key = "test_data/certificates/client_server/owner/owner.client.acme.com.key"
+
+[[steps]]
+operation      = "Create"
+request        = "step1_create_key.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation      = "SetAttribute"
+request        = "step2_set_ceremony_attribute.json"
+assert_success = true
+
+# ── Ceremony split: one share per Crypto Officer candidate, source key purged ─
+
+[[steps]]
+operation      = "CreateSplitKey"
+request        = "step3_create_split_key.json"
+assert_success = true
+
+[steps.assert_count]
+UniqueIdentifier = 2
+
+[steps.capture]
+share1_id = "UniqueIdentifier"
+
+[steps.capture_nth.share2_id]
+tag   = "UniqueIdentifier"
+index = 1
+
+# ── First join: the source UID is free and is reused ─────────────────────────
+
+[[steps]]
+operation      = "JoinSplitKey"
+request        = "step4_join_split_key.json"
+assert_success = true
+
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+
+# ── Second join: the source UID holds the first reconstructed key ────────────
+
+[[steps]]
+operation      = "JoinSplitKey"
+request        = "step4_join_split_key.json"
+assert_success = true
+
+[steps.assert_none_field]
+UniqueIdentifier = "{{key_id}}"
+
+[steps.capture]
+rec2_id = "UniqueIdentifier"
+
+# ── Third join: the key at the source UID is destroyed but not purged ────────
+
+[[steps]]
+operation      = "Revoke"
+request        = "step5_revoke_key_id.json"
+assert_success = true
+
+[[steps]]
+operation      = "Destroy"
+request        = "step6_destroy_key_id.json"
+assert_success = true
+
+[[steps]]
+operation      = "JoinSplitKey"
+request        = "step4_join_split_key.json"
+assert_success = true
+
+[steps.assert_none_field]
+UniqueIdentifier = "{{key_id}}"
+
+[steps.capture]
+rec3_id = "UniqueIdentifier"
+
+# ── Cleanup ──────────────────────────────────────────────────────────────────
+
+[[steps]]
+operation     = "Revoke"
+request       = "cleanup_revoke_rec2_id.json"
+allow_failure = true
+
+[[steps]]
+operation     = "Destroy"
+request       = "cleanup_destroy_rec2_id.json"
+allow_failure = true
+
+[[steps]]
+operation     = "Revoke"
+request       = "cleanup_revoke_rec3_id.json"
+allow_failure = true
+
+[[steps]]
+operation     = "Destroy"
+request       = "cleanup_destroy_rec3_id.json"
+allow_failure = true
+
+[[steps]]
+operation     = "Revoke"
+request       = "cleanup_revoke_share1_id.json"
+allow_failure = true
+
+[[steps]]
+operation     = "Destroy"
+request       = "cleanup_destroy_share1_id.json"
+allow_failure = true
+
+[[steps]]
+operation     = "Revoke"
+request       = "cleanup_revoke_share2_id.json"
+allow_failure = true
+
+[[steps]]
+operation     = "Destroy"
+request       = "cleanup_destroy_share2_id.json"
+allow_failure = true

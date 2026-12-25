@@ -6,6 +6,8 @@ connecting a Synology NAS to Eviden KMS, you ensure that volume encryption keys
 are never stored on the NAS itself: they live in a centrally managed, audited,
 and optionally HSM-backed key store.
 
+![Synology DSM encrypts NAS volumes with keys held in Eviden KMS](diagrams/synology_dsm_overview.svg)
+
 ---
 
 ## Overview
@@ -36,6 +38,8 @@ operations on every volume creation and every subsequent volume mount:
 | 9 | `Locate` | Find the key by name after a NAS reboot |
 | 10 | `Revoke` | Revoke the key during volume deletion or key rotation |
 | 11 | `Destroy` | Delete the key from the KMS |
+
+![DSM KMIP operations from volume creation to key destruction](diagrams/synology_dsm_volume-lifecycle.svg)
 
 !!! note "Compatibility fixes"
     Two fixes were required for full Synology DSM 7.2.2 compatibility:
@@ -183,7 +187,7 @@ mise run test:synology_dsm --variant non-fips
 ### GitHub Actions CI
 
 The Synology DSM simulation is included in the CI matrix in
-`.github/workflows/test_all.yml` under the `synology_dsm` job (non-FIPS only):
+`.github/workflows/test-all.yml` under the `synology_dsm` job (non-FIPS only):
 
 ```yaml
 matrix:

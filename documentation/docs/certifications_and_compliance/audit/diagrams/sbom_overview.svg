@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="340" viewBox="0 0 820 340" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Nix build outputs become SBOM files; vulnxscan and dedup_cves.py add CVEs</title>
+  <desc id="d">Nix build outputs of the KMS server, the ckms CLI and the OpenSSL derivations go through mise run sbom:generate into an SBOM directory with CycloneDX, SPDX, CSV, PNG and JSON files. vulnxscan queries Grype, Vulnix and OSV; dedup_cves.py collapses duplicate CVE rows into vulns.csv. The CycloneDX file can be imported into Dependency-Track and the SPDX file serves license tooling.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="50" width="180" height="100" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="216" y="50" width="150" height="100" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="390" y="38" width="190" height="124" rx="10"/>
+    </clipPath>
+    <clipPath id="c9">
+      <rect x="548" y="232" width="150" height="76" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="12" y="200" width="498" height="124" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="24" y="220" fill="#6e7781">VULNXSCAN</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M192 100L216 100" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M366 100L390 100" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M580 68L608 68" marker-end="url(#ah)"/>
+    <path class="edge" d="M580 134L608 134" marker-end="url(#ah)"/>
+    <path class="edge" d="M510 270L548 270" marker-end="url(#ah)"/>
+    <path class="edge" d="M623 232L623 198Q623 190 615 190L543 190Q535 190 535 182L535 162" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="50" width="180" height="100" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="50" width="180" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <text class="t" x="102" y="82" text-anchor="middle">Nix build outputs</text>
+    <text class="s" x="102" y="98" text-anchor="middle">KMS server, ckms CLI,</text>
+    <text class="s" x="102" y="114" text-anchor="middle">OpenSSL FIPS and main</text>
+    <text class="s" x="102" y="130" text-anchor="middle">derivations</text>
+    <rect x="216" y="50" width="150" height="100" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="216" y="50" width="150" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <text class="t" x="291" y="82" text-anchor="middle">mise run</text>
+    <text class="t" x="291" y="98" text-anchor="middle">sbom:generate</text>
+    <text class="s" x="291" y="114" text-anchor="middle">fips / non-fips ×</text>
+    <text class="s" x="291" y="130" text-anchor="middle">static / dynamic</text>
+    <rect x="390" y="38" width="190" height="124" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="390" y="38" width="190" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <text class="t" x="485" y="74" text-anchor="middle">SBOM output directory</text>
+    <text class="s" x="485" y="90" text-anchor="middle">bom.cdx.json</text>
+    <text class="s" x="485" y="106" text-anchor="middle">bom.spdx.json</text>
+    <text class="s" x="485" y="122" text-anchor="middle">sbom.csv, vulns.csv</text>
+    <text class="s" x="485" y="138" text-anchor="middle">graph.png, meta.json</text>
+    <rect x="608" y="40" width="200" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="708" y="64" text-anchor="middle">Dependency-Track</text>
+    <text class="s" x="708" y="80" text-anchor="middle">imports bom.cdx.json</text>
+    <rect x="608" y="106" width="200" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="708" y="130" text-anchor="middle">SPDX tooling</text>
+    <text class="s" x="708" y="146" text-anchor="middle">license compliance</text>
+    <rect x="24" y="232" width="150" height="76" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="99" y="250" text-anchor="middle">Grype</text>
+    <text class="s" x="99" y="266" text-anchor="middle">NVD, GitHub</text>
+    <text class="s" x="99" y="282" text-anchor="middle">advisories,</text>
+    <text class="s" x="99" y="298" text-anchor="middle">other databases</text>
+    <rect x="186" y="232" width="150" height="76" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="261" y="250" text-anchor="middle">Vulnix</text>
+    <text class="s" x="261" y="266" text-anchor="middle">NixOS security</text>
+    <text class="s" x="261" y="282" text-anchor="middle">tracker with</text>
+    <text class="s" x="261" y="298" text-anchor="middle">Nix context</text>
+    <rect x="348" y="232" width="150" height="76" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="423" y="250" text-anchor="middle">OSV</text>
+    <text class="s" x="423" y="266" text-anchor="middle">osv.dev database,</text>
+    <text class="s" x="423" y="282" text-anchor="middle">additional</text>
+    <text class="s" x="423" y="298" text-anchor="middle">coverage</text>
+    <rect x="548" y="232" width="150" height="76" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="548" y="232" width="150" height="4" fill="#f14611" clip-path="url(#c9)"/>
+    <text class="t" x="623" y="260" text-anchor="middle">dedup_cves.py</text>
+    <text class="s" x="623" y="276" text-anchor="middle">collapses duplicate</text>
+    <text class="s" x="623" y="292" text-anchor="middle">CVE rows</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="584" y="200" width="78" height="22" rx="9"/>
+    <text class="lbl" x="623" y="216" text-anchor="middle" fill="#1a1a1a">vulns.csv</text>
+  </g>
+</svg>

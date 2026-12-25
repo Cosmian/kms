@@ -3,15 +3,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ckms::{
     config::{CKMS_CONF_ENV, ClientConfig},
     reexport::cosmian_kms_cli_actions::reexport::{
-        cosmian_kmip::kmip_2_1::{
-            extra::VENDOR_ID_COSMIAN,
-            kmip_attributes::Attributes,
-            kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
-            kmip_objects::{Object, PrivateKey},
-            kmip_types::{CryptographicAlgorithm, KeyFormatType, RecommendedCurve},
-            requests::{
-                self, create_ec_key_pair_request, create_rsa_key_pair_request,
-                create_symmetric_key_kmip_object, import_object_request,
+        cosmian_kmip::{
+            kmip_0::kmip_types::{ErrorReason, State},
+            kmip_2_1::{
+                extra::VENDOR_ID_COSMIAN,
+                kmip_attributes::Attributes,
+                kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
+                kmip_objects::{Object, PrivateKey},
+                kmip_operations::GetAttributes,
+                kmip_types::{
+                    AttributeReference, CryptographicAlgorithm, KeyFormatType, RecommendedCurve,
+                    Tag, UniqueIdentifier,
+                },
+                requests::{
+                    self, EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request,
+                    create_symmetric_key_kmip_object, import_object_request,
+                },
             },
         },
         cosmian_kms_client::{
@@ -25,22 +32,27 @@ use ckms::{
 use cosmian_config_utils::ConfigUtils;
 use cosmian_logger::{debug, log_init};
 use cosmian_pkcs11_module::{
+    ModuleError,
     pkcs11::{
         C_CloseSession, C_Finalize, C_FindObjects, C_FindObjectsFinal, C_FindObjectsInit,
         C_GetAttributeValue, C_Initialize, C_Login, C_LoginUser, C_OpenSession,
-        C_SetAttributeValue, SLOT_ID,
+        C_SetAttributeValue, C_Sign, C_SignFinal, C_SignInit, C_VerifyFinal, C_VerifyInit, SLOT_ID,
     },
     test_decrypt, test_encrypt,
-    traits::{Backend, KeyAlgorithm, SignatureAlgorithm, backend as registered_backend},
+    traits::{
+        AES_GMAC_IV_SIZE, Backend, KeyAlgorithm, MacAlgorithm, MacUsage, SignatureAlgorithm,
+        backend as registered_backend,
+    },
 };
 use pkcs11_sys::{
-    CK_ATTRIBUTE, CK_FUNCTION_LIST, CK_INTERFACE, CK_INVALID_HANDLE, CK_OBJECT_CLASS,
-    CK_PROFILE_ID, CK_ULONG, CK_USER_TYPE, CK_UTF8CHAR, CK_VERSION, CKA_CLASS, CKA_LABEL,
-    CKA_PRIVATE, CKA_PROFILE_ID, CKA_UNIQUE_ID, CKF_SERIAL_SESSION, CKO_DATA, CKO_PROFILE,
-    CKP_AUTHENTICATION_TOKEN, CKP_BASELINE_PROVIDER, CKP_EXTENDED_PROVIDER,
-    CKP_PUBLIC_CERTIFICATES_TOKEN, CKR_ARGUMENTS_BAD, CKR_ATTRIBUTE_READ_ONLY,
-    CKR_BUFFER_TOO_SMALL, CKR_OK, CKR_OPERATION_NOT_INITIALIZED, CKR_USER_TYPE_INVALID,
-    CKU_CONTEXT_SPECIFIC, CKU_SO, CKU_USER, CRYPTOKI_VERSION_MAJOR, CRYPTOKI_VERSION_MINOR,
+    CK_ATTRIBUTE, CK_FUNCTION_LIST, CK_INTERFACE, CK_INVALID_HANDLE, CK_MECHANISM, CK_OBJECT_CLASS,
+    CK_PROFILE_ID, CK_ULONG, CK_USER_TYPE, CK_UTF8CHAR, CK_VERSION, CKA_CLASS, CKA_ID, CKA_LABEL,
+    CKA_PRIVATE, CKA_PROFILE_ID, CKA_UNIQUE_ID, CKF_SERIAL_SESSION, CKM_SHA256_RSA_PKCS, CKO_DATA,
+    CKO_PRIVATE_KEY, CKO_PROFILE, CKO_PUBLIC_KEY, CKP_AUTHENTICATION_TOKEN, CKP_BASELINE_PROVIDER,
+    CKP_EXTENDED_PROVIDER, CKP_PUBLIC_CERTIFICATES_TOKEN, CKR_ARGUMENTS_BAD,
+    CKR_ATTRIBUTE_READ_ONLY, CKR_BUFFER_TOO_SMALL, CKR_OK, CKR_OPERATION_NOT_INITIALIZED,
+    CKR_SIGNATURE_INVALID, CKR_USER_TYPE_INVALID, CKU_CONTEXT_SPECIFIC, CKU_SO, CKU_USER,
+    CRYPTOKI_VERSION_MAJOR, CRYPTOKI_VERSION_MINOR,
 };
 use serial_test::serial;
 use test_kms_server::start_default_test_kms_server;
@@ -54,7 +66,8 @@ use crate::{
     error::{Pkcs11Error, result::Pkcs11Result},
     kms_object::{
         batch_export_skipping_denied, get_kms_disk_encryption_data_objects,
-        get_kms_disk_encryption_data_objects_async,
+        get_kms_disk_encryption_data_objects_async, get_kms_object, kms_import_object_async,
+        kms_import_symmetric_key_async, kms_revoke_object_async,
     },
 };
 
@@ -99,9 +112,7 @@ pub(crate) fn initialize_backend() -> Result<CliBackend, Pkcs11Error> {
         ctx.owner_client_config.clone()
     });
 
-    Ok(CliBackend::instantiate(KmsClient::new_with_config(
-        owner_client_conf,
-    )?))
+    CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?)
 }
 
 async fn create_keys(
@@ -167,7 +178,7 @@ async fn load_p12(disk_encryption_tag: &str) -> Result<String, Pkcs11Error> {
             key_format_type: KeyFormatType::PKCS12,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(zeroize::Zeroizing::new(p12_bytes.to_vec())),
+                key_material: KeyMaterial::ByteString(p12_bytes.to_vec().into()),
                 attributes: None,
             }),
             // According to the KMIP spec, the cryptographic algorithm is not required
@@ -311,7 +322,7 @@ fn test_disk_encryption_listing_skips_non_exportable_keys() -> Result<(), Pkcs11
                 [COSMIAN_PKCS11_DISK_ENCRYPTION_TAG, "sensitive-vol"],
             )?)
             .await?;
-        Ok::<_, Pkcs11Error>(client)
+        Ok::<_, Pkcs11Error>(std::sync::Arc::new(client))
     })?;
 
     let labels: Vec<String> = get_kms_disk_encryption_data_objects(
@@ -335,6 +346,121 @@ fn test_disk_encryption_listing_skips_non_exportable_keys() -> Result<(), Pkcs11
     ));
     assert!(missing.is_err(), "a missing object must be an error");
     Ok(())
+}
+
+/// Get returns Deactivated objects (KMIP 2.1), so the token must drop a revoked key or
+/// certificate itself: PAM and Kerberos PKINIT must not find a revoked credential.
+#[test]
+#[serial]
+fn test_listing_skips_revoked_objects() -> Pkcs11Result<()> {
+    // own tag: the shared disk-encryption tag is counted by other tests on the same server
+    const TAG: &str = "revoked-listing-test";
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (client, active_id, revoked_id) = rt.block_on(async {
+        let client = start_default_test_kms_server().await.get_owner_client();
+        let active_id = client
+            .create(requests::symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                128,
+                CryptographicAlgorithm::AES,
+                [TAG, "active-vol"],
+                false,
+                None,
+            )?)
+            .await?
+            .unique_identifier
+            .to_string();
+        let revoked_id = client
+            .create(requests::symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                128,
+                CryptographicAlgorithm::AES,
+                [TAG, "revoked-vol"],
+                false,
+                None,
+            )?)
+            .await?
+            .unique_identifier
+            .to_string();
+        kms_revoke_object_async(&client, &revoked_id).await?;
+        Ok::<_, Pkcs11Error>((std::sync::Arc::new(client), active_id, revoked_id))
+    })?;
+
+    let labels: Vec<String> =
+        get_kms_disk_encryption_data_objects(&client, VENDOR_ID_COSMIAN, TAG)?
+            .into_iter()
+            .map(|o| o.remote_id)
+            .collect();
+    assert!(
+        !labels.contains(&"revoked-vol".to_owned()),
+        "a revoked key must not be listed, got {labels:?}"
+    );
+    assert!(
+        labels.contains(&"active-vol".to_owned()),
+        "an active key must be listed, got {labels:?}"
+    );
+
+    // a lookup by id refuses the revoked key too
+    get_kms_object(&client, &active_id, KeyFormatType::Raw)?;
+    let revoked = get_kms_object(&client, &revoked_id, KeyFormatType::Raw);
+    assert!(
+        matches!(
+            revoked,
+            Err(Pkcs11Error::KmipError(
+                ErrorReason::Wrong_Key_Lifecycle_State,
+                _
+            ))
+        ),
+        "a revoked key must not be found by id, got {:?}",
+        revoked.map(|o| o.remote_id)
+    );
+    Ok(())
+}
+
+#[test]
+#[serial]
+fn test_oracle_tde_objects_are_active_on_creation() -> Pkcs11Result<()> {
+    log_init(None);
+    tokio::runtime::Runtime::new()?.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        let client = ctx.get_owner_client();
+        let key = kms_import_symmetric_key_async(
+            &client,
+            VENDOR_ID_COSMIAN,
+            KeyAlgorithm::Aes256,
+            32,
+            true,
+            Some("ORACLE.TDE.HSM.MK.ACTIVE_ON_CREATION_TEST"),
+            MacUsage::default(),
+        )
+        .await?;
+        let data = kms_import_object_async(
+            &client,
+            VENDOR_ID_COSMIAN,
+            "ORACLE.SECURITY.KM.ENCRYPTION.ACTIVE_ON_CREATION_TEST",
+            b"oracle tde data object",
+        )
+        .await?;
+        for id in [key.remote_id, data.remote_id] {
+            let state = client
+                .get_attributes(GetAttributes {
+                    unique_identifier: Some(UniqueIdentifier::TextString(id.clone())),
+                    attribute_reference: Some(vec![AttributeReference::Standard(Tag::State)]),
+                })
+                .await?
+                .attributes
+                .state;
+            assert_eq!(
+                state,
+                Some(State::Active),
+                "{id} must be Active right after creation"
+            );
+        }
+        Ok(())
+    })
 }
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
@@ -393,6 +519,97 @@ fn test_generate_random_is_served_by_the_kms() -> Pkcs11Result<()> {
     assert_ne!(first, second, "two calls must not return the same bytes");
     // The two chunks of one call (65_536 + 4_464 bytes) must not be a repeat of each other.
     assert_ne!(first.get(..4_464), first.get(65_536..));
+    Ok(())
+}
+
+/// AES-CMAC and the PKCS#11 AES-GMAC (caller IV, tag only) through the provider backend against a
+/// live KMS: the tags are the standard ones, tampering is rejected, and both run as KMIP `MAC`, so
+/// they need the key's MAC Generate / MAC Verify usage bits.
+#[test]
+#[serial]
+fn test_aes_mac_against_the_kms() -> Pkcs11Result<()> {
+    use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kms_crypto::crypto::symmetric::mac::{
+        aes_cmac, aes_gmac,
+    };
+
+    let backend = initialize_backend()?;
+    let to_error = |e: &dyn std::fmt::Display| Pkcs11Error::Default(e.to_string());
+    let data = b"cosmian pkcs11 aes mac".to_vec();
+    let iv = [0x42_u8; AES_GMAC_IV_SIZE];
+    let gmac = MacAlgorithm::AesGmac { iv };
+
+    // A key generated with CKA_SIGN and CKA_VERIFY, and a default key (Encrypt bit, no MAC bits).
+    let mac_key = backend
+        .generate_key_with_mac_usage(
+            KeyAlgorithm::Aes256,
+            32,
+            false,
+            Some("test-aes-mac-1367-both"),
+            MacUsage {
+                generate: true,
+                verify: true,
+            },
+        )
+        .map_err(|e| to_error(&e))?;
+    let plain_key = backend
+        .generate_key(
+            KeyAlgorithm::Aes256,
+            32,
+            false,
+            Some("test-aes-mac-1367-plain"),
+        )
+        .map_err(|e| to_error(&e))?;
+
+    let id = mac_key.remote_id();
+    let key_bytes = mac_key.raw_bytes().map_err(|e| to_error(&e))?;
+    let expected = aes_gmac(&key_bytes, iv, &data).map_err(|e| to_error(&e))?;
+    let expected_tag = expected.get(AES_GMAC_IV_SIZE..).unwrap_or_default();
+
+    // GMAC: the signature is the 16-byte tag of the standard algorithm for the caller's IV.
+    let tag = backend.mac(id, gmac, &data).map_err(|e| to_error(&e))?;
+    assert_eq!(tag, expected_tag);
+    backend
+        .mac_verify(id, gmac, &data, &tag)
+        .map_err(|e| to_error(&e))?;
+
+    let mut flipped = tag.clone();
+    flipped[0] ^= 0xFF;
+    let other_iv = MacAlgorithm::AesGmac {
+        iv: [0x43; AES_GMAC_IV_SIZE],
+    };
+    for (algorithm, message, signature) in [
+        (gmac, data.as_slice(), flipped.as_slice()),
+        (other_iv, data.as_slice(), tag.as_slice()),
+        (gmac, b"another message".as_slice(), tag.as_slice()),
+    ] {
+        assert!(matches!(
+            backend.mac_verify(id, algorithm, message, signature),
+            Err(ModuleError::SignatureInvalid)
+        ));
+    }
+
+    // CMAC with the same key.
+    let expected = aes_cmac(&key_bytes, &data).map_err(|e| to_error(&e))?;
+
+    let tag = backend
+        .mac(id, MacAlgorithm::AesCmac, &data)
+        .map_err(|e| to_error(&e))?;
+    assert_eq!(tag, expected);
+    backend
+        .mac_verify(id, MacAlgorithm::AesCmac, &data, &tag)
+        .map_err(|e| to_error(&e))?;
+    let mut flipped = tag;
+    flipped[0] ^= 0xFF;
+    assert!(matches!(
+        backend.mac_verify(id, MacAlgorithm::AesCmac, &data, &flipped),
+        Err(ModuleError::SignatureInvalid)
+    ));
+    // Without the MAC bits neither CMAC nor GMAC is allowed.
+    for algorithm in [MacAlgorithm::AesCmac, gmac] {
+        backend
+            .mac(plain_key.remote_id(), algorithm, &data)
+            .unwrap_err();
+    }
     Ok(())
 }
 
@@ -582,6 +799,7 @@ pub(crate) async fn create_ec_ssh_keypair(
         None,
         [COSMIAN_PKCS11_SSH_KEY_TAG],
         curve,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )
@@ -662,7 +880,7 @@ fn test_gnupg_card_key_discovery() -> Pkcs11Result<()> {
         (ctx.owner_client_config.clone(), rsa_sk_id, cert_id)
     });
 
-    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?);
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?)?;
 
     let private_keys = backend.find_all_private_keys()?;
     assert!(
@@ -699,7 +917,7 @@ fn test_rsa_pkcs_raw_signs_digest_info() -> Pkcs11Result<()> {
         let (sk_id, pk_id) = create_rsa_gnupg_keypair(&kms_rest_client, 2048).await;
         (ctx.owner_client_config.clone(), sk_id, pk_id)
     });
-    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?);
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?)?;
 
     let message = b"CKM_RSA_PKCS DigestInfo round trip";
     let digest = openssl::hash::hash(openssl::hash::MessageDigest::sha256(), message)
@@ -749,7 +967,7 @@ fn test_ssh_rsa_sign() -> Pkcs11Result<()> {
         (ctx.owner_client_config.clone(), sk_id, pk_id)
     });
 
-    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?);
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?)?;
     let data = b"hello ssh world, this is a test message for RSA signing";
     let signature = backend.remote_sign(
         &sk_id,
@@ -807,7 +1025,7 @@ fn test_ssh_ecdsa_p256_sign() -> Pkcs11Result<()> {
         (ctx.owner_client_config.clone(), sk_id)
     });
 
-    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?);
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?)?;
     // Pre-computed 32-byte SHA-256 digest (CKM_ECDSA convention)
     let prehash = [0x42_u8; 32];
     let signature = backend.remote_sign(
@@ -861,7 +1079,7 @@ fn test_ssh_key_discovery() -> Pkcs11Result<()> {
         )
     });
 
-    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?);
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?)?;
 
     // Private key discovery
     let private_keys = backend.find_all_private_keys()?;
@@ -1414,4 +1632,244 @@ fn find_profile_count(
     );
     assert_eq!(C_FindObjectsFinal(session), CKR_OK);
     Ok(count)
+}
+
+/// Import an AES key of known value, with the MAC Generate / MAC Verify usage bits; returns its UID.
+fn import_mac_kat_key(key: &[u8]) -> Pkcs11Result<String> {
+    use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kmip::kmip_0::kmip_types::CryptographicUsageMask;
+
+    // Never inside a backend call: the backend blocks on its own runtime.
+    tokio::runtime::Runtime::new()?.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        let client = KmsClient::new_with_config(ctx.owner_client_config.clone())?;
+        let object = create_symmetric_key_kmip_object(
+            VENDOR_ID_COSMIAN,
+            key,
+            &Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::MACGenerate | CryptographicUsageMask::MACVerify,
+                ),
+                ..Default::default()
+            },
+        )?;
+        let request = import_object_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            object,
+            None,
+            false,
+            false,
+            ["pkcs11-kat-mac"],
+        )?;
+        Ok(client.import(request).await?.unique_identifier.to_string())
+    })
+}
+
+/// Official AES-CMAC (SP 800-38B) and AES-GMAC (IEEE 802.1AE) vectors through the provider and the
+/// KMS: known keys, known tags, tampering rejected.
+#[test]
+#[serial]
+fn test_aes_mac_known_answers_against_the_kms() -> Pkcs11Result<()> {
+    use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kms_crypto::kat_vectors::{
+        aes_cmac_vectors, aes_gmac_vectors,
+    };
+
+    let to_error = |e: &dyn std::fmt::Display| Pkcs11Error::Default(e.to_string());
+    let backend = initialize_backend()?;
+    let cmac = aes_cmac_vectors().map_err(|e| to_error(&e))?;
+    for id in [
+        "sp800-38b-aes128-ex2",
+        "sp800-38b-aes192-ex2",
+        "sp800-38b-aes256-ex2",
+    ] {
+        let v = cmac
+            .iter()
+            .find(|v| v.id == id)
+            .ok_or_else(|| Pkcs11Error::Default(format!("vector {id} not found")))?;
+        let uid = import_mac_kat_key(&v.key)?;
+        assert_eq!(
+            backend.mac(&uid, MacAlgorithm::AesCmac, &v.msg)?,
+            v.tag,
+            "{id}"
+        );
+        backend.mac_verify(&uid, MacAlgorithm::AesCmac, &v.msg, &v.tag)?;
+        let mut flipped = v.tag.clone();
+        flipped[0] ^= 0xFF;
+        assert!(
+            matches!(
+                backend.mac_verify(&uid, MacAlgorithm::AesCmac, &v.msg, &flipped),
+                Err(ModuleError::SignatureInvalid)
+            ),
+            "{id}"
+        );
+    }
+
+    let gmac = aes_gmac_vectors().map_err(|e| to_error(&e))?;
+    for id in ["openssl-gmac-2", "openssl-gmac-3"] {
+        let v = gmac
+            .iter()
+            .find(|v| v.id == id)
+            .ok_or_else(|| Pkcs11Error::Default(format!("vector {id} not found")))?;
+        let algorithm = MacAlgorithm::AesGmac {
+            iv: v.iv[..].try_into().map_err(|e| to_error(&e))?,
+        };
+        let uid = import_mac_kat_key(&v.key)?;
+        backend.mac_verify(&uid, algorithm, &v.msg, &v.tag)?;
+        let mut flipped = v.tag.clone();
+        flipped[0] ^= 0xFF;
+        assert!(
+            matches!(
+                backend.mac_verify(&uid, algorithm, &v.msg, &flipped),
+                Err(ModuleError::SignatureInvalid)
+            ),
+            "{id}"
+        );
+    }
+    Ok(())
+}
+
+/// AES-GMAC generation with the caller's IV against the IEEE 802.1AE vectors.
+#[test]
+#[serial]
+fn test_aes_gmac_known_answer_with_caller_iv() -> Pkcs11Result<()> {
+    use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kms_crypto::kat_vectors::aes_gmac_vectors;
+
+    let backend = initialize_backend()?;
+    let gmac = aes_gmac_vectors().map_err(|e| Pkcs11Error::Default(e.to_string()))?;
+    for id in ["openssl-gmac-2", "openssl-gmac-3"] {
+        let v = gmac
+            .iter()
+            .find(|v| v.id == id)
+            .ok_or_else(|| Pkcs11Error::Default(format!("vector {id} not found")))?;
+        let iv = v.iv[..]
+            .try_into()
+            .map_err(|e: std::array::TryFromSliceError| Pkcs11Error::Default(e.to_string()))?;
+        let uid = import_mac_kat_key(&v.key)?;
+        assert_eq!(
+            backend.mac(&uid, MacAlgorithm::AesGmac { iv }, &v.msg)?,
+            v.tag,
+            "{id}"
+        );
+    }
+    Ok(())
+}
+
+/// Finds the object of `class` whose `CKA_ID` is `id` through the C ABI.
+#[expect(unsafe_code, reason = "PKCS#11 provider C ABI")]
+fn find_handle_by_class_and_id(
+    session: pkcs11_sys::CK_SESSION_HANDLE,
+    class: CK_OBJECT_CLASS,
+    id: &str,
+) -> Pkcs11Result<pkcs11_sys::CK_OBJECT_HANDLE> {
+    let mut class = class;
+    let mut id = id.as_bytes().to_vec();
+    let mut template = [
+        CK_ATTRIBUTE {
+            type_: CKA_CLASS,
+            pValue: (&raw mut class).cast::<std::ffi::c_void>(),
+            ulValueLen: std::mem::size_of::<CK_OBJECT_CLASS>().try_into()?,
+        },
+        CK_ATTRIBUTE {
+            type_: CKA_ID,
+            pValue: id.as_mut_ptr().cast::<std::ffi::c_void>(),
+            ulValueLen: id.len().try_into()?,
+        },
+    ];
+    let template_len = template.len().try_into()?;
+    // SAFETY: `session` is open and the template references values alive for the call.
+    assert_eq!(
+        unsafe { C_FindObjectsInit(session, template.as_mut_ptr(), template_len) },
+        CKR_OK
+    );
+    let mut handles = [CK_INVALID_HANDLE; 4];
+    let mut count = 0;
+    let max_count = handles.len().try_into()?;
+    // SAFETY: output buffers are valid for the supplied lengths.
+    assert_eq!(
+        unsafe { C_FindObjects(session, handles.as_mut_ptr(), max_count, &raw mut count) },
+        CKR_OK
+    );
+    assert_eq!(C_FindObjectsFinal(session), CKR_OK);
+    assert_eq!(count, 1, "expected one object with CKA_ID {id:?}");
+    Ok(handles[0])
+}
+
+/// Issue #1835 against a live KMS: `C_SignInit` + `C_SignFinal` (no `C_SignUpdate`) signs the
+/// empty message, with the same deterministic `CKM_SHA256_RSA_PKCS` signature as a one-shot
+/// `C_Sign` of the empty message; `C_VerifyInit` + `C_VerifyFinal` verifies it and rejects a
+/// tampered signature.
+#[test]
+#[serial]
+#[expect(unsafe_code, reason = "PKCS#11 provider C ABI")]
+fn test_empty_message_multi_part_sign_verify_against_the_kms() -> Pkcs11Result<()> {
+    let (sk_id, pk_id) = tokio::runtime::Runtime::new()?.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        create_rsa_ssh_keypair(&ctx.get_owner_client(), 2048).await
+    });
+    test_init();
+    assert_eq!(C_Initialize(std::ptr::null_mut()), CKR_OK);
+    let mut session = CK_INVALID_HANDLE;
+    // SAFETY: `SLOT_ID` is the only valid slot; `session` is a valid stack out-parameter.
+    assert_eq!(
+        unsafe {
+            C_OpenSession(
+                SLOT_ID,
+                CKF_SERIAL_SESSION,
+                std::ptr::null_mut(),
+                None,
+                &raw mut session,
+            )
+        },
+        CKR_OK
+    );
+    let private_key = find_handle_by_class_and_id(session, CKO_PRIVATE_KEY, &sk_id)?;
+    let public_key = find_handle_by_class_and_id(session, CKO_PUBLIC_KEY, &pk_id)?;
+    let mut mechanism = CK_MECHANISM {
+        mechanism: CKM_SHA256_RSA_PKCS,
+        pParameter: std::ptr::null_mut(),
+        ulParameterLen: 0,
+    };
+    let mut multi_part = vec![0_u8; 256];
+    let mut one_shot = vec![0_u8; 256];
+    let mut empty = Vec::<u8>::new();
+    let mut len: CK_ULONG = 256;
+    // SAFETY: the mechanism and buffers outlive every call and match the lengths passed.
+    unsafe {
+        assert_eq!(C_SignInit(session, &raw mut mechanism, private_key), CKR_OK);
+        assert_eq!(
+            C_SignFinal(session, multi_part.as_mut_ptr(), &raw mut len),
+            CKR_OK
+        );
+        assert_eq!(C_SignInit(session, &raw mut mechanism, private_key), CKR_OK);
+        assert_eq!(
+            C_Sign(
+                session,
+                empty.as_mut_ptr(),
+                0,
+                one_shot.as_mut_ptr(),
+                &raw mut len
+            ),
+            CKR_OK
+        );
+        assert_eq!(multi_part, one_shot);
+
+        assert_eq!(
+            C_VerifyInit(session, &raw mut mechanism, public_key),
+            CKR_OK
+        );
+        assert_eq!(C_VerifyFinal(session, multi_part.as_mut_ptr(), len), CKR_OK);
+        multi_part[0] ^= 0xFF;
+        assert_eq!(
+            C_VerifyInit(session, &raw mut mechanism, public_key),
+            CKR_OK
+        );
+        assert_eq!(
+            C_VerifyFinal(session, multi_part.as_mut_ptr(), len),
+            CKR_SIGNATURE_INVALID
+        );
+    }
+    assert_eq!(C_CloseSession(session), CKR_OK);
+    assert_eq!(C_Finalize(std::ptr::null_mut()), CKR_OK);
+    Ok(())
 }

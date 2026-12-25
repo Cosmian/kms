@@ -34,6 +34,7 @@ use pkcs11_sys::{
     CKA_VERIFY_RECOVER, CKA_WRAP, CKC_X_509,
 };
 use strum::Display;
+use zeroize::Zeroizing;
 
 use crate::{ModuleError, ModuleResult, not_null};
 
@@ -143,7 +144,7 @@ impl TryFrom<CK_ATTRIBUTE_TYPE> for AttributeType {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(PartialEq, Eq, Clone)]
 pub enum Attribute {
     AlwaysAuthenticate(bool),
     AlwaysSensitive(bool),
@@ -185,11 +186,66 @@ pub enum Attribute {
     Trusted(bool),
     UniqueId(Vec<u8>),
     Unwrap(bool),
-    Value(Vec<u8>),
+    Value(Zeroizing<Vec<u8>>),
     ValueLen(CK_ULONG),
     Verify(bool),
     VerifyRecover(bool),
     Wrap(bool),
+}
+
+/// Byte-array attributes (`CKA_VALUE`, private-key components, ...) can hold key material,
+/// so only their length is printed, never their content.
+impl std::fmt::Debug for Attribute {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = self.attribute_type().to_string();
+        let mut tuple = f.debug_tuple(&name);
+        match self {
+            Self::Application(v)
+            | Self::Coefficient(v)
+            | Self::EcParams(v)
+            | Self::EcPoint(v)
+            | Self::Exponent1(v)
+            | Self::Exponent2(v)
+            | Self::Id(v)
+            | Self::Issuer(v)
+            | Self::Modulus(v)
+            | Self::Modifiable(v)
+            | Self::Prime1(v)
+            | Self::Prime2(v)
+            | Self::PrivateExponent(v)
+            | Self::PublicExponent(v)
+            | Self::SerialNumber(v)
+            | Self::Subject(v)
+            | Self::UniqueId(v) => tuple.field(&format_args!("<{} bytes>", v.len())),
+            Self::Value(v) => tuple.field(&format_args!("<{} bytes>", v.len())),
+            Self::AlwaysAuthenticate(v)
+            | Self::AlwaysSensitive(v)
+            | Self::Decrypt(v)
+            | Self::Derive(v)
+            | Self::Encrypt(v)
+            | Self::Extractable(v)
+            | Self::NeverExtractable(v)
+            | Self::Private(v)
+            | Self::Sensitive(v)
+            | Self::Sign(v)
+            | Self::SignRecover(v)
+            | Self::Token(v)
+            | Self::Trusted(v)
+            | Self::Unwrap(v)
+            | Self::Verify(v)
+            | Self::VerifyRecover(v)
+            | Self::Wrap(v) => tuple.field(v),
+            Self::CertificateCategory(v)
+            | Self::CertificateType(v)
+            | Self::Class(v)
+            | Self::KeyType(v)
+            | Self::ModulusBits(v)
+            | Self::ProfileId(v)
+            | Self::ValueLen(v) => tuple.field(v),
+            Self::Label(v) => tuple.field(v),
+        };
+        tuple.finish()
+    }
 }
 
 impl Attribute {
@@ -243,7 +299,7 @@ impl Attribute {
     }
 
     #[must_use]
-    pub fn as_raw_value(&self) -> Vec<u8> {
+    pub fn as_raw_value(&self) -> Zeroizing<Vec<u8>> {
         match self {
             Self::AlwaysAuthenticate(bool)
             | Self::AlwaysSensitive(bool)
@@ -261,16 +317,16 @@ impl Attribute {
             | Self::Unwrap(bool)
             | Self::Verify(bool)
             | Self::VerifyRecover(bool)
-            | Self::Wrap(bool) => {
-                CK_BBOOL::to_ne_bytes(if *bool { CK_TRUE } else { CK_FALSE }).to_vec()
-            }
+            | Self::Wrap(bool) => Zeroizing::new(
+                CK_BBOOL::to_ne_bytes(if *bool { CK_TRUE } else { CK_FALSE }).to_vec(),
+            ),
             Self::CertificateCategory(int)
             | Self::CertificateType(int)
             | Self::Class(int)
             | Self::KeyType(int)
             | Self::ModulusBits(int)
             | Self::ProfileId(int)
-            | Self::ValueLen(int) => int.to_ne_bytes().to_vec(),
+            | Self::ValueLen(int) => Zeroizing::new(int.to_ne_bytes().to_vec()),
             Self::Coefficient(bytes)
             | Self::EcParams(bytes)
             | Self::EcPoint(bytes)
@@ -287,9 +343,9 @@ impl Attribute {
             | Self::Subject(bytes)
             | Self::Id(bytes)
             | Self::UniqueId(bytes)
-            | Self::Value(bytes)
-            | Self::Application(bytes) => bytes.clone(),
-            Self::Label(string) => string.as_bytes().to_vec(),
+            | Self::Application(bytes) => Zeroizing::new(bytes.clone()),
+            Self::Value(bytes) => bytes.clone(),
+            Self::Label(string) => Zeroizing::new(string.as_bytes().to_vec()),
         }
     }
 }
@@ -315,7 +371,7 @@ impl TryFrom<CK_ATTRIBUTE> for Attribute {
         } else {
             &[]
         };
-        trace!("Attribute::try_from: value: {val:?}");
+        trace!("Attribute::try_from: value: <{} bytes>", val.len());
 
         let attr = match attr_type {
             AttributeType::AlwaysAuthenticate => {
@@ -370,7 +426,7 @@ impl TryFrom<CK_ATTRIBUTE> for Attribute {
             AttributeType::Trusted => Ok(Self::Trusted(try_u8_into_bool(val)?)),
             AttributeType::UniqueId => Ok(Self::UniqueId(val.to_vec())),
             AttributeType::Unwrap => Ok(Self::Unwrap(try_u8_into_bool(val)?)),
-            AttributeType::Value => Ok(Self::Value(val.to_vec())),
+            AttributeType::Value => Ok(Self::Value(Zeroizing::new(val.to_vec()))),
             AttributeType::ValueLen => Ok(Self::ValueLen(CK_ULONG::from_ne_bytes(val.try_into()?))),
             AttributeType::Verify => Ok(Self::Verify(try_u8_into_bool(val)?)),
             AttributeType::VerifyRecover => Ok(Self::VerifyRecover(try_u8_into_bool(val)?)),
@@ -418,11 +474,15 @@ impl Attributes {
 
     get_attribute!(get_id, AttributeType::Id, Id, Vec<u8>);
 
-    get_attribute!(get_value, AttributeType::Value, Value, Vec<u8>);
+    get_attribute!(get_value, AttributeType::Value, Value, Zeroizing<Vec<u8>>);
 
     get_attribute!(get_value_len, AttributeType::ValueLen, ValueLen, CK_ULONG);
 
     get_attribute!(get_sensitive, AttributeType::Sensitive, Sensitive, bool);
+
+    get_attribute!(get_sign, AttributeType::Sign, Sign, bool);
+
+    get_attribute!(get_verify, AttributeType::Verify, Verify, bool);
 
     #[must_use]
     pub fn get(&self, attribute_type: AttributeType) -> Option<&Attribute> {
@@ -535,5 +595,25 @@ mod characterization_tests {
     fn characterization_ensure_x509_or_none_other_attribute_value() {
         let attrs = Attributes::from(vec![Attribute::CertificateCategory(1)]);
         call_ensure_x509_or_none(&attrs).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use zeroize::Zeroizing;
+
+    use super::Attribute;
+
+    #[test]
+    fn key_material_attributes_print_only_their_length() {
+        let secret = b"SECRET-MARKER".to_vec();
+        for attr in [
+            Attribute::Value(Zeroizing::new(secret.clone())),
+            Attribute::PrivateExponent(secret),
+        ] {
+            let out = format!("{attr:?} {attr:#?}");
+            assert!(!out.contains("SECRET") && !out.contains("83, 69"), "{out}");
+            assert!(out.contains("<13 bytes>"), "{out}");
+        }
     }
 }

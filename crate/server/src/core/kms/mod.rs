@@ -7,7 +7,7 @@ pub(crate) mod permissions;
 use std::{
     collections::HashMap,
     num::NonZeroUsize,
-    sync::{Arc, atomic::AtomicU64},
+    sync::{Arc, OnceLock, atomic::AtomicU64},
 };
 
 // AWS CloudHSM's PKCS#11 client (Client SDK 5) supports Linux x86_64 and arm64, but not macOS.
@@ -30,6 +30,10 @@ use cosmian_logger::trace;
 use crypt2pay_pkcs11_loader::{CRYPT2PAY_PKCS11_LIB, Crypt2pay};
 #[cfg(target_os = "linux")]
 use gcp_cloud_hsm_pkcs11_loader::{GCP_CLOUD_HSM_PKCS11_LIB, GcpCloudHsm};
+// The Idemia SPHERE HSM simulator is a Windows DLL; the real HSM client library is
+// configured through `IDEMIA_SPHERE_PKCS11_LIB` on Linux and macOS.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+use idemia_sphere_pkcs11_loader::{IDEMIA_SPHERE_PKCS11_LIB, IdemiaSphere};
 // SoftHSM2 and SmartCardHSM are cross-platform (Linux x86_64, Linux aarch64, and macOS).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use kryoptic_pkcs11_loader::{KRYOPTIC_PKCS11_LIB, Kryoptic};
@@ -39,29 +43,38 @@ use luna_pkcs11_loader::{LUNA_PKCS11_LIB, Luna};
 use proteccio_pkcs11_loader::{PROTECCIO_PKCS11_LIB, Proteccio};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use smartcardhsm_pkcs11_loader::{SMARTCARDHSM_PKCS11_LIB, Smartcardhsm};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use softhsm2_pkcs11_loader::{OtherHsm, SOFTHSM2_PKCS11_LIB, Softhsm2};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use tokio::sync::OnceCell;
-use tokio::sync::RwLock;
+use tokio::{
+    sync::{OnceCell, RwLock},
+    task::JoinHandle,
+};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use utimaco_pkcs11_loader::{UTIMACO_PKCS11_LIB, Utimaco};
+use zeroize::Zeroizing;
+
+/// Database parameter holding the internal UID key; the KV-era name keeps existing KV UIDs.
+const INTERNAL_UID_KEY_PARAM: &str = "kv_metadata_uid_key";
+/// Length in bytes of the internal UID key.
+const INTERNAL_UID_KEY_LENGTH: usize = 32;
 
 #[cfg(target_os = "linux")]
 const OTHER_HSM_PKCS11_LIB: &str = "/lib/libkmshsm.so";
 #[cfg(target_os = "macos")]
 const OTHER_HSM_PKCS11_LIB: &str = "/usr/local/lib/libkmshsm.dylib";
+#[cfg(target_os = "windows")]
+const OTHER_HSM_PKCS11_LIB: &str = "libkmshsm.dll";
 
 // Reuse HSM instances across multiple test servers (e.g. Utimaco) to
 // avoid re-initialization failures when starting several KMS instances in the
 // same process for CLI tests exercising privileged & non-privileged endpoints.
 // Each element is `Arc<dyn HSM>` for one configured HSM instance, in the same
 // order as `ServerParams::hsm_instances`.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 static GLOBAL_HSMS: OnceCell<Vec<Arc<dyn HSM + Send + Sync>>> = OnceCell::const_new();
 
 use crate::{
-    config::{AuditBackendParams, OpenTelemetryConfig, ServerParams},
+    config::{AuditBackendParams, OpenTelemetryConfig, RegionRole, ServerParams},
     core::{
         OtelMetrics,
         audit::AuditStore,
@@ -72,15 +85,21 @@ use crate::{
     error::KmsError,
     kms_bail,
     result::KResult,
-    routes::enrollment_guard::EnrollmentGuard,
+    routes::{enrollment_guard::EnrollmentGuard, health::HsmProbes},
 };
 
 /// Macro to instantiate an HSM with support for environment variable override.
 /// Returns an `Arc<dyn HSM + Send + Sync>` without touching any global state.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 macro_rules! instantiate_hsm_with_env {
     ($hsm_type:ty, $env_var:expr, $default_lib:expr, $hsm_name:expr, $slot_passwords:expr) => {{
         let lib_path = std::env::var($env_var).unwrap_or_else(|_| $default_lib.to_owned());
+        if lib_path.is_empty() {
+            return Err(KmsError::InvalidRequest(format!(
+                "The {} HSM has no default PKCS#11 library on this platform: set {}",
+                $hsm_name, $env_var
+            )));
+        }
         let hsm: Arc<dyn HSM + Send + Sync> = Arc::new(
             <$hsm_type>::instantiate(&lib_path, $slot_passwords).map_err(|e| {
                 KmsError::InvalidRequest(format!(
@@ -98,6 +117,20 @@ macro_rules! instantiate_hsm_with_env {
 /// `https://www.oasis-open.org/committees/tc_home.php?wg_abbrev=kmip`
 /// and other operations not part of KMIP, such as Google CSE or Microsoft DKE.
 pub struct KMS {
+    /// Process-specific identifier used by the cluster heartbeat.
+    pub(crate) node_id: String,
+
+    /// Probe state of the HSM slots checked by `GET /health`.
+    pub(crate) hsm_probes: HsmProbes,
+
+    /// Task running the KMIP socket server, set once it started (only when it is enabled).
+    /// `GET /health` reports the node `DEGRADED` when this task has ended.
+    pub(crate) socket_server_task: OnceLock<JoinHandle<()>>,
+
+    /// Key encryption key being migrated from, set once by `migrate_from_previous_kek` before its
+    /// scan: objects it wraps are read like those of the server KEK (any user, bound to their row).
+    pub(crate) previous_kek: OnceLock<String>,
+
     /// The server parameters are built from the configuration file or command line arguments.
     pub(crate) params: Arc<ServerParams>,
 
@@ -124,21 +157,28 @@ pub struct KMS {
     /// This is used for KMIP PKCS#11 operations like `C_Initialize`, `C_GetInfo`, `C_Finalize`.
     pub(crate) hsm: Option<Arc<dyn HSM + Send + Sync>>,
 
-    /// Monotonically increasing CRL sequence counter (RFC 5280 §5.2.3).
+    /// All configured HSM instances, in the same order as `params.hsm_instances`.
+    pub(crate) hsm_instances: Vec<Arc<dyn HSM + Send + Sync>>,
+
+    /// Per-node floor of the CRL Number (RFC 5280 §5.2.3).
     ///
-    /// Seeded on startup from `max(unix_timestamp, db_max_crl_number + 1)` so
-    /// that CRL Numbers are strictly greater than any previously issued number
-    /// across server restarts.  The `fetch_add` ensures uniqueness even when
-    /// two CRLs are generated within the same second.
+    /// Seeded on startup from `max(unix_timestamp, db_max_crl_number + 1)`. It alone
+    /// is not enough when several nodes share a database: `generate_crl` also takes
+    /// the highest stored CRL Number + 1 at every generation and raises this counter
+    /// to it before `fetch_add`, so numbers never go below it and stay unique per node.
     pub(crate) crl_counter: Arc<AtomicU64>,
 
-    /// Optional OPA client for RBAC evaluation (Phases 7-8).
-    pub(crate) opa_client: Option<Arc<super::opa::OpaClient>>,
     /// Unified cryptographic RNG for all KMS operations.
     pub(crate) rng: Arc<KmsRng>,
 
     /// Abuse controls (lockout, replay cache, concurrency cap) of the EST / SCEP endpoints.
     pub(crate) enrollment_guard: EnrollmentGuard,
+
+    /// HSM keys that the HSM refused to wrap because they are not extractable (see
+    /// `hsm_transport_key`), so that their operations go straight to the HSM. The
+    /// `CKA_EXTRACTABLE` flag can only be cleared, never set: the entries only expire because
+    /// a key can be replaced under the same identifier.
+    pub(crate) hsm_not_extractable: moka::sync::Cache<String, ()>,
 
     /// State of in-progress multi-part (streaming) cryptographic operations.
     pub(crate) multi_part: MultiPartStore,
@@ -148,12 +188,63 @@ pub struct KMS {
 
     /// Constraints set by the KMIP Set Constraints operation (in memory only).
     pub(crate) constraints: ConstraintStore,
+
+    /// Server-wide key deriving internal, unguessable object UIDs; see [`KMS::internal_uid_key`].
+    internal_uid_key: OnceCell<Zeroizing<Vec<u8>>>,
+
+    /// Optional OPA client for RBAC evaluation (Phases 7-8).
+    pub(crate) opa_client: Option<Arc<super::opa::OpaClient>>,
 }
 
 impl KMS {
     /// Returns the vendor identification string used for KMIP `VendorAttribute` operations.
     pub(crate) fn vendor_id(&self) -> &str {
         &self.params.vendor_identification
+    }
+
+    /// The server-wide secret key from which internal records derive their UIDs (HMAC key).
+    ///
+    /// The leader region initializes it before serving; followers only read the replicated
+    /// parameter and can retry if it has not arrived yet. The first stored value wins across
+    /// leader instances sharing a database. Only a valid key is cached; later calls do no
+    /// database or RNG work. No KMIP operation can read or write this parameter.
+    ///
+    /// # Errors
+    /// Fails if the key has not replicated, the RNG or database fails, or the value is corrupt.
+    pub(crate) async fn internal_uid_key(&self) -> KResult<&Zeroizing<Vec<u8>>> {
+        self.internal_uid_key
+            .get_or_try_init(|| async {
+                let stored = match self.database.get_parameter(INTERNAL_UID_KEY_PARAM).await? {
+                    Some(stored) => Zeroizing::new(stored),
+                    None if self.params.region_role == RegionRole::Follower => {
+                        return Err(KmsError::ServerError(
+                            "internal UID key is not available in this follower region; \
+                             initialize the leader region and retry after replication"
+                                .to_owned(),
+                        ));
+                    }
+                    None => {
+                        let mut candidate = Zeroizing::new([0_u8; INTERNAL_UID_KEY_LENGTH]);
+                        self.rng
+                            .fill_bytes(&mut candidate[..])
+                            .map_err(|e| KmsError::ServerError(format!("KMS RNG failed: {e}")))?;
+                        let candidate_hex = Zeroizing::new(hex::encode(&candidate[..]));
+                        Zeroizing::new(
+                            self.database
+                                .get_or_insert_parameter(INTERNAL_UID_KEY_PARAM, &candidate_hex)
+                                .await?,
+                        )
+                    }
+                };
+                let mut key = Zeroizing::new(vec![0_u8; INTERNAL_UID_KEY_LENGTH]);
+                hex::decode_to_slice(stored.as_str(), key.as_mut_slice()).map_err(|_e| {
+                    KmsError::ServerError(
+                        "corrupt internal UID key parameter: expected 32-byte hex key".to_owned(),
+                    )
+                })?;
+                Ok::<_, KmsError>(key)
+            })
+            .await
     }
 
     /// Instantiate a new KMS instance with the given server parameters.
@@ -179,6 +270,13 @@ impl KMS {
                     server_params.hsm_instances.len()
                 ))
             })?;
+            if inst.admin.iter().any(|a| a == "*") {
+                cosmian_logger::warn!(
+                    "HSM instance '{}': hsm_admin \"*\" grants HSM administration to every \
+                     authenticated user",
+                    inst.prefix
+                );
+            }
             let hsm_store = HsmStore::new(
                 hsm_arc.clone(),
                 &inst.admin,
@@ -195,6 +293,10 @@ impl KMS {
         })?;
 
         let metrics = Self::create_otel_metrics(&server_params)?;
+        if let Some(m) = &metrics {
+            // The region role is static: a gauge keeps its last value between exports.
+            m.update_region_leader(server_params.region_role == RegionRole::Leader);
+        }
         let db_otel_recorder: Option<Arc<dyn DbMetricsRecorder>> =
             metrics.as_ref().map(|m| -> Arc<dyn DbMetricsRecorder> {
                 m.clone() // Arc clones are cheap
@@ -266,8 +368,9 @@ impl KMS {
 
             let mut secret = [0_u8; CEREMONY_SECRET_LENGTH];
             secret.copy_from_slice(&raw_bytes);
-            let keys = Arc::new(CeremonyKeys::derive(&secret));
+            let keys = CeremonyKeys::derive(&secret);
             secret.fill(0);
+            let keys = Arc::new(keys?);
             database.set_ceremony_keys(keys);
             tracing::info!(
                 ceremony_key_id = %key_id,
@@ -296,19 +399,9 @@ impl KMS {
                     cosmian_logger::debug!("[kms-init] Failed to seed kms.objects.total: {e}");
                 }
             }
-            // Seed kms.keys.active.count from the real DB count on startup.
-            match database.count_non_destroyed_key_objects().await {
-                Ok(count) => {
-                    m.update_active_keys_count(i64::try_from(count).unwrap_or(i64::MAX));
-                }
-                Err(e) => {
-                    // Non-fatal: the cron will correct the value within one
-                    // `metrics_count_interval_secs` period, but a
-                    // persistently failing query (e.g. a backend-specific SQL bug)
-                    // should be visible without enabling debug logging.
-                    cosmian_logger::warn!("[kms-init] Failed to seed kms.keys.active.count: {e}");
-                }
-            }
+            // Seed the key inventory and expiry gauges on startup; the cron
+            // corrects any failure within one `metrics_count_interval_secs` period.
+            m.sync_key_gauges(&database).await;
         }
 
         // Seed the CRL sequence counter (RFC 5280 §5.2.3 — monotonically increasing).
@@ -334,32 +427,48 @@ impl KMS {
             Arc::new(AtomicU64::new(ts_seed.max(db_max + 1)))
         };
 
-        // Instantiate OPA client if configured
+        // Instantiate OPA client if configured.
         let opa_client = server_params
             .opa_params
             .as_ref()
             .map(|opa| super::opa::OpaClient::new(&opa.url))
             .transpose()?
             .map(Arc::new);
+
         // Instantiate the unified KMS RNG.
         let rng = Arc::new(KmsRng::new());
 
-        Ok(Self {
+        let kms = Self {
+            node_id: uuid::Uuid::new_v4().to_string(),
+            hsm_probes: HsmProbes::default(),
+            socket_server_task: OnceLock::new(),
+            previous_kek: OnceLock::new(),
             params: server_params.clone(),
             database,
             crypto_oracles: RwLock::new(crypto_oracles),
             // Keep a reference to the first HSM for PKCS#11 C_Initialize / C_GetInfo operations.
-            hsm: hsm_instances.into_iter().next(),
+            hsm: hsm_instances.first().cloned(),
+            hsm_instances,
             metrics,
             crl_counter,
-            opa_client,
             audit_store: Self::create_audit_store(&server_params).await?,
             rng,
             enrollment_guard: EnrollmentGuard::default(),
+            hsm_not_extractable: moka::sync::Cache::builder()
+                .max_capacity(1000)
+                .time_to_live(std::time::Duration::from_mins(15))
+                .build(),
             multi_part: MultiPartStore::default(),
             tickets: TicketStore::default(),
             constraints: ConstraintStore::default(),
-        })
+            internal_uid_key: OnceCell::new(),
+            opa_client,
+        };
+        if kms.params.region_role == RegionRole::Leader {
+            Box::pin(kms.claim_region_leadership()).await?;
+            kms.internal_uid_key().await?;
+        }
+        Ok(kms)
     }
 
     /// Validate that the OTLP URL is not using plaintext HTTP unless explicitly allowed.
@@ -371,12 +480,20 @@ impl KMS {
         let allow_insecure = otel_params
             .as_ref()
             .is_some_and(|otel| otel.otlp_allow_insecure);
+        if otlp_url.starts_with("https://") {
+            return Err(KmsError::InvalidRequest(
+                "OTLP over TLS is not supported by this build: use an http:// endpoint on a \
+                 local or sidecar OpenTelemetry Collector together with --otlp-allow-insecure, \
+                 and let the collector forward over TLS"
+                    .to_owned(),
+            ));
+        }
         if otlp_url.starts_with("http://") && !allow_insecure {
             return Err(KmsError::InvalidRequest(
                 "OTLP endpoint uses plaintext HTTP which exposes telemetry data \
                  (including encryption operation metadata) over an unencrypted channel. \
-                 Use https:// or set --otlp-allow-insecure / KMS_OTLP_ALLOW_INSECURE=true \
-                 if you accept this risk."
+                 Set --otlp-allow-insecure / KMS_OTLP_ALLOW_INSECURE=true if you accept this \
+                 risk (https:// endpoints are not supported by this build)."
                     .to_owned(),
             ));
         }
@@ -452,11 +569,20 @@ impl KMS {
                 path,
                 max_size_bytes,
             }) => {
-                let store = AuditStore::start_with_max_size(
-                    path,
-                    server_params.audit_channel_capacity,
-                    *max_size_bytes,
-                )?;
+                let store = if server_params.audit_fail_closed() {
+                    AuditStore::start_file_fail_closed(
+                        path,
+                        server_params.audit_channel_capacity,
+                        *max_size_bytes,
+                    )
+                    .await?
+                } else {
+                    AuditStore::start_with_max_size(
+                        path,
+                        server_params.audit_channel_capacity,
+                        *max_size_bytes,
+                    )?
+                };
                 Ok(Some(store))
             }
             Some(AuditBackendParams::Postgres {
@@ -468,6 +594,7 @@ impl KMS {
                     url,
                     instance_id,
                     server_params.audit_channel_capacity,
+                    server_params.audit_fail_closed(),
                 )
                 .await;
                 if let Some(path) = ignored_file_path {
@@ -500,10 +627,10 @@ impl KMS {
             return Ok(vec![]);
         }
 
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        kms_bail!("Fatal: HSMs are only supported on Linux and macOS");
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        kms_bail!("Fatal: HSMs are not supported on this platform");
 
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             // Reuse pre-existing global instances when available (test-server reuse pattern).
             if let Some(existing) = GLOBAL_HSMS.get() {
@@ -521,7 +648,7 @@ impl KMS {
     }
 
     /// Instantiate a single HSM by model name.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn instantiate_one_hsm(
         model: &str,
         slot_passwords: std::collections::HashMap<usize, Option<String>>,
@@ -551,6 +678,7 @@ impl KMS {
                 "Utimaco",
                 slot_passwords
             )),
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             "softhsm2" => Ok(instantiate_hsm_with_env!(
                 Softhsm2,
                 "SOFTHSM2_PKCS11_LIB",
@@ -558,6 +686,7 @@ impl KMS {
                 "Softhsm2",
                 slot_passwords
             )),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             "kryoptic" => Ok(instantiate_hsm_with_env!(
                 Kryoptic,
                 "KRYOPTIC_PKCS11_LIB",
@@ -565,6 +694,7 @@ impl KMS {
                 "Kryoptic",
                 slot_passwords
             )),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             "smartcardhsm" => Ok(instantiate_hsm_with_env!(
                 Smartcardhsm,
                 "SMARTCARDHSM_PKCS11_LIB",
@@ -604,7 +734,7 @@ impl KMS {
                 "Luna",
                 slot_passwords
             )),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             "other" => Ok(instantiate_hsm_with_env!(
                 OtherHsm,
                 "OTHER_HSM_PKCS11_LIB",
@@ -612,10 +742,17 @@ impl KMS {
                 "Other",
                 slot_passwords
             )),
+            "idemia_sphere" => Ok(instantiate_hsm_with_env!(
+                IdemiaSphere,
+                "IDEMIA_SPHERE_PKCS11_LIB",
+                IDEMIA_SPHERE_PKCS11_LIB,
+                "Idemia SPHERE",
+                slot_passwords
+            )),
             _ => kms_bail!(
                 "Unsupported HSM model: {model}. Supported values: \
                  luna, proteccio, crypt2pay, smartcardhsm, aws_cloudhsm, azure_cloud_hsm, \
-                 gcp_cloud_hsm, softhsm2, utimaco, kryoptic, other"
+                 gcp_cloud_hsm, softhsm2, utimaco, kryoptic, idemia_sphere, other"
             ),
         }
     }
@@ -628,7 +765,12 @@ impl KMS {
 )]
 mod tests {
     use super::*;
-    use crate::{config::OpenTelemetryConfig, error::KmsError, result::KResult};
+    use crate::{
+        config::OpenTelemetryConfig,
+        error::KmsError,
+        result::KResult,
+        tests::test_utils::{test_kms, test_kms_follower, test_kms_with_config},
+    };
 
     /// Regression test for COSMIAN-2026-004: OTLP plaintext HTTP must be rejected
     /// unless explicitly allowed via `otlp_allow_insecure`.
@@ -659,18 +801,14 @@ mod tests {
         }
     }
 
-    /// Regression test: OTLP with https:// should not be rejected.
+    /// R-01: the build has no OTLP TLS transport, so an https endpoint must fail at startup.
     #[test]
-    fn test_otlp_https_accepted() {
-        let otel_params = Some(OpenTelemetryConfig {
-            otlp_url: Some("https://collector.example.com:4317".to_owned()),
-            otlp_allow_insecure: false,
-            enable_metering: true,
-            environment: Some("test".to_owned()),
-        });
-
-        let result = KMS::validate_otlp_url("https://collector.example.com:4317", &otel_params);
-        assert!(result.is_ok(), "https OTLP should be accepted");
+    fn test_otlp_https_rejected_tls_not_compiled() {
+        let result = KMS::validate_otlp_url("https://collector:4317", &None);
+        assert!(
+            matches!(&result, Err(KmsError::InvalidRequest(msg)) if msg.contains("not supported")),
+            "https OTLP must be rejected, got: {result:?}"
+        );
     }
 
     /// Regression test: OTLP plaintext HTTP is accepted when `allow_insecure` is true.
@@ -716,6 +854,7 @@ mod tests {
         // `default_value_t` — must set explicitly or `AuditStore::start_postgres`
         // rejects it before ever attempting the connection.
         conf.audit.audit_channel_capacity = 1;
+        conf.audit.audit_max_backlog = 1;
         conf.audit.postgres.audit_postgres_url =
             Some("postgresql://kms:kms@127.0.0.1:1/audit?sslmode=disable".to_owned());
         conf.audit.postgres.audit_instance_id = Some("startup-abort-test".to_owned());
@@ -740,5 +879,208 @@ mod tests {
             "the file backend must never be used as a fallback"
         );
         Ok(())
+    }
+
+    /// Test config whose `SQLite` database is the file `sqlite_path`.
+    fn config_with_sqlite(sqlite_path: &std::path::Path) -> crate::config::ClapConfig {
+        let mut conf = crate::tests::test_utils::https_clap_config();
+        conf.db.sqlite_path = sqlite_path.to_path_buf();
+        conf
+    }
+
+    /// The internal UID key is a 32-byte secret, initialised once per instance even under
+    /// concurrent first use, converges across instances sharing a database (replicas), survives
+    /// a restart and differs between databases.
+    #[tokio::test]
+    async fn internal_uid_key_is_stable_per_database() -> KResult<()> {
+        let dir = tempfile::TempDir::new().expect("temporary directory");
+        let path = dir.path().join("kms.sqlite");
+        let first = test_kms_with_config(config_with_sqlite(&path)).await?;
+        let replica = test_kms_with_config(config_with_sqlite(&path)).await?;
+
+        let key = {
+            let (a, b, c, r) = tokio::try_join!(
+                first.internal_uid_key(),
+                first.internal_uid_key(),
+                first.internal_uid_key(),
+                replica.internal_uid_key(),
+            )?;
+            assert_eq!(a.len(), INTERNAL_UID_KEY_LENGTH);
+            assert!(
+                a.iter().any(|byte| *byte != 0),
+                "the key must come from the RNG"
+            );
+            assert!(
+                std::ptr::eq(a, b) && std::ptr::eq(a, c),
+                "one instance must hold a single cached key"
+            );
+            assert!(
+                openssl::memcmp::eq(a.as_slice(), r.as_slice()),
+                "replicas must converge on one key"
+            );
+            assert!(std::ptr::eq(a, first.internal_uid_key().await?));
+            Zeroizing::new(a.to_vec())
+        };
+        drop(first);
+        drop(replica);
+
+        let restarted = test_kms_with_config(config_with_sqlite(&path)).await?;
+        assert!(
+            openssl::memcmp::eq(
+                restarted.internal_uid_key().await?.as_slice(),
+                key.as_slice()
+            ),
+            "a restart must keep the key, or every derived UID would change"
+        );
+        let other_database = test_kms().await?;
+        assert!(
+            !openssl::memcmp::eq(
+                other_database.internal_uid_key().await?.as_slice(),
+                key.as_slice()
+            ),
+            "each database must have its own key"
+        );
+        Ok(())
+    }
+
+    /// A follower cannot mint a conflicting key while waiting for leader bootstrap.
+    #[tokio::test]
+    async fn internal_uid_key_follower_retries_after_leader_bootstrap() -> KResult<()> {
+        let dir = tempfile::TempDir::new()?;
+        let path = dir.path().join("kms.sqlite");
+        let follower_config = config_with_sqlite(&path);
+        let follower = test_kms_follower(follower_config).await?;
+        assert!(
+            follower
+                .database
+                .get_parameter(INTERNAL_UID_KEY_PARAM)
+                .await?
+                .is_none(),
+            "follower startup must not insert a key"
+        );
+        let error = follower
+            .internal_uid_key()
+            .await
+            .expect_err("key is not replicated");
+        assert!(error.to_string().contains("retry after replication"));
+        assert!(follower.internal_uid_key.get().is_none());
+        assert!(
+            follower
+                .database
+                .get_parameter(INTERNAL_UID_KEY_PARAM)
+                .await?
+                .is_none(),
+            "failed lookup must not insert a key"
+        );
+
+        let leader = test_kms_with_config(config_with_sqlite(&path)).await?;
+        let key = leader
+            .internal_uid_key
+            .get()
+            .expect("leader initializes before serving");
+        assert_eq!(key.len(), INTERNAL_UID_KEY_LENGTH);
+        let stored = Zeroizing::new(
+            leader
+                .database
+                .get_parameter(INTERNAL_UID_KEY_PARAM)
+                .await?
+                .expect("leader persists the key before serving"),
+        );
+        let encoded = Zeroizing::new(hex::encode(key.as_slice()));
+        assert!(openssl::memcmp::eq(stored.as_bytes(), encoded.as_bytes()));
+        let replicated = follower.internal_uid_key().await?;
+        assert!(openssl::memcmp::eq(key.as_slice(), replicated.as_slice()));
+        assert!(std::ptr::eq(replicated, follower.internal_uid_key().await?));
+        let key = Zeroizing::new(key.to_vec());
+        drop(leader);
+        drop(follower);
+
+        let follower_config = config_with_sqlite(&path);
+        let restarted_follower = test_kms_follower(follower_config).await?;
+        assert!(openssl::memcmp::eq(
+            restarted_follower.internal_uid_key().await?.as_slice(),
+            key.as_slice(),
+        ));
+        let restarted_leader = test_kms_with_config(config_with_sqlite(&path)).await?;
+        assert!(openssl::memcmp::eq(
+            restarted_leader.internal_uid_key().await?.as_slice(),
+            key.as_slice(),
+        ));
+        Ok(())
+    }
+
+    /// Malformed replicated parameters fail closed without being cached or replaced.
+    #[tokio::test]
+    async fn internal_uid_key_rejects_corrupt_parameters() -> KResult<()> {
+        for corrupt in [
+            &"zz".repeat(INTERNAL_UID_KEY_LENGTH),
+            "00",
+            &"ab".repeat(INTERNAL_UID_KEY_LENGTH + 1),
+        ] {
+            let dir = tempfile::TempDir::new()?;
+            let path = dir.path().join("kms.sqlite");
+            let config = config_with_sqlite(&path);
+            let follower = test_kms_follower(config).await?;
+            let stored = Zeroizing::new(
+                follower
+                    .database
+                    .get_or_insert_parameter(INTERNAL_UID_KEY_PARAM, corrupt)
+                    .await?,
+            );
+            for _ in 0..2 {
+                let error = follower
+                    .internal_uid_key()
+                    .await
+                    .expect_err("corrupt key rejected");
+                assert!(
+                    error
+                        .to_string()
+                        .contains("corrupt internal UID key parameter")
+                );
+                assert!(follower.internal_uid_key.get().is_none());
+            }
+            let error = test_kms_with_config(config_with_sqlite(&path))
+                .await
+                .err()
+                .expect("leader startup rejects a corrupt key");
+            assert!(
+                error
+                    .to_string()
+                    .contains("corrupt internal UID key parameter")
+            );
+            let unchanged = Zeroizing::new(
+                follower
+                    .database
+                    .get_parameter(INTERNAL_UID_KEY_PARAM)
+                    .await?
+                    .expect("corrupt parameter is not removed"),
+            );
+            assert!(openssl::memcmp::eq(stored.as_bytes(), unchanged.as_bytes()));
+        }
+        Ok(())
+    }
+
+    /// Regression test: off Windows `idemia_sphere` has no default PKCS#11 library, so an unset
+    /// `IDEMIA_SPHERE_PKCS11_LIB` must be refused with a message naming the variable (not a raw
+    /// `dlopen` error).
+    #[cfg(not(target_os = "windows"))]
+    #[expect(
+        unsafe_code,
+        reason = "std::env::remove_var is unsafe in edition 2024; only this test touches this variable"
+    )]
+    #[test]
+    fn idemia_sphere_without_lib_path_names_the_env_var() {
+        // SAFETY: no other test reads or writes `IDEMIA_SPHERE_PKCS11_LIB`.
+        unsafe {
+            std::env::remove_var("IDEMIA_SPHERE_PKCS11_LIB");
+        }
+        let error = KMS::instantiate_one_hsm("idemia_sphere", std::collections::HashMap::new())
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(
+            error.contains("set IDEMIA_SPHERE_PKCS11_LIB"),
+            "unexpected error: {error}"
+        );
     }
 }

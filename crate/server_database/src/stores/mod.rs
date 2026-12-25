@@ -1,7 +1,9 @@
+mod attribute_index;
 mod audit;
-mod migrate;
+/// Shared startup migration contracts, including the scenario-test target versions.
+pub(crate) mod migrate;
 #[cfg(feature = "non-fips")]
-mod redis;
+pub(crate) mod redis;
 mod sql;
 
 use std::sync::OnceLock;
@@ -15,6 +17,8 @@ pub use redis::redis_master_key_from_password;
 #[cfg(feature = "non-fips")]
 pub(crate) use redis::{REDIS_WITH_FINDEX_MASTER_KEY_LENGTH, RedisWithFindex};
 pub(crate) use sql::{MySqlPool, PgPool, SqlitePool};
+#[cfg(test)]
+pub(crate) use sql::{PG_MAX_RETRIES, get_lock_refused, pg_retry_backoff_ms};
 
 const PGSQL_FILE_QUERIES: &str = include_str!("sql/query.sql");
 const MYSQL_FILE_QUERIES: &str = include_str!("sql/query_mysql.sql");

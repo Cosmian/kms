@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="536" viewBox="0 0 820 536" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Eviden VM KMS: confidential VM managed remotely with the Eviden VM CLI</title>
+  <desc id="d">An administrator machine reaches the Eviden VM Agent on port 5555 with the cosmian_vm CLI and the Nginx reverse proxy on port 443 with curl. Inside the AMD SEV-SNP or Intel TDX confidential VM, Nginx forwards to the KMS on local port 9998. The agent writes app.conf into a LUKS container. The KMS uses a Redis database encrypted with Findex, local by default or an external managed Redis.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="40" y="300" width="200" height="72" rx="10"/>
+    </clipPath>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-cache" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="136" width="788" height="276" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="792" y="400" text-anchor="end" fill="#f14611">CONFIDENTIAL VM ON AZURE, GCP OR AWS (AMD SEV-SNP / INTEL TDX)</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 72V176" marker-end="url(#ah)"/>
+    <path class="edge" d="M680 72V176" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M140 240V300" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M680 240V300" marker-end="url(#ah)"/>
+    <path class="edge" d="M240 336H350" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M140 372V456" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="40" y="16" width="744" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-user" x="318" y="26" width="20" height="20"/>
+    <text class="t" x="346" y="41">Administrator machine</text>
+    <text class="s" x="346" y="57">cosmian_vm CLI, curl</text>
+    <rect x="40" y="176" width="200" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="100" y="190" width="20" height="20"/>
+    <text class="t" x="128" y="205">Nginx</text>
+    <text class="s" x="128" y="221">port 443</text>
+    <rect x="574" y="176" width="210" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="608" y="190" width="20" height="20"/>
+    <text class="t" x="636" y="205">Eviden VM Agent</text>
+    <text class="s" x="636" y="221">port 5555</text>
+    <rect x="40" y="300" width="200" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="40" y="300" width="200" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="76" y="312" width="20" height="20"/>
+    <text class="t" x="104" y="327">Eviden KMS</text>
+    <text class="s" x="104" y="343">cosmian_kms</text>
+    <text class="s" x="104" y="359">local port 9998</text>
+    <rect x="350" y="300" width="200" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cache" x="367" y="310" width="20" height="20"/>
+    <text class="t" x="395" y="325">Redis</text>
+    <text class="s" x="395" y="341">encrypted with Findex</text>
+    <text class="s" x="395" y="357">port 6379</text>
+    <rect x="574" y="300" width="210" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-lock" x="596" y="318" width="20" height="20"/>
+    <text class="t" x="624" y="333">LUKS container</text>
+    <text class="s" x="624" y="349">app.conf (KMS config)</text>
+    <rect x="40" y="456" width="200" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" stroke-dasharray="6 4" filter="url(#sh)"/>
+    <use href="#i-cache" x="42" y="470" width="20" height="20"/>
+    <text class="t" x="70" y="485">External managed Redis</text>
+    <text class="s" x="70" y="501">database_url in kms.toml</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="90" y="101" width="101" height="22" rx="9"/>
+    <text class="lbl" x="140" y="117" text-anchor="middle">HTTPS (curl)</text>
+    <rect class="pill" x="616" y="101" width="128" height="22" rx="9"/>
+    <text class="lbl" x="680" y="117" text-anchor="middle">encrypted tunnel</text>
+    <rect class="pill" x="100" y="259" width="80" height="22" rx="9"/>
+    <text class="lbl" x="140" y="275" text-anchor="middle">HTTP 9998</text>
+    <rect class="pill" x="619" y="259" width="122" height="22" rx="9"/>
+    <text class="lbl" x="680" y="275" text-anchor="middle">writes app.conf</text>
+    <rect class="pill" x="266" y="325" width="59" height="22" rx="9"/>
+    <text class="lbl" x="295" y="341" text-anchor="middle">Findex</text>
+    <rect class="pill" x="93" y="423" width="94" height="22" rx="9"/>
+    <text class="lbl" x="140" y="439" text-anchor="middle">or external</text>
+  </g>
+</svg>

@@ -1,4 +1,4 @@
-use std::{borrow::Cow, sync::Arc};
+use std::borrow::Cow;
 
 use actix_web::{
     HttpRequest, post,
@@ -52,7 +52,7 @@ use crate::{
 #[post("/encrypt")]
 pub(crate) async fn encrypt(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<EncryptRequest>,
 ) -> CryptoResult<CryptoEncryptResponse> {
     let user = kms.get_user(&req);
@@ -107,12 +107,17 @@ async fn encrypt_dir(
     let encrypt_req = Encrypt {
         unique_identifier: Some(UniqueIdentifier::TextString(kid)),
         cryptographic_parameters: Some(kmip_params),
-        data: Some(Zeroizing::new(plaintext)),
+        data: Some(plaintext.into()),
         i_v_counter_nonce: None,
-        authenticated_encryption_additional_data: Some(aad_bytes),
+        authenticated_encryption_additional_data: Some(aad_bytes.into()),
         ..Default::default()
     };
 
+    enforce_kmip_algorithm_policy_for_request(
+        &kms.params,
+        &Operation::Encrypt(Box::new(encrypt_req.clone())),
+    )
+    .map_err(CryptoApiError::from)?;
     let resp = kms
         .encrypt(encrypt_req, user)
         .await
@@ -192,7 +197,10 @@ async fn encrypt_rsa_oaep(
                     ))
                     .await
                     .map_err(CryptoApiError::from)?;
-                    let pkey = kmip_public_key_to_openssl(pub_owm.object()).map_err(|e| {
+                    let object = Box::pin(kms.get_readable(pub_owm.id(), pub_owm.object(), user))
+                        .await
+                        .map_err(CryptoApiError::from)?;
+                    let pkey = kmip_public_key_to_openssl(&object).map_err(|e| {
                         CryptoApiError::CryptoFailure(format!(
                             "RSA-OAEP encrypt: failed to load public key: {e}"
                         ))
@@ -200,7 +208,10 @@ async fn encrypt_rsa_oaep(
                     (pkey, can_wrap(pub_owm.attributes()))
                 } else {
                     // No linked public key (e.g. imported private key) — extract from private key
-                    let priv_pkey = kmip_private_key_to_openssl(owm.object()).map_err(|e| {
+                    let object = Box::pin(kms.get_readable(owm.id(), owm.object(), user))
+                        .await
+                        .map_err(CryptoApiError::from)?;
+                    let priv_pkey = kmip_private_key_to_openssl(&object).map_err(|e| {
                         CryptoApiError::CryptoFailure(format!(
                             "RSA-OAEP encrypt: failed to load private key: {e}"
                         ))
@@ -225,7 +236,10 @@ async fn encrypt_rsa_oaep(
                 .attributes()
                 .get_link(LinkType::PrivateKeyLink)
                 .map(|l| l.to_string());
-            let pkey = kmip_public_key_to_openssl(owm.object()).map_err(|e| {
+            let object = Box::pin(kms.get_readable(owm.id(), owm.object(), user))
+                .await
+                .map_err(CryptoApiError::from)?;
+            let pkey = kmip_public_key_to_openssl(&object).map_err(|e| {
                 CryptoApiError::CryptoFailure(format!(
                     "RSA-OAEP encrypt: failed to load public key: {e}"
                 ))
@@ -326,7 +340,7 @@ async fn encrypt_rsa_oaep(
     let aad_bytes = build_jwe_aad(&protected_b64, aad.as_deref())?;
 
     // Step 3: AES-GCM encrypt plaintext with the ephemeral CEK
-    let output = aes_gcm_encrypt(&cek, enc, plaintext, aad_bytes.as_ref(), &kms.rng)?;
+    let output = aes_gcm_encrypt(&cek, enc, plaintext, aad_bytes.as_ref())?;
 
     // CEK is Zeroizing — dropped automatically here
 
@@ -374,13 +388,9 @@ pub(crate) async fn cek_from_kms_key(
             "CEK key '{cek_kid}' is not extractable."
         )));
     }
-    let object = if owm.object().is_wrapped() {
-        Box::pin(kms.get_unwrapped(owm.id(), owm.object(), user))
-            .await
-            .map_err(CryptoApiError::from)?
-    } else {
-        owm.object().clone()
-    };
+    let object = Box::pin(kms.get_readable(owm.id(), owm.object(), user))
+        .await
+        .map_err(CryptoApiError::from)?;
 
     let expected_len = super::cek_size_bytes(enc);
     let bad_key = || {

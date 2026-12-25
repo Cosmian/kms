@@ -4,7 +4,7 @@ use cosmian_kmip::{
     kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_objects::{Certificate, ObjectType, PGPKey, PrivateKey, PublicKey, SymmetricKey},
-        kmip_types::{CryptographicAlgorithm, LinkType, LinkedObjectIdentifier},
+        kmip_types::{CryptographicAlgorithm, LinkType, LinkedObjectIdentifier, UniqueIdentifier},
     },
     time_normalize,
     ttlv::{TTLV, from_ttlv},
@@ -107,7 +107,7 @@ pub fn build_private_key_from_der_bytes(
             key_format_type,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(bytes),
+                key_material: KeyMaterial::ByteString(bytes.into()),
                 attributes: Some(Box::new(Attributes::default())),
             }),
             // According to the KMIP spec, the cryptographic algorithm is not required
@@ -132,7 +132,7 @@ fn build_public_key_from_der_bytes(
             key_format_type,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(bytes),
+                key_material: KeyMaterial::ByteString(bytes.into()),
                 attributes: Some(Box::new(Attributes::default())),
             }),
             // According to the KMIP spec, the cryptographic algorithm is not required
@@ -149,14 +149,14 @@ fn build_public_key_from_der_bytes(
 /// Wrap raw `OpenPGP` key bytes (armored or binary, secret or public) into a `PGPKey`
 /// managed object. The server normalizes and classifies the material during Import,
 /// so the client only has to produce a well-formed envelope.
-const fn build_pgp_key_from_bytes(bytes: Zeroizing<Vec<u8>>) -> Object {
+fn build_pgp_key_from_bytes(bytes: Zeroizing<Vec<u8>>) -> Object {
     Object::PGPKey(PGPKey {
         pgp_key_version: 4,
         key_block: KeyBlock {
             key_format_type: KeyFormatType::OpenPgpSecretKey,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(bytes),
+                key_material: KeyMaterial::ByteString(bytes.into()),
                 attributes: None,
             }),
             cryptographic_algorithm: None,
@@ -176,7 +176,7 @@ fn build_symmetric_key_from_bytes(
             key_format_type: KeyFormatType::TransparentSymmetricKey,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::TransparentSymmetricKey { key: bytes },
+                key_material: KeyMaterial::TransparentSymmetricKey { key: bytes.into() },
                 attributes: Some(Box::new(Attributes::default())),
             }),
             cryptographic_algorithm: Some(cryptographic_algorithm),
@@ -184,6 +184,34 @@ fn build_symmetric_key_from_bytes(
             key_wrapping_data: None,
         },
     }))
+}
+
+/// Replace the unwrapping key named in the key block of a wrapped `object`.
+///
+/// A key wrapped by one HSM names that HSM's wrapping key, whose identifier is not the one of
+/// the key holding the same value on the target HSM of an Import with `Key Wrap Type = Not
+/// Wrapped`.
+///
+/// # Errors
+/// When `object` has no key block or is not wrapped by an encryption key: the flag would
+/// otherwise be silently ignored.
+pub fn set_unwrapping_key_id(
+    object: &mut Object,
+    unwrapping_key_id: &str,
+) -> Result<(), UtilsError> {
+    let info = object
+        .key_block_mut()?
+        .key_wrapping_data
+        .as_mut()
+        .and_then(|data| data.encryption_key_information.as_mut())
+        .ok_or_else(|| {
+            UtilsError::Default(
+                "an unwrapping key can only be set on a key wrapped by an encryption key"
+                    .to_owned(),
+            )
+        })?;
+    info.unique_identifier = UniqueIdentifier::TextString(unwrapping_key_id.to_owned());
+    Ok(())
 }
 
 #[must_use]
@@ -335,7 +363,7 @@ fn key_block(key_format_type: KeyFormatType, bytes: Vec<u8>) -> KeyBlock {
         key_value: Some(KeyValue::Structure {
             // No need to specify zeroizing as parameter type for this function
             // seems to only deal with public components.
-            key_material: KeyMaterial::ByteString(Zeroizing::from(bytes)),
+            key_material: KeyMaterial::ByteString(bytes.into()),
             attributes: Some(Box::new(Attributes::default())),
         }),
         // According to the KMIP spec, the cryptographic algorithm is not required

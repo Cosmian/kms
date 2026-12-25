@@ -18,29 +18,38 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
+            extra::tagging::SYSTEM_TAG_AZURE_EKM,
             kmip_attributes::Attributes,
             kmip_data_structures::KeyWrappingSpecification,
             kmip_objects::{Object, ObjectType},
             kmip_types::{
                 EncodingOption, EncryptionKeyInformation, LinkType, LinkedObjectIdentifier,
-                MacSignatureKeyInformation, UniqueIdentifier,
+                MacSignatureKeyInformation, RotateName, UniqueIdentifier,
             },
         },
     },
     cosmian_kms_interfaces::{AtomicOperation, ObjectWithMetadata},
 };
 use cosmian_logger::{info, warn};
+use uuid::Uuid;
 
 use crate::{
     core::{
         KMS,
         operations::key_ops::ObjectLifecycleExt,
         uid_utils::ObjectHandle,
-        wrapping::{unwrap_stored_object, wrap_and_cache, wrap_object, wrap_with_local_key},
+        wrapping::{
+            LocalWrappingKey, bind_to_row, is_server_kek, unwrap_stored_object, wrap_and_cache,
+            wrap_object, wrap_with_local_key,
+        },
     },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
+    routes::{
+        jwks::JWKS_TAG,
+        spire::{transit::TRANSIT_TAG_PREFIX, transit_encryption::TRANSIT_VERSION_TAG_PREFIX},
+    },
 };
 
 impl KMS {
@@ -71,7 +80,11 @@ impl KMS {
         attrs: &Attributes,
         user: &UserId,
     ) -> KResult<bool> {
-        let Some(name) = attrs.rotate_name.as_deref() else {
+        let Some(name) = attrs
+            .rotate_name
+            .as_ref()
+            .and_then(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::value)
+        else {
             return Ok(true);
         };
         let current_gen = attrs.rotate_generation.unwrap_or(0);
@@ -106,6 +119,52 @@ impl KMS {
         Ok(())
     }
 
+    /// Compute the replacement UID for `uid`: a fresh UUID when bound to Azure EKM
+    /// (whose `external_key.id` rejects `@`), otherwise [`UniqueIdentifier::rotation_successor`].
+    pub(crate) async fn rotation_successor_uid(
+        &self,
+        uid: &str,
+        attrs: &Attributes,
+    ) -> KResult<String> {
+        if self.is_azure_ekm_key(uid).await? {
+            Ok(Uuid::new_v4().to_string())
+        } else {
+            Ok(UniqueIdentifier::rotation_successor(
+                attrs.rotate_name.as_ref().and_then(RotateName::value),
+                attrs.rotate_generation,
+            ))
+        }
+    }
+
+    /// Take from the replaced key the tags its replacement inherits, so that a lookup by tag
+    /// finds the replacement only. Like the Name attribute (KMIP 2.1 Table 304), a tag moves to
+    /// the replacement; the replaced key stays reachable by its Unique Identifier and keeps the
+    /// tags that [`is_inheritable_tag`] excludes, plus `jwks`: the JWKS endpoint serves Deactivated
+    /// public keys so that tokens signed before the rotation stay verifiable, and the replacement
+    /// inherits `jwks` too. Returns the tags the replaced key keeps, or `None` when the key has
+    /// no indexed tags (a Redis record written before the index held tags): its tags are then
+    /// left as they are, instead of wiping the copy in its attributes.
+    async fn release_inherited_tags(
+        &self,
+        old_uid: &str,
+        object: &mut Object,
+        attributes: &mut Attributes,
+    ) -> KResult<Option<HashSet<String>>> {
+        let indexed = self.database.retrieve_tags(old_uid).await?;
+        if indexed.is_empty() {
+            return Ok(None);
+        }
+        let kept: HashSet<String> = indexed
+            .into_iter()
+            .filter(|tag| !is_inheritable_tag(tag) || tag == JWKS_TAG)
+            .collect();
+        attributes.set_tags(self.vendor_id(), &kept)?;
+        if let Ok(object_attributes) = object.attributes_mut() {
+            object_attributes.set_tags(self.vendor_id(), &kept)?;
+        }
+        Ok(Some(kept))
+    }
+
     /// Prepare retirement and dependant updates without persisting them.
     pub(crate) async fn default_prepare_finalization(
         &self,
@@ -116,8 +175,16 @@ impl KMS {
         let mut operations: Vec<AtomicOperation> = Vec::new();
 
         for (c, r) in candidates.iter().zip(replacements.iter()) {
-            let (old_object, old_attributes) = retire_old_key(&c.owm, &r.new_uid)?;
-            operations.push(retire_update_op(&c.owm, old_object, old_attributes));
+            let (mut old_object, mut old_attributes) = retire_old_key(&c.owm, &r.new_uid)?;
+            let kept_tags = self
+                .release_inherited_tags(c.owm.id(), &mut old_object, &mut old_attributes)
+                .await?;
+            operations.push(versioned_update_op_with_tags(
+                &c.owm,
+                old_object,
+                old_attributes,
+                kept_tags,
+            ));
             // see `retire_old_key`: only an Active object is moved to Deactivated
             if c.owm.effective_state() == State::Active {
                 operations.push(AtomicOperation::UpdateState((
@@ -274,19 +341,38 @@ impl KMS {
                 encoding_option: kwd.encoding_option,
             });
 
-        let Some(spec) = dep_wrap_spec else {
+        let Some(mut spec) = dep_wrap_spec else {
             return Ok(None);
         };
 
-        if let Err(e) = Box::pin(unwrap_stored_object(dep_object, self, owner)).await {
+        if let Err(e) = Box::pin(unwrap_stored_object(dep_object, dep_uid, self, owner)).await {
             warn!("failed to unwrap dependant {dep_uid}: {e}, skipping");
             return Ok(None);
+        }
+        // Wrapped by the server KEK from now on: TTLV encoding carries the row binding.
+        if is_server_kek(self, new_uid) {
+            if let Err(e) = bind_to_row(dep_object, dep_uid) {
+                warn!("failed to bind dependant {dep_uid} to its row: {e}, skipping");
+                return Ok(None);
+            }
+            spec.encoding_option = Some(EncodingOption::TTLVEncoding);
         }
         let result = if let Some(key) = new_key {
             if key.attributes.state == Some(State::Active) {
                 // The replacement belongs to the caller and is not published until the batch commits.
-                wrap_with_local_key(dep_object, &spec, self, owner, &key.object, &key.attributes)
-                    .await
+                wrap_with_local_key(
+                    dep_object,
+                    &spec,
+                    self,
+                    owner,
+                    &LocalWrappingKey {
+                        uid: &key.new_uid,
+                        object: &key.object,
+                        attributes: &key.attributes,
+                        owner: owner.as_str(),
+                    },
+                )
+                .await
             } else {
                 Err(KmsError::NotSupported(format!(
                     "The wrapping key {new_uid} is not active"
@@ -504,6 +590,16 @@ pub(crate) async fn execute_rekey<T: RekeyOperation>(
         .collect();
     let mut replacements = op.generate_replacement(kms, user, &candidates).await?;
     op.prepare_attributes(kms, &candidates, &mut replacements)?;
+    for (candidate, replacement) in candidates.as_ref().iter().zip(replacements.as_mut()) {
+        inherit_user_tags(kms, &candidate.uid, replacement).await?;
+        if matches!(
+            replacement.object.object_type(),
+            ObjectType::SymmetricKey | ObjectType::PrivateKey
+        ) && kms.is_azure_ekm_key(&candidate.uid).await?
+        {
+            replacement.tags.insert(SYSTEM_TAG_AZURE_EKM.to_owned());
+        }
+    }
     op.rewrap_new_objects(kms, user, &mut replacements, &wrap_specs)
         .await?;
     let mut persist_ops = op
@@ -531,6 +627,55 @@ pub(crate) async fn execute_rekey<T: RekeyOperation>(
 }
 
 // ─── Replacement setup and retirement helpers ────────────────────────────────
+
+/// Give a replacement key the user tags of the key it replaces (the replaced key then loses
+/// them, see `KMS::release_inherited_tags`).
+///
+/// The replacement is generated from attributes stripped of their tags
+/// (`Attributes::clean_for_generation`), so it only carries its own system tag. The user tags
+/// are read from the tag index, not from the JSON copy in the stored attributes, which can be
+/// stale. System tags (`_` prefix) are not inherited: the replacement gets its own, and the
+/// server-managed markers are handled by the caller. The Vault transit tags are not inherited
+/// either: transit resolves a key version from its `vault_transit:<name>` and
+/// `vault_transit_version:<N>` tags, so a replacement carrying the same pair would make version
+/// `N` ambiguous between two different keys. Transit has its own rotation, which creates version
+/// `N + 1`. Certificates are left out: `ReCertify` already resolves the tags of the new
+/// certificate from the index.
+async fn inherit_user_tags(
+    kms: &KMS,
+    old_uid: &str,
+    replacement: &mut ReplacementObject,
+) -> KResult<()> {
+    if replacement.object.object_type() == ObjectType::Certificate {
+        return Ok(());
+    }
+    let user_tags: Vec<String> = kms
+        .database
+        .retrieve_tags(old_uid)
+        .await?
+        .into_iter()
+        .filter(|tag| is_inheritable_tag(tag))
+        .collect();
+    if user_tags.is_empty() {
+        return Ok(());
+    }
+    replacement.tags.extend(user_tags);
+    replacement
+        .attributes
+        .set_tags(kms.vendor_id(), &replacement.tags)?;
+    if let Ok(object_attributes) = replacement.object.attributes_mut() {
+        object_attributes.set_tags(kms.vendor_id(), &replacement.tags)?;
+    }
+    Ok(())
+}
+
+/// Whether a tag of a replaced key is copied onto its replacement: user tags only, minus the
+/// Vault transit tags that identify one specific key version.
+fn is_inheritable_tag(tag: &str) -> bool {
+    !tag.starts_with('_')
+        && !tag.starts_with(TRANSIT_TAG_PREFIX)
+        && !tag.starts_with(TRANSIT_VERSION_TAG_PREFIX)
+}
 
 /// Set up a newly generated key with replacement attributes and links.
 ///
@@ -587,6 +732,8 @@ pub(crate) fn setup_new_key(
                 }
             }
         }
+        // The server owns the Usage Limits Count (KMIP 2.1 §4.59): a requested Count is ignored.
+        key_attrs.reset_usage_limits_count();
     }
 
     // For SymmetricKey, PrivateKey, and SecretData, re-initialize NeverExtractable
@@ -597,6 +744,12 @@ pub(crate) fn setup_new_key(
     ) && let Ok(key_attrs) = key_object.attributes_mut()
     {
         key_attrs.initialize_never_extractable();
+    }
+
+    if let Ok(key_attrs) = key_object.attributes() {
+        crate::core::operations::attributes::policy::check_chacha20_iv_length_valid(
+            key_object, key_attrs,
+        )?;
     }
 
     Ok(())
@@ -685,6 +838,7 @@ fn retire_old_key(owm: &ObjectWithMetadata, new_uid: &str) -> KResult<(Object, A
     }
     if let Ok(obj_attrs) = old_object.attributes_mut() {
         obj_attrs.retire_for_replacement(new_uid, deactivate)?;
+        obj_attrs.clear_rotation_flags();
         if deactivate {
             obj_attrs.state = Some(State::Deactivated);
         }
@@ -692,22 +846,32 @@ fn retire_old_key(owm: &ObjectWithMetadata, new_uid: &str) -> KResult<(Object, A
     Ok((old_object, old_attributes))
 }
 
-/// Retire a source only if its stored version still matches the validated snapshot.
-/// Stores that do not track versions use the unconditional update.
-pub(crate) fn retire_update_op(
+/// Update the object only if its stored version still equals the one in `owm`; stores without
+/// versions use the unconditional update.
+pub(crate) fn versioned_update_op(
     owm: &ObjectWithMetadata,
     object: Object,
     attributes: Attributes,
+) -> AtomicOperation {
+    versioned_update_op_with_tags(owm, object, attributes, None)
+}
+
+/// [`versioned_update_op`] that also replaces the tag index of the object when `tags` is set.
+pub(crate) fn versioned_update_op_with_tags(
+    owm: &ObjectWithMetadata,
+    object: Object,
+    attributes: Attributes,
+    tags: Option<HashSet<String>>,
 ) -> AtomicOperation {
     match owm.version() {
         Some(version) => AtomicOperation::UpdateObjectIfVersion((
             owm.id().to_owned(),
             object,
             attributes,
-            None,
+            tags,
             version,
         )),
-        None => AtomicOperation::UpdateObject((owm.id().to_owned(), object, attributes, None)),
+        None => AtomicOperation::UpdateObject((owm.id().to_owned(), object, attributes, tags)),
     }
 }
 

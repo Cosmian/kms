@@ -54,12 +54,12 @@ fn test_hsm_smartcardhsm_all() -> HResult<()> {
     shared::rsa_sign_all_algorithms(&slot)?;
     shared::rsa_pss_sign_all_algorithms(&slot)?;
     shared::ecdsa_sign_all_curves_and_hashes(&slot)?;
-    #[cfg(feature = "non-fips")]
     shared::eddsa_sign_all_curves(&slot)?;
     shared::multi_threaded_rsa(&slot, shared::TEST_RSA_OAEP_DIGEST, cfg.threads)?;
     shared::get_key_metadata(&slot)?;
     shared::list_objects(&slot)?;
     shared::search_incompatible_key(&hsm, &cfg)?;
+    shared::key_distribution_matches_capability(&hsm, &cfg)?;
     shared::destroy_all(&slot)?;
     Ok(())
 }

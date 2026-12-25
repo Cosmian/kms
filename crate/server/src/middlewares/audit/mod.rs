@@ -50,16 +50,29 @@ use futures::{
     future::{Ready, ok},
 };
 use ipnet::IpNet;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{config::AuditFailureMode, core::audit::AuditStore, middlewares::AuthenticatedUser};
+use crate::{
+    config::AuditFailureMode,
+    core::{
+        KMS,
+        audit::{AuditStore, INTENT_OPERATION},
+    },
+    middlewares::AuthenticatedUser,
+};
 
 const UNAUTHENTICATED: &str = "unauthenticated";
+
+/// User recorded on an `audit:intent` record: the caller is authenticated after the intent
+/// is written, so the real identity is only known on the outcome record.
+pub(crate) const PENDING_AUTHENTICATION: &str = "pending-authentication";
 
 #[derive(Clone)]
 pub(crate) struct AuditMiddleware {
     store: Option<AuditStore>,
     failure_mode: AuditFailureMode,
+    fail_closed: bool,
     /// Only used when parsing `X-Forwarded-For`. Empty means always use peer address.
     trusted_proxies: Vec<IpNet>,
 }
@@ -75,10 +88,12 @@ impl AuditMiddleware {
         store: Option<AuditStore>,
         trusted_proxies: Vec<IpNet>,
         failure_mode: AuditFailureMode,
+        fail_closed: bool,
     ) -> Self {
         Self {
             store,
             failure_mode,
+            fail_closed,
             trusted_proxies,
         }
     }
@@ -102,6 +117,7 @@ where
             store: self.store.clone(),
             trusted_proxies: self.trusted_proxies.clone(),
             failure_mode: self.failure_mode.clone(),
+            fail_closed: self.fail_closed,
         })
     }
 }
@@ -111,6 +127,7 @@ pub(crate) struct AuditService<S> {
     store: Option<AuditStore>,
     trusted_proxies: Vec<IpNet>,
     failure_mode: AuditFailureMode,
+    fail_closed: bool,
 }
 
 impl<S, B> Service<ServiceRequest> for AuditService<S>
@@ -142,16 +159,60 @@ where
         let default_operation = extract_operation(req.path()).to_owned();
         let client_ip = extract_client_ip(&req, &self.trusted_proxies);
         let failure_mode = self.failure_mode.clone();
+        let fail_closed = self.fail_closed;
         let start = Instant::now();
         let timestamp = audit_now();
         let svc = self.service.clone();
+        let request_id = Uuid::new_v4();
 
         Box::pin(async move {
-            let res = svc.call(req).await?;
+            // Write-ahead: the request only runs once its intent record is durable.
+            if fail_closed {
+                let intent = intent_draft(&default_operation, None, client_ip.clone(), request_id);
+                if !store.persist(vec![intent], false).await {
+                    error!("audit: intent record not persisted — refusing request (fail-closed)");
+                    return Ok(req
+                        .into_response(
+                            HttpResponse::ServiceUnavailable().body("Service unavailable"),
+                        )
+                        .map_into_right_body());
+                }
+            }
+
+            let res = match svc.call(req).await {
+                Ok(res) => res,
+                Err(e) => {
+                    // The intent is already durable: close it with a failure outcome so it
+                    // is never left dangling (best effort - the request fails anyway).
+                    if fail_closed {
+                        let status = e.as_response_error().status_code();
+                        let req_ctx = RequestAuditContext {
+                            timestamp,
+                            user: UNAUTHENTICATED.to_owned(),
+                            client_ip,
+                            duration_ms: u64::try_from(start.elapsed().as_millis())
+                                .unwrap_or(u64::MAX),
+                            request_id: Some(request_id),
+                        };
+                        let op_ctx = OperationAuditContext {
+                            operation: default_operation,
+                            object_uid: None,
+                            algorithm: None,
+                        };
+                        let result = AuditResult::Failure(format!(
+                            "{} {}",
+                            status.as_u16(),
+                            status.canonical_reason().unwrap_or("Unknown")
+                        ));
+                        let draft = AuditEventDraft::build(&req_ctx, op_ctx, result);
+                        let _ = store.persist(vec![draft], true).await;
+                    }
+                    return Err(e);
+                }
+            };
 
             let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
             let status = res.status();
-            let request_id = Uuid::new_v4();
 
             // AuditMiddleware runs outside the auth middlewares, so the user is only
             // available in the request extensions after `svc.call` returns.
@@ -175,30 +236,13 @@ where
                 .extensions_mut()
                 .remove::<KmipBatchOperations>()
                 .map(|batch_ops| {
-                    batch_ops
-                        .0
-                        .into_iter()
-                        .map(|ctx| {
-                            let item_result = ctx
-                                .result
-                                .unwrap_or_else(|| missing_batch_item_result(status));
-                            AuditEventDraft::build(
-                                &req_ctx,
-                                OperationAuditContext {
-                                    operation: ctx.operation,
-                                    object_uid: ctx.object_uid,
-                                    algorithm: ctx.algorithm,
-                                },
-                                item_result,
-                            )
-                        })
-                        .collect()
+                    batch_item_drafts(&req_ctx, batch_ops.0, &missing_batch_item_result(status))
                 });
 
             if let Some(drafts) = batch_drafts {
-                let all_queued = store.enqueue(drafts);
-                if !all_queued && failure_mode == AuditFailureMode::Reject {
-                    error!("audit: event(s) not queued — rejecting response (reject mode)");
+                let recorded = record(&store, drafts, fail_closed).await;
+                if !recorded && (fail_closed || failure_mode == AuditFailureMode::Reject) {
+                    error!("audit: event(s) not recorded — rejecting response");
                     let req = res.request().clone();
                     return Ok(ServiceResponse::new(
                         req,
@@ -210,12 +254,26 @@ where
             }
 
             // Single-op path
+            // Route-pattern fallback names provider routes (`POST /ms_dke/{key_name}/decrypt`)
+            // and recovers the key from the path, like `jose::audit`.
+            let pattern_op = res
+                .request()
+                .match_pattern()
+                .map(|p| format!("{} {p}", res.request().method()));
+            let path_uid = {
+                let info = res.request().match_info();
+                info.get("key_id")
+                    .or_else(|| info.get("key_name"))
+                    .map(str::to_owned)
+            };
             let (final_operation, object_uid, algorithm) = {
                 let mut ext = res.request().extensions_mut();
                 (
                     ext.remove::<KmipOperationName>()
-                        .map_or(default_operation, |k| k.0),
-                    ext.remove::<KmipObjectUid>().map(|k| k.0),
+                        .map(|k| k.0)
+                        .or(pattern_op)
+                        .unwrap_or(default_operation),
+                    ext.remove::<KmipObjectUid>().map(|k| k.0).or(path_uid),
                     ext.remove::<KmipAlgorithm>().map(|k| k.0),
                 )
             };
@@ -236,9 +294,9 @@ where
             };
             let draft = AuditEventDraft::build(&req_ctx, op_ctx, result);
 
-            let all_queued = store.enqueue(std::iter::once(draft));
-            if !all_queued && failure_mode == AuditFailureMode::Reject {
-                error!("audit: event not queued — rejecting response (reject mode)");
+            let recorded = record(&store, vec![draft], fail_closed).await;
+            if !recorded && (fail_closed || failure_mode == AuditFailureMode::Reject) {
+                error!("audit: event not recorded — rejecting response");
                 let req = res.request().clone();
                 return Ok(ServiceResponse::new(
                     req,
@@ -250,6 +308,109 @@ where
             Ok(res.map_into_left_body())
         })
     }
+}
+
+/// One draft per KMIP batch item, all sharing `req_ctx`; items never backfilled get `missing`.
+fn batch_item_drafts(
+    req_ctx: &RequestAuditContext,
+    items: Vec<BatchItemAuditContext>,
+    missing: &AuditResult,
+) -> Vec<AuditEventDraft> {
+    items
+        .into_iter()
+        .map(|ctx| {
+            AuditEventDraft::build(
+                req_ctx,
+                OperationAuditContext {
+                    operation: ctx.operation,
+                    object_uid: ctx.object_uid,
+                    algorithm: ctx.algorithm,
+                },
+                ctx.result.unwrap_or_else(|| missing.clone()),
+            )
+        })
+        .collect()
+}
+
+/// Builds the `audit:intent` draft persisted before a request runs in fail-closed mode.
+/// `user` is `None` while the caller is not authenticated yet.
+pub(crate) fn intent_draft(
+    endpoint: &str,
+    user: Option<&str>,
+    client_ip: Option<String>,
+    request_id: Uuid,
+) -> AuditEventDraft {
+    AuditEventDraft {
+        timestamp: audit_now(),
+        operation: INTENT_OPERATION.to_owned(),
+        user: user.unwrap_or(PENDING_AUTHENTICATION).to_owned(),
+        object_uid: None,
+        algorithm: None,
+        client_ip,
+        result: AuditResult::Success,
+        duration_ms: 0,
+        request_id: Some(request_id),
+        details: Some(serde_json::json!({ "endpoint": endpoint }).to_string()),
+    }
+}
+
+/// Persists `drafts` and returns whether they were recorded: awaited durably when
+/// `fail_closed`, otherwise queued without blocking.
+async fn record(store: &AuditStore, drafts: Vec<AuditEventDraft>, fail_closed: bool) -> bool {
+    if fail_closed {
+        store.persist(drafts, true).await
+    } else {
+        store.enqueue(drafts)
+    }
+}
+
+/// One draft per KMIP batch item of a socket-server request, all sharing `request_id`.
+/// `user` is `None` when the client was not authenticated.
+pub(crate) fn socket_drafts(
+    user: Option<&str>,
+    client_ip: Option<&str>,
+    timestamp: OffsetDateTime,
+    start: Instant,
+    request_id: Uuid,
+    items: Vec<BatchItemAuditContext>,
+) -> Vec<AuditEventDraft> {
+    let req_ctx = RequestAuditContext {
+        timestamp,
+        user: user.unwrap_or(UNAUTHENTICATED).to_owned(),
+        client_ip: client_ip.map(str::to_owned),
+        duration_ms: u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
+        request_id: Some(request_id),
+    };
+    batch_item_drafts(
+        &req_ctx,
+        items,
+        &AuditResult::Failure("item not present in response".to_owned()),
+    )
+}
+
+/// Queues one event per KMIP batch item of a socket-server request (no Actix middleware runs
+/// there). `user` is `None` when the client was not authenticated. Returns `false` when
+/// `--audit-failure-mode reject` requires refusing the response; `true` when audit is disabled.
+pub(crate) fn enqueue_socket_events(
+    kms: &KMS,
+    user: Option<&str>,
+    client_ip: Option<&str>,
+    timestamp: OffsetDateTime,
+    start: Instant,
+    items: Vec<BatchItemAuditContext>,
+) -> bool {
+    let Some(store) = &kms.audit_store else {
+        return true;
+    };
+    let queued = store.enqueue(socket_drafts(
+        user,
+        client_ip,
+        timestamp,
+        start,
+        Uuid::new_v4(),
+        items,
+    ));
+    queued || kms.params.audit_failure_mode != AuditFailureMode::Reject
 }
 
 /// Determines the audit result for a batch item that `inject_response_uid` never

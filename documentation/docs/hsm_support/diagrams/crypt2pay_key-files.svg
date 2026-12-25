@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="720" viewBox="0 0 820 720" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Crypt2pay: key files, PKCS#11 library and HSM on the KMS host</title>
+  <desc id="d">The Crypt2pay KMC, run by the HSM administrators, generates and distributes the KDK file and the optional KSK file to the KMS host filesystem. The Eviden KMS process makes PKCS#11 calls to libpkcs11c2p.so, which at session opening reads c2p.xml, the KDK and KSK files and the ssl directory, and stores and loads wrapped keys in token_objects. The library then opens TLS to the Crypt2pay HSM, loads the KDK and KMS tokens and runs crypto operations; the HSM master key decrypts the KDK tokens.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <marker id="ah-start" viewBox="0 0 9 8" refX="0" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M9 0L0 4L9 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="636" y="16" width="168" height="56" rx="10"/>
+    </clipPath>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="4" y="124" width="680" height="408" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="16" y="144" fill="#6e7781">KMS HOST</text>
+    <rect class="zone" x="16" y="164" width="224" height="248" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="28" y="184" fill="#f14611">KMS PROCESS</text>
+    <rect class="zone" x="416" y="164" width="252" height="352" rx="14" fill="#e6f3f5" stroke="#2b8a94"/>
+    <text class="zl" x="428" y="184" fill="#2b8a94">HOST FILESYSTEM (C2P_DIR)</text>
+    <rect class="zone" x="4" y="560" width="804" height="128" rx="14" fill="#eceff1" stroke="#37474f"/>
+    <text class="zl" x="250" y="580" fill="#37474f">CRYPT2PAY HSM</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M126 252L126 316" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M720 72L720 212Q720 220 712 220L652 220" marker-end="url(#ah)"/>
+    <path class="edge" d="M720 72L720 276Q720 284 712 284L652 284" marker-end="url(#ah)"/>
+    <path class="edge" d="M228 348L248 348Q256 348 256 340L256 228Q256 220 264 220L432 220" marker-end="url(#ah)"/>
+    <path class="edge" d="M228 348L248 348Q256 348 256 340L256 292Q256 284 264 284L432 284" marker-end="url(#ah)"/>
+    <path class="edge" d="M228 348L248 348Q256 348 256 348L256 348Q256 348 264 348L432 348" marker-end="url(#ah)"/>
+    <path class="edge" d="M228 348L248 348Q256 348 256 356L256 404Q256 412 264 412L432 412" marker-end="url(#ah)"/>
+    <path class="edge" d="M228 368L236 368Q244 368 244 376L244 468Q244 476 252 476L432 476" marker-end="url(#ah)" marker-start="url(#ah-start)"/>
+    <path class="edge hot" d="M126 380L126 604" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M560 632L260 632" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="636" y="16" width="168" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="636" y="16" width="168" height="4" fill="#37474f" clip-path="url(#c1)"/>
+    <use href="#i-hsm" x="640" y="36" width="20" height="20"/>
+    <text class="t" x="668" y="43">Crypt2pay KMC</text>
+    <text class="s" x="668" y="59">(HSM administrators)</text>
+    <rect x="432" y="196" width="220" height="48" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="465" y="210" width="20" height="20"/>
+    <text class="t" x="493" y="217">.kdk file</text>
+    <text class="s" x="493" y="233">KDK key storage key</text>
+    <rect x="432" y="260" width="220" height="48" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="436" y="274" width="20" height="20"/>
+    <text class="t" x="464" y="281">.ksk file (optional)</text>
+    <text class="s" x="464" y="297">KMS key, firmware below 8.05</text>
+    <rect x="432" y="324" width="220" height="48" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="501" y="338" width="20" height="20"/>
+    <text class="t" x="529" y="353">c2p.xml</text>
+    <rect x="432" y="388" width="220" height="48" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="442" y="402" width="20" height="20"/>
+    <text class="t" x="470" y="409">ssl/ trusted CAs</text>
+    <text class="s" x="470" y="425">client cert and key (mTLS)</text>
+    <rect x="432" y="452" width="220" height="48" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="472" y="466" width="20" height="20"/>
+    <text class="t" x="500" y="473">token_objects/</text>
+    <text class="s" x="500" y="489">wrapped key store</text>
+    <rect x="24" y="196" width="204" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-kms" x="49" y="214" width="20" height="20"/>
+    <text class="t" x="77" y="221">Eviden KMS</text>
+    <text class="s" x="77" y="237">slot, password only</text>
+    <rect x="24" y="316" width="204" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-gear" x="30" y="338" width="20" height="20"/>
+    <text class="t" x="58" y="345">libpkcs11c2p.so</text>
+    <text class="s" x="58" y="361">Crypt2pay PKCS#11 library</text>
+    <rect x="16" y="604" width="244" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="37" y="622" width="20" height="20"/>
+    <text class="t" x="65" y="629">KDK and KMS keys loaded</text>
+    <text class="s" x="65" y="645">application keys in use</text>
+    <rect x="560" y="604" width="200" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="573" y="622" width="20" height="20"/>
+    <text class="t" x="601" y="629">KM2bntx master key</text>
+    <text class="s" x="601" y="645">(never leaves the HSM)</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="58" y="265" width="135" height="38" rx="9"/>
+    <circle cx="72" cy="284" r="10" fill="#f14611"/>
+    <text class="num" x="72" y="288" text-anchor="middle">2</text>
+    <text class="lbl" x="86" y="281">PKCS#11 calls,</text>
+    <text class="lbl" x="86" y="297">C_Login</text>
+    <rect class="pill" x="656" y="79" width="128" height="38" rx="9"/>
+    <circle cx="670" cy="98" r="10" fill="#f14611"/>
+    <text class="num" x="670" y="102" text-anchor="middle">1</text>
+    <text class="lbl" x="684" y="95">generates and</text>
+    <text class="lbl" x="684" y="111">distributes</text>
+    <rect class="pill" x="275" y="201" width="142" height="38" rx="9"/>
+    <circle cx="289" cy="220" r="10" fill="#f14611"/>
+    <text class="num" x="289" y="224" text-anchor="middle">3</text>
+    <text class="lbl" x="303" y="217">reads at</text>
+    <text class="lbl" x="303" y="233">session opening</text>
+    <rect class="pill" x="275" y="265" width="142" height="38" rx="9"/>
+    <circle cx="289" cy="284" r="10" fill="#f14611"/>
+    <text class="num" x="289" y="288" text-anchor="middle">3</text>
+    <text class="lbl" x="303" y="281">reads at</text>
+    <text class="lbl" x="303" y="297">session opening</text>
+    <rect class="pill" x="275" y="329" width="142" height="38" rx="9"/>
+    <circle cx="289" cy="348" r="10" fill="#f14611"/>
+    <text class="num" x="289" y="352" text-anchor="middle">3</text>
+    <text class="lbl" x="303" y="345">reads at</text>
+    <text class="lbl" x="303" y="361">session opening</text>
+    <rect class="pill" x="310" y="401" width="72" height="22" rx="9"/>
+    <circle cx="324" cy="412" r="10" fill="#f14611"/>
+    <text class="num" x="324" y="416" text-anchor="middle">3</text>
+    <text class="lbl" x="338" y="417">reads</text>
+    <rect class="pill" x="304" y="457" width="85" height="38" rx="9"/>
+    <text class="lbl" x="346" y="473" text-anchor="middle" fill="#1a1a1a">stores and</text>
+    <text class="lbl" x="346" y="489" text-anchor="middle" fill="#1a1a1a">loads</text>
+    <rect class="pill" x="45" y="451" width="162" height="54" rx="9"/>
+    <circle cx="59" cy="478" r="10" fill="#f14611"/>
+    <text class="num" x="59" y="482" text-anchor="middle">4</text>
+    <text class="lbl" x="73" y="467">TLS, KDK and KMS</text>
+    <text class="lbl" x="73" y="483">tokens loaded then</text>
+    <text class="lbl" x="73" y="499">crypto operations</text>
+    <rect class="pill" x="322" y="621" width="175" height="22" rx="9"/>
+    <text class="lbl" x="410" y="637" text-anchor="middle" fill="#1a1a1a">decrypts the KDK tokens</text>
+  </g>
+</svg>

@@ -7,51 +7,19 @@ permission system. This is the default mode.
 # kms.toml — no [opa] section needed
 ```
 
+![Authorization: the KMS checks ownership and grants before each operation](../diagrams/authorization_overview.svg)
+
 ---
 
 ## How it works
 
-```mermaid
-sequenceDiagram
-    actor Client
-    participant KMS as KMS Server
-    participant DB as KMS Database
-
-    Client->>KMS: KMIP request + credentials
-    KMS->>KMS: Authenticate (JWT / mTLS / API token)
-    KMS->>DB: retrieve_objects(uid_or_tags)
-    DB-->>KMS: ObjectWithMetadata (owner, state, grants)
-    KMS->>KMS: Evaluate permission (see flowchart below)
-    alt Granted
-        KMS->>DB: Execute KMIP operation
-        KMS-->>Client: KMIP response (success)
-    else Denied
-        KMS-->>Client: Error: Object Not Found
-    end
-```
+![Mode 1 request: the KMS authenticates, loads the object and checks permission](diagrams/mode1_request-flow.svg)
 
 ---
 
 ## Permission evaluation flowchart
 
-```mermaid
-flowchart TD
-    Start([Request for operation OP on object]) --> Owner{Is user the owner?}
-    Owner -->|Yes| Allow([Granted])
-    Owner -->|No| HSM{Is this an HSM key?}
-    HSM -->|Yes| HSMAdmin{Is user HSM admin?}
-    HSMAdmin -->|Yes| Allow
-    HSMAdmin -->|No| HSMGrant{User has OP granted?}
-    HSMGrant -->|Yes| Allow
-    HSMGrant -->|No| HSMEquiv{OP=Get and has Export?<br/>or OP=Export and has Get?}
-    HSMEquiv -->|Yes| Allow
-    HSMEquiv -->|No| Deny([Denied])
-    HSM -->|No| Explicit{User has OP granted?}
-    Explicit -->|Yes| Allow
-    Explicit -->|No| GetWild{User has Get granted?}
-    GetWild -->|Yes| Allow
-    GetWild -->|No| Deny
-```
+![Native permission evaluation: owner, HSM key rules, grants and the Get fallback](diagrams/mode1_permission-check.svg)
 
 ---
 
@@ -169,6 +137,12 @@ By default all users can create or import objects. When `crypto_officer_users` i
 | `Certify`        | May create a new key pair when issuing a certificate    |
 | `ReKey`          | Creates a new replacement symmetric key                 |
 | `ReKeyKeyPair`   | Creates a new replacement asymmetric key pair           |
+| `DeriveKey`      | Creates a new key derived from an existing key          |
+
+!!! note
+    `ReKey`, `ReKeyKeyPair` and `DeriveKey` also require the caller to hold the matching permission (`Rekey` or
+    `DeriveKey`) on the existing key. Both conditions must be satisfied: the user must be allowed to create new
+    objects **and** be allowed to use the specific existing key.
 
 ---
 
@@ -192,7 +166,8 @@ Keys stored in an HSM follow a stricter permission model:
 | `Destroy` / `Revoke` delegable | Yes                                  | **No** — admin-only                             |
 | `Create`                      | Any user (or privileged)              | HSM admin only                                  |
 
-See the [HSM operations](../../hsm_support/hsm_operations.md) page for details.
+See the [Who can manage and use HSM keys](../../hsm_support/hsm_authorization.md) page for HSM admin
+configuration details.
 
 ---
 
@@ -224,6 +199,8 @@ See the [HSM operations](../../hsm_support/hsm_operations.md) page for details.
 ---
 
 ## Typical workflow
+
+![Per-user key: the admin creates a key, grants encrypt and decrypt, then revokes](../diagrams/authorization_per-user-workflow.svg)
 
 ### Step 1 — Create the key (as admin/owner)
 

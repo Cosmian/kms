@@ -7,6 +7,9 @@
 //! one atomic transaction per item deletes the objects it created and restores its snapshots,
 //! and only if every one of those objects is still exactly as the item left it. Only reverted
 //! items are reported `Operation Undone`; the others keep their `Success` status.
+//!
+//! An item the server cannot revert is refused with `Operation_Not_Supported` before it runs
+//! (see [`PreState::is_revertible`]); the refusal fails the batch and so undoes the earlier items.
 
 use std::collections::HashSet;
 
@@ -65,6 +68,13 @@ pub(super) struct UndoRecord {
 
 /// State captured before an operation runs; `None` when the operation cannot be undone.
 pub(super) struct PreState(Option<Vec<(ObjectWithMetadata, HashSet<String>)>>);
+
+impl PreState {
+    /// Whether the effects of the item can be reverted.
+    pub(super) const fn is_revertible(&self) -> bool {
+        self.0.is_some()
+    }
+}
 
 /// The object an operation changes and the permission it needs on it, `None` when it only
 /// creates objects, or `Err(())` when the server cannot revert it.
@@ -152,6 +162,21 @@ async fn capture_inner(
     operation: &Operation,
     budget: &mut usize,
 ) -> KResult<Option<Vec<(ObjectWithMetadata, HashSet<String>)>>> {
+    // Objects created in an HSM are not deleted by the undo record
+    let hsm_uid = match operation {
+        Operation::Create(r) => r.attributes.unique_identifier.as_ref(),
+        Operation::CreateKeyPair(r) => r
+            .private_key_attributes
+            .as_ref()
+            .and_then(|attributes| attributes.unique_identifier.as_ref()),
+        _ => None,
+    };
+    if hsm_uid
+        .and_then(UniqueIdentifier::as_str)
+        .is_some_and(|uid| ObjectHandle::from(uid).is_hsm())
+    {
+        return Ok(None);
+    }
     let Ok(target) = touched_object(operation) else {
         return Ok(None);
     };
@@ -354,15 +379,32 @@ async fn revert_inner(kms: &KMS, user: &UserId, record: &UndoRecord) -> KResult<
     }
     for snapshot in record.snapshots.iter().rev() {
         let owm = &snapshot.before;
-        operations.push(AtomicOperation::UpdateObject((
-            owm.id().to_owned(),
-            owm.object().clone(),
-            owm.attributes().clone(),
-            Some(snapshot.tags.clone()),
-        )));
-        operations.push(AtomicOperation::UpdateState((
+        // Reset the state first: on replicated PostgreSQL a Destroyed row keeps its zeroized
+        // payload (derived from the lifecycle events), so the restore must see a lower state.
+        operations.push(AtomicOperation::ResetState((
             owm.id().to_owned(),
             owm.state(),
+        )));
+        // The undone item's KMIP response is not withheld, so a budget it consumed stays
+        // consumed; any other change to the limits (attribute edits, a replacing Import) is undone.
+        let mut attributes = owm.attributes().clone();
+        if let (Some(restored), Some(after)) = (
+            attributes.usage_limits.as_mut(),
+            snapshot.after.1.usage_limits.as_ref(),
+        ) && restored.usage_limits_unit == after.usage_limits_unit
+            && restored.usage_limits_total == after.usage_limits_total
+        {
+            restored.usage_limits_count = Some(restored.remaining().min(after.remaining()));
+        }
+        let mut object = owm.object().clone();
+        if let Ok(a) = object.attributes_mut() {
+            a.usage_limits.clone_from(&attributes.usage_limits);
+        }
+        operations.push(AtomicOperation::UpdateObject((
+            owm.id().to_owned(),
+            object,
+            attributes,
+            Some(snapshot.tags.clone()),
         )));
     }
     kms.database.atomic(user, &operations).await?;
@@ -395,8 +437,8 @@ mod tests {
         extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
         kmip_attributes::Attribute,
         kmip_objects::ObjectType,
-        kmip_operations::{CreateSplitKey, Destroy, JoinSplitKey, SetAttribute},
-        kmip_types::{Link, LinkType, SplitKeyMethod},
+        kmip_operations::{CreateSplitKey, Destroy, Encrypt, JoinSplitKey, SetAttribute},
+        kmip_types::{Link, LinkType, SplitKeyMethod, UsageLimits, UsageLimitsUnit},
         requests::symmetric_key_create_request,
     };
 
@@ -491,6 +533,84 @@ mod tests {
         assert!(revert(&kms, &attacker, &record).await);
         assert_eq!(comment(&kms, &victim_key).await?.as_deref(), Some("victim"));
         assert_eq!(comment(&kms, &attacker_key).await?, None);
+        Ok(())
+    }
+
+    /// Undoing an item never refunds the Usage Limits it consumed: its response (e.g. the
+    /// ciphertext) is still returned, so the budget must stay spent.
+    #[tokio::test]
+    async fn undo_keeps_consumed_usage_limits() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("undo_usage_owner@example.com");
+        let mut create = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        create.attributes.usage_limits = Some(UsageLimits {
+            usage_limits_unit: UsageLimitsUnit::Object,
+            usage_limits_count: Some(3),
+            usage_limits_total: 3,
+        });
+        let key = kms
+            .create(create, &owner)
+            .await?
+            .unique_identifier
+            .to_string();
+
+        // Encrypt item of an Undo batch whose next item fails: its undo record is reverted
+        let request = Encrypt {
+            unique_identifier: Some(UniqueIdentifier::TextString(key.clone())),
+            data: Some(b"message".to_vec().into()),
+            ..Encrypt::default()
+        };
+        let mut budget = MAX_UNDO_SNAPSHOTS;
+        let pre_state = capture(
+            &kms,
+            &owner,
+            &Operation::Encrypt(Box::new(request.clone())),
+            &mut budget,
+        )
+        .await;
+        let response = Operation::EncryptResponse(kms.encrypt(request, &owner).await?);
+        let record = record(&kms, 0, pre_state, Some(&response))
+            .await
+            .ok_or_else(|| KmsError::InvalidRequest("the item must be undoable".to_owned()))?;
+        assert!(revert(&kms, &owner, &record).await);
+
+        let stored = kms.database.retrieve_object(&key).await?.unwrap();
+        assert_eq!(
+            stored
+                .attributes()
+                .usage_limits
+                .as_ref()
+                .and_then(|l| l.usage_limits_count),
+            Some(2)
+        );
+        Ok(())
+    }
+
+    /// Undo still reverts an attribute edit of the usage limits themselves.
+    #[tokio::test]
+    async fn undo_reverts_a_usage_limits_edit() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("undo_usage_edit_owner@example.com");
+        let key = create_key(&kms, &owner).await?;
+        let limits = |total| UsageLimits {
+            usage_limits_unit: UsageLimitsUnit::Object,
+            usage_limits_count: Some(total),
+            usage_limits_total: total,
+        };
+        kms.set_attribute(set(&key, Attribute::UsageLimits(limits(3))), &owner)
+            .await?;
+        let record = run_item(&kms, &owner, set(&key, Attribute::UsageLimits(limits(10)))).await?;
+        assert!(revert(&kms, &owner, &record).await);
+        let stored = kms.database.retrieve_object(&key).await?.unwrap();
+        assert_eq!(stored.attributes().usage_limits, Some(limits(3)));
         Ok(())
     }
 
@@ -627,6 +747,117 @@ mod tests {
                 KmsError::Kmip21Error(ErrorReason::Server_Limit_Exceeded, _)
             ),
             "{err:?}"
+        );
+        Ok(())
+    }
+
+    /// An item the server cannot revert is refused before it runs, and the refusal undoes the
+    /// items before it.
+    #[tokio::test]
+    async fn undo_refuses_an_irreversible_item_and_undoes_the_batch() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_0::{
+                kmip_messages::{
+                    RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+                    ResponseMessageBatchItemVersioned,
+                },
+                kmip_types::{
+                    BatchErrorContinuationOption, ErrorReason, ProtocolVersion,
+                    ResultStatusEnumeration,
+                },
+            },
+            kmip_2_1::kmip_messages::RequestMessageBatchItem,
+        };
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("undo_irreversible_owner@example.com");
+        let key = create_key(&kms, &owner).await?;
+        let new_create = || {
+            symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )
+        };
+        let items = [
+            Operation::Create(Box::new(new_create()?)),
+            Operation::Destroy(Destroy {
+                unique_identifier: Some(UniqueIdentifier::TextString(key.clone())),
+                remove: true,
+                ..Destroy::default()
+            }),
+        ];
+        let response = kms
+            .message(
+                RequestMessage {
+                    request_header: RequestMessageHeader {
+                        protocol_version: ProtocolVersion {
+                            protocol_version_major: 2,
+                            protocol_version_minor: 1,
+                        },
+                        batch_count: 2,
+                        batch_error_continuation_option: Some(BatchErrorContinuationOption::Undo),
+                        ..Default::default()
+                    },
+                    batch_item: items
+                        .into_iter()
+                        .map(|operation| {
+                            RequestMessageBatchItemVersioned::V21(Box::new(
+                                RequestMessageBatchItem::new(operation),
+                            ))
+                        })
+                        .collect(),
+                },
+                &owner,
+            )
+            .await?;
+        let [
+            ResponseMessageBatchItemVersioned::V21(created),
+            ResponseMessageBatchItemVersioned::V21(refused),
+        ] = response.batch_item.as_slice()
+        else {
+            return Err(KmsError::InvalidRequest(format!("{response:?}")));
+        };
+        assert_eq!(
+            created.result_status,
+            ResultStatusEnumeration::OperationUndone
+        );
+        assert_eq!(
+            refused.result_status,
+            ResultStatusEnumeration::OperationFailed
+        );
+        assert_eq!(
+            refused.result_reason,
+            Some(ErrorReason::Operation_Not_Supported)
+        );
+        // The created key was deleted and the key to destroy is untouched
+        let Some(Operation::CreateResponse(created)) = &created.response_payload else {
+            return Err(KmsError::InvalidRequest(
+                "Create must return a payload".to_owned(),
+            ));
+        };
+        let created_uid = created.unique_identifier.to_string();
+        assert!(kms.database.retrieve_object(&created_uid).await?.is_none());
+        assert!(kms.database.retrieve_object(&key).await?.is_some());
+
+        // HSM creations cannot be deleted by the undo record
+        let mut hsm_create = new_create()?;
+        hsm_create.attributes.unique_identifier =
+            Some(UniqueIdentifier::TextString("hsm::softhsm2::1".to_owned()));
+        let mut budget = MAX_UNDO_SNAPSHOTS;
+        assert!(
+            !capture(
+                &kms,
+                &owner,
+                &Operation::Create(Box::new(hsm_create)),
+                &mut budget
+            )
+            .await
+            .is_revertible()
         );
         Ok(())
     }

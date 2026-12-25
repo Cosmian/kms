@@ -7,10 +7,16 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_types::UniqueIdentifier,
     },
 };
-use cosmian_logger::{info, trace};
+use cosmian_logger::{debug, trace};
 use uuid::Uuid;
 
-use super::{key_ops::ObjectLifecycleExt, pgp_ops};
+use super::{
+    attributes::policy::{
+        check_attributes_rotate_name_type, check_hsm_creation_dates, reject_hsm_rotation_attributes,
+    },
+    key_ops::ObjectLifecycleExt,
+    pgp_ops,
+};
 use crate::{
     core::{KMS, opa::get_opa_user_context, uid_utils::ObjectHandle, wrapping::wrap_and_cache},
     error::KmsError,
@@ -46,6 +52,10 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     trace!("Create request");
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
     kms.enforce_create_permission(owner).await?;
+    // System tags (`_` prefix) are the server's: a user-supplied one could forge the KV store's
+    // `_kv::` tags (see the Import path, which strips them).
+    super::attributes::policy::check_generation_attributes(kms.vendor_id(), &request.attributes)?;
+    check_attributes_rotate_name_type("Create", &request.attributes)?;
     reject_inapplicable_attributes("Create", request.object_type, &request.attributes)?;
 
     let (unique_identifier, mut object, tags) = match &request.object_type {
@@ -105,34 +115,47 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     let attributes =
         object.setup_with_lifecycle(request.object_type, request.attributes.activation_date)?;
     let mut attributes = attributes;
+    super::attributes::policy::check_chacha20_iv_length_valid(&object, &attributes)?;
 
     // The server SHALL create the AlwaysSensitive attribute at creation time
     // (KMIP 2.1 §4.3): it is True iff the object is created Sensitive.
     attributes.initialize_always_sensitive();
+    attributes.reset_usage_limits_count();
     attributes.initialize_never_extractable();
     if let Ok(object_attributes) = object.attributes_mut() {
         object_attributes.always_sensitive = attributes.always_sensitive;
         object_attributes.never_extractable = attributes.never_extractable;
+        object_attributes
+            .usage_limits
+            .clone_from(&attributes.usage_limits);
     }
 
-    // Keyset validation (SQL keys only): if rotate_name is present, the UID must equal it.
-    // HSM keys (those with a prefix such as "hsm::") manage keyset membership differently —
-    // the UID is an opaque PKCS#11 handle; rotate_name is set independently via SetAttribute.
-    if let Some(rotate_name) = &request.attributes.rotate_name {
-        let uid_str = unique_identifier.as_str().ok_or_else(|| {
-            KmsError::InvalidRequest("Create: unique_identifier must be a TextString".to_owned())
-        })?;
-        if !ObjectHandle::from(uid_str).is_hsm() && rotate_name.as_str() != uid_str {
+    // HSM keys get keyset membership and a rotation schedule only through SetAttribute after
+    // creation (the UID is an opaque PKCS#11 handle), so rotation attributes are refused
+    // rather than silently dropped. SQL keys: if rotate_name is present, the UID must equal it.
+    let uid_str = unique_identifier.as_str().ok_or_else(|| {
+        KmsError::InvalidRequest("Create: unique_identifier must be a TextString".to_owned())
+    })?;
+    if ObjectHandle::from(uid_str).is_hsm() {
+        reject_hsm_rotation_attributes("Create", &request.attributes)?;
+        check_hsm_creation_dates(
+            kms,
+            "Create",
+            uid_str,
+            request.attributes.activation_date,
+            request.attributes.deactivation_date,
+        )
+        .await?;
+    } else if let Some(rotate_name) = &request.attributes.rotate_name {
+        if rotate_name.value() != Some(uid_str) {
             return Err(KmsError::InvalidRequest(format!(
                 "Create: rotate_name ('{rotate_name}') must equal the key's unique_identifier \
                  ('{uid_str}') — set the key ID to the keyset name at creation time"
             )));
         }
-        // Initialise keyset metadata for SQL keys: generation 0, the current (only) member.
-        if !ObjectHandle::from(uid_str).is_hsm() {
-            attributes.rotate_generation = Some(0);
-            attributes.rotate_latest = Some(true);
-        }
+        // Initialise keyset metadata: generation 0, the current (only) member.
+        attributes.rotate_generation = Some(0);
+        attributes.rotate_latest = Some(true);
     }
 
     let object_type = object.object_type();
@@ -163,7 +186,7 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
             &creator_domain,
         )
         .await?;
-    info!(
+    debug!(
         uid = uid,
         user = owner.as_str(),
         "Created Object of type {:?}",

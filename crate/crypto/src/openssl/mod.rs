@@ -1,4 +1,6 @@
 mod certificate;
+pub mod cmc;
+pub mod cms;
 pub(crate) mod cms_ffi;
 pub mod crl;
 pub mod csr_attrs;
@@ -9,6 +11,8 @@ pub mod oid;
 mod private_key;
 mod public_key;
 pub mod scep_cms;
+pub mod tsa;
+pub(crate) mod tsa_ffi;
 pub mod x509_extensions;
 
 pub use certificate::{

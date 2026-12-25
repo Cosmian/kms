@@ -35,10 +35,8 @@ cosmian_kmip = { workspace = true }
 cosmian_kms_client = { workspace = true }
 cosmian_logger = { workspace = true }
 futures = { workspace = true }
-hex = { workspace = true }
 
 # Duration parsing
-humantime = { workspace = true }
 k8s-openapi = { workspace = true, features = ["v1_32"] }
 # Kubernetes
 kube = { workspace = true, features = ["runtime", "derive", "ws"] }
@@ -55,13 +53,13 @@ serde-saphyr = { workspace = true }
 # Errors / logging
 thiserror = { workspace = true }
 
-# Hashing (detect secret changes)
-sha2 = { workspace = true }
-
 # Async
 time = { workspace = true, features = ["formatting"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 tracing = { workspace = true }
+
+[dev-dependencies]
+test_kms_server = { workspace = true }
 
 # rustls is kept as a direct dep to force the ring backend; machete treats it as unused
 [package.metadata.cargo-machete]

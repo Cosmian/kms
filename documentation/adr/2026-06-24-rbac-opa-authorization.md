@@ -249,7 +249,7 @@ logical async task and survives `.await` migration safely.
 - **IMP-004**: `enforce_create_permission` explicitly preserves KMS-native CryptoOfficer
   access (`crypto_officer.users` list) for the `Create` right even when OPA is active,
   so split-key ceremony participants retain their ability to create key shares.
-- **IMP-005 Success criteria**: All 15 OPA test vectors in `test_data/vectors/opa/` pass,
+- **IMP-005 Success criteria**: All 15 OPA test vectors in `test_vectors/opa/` pass,
   covering all five roles × disabled/exclusive/enforcing modes × allow and deny paths.
 
 ## References
@@ -259,7 +259,7 @@ logical async task and survives `.await` migration safely.
 - **REF-003**: [`crate/server/src/middlewares/jwt/jwt_token_auth.rs`](../../crate/server/src/middlewares/jwt/jwt_token_auth.rs) — JWT domain/roles extraction into `AuthenticatedUser`
 - **REF-004**: [`crate/server/src/middlewares/auth_verifier/token.rs`](../../crate/server/src/middlewares/auth_verifier/token.rs) — Auth Verifier JWT domain/roles extraction
 - **REF-005**: [`crate/server/src/core/retrieve_object_utils.rs`](../../crate/server/src/core/retrieve_object_utils.rs) — `user_has_permission()` integration point
-- **REF-006**: [`test_data/vectors/opa/`](../../test_data/vectors/opa/) — integration test vectors (15 total)
+- **REF-006**: [`test_vectors/opa/`](../../test_vectors/opa/) — integration test vectors (15 total)
 - **REF-007**: FIPS 140-3 §7.4 — CryptoOfficer and User mandatory module roles
 - **REF-008**: NIST SP 800-57 Part 2 §4.3 — Key management role definitions
 - **REF-009**: ANSI/INCITS 359-2004 §4.2 — Hierarchical + Constrained RBAC

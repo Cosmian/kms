@@ -352,8 +352,8 @@ async fn operator_retains_administrative_control() -> KResult<()> {
     // them, no operator could monitor, revoke, destroy, or export XKS keys, because the
     // authorization model grants nothing to non-owners without an explicit grant.
     //
-    // This is the identity that a designated Crypto Officer must hold a real credential
-    // for (TLS certificate CN / OIDC subject matching `default_username`) in order to
+    // This is the identity (the API token acting as `default_username`; a TLS certificate CN
+    // or JWT subject equal to it is refused) that a designated Crypto Officer must hold in order to
     // monitor and manage the lifecycle of XKS keys — AWS never triggers any of this itself
     // (the XKS proxy spec has no list/rotate/delete endpoint), so it must be reachable
     // through the normal `ckms`/Web UI surface. See `README.md` and
@@ -434,10 +434,7 @@ async fn xks_identity_cannot_perform_administrative_operations() -> KResult<()> 
         .get(
             Get {
                 unique_identifier: Some(UniqueIdentifier::TextString(key_id.to_owned())),
-                key_format_type: None,
-                key_wrap_type: None,
-                key_compression_type: None,
-                key_wrapping_specification: None,
+                ..Default::default()
             },
             &xks_service_user,
         )
@@ -627,6 +624,39 @@ async fn legacy_key_owned_by_previous_default_user_is_migrated_to_reserved_ident
         STANDARD.decode(dec.plaintext).expect("valid base64"),
         b"data"
     );
+
+    // The migration ran once: an object tagged `aws-xks` afterwards is not re-granted.
+    let later_key_id = "tagged-after-migration";
+    let mut later_attributes = Attributes {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+        cryptographic_length: Some(256),
+        cryptographic_usage_mask: Some(
+            CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+        ),
+        key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+        object_type: Some(ObjectType::SymmetricKey),
+        unique_identifier: Some(UniqueIdentifier::TextString(later_key_id.to_owned())),
+        ..Attributes::default()
+    };
+    later_attributes.set_tags(&kms.params.vendor_identification, ["aws-xks"])?;
+    kms.create(
+        Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes: later_attributes,
+            protection_storage_masks: None,
+        },
+        &previous_default_user,
+    )
+    .await?;
+    migrate_aws_xks_key_access(&kms).await?;
+    let later_ops = kms
+        .database
+        .list_user_operations_on_object(later_key_id, &xks_service_user, false)
+        .await?;
+    assert!(
+        later_ops.is_empty(),
+        "the one-shot migration must not grant keys tagged after it ran: {later_ops:?}"
+    );
     Ok(())
 }
 
@@ -648,5 +678,95 @@ async fn encrypt_decrypt_round_trip_with_aad() -> KResult<()> {
     let dec = decrypt_inner(http_req(), dec_req, key_id.to_owned(), &kms).await?;
 
     assert_eq!(STANDARD.decode(dec.plaintext).unwrap(), plaintext);
+    Ok(())
+}
+
+/// Issue #1363: a disabled XKS key is reported `DISABLED`, refused by encrypt and decrypt with
+/// `InvalidStateException`, and works again once enabled.
+#[tokio::test]
+async fn disabled_key_is_refused_with_invalid_state_and_works_after_enable() -> KResult<()> {
+    use super::error::{XksErrorName, kms_error_to_xks_reply};
+    use crate::core::operations::disable_key::{KeyDisableRequest, set_keys_disabled};
+
+    let kms = test_kms().await?;
+    let key_id = "xks-key-disabled";
+    provision_xks_key(&kms, key_id, "arn:aws:iam::1:role/Creator").await?;
+    let enc = encrypt_inner(
+        http_req(),
+        encrypt_request("arn:aws:iam::1:role/Alice", b"before"),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await?;
+
+    let officer = UserId::from(kms.params.default_username.as_str());
+    let toggle = |disabled| {
+        set_keys_disabled(
+            &kms,
+            KeyDisableRequest {
+                unique_identifier: Some(key_id.to_owned()),
+                tags: None,
+            },
+            disabled,
+            &officer,
+        )
+    };
+    toggle(true).await?;
+
+    let md = get_key_metadata_inner(
+        http_req(),
+        metadata_request("arn:aws:iam::1:role/Stranger", "GetKeyMetadata"),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await
+    .expect("metadata of a disabled key");
+    assert_eq!(md.keyStatus, "DISABLED");
+
+    let refused = encrypt_inner(
+        http_req(),
+        encrypt_request("arn:aws:iam::1:role/Alice", b"after"),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await
+    .err()
+    .expect("a disabled key must not encrypt");
+    assert!(matches!(
+        kms_error_to_xks_reply(refused, "Encrypt").errorName,
+        XksErrorName::InvalidState
+    ));
+    let refused = decrypt_inner(
+        http_req(),
+        decrypt_request("arn:aws:iam::1:role/Bob", &enc),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await
+    .err()
+    .expect("a disabled key must not decrypt");
+    assert!(matches!(
+        kms_error_to_xks_reply(refused, "Decrypt").errorName,
+        XksErrorName::InvalidState
+    ));
+
+    toggle(false).await?;
+    let md = get_key_metadata_inner(
+        http_req(),
+        metadata_request("arn:aws:iam::1:role/Stranger", "GetKeyMetadata"),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await
+    .expect("metadata");
+    assert_eq!(md.keyStatus, "ENABLED");
+    let dec = decrypt_inner(
+        http_req(),
+        decrypt_request("arn:aws:iam::1:role/Bob", &enc),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await?;
+    assert_eq!(STANDARD.decode(dec.plaintext).unwrap(), b"before");
     Ok(())
 }

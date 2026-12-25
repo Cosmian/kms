@@ -18,7 +18,7 @@ Implement a new REST endpoint following the full synchronization rule 4.2 for th
 Gather from the user (or infer from context):
 
 - HTTP method: GET / POST / PUT / PATCH / DELETE
-- Path: `/api/v1/...`
+- Path: a top-level scope like the existing ones (`/health`, `/access/...`, `/v1/crypto`)
 - Authentication required: yes/no, which auth method (JWT, mTLS, API token, none)
 - Request body schema (if POST/PUT/PATCH)
 - Response schema
@@ -78,33 +78,51 @@ pub mod my_module;
 
 In `crate/server/src/start_kms_server.rs`, find the correct `App` configuration block and add the scope.
 
-**Critical: Actix-web middleware is applied in LIFO order** (last `.wrap()` runs first on request). The standard stack is:
+**Critical: Actix-web middleware is applied in LIFO order** (last `.wrap()` runs first on incoming requests). Scopes that use the standard KMS native auth stack wire it via `wrap_native_auth` (which registers `ensure_auth_middleware` innermost, then `SessionAuth`, `api_token_middleware`, `AuthVerifier`, `jwt_auth_middleware`, `from_fn(tls_auth_fn)`, and `vault_token_optional_middleware` outermost among auth extractors), wrapped outside by `AuditMiddleware` and CORS:
 
 ```rust
-web::scope("/api/v1/my-endpoint")
-    .service(web::resource("").route(web::post().to(my_module::my_handler)))
-    .wrap(EnsureAuth::new(auth_is_configured))
-    // auth extractors added last (run first):
-    .wrap(Condition::new(use_api_token_auth, ApiTokenAuth::default()))
-    .wrap(Condition::new(use_cert_auth, SslAuth::default()))
-    .wrap(Condition::new(use_jwt_auth, JwtAuth::new(...)))
-    .wrap(Cors::default())  // outermost — handles preflight
+let my_scope = wrap_native_auth(
+    web::scope("/my-endpoint"),
+    ensure_auth_middleware(kms_server_for_http.clone(), use_any_auth),
+    &native_auth,
+)
+.wrap(AuditMiddleware::new(
+    kms_server_for_http.audit_store.clone(),
+    kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
+    kms_server_for_http.params.audit_failure_mode.clone(),
+    kms_server_for_http.params.audit_fail_closed(),
+))
+.wrap(allowed_origins_cors(
+    &kms_server_for_http.params.cors_allowed_origins,
+))
+.service(my_module::my_handler);
+app = app.service(my_scope);
 ```
 
-For **public endpoints** (no auth required), omit the auth middleware chain and `EnsureAuth`.
+For **public endpoints** (no auth required), omit `wrap_native_auth` and `ensure_auth_middleware`.
 
-For **enterprise routes** (cloud providers) that use mTLS only, see `azure_ekm` scope for the pattern.
+For **enterprise routes** (cloud providers) that use mTLS only, follow `azure_ekm::scope` (`crate/server/src/routes/azure_ekm/mod.rs`), registered in `start_kms_server.rs` with `use_cert_auth`.
 
-If the endpoint is non-FIPS-only, wrap the entire registration:
+If the endpoint is non-FIPS-only, gate a registration function, never a block (`AGENTS.md` §4): two functions with opposite `#[cfg]`, called unconditionally:
 
 ```rust
 #[cfg(feature = "non-fips")]
+fn register_my_endpoint<T>(app: App<T>, /* scope inputs */) -> App<T>
+where
+    T: ServiceFactory<ServiceRequest, Config = (), Error = actix_web::Error, InitError = ()>,
 {
-    app = app.service(
-        web::scope("/api/v1/my-endpoint")
-            // ...
-    );
+    app.service(web::scope("/my-endpoint") /* ... */)
 }
+
+#[cfg(not(feature = "non-fips"))]
+fn register_my_endpoint<T>(app: App<T>, /* scope inputs */) -> App<T>
+where
+    T: ServiceFactory<ServiceRequest, Config = (), Error = actix_web::Error, InitError = ()>,
+{
+    app
+}
+
+app = register_my_endpoint(app, /* ... */);
 ```
 
 ## Step 5 — Update openapi.yaml
@@ -113,7 +131,7 @@ In `crate/server/documentation/openapi.yaml`, add the path:
 
 ```yaml
 paths:
-  /api/v1/my-endpoint:
+  /my-endpoint:
     post:
       summary: Short description
       operationId: myEndpoint
@@ -137,7 +155,7 @@ paths:
         '403':
           description: Forbidden
       security:
-        - BearerAuth: []   # or ApiKeyAuth, or []
+        - bearerAuth: []   # or mtls, uiSession (components.securitySchemes), or []
 
 components:
   schemas:
@@ -191,7 +209,7 @@ mod tests {
 - [ ] Handler implemented in `crate/server/src/routes/<module>/`
 - [ ] `crate/server/src/routes/mod.rs` — `pub mod <module>;` declared
 - [ ] `crate/server/src/start_kms_server.rs` — scope registered with correct LIFO middleware stack
-- [ ] Non-FIPS route wrapped in `#[cfg(feature = "non-fips")] { ... }` if applicable
+- [ ] Non-FIPS route registered through a pair of functions with opposite `#[cfg]` (no `#[cfg] { ... }` block) if applicable
 - [ ] `crate/server/documentation/openapi.yaml` — path, schemas, security tags added
 - [ ] `cargo test -p test_kms_server openapi_validation` passes
 - [ ] Handler tests written (success + auth failure paths)

@@ -1,6 +1,7 @@
 use std::{
     io::{self, ErrorKind, Read, Write},
     net::{TcpListener, TcpStream},
+    path::Path,
     sync::{
         Arc, RwLock,
         atomic::{AtomicUsize, Ordering},
@@ -10,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use cosmian_kms_access::audit::{AuditResult, audit_now};
 use cosmian_logger::{debug, error, info, trace, warn};
 use openssl::ssl::{SslAcceptor, SslStream, SslVerifyMode};
 use tokio::{
@@ -22,7 +24,10 @@ use crate::{
     core::KMS,
     error::KmsError,
     kms_bail,
-    middlewares::{UserId, user_from_client_certificate, verified_issuers},
+    middlewares::{
+        BatchItemAuditContext, UserId, enqueue_socket_events, names_reserved_identity,
+        user_from_client_certificate, verified_issuers,
+    },
     result::{KResult, KResultHelper},
     tls_config::{TlsConfig, configure_client_cert_verification, create_base_openssl_acceptor},
 };
@@ -36,10 +41,12 @@ const SOCKET_IO_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_SOCKET_CONNECTIONS: usize = 1024;
 /// Maximum TTLV request body size, same as the HTTP payload limit.
 const MAX_SOCKET_REQUEST_BODY: usize = 64 * 1024 * 1024;
-/// Process-wide budget of request bytes held at once, from body allocation until the response
-/// is sent. The per-request limit alone allows `MAX_SOCKET_CONNECTIONS` × 64 MiB = 64 GiB; a
-/// request that does not fit in the remaining budget is refused and its connection closed.
+/// Process-wide budget of request bytes held at once, from receipt until the response is sent.
+/// The per-request limit alone allows `MAX_SOCKET_CONNECTIONS` × 64 MiB = 64 GiB; a request
+/// whose next bytes do not fit in the remaining budget is refused and its connection closed.
 const MAX_SOCKET_INFLIGHT_BYTES: usize = 256 * 1024 * 1024;
+/// Minimum growth of a request buffer; its budget reservation grows with the bytes received.
+const SOCKET_READ_CHUNK: usize = 64 * 1024;
 
 /// Releases a connection slot when the client thread ends, even on panic.
 struct ConnectionSlot(Arc<AtomicUsize>);
@@ -66,8 +73,12 @@ pub struct SocketServerParams<'a> {
     pub server_chain_pem: Option<&'a [u8]>,
     /// Client CA certificate (PEM format, X509)
     pub client_ca_cert_pem: &'a [u8],
+    /// Hashed directory of CRLs used to reject revoked client certificates (fail-closed)
+    pub clients_crl_dir: Option<&'a Path>,
     /// Configured cipher suites to use for TLS connections (OpenSSL cipher string format)
     pub cipher_suites: Option<&'a String>,
+    /// Configured TLS key-exchange groups (OpenSSL groups list format)
+    pub groups: Option<&'a String>,
 }
 
 impl<'a> TryFrom<&'a ServerParams> for SocketServerParams<'a> {
@@ -90,7 +101,9 @@ impl<'a> TryFrom<&'a ServerParams> for SocketServerParams<'a> {
             #[cfg(feature = "non-fips")]
             p12: tls_params.p12.as_ref(),
             client_ca_cert_pem,
+            clients_crl_dir: tls_params.clients_crl_dir.as_deref(),
             cipher_suites: tls_params.cipher_suites.as_ref(),
+            groups: tls_params.groups.as_ref(),
             server_cert_pem: &tls_params.server_cert_pem,
             server_key_pem: &tls_params.server_key_pem,
             server_chain_pem: tls_params.server_chain_pem.as_deref(),
@@ -144,7 +157,7 @@ impl SocketServer {
         command_receiver: mpsc::Receiver<KResult<()>>,
     ) -> KResult<()>
     where
-        F: Fn(&str, &[u8], Arc<KMS>) -> Vec<u8> + Send + Sync + 'static,
+        F: Fn(&str, Option<&str>, &[u8], Arc<KMS>) -> Vec<u8> + Send + Sync + 'static,
     {
         let addr = format!("{}:{}", self.host, self.port);
         let server_config = self.server_config.clone();
@@ -188,7 +201,7 @@ impl SocketServer {
         pre_bound_listener: Option<TcpListener>,
     ) -> KResult<JoinHandle<()>>
     where
-        F: Fn(&str, &[u8], Arc<KMS>) -> Vec<u8> + Send + Sync + 'static,
+        F: Fn(&str, Option<&str>, &[u8], Arc<KMS>) -> Vec<u8> + Send + Sync + 'static,
     {
         let addr = format!("{}:{}", self.host, self.port);
         let server_config = self.server_config.clone();
@@ -226,7 +239,7 @@ impl SocketServer {
         pre_bound_listener: Option<TcpListener>,
     ) -> Result<(), KmsError>
     where
-        F: Fn(&str, &[u8], Arc<KMS>) -> Vec<u8> + Send + Sync + 'static,
+        F: Fn(&str, Option<&str>, &[u8], Arc<KMS>) -> Vec<u8> + Send + Sync + 'static,
     {
         // Use the pre-bound listener when given (eliminates the TOCTOU race between
         // probing a free port and re-binding it later); otherwise bind fresh by address.
@@ -457,7 +470,7 @@ fn accept_tls<'a>(
 fn handle_client(
     kms_server: &Arc<KMS>,
     server_config: &Arc<SslAcceptor>,
-    handler: &Arc<impl Fn(&str, &[u8], Arc<KMS>) -> Vec<u8> + Send + Sync>,
+    handler: &Arc<impl Fn(&str, Option<&str>, &[u8], Arc<KMS>) -> Vec<u8> + Send + Sync>,
     inflight_bytes: &Arc<Semaphore>,
     stream: &mut TcpStream,
 ) -> KResult<()> {
@@ -467,17 +480,44 @@ fn handle_client(
         .map_or_else(|_| "[N/A]".to_owned(), |sa| sa.to_string());
     debug!("socket server: client connected from {}", peer_addr);
 
+    let client_ip = stream.peer_addr().ok().map(|sa| sa.ip().to_string());
     let mut tls_stream = accept_tls(server_config, stream, SOCKET_HANDSHAKE_TIMEOUT)?;
 
     loop {
         let Some((request, permit)) = read_request(&mut tls_stream, inflight_bytes)? else {
             break;
         };
-        let username = client_username(&tls_stream)?;
+        let username = match client_username(&tls_stream).and_then(|username| {
+            reject_default_username_collision(&username, &kms_server.params.default_username)?;
+            Ok(username)
+        }) {
+            Ok(username) => username,
+            Err(e) => {
+                let _audited = enqueue_socket_events(
+                    kms_server,
+                    None,
+                    client_ip.as_deref(),
+                    audit_now(),
+                    Instant::now(),
+                    vec![BatchItemAuditContext {
+                        operation: "RequestMessage".to_owned(),
+                        object_uid: None,
+                        algorithm: None,
+                        result: Some(AuditResult::Failure("authentication failed".to_owned())),
+                    }],
+                );
+                return Err(e);
+            }
+        };
         debug!("socket server: received request ({} bytes)", request.len());
 
         // Process the request
-        let response = handler(username.as_str(), &request, kms_server.clone());
+        let response = handler(
+            username.as_str(),
+            client_ip.as_deref(),
+            &request,
+            kms_server.clone(),
+        );
         // Return the request bytes to the budget before the (client-paced) response write.
         drop(request);
         drop(permit);
@@ -501,9 +541,9 @@ fn handle_client(
 /// Read one TTLV message (8-byte header followed by its body).
 ///
 /// Returns `Ok(None)` when the client closed the connection or stayed idle past
-/// [`SOCKET_IO_TIMEOUT`]. The declared length is checked, and reserved in the process-wide
-/// `inflight_bytes` budget, before allocating the body; the returned permit holds the
-/// reservation.
+/// [`SOCKET_IO_TIMEOUT`]. The declared length is checked before reading; the body buffer and its
+/// reservation in the process-wide `inflight_bytes` budget grow with the bytes received; the
+/// returned permit holds the reservation.
 fn read_request(
     stream: &mut impl Read,
     inflight_bytes: &Arc<Semaphore>,
@@ -532,25 +572,10 @@ fn read_request(
         )));
     }
     let size = 8 + length;
-    let permit = inflight_bytes
-        .clone()
-        .try_acquire_many_owned(
-            u32::try_from(size).context("socket server: failed to convert request size")?,
-        )
-        .map_err(|e| {
-            KmsError::ServerError(format!(
-                "socket server: cannot accept a {size}-byte request, the \
-                 {MAX_SOCKET_INFLIGHT_BYTES}-byte in-flight request budget is exhausted ({e}); \
-                 closing the connection"
-            ))
-        })?;
-
-    // Read the rest of the request directly into a single contiguous buffer
-    let mut request = vec![0_u8; size];
-    request
-        .get_mut(..8)
-        .context("socket server: failed to get header slice")?
-        .copy_from_slice(&header);
+    // Reserve as bytes arrive, not the declared length: a client announcing 64 MiB and
+    // trickling its body holds only what it sent (at most twice, plus one chunk).
+    let mut permit = reserve_inflight(inflight_bytes, 8, size)?;
+    let mut request = header.to_vec();
     // The body must arrive within about one `SOCKET_IO_TIMEOUT` (the deadline is checked
     // between reads, so a stalled read can add one more): a per-read timeout alone would let
     // a client trickle bytes and hold its budget reservation indefinitely.
@@ -561,6 +586,14 @@ fn read_request(
             kms_bail!(KmsError::ServerError(
                 "socket server: request body not received within the I/O timeout".to_owned()
             ));
+        }
+        if received == request.len() {
+            let grow = size
+                .saturating_sub(received)
+                .min(received.max(SOCKET_READ_CHUNK));
+            permit.merge(reserve_inflight(inflight_bytes, grow, size)?);
+            request.reserve_exact(grow);
+            request.resize(received.saturating_add(grow), 0);
         }
         let buffer = request
             .get_mut(received..)
@@ -580,6 +613,26 @@ fn read_request(
     Ok(Some((request, permit)))
 }
 
+/// Reserve `bytes` more of the in-flight budget for a request of `size` bytes.
+fn reserve_inflight(
+    inflight_bytes: &Arc<Semaphore>,
+    bytes: usize,
+    size: usize,
+) -> KResult<OwnedSemaphorePermit> {
+    inflight_bytes
+        .clone()
+        .try_acquire_many_owned(
+            u32::try_from(bytes).context("socket server: failed to convert request size")?,
+        )
+        .map_err(|e| {
+            KmsError::ServerError(format!(
+                "socket server: cannot accept a {size}-byte request, the \
+                 {MAX_SOCKET_INFLIGHT_BYTES}-byte in-flight request budget is exhausted ({e}); \
+                 closing the connection"
+            ))
+        })
+}
+
 /// Extract the username from the client certificate, with the same checks as HTTP mTLS.
 fn client_username<S>(tls_stream: &SslStream<S>) -> KResult<UserId> {
     let client_certificate = tls_stream.ssl().peer_certificate().ok_or_else(|| {
@@ -594,6 +647,17 @@ fn client_username<S>(tls_stream: &SslStream<S>) -> KResult<UserId> {
     )
 }
 
+/// The socket server does not go through `ensure_auth_middleware`: refuse a client certificate
+/// whose CN equals `default_username`, as the HTTP mTLS path does.
+fn reject_default_username_collision(username: &UserId, default_username: &str) -> KResult<()> {
+    if names_reserved_identity(username.as_str(), default_username) {
+        return Err(KmsError::Unauthorized(
+            "socket server: external identity collides with the KMS default_username".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 // Client Certificate Authentication
 // Build an OpenSSL SslAcceptor supporting client cert auth
 pub(crate) fn create_openssl_acceptor(server_config: &SocketServerParams) -> KResult<SslAcceptor> {
@@ -604,6 +668,7 @@ pub(crate) fn create_openssl_acceptor(server_config: &SocketServerParams) -> KRe
         #[cfg(feature = "non-fips")]
         p12: server_config.p12,
         cipher_suites: server_config.cipher_suites.map(std::string::String::as_str),
+        groups: server_config.groups.map(std::string::String::as_str),
         server_cert_pem: server_config.server_cert_pem,
         server_key_pem: server_config.server_key_pem,
         server_chain_pem: server_config.server_chain_pem,
@@ -617,6 +682,7 @@ pub(crate) fn create_openssl_acceptor(server_config: &SocketServerParams) -> KRe
         &mut builder,
         server_config.client_ca_cert_pem,
         "socket server",
+        server_config.clients_crl_dir,
     )?;
     // The socket server authenticates exclusively via mTLS: abort the handshake
     // when the client sends no certificate (the shared helper only sets PEER).
@@ -637,9 +703,10 @@ mod tests {
     use std::{
         error::Error,
         fs,
-        io::{self, Write},
+        io::{self, ErrorKind, Read, Write},
         net::{TcpListener, TcpStream},
-        sync::Arc,
+        path::Path,
+        sync::{Arc, mpsc},
         thread,
         time::{Duration, Instant},
     };
@@ -661,16 +728,21 @@ mod tests {
     use super::{
         DeadlineStream, MAX_SOCKET_INFLIGHT_BYTES, MAX_SOCKET_REQUEST_BODY,
         SOCKET_HANDSHAKE_TIMEOUT, SocketServerParams, accept_tls, client_username,
-        create_openssl_acceptor, read_request,
+        create_openssl_acceptor, read_request, reject_default_username_collision,
     };
-    use crate::routes::{aws_xks::AWS_XKS_SERVICE_USER, enrollment::ENROLLMENT_SERVICE_USER};
+    use crate::{
+        middlewares::UserId,
+        routes::{aws_xks::AWS_XKS_SERVICE_USER, enrollment::ENROLLMENT_SERVICE_USER},
+        tls_config::tests::{OWNER, USER, write_crl},
+    };
 
     type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
     const CERTS: &str = "../../test_data/certificates/client_server";
 
-    /// The socket server TLS acceptor configured with the test server certificate and client CA.
-    fn test_acceptor() -> TestResult<SslAcceptor> {
+    /// The socket server TLS acceptor configured with the test server certificate and client CA,
+    /// checking client certificates against the CRLs in `crl_dir` when set.
+    fn test_acceptor(crl_dir: Option<&Path>) -> TestResult<SslAcceptor> {
         let cert = fs::read(format!("{CERTS}/server/kmserver.acme.com.crt"))?;
         let key = PKey::private_key_from_pem(&fs::read(format!(
             "{CERTS}/server/kmserver.acme.com.key"
@@ -686,18 +758,21 @@ mod tests {
             server_key_pem: &key,
             server_chain_pem: None,
             client_ca_cert_pem: &ca,
+            clients_crl_dir: crl_dir,
             cipher_suites: None,
+            groups: None,
         };
         Ok(create_openssl_acceptor(&params)?)
     }
 
-    /// Run one server-side TLS handshake against a client built by `client_setup` and return
-    /// `on_accept` applied to the accepted server stream (`None` when the server refused it).
+    /// Run one server-side TLS handshake with `acceptor` against a client built by
+    /// `client_setup` and return `on_accept` applied to the accepted server stream (`None`
+    /// when the server refused it).
     fn serve_one<T: Send + 'static>(
+        acceptor: SslAcceptor,
         client_setup: impl FnOnce(&mut SslConnectorBuilder) -> TestResult,
         on_accept: impl FnOnce(&SslStream<DeadlineStream<'_>>) -> T + Send + 'static,
     ) -> TestResult<Option<T>> {
-        let acceptor = test_acceptor()?;
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
         let server = thread::spawn(move || -> io::Result<Option<T>> {
@@ -717,11 +792,13 @@ mod tests {
         Ok(server.join().map_err(|_e| "server thread panicked")??)
     }
 
-    /// Run one server-side TLS handshake and return whether the *server* accepted it.
+    /// Run one server-side TLS handshake with `acceptor` and return whether the *server*
+    /// accepted it.
     fn server_accepts(
+        acceptor: SslAcceptor,
         client_setup: impl FnOnce(&mut SslConnectorBuilder) -> TestResult,
     ) -> TestResult<bool> {
-        Ok(serve_one(client_setup, |_| ())?.is_some())
+        Ok(serve_one(acceptor, client_setup, |_| ())?.is_some())
     }
 
     /// A client certificate for `cn`, issued by the trusted test client CA.
@@ -750,6 +827,7 @@ mod tests {
         let cert = client_certificate(cn, key)?;
         let key = key.clone();
         Ok(serve_one(
+            test_acceptor(None)?,
             move |b| {
                 b.set_certificate(&cert)?;
                 b.set_private_key(&key)?;
@@ -785,8 +863,21 @@ mod tests {
     }
 
     #[test]
+    fn client_cn_equal_to_default_username_is_rejected() -> TestResult {
+        let key = PKey::private_key_from_pem(&fs::read(format!(
+            "{CERTS}/user/user.client.acme.com.key"
+        ))?)?;
+        let cn = socket_username("Admin", &key)??;
+        if reject_default_username_collision(&UserId::from(cn.as_str()), "admin").is_ok() {
+            return Err(format!("CN {cn} was accepted as the default username").into());
+        }
+        reject_default_username_collision(&UserId::from("alice@example.com"), "admin")?;
+        Ok(())
+    }
+
+    #[test]
     fn handshake_fails_without_client_certificate() -> TestResult {
-        if server_accepts(|_| Ok(()))? {
+        if server_accepts(test_acceptor(None)?, |_| Ok(()))? {
             return Err("server accepted a handshake without a client certificate".into());
         }
         Ok(())
@@ -794,7 +885,7 @@ mod tests {
 
     #[test]
     fn handshake_succeeds_with_valid_client_certificate() -> TestResult {
-        let accepted = server_accepts(|b| {
+        let accepted = server_accepts(test_acceptor(None)?, |b| {
             let cert =
                 X509::from_pem(&fs::read(format!("{CERTS}/user/user.client.acme.com.crt"))?)?;
             b.set_certificate(&cert)?;
@@ -810,6 +901,37 @@ mod tests {
         Ok(())
     }
 
+    /// The socket server rejects a client whose certificate its issuer's CRL revokes, and
+    /// (fail-closed) every client while the issuer has no CRL.
+    #[test]
+    fn revoked_client_certificate_is_rejected() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let present = |client: &'static str| {
+            move |b: &mut SslConnectorBuilder| -> TestResult {
+                b.set_certificate_file(format!("{CERTS}/{client}.crt"), SslFiletype::PEM)?;
+                b.set_private_key_file(format!("{CERTS}/{client}.key"), SslFiletype::PEM)?;
+                Ok(())
+            }
+        };
+
+        let accepts = |client: &'static str| -> TestResult<bool> {
+            server_accepts(test_acceptor(Some(dir.path()))?, present(client))
+        };
+
+        if accepts(OWNER)? {
+            return Err("accepted a client while the issuer has no CRL".into());
+        }
+
+        write_crl(dir.path(), 0, &[USER], 1)?;
+        if accepts(USER)? {
+            return Err("accepted a client whose certificate the CRL revokes".into());
+        }
+        if !accepts(OWNER)? {
+            return Err("rejected a client the CRL does not revoke".into());
+        }
+        Ok(())
+    }
+
     /// A client trickling its `ClientHello` faster than any per-`recv` timeout is still cut off
     /// at the handshake deadline, so it cannot hold a connection slot indefinitely.
     #[test]
@@ -818,7 +940,7 @@ mod tests {
         const TRICKLE_INTERVAL: Duration = Duration::from_millis(50);
         const CLIENT_GIVE_UP: Duration = Duration::from_secs(4);
 
-        let acceptor = test_acceptor()?;
+        let acceptor = test_acceptor(None)?;
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
         let server = thread::spawn(move || -> io::Result<(bool, Duration)> {
@@ -912,6 +1034,76 @@ mod tests {
         drop(held);
         if read_request(&mut io::Cursor::new(message), &budget)?.is_none() {
             return Err("the budget was not released after the response".into());
+        }
+        Ok(())
+    }
+
+    /// Serves `prefix`, then signals `started` and blocks until `release`, like a client that
+    /// announced a large frame and stopped sending.
+    struct StalledClient {
+        prefix: io::Cursor<Vec<u8>>,
+        started: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+
+    impl Read for StalledClient {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let read = self.prefix.read(buf)?;
+            if read > 0 {
+                return Ok(read);
+            }
+            let _signalled = self.started.send(());
+            let _released = self.release.recv();
+            Err(io::Error::from(ErrorKind::TimedOut))
+        }
+    }
+
+    /// Clients announcing maximum-size frames and sending almost nothing hold only the bytes
+    /// they sent, so they cannot exhaust the in-flight budget for the other clients.
+    #[test]
+    fn slow_frames_cannot_exhaust_the_inflight_budget() -> TestResult {
+        let budget = budget();
+        let (started_tx, started_rx) = mpsc::channel();
+        let clients = MAX_SOCKET_INFLIGHT_BYTES / MAX_SOCKET_REQUEST_BODY;
+        let mut release_txs = Vec::new();
+        let mut threads = Vec::new();
+        for _ in 0..clients {
+            let (release_tx, release_rx) = mpsc::channel();
+            release_txs.push(release_tx);
+            let mut prefix = ttlv_header(u32::try_from(MAX_SOCKET_REQUEST_BODY)?);
+            prefix.extend_from_slice(&[0; 1024]);
+            let mut client = StalledClient {
+                prefix: io::Cursor::new(prefix),
+                started: started_tx.clone(),
+                release: release_rx,
+            };
+            let budget = budget.clone();
+            threads.push(thread::spawn(move || {
+                read_request(&mut client, &budget).is_err()
+            }));
+        }
+        for _ in 0..clients {
+            started_rx.recv_timeout(Duration::from_secs(10))?;
+        }
+
+        let mut message = ttlv_header(8);
+        message.extend_from_slice(&[7; 8]);
+        if read_request(&mut io::Cursor::new(message.clone()), &budget)?.map(|(request, _)| request)
+            != Some(message)
+        {
+            return Err("a request was refused while slow frames held the budget".into());
+        }
+
+        for release in &release_txs {
+            release.send(())?;
+        }
+        for thread in threads {
+            if !thread.join().map_err(|_e| "client thread panicked")? {
+                return Err("the stalled read did not fail".into());
+            }
+        }
+        if budget.available_permits() != MAX_SOCKET_INFLIGHT_BYTES {
+            return Err("the reservation was not released on read failure".into());
         }
         Ok(())
     }

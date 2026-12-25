@@ -14,13 +14,14 @@ use cosmian_kms_client::{
         requests::import_object_request,
     },
     reexport::cosmian_kms_client_utils::create_utils::{
-        SymmetricAlgorithm, prepare_sym_key_elements,
+        Nist800108cDerivation, SymmetricAlgorithm, nist800_108c_derive_key_request,
+        prepare_sym_key_elements,
     },
 };
 use zeroize::Zeroizing;
 
 use crate::{
-    actions::{console, mac::CHashingAlgorithm},
+    actions::{console, mac::CHashingAlgorithm, shared::utils::parse_hex_string},
     error::{KmsCliError, result::KmsCliResult},
 };
 
@@ -68,14 +69,17 @@ pub struct DeriveKeyAction {
     #[clap(long)]
     pub peer_public_key_id: Option<String>,
 
-    /// The derivation method to use (PBKDF2 or HKDF). Ignored with --x25519
+    /// The derivation method to use: PBKDF2, HKDF or NIST800-108-C. Ignored with --x25519.
+    /// NIST800-108-C (NIST SP 800-108 counter mode) runs inside an HSM: --key-id is the HSM
+    /// master key (`hsm::<model>::<slot>::<id>`), and --counter and --wrapping-key-id are required.
+    /// The derived key is returned wrapped by the distribution key and cannot be used in the KMS
     #[clap(long, short = 'm', default_value = "PBKDF2")]
     pub derivation_method: String,
 
     /// Salt for key derivation (in hex format).
-    /// Required unless --x25519 is used
+    /// Required for PBKDF2 and HKDF (not used with NIST800-108-C or --x25519)
     #[clap(long , short = 's',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e)))]
+        value_parser = parse_hex_string)]
     pub salt: Option<String>,
 
     /// Number of iterations for PBKDF2 derivation
@@ -84,7 +88,7 @@ pub struct DeriveKeyAction {
 
     /// Initialization vector for derivation (in hex format)
     #[clap(long , short = 'v',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e)))]
+        value_parser = parse_hex_string)]
     pub initialization_vector: Option<String>,
 
     /// Digest algorithm for derivation
@@ -95,7 +99,7 @@ pub struct DeriveKeyAction {
     /// Two calls with the same base key, salt, and info produce the same
     /// derived key. Defaults to empty (RFC 5869 permits an empty info).
     #[clap(long , short = 'n',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e)))]
+        value_parser = parse_hex_string)]
     pub info: Option<String>,
 
     /// The algorithm
@@ -114,6 +118,50 @@ pub struct DeriveKeyAction {
     /// Optional unique identifier for the derived key
     #[clap(long)]
     pub derived_key_id: Option<String>,
+
+    /// NIST800-108-C only: the operator counter of the derived key (0 to 4294967295).
+    /// Two derivations with the same master key generation, label, counter, length and
+    /// wrapping key give the same key, so the KMS refuses a second one.
+    #[clap(long)]
+    pub counter: Option<u32>,
+
+    /// NIST800-108-C only: the label of the derived key, UTF-8, at most 64 bytes,
+    /// no NUL byte. Empty by default.
+    #[clap(long)]
+    pub label: Option<String>,
+
+    /// NIST800-108-C only: the distribution key that wraps the derived key, on the same HSM
+    /// slot as the master key (`hsm::<model>::<slot>::<id>`).
+    #[clap(long)]
+    pub wrapping_key_id: Option<String>,
+}
+
+/// The defaults of the CLI flags, so that callers set only what they need.
+impl Default for DeriveKeyAction {
+    fn default() -> Self {
+        Self {
+            key_id: None,
+            password: None,
+            #[cfg(feature = "non-fips")]
+            x25519: false,
+            #[cfg(feature = "non-fips")]
+            private_key_id: None,
+            #[cfg(feature = "non-fips")]
+            peer_public_key_id: None,
+            derivation_method: "PBKDF2".to_owned(),
+            salt: None,
+            iteration_count: 4096,
+            initialization_vector: None,
+            digest_algorithm: CHashingAlgorithm::SHA256,
+            info: None,
+            algorithm: SymmetricAlgorithm::default(),
+            cryptographic_length: 256,
+            derived_key_id: None,
+            counter: None,
+            label: None,
+            wrapping_key_id: None,
+        }
+    }
 }
 
 impl DeriveKeyAction {
@@ -121,6 +169,10 @@ impl DeriveKeyAction {
         #[cfg(feature = "non-fips")]
         if self.x25519 {
             return self.run_x25519(kms_rest_client).await;
+        }
+
+        if self.is_nist800_108c() {
+            return self.run_nist800_108c(kms_rest_client).await;
         }
 
         // Validate that either key_id or password is provided
@@ -177,6 +229,50 @@ impl DeriveKeyAction {
         ))
         .write()?;
 
+        Ok(())
+    }
+
+    fn is_nist800_108c(&self) -> bool {
+        matches!(
+            self.derivation_method.to_uppercase().as_str(),
+            "NIST800-108-C" | "NIST800_108C"
+        )
+    }
+
+    /// Derive inside an HSM (NIST SP 800-108 counter mode). Everything the KDF needs is
+    /// sent as `Label || 0x00 || [counter]_32` derivation data; no salt, iteration count
+    /// or digest is part of this method, so none of them is sent.
+    async fn run_nist800_108c(&self, kms_rest_client: &KmsClient) -> KmsCliResult<()> {
+        let key_id = self.key_id.as_ref().ok_or_else(|| {
+            KmsCliError::Default(
+                "--key-id (the HSM master key) is required with NIST800-108-C".to_owned(),
+            )
+        })?;
+        let counter = self.counter.ok_or_else(|| {
+            KmsCliError::Default("--counter is required with NIST800-108-C".to_owned())
+        })?;
+        let wrapping_key_id = self.wrapping_key_id.as_ref().ok_or_else(|| {
+            KmsCliError::Default("--wrapping-key-id is required with NIST800-108-C".to_owned())
+        })?;
+        let derive_request = nist800_108c_derive_key_request(
+            kms_rest_client.config.vendor_id.as_str(),
+            &Nist800108cDerivation {
+                base_key_id: key_id,
+                counter,
+                label: self.label.as_deref().unwrap_or_default(),
+                wrapping_key_id,
+                length_in_bits: self.cryptographic_length,
+                algorithm: self.algorithm,
+                derived_key_id: self.derived_key_id.as_deref(),
+            },
+        )?;
+        let response = kms_rest_client.derive_key(derive_request).await?;
+
+        console::Stdout::new(&format!(
+            "DeriveKey operation successful. Derived key ID: {}",
+            response.unique_identifier
+        ))
+        .write()?;
         Ok(())
     }
 
@@ -302,10 +398,27 @@ impl DeriveKeyAction {
                 hashing_algorithm: Some(self.digest_algorithm.clone().into()),
                 ..Default::default()
             }),
-            initialization_vector,
-            derivation_data,
-            salt: Some(salt),
+            initialization_vector: initialization_vector.map(Into::into),
+            derivation_data: derivation_data.map(Into::into),
+            salt: Some(salt.into()),
             iteration_count: Some(self.iteration_count),
         })
+    }
+}
+
+#[cfg(test)]
+mod default_tests {
+    use clap::Parser;
+
+    use super::DeriveKeyAction;
+
+    /// `Default` is hand-written: it must keep mirroring the clap `default_value`s.
+    #[test]
+    fn default_matches_clap_defaults() {
+        let parsed = DeriveKeyAction::try_parse_from(["derive-key"]).unwrap();
+        assert_eq!(
+            format!("{parsed:?}"),
+            format!("{:?}", DeriveKeyAction::default())
+        );
     }
 }

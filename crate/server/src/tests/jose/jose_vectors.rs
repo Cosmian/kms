@@ -1,5 +1,5 @@
 //! Data-driven JOSE test runner that loads JSON vector files from
-//! `test_data/vectors/jose/` and exercises the REST crypto endpoints.
+//! `test_vectors/jose/` and exercises the REST crypto endpoints.
 //!
 //! The runner auto-discovers all `.json` files in the vectors directory,
 //! provisions keys via `POST /v1/crypto/keys` (dogfooding the new endpoint),
@@ -20,26 +20,16 @@ use serde_json::{Value, json};
 
 use crate::{result::KResult, tests::test_utils};
 
-/// Returns `true` if this vector requires non-FIPS algorithms (e.g. OKP/EdDSA)
-/// and should be skipped when the `non-fips` feature is not enabled.
+/// Returns `true` if this vector requires a non-FIPS algorithm (X25519 OKP keys) and should be
+/// skipped when the `non-fips` feature is not enabled. `EdDSA` (Ed25519/Ed448) runs in FIPS builds.
 #[cfg(not(feature = "non-fips"))]
 fn is_non_fips_vector(v: &Value) -> bool {
-    let kty = v
+    let crv = v
         .get("key")
-        .and_then(|k| k.get("kty"))
+        .and_then(|k| k.get("crv"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    let alg = v
-        .get("algorithm")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            v.get("key")
-                .and_then(|k| k.get("alg"))
-                .and_then(Value::as_str)
-        })
-        .unwrap_or("");
-    // OKP (Ed25519, X25519) is not FIPS-approved
-    kty == "OKP" || alg == "EdDSA"
+    crv == "X25519"
 }
 
 /// Root directory for JOSE test vectors (relative to workspace root).
@@ -49,7 +39,7 @@ fn vectors_dir() -> PathBuf {
         .expect("parent of server crate")
         .parent()
         .expect("workspace root")
-        .join("test_data/vectors/jose")
+        .join("test_vectors/jose")
 }
 
 /// Discover all `.json` vector files in the vectors directory.

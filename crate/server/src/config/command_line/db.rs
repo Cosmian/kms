@@ -3,10 +3,10 @@ use std::{fmt::Display, path::PathBuf};
 use clap::Args;
 use clap_config_fallback::ConfigArgs;
 use cosmian_kms_server_database::MainDbParams;
-#[cfg(feature = "non-fips")]
-use cosmian_kms_server_database::redis_master_key_from_password;
 use serde::{Deserialize, Serialize};
 use url::Url;
+#[cfg(feature = "non-fips")]
+use zeroize::Zeroizing;
 
 use super::workspace::WorkspaceConfig;
 use crate::{
@@ -50,7 +50,8 @@ fn mask_db_url_password(url: &str) -> String {
 }
 
 /// Supported database backends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
 pub enum DatabaseType {
     Sqlite,
     Postgresql,
@@ -70,20 +71,8 @@ impl DatabaseType {
     ];
 
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Sqlite => "sqlite",
-            Self::Postgresql => "postgresql",
-            Self::Mysql => "mysql",
-            #[cfg(feature = "non-fips")]
-            Self::RedisFindex => "redis-findex",
-        }
-    }
-}
-
-impl Display for DatabaseType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
+    pub fn as_str(self) -> &'static str {
+        self.into()
     }
 }
 
@@ -248,8 +237,8 @@ impl Display for MainDBConfig {
                     f,
                     "redis-findex: {}, password: [****]",
                     self.database_url
-                        .as_ref()
-                        .map_or("[INVALID URL]", |url| url.as_str()),
+                        .as_deref()
+                        .map_or_else(|| "[INVALID URL]".to_owned(), mask_db_url_password),
                 ),
                 unknown => write!(f, "Unknown database type: {unknown}"),
             }?;
@@ -308,10 +297,9 @@ impl MainDBConfig {
                         "redis-master-password",
                         "KMS_REDIS_MASTER_PASSWORD",
                     )?;
-                    // Generate the symmetric key from the master password
-                    let master_key = redis_master_key_from_password(&redis_master_password)
-                        .context("db:init")?;
-                    MainDbParams::RedisFindex(url, master_key)
+                    // The key is derived from the password by the database layer, which holds
+                    // the per-database salt.
+                    MainDbParams::RedisFindex(url, Zeroizing::new(redis_master_password))
                 }
                 unknown => kms_bail!("Unknown database type: {unknown}"),
             });
@@ -501,5 +489,43 @@ mod tests {
             url, masked,
             "Invalid URL must be returned unchanged without panic"
         );
+    }
+
+    /// The Redis URL password never reaches the startup `Debug`/`Display` dumps.
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn redis_url_password_is_masked() {
+        let cfg = MainDBConfig {
+            database_type: Some("redis-findex".to_owned()),
+            database_url: Some("redis://:redis-secret@localhost:6379".to_owned()),
+            ..Default::default()
+        };
+        let dump = format!("{cfg:?}");
+        assert!(!dump.contains("redis-secret"), "{dump}");
+        assert!(dump.contains("redis://:****@localhost:6379"), "{dump}");
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::DatabaseType;
+
+    #[test]
+    fn database_type_names() {
+        for (database_type, name) in [
+            (DatabaseType::Sqlite, "sqlite"),
+            (DatabaseType::Postgresql, "postgresql"),
+            (DatabaseType::Mysql, "mysql"),
+        ] {
+            assert_eq!(database_type.as_str(), name);
+            assert_eq!(database_type.to_string(), name);
+        }
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn redis_findex_name() {
+        assert_eq!(DatabaseType::RedisFindex.as_str(), "redis-findex");
+        assert_eq!(DatabaseType::RedisFindex.to_string(), "redis-findex");
     }
 }

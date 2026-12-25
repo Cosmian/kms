@@ -1,5 +1,7 @@
 # Modify
 
+![ModifyAttribute: read-only and grant checks, then replacement of the value](diagrams/modify_attribute_overview.svg)
+
 ## Specification
 
 This operation requests the server to modify an attribute value associated with a Managed Object. The request contains
@@ -42,12 +44,17 @@ The following attributes are **read-only** for `ModifyAttribute` and SHALL NOT b
 - `CryptographicAlgorithm`, `CryptographicDomainParameters`, `CryptographicLength`, `DigitalSignatureAlgorithm`,
   `NISTKeyType`, `Digest`, `RandomNumberGenerator`, `ProtectionStorageMasks`
 - `CertificateType`, `CertificateLength`, `CertificateAttributes`, `X509CertificateIdentifier`,
-  `X509CertificateSubject`, `X509CertificateIssuer`
+  `X509CertificateSubject`, `X509CertificateIssuer`, and the 24 `Certificate Subject *` / `Certificate Issuer *`
+  attributes (`CertificateSubjectCN` ... `CertificateIssuerDNQualifier`)
 - `InitialDate`, `LastChangeDate`, `OriginalCreationDate`, `ArchiveDate`, `DestroyDate`, `CompromiseDate`,
   `CompromiseOccurrenceDate`, `Fresh`
 - `State` (use Revoke and Destroy to change it)
 - `AlwaysSensitive`, `NeverExtractable`
 - `RotateGeneration`, `RotateDate`, `RotateLatest`
+
+`NISTKeyType` is set at Create/Register only (KMIP 2.1 §4.34); it is never added, modified or deleted afterwards.
+`RotateAutomatic` cannot be added or deleted; it is changed with `SetAttribute` or `ModifyAttribute` (a
+deviation from KMIP 2.1 §4.48).
 
 `Sensitive`, `Extractable`, `UsageLimits`, `CryptographicUsageMask`, `ActivationDate`, `DeactivationDate`, `Link`,
 `LinkType`, `RotateInterval` and `RevocationReason` can be modified only by the object owner or by a user holding an
@@ -113,6 +120,13 @@ current time will automatically transition the object to the **Active** state.
 ```bash
   ckms attributes modify -i my_preactive_key --activation-date 1773571883
 ```
+
+Both `--activation-date` and `--deactivation-date` take Unix time in **seconds** (UTC). Once the deactivation date has
+passed, the object becomes **Deactivated** and can no longer be used to protect data.
+
+Keys stored in an HSM (`hsm::…`) are always **Active** and the HSM keeps no KMIP validity dates: setting, adding or
+modifying an Activation or Deactivation Date on them is refused with `Feature_Not_Supported` instead of being silently
+ignored.
 
 === "Request"
 
@@ -218,7 +232,7 @@ Attempting to modify a read-only attribute such as `State` will return an `Attri
             { "tag": "Operation", "type": "Enumeration", "value": "ModifyAttribute" },
             { "tag": "ResultStatus", "type": "Enumeration", "value": "OperationFailed" },
             { "tag": "ResultReason", "type": "Enumeration", "value": "Attribute_Read_Only" },
-            { "tag": "ResultMessage", "type": "TextString", "value": "DENIED: this attribute is server-managed and cannot be modified by the user" }
+            { "tag": "ResultMessage", "type": "TextString", "value": "DENIED: this attribute is read-only and cannot be modified by a client" }
           ]
         }
       ]

@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="352" viewBox="0 0 820 352" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Gateway exchanges a JWT-SVID for a KMS session cookie</title>
+  <desc id="d">A browser authenticates to a gateway or BFF (for example with OIDC). The SPIRE Agent gives the gateway an X.509-SVID and a JWT-SVID. The gateway posts to /ui/login_svid on the Eviden KMS, which checks the JWKS from the SPIRE OIDC Discovery Provider and returns a Set-Cookie auth_session; the gateway then proxies requests to the KMS with that cookie.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="620" y="120" width="184" height="96" rx="10"/>
+    </clipPath>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M220 72L220 120" marker-end="url(#ah)"/>
+    <path class="edge" d="M220 280L220 216" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M300 136L620 136" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M620 168L300 168" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M300 200L620 200" marker-end="url(#ah)"/>
+    <path class="edge" d="M712 216L712 280" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="140" y="16" width="160" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-user" x="164" y="34" width="20" height="20"/>
+    <text class="t" x="192" y="49">Web Browser</text>
+    <rect x="140" y="120" width="160" height="96" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="157" y="158" width="20" height="20"/>
+    <text class="t" x="185" y="173">Gateway / BFF</text>
+    <rect x="140" y="280" width="160" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="160" y="298" width="20" height="20"/>
+    <text class="t" x="188" y="305">SPIRE Agent</text>
+    <text class="s" x="188" y="321">(Workload API)</text>
+    <rect x="620" y="120" width="184" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="620" y="120" width="184" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="660" y="160" width="20" height="20"/>
+    <text class="t" x="688" y="175">Eviden KMS</text>
+    <rect x="620" y="280" width="184" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-shield" x="639" y="298" width="20" height="20"/>
+    <text class="t" x="667" y="305">SPIRE OIDC</text>
+    <text class="s" x="667" y="321">Discovery Provider</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="102" y="85" width="237" height="22" rx="9"/>
+    <text class="lbl" x="220" y="101" text-anchor="middle" fill="#1a1a1a">1. authenticate user (e.g. OIDC)</text>
+    <rect class="pill" x="140" y="237" width="161" height="22" rx="9"/>
+    <text class="lbl" x="220" y="253" text-anchor="middle" fill="#1a1a1a">X.509-SVID + JWT-SVID</text>
+    <rect class="pill" x="376" y="125" width="168" height="22" rx="9"/>
+    <text class="lbl" x="460" y="141" text-anchor="middle" fill="#1a1a1a">2. POST /ui/login_svid</text>
+    <rect class="pill" x="372" y="157" width="175" height="22" rx="9"/>
+    <text class="lbl" x="460" y="173" text-anchor="middle" fill="#1a1a1a">Set-Cookie auth_session</text>
+    <rect class="pill" x="383" y="189" width="154" height="22" rx="9"/>
+    <text class="lbl" x="460" y="205" text-anchor="middle" fill="#1a1a1a">3. proxy with cookie</text>
+    <rect class="pill" x="690" y="237" width="44" height="22" rx="9"/>
+    <text class="lbl" x="712" y="253" text-anchor="middle" fill="#1a1a1a">JWKS</text>
+  </g>
+</svg>

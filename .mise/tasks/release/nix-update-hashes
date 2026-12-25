@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build all Nix derivations and update vendor hashes"
+#MISE description="Build all Nix vendor (fixed-output) derivations and update vendor hashes"
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/nix_helpers.sh"

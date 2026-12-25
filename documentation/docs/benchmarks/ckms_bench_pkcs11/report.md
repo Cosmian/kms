@@ -3,6 +3,8 @@
 **Versions**: `v5.29.0`
 **Generated**: 2026-10-29
 
+![Benchmark architecture](diagrams/architecture.svg)
+
 ---
 
 ## Benchmark Environment
@@ -82,36 +84,6 @@ Vulnerability Vmscape:                   Mitigation; IBPB before exit to userspa
 ---
 
 ## Architecture
-
-```mermaid
-graph TB
-    subgraph cli["Local Machine"]
-        ckms["<b>ckms pkcs11 bench</b>"]
-        lib["<b>cosmian_pkcs11.so</b><br/>(PKCS#11 Provider)"]
-    end
-
-    subgraph srv["KMS Server"]
-        kmip["KMIP 2.1<br/>(HTTP/TLS)"]
-        crypto["Software Crypto<br/>(OpenSSL 3.6.2)"]
-    end
-
-    subgraph hsm["SoftHSM2"]
-        slot["PKCS#11 Slot"]
-        keys["Test Keys"]
-    end
-
-    ckms -->|C_Initialize/C_Sign| lib
-    lib -->|HTTP| kmip
-    lib -->|PKCS#11| slot
-    kmip --> crypto
-    slot --> keys
-
-    style ckms fill:#4A90E2
-    style lib fill:#FF6B6B
-    style kmip fill:#7ED321
-    style crypto fill:#F5A623
-    style slot fill:#BD10E0
-```
 
 **Components**:
 

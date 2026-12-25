@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use actix_files::NamedFile;
 use actix_web::{
@@ -13,7 +13,7 @@ use clap::crate_version;
 use cosmian_logger::{error, info, warn};
 use serde::Serialize;
 
-use crate::{core::KMS, error::KmsError, result::KResult};
+use crate::{config::ServerParams, core::KMS, error::KmsError, result::KResult};
 
 const CLI_ARCHIVE_FOLDER: &str = "./resources";
 const CLI_ARCHIVE_FILE_NAME: &str = "cli.zip";
@@ -21,6 +21,9 @@ const CLI_ARCHIVE_FILE_NAME: &str = "cli.zip";
 pub mod access;
 pub mod aws_xks;
 pub(crate) mod azure_ekm;
+pub(crate) mod cluster;
+pub(crate) mod cmc;
+pub(crate) mod cms;
 pub(crate) mod crl;
 pub(crate) mod csr;
 pub(crate) mod enrollment;
@@ -28,17 +31,23 @@ pub(crate) mod enrollment_guard;
 pub(crate) mod est;
 pub mod google_cse;
 pub mod health;
+pub(crate) mod inventory;
 pub(crate) mod jose;
 pub(crate) mod jwks;
+pub(crate) mod key_disable;
 pub mod kmip;
+pub(crate) mod kv;
 pub mod ms_dke;
 pub(crate) mod ocsp;
 pub mod root_redirect;
 pub(crate) mod scep;
 pub(crate) mod spire;
+pub(crate) mod ssh;
+pub mod support_bundle;
 pub mod swagger;
 #[cfg(feature = "non-fips")]
 pub(crate) mod tokenize;
+pub(crate) mod tsp;
 pub mod ui_auth;
 mod utils;
 
@@ -114,14 +123,16 @@ impl actix_web::error::ResponseError for KmsError {
     }
 }
 
-/// Get the KMS version
-#[get("/version")]
-pub(crate) async fn get_version(req: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<Json<String>> {
+/// Get the KMS version. The route is public: it reports the FIPS flavour (a documented property)
+/// but not the OpenSSL build string.
+///
+/// Registered by `start_kms_server::public_endpoints`, which makes it readable by the Web UI
+/// when it is served from another origin.
+pub(crate) async fn get_version(req: HttpRequest, kms: Data<KMS>) -> KResult<Json<String>> {
     info!("GET /version {}", kms.get_user(&req));
     Ok(Json(format!(
-        "{} ({}-{})",
+        "{} ({})",
         crate_version!().to_owned(),
-        openssl::version::version(),
         if cfg!(feature = "non-fips") {
             "non-FIPS"
         } else {
@@ -162,7 +173,7 @@ pub(crate) struct HsmInstanceStatus {
 #[get("/hsm/status")]
 pub(crate) async fn get_hsm_status(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<Vec<HsmInstanceStatus>>> {
     info!("GET /hsm/status {}", kms.get_user(&req));
     let instances: Vec<HsmInstanceStatus> = kms
@@ -188,14 +199,30 @@ pub(crate) async fn get_hsm_status(
 /// Get high-level server information: version, FIPS mode, and HSM status.
 /// This endpoint is public (no authentication required) so the UI can query it before login.
 #[get("/server-info")]
-pub(crate) async fn get_server_info(
-    req: HttpRequest,
-    kms: Data<Arc<KMS>>,
-) -> KResult<Json<ServerInfo>> {
+pub(crate) async fn get_server_info(req: HttpRequest, kms: Data<KMS>) -> KResult<Json<ServerInfo>> {
     info!("GET /server-info {}", kms.get_user(&req));
     let fips_mode = !cfg!(feature = "non-fips");
-    let hsm_instances: Vec<HsmInstanceStatus> = kms
-        .params
+    let hsm_instances = hsm_instance_statuses(&kms.params);
+    Ok(Json(ServerInfo {
+        version: format!(
+            "{} ({}-{})",
+            crate_version!().to_owned(),
+            openssl::version::version(),
+            if cfg!(feature = "non-fips") {
+                "non-FIPS"
+            } else {
+                "FIPS"
+            }
+        ),
+        fips_mode,
+        hsm_instances,
+        default_username: kms.params.default_username.clone(),
+    }))
+}
+
+/// All configured HSM instances with their slots sorted by id.
+pub(crate) fn hsm_instance_statuses(params: &ServerParams) -> Vec<HsmInstanceStatus> {
+    params
         .hsm_instances
         .iter()
         .map(|inst| {
@@ -214,28 +241,10 @@ pub(crate) async fn get_server_info(
                 slots,
             }
         })
-        .collect();
-    Ok(Json(ServerInfo {
-        version: format!(
-            "{} ({}-{})",
-            crate_version!().to_owned(),
-            openssl::version::version(),
-            if cfg!(feature = "non-fips") {
-                "non-FIPS"
-            } else {
-                "FIPS"
-            }
-        ),
-        fips_mode,
-        hsm_instances,
-        default_username: kms.params.default_username.clone(),
-    }))
+        .collect()
 }
 
-pub(crate) async fn cli_archive_download(
-    req: HttpRequest,
-    kms: Data<Arc<KMS>>,
-) -> Result<NamedFile> {
+pub(crate) async fn cli_archive_download(req: HttpRequest, kms: Data<KMS>) -> Result<NamedFile> {
     info!("GET /download-cli {}", kms.get_user(&req));
 
     // Path to the actual file on disk you want to serve
@@ -267,5 +276,57 @@ pub(crate) async fn cli_archive_exists() -> HttpResponse {
     }
 }
 
+/// Parse a positive duration into seconds: bare seconds (`"90"`) or a number followed by
+/// `s`, `m`, `h` or `d` (`"30s"`, `"5m"`, `"1h"`, `"2d"`). Surrounding whitespace is ignored.
+///
+/// Zero, signed, overflowing or otherwise malformed durations return `None`.
+pub(crate) fn parse_duration_secs(raw: &str) -> Option<u64> {
+    let value = raw.trim();
+    let (number, multiplier) = [('s', 1), ('m', 60), ('h', 3_600), ('d', 86_400)]
+        .into_iter()
+        .find_map(|(unit, multiplier)| Some((value.strip_suffix(unit)?, multiplier)))
+        .unwrap_or((value, 1));
+    // `u64::from_str` accepts a leading `+`: only plain digits are a duration.
+    if !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    number
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(multiplier)
+        .filter(|secs| *secs > 0)
+}
+
 #[cfg(test)]
 mod lint_cleanup_characterization_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::parse_duration_secs;
+
+    #[test]
+    fn duration_grammar() {
+        for (input, expected) in [
+            ("30", Some(30)),
+            (" 30s ", Some(30)),
+            ("5m", Some(300)),
+            ("1h", Some(3_600)),
+            ("2d", Some(172_800)),
+            ("0", None),
+            ("0s", None),
+            ("-1", None),
+            ("-5m", None),
+            ("+5", None),
+            ("", None),
+            ("s", None),
+            ("5w", None),
+            ("1.5h", None),
+            ("1é", None),
+            ("é", None),
+            ("18446744073709551615m", None),
+            ("99999999999999999999999", None),
+        ] {
+            assert_eq!(parse_duration_secs(input), expected, "{input:?}");
+        }
+    }
+}

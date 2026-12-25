@@ -1,5 +1,7 @@
 # Login and Logout
 
+![Login and Logout: a ticket adds a check on top of the transport authentication](diagrams/login_overview.svg)
+
 ## Specification
 
 KMIP 2.1 defines two operations to authenticate requests with a ticket instead of repeating

@@ -51,6 +51,7 @@ fn test_hsm_softhsm2_all() -> HResult<()> {
     shared::destroy_all(&slot)?;
     shared::generate_aes_key(&slot)?;
     shared::generate_rsa_keypair(&slot)?;
+    shared::wrap_key_through_hsm_trait(&hsm, &cfg)?;
     shared::generate_ec_keypair(&slot)?;
     shared::rsa_key_wrap(&slot, shared::TEST_RSA_OAEP_DIGEST)?;
     shared::rsa_pkcs_encrypt(&slot)?;
@@ -58,17 +59,18 @@ fn test_hsm_softhsm2_all() -> HResult<()> {
     // with explicit mechanism parameters (CKR_ARGUMENTS_BAD, return code 7) — see the
     // comment above `concurrent_sign_does_not_degrade`. Its standalone test fails the same
     // way on this build.
-    shared::aes_gcm_encrypt(&slot)?;
+    shared::aes_gcm_encrypt_token_without_iv_generation(&slot)?;
     shared::aes_key_wrap(&slot, cfg.slot_id_for_tests)?;
     shared::aes_cbc_encrypt(&slot)?;
     shared::aes_cbc_multi_round(&slot)?;
     shared::aes_cbc_multi_part(&slot)?;
+    shared::aes_mac_known_answers(&slot)?;
+    shared::aes_gcm_known_answers(&slot)?;
     shared::rsa_pkcs_v15_sign(&slot)?;
     shared::rsa_sha256_sign(&slot)?;
     shared::rsa_sign_all_algorithms(&slot)?;
     shared::rsa_pss_sign_all_algorithms(&slot)?;
     shared::ecdsa_sign_all_curves_and_hashes(&slot)?;
-    #[cfg(feature = "non-fips")]
     shared::eddsa_sign_all_curves(&slot)?;
     // SoftHSM2 2.6.1 rejects CKM_RSA_PKCS_OAEP with explicit mechanism parameters
     // (CKR_ARGUMENTS_BAD/return code 7) regardless of the OAEP hash/MGF digest
@@ -78,8 +80,10 @@ fn test_hsm_softhsm2_all() -> HResult<()> {
     // skipped entirely here rather than gated by FIPS variant.
     shared::concurrent_sign_does_not_degrade(&slot)?;
     shared::get_key_metadata(&slot)?;
+    shared::key_usage_attributes(&slot)?;
     shared::list_objects(&slot)?;
     shared::search_incompatible_key(&hsm, &cfg)?;
+    shared::key_distribution_matches_capability(&hsm, &cfg)?;
     shared::destroy_all(&slot)?;
     Ok(())
 }

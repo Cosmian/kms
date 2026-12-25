@@ -74,9 +74,9 @@ async fn make_root(kms: &KMS, owner: &UserId) -> KResult<(String, String)> {
         cryptographic_length: Some(2048),
         activation_date: Some(OffsetDateTime::now_utc() - time::Duration::seconds(1)),
         certificate_attributes: Some(
-            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CertificateAttributes::parse_subject_line(
+            Box::new(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CertificateAttributes::parse_subject_line(
                 "C=FR, O=KMS Test, CN=Offline Root",
-            )?,
+            )?),
         ),
         vendor_attributes: Some(vec![extension_attribute()]),
         ..Attributes::default()
@@ -405,11 +405,11 @@ async fn csr_generation_refuses_an_exhausted_usage_limit() -> KResult<()> {
 }
 
 /// Ed25519 keys sign without a digest, unlike RSA and EC.
-#[cfg(feature = "non-fips")]
 #[tokio::test]
 async fn csr_for_a_database_ed25519_key() -> KResult<()> {
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-        kmip_types::RecommendedCurve, requests::create_ec_key_pair_request,
+        kmip_types::RecommendedCurve,
+        requests::{EcKeyUsage, create_ec_key_pair_request},
     };
     let kms = make_kms().await?;
     let owner = user("pki-admin@example.com");
@@ -420,6 +420,7 @@ async fn csr_for_a_database_ed25519_key() -> KResult<()> {
                 None,
                 EMPTY_TAGS,
                 RecommendedCurve::CURVEED25519,
+                EcKeyUsage::SignAndKeyAgreement,
                 false,
                 None,
             )?,
@@ -442,7 +443,8 @@ async fn csr_for_a_database_ed25519_key() -> KResult<()> {
 #[tokio::test]
 async fn csr_generation_refuses_an_x25519_key() -> KResult<()> {
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-        kmip_types::RecommendedCurve, requests::create_ec_key_pair_request,
+        kmip_types::RecommendedCurve,
+        requests::{EcKeyUsage, create_ec_key_pair_request},
     };
 
     let kms = make_kms().await?;
@@ -454,6 +456,7 @@ async fn csr_generation_refuses_an_x25519_key() -> KResult<()> {
                 None,
                 EMPTY_TAGS,
                 RecommendedCurve::CURVE25519,
+                EcKeyUsage::SignAndKeyAgreement,
                 false,
                 None,
             )?,
@@ -477,9 +480,9 @@ async fn make_leaf(kms: &KMS, owner: &UserId, root_id: &str, root_sk_id: &str) -
         cryptographic_length: Some(2048),
         activation_date: Some(OffsetDateTime::now_utc() - time::Duration::seconds(1)),
         certificate_attributes: Some(
-            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CertificateAttributes::parse_subject_line(
+            Box::new(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CertificateAttributes::parse_subject_line(
                 "C=FR, O=KMS Test, CN=Leaf",
-            )?,
+            )?),
         ),
         ..Attributes::default()
     };

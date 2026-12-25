@@ -19,22 +19,11 @@ owned by another user is never advertised, even if it is shared with `default_us
 or with everyone (`*`): otherwise any user could place a key they control in the
 server's trusted key set.
 
+![Keys created through the REST API are published in the KMS JWKS document](diagrams/jwks_endpoint_overview.svg)
+
 ## How it works
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-
-    Client->>KMS: POST /v1/crypto/keys  {kty, alg}
-    KMS-->>Client: {kid, kid_public}
-
-    Note over Client,KMS: kid_public is auto-tagged "jwks" — no extra step
-
-    Client->>KMS: GET /.well-known/jwks.json
-    KMS-->>Client: {keys: [{kid, kty, alg, use, n, e, ...}]}
-
-```
+![JWKS endpoint: new public keys are published automatically](diagrams/jwks_endpoint_publication.svg)
 
 ## Quickstart
 

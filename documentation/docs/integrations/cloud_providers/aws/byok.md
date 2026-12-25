@@ -4,6 +4,8 @@ Eviden KMS provides an `aws byok` command in its CLI (also available in the ui) 
 
 The **key material** refers to the actual cryptographic key bytes that form the basis of a KMS key. While AWS KMS keys include additional metadata, policies, and access controls, the BYOK process allows Eviden KMS users to maintain full control over key generation while leveraging AWS KMS's infrastructure for other usages.
 
+![AWS BYOK: wrapping key from AWS KMS, wrapped key material from Eviden KMS](diagrams/byok_overview.svg)
+
 ## Overview
 
 Since AWS KMS is a managed service where private key material never leaves AWS HSMs, the key import process requires:
@@ -37,6 +39,8 @@ Supported wrapping algorithms:
 - Any tool to convert base64 values to their binary counterparts (e.g. [openssl](https://openssl.org/), python, etc).
 
 ## Creating an AES key and importing it using the AWS CLI and the Eviden CLI
+
+![AWS BYOK: create, wrap and import key material between AWS KMS and Eviden KMS](diagrams/byok_import-flow.svg)
 
 ### 1. Create a KMS key with `EXTERNAL` origin
 

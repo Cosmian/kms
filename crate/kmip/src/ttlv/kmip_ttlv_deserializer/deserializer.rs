@@ -20,6 +20,7 @@ use crate::{
             offset_date_time_deserializer::OffsetDateTimeDeserializer, peek_structure_child,
             untagged_enum_walker::UntaggedEnumWalker,
         },
+        normalize_locate_date_ranges,
         tags::BYTE_LIKE_TAGS,
     },
 };
@@ -36,7 +37,8 @@ where
     T: Deserialize<'a>,
 {
     trace!("from_ttlv: {s:?}");
-    let mut deserializer = TtlvDeserializer::from_ttlv(s);
+    let s = normalize_locate_date_ranges(s)?;
+    let mut deserializer = TtlvDeserializer::from_ttlv(&s);
     T::deserialize(&mut deserializer)
 }
 
@@ -123,6 +125,19 @@ impl<'a> TtlvDeserializer<'a> {
     }
 }
 
+/// Tags whose value is a KMIP 2.1 Unique Identifier (Text String, Enumeration or Integer).
+fn is_unique_identifier_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "UniqueIdentifier"
+            | "LinkedObjectIdentifier"
+            | "PrivateKeyUniqueIdentifier"
+            | "PublicKeyUniqueIdentifier"
+            | "CertificateRequestUniqueIdentifier"
+            | "ReplacedUniqueIdentifier"
+    )
+}
+
 impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
     type Error = TtlvError;
 
@@ -173,7 +188,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
                 // if the TTLV value is a BigInt, the deserializer is attempting to deserialize the value
                 // by converting the BigInt to u32
                 trace!("deserialize_any value of BigInt: {:?}", bi);
-                let seq_access = KmipBigIntDeserializer::instantiate(bi)?;
+                let seq_access = KmipBigIntDeserializer::instantiate(bi);
                 visitor.visit_seq(seq_access)
             }
             TTLValue::Structure(child_array) => {
@@ -186,6 +201,25 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
                     map_state: MapAccessState::None,
                     at_root: RwLock::new(false),
                 }))
+            }
+            // A Unique Identifier is a Text String, an Enumeration or an Integer (KMIP 2.1
+            // §4.58). The untagged enum cannot tell them apart from what `deserialize_any`
+            // offers: an Integer is an index (possibly negative), never an enumeration code,
+            // and a named Enumeration (e.g. `IDPlaceholder`) is not a Text String.
+            TTLValue::Integer(v) if is_unique_identifier_tag(&element.tag) => visitor.visit_i32(*v),
+            TTLValue::Enumeration(e)
+                if is_unique_identifier_tag(&element.tag) && !e.name.is_empty() =>
+            {
+                use std::str::FromStr;
+                type Designator = kmip_2_1::kmip_types::UniqueIdentifierEnumeration;
+                // The enumeration code of the name, found without an `as` cast (denied here).
+                let code = Designator::from_str(&e.name).ok().and_then(|designator| {
+                    (0..=u32::from(u8::MAX)).find(|n| Designator::from_repr(*n) == Some(designator))
+                });
+                match code {
+                    Some(code) => visitor.visit_u32(code),
+                    None => visitor.visit_str(&e.name),
+                }
             }
             TTLValue::Integer(v) => u32::try_from(*v).map_or_else(
                 |_| {
@@ -378,7 +412,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         match &self.fetch_element()?.value {
             TTLValue::BigInteger(bi) => {
                 // Deserialize digits of a BigInteger as a sequence of u32 values
-                bi.to_u32_digits()?
+                bi.to_u32_digits()
                     .1
                     .get(self.child_index)
                     .ok_or_else(|| TtlvError::from("BigInt conversion error"))
@@ -514,7 +548,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         V: Visitor<'de>,
     {
         trace!("deserialize_char: state:  {:?}", self.current);
-        unimplemented!("deserialize_char");
+        Err(TtlvError::from("char is not supported in KMIP"))
     }
 
     // Refer to the "Understanding deserializer lifetimes" page for information
@@ -535,7 +569,8 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
             return visitor.visit_str(&element.tag);
         }
         if let TTLValue::TextString(s) = &element.value {
-            trace!("... text string: value: {}", s);
+            // never log the value: it can be a credential password (see `SECRET_LEAF_TAGS`)
+            trace!("... text string: value of {} chars", s.len());
             visitor.visit_str(s)
         } else if let TTLValue::ByteString(bytes) = &element.value {
             // Some KMIP 2.1 interop vectors encode ShortUniqueIdentifier as a ByteString even though
@@ -654,13 +689,13 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         visitor.visit_bytes(bytes)
     }
 
-    #[instrument(level = "trace", skip(self, _visitor))]
-    fn deserialize_byte_buf<V>(self, _visitor: V) -> Result<V::Value>
+    #[instrument(level = "trace", skip(self, visitor))]
+    fn deserialize_byte_buf<V>(self, visitor: V) -> Result<V::Value>
     where
         V: Visitor<'de>,
     {
         trace!("deserialize_bytes_buff: state:  {:?}", self.current);
-        unimplemented!("deserialize_byte_buf");
+        self.deserialize_bytes(visitor)
     }
 
     #[instrument(level = "trace", skip(self, visitor))]
@@ -729,12 +764,15 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         );
         let element = self.fetch_element()?;
         if let TTLValue::BigInteger(bi) = &element.value {
-            trace!("   ... assuming deserialization of BigInteger: {:?}", bi);
-            let seq_access = KmipBigIntDeserializer::instantiate(bi)?;
+            trace!("   ... assuming deserialization of BigInteger: {bi:?}");
+            let seq_access = KmipBigIntDeserializer::instantiate(bi);
             return visitor.visit_seq(seq_access);
         }
         if let TTLValue::ByteString(bs) = &element.value {
-            trace!("   ... assuming deserialization of ByteString: {:?}", bs);
+            trace!(
+                "   ... assuming deserialization of ByteString: <{} bytes>",
+                bs.len()
+            );
             let deserializer = ByteStringDeserializer::new(bs);
             return visitor.visit_seq(deserializer);
         }
@@ -811,7 +849,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         match &self.fetch_element()?.value {
             // BigInt: represent as a sequence of (sign, magnitude) u32 chunks
             TTLValue::BigInteger(bi) => {
-                let seq_access = KmipBigIntDeserializer::instantiate(bi)?;
+                let seq_access = KmipBigIntDeserializer::instantiate(bi);
                 visitor.visit_seq(seq_access)
             }
             // DateTime: `OffsetDateTime::deserialize` calls `deserialize_tuple(9, …)`
@@ -841,7 +879,9 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
             "deserialize_tuple_struct: name: {name}, len: {len},  state:  {:?}",
             self.current
         );
-        unimplemented!("deserialize_tuple_struct");
+        Err(TtlvError::from(format!(
+            "tuple struct {name} is not supported in KMIP"
+        )))
     }
 
     /// There is no such thing as the concept of a Map in KMIP.

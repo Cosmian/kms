@@ -22,6 +22,7 @@ applyTo: '.github/workflows/**, .github/actions/**'
 - Use `kebab-case` for workflow file names and job IDs.
 - Job names use `Title Case` for display clarity in the GitHub UI.
 - Step names use imperative present tense: "Build server", "Run FIPS tests".
+- Workflow filename prefixes and the `.github/actions/<group>/<name>/` layout are defined in `.github/workflows/README.md` § File layout; new workflows and actions follow them.
 
 ## Triggers
 
@@ -49,7 +50,7 @@ applyTo: '.github/workflows/**, .github/actions/**'
 
 ## SSH
 
-Never add `-o StrictHostKeyChecking=no` (or `'StrictHostKeyChecking no'`) to a new ssh/scp step. Pin the server key in `~/.ssh/known_hosts` from a repository secret or variable. If none exists for the host, stop and ask the user for the key — do not disable the check. About 19 existing occurrences in 7 workflows (`packaging*.yml`, `build_windows.yml`, `benchmark.yml`, `flamegraph.yml`) are legacy: migrate when you touch the step.
+Never add `-o StrictHostKeyChecking=no` (or `'StrictHostKeyChecking no'`) to a new ssh/scp step. Pin the server key in `~/.ssh/known_hosts` from a repository secret or variable. If none exists for the host, stop and ask the user for the key; do not disable the check. Migrate existing steps that disable the check when you touch them.
 
 ## Caching and performance
 
@@ -62,7 +63,7 @@ Never add `-o StrictHostKeyChecking=no` (or `'StrictHostKeyChecking no'`) to a n
 All packaging and reproducible builds use Nix via the `setup-nix` composite action:
 
 ```yaml
-- uses: ./.github/actions/setup-nix
+- uses: ./.github/actions/setup/setup-nix
 ```
 
 See `nix.instructions.md` for vendor hash management.

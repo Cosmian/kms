@@ -48,7 +48,11 @@ mod tests {
     #[test]
     fn test_opa_user_context_default_zero_privilege() {
         let ctx = OpaUserContext::default();
-        assert!(ctx.roles.is_empty(), "default roles must be empty");
+        assert_eq!(
+            ctx.roles,
+            Vec::<String>::new(),
+            "default roles must be empty"
+        );
         assert!(ctx.domain.is_none(), "default domain must be None");
     }
 

@@ -24,7 +24,11 @@ pub struct VaultConfig {
     #[serde(rename = "vault_api_enabled")]
     pub api_enabled: bool,
 
-    /// Base URL of the auth-verifier server used to validate `X-Vault-Token` headers.
+    /// Base URL of the token verifier: a Cosmian Auth Verifier or an OpenBao/Vault server.
+    ///
+    /// The KMS validates `X-Vault-Token` with `GET <url>/v1/auth/token/lookup-self` and
+    /// forwards `/v1/auth/*` (logins) to `<url>/v1/auth/*`. With the Auth Verifier, requires
+    /// the version that serves `/v1/auth/*`.
     ///
     /// Required when `vault_api_enabled = true`.
     /// Example: `https://auth.example.com`
@@ -124,4 +128,105 @@ pub struct VaultConfig {
     )]
     #[serde(rename = "vault_token_cache_ttl_secs")]
     pub token_cache_ttl_secs: u64,
+}
+
+/// Vault PKI mounts (`[[vault_pki.mounts]]`), TOML-only: nested tables have no flat CLI surface.
+///
+/// When `mounts` is empty, the single mount made of `vault_pki_mount` and
+/// `vault_pki_ca_key_label` is served, without any policy (legacy behavior). When it is not
+/// empty, those two settings are ignored and every entry is served at `/v1/<name>/`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct VaultPkiConfig {
+    /// One entry per mount.
+    pub mounts: Vec<PkiMountConfig>,
+}
+
+impl VaultPkiConfig {
+    /// `true` when no mount is configured (the legacy single mount is served).
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.mounts.is_empty()
+    }
+}
+
+/// One Vault-compatible PKI mount: a CA key and the issuance policy applied through it.
+///
+/// Authorization stays per CA key: a caller needs the KMIP `certify` access right on the
+/// private key tagged `ca_key_label`, so a grant on one mount never opens another.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PkiMountConfig {
+    /// Mount name: a single URL path segment (`/v1/<name>/root/sign-intermediate`).
+    /// Must differ from the other mounts, `vault_transit_mount`, `kv_mount`, `auth`, `crypto`,
+    /// `inventory`, `secrets`, `ssh` and `sys`.
+    pub name: String,
+    /// KMIP tag of the CA private key of this mount. Must be unique across mounts.
+    pub ca_key_label: String,
+    /// SPIFFE trust domains the CSR URI SANs may belong to (`spiffe://<domain>/...`).
+    /// When set, a CSR must carry at least one URI SAN and every one must be in this list.
+    pub allowed_trust_domains: Vec<String>,
+    /// Anchored regular expressions every CSR URI SAN must match (at least one of them).
+    pub uri_san_patterns: Vec<String>,
+    /// Maximum certificate validity in days. A longer `ttl` is refused; no `ttl` means this value.
+    pub max_ttl_days: Option<u32>,
+    /// Accepted CSR public key algorithms: `rsa`, `prime256v1`, `secp384r1`, `secp521r1`,
+    /// `ed25519`. Empty accepts any.
+    pub allowed_algorithms: Vec<String>,
+    /// Add a critical `nameConstraints` extension permitting only `allowed_trust_domains`
+    /// URIs to the issued intermediate, so it cannot issue URI SANs outside its trust domains (other name forms are not constrained).
+    pub name_constraints: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::ClapConfig;
+
+    #[test]
+    fn mounts_are_read_from_toml_and_legacy_keys_are_untouched() {
+        let config: ClapConfig = toml::from_str(include_str!(
+            "../../../../../test_configs/server/test/vault_pki_mounts.toml"
+        ))
+        .unwrap();
+        assert_eq!(config.vault.pki_ca_key_label, "legacy");
+        assert_eq!(config.vault_pki.mounts.len(), 2);
+        let eu = config.vault_pki.mounts.first().unwrap();
+        assert_eq!(eu.max_ttl_days, Some(30));
+        assert!(eu.name_constraints);
+        assert_eq!(config.vault_pki.mounts[1].max_ttl_days, None);
+
+        // no `[[vault_pki.mounts]]`: nothing is serialized, the legacy mount applies
+        let legacy: ClapConfig = toml::from_str(include_str!(
+            "../../../../../test_data/spire/config/kms.toml"
+        ))
+        .unwrap();
+        assert!(legacy.vault_pki.is_empty());
+        assert!(
+            !toml::to_string(&legacy)
+                .unwrap()
+                .contains("vault_pki.mounts")
+        );
+    }
+
+    #[test]
+    fn unknown_mount_keys_are_refused() {
+        let error = toml::from_str::<ClapConfig>(include_str!(
+            "../../../../../test_configs/server/test/vault_pki_mounts_unknown_key.toml"
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("typo"), "{error}");
+    }
+
+    /// The generated reference config documents the mounts and stays loadable with them commented out.
+    #[test]
+    fn default_config_documents_the_mounts() {
+        let template = ClapConfig::default_config_with_comments().unwrap();
+        assert!(template.contains("# [[vault_pki.mounts]]"));
+        assert!(
+            toml::from_str::<ClapConfig>(&template)
+                .unwrap()
+                .vault_pki
+                .is_empty()
+        );
+    }
 }

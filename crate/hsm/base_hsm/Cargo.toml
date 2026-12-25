@@ -24,22 +24,22 @@ cosmian_kms_interfaces = { workspace = true }
 cosmian_logger = { workspace = true }
 libloading = { workspace = true }
 lru = { workspace = true }
-# Used exclusively by the shared HSM test suite (`tests_shared.rs`, always compiled into this
-# crate's public lib so vendor crates can reuse it) to independently verify HSM-signed ECDSA
-# signatures against the exported public key. Production signing/keygen code (`session/`,
-# `kms_hsm.rs`) does not depend on openssl — DER encoding there is done manually.
+# `session/` converts ECDSA signatures between DER and the PKCS#11 raw `r || s` form with
+# `openssl::ecdsa::EcdsaSig` (plain ASN.1 encoding, no provider operation). The shared HSM test
+# suite (`tests_shared.rs`) also uses it to verify HSM-signed signatures against the exported key.
 openssl = { workspace = true }
 pkcs11-sys = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
-tokio = { workspace = true, features = ["rt", "sync"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 uuid = { workspace = true, features = ["v4"] }
 zeroize = { workspace = true }
 
 [features]
-# Enables HSM-delegated EdDSA (Ed25519/Ed448) signing and X25519 ECDH key generation, mirroring
-# the software crypto path gating in `crate/crypto/src/crypto/elliptic_curves/sign.rs`. HKDF
+# Enables the non-FIPS HSM-delegated algorithms (X25519 ECDH key generation, secp256k1,
+# secp192k1); EdDSA (Ed25519/Ed448) is available in every build. Mirrors the software crypto path
+# gating in `crate/crypto/src/crypto/elliptic_curves/sign.rs`. HKDF
 # (`CKM_HKDF_DERIVE`) is NIST-approved regardless of transport and is therefore NOT gated here.
 # See issue #1157 ("HSM delegation Track B").
 non-fips = ["cosmian_kms_interfaces/non-fips"]
@@ -56,3 +56,4 @@ non-fips = ["cosmian_kms_interfaces/non-fips"]
 # fast, deterministic, and offline — without depending on Kryoptic itself
 # (exercised end-to-end by `crate/hsm/kryoptic` via `mise run test:hsm:kryoptic`).
 cc = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }

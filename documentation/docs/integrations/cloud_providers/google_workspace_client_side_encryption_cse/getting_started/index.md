@@ -7,54 +7,13 @@ The Eviden Key Management Server is compatible with [Google Workspace client-sid
 
 Google has extensive documentation on how to enable CSE in Google Workspace. The [Use client-side encryption for users' data page](https://support.google.com/a/topic/10742486?hl=en) is a good starting point. It may be slightly overwhelming, and this documentation adds some details to help you get started.
 
+![Google Workspace CSE architecture: apps, Google, IdP and customer KMS](diagrams/index_cse-architecture.svg)
+
 ## Architecture
 
-The diagram below summarizes the components described in this documentation and in Google's
+The diagram above summarizes the components described in this documentation and in Google's
 [CSE API reference](https://developers.google.com/workspace/cse/reference): the Eviden KMS plays the role of the
 Key Access Control List Service (KACLS) that Google calls the "external key service".
-
-```mermaid
-flowchart LR
-    subgraph Users["Users"]
-        App["Workspace apps<br/>Drive, Docs, Meet, Calendar, Gmail<br/>(browser, desktop, mobile)"]
-    end
-
-    subgraph Google["Google"]
-        Admin["Admin console<br/>External key service<br/>Identity provider<br/>S/MIME root CA chain"]
-        Issuer["Token issuer<br/>gsuitecse-tokenissuer-APP<br/>authorization JWT"]
-        GmailAPI["Gmail API<br/>CSE key pairs and identities"]
-    end
-
-    subgraph IdPBox["Identity provider"]
-        IdP["Google Identity or other OIDC IdP<br/>authentication JWT"]
-    end
-
-    subgraph Customer["Customer infrastructure"]
-        Nginx["Nginx<br/>TLS termination<br/>serves the .well-known file"]
-        subgraph KMS["Eviden KMS - KACLS at kms_public_url/google_cse"]
-            Endpoints["CSE endpoints<br/>status, certs, wrap, unwrap, digest<br/>privatekeysign, privatekeydecrypt<br/>privilegedwrap, privilegedunwrap<br/>privilegedprivatekeydecrypt, rewrap"]
-            Keys["Keys<br/>google_cse AES wrapping key<br/>google_cse_rsa and google_cse_rsa_pk"]
-        end
-        CA["Certificate authority<br/>issues the users S/MIME certificates"]
-        CLI["ckms CLI<br/>sym keys, access-rights<br/>google key-pairs and identities"]
-    end
-
-    OldKACLS["Previous KACLS<br/>(migration only)"]
-
-    Admin -- "① configures KACLS URL and IdP" --> Nginx
-    App -- "② signs in" --> IdP
-    App -- "③ requests authorization JWT" --> Issuer
-    App -- "④ wrap, unwrap, privatekey calls<br/>authentication + authorization JWT" --> Nginx
-    Nginx --> Endpoints
-    Endpoints -- "⑤ fetches the JWKS to validate the JWTs" --> IdP
-    Endpoints --> Keys
-    CA -- "certificates" --> CLI
-    CLI -- "create google_cse key<br/>wrap user private keys" --> Endpoints
-    CLI -- "⑥ service account: key pairs, identities" --> GmailAPI
-    GmailAPI -- "S/MIME key material" --> App
-    Endpoints -- "⑦ migration: privilegedunwrap with JWT, audience kacls-migration" --> OldKACLS
-    OldKACLS -- "fetches certs to verify the migration JWT" --> Endpoints
-```
 
 ## Prerequisites
 
@@ -107,7 +66,7 @@ The Identity Provider (IdP) is either a third party IdP or Google identity.
     Using Google Identity is not recommended since Google as the authority could issue tokens to impersonate users and recover their keys.
     However, since configuring an Identity Provider is hard and Google Identity is the easiest to configure, we will use it in this tutorial.
 
-![Enable CSE](./images/url-of-well-known-file.png)
+![Enable CSE](../images/url-of-well-known-file.png)
 
 !!! important
     The initial page should look like this. What matters here is the link shown at the tip of the red-arrow.
@@ -174,7 +133,17 @@ For example, if you are using the docker image, you can run the following comman
     # Google CSE configuration
     [google_cse_config]
     google_cse_enable = true
+    # Optional: KACLS URLs allowed to migrate data from this server (privilegedunwrap)
+    # google_cse_incoming_url_whitelist = ["https://old-kacls.example.com/google_cse"]
+    # Optional: emails allowed to call privilegedwrap, privilegedunwrap and privilegedprivatekeydecrypt
+    # google_cse_privileged_users = ["admin@example.com"]
     ```
+
+The privileged endpoints skip the document access control, so they are refused by default: set
+`google_cse_privileged_users` (`--google-cse-privileged-users`) to the emails of the administrators allowed to call them.
+A KACLS migration token from a whitelisted KACLS is accepted on `privilegedunwrap` only.
+See [migrating Drive](../migrating_drive.md).
+
 ![external keys service](./images/configure_external_key_service.png)
 
 Then test the connection; it should show:

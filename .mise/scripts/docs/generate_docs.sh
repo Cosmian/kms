@@ -11,7 +11,7 @@
 #                        kms_template.toml, pkg/kms.toml
 #   2. ckms-docs       — ckms markdown → documentation/docs/kms_clients/cli/main_commands.md
 #                        ckms --help   → documentation/docs/kms_clients/usage.md
-#   3. kmip-tables     — scan KMIP operations, update README.md KMIP table
+#   3. kmip-tables     — scan KMIP operations, update kmip_support/support.md
 #   4. cbom            — generate cbom/cbom.cdx.json (CycloneDX 1.6)
 #   5. log-index       — sync documentation/docs/configuration/log-reference.md
 #                        with actual log call-sites in source (Python, no build needed)
@@ -73,8 +73,7 @@ if [[ $# -gt 0 && "$1" != --* ]]; then
 fi
 
 case "$TASK" in
-  all)
-    ;;
+  all) ;;
   server-docs)
     SKIP_CKMS=true
     SKIP_KMIP=true
@@ -181,7 +180,7 @@ fi
 
 # ─── Step 3: KMIP support table ───────────────────────────────────────────────
 if [[ "$SKIP_KMIP" == false ]]; then
-  banner "3/5 — KMIP support tables (README.md + kmip_support/support.md)"
+  banner "3/5 — KMIP support tables (kmip_support/support.md)"
   if python3 "$SCRIPT_DIR/update_readme_kmip.py"; then
     ok "KMIP support tables updated"
   else
@@ -207,7 +206,9 @@ fi
 # ─── Step 5: Log call-site index ────────────────────────────────────────────────────
 if [[ "$SKIP_LOG_INDEX" == false ]]; then
   banner "5/5 — Log call-site index (log-reference.md)"
-  if python3 "${REPO_ROOT}/.mise/scripts/docs/update_log_index.py" --non-interactive --no-color; then
+  # The updater exits 1 after rewriting the file; re-run in --check mode to confirm convergence.
+  script="${REPO_ROOT}/.mise/scripts/docs/update_log_index.py"
+  if python3 "$script" --non-interactive --delete-stale --no-color || python3 "$script" --check --no-color; then
     ok "log-reference.md synced"
   else
     fail "update_log_index.py failed"

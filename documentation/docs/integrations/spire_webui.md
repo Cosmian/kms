@@ -20,6 +20,8 @@ established by a gateway.
     The gateway **must authenticate the end user first** (for example OIDC at the gateway)
     and only then relay a session, ideally with an identity scoped to that user or group.
 
+![Gateway exchanges a JWT-SVID for a KMS session cookie](diagrams/spire_webui_login-overview.svg)
+
 ---
 
 ## Server behaviour
@@ -66,39 +68,7 @@ Rules applied by the endpoint:
     KMS side (`/ui/login_svid`, `/ui/whoami`, `/ui/auth_method`) is implemented and covered here.
     Any gateway able to authenticate users and call the endpoint can be used.
 
-```mermaid
-flowchart LR
-    Browser["Web Browser"] -->|"1. authenticate user (e.g. OIDC)"| GW["Gateway / BFF"]
-    Agent["SPIRE Agent<br/>(Workload API)"] -->|"X.509-SVID + JWT-SVID"| GW
-    GW -->|"2. POST /ui/login_svid"| KMS["Eviden KMS"]
-    KMS -->|"JWKS"| OIDC["SPIRE OIDC<br/>Discovery Provider"]
-    KMS -->|"Set-Cookie auth_session"| GW
-    GW -->|"3. proxy with cookie"| KMS
-```
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Browser
-    participant GW as Gateway / BFF
-    participant OIDC as SPIRE OIDC Discovery Provider
-    participant KMS as Eviden KMS
-
-    Browser->>GW: GET / (no auth_session cookie)
-    GW->>Browser: Authenticate the end user (e.g. OIDC login)
-    Browser-->>GW: User authenticated
-    GW->>KMS: POST /ui/login_svid {"jwt_svid": "..."}
-    KMS->>OIDC: Fetch JWKS (cached; refreshed once on failure)
-    OIDC-->>KMS: Public keys
-    KMS->>KMS: Validate signature, issuer, expiry, audience, spiffe:// sub
-    KMS-->>GW: 200 {"next_step":"Authenticated"} + Set-Cookie auth_session
-    GW->>KMS: GET /ui/ (auth_session cookie)
-    KMS-->>GW: Web UI assets
-    GW-->>Browser: Web UI
-    Browser->>GW: GET /ui/whoami
-    GW->>KMS: Forward with cookie
-    KMS-->>Browser: 200 {"user_id": "spiffe://..."}
-```
+![Gateway login with a JWT-SVID, then browsing the KMS Web UI](diagrams/spire_webui_login-sequence.svg)
 
 ### Transport (optional mTLS)
 

@@ -16,7 +16,7 @@ use super::{
     },
 };
 use crate::{
-    KmipError, SafeBigInt,
+    KmipError, SafeBigInt, SensitiveBytes,
     kmip_0::kmip_types::{
         BlockCipherMode, DRBGAlgorithm, DestroyAction, FIPS186Variation, HashingAlgorithm,
         KeyRoleType, MaskGenerator, PaddingMethod, RNGAlgorithm, ShreddingAlgorithm, UnwrapMode,
@@ -235,7 +235,7 @@ impl TryFrom<kmip_2_1::kmip_data_structures::KeyBlock> for KeyBlock {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyValue {
     /// The key value is a byte string when key wrapped
-    ByteString(Zeroizing<Vec<u8>>),
+    ByteString(SensitiveBytes),
     /// The key value is a structure when the key is not wrapped
     Structure {
         key_material: KeyMaterial,
@@ -320,7 +320,7 @@ impl<'de> DeserializeSeed<'de> for KeyValueDeserializer {
                 while let Some(byte) = seq.next_element()? {
                     bytestring.push(byte);
                 }
-                Ok(KeyValue::ByteString(Zeroizing::new(bytestring)))
+                Ok(KeyValue::ByteString(bytestring.into()))
             }
 
             fn visit_map<V>(self, mut map: V) -> Result<Self::Value, V::Error>
@@ -399,12 +399,24 @@ impl TryFrom<kmip_2_1::kmip_data_structures::KeyValue> for KeyValue {
                             .map(TryInto::try_into)
                             .filter(|a| {
                                 if let Ok(att) = a {
-                                    // FIXME PyKMIP does not support OriginalCreationDate attribute
-                                    if matches!(a, Ok(Attribute::OriginalCreationDate(_))) {
+                                    // PyKMIP-based clients (e.g. VAST Data) cannot decode these
+                                    // encapsulated attributes; they are OPTIONAL in a Key Value
+                                    // (KMIP 1.4 §2.1.4) and Get Attributes still returns them.
+                                    if matches!(
+                                        a,
+                                        Ok(Attribute::OriginalCreationDate(_)
+                                            | Attribute::RandomNumberGenerator(_)
+                                            | Attribute::AlternativeName(_)
+                                            | Attribute::KeyValuePresent(_)
+                                            | Attribute::KeyValueLocation(_)
+                                            | Attribute::Pkcs12FriendlyName(_)
+                                            | Attribute::Description(_)
+                                            | Attribute::Comment(_))
+                                    ) {
                                         return false;
                                     }
                                     if let Attribute::CustomAttribute(custom_attribute) = att {
-                                        // FIXME Filter out custom attributes that start with "y-" => not supported by PyKMIP
+                                        // Filter out custom attributes that start with "y-" => not supported by PyKMIP
                                         return !custom_attribute.name.starts_with("y-");
                                     }
                                     return true;
@@ -427,9 +439,9 @@ impl TryFrom<kmip_2_1::kmip_data_structures::KeyValue> for KeyValue {
 /// bytes, or `SafeBigInt` type.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum KeyMaterial {
-    ByteString(Zeroizing<Vec<u8>>),
+    ByteString(SensitiveBytes),
     TransparentSymmetricKey {
-        key: Zeroizing<Vec<u8>>,
+        key: SensitiveBytes,
     },
     TransparentDSAPrivateKey {
         p: Box<BigInt>,
@@ -748,7 +760,7 @@ impl<'de> DeserializeSeed<'de> for KeyMaterialDeserializer {
                     | KeyFormatType::ConfigurableKEMPublicKey
                     | KeyFormatType::CoverCryptPublicKey
                     | KeyFormatType::CoverCryptSecretKey => {
-                        Ok(KeyMaterial::ByteString(Zeroizing::new(bytestring)))
+                        Ok(KeyMaterial::ByteString(bytestring.into()))
                     }
                     _ => Err(de::Error::custom(format!(
                         "KeyMaterialVisitor: {:?} key format type is not expected to have a byte \
@@ -891,7 +903,7 @@ impl<'de> DeserializeSeed<'de> for KeyMaterialDeserializer {
                 }
 
                 if let Some(key) = key {
-                    Ok(KeyMaterial::TransparentSymmetricKey { key })
+                    Ok(KeyMaterial::TransparentSymmetricKey { key: key.into() })
                 } else {
                     Ok(match &self.key_format_type {
                         KeyFormatType::TransparentDHPublicKey
@@ -1340,12 +1352,23 @@ impl TryFrom<kmip_2_1::kmip_data_structures::KeyWrappingData> for KeyWrappingDat
 /// Encryption Key Information Structure
 /// The Encryption Key Information is a structure containing a unique identifier and
 /// optional parameters used to encrypt the key.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+///
+/// `Debug` never prints the identifier: for a PKCS#12 export it can carry the PKCS#12 password.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct EncryptionKeyInformation {
     pub unique_identifier: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cryptographic_parameters: Option<CryptographicParameters>,
+}
+
+impl std::fmt::Debug for EncryptionKeyInformation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EncryptionKeyInformation")
+            .field("unique_identifier", &format_args!("<redacted>"))
+            .field("cryptographic_parameters", &self.cryptographic_parameters)
+            .finish()
+    }
 }
 
 impl From<EncryptionKeyInformation> for kmip_2_1::kmip_types::EncryptionKeyInformation {
@@ -1549,25 +1572,6 @@ impl TryFrom<kmip_2_1::kmip_types::CryptographicParameters> for CryptographicPar
     }
 }
 
-/// 2.1.7.1 Transparent Symmetric Key Structure
-/// The Transparent Symmetric Key structure is used to carry the key data for a
-/// symmetric key in raw form.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
-#[serde(rename_all = "PascalCase")]
-pub struct TransparentSymmetricKey {
-    pub key: Vec<u8>,
-}
-
-/// 2.1.7.2 Transparent DSA Private Key Structure
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
-#[serde(rename_all = "PascalCase")]
-pub struct TransparentDsaPrivateKey {
-    pub p: Vec<u8>,
-    pub q: Vec<u8>,
-    pub g: Vec<u8>,
-    pub x: Vec<u8>,
-}
-
 /// 2.1.7.3 Transparent DSA Public Key Structure
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
@@ -1578,47 +1582,12 @@ pub struct TransparentDsaPublicKey {
     pub y: Vec<u8>,
 }
 
-/// 2.1.7.4 Transparent RSA Private Key Structure
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
-#[serde(rename_all = "PascalCase")]
-pub struct TransparentRsaPrivateKey {
-    pub modulus: Vec<u8>,
-    pub private_exponent: Vec<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub public_exponent: Option<Vec<u8>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub p: Option<Vec<u8>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub q: Option<Vec<u8>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub prime_exponent_p: Option<Vec<u8>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub prime_exponent_q: Option<Vec<u8>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub crt_coefficient: Option<Vec<u8>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub recommended_curve: Option<RecommendedCurve>,
-}
-
 /// 2.1.7.5 Transparent RSA Public Key Structure
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct TransparentRsaPublicKey {
     pub modulus: Vec<u8>,
     pub public_exponent: Vec<u8>,
-}
-
-/// 2.1.7.6 Transparent DH Private Key Structure
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
-#[serde(rename_all = "PascalCase")]
-pub struct TransparentDhPrivateKey {
-    pub p: Vec<u8>,
-    pub g: Vec<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub q: Option<Vec<u8>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub j: Option<Vec<u8>>,
-    pub x: Vec<u8>,
 }
 
 /// 2.1.7.7 Transparent DH Public Key Structure
@@ -1634,14 +1603,6 @@ pub struct TransparentDhPublicKey {
     pub y: Vec<u8>,
 }
 
-/// 2.1.7.8 Transparent ECDSA Private Key Structure
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
-#[serde(rename_all = "PascalCase")]
-pub struct TransparentEcdsaPrivateKey {
-    pub recommended_curve: RecommendedCurve,
-    pub d: Vec<u8>,
-}
-
 /// 2.1.7.9 Transparent ECDSA Public Key Structure
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
@@ -1650,28 +1611,12 @@ pub struct TransparentEcdsaPublicKey {
     pub q_string: Vec<u8>,
 }
 
-/// 2.1.7.10 Transparent ECDH Private Key Structure
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
-#[serde(rename_all = "PascalCase")]
-pub struct TransparentEcdhPrivateKey {
-    pub recommended_curve: RecommendedCurve,
-    pub d: Vec<u8>,
-}
-
 /// 2.1.7.11 Transparent ECDH Public Key Structure
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct TransparentEcdhPublicKey {
     pub recommended_curve: RecommendedCurve,
     pub q_string: Vec<u8>,
-}
-
-/// 2.1.7.12 Transparent ECMQV Private Key Structure
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
-#[serde(rename_all = "PascalCase")]
-pub struct TransparentEcmqvPrivateKey {
-    pub recommended_curve: RecommendedCurve,
-    pub d: Vec<u8>,
 }
 
 /// 2.1.7.13 Transparent ECMQV Public Key Structure
@@ -1939,13 +1884,13 @@ pub struct DerivationParameters {
     pub cryptographic_parameters: Option<CryptographicParameters>,
     /// The initialization vector or nonce if required by the derivation algorithm
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub initialization_vector: Option<Vec<u8>>,
+    pub initialization_vector: Option<SensitiveBytes>,
     /// A value that identifies the derivation process
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub derivation_data: Option<Vec<u8>>,
+    pub derivation_data: Option<SensitiveBytes>,
     /// The length in bits of the derived data
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub salt: Option<Vec<u8>>,
+    pub salt: Option<SensitiveBytes>,
     /// Optional iteration count used by the derivation method
     #[serde(skip_serializing_if = "Option::is_none")]
     pub iteration_count: Option<i32>,
@@ -1956,7 +1901,7 @@ impl From<DerivationParameters> for kmip_2_1::kmip_data_structures::DerivationPa
         Self {
             cryptographic_parameters: params.cryptographic_parameters.map(Into::into),
             initialization_vector: params.initialization_vector,
-            derivation_data: params.derivation_data.map(Zeroizing::new),
+            derivation_data: params.derivation_data,
             salt: params.salt,
             iteration_count: params.iteration_count,
         }
@@ -1975,7 +1920,7 @@ impl TryFrom<kmip_2_1::kmip_data_structures::DerivationParameters> for Derivatio
                 .map(TryInto::try_into)
                 .transpose()?,
             initialization_vector: params.initialization_vector,
-            derivation_data: params.derivation_data.map(|z| z.to_vec()),
+            derivation_data: params.derivation_data,
             salt: params.salt,
             iteration_count: params.iteration_count,
         })
@@ -2079,5 +2024,85 @@ pub struct ServerInformation {
 impl From<kmip_2_1::kmip_data_structures::ServerInformation> for ServerInformation {
     fn from(_value: kmip_2_1::kmip_data_structures::ServerInformation) -> Self {
         Self::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Attribute, KeyValue};
+    use crate::{
+        SensitiveBytes,
+        kmip_0::kmip_types::{
+            AlternativeName, AlternativeNameType, DRBGAlgorithm, KeyValueLocation,
+            KeyValueLocationType, RNGAlgorithm,
+        },
+        kmip_2_1::{
+            self,
+            kmip_attributes::Attributes,
+            kmip_types::{CryptographicAlgorithm, RandomNumberGenerator},
+        },
+    };
+
+    /// PyKMIP-based clients (e.g. VAST Data 5.6) fail the whole Get when the Key Value embeds an
+    /// attribute they cannot decode. Those attributes must not be embedded; Get Attributes still
+    /// returns them.
+    #[test]
+    fn key_value_1_4_omits_pykmip_undecodable_attributes() {
+        let kv = kmip_2_1::kmip_data_structures::KeyValue::Structure {
+            key_material: kmip_2_1::kmip_data_structures::KeyMaterial::ByteString(
+                SensitiveBytes::from(vec![0_u8; 32]),
+            ),
+            attributes: Some(Box::new(Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                random_number_generator: Some(RandomNumberGenerator {
+                    rng_algorithm: RNGAlgorithm::DRBG,
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(256),
+                    hashing_algorithm: None,
+                    drbg_algorithm: Some(DRBGAlgorithm::CTR),
+                    recommended_curve: None,
+                    fips186_variation: None,
+                    prediction_resistance: Some(false),
+                }),
+                alternative_name: Some(AlternativeName {
+                    alternative_name_type: AlternativeNameType::UninterpretedTextString,
+                    alternative_name_value: "alt".to_owned(),
+                }),
+                key_value_present: Some(true),
+                key_value_location: Some(KeyValueLocation {
+                    key_value_location_value: "loc".to_owned(),
+                    key_value_location_type: KeyValueLocationType::URI,
+                }),
+                pkcs_12_friendly_name: Some("friendly".to_owned()),
+                description: Some("d".to_owned()),
+                comment: Some("c".to_owned()),
+                ..Default::default()
+            })),
+        };
+        let KeyValue::Structure {
+            attribute: Some(attrs),
+            ..
+        } = KeyValue::try_from(kv).expect("Key Value conversion")
+        else {
+            panic!("expected a Key Value structure with attributes");
+        };
+        assert!(
+            !attrs.iter().any(|a| matches!(
+                a,
+                Attribute::RandomNumberGenerator(_)
+                    | Attribute::AlternativeName(_)
+                    | Attribute::KeyValuePresent(_)
+                    | Attribute::KeyValueLocation(_)
+                    | Attribute::Pkcs12FriendlyName(_)
+                    | Attribute::Description(_)
+                    | Attribute::Comment(_)
+            )),
+            "KMIP 1.x Key Value MUST NOT embed attributes PyKMIP cannot decode"
+        );
+        assert!(
+            attrs
+                .iter()
+                .any(|a| matches!(a, Attribute::CryptographicAlgorithm(_)))
+        );
     }
 }

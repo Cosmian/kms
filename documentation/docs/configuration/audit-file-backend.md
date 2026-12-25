@@ -11,6 +11,8 @@ For a single audit trail shared across a fleet of instances, use the
 Each write is flushed to disk before the KMS moves on to the next request, so events survive an
 OS crash or a power failure.
 
+![File backend: one KMS instance writes one hash-chained JSONL file](diagrams/audit-file-backend_overview.svg)
+
 ---
 
 ## Configuration
@@ -75,6 +77,8 @@ cause:
 | Last row is valid but missing its trailing newline    | Resumes in place; the missing newline is repaired before the next event is appended.                                                                                                                                                                                                                                                                               |
 | **Torn write**                                        | An incomplete trailing row, but the row before it (or genesis) is valid. The incomplete fragment is truncated away; an `audit:torn-write-recovered` event is appended recording the bytes discarded. The chain continues in place: no data loss beyond the incomplete row, which was never durably committed.                                                     |
 | **Tampered last row**                                 | Or structural garbage with no trustworthy fallback row. **Seal-and-roll**: the corrupted file is renamed aside as `<name>.<UTC-timestamp>.<8-hex>.corrupt.<ext>`, kept as forensic evidence and never modified or deleted by the KMS. A fresh chain starts at the original path with an `audit:reanchor` event as row 0. Its `details` field records the sealed file's name (`sealed_file`), `sha256`, `size`, `claimed_last_id`, `failure_offset`, and `reason` (see [Reanchor reasons](./audit-events.md#reanchor-reasons)). |
+
+![File backend startup: the KMS serves at once and recovers the audit file in the background](diagrams/audit-file-backend_startup-recovery.svg)
 
 A torn write is the common case after an ungraceful restart (OOM kill, pod eviction, power loss)
 and is expected to happen periodically at fleet scale; it does not indicate tampering. See

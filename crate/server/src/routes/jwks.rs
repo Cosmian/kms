@@ -67,7 +67,7 @@ struct RawJwkSet {
 /// The handler is registered inside a `web::scope("/.well-known")` scope so the
 /// full request path is `/.well-known/jwks.json`.
 #[get("/jwks.json")]
-pub(crate) async fn get_jwks(req: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<HttpResponse> {
+pub(crate) async fn get_jwks(req: HttpRequest, kms: Data<KMS>) -> KResult<HttpResponse> {
     info!("GET /.well-known/jwks.json");
 
     let (jwk_set, truncated) = Box::pin(build_jwk_set(&kms)).await?;
@@ -108,9 +108,17 @@ async fn build_jwk_set(kms: &KMS) -> KResult<(RawJwkSet, bool)> {
     let max_keys = kms.params.jwks_endpoint.max_keys;
     let (objects, truncated) = Box::pin(discover_eligible_public_keys(kms, max_keys)).await?;
 
+    let user = UserId::from(kms.params.default_username.as_str());
     let mut keys = Vec::with_capacity(objects.len());
     for (uid, owm) in objects {
-        match object_to_jwk(&uid, owm.object(), owm.attributes()) {
+        let object = match Box::pin(kms.get_readable(&uid, owm.object(), &user)).await {
+            Ok(object) => object,
+            Err(e) => {
+                warn!("Skipping key uid={uid} from JWKS (unwrap failed): {e}");
+                continue;
+            }
+        };
+        match object_to_jwk(&uid, &object, owm.attributes()) {
             Ok(Some(jwk)) => keys.push(jwk),
             Ok(None) => {
                 // Unsupported key type — silently skip (e.g., Ed448).
@@ -130,6 +138,7 @@ async fn build_jwk_set(kms: &KMS) -> KResult<(RawJwkSet, bool)> {
 /// - `ObjectType::PublicKey`
 /// - Tagged [`JWKS_TAG`] (`"jwks"`)
 /// - `State` is `Active` or `Deactivated`
+/// - not administratively disabled (kill-switch)
 ///
 /// **Key ordering**: keys are returned in database insertion order (for `SQLite`).
 /// The order is stable within a session but is not guaranteed to be stable across
@@ -160,29 +169,33 @@ async fn discover_eligible_public_keys(
         .await?;
 
     let mut objects = Vec::with_capacity(results.len().min(max_keys));
-    let mut eligible_count = 0_usize;
+    let mut truncated = false;
     for (uid, state, _attrs) in results {
         // Include Active (in service) and Deactivated (retired, rotation overlap).
         // Exclude Compromised, Destroyed, and Destroyed_Compromised.
         if !matches!(state, State::Active | State::Deactivated) {
             continue;
         }
-        eligible_count += 1;
-        if objects.len() < max_keys {
-            match kms.database.retrieve_object_arc(&uid).await? {
-                Some(owm) => objects.push((uid, owm)),
-                None => {
-                    warn!("Key uid={uid} found by Locate but missing on retrieve — skipping");
-                }
-            }
+        let Some(owm) = kms.database.retrieve_object_arc(&uid).await? else {
+            warn!("Key uid={uid} found by Locate but missing on retrieve — skipping");
+            continue;
+        };
+        // Checked on the stored metadata: Redis keeps the flag outside the key block that
+        // `find` returns.
+        if owm.is_disabled() {
+            continue;
         }
+        if objects.len() == max_keys {
+            truncated = true;
+            break;
+        }
+        objects.push((uid, owm));
     }
     trace!(
         "JWKS key order is database insertion order — not stable across restarts or backends. \
          Returning {} eligible key(s); consumers must match by `kid`, not position.",
         objects.len()
     );
-    let truncated = eligible_count > max_keys;
     Ok((objects, truncated))
 }
 
@@ -191,7 +204,7 @@ async fn discover_eligible_public_keys(
 /// Returns `Ok(None)` for key types not representable in RFC 7517
 /// (e.g., Ed448, which is absent from the `jsonwebtoken` crate's
 /// `EllipticCurve` enum).
-fn object_to_jwk(
+pub(crate) fn object_to_jwk(
     uid: &str,
     object: &Object,
     attributes: &Attributes,
@@ -207,7 +220,6 @@ fn object_to_jwk(
     match pkey.id() {
         Id::RSA => rsa_to_jwk(uid, &pkey, usage_mask).map(|jwk| to_json_value(uid, &jwk)),
         Id::EC => Ok(ec_to_jwk(uid, &pkey, usage_mask)?.and_then(|jwk| to_json_value(uid, &jwk))),
-        #[cfg(feature = "non-fips")]
         Id::ED25519 => Ok(eddsa_to_jwk(uid, &pkey)?.and_then(|jwk| to_json_value(uid, &jwk))),
         #[cfg(feature = "non-fips")]
         Id::X25519 => x25519_to_jwk(uid, &pkey),
@@ -388,12 +400,11 @@ fn ec_to_jwk(
     }))
 }
 
-/// Serialize an Ed25519 public key to JWK (OKP, non-FIPS only).
+/// Serialize an Ed25519 public key to JWK (OKP).
 ///
 /// Uses the raw public key bytes (RFC 8037 §2): 32 bytes for Ed25519.
 /// Ed448 is not supported because `jsonwebtoken` v10 lacks the `Ed448` variant
 /// in its [`EllipticCurve`] enum; those keys are silently skipped.
-#[cfg(feature = "non-fips")]
 fn eddsa_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<Jwk>> {
     use jsonwebtoken::jwk::{OctetKeyPairParameters, OctetKeyPairType};
 
@@ -456,7 +467,99 @@ mod tests {
     };
 
     use super::{JWKS_TAG, discover_eligible_public_keys};
-    use crate::{middlewares::UserId, result::KResult, tests::test_utils::test_kms};
+    use crate::{
+        core::{
+            KMS,
+            operations::disable_key::{KeyDisableRequest, set_keys_disabled},
+        },
+        middlewares::UserId,
+        result::KResult,
+        tests::test_utils::test_kms,
+    };
+
+    /// A disabled public key is withdrawn from the JWKS, does not count toward `max_keys`, and
+    /// is published again once enabled.
+    async fn check_disabled_key_leaves_the_jwks(kms: &KMS) -> KResult<()> {
+        let owner = UserId::from(kms.params.default_username.as_str());
+        let mut public_keys = Vec::with_capacity(2);
+        for _ in 0..2 {
+            let request = create_rsa_key_pair_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                [JWKS_TAG],
+                2048,
+                false,
+                None,
+            )?;
+            let pair = kms.create_key_pair(request, &owner).await?;
+            public_keys.push(pair.public_key_unique_identifier.to_string());
+        }
+        let [disabled_key, other_key] = public_keys.as_slice() else {
+            return Err(crate::error::KmsError::ServerError(
+                "two key pairs expected".to_owned(),
+            ));
+        };
+        let set_disabled = async |disabled| {
+            set_keys_disabled(
+                kms,
+                KeyDisableRequest {
+                    unique_identifier: Some(disabled_key.clone()),
+                    tags: None,
+                },
+                disabled,
+                &owner,
+            )
+            .await
+        };
+        let published = async |max_keys| -> KResult<(Vec<String>, bool)> {
+            let (keys, truncated) = Box::pin(discover_eligible_public_keys(kms, max_keys)).await?;
+            Ok((keys.into_iter().map(|(uid, _)| uid).collect(), truncated))
+        };
+
+        set_disabled(true).await?;
+        let (keys, _) = published(usize::MAX).await?;
+        assert!(
+            !keys.contains(disabled_key),
+            "a disabled key must not be published"
+        );
+        assert!(keys.contains(other_key));
+        // Only enabled keys count toward the limit: one slot holds every enabled key.
+        let enabled_count = keys.len();
+        let (keys, truncated) = published(enabled_count).await?;
+        assert!(!truncated && !keys.contains(disabled_key), "{keys:?}");
+
+        set_disabled(false).await?;
+        let (keys, truncated) = published(enabled_count).await?;
+        assert!(truncated, "the re-enabled key counts again");
+        assert_eq!(keys.len(), enabled_count);
+        let (keys, _) = published(usize::MAX).await?;
+        assert!(keys.contains(disabled_key));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_jwks_excludes_disabled_keys_until_enabled() -> KResult<()> {
+        check_disabled_key_leaves_the_jwks(&*test_kms().await?).await
+    }
+
+    /// Redis-findex keeps the disabled flag outside the key block that `find` returns.
+    /// The fixture clears the database: point `KMS_REDIS_URL` at a disposable Redis only.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    #[ignore = "needs KMS_REDIS_URL pointing at a disposable Redis (the database is flushed)"]
+    async fn test_jwks_excludes_disabled_keys_until_enabled_redis_findex() -> KResult<()> {
+        let mut config: crate::config::ClapConfig = toml::from_str(include_str!(
+            "../../../../test_configs/server/db/redis_findex.toml"
+        ))
+        .map_err(|e| crate::error::KmsError::InvalidRequest(e.to_string()))?;
+        config.db.database_url = Some(std::env::var("KMS_REDIS_URL").map_err(|e| {
+            crate::error::KmsError::InvalidRequest(format!(
+                "set KMS_REDIS_URL to a disposable Redis: {e}"
+            ))
+        })?);
+        let kms = crate::tests::test_utils::test_kms_with_config(config).await?;
+        check_disabled_key_leaves_the_jwks(&kms).await
+    }
 
     /// A `jwks`-tagged key owned by another user and shared with `*` must not be
     /// published; the same kind of key owned by `default_username` must be.

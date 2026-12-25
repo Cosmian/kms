@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="280" viewBox="0 0 820 280" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">AWS XKS with Eviden KMS (xksv2): AWS KMS calls a confidential KMS backed by an HSM</title>
+  <desc id="d">AWS services use AWS KMS keys. AWS KMS forwards encryption and decryption requests over HTTPS XKS to the Eviden Confidential KMS deployed in the customer AWS tenant, which uses a Proteccio HSM, reached over TLS PKCS#11, for key wrapping and unwrapping.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-s" viewBox="0 0 9 8" refX="0" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M9 0L0 4L9 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c2">
+      <rect x="28" y="176" width="168" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="320" y="168" width="212" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="656" y="168" width="136" height="88" rx="10"/>
+    </clipPath>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="12" y="16" width="200" height="248" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="24" y="36" fill="#6e7781">AWS</text>
+    <rect class="zone" x="304" y="16" width="244" height="248" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="316" y="36" fill="#f14611">CUSTOMER AWS TENANT</text>
+    <rect class="zone" x="640" y="16" width="168" height="248" rx="14" fill="#eceff1" stroke="#37474f"/>
+    <text class="zl" x="652" y="36" fill="#37474f">HSM HOSTING</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M112 104L112 176" marker-end="url(#ah)" marker-start="url(#ah-s)"/>
+    <path class="edge hot" d="M196 212L320 212" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M532 212L656 212" marker-end="url(#ah)" marker-start="url(#ah-s)"/>
+  </g>
+  <g id="nodes">
+    <rect x="28" y="44" width="168" height="60" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cloud" x="53.4" y="56" width="20" height="20"/>
+    <text class="t" x="79.4" y="70">AWS services</text>
+    <text class="s" x="112" y="86" text-anchor="middle">use AWS KMS keys</text>
+    <rect x="28" y="176" width="168" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="28" y="176" width="168" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-key" x="72.4" y="188" width="20" height="20"/>
+    <text class="t" x="98.4" y="202">AWS KMS</text>
+    <text class="s" x="112" y="218" text-anchor="middle">external key store</text>
+    <text class="s" x="112" y="234" text-anchor="middle">(XKS)</text>
+    <rect x="320" y="168" width="212" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="320" y="168" width="212" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="325.6" y="188" width="20" height="20"/>
+    <text class="t" x="351.6" y="202">Eviden Confidential KMS</text>
+    <text class="s" x="426" y="218" text-anchor="middle">confidential computing VM</text>
+    <text class="s" x="426" y="234" text-anchor="middle">manages the KEKs</text>
+    <rect x="656" y="168" width="136" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="656" y="168" width="136" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="677" y="188" width="20" height="20"/>
+    <text class="t" x="703" y="202">Proteccio</text>
+    <text class="s" x="724" y="218" text-anchor="middle">HSM key wrapping</text>
+    <text class="s" x="724" y="234" text-anchor="middle">and unwrapping</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="77" y="132" width="70" height="22" rx="9"/>
+    <text class="lbl" x="112" y="147" text-anchor="middle">use keys</text>
+    <rect class="pill" x="218.5" y="201" width="79" height="22" rx="9"/>
+    <text class="lbl" x="258" y="216" text-anchor="middle">HTTPS XKS</text>
+    <rect class="pill" x="546" y="201" width="96" height="22" rx="9"/>
+    <text class="lbl" x="594" y="216" text-anchor="middle">TLS PKCS#11</text>
+  </g>
+</svg>

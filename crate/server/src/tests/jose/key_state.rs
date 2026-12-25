@@ -26,13 +26,12 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             AttributeReference, CryptographicAlgorithm, CryptographicParameters,
             DigitalSignatureAlgorithm, RecommendedCurve, Tag, UniqueIdentifier, ValidityIndicator,
         },
-        requests::{create_ec_key_pair_request, symmetric_key_create_request},
+        requests::{EcKeyUsage, create_ec_key_pair_request, symmetric_key_create_request},
     },
 };
 use cosmian_logger::log_init;
 use serde_json::json;
 use time::{Duration, OffsetDateTime};
-use zeroize::Zeroizing;
 
 use crate::{result::KResult, tests::test_utils};
 
@@ -484,6 +483,7 @@ where
         None,
         EMPTY_TAGS,
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;
@@ -512,7 +512,7 @@ where
                 digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
                 ..Default::default()
             }),
-            data: Some(Zeroizing::new(SIGN_DATA.to_vec())),
+            data: Some(SIGN_DATA.to_vec().into()),
             ..Default::default()
         },
     )
@@ -541,7 +541,7 @@ async fn test_sign_deactivated_key_rejected() -> KResult<()> {
                 digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
                 ..Default::default()
             }),
-            data: Some(Zeroizing::new(SIGN_DATA.to_vec())),
+            data: Some(SIGN_DATA.to_vec().into()),
             ..Default::default()
         },
     )
@@ -570,7 +570,7 @@ async fn test_sign_compromised_key_rejected() -> KResult<()> {
                 digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
                 ..Default::default()
             }),
-            data: Some(Zeroizing::new(SIGN_DATA.to_vec())),
+            data: Some(SIGN_DATA.to_vec().into()),
             ..Default::default()
         },
     )

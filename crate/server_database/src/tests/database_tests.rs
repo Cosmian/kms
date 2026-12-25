@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, future::Future};
 
 use cosmian_kmip::{
     kmip_0::kmip_types::{BlockCipherMode, State},
@@ -18,10 +18,12 @@ use cosmian_kms_crypto::{
     reexport::cosmian_crypto_core::reexport::rand_core::RngCore,
 };
 use cosmian_kms_interfaces::{
-    AtomicOperation, DestroyedFilter, FindOptions, InterfaceError, ObjectWithMetadata,
-    ObjectsStore, PermissionsStore, UserId,
+    AtomicOperation, DestroyedFilter, FindOptions, GCM_MAX_INVOCATIONS, InterfaceError,
+    InterfaceResult, KeyInventoryBucket, ObjectWithMetadata, ObjectsStore, PermissionsStore,
+    UserId,
 };
 use cosmian_logger::log_init;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
@@ -292,6 +294,218 @@ pub(super) async fn atomic<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
     Ok(())
 }
 
+/// The version an object currently has in the store; a read without it fails the test.
+async fn stored_version<DB: ObjectsStore>(db: &DB, uid: &str) -> DbResult<u64> {
+    db.retrieve(uid)
+        .await?
+        .and_then(|owm| owm.version())
+        .ok_or_else(|| DbError::Default(format!("no version read for {uid}")))
+}
+
+/// `CompareAndSwapObject` writes only when the caller owns the object, it is not destroyed
+/// and its version is the expected one; otherwise the whole batch fails with `Conflict` and
+/// leaves the store unchanged.
+pub(super) async fn compare_and_swap_test<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    log_init(None);
+
+    let mut rng = KmsRng::new().seeded_csrng()?;
+    let mut new_key = || -> DbResult<Object> {
+        let mut bytes = vec![0; 32];
+        rng.fill_bytes(&mut bytes);
+        Ok(create_symmetric_key_kmip_object(
+            VENDOR_ID_COSMIAN,
+            &bytes,
+            &Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                ..Default::default()
+            },
+        )?)
+    };
+    let original = new_key()?;
+    let first = new_key()?;
+    let second = new_key()?;
+    let owner = UserId::from("compare_and_swap_owner");
+    let cas = |uid: &str, expected_version: u64, object: &Object| -> DbResult<AtomicOperation> {
+        Ok(AtomicOperation::CompareAndSwapObject {
+            uid: uid.to_owned(),
+            expected_version,
+            object: Box::new(object.clone()),
+            attributes: object.attributes()?.clone(),
+            tags: None,
+        })
+    };
+    let no_tags = HashSet::new();
+    let original_attributes = original.attributes()?.clone();
+    let create = |uid: &str| {
+        db.create(
+            Some(uid.to_owned()),
+            &owner,
+            &original,
+            &original_attributes,
+            &no_tags,
+            "",
+        )
+    };
+    let expect_conflict = |result: InterfaceResult<Vec<String>>, case: &str| match result {
+        Err(InterfaceError::Conflict(_)) => Ok(()),
+        other => Err(DbError::Default(format!(
+            "{case}: expected Conflict, got {other:?}"
+        ))),
+    };
+
+    // Matching version: the content is swapped, the state kept, the version incremented once.
+    let uid = Uuid::new_v4().to_string();
+    create(&uid).await?;
+    let version = stored_version(db, &uid).await?;
+    db.atomic(&owner, &[cas(&uid, version, &first)?]).await?;
+    let swapped = db.retrieve(&uid).await?.expect("swapped object");
+    assert!(
+        swapped.object() == &first,
+        "the swap must write the new object"
+    );
+    assert_eq!(swapped.state(), State::PreActive);
+    assert_eq!(swapped.version(), Some(version + 1));
+
+    // Stale version: rejected, nothing written.
+    expect_conflict(
+        db.atomic(&owner, &[cas(&uid, version, &second)?]).await,
+        "stale version",
+    )?;
+    let unchanged = db.retrieve(&uid).await?.expect("object after stale swap");
+    assert!(unchanged.object() == &first, "a stale swap must not write");
+    assert_eq!(unchanged.version(), Some(version + 1));
+
+    // Foreign owner with the current version: rejected like a stale version.
+    expect_conflict(
+        db.atomic(
+            &UserId::from("another-owner"),
+            &[cas(&uid, version + 1, &second)?],
+        )
+        .await,
+        "foreign owner",
+    )?;
+    assert_eq!(stored_version(db, &uid).await?, version + 1);
+
+    // Destroyed objects: rejected with the current version, and the companion create of the
+    // same batch is rolled back.
+    for destroyed in [State::Destroyed, State::Destroyed_Compromised] {
+        let uid = Uuid::new_v4().to_string();
+        create(&uid).await?;
+        db.update_state(&uid, destroyed).await?;
+        let companion = Uuid::new_v4().to_string();
+        expect_conflict(
+            db.atomic(
+                &owner,
+                &[
+                    AtomicOperation::Create((
+                        companion.clone(),
+                        owner.clone(),
+                        first.clone(),
+                        first.attributes()?.clone(),
+                        HashSet::new(),
+                    )),
+                    cas(&uid, stored_version(db, &uid).await?, &first)?,
+                ],
+            )
+            .await,
+            "destroyed object",
+        )?;
+        assert!(db.retrieve(&companion).await?.is_none());
+        assert_eq!(
+            db.retrieve(&uid).await?.expect("destroyed object").object(),
+            &original
+        );
+    }
+
+    // Missing object: rejected.
+    expect_conflict(
+        db.atomic(&owner, &[cas(&Uuid::new_v4().to_string(), 0, &first)?])
+            .await,
+        "missing object",
+    )?;
+
+    // Two concurrent writers from the same version: exactly one batch commits.
+    let uid = Uuid::new_v4().to_string();
+    create(&uid).await?;
+    let version = stored_version(db, &uid).await?;
+    let version_uid_1 = Uuid::new_v4().to_string();
+    let version_uid_2 = Uuid::new_v4().to_string();
+    let batch = |object: &Object, version_uid: &str| -> DbResult<[AtomicOperation; 2]> {
+        Ok([
+            cas(&uid, version, object)?,
+            AtomicOperation::Create((
+                version_uid.to_owned(),
+                owner.clone(),
+                object.clone(),
+                object.attributes()?.clone(),
+                HashSet::new(),
+            )),
+        ])
+    };
+    let (batch_1, batch_2) = (
+        batch(&first, &version_uid_1)?,
+        batch(&second, &version_uid_2)?,
+    );
+    let (result_1, result_2) =
+        tokio::join!(db.atomic(&owner, &batch_1), db.atomic(&owner, &batch_2));
+    assert!(
+        matches!(
+            (&result_1, &result_2),
+            (Ok(_), Err(InterfaceError::Conflict(_))) | (Err(InterfaceError::Conflict(_)), Ok(_))
+        ),
+        "concurrent stale writes must yield one success and one conflict: {result_1:?}, {result_2:?}"
+    );
+    assert_ne!(
+        db.retrieve(&version_uid_1).await?.is_some(),
+        db.retrieve(&version_uid_2).await?.is_some(),
+        "the losing batch must not create its version object"
+    );
+    assert_eq!(stored_version(db, &uid).await?, version + 1);
+    Ok(())
+}
+
+/// Reading an absent parameter never creates it; insertion chooses one stable value that
+/// subsequent read-only lookups and competing inserts return unchanged.
+pub(super) async fn get_or_insert_parameter<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    // Keep a process-unique static name so repeated runs on a live DB cannot collide.
+    static NAME: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("test_get_or_insert_parameter_{}", Uuid::new_v4()));
+    let name = NAME.as_str();
+    assert_eq!(db.get_parameter(name).await?, None);
+    assert_eq!(
+        db.get_parameter(name).await?,
+        None,
+        "a missing-parameter lookup must not create a value"
+    );
+    let first = Uuid::new_v4().to_string();
+    let stored = db.get_or_insert_parameter(name, &first).await?;
+    assert_eq!(stored, first);
+    assert_eq!(
+        db.get_parameter(name).await?.as_deref(),
+        Some(stored.as_str())
+    );
+    let again = db
+        .get_or_insert_parameter(name, &Uuid::new_v4().to_string())
+        .await?;
+    if again != stored {
+        return Err(DbError::DatabaseError(format!(
+            "parameter changed from {stored} to {again}"
+        )));
+    }
+    assert_eq!(
+        db.get_parameter(name).await?.as_deref(),
+        Some(stored.as_str())
+    );
+    let replaced = Uuid::new_v4().to_string();
+    db.set_parameter(name, &replaced).await?;
+    assert_eq!(
+        db.get_parameter(name).await?.as_deref(),
+        Some(replaced.as_str()),
+        "set_parameter must overwrite an existing value"
+    );
+    Ok(())
+}
+
 pub(super) async fn upsert<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
     log_init(None);
 
@@ -359,6 +573,27 @@ pub(super) async fn upsert<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
 
     db.delete(&uid).await?;
     assert!(db.retrieve(&uid).await?.is_none());
+
+    // An upsert of an unknown UID inserts the object, without a domain.
+    let new_uid = Uuid::new_v4().to_string();
+    db.atomic(
+        &UserId::from(owner),
+        &[AtomicOperation::Upsert((
+            new_uid.clone(),
+            owm.object().clone(),
+            attributes.clone(),
+            Some(HashSet::new()),
+            State::Active,
+        ))],
+    )
+    .await?;
+    let inserted = db
+        .retrieve(&new_uid)
+        .await?
+        .expect("an upsert of an unknown UID must insert it");
+    assert_eq!(State::Active, inserted.state());
+    assert_eq!(inserted.domain(), "");
+    db.delete(&new_uid).await?;
 
     Ok(())
 }
@@ -570,13 +805,15 @@ pub(super) async fn block_cipher_mode_migration_after_json_deserialization<DB: O
 }
 
 /// Verify that `find_due_for_rotation` returns exactly the objects that are
-/// `Active`, have `rotate_automatic = true`, and whose rotation deadline has
-/// already passed.
+/// `Active` (or `PreActive` with an Activation Date that has passed), have
+/// `rotate_automatic = true`, and whose rotation deadline has already passed.
 ///
-/// Three objects are created:
+/// Objects created:
 /// - `obj_due`    — past deadline  → **must** appear in the result
 /// - `obj_not_due` — future deadline → must NOT appear
 /// - `obj_no_auto` — `rotate_automatic` absent → must NOT appear
+/// - `obj_pre_active_due` — Pre-Active, Activation Date passed, past deadline → **must** appear
+/// - `obj_pre_active_future` — Pre-Active, Activation Date ahead → must NOT appear
 pub(super) async fn find_due_for_rotation_test<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
     let owner = "rotation_test_owner";
     let now = time::OffsetDateTime::now_utc();
@@ -657,6 +894,33 @@ pub(super) async fn find_due_for_rotation_test<DB: ObjectsStore>(db: &DB) -> DbR
     )
     .await?;
 
+    // ── Pre-Active keys: scheduled once their Activation Date has passed ──
+    let mut pre_active = Vec::new();
+    for activation in [
+        now - time::Duration::hours(1),
+        now + time::Duration::hours(1),
+    ] {
+        let uid = Uuid::new_v4().to_string();
+        db.create(
+            Some(uid.clone()),
+            &UserId::from(owner),
+            &make_key(&mut rng)?,
+            &Attributes {
+                state: Some(State::PreActive),
+                activation_date: Some(activation),
+                ..attrs_due.clone()
+            },
+            &HashSet::new(),
+            "",
+        )
+        .await?;
+        db.update_state(&uid, State::PreActive).await?;
+        pre_active.push(uid);
+    }
+    let [uid_pre_active_due, uid_pre_active_future] = pre_active.as_slice() else {
+        return Err(DbError::ServerError("two Pre-Active keys".to_owned()));
+    };
+
     // ── Assert ────────────────────────────────────────────────────────────
     let due = db.find_due_for_rotation(now).await?;
     let due_uids: HashSet<&str> = due.iter().map(|(uid, _)| uid.as_str()).collect();
@@ -676,6 +940,18 @@ pub(super) async fn find_due_for_rotation_test<DB: ObjectsStore>(db: &DB) -> DbR
             "find_due_for_rotation: uid_no_auto '{uid_no_auto}' must NOT be in result"
         )));
     }
+    if !due_uids.contains(uid_pre_active_due.as_str()) {
+        return Err(DbError::ServerError(format!(
+            "find_due_for_rotation: Pre-Active key past its Activation Date '{uid_pre_active_due}' \
+             expected in result, got: {due_uids:?}"
+        )));
+    }
+    if due_uids.contains(uid_pre_active_future.as_str()) {
+        return Err(DbError::ServerError(format!(
+            "find_due_for_rotation: Pre-Active key before its Activation Date \
+             '{uid_pre_active_future}' must NOT be in result"
+        )));
+    }
     // Verify the owner is correct
     for (uid, owner_returned) in &due {
         if uid == &uid_due && owner_returned != owner {
@@ -689,6 +965,8 @@ pub(super) async fn find_due_for_rotation_test<DB: ObjectsStore>(db: &DB) -> DbR
     db.delete(&uid_due).await?;
     db.delete(&uid_not_due).await?;
     db.delete(&uid_no_auto).await?;
+    db.delete(uid_pre_active_due).await?;
+    db.delete(uid_pre_active_future).await?;
 
     Ok(())
 }
@@ -779,6 +1057,122 @@ pub(super) async fn count_non_destroyed_keys_test<DB: ObjectsStore>(db: &DB) -> 
     Ok(())
 }
 
+/// Verify `key_inventory` and `key_deactivation_dates`:
+/// - keys are grouped by object type, algorithm, length and state;
+/// - destroyed keys and non-key objects are left out of the inventory;
+/// - only `PreActive`/`Active` keys report their deactivation date.
+///
+/// The keys use a random `CryptographicLength` and random deactivation dates
+/// so the assertions ignore rows left by other tests in a shared database.
+pub(super) async fn key_inventory_test<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    let owner = UserId::from("key_inventory_test_owner");
+    let mut rng = KmsRng::new().seeded_csrng()?;
+    let key_length = i32::try_from(rng.next_u32() % 1_000_000)
+        .map_err(|e| DbError::ServerError(e.to_string()))?
+        .saturating_add(1_000_000);
+    let random_date = |rng: &mut SeededCsRng| {
+        OffsetDateTime::from_unix_timestamp(4_000_000_000 + i64::from(rng.next_u32()))
+            .map_err(|e| DbError::ServerError(e.to_string()))
+    };
+    let active_date = random_date(&mut rng)?;
+    let deactivated_date = random_date(&mut rng)?;
+
+    let mut uids = Vec::with_capacity(5);
+    for (final_state, deactivation_date) in [
+        (State::Active, Some(active_date)),
+        (State::Active, None),
+        (State::Deactivated, Some(deactivated_date)),
+        (State::Destroyed, None),
+    ] {
+        let mut bytes = vec![0_u8; 32];
+        rng.fill_bytes(&mut bytes);
+        let key = create_symmetric_key_kmip_object(
+            VENDOR_ID_COSMIAN,
+            bytes.as_slice(),
+            &Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| DbError::ServerError(e.to_string()))?;
+        let uid = Uuid::new_v4().to_string();
+        db.create(
+            Some(uid.clone()),
+            &owner,
+            &key,
+            &Attributes {
+                object_type: Some(ObjectType::SymmetricKey),
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(key_length),
+                state: Some(State::Active),
+                deactivation_date,
+                ..Default::default()
+            },
+            &HashSet::new(),
+            "",
+        )
+        .await?;
+        if final_state != State::Active {
+            db.update_state(&uid, final_state).await?;
+        }
+        uids.push(uid);
+    }
+
+    let uid_opaque = Uuid::new_v4().to_string();
+    db.create(
+        Some(uid_opaque.clone()),
+        &owner,
+        &Object::OpaqueObject(OpaqueObject {
+            opaque_data_type: OpaqueDataType::Unknown,
+            opaque_data_value: b"inventory-test".to_vec(),
+        }),
+        &Attributes {
+            object_type: Some(ObjectType::OpaqueObject),
+            cryptographic_length: Some(key_length),
+            state: Some(State::Active),
+            ..Default::default()
+        },
+        &HashSet::new(),
+        "",
+    )
+    .await?;
+    uids.push(uid_opaque);
+
+    let mut got: Vec<(KeyInventoryBucket, u64)> = db
+        .key_inventory()
+        .await?
+        .into_iter()
+        .filter(|(bucket, _)| bucket.key_length == Some(key_length))
+        .collect();
+    got.sort();
+    let bucket = |state: &str| KeyInventoryBucket {
+        object_type: "SymmetricKey".to_owned(),
+        algorithm: Some("AES".to_owned()),
+        key_length: Some(key_length),
+        state: Some(state.to_owned()),
+    };
+    let expected = vec![(bucket("Active"), 2), (bucket("Deactivated"), 1)];
+    if got != expected {
+        return Err(DbError::ServerError(format!(
+            "key_inventory: expected {expected:?}, got {got:?}"
+        )));
+    }
+
+    let dates = db.key_deactivation_dates().await?;
+    if !dates.contains(&active_date) || dates.contains(&deactivated_date) {
+        return Err(DbError::ServerError(format!(
+            "key_deactivation_dates: expected {active_date} and not {deactivated_date}, got \
+             {dates:?}"
+        )));
+    }
+
+    for uid in &uids {
+        db.delete(uid).await?;
+    }
+
+    Ok(())
+}
+
 /// Compare the uids of `rows` with `expected`, duplicates included.
 fn check_found(
     label: &str,
@@ -794,6 +1188,57 @@ fn check_found(
             "{label}: expected {expected:?}, got {got:?}"
         )));
     }
+    Ok(())
+}
+
+/// The administrator listing (`find_all`) filters on the stored tag set, not on the JSON tag
+/// copy in the attributes, which can be stale.
+///
+/// Guards: Cosmian/kms#1632
+pub(super) async fn find_all_uses_stored_tags_test<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    let owner = UserId::from("find_all_stored_tags_owner");
+    // Tags unique to this run, so that objects left by other tests never match.
+    let run = Uuid::new_v4();
+    let (stored, stale) = (format!("stored-{run}"), format!("stale-{run}"));
+    let mut bytes = vec![0_u8; 32];
+    KmsRng::new().seeded_csrng()?.fill_bytes(&mut bytes);
+    let key = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        bytes.as_slice(),
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| DbError::ServerError(e.to_string()))?;
+    let mut attributes = key.attributes()?.clone();
+    attributes.set_tags(VENDOR_ID_COSMIAN, [&stale])?;
+    let uid = Uuid::new_v4().to_string();
+    db.create(
+        Some(uid.clone()),
+        &owner,
+        &key,
+        &attributes,
+        &HashSet::from([stored.clone()]),
+        "",
+    )
+    .await?;
+
+    let search = |tag: &String| -> DbResult<Attributes> {
+        let mut attributes = Attributes::default();
+        attributes.set_tags(VENDOR_ID_COSMIAN, [tag])?;
+        Ok(attributes)
+    };
+    let rows = db
+        .find_all(Some(&search(&stored)?), None, VENDOR_ID_COSMIAN)
+        .await?;
+    check_found("find_all, stored tag", &rows, &[&uid])?;
+    let rows = db
+        .find_all(Some(&search(&stale)?), None, VENDOR_ID_COSMIAN)
+        .await?;
+    check_found("find_all, stale copy", &rows, &[])?;
+
+    db.delete(&uid).await?;
     Ok(())
 }
 
@@ -1022,6 +1467,23 @@ pub(super) async fn wrapping_key_link_test<DB: ObjectsStore>(db: &DB) -> DbResul
     if found_uids.contains(plain_uid.as_str()) {
         return Err(DbError::ServerError(format!(
             "find_wrapped_by must NOT return unwrapped object '{plain_uid}'"
+        )));
+    }
+
+    // ── find_all_wrapped_by: no permission filter, no false positives ─────
+    // (startup row-binding backfill relies on it)
+    let all = db.find_all_wrapped_by(wrapping_key_uid).await?;
+    if all != [wrapped_uid.clone()] {
+        return Err(DbError::ServerError(format!(
+            "find_all_wrapped_by should return exactly '{wrapped_uid}', got: {all:?}"
+        )));
+    }
+    let none = db
+        .find_all_wrapped_by("wrapping_key_link_unrelated")
+        .await?;
+    if !none.is_empty() {
+        return Err(DbError::ServerError(format!(
+            "find_all_wrapped_by must return nothing for an unrelated key, got: {none:?}"
         )));
     }
 
@@ -1270,5 +1732,361 @@ pub(super) async fn update_if_version_test<DB: ObjectsStore>(db: &DB) -> DbResul
         "conditional update resurrected a deleted object"
     );
     db.delete(&companion_uid).await?;
+    Ok(())
+}
+
+/// The AES-GCM invocation count adds up across concurrent reservations, refuses to pass the cap of
+/// SP 800-38D §8.3 without changing, and is forgotten on request.
+pub(super) async fn gcm_invocations_test<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    log_init(None);
+
+    let uid = Uuid::new_v4().to_string();
+    assert_eq!(db.reserve_gcm_invocations(&uid, 1).await?, Some(1));
+    assert_eq!(db.reserve_gcm_invocations(&uid, 4).await?, Some(5));
+    let (a, b, c, d) = tokio::join!(
+        db.reserve_gcm_invocations(&uid, 1),
+        db.reserve_gcm_invocations(&uid, 1),
+        db.reserve_gcm_invocations(&uid, 1),
+        db.reserve_gcm_invocations(&uid, 1),
+    );
+    let mut totals = [a?, b?, c?, d?].map(Option::unwrap_or_default);
+    totals.sort_unstable();
+    assert_eq!(totals, [6, 7, 8, 9], "a concurrent reservation was lost");
+
+    let capped = Uuid::new_v4().to_string();
+    assert_eq!(
+        db.reserve_gcm_invocations(&capped, GCM_MAX_INVOCATIONS + 1)
+            .await?,
+        None
+    );
+    assert_eq!(
+        db.reserve_gcm_invocations(&capped, GCM_MAX_INVOCATIONS - 1)
+            .await?,
+        Some(GCM_MAX_INVOCATIONS - 1)
+    );
+    assert_eq!(db.reserve_gcm_invocations(&capped, 2).await?, None);
+    assert_eq!(
+        db.reserve_gcm_invocations(&capped, 1).await?,
+        Some(GCM_MAX_INVOCATIONS)
+    );
+    assert_eq!(db.reserve_gcm_invocations(&capped, 1).await?, None);
+    // a refusal leaves the count untouched
+    assert_eq!(
+        db.reserve_gcm_invocations(&capped, 0).await?,
+        Some(GCM_MAX_INVOCATIONS)
+    );
+
+    db.delete_gcm_invocations(&capped).await?;
+    assert_eq!(db.reserve_gcm_invocations(&capped, 0).await?, Some(0));
+    Ok(())
+}
+
+/// Counters left behind by a KMS that was downgraded and deleted keys are purged at the next
+/// startup, so a reused UID does not inherit a stale count; counters of live objects and of HSM
+/// keys (which have no object row) survive.
+pub(super) async fn gcm_invocations_orphan_purge_test<DB, F, Fut>(
+    db: &DB,
+    reopen: F,
+) -> DbResult<()>
+where
+    DB: ObjectsStore,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = DbResult<DB>>,
+{
+    log_init(None);
+    let key = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &[7_u8; 32],
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )?;
+    let live_uid = Uuid::new_v4().to_string();
+    db.create(
+        Some(live_uid.clone()),
+        &UserId::from("orphan_purge_owner"),
+        &key,
+        key.attributes()?,
+        &HashSet::new(),
+        "",
+    )
+    .await?;
+    let orphan_uid = Uuid::new_v4().to_string();
+    assert_eq!(db.reserve_gcm_invocations(&orphan_uid, 5).await?, Some(5));
+    assert_eq!(db.reserve_gcm_invocations(&live_uid, 5).await?, Some(5));
+    let hsm_uid = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    assert_eq!(db.reserve_gcm_invocations(&hsm_uid, 7).await?, Some(7));
+
+    let reopened = reopen().await?;
+    assert_eq!(
+        reopened.reserve_gcm_invocations(&orphan_uid, 0).await?,
+        Some(0)
+    );
+    assert_eq!(
+        reopened.reserve_gcm_invocations(&live_uid, 0).await?,
+        Some(5)
+    );
+    assert_eq!(
+        reopened.reserve_gcm_invocations(&hsm_uid, 0).await?,
+        Some(7)
+    );
+    reopened.delete(&live_uid).await?;
+    reopened.delete_gcm_invocations(&hsm_uid).await?;
+    Ok(())
+}
+
+/// A NIST800-108-C derivation tuple is reserved once, atomically, and forever: a second or
+/// concurrent reservation of the same tuple fails, any other tuple succeeds, the highest counter
+/// is tracked per keyset, label and length, and the reservations survive the deletion of objects
+/// and the startup purges.
+pub(super) async fn derivation_reservations_test<DB, F, Fut>(db: &DB, reopen: F) -> DbResult<()>
+where
+    DB: ObjectsStore,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = DbResult<DB>>,
+{
+    log_init(None);
+    let keyset = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    let master = format!("{keyset}@2");
+    let label = "a".repeat(64);
+    let other_label = "b".repeat(64);
+
+    assert_eq!(db.max_derivation_counter(&keyset, &label, 256).await?, None);
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 5)
+            .await?
+    );
+    assert!(
+        !db.reserve_derivation(&master, &keyset, &label, 256, 5)
+            .await?,
+        "a reserved tuple must not be reserved again"
+    );
+    let (a, b) = tokio::join!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 6),
+        db.reserve_derivation(&master, &keyset, &label, 256, 6),
+    );
+    assert!(a? ^ b?, "exactly one concurrent reservation must win");
+    // any other counter, length, label or master key generation is another tuple
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 3)
+            .await?
+    );
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 128, 5)
+            .await?
+    );
+    assert!(
+        db.reserve_derivation(&master, &keyset, &other_label, 256, 9)
+            .await?
+    );
+    assert!(
+        db.reserve_derivation(&format!("{keyset}@1"), &keyset, &label, 256, 7)
+            .await?
+    );
+
+    // the highest counter per keyset, label and length, over every generation
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &label, 256).await?,
+        Some(7)
+    );
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &label, 128).await?,
+        Some(5)
+    );
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &other_label, 256)
+            .await?,
+        Some(9)
+    );
+    assert_eq!(
+        db.max_derivation_counter(&keyset, &other_label, 128)
+            .await?,
+        None
+    );
+
+    // deleting the object that holds a derived key, then the startup purges, keep the tuple
+    let key = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &[7_u8; 32],
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )?;
+    let derived_uid = Uuid::new_v4().to_string();
+    db.create(
+        Some(derived_uid.clone()),
+        &UserId::from("derivation_owner"),
+        &key,
+        key.attributes()?,
+        &HashSet::new(),
+        "",
+    )
+    .await?;
+    assert!(
+        db.reserve_derivation(&master, &keyset, &label, 256, 8)
+            .await?
+    );
+    db.delete(&derived_uid).await?;
+    let reopened = reopen().await?;
+    assert!(
+        !reopened
+            .reserve_derivation(&master, &keyset, &label, 256, 8)
+            .await?,
+        "a reservation must outlive the derived key and the startup purges"
+    );
+    assert_eq!(
+        reopened
+            .max_derivation_counter(&keyset, &label, 256)
+            .await?,
+        Some(8)
+    );
+    Ok(())
+}
+
+/// Lifecycle-state contract every multi-region-capable backend (`MainDbParams::supports_multi_region`)
+/// must hold; SQLite and Redis keep blind writes and do not run it.
+pub(super) async fn lifecycle_state_contract_test<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    log_init(None);
+
+    let owner = UserId::from("lifecycle_contract_user");
+    let key_obj = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &[0_u8; 32],
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+    let key_json = serde_json::to_string(&key_obj)?;
+    let zeroized = super::zeroized_copy(&key_obj)?;
+    let zeroized_json = serde_json::to_string(&zeroized)?;
+    let attrs = Attributes::default();
+
+    let new_object = || async {
+        db.create(None, &owner, &key_obj, &attrs, &HashSet::new(), "")
+            .await
+    };
+    let expect_state = |label: &str, got: Option<(State, Attributes)>, want: State| {
+        if got.map(|(state, _)| state) == Some(want) {
+            Ok(())
+        } else {
+            Err(DbError::ServerError(format!("{label}: expected {want:?}")))
+        }
+    };
+    let expect_json = |label: &str, got: Option<ObjectWithMetadata>, want: &str| {
+        let stored = got
+            .ok_or_else(|| DbError::ServerError(format!("{label}: object missing")))
+            .and_then(|owm| Ok(serde_json::to_string(owm.object())?))?;
+        if stored == want {
+            Ok(())
+        } else {
+            Err(DbError::ServerError(format!("{label}: unexpected payload")))
+        }
+    };
+    // a Destroyed object whose payload is zeroized (the order `destroy` uses)
+    let destroyed_object = || async {
+        let uid = new_object().await?;
+        db.atomic(
+            &owner,
+            &[
+                AtomicOperation::UpdateObject((uid.clone(), zeroized.clone(), attrs.clone(), None)),
+                AtomicOperation::UpdateState((uid.clone(), State::Destroyed)),
+            ],
+        )
+        .await?;
+        Ok::<_, DbError>(uid)
+    };
+
+    // a) a write planned on a stale read never regresses the state
+    let uid = new_object().await?;
+    db.update_state(&uid, State::Active).await?;
+    db.update_state(&uid, State::PreActive).await?;
+    expect_state("a1", db.retrieve_state(&uid).await?, State::Active)?;
+    db.update_state(&uid, State::Deactivated).await?;
+    db.update_state(&uid, State::Active).await?;
+    expect_state("a2", db.retrieve_state(&uid).await?, State::Deactivated)?;
+
+    // b) a compromise is never forgotten
+    let uid = new_object().await?;
+    db.update_state(&uid, State::Compromised).await?;
+    db.update_state(&uid, State::Destroyed).await?;
+    expect_state(
+        "b1",
+        db.retrieve_state(&uid).await?,
+        State::Destroyed_Compromised,
+    )?;
+    db.update_state(&uid, State::Active).await?;
+    expect_state(
+        "b2",
+        db.retrieve_state(&uid).await?,
+        State::Destroyed_Compromised,
+    )?;
+
+    // c) an explicit downgrade replaces the state
+    let uid = new_object().await?;
+    db.update_state(&uid, State::Active).await?;
+    db.update_state_allow_downgrade(&uid, State::PreActive)
+        .await?;
+    expect_state("c", db.retrieve_state(&uid).await?, State::PreActive)?;
+
+    // d) a payload write cannot bring key material back on a Destroyed object
+    let uid = destroyed_object().await?;
+    db.update_object(&uid, &key_obj, &attrs, None).await?;
+    expect_state("d", db.retrieve_state(&uid).await?, State::Destroyed)?;
+    expect_json("d", db.retrieve(&uid).await?, &zeroized_json)?;
+
+    // e) batch UNDO order: reset the state, then restore the payload
+    db.update_state_allow_downgrade(&uid, State::Active).await?;
+    db.update_object(&uid, &key_obj, &attrs, None).await?;
+    expect_state("e", db.retrieve_state(&uid).await?, State::Active)?;
+    expect_json("e", db.retrieve(&uid).await?, &key_json)?;
+
+    // f) import replace may overwrite a Destroyed object
+    let uid = destroyed_object().await?;
+    db.atomic(
+        &owner,
+        &[AtomicOperation::Upsert((
+            uid.clone(),
+            key_obj.clone(),
+            attrs.clone(),
+            None,
+            State::Active,
+        ))],
+    )
+    .await?;
+    expect_state("f", db.retrieve_state(&uid).await?, State::Active)?;
+    expect_json("f", db.retrieve(&uid).await?, &key_json)?;
+
+    // g) batch UNDO in one transaction: ResetState, then the payload
+    let uid = destroyed_object().await?;
+    db.atomic(
+        &owner,
+        &[
+            AtomicOperation::ResetState((uid.clone(), State::Active)),
+            AtomicOperation::UpdateObject((uid.clone(), key_obj.clone(), attrs.clone(), None)),
+        ],
+    )
+    .await?;
+    expect_state("g", db.retrieve_state(&uid).await?, State::Active)?;
+    expect_json("g", db.retrieve(&uid).await?, &key_json)?;
+
+    Ok(())
+}
+
+/// A revoked Web UI session is reported as revoked, other sessions are not, and revoking twice
+/// is harmless.
+pub(super) async fn ui_session_revocation_test<DB: PermissionsStore>(db: &DB) -> DbResult<()> {
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let revoked = Uuid::new_v4().simple().to_string();
+    let other = Uuid::new_v4().simple().to_string();
+
+    assert!(!db.is_ui_session_revoked(&revoked).await?);
+    db.revoke_ui_session(&revoked, now + 3600, now).await?;
+    db.revoke_ui_session(&revoked, now + 3600, now).await?;
+    assert!(db.is_ui_session_revoked(&revoked).await?);
+    assert!(!db.is_ui_session_revoked(&other).await?);
     Ok(())
 }

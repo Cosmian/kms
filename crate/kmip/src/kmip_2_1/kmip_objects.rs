@@ -13,8 +13,6 @@ use serde::{
 use strum::{Display, VariantNames};
 use zeroize::Zeroize;
 
-// Bring the Base64Display extension trait into scope to use `.to_base64()` on byte buffers
-use super::kmip_operations::Base64Display;
 use super::{
     kmip_attributes::Attributes,
     kmip_data_structures::{KeyBlock, KeyWrappingData, KeyWrappingSpecification},
@@ -27,6 +25,7 @@ use crate::{
     creation_time,
     error::KmipError,
     kmip_0::kmip_types::{CertificateType, ErrorReason, SecretDataType, State},
+    len_display::LenDisplay,
 };
 
 /// A Managed Cryptographic Object that is a digital certificate.
@@ -54,11 +53,24 @@ pub struct CertificateRequest {
 /// Cryptographic Object depending on the client context of usage and as
 /// such is treated in the same manner as a Managed Cryptographic Object
 /// for handling of attributes.
-#[derive(Serialize, Deserialize, Clone, Debug, Eq, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(rename_all = "PascalCase")]
 pub struct OpaqueObject {
     pub opaque_data_type: OpaqueDataType,
     pub opaque_data_value: Vec<u8>,
+}
+
+/// The opaque value may be any secret: `Debug` shows its length only.
+impl fmt::Debug for OpaqueObject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpaqueObject")
+            .field("opaque_data_type", &self.opaque_data_type)
+            .field(
+                "opaque_data_value",
+                &format_args!("{}", self.opaque_data_value.len_display()),
+            )
+            .finish()
+    }
 }
 
 /// A Managed Cryptographic Object that is a text-based representation of a
@@ -292,7 +304,7 @@ impl Display for Object {
                 f,
                 "Certificate(certificate_type: {certificate_type:?}, certificate_value: \
                  {})",
-                certificate_value.to_base64()
+                certificate_value.len_display()
             ),
             Self::CertificateRequest(CertificateRequest {
                 certificate_request_type,
@@ -300,7 +312,8 @@ impl Display for Object {
             }) => write!(
                 f,
                 "CertificateRequest(certificate_request_type: {certificate_request_type:?}, \
-                 certificate_request_value: {certificate_request_value:?})"
+                 certificate_request_value: {})",
+                certificate_request_value.len_display()
             ),
             Self::OpaqueObject(OpaqueObject {
                 opaque_data_type,
@@ -308,7 +321,8 @@ impl Display for Object {
             }) => write!(
                 f,
                 "OpaqueObject(opaque_data_type: {opaque_data_type:?}, opaque_data_value: \
-                 {opaque_data_value:?})"
+                 {})",
+                opaque_data_value.len_display()
             ),
             Self::PGPKey(PGPKey {
                 pgp_key_version,

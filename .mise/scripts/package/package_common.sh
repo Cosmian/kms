@@ -12,6 +12,8 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
+# shellcheck source=.mise/lib/openssl.sh
+source "${REPO_ROOT}/.mise/lib/openssl.sh"
 # Source unified PIN_URL and helpers
 source "${REPO_ROOT}/.mise/scripts/common.sh"
 cd "$REPO_ROOT"
@@ -54,22 +56,7 @@ case "$FORMAT" in
     ;;
 
 esac
-case "$VARIANT" in
-  fips | non-fips) : ;;
-  *)
-    echo "Error: --variant must be 'fips' or 'non-fips'" >&2
-    exit 1
-    ;;
-
-esac
-case "$LINK" in
-  static | dynamic) : ;;
-  *)
-    echo "Error: --link must be 'static' or 'dynamic'" >&2
-    exit 1
-    ;;
-
-esac
+require_variant_link "$VARIANT" "$LINK"
 
 # Ensure expected-hash files exist for this platform/variant/link before building
 ensure_expected_hashes() {
@@ -113,24 +100,30 @@ fi
 # Persistent Cargo cache location used for offline packaging
 OFFLINE_CARGO_HOME="$REPO_ROOT/target/cargo-offline-home"
 
-# 0) Ensure OpenSSL tarball exists locally (offline build precondition)
-# Only needed for static linking
-OSSL_TARBALL_REL="resources/tarballs/openssl-3.1.2.tar.gz"
+# 0) Ensure the OpenSSL source tarballs (main library + FIPS provider) exist locally
+# (offline build precondition). Versions and hashes: crate/crypto/openssl_versions.json;
+# nix/openssl.nix verifies the hash. Only needed for static linking.
 one_shot_fetch_openssl() {
   # Skip OpenSSL fetch for dynamic builds
   if [ "$LINK" = "dynamic" ]; then
     return 0
   fi
 
-  local tarball="$REPO_ROOT/$OSSL_TARBALL_REL"
-  if [ ! -f "$tarball" ]; then
-    echo "OpenSSL 3.1.2 tarball missing at $OSSL_TARBALL_REL; downloading once so subsequent steps can run offline…"
-    mkdir -p "$(dirname "$tarball")"
-    curl -fL --retry 3 -o "$tarball" "https://package.cosmian.com/openssl/openssl-3.1.2.tar.gz" || {
-      echo "ERROR: Could not fetch OpenSSL tarball (network/offline?). Place it at $OSSL_TARBALL_REL and retry." >&2
-      exit 1
-    }
-  fi
+  local which version tarball_rel tarball
+  for which in main fips; do
+    version=$(openssl_version "$which")
+    tarball_rel="resources/tarballs/openssl-${version}.tar.gz"
+    tarball="$REPO_ROOT/$tarball_rel"
+    if [ ! -f "$tarball" ]; then
+      echo "OpenSSL ${version} tarball missing at $tarball_rel; downloading once so subsequent steps can run offline…"
+      mkdir -p "$(dirname "$tarball")"
+      curl -fL --retry 3 -o "$tarball" "$(openssl_url "$which")" || {
+        rm -f "$tarball"
+        echo "ERROR: Could not fetch OpenSSL tarball (network/offline?). Place it at $tarball_rel and retry." >&2
+        exit 1
+      }
+    fi
+  done
 }
 
 # 0.1) Pre-warm Nix store (may use network) for openssl and server
@@ -144,7 +137,7 @@ prewarm_store() {
   local need_openssl=0
   if [ "$LINK" = "static" ]; then
     need_openssl=1
-    local openssl_link="$REPO_ROOT/result-openssl-312"
+    local openssl_link="$REPO_ROOT/result-openssl-fips"
     if [ -L "$openssl_link" ] && [ -d "$(readlink -f "$openssl_link")" ]; then need_openssl=0; fi
   fi
 
@@ -161,7 +154,7 @@ prewarm_store() {
     return
   fi
 
-  [ $need_openssl -eq 1 ] && nix-build -I "nixpkgs=${PIN_URL}" -A openssl312 --no-out-link >/dev/null || echo "OpenSSL derivation already present"
+  [ $need_openssl -eq 1 ] && nix-build -I "nixpkgs=${PIN_URL}" -A opensslFips --no-out-link >/dev/null || echo "OpenSSL derivation already present"
 
   # Determine Nix attribute for server
   local server_attr
@@ -302,12 +295,11 @@ build_or_reuse_cli() {
   }
 
   CLI_PKCS11_SO_OUT="$REAL_CLI/lib/libcosmian_pkcs11.so"
-  if [ -f "$CLI_PKCS11_SO_OUT" ]; then
-    echo "Reusing/built CLI OK: ckms binary and libcosmian_pkcs11.so present"
-  else
-    echo "Reusing/built CLI OK: ckms binary present (libcosmian_pkcs11.so not found, may be expected)"
-    CLI_PKCS11_SO_OUT=""
-  fi
+  [ -f "$CLI_PKCS11_SO_OUT" ] || {
+    echo "ERROR: PKCS#11 library not found: $CLI_PKCS11_SO_OUT" >&2
+    exit 1
+  }
+  echo "Reusing/built CLI OK: ckms binary and libcosmian_pkcs11.so present"
 }
 
 # Build (or reuse) the Web UI once per variant, independent from server builds.
@@ -509,18 +501,18 @@ write_binary_hash_file() {
   echo "Wrote expected-hash: $(basename "$out_file") = $actual_hash"
 }
 
-# 2) Get OpenSSL 3.1.2 path via Nix (for source files in Cargo.toml) offline
+# 2) Get the OpenSSL path via Nix (for source files in Cargo.toml) offline
 # Needed for both static and dynamic builds (dynamic builds ship OpenSSL .so files)
 resolve_openssl_path() {
   # Resolve OpenSSL files to stage for packaging
   # For dynamic builds, use the libs staged in the server derivation, which
-  # already selects 3.6.5 for non-fips and 3.1.2 for fips.
+  # already selects the main OpenSSL for non-fips and the FIPS provider's for fips.
   if [ "$LINK" = "dynamic" ]; then
     OSSL_PATH="$REAL_SERVER/usr/local/cosmian"
   else
-    # Static builds rely on 3.1.2 for FIPS provider; stage from openssl312
-    local openssl_attr="openssl312-static"
-    local link="$REPO_ROOT/result-openssl-312"
+    # Static builds rely on the OpenSSL FIPS provider; stage from opensslFips
+    local openssl_attr="opensslFips-static"
+    local link="$REPO_ROOT/result-openssl-fips"
     if [ -L "$link" ] && [ -d "$(readlink -f "$link")" ]; then :; else
       rm -f "$link" 2>/dev/null || true
       nix-build -I "nixpkgs=${PIN_URL}" --option substituters "" -A "$openssl_attr" -o "$link"
@@ -530,8 +522,8 @@ resolve_openssl_path() {
 
   # Compute staging directory matching Cargo.toml asset paths
   # Format expected:
-  #  - FIPS:      target/openssl-3.6.5-<os>-<arch>
-  #  - non-FIPS:  target/openssl-non-fips-3.6.5-<os>-<arch>
+  #  - FIPS:      target/openssl-fips-<os>-<arch>
+  #  - non-FIPS:  target/openssl-non-fips-<os>-<arch>
   local os_name arch_name stage_basename stage_dir
   os_name=$(uname -s | tr '[:upper:]' '[:lower:]')
   case "$os_name" in
@@ -540,11 +532,7 @@ resolve_openssl_path() {
     *) : ;;
   esac
   arch_name=$(uname -m)
-  if [ "$VARIANT" = "non-fips" ]; then
-    stage_basename="openssl-non-fips-3.6.5-${os_name}-${arch_name}"
-  else
-    stage_basename="openssl-3.6.5-${os_name}-${arch_name}"
-  fi
+  stage_basename="openssl-${VARIANT}-${os_name}-${arch_name}"
   stage_dir="$REPO_ROOT/crate/server/target/${stage_basename}"
 
   # Clean previous staging and create directories
@@ -576,13 +564,13 @@ resolve_openssl_path() {
       cp "$OSSL_PATH/lib/ossl-modules/fips.so" "$stage_dir/lib/ossl-modules/"
     fi
   else
-    # Prefer provider from server derivation; fallback to OpenSSL 3.6.5 store
+    # Prefer provider from server derivation; fallback to the main OpenSSL store
     if [ -f "$OSSL_PATH/lib/ossl-modules/legacy.so" ]; then
       cp "$OSSL_PATH/lib/ossl-modules/legacy.so" "$stage_dir/lib/ossl-modules/"
     else
-      # Fallback: locate legacy.so from any OpenSSL 3.6.5 derivation in the Nix store
+      # Fallback: locate legacy.so from any main-version OpenSSL derivation in the Nix store
       # Use find instead of ls to handle arbitrary filenames and stop at first match
-      LEGACY_SRC=$(find /nix/store -type f -path '*/openssl-3.6.5*/lib/ossl-modules/legacy.so' -print -quit 2>/dev/null || true)
+      LEGACY_SRC=$(find /nix/store -type f -path "*/openssl-$(openssl_version main)*/lib/ossl-modules/legacy.so" -print -quit 2>/dev/null || true)
       if [ -n "${LEGACY_SRC}" ] && [ -f "${LEGACY_SRC}" ]; then
         cp "${LEGACY_SRC}" "$stage_dir/lib/ossl-modules/"
       else
@@ -631,12 +619,7 @@ resolve_openssl_path() {
 
   # Create architecture-agnostic symlinks for cargo-deb/cargo-generate-rpm
   # These allow Cargo.toml to reference a fixed path regardless of build architecture
-  local generic_basename
-  if [ "$VARIANT" = "non-fips" ]; then
-    generic_basename="openssl-non-fips-3.6.5-linux"
-  else
-    generic_basename="openssl-3.6.5-linux"
-  fi
+  local generic_basename="openssl-${VARIANT}-linux"
 
   # Create symlink in crate/server/target for cargo-deb
   local generic_path_crate="$REPO_ROOT/crate/server/target/${generic_basename}"
@@ -670,146 +653,8 @@ ensure_modern_rust() {
   export PATH="$link/bin:$PATH"
 }
 
-# 2.6) Sign packages with GPG if signing key is available
-# Usage: sign_packages <dir> <pattern>
-#   or:  sign_packages <file_path>  (for single file like DMG)
-sign_packages() {
-  local target="$1"
-  local pattern="${2:-}"
-
-  local keys_dir="$REPO_ROOT/nix/signing-keys"
-  local key_id_file="$keys_dir/key-id.txt"
-
-  # Determine if signing is required. Default: required in CI, optional locally.
-  # Force signing by setting REQUIRE_SIGNING=1
-  local require_signing="0"
-  if [ "${REQUIRE_SIGNING:-}" = "1" ] || [ -n "${CI:-}" ]; then
-    require_signing="1"
-  fi
-
-  # Signing is mandatory - fail if no key is configured
-  if [ ! -f "$key_id_file" ]; then
-    if [ "$require_signing" = "1" ]; then
-      echo "ERROR: No signing key found at $key_id_file" >&2
-      echo "Package signing is mandatory (CI or REQUIRE_SIGNING=1)." >&2
-      echo "Generate a signing key with: bash nix/scripts/generate_signing_key.sh" >&2
-      exit 1
-    else
-      echo "Signing skipped: no key-id.txt present (set REQUIRE_SIGNING=1 to enforce)"
-      return 0
-    fi
-  fi
-
-  local key_id
-  key_id=$(tr -d ' \t\r\n' <"$key_id_file")
-
-  if [ -z "$key_id" ]; then
-    if [ "$require_signing" = "1" ]; then
-      echo "ERROR: Empty key ID in $key_id_file" >&2
-      exit 1
-    else
-      echo "Signing skipped: empty key ID (set REQUIRE_SIGNING=1 to enforce)"
-      return 0
-    fi
-  fi
-
-  # Check if passphrase is available
-  if [ -z "${GPG_SIGNING_KEY_PASSPHRASE:-}" ]; then
-    if [ "$require_signing" = "1" ]; then
-      echo "ERROR: GPG_SIGNING_KEY_PASSPHRASE environment variable is not set" >&2
-      echo "Package signing is mandatory (CI or REQUIRE_SIGNING=1)." >&2
-      exit 1
-    else
-      echo "Signing skipped: GPG_SIGNING_KEY_PASSPHRASE not set (set REQUIRE_SIGNING=1 to enforce)"
-      return 0
-    fi
-  fi
-
-  # Import private key if not already in keyring
-  local private_key="$keys_dir/cosmian-kms-private.asc"
-  # If GPG_SIGNING_KEY env var is set, write it to the private key file and import immediately
-  if [ -n "${GPG_SIGNING_KEY:-}" ]; then
-    echo "Writing GPG_SIGNING_KEY to $private_key..."
-    printf '%s\n' "$GPG_SIGNING_KEY" >"$private_key"
-    echo "Importing signing key $key_id from GPG_SIGNING_KEY environment variable..."
-    gpg --batch --import "$private_key" 2>/dev/null || {
-      echo "ERROR: Failed to import GPG key from GPG_SIGNING_KEY environment variable" >&2
-      exit 1
-    }
-  else
-    # Check if the key is already imported (e.g., by CI action)
-    if ! gpg --list-secret-keys "$key_id" >/dev/null 2>&1; then
-      # Key not in keyring and GPG_SIGNING_KEY not set - try importing from file
-      if [ -f "$private_key" ]; then
-        echo "Importing signing key $key_id from $private_key..."
-        gpg --batch --import "$private_key" 2>/dev/null || {
-          echo "ERROR: Failed to import GPG key from $private_key" >&2
-          exit 1
-        }
-      else
-        if [ "$require_signing" = "1" ]; then
-          echo "ERROR: Signing key $key_id not found in GPG keyring and $private_key does not exist" >&2
-          echo "Either set GPG_SIGNING_KEY environment variable or ensure key is already imported" >&2
-          exit 1
-        else
-          echo "Signing skipped: no private key available (set REQUIRE_SIGNING=1 to enforce)"
-          return 0
-        fi
-      fi
-    else
-      echo "Using signing key $key_id already present in GPG keyring"
-    fi
-  fi
-
-  # Determine if target is a directory or a file
-  local files_to_sign=()
-  if [ -d "$target" ]; then
-    # Directory mode: sign all files matching pattern
-    if [ -z "$pattern" ]; then
-      echo "ERROR: Pattern required when signing directory" >&2
-      exit 1
-    fi
-    echo "Signing packages in $target matching $pattern with key $key_id..."
-    for pkg in "$target"/$pattern; do
-      [ -e "$pkg" ] && files_to_sign+=("$pkg")
-    done
-  elif [ -f "$target" ]; then
-    # Single file mode
-    echo "Signing package with key $key_id..."
-    files_to_sign=("$target")
-  else
-    echo "ERROR: Target not found: $target" >&2
-    exit 1
-  fi
-
-  # Sign each file
-  for pkg in "${files_to_sign[@]}"; do
-    local sig="${pkg}.asc"
-
-    # Remove old signature if present
-    rm -f "$sig"
-
-    # Create detached ASCII-armored signature
-    # Use --pinentry-mode loopback to avoid terminal/GUI prompts in non-interactive contexts
-    echo "$GPG_SIGNING_KEY_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
-      --passphrase-fd 0 --armor --detach-sign --local-user "$key_id" "$pkg"
-
-    if [ -f "$sig" ]; then
-      echo "  Signed: $(basename "$pkg") -> $(basename "$sig")"
-
-      # Verify the signature immediately
-      if gpg --verify "$sig" "$pkg" 2>&1 | grep -q "Good signature"; then
-        echo "  ✓ Signature verified successfully"
-      else
-        echo "  ERROR: Signature verification failed for $(basename "$pkg")" >&2
-        exit 1
-      fi
-    else
-      echo "  ERROR: Failed to create signature for $(basename "$pkg")" >&2
-      exit 1
-    fi
-  done
-}
+# shellcheck source=.mise/lib/package_signing.sh
+source "${REPO_ROOT}/.mise/lib/package_signing.sh"
 
 # Helper: map host triple to Debian/RPM architecture strings
 detect_arches() {

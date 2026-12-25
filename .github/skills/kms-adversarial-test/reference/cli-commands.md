@@ -21,30 +21,7 @@ cargo run -p ckms -- <subcommand> [args]
 
 ## Command tree
 
-| Command              | Subcommands                                                     | Feature gate |
-| -------------------- | --------------------------------------------------------------- | ------------ |
-| `ckms sym`           | `keys create`, `encrypt`, `decrypt`                             | —            |
-| `ckms rsa`           | `keys create-key-pair`, `encrypt`, `decrypt`, `sign`, `verify`  | —            |
-| `ckms ec`            | `keys create-key-pair`, `encrypt`, `decrypt`, `sign`, `verify`  | —            |
-| `ckms certificates`  | `certify`, `validate`, `encrypt`, `decrypt`, `export`, `import` | —            |
-| `ckms mac`           | `compute`, `verify`                                             | —            |
-| `ckms hash`          | (hash operations)                                               | —            |
-| `ckms derive-key`    | (key derivation)                                                | —            |
-| `ckms locate`        | (object search with filters)                                    | —            |
-| `ckms attributes`    | `get`, `set`, `modify`, `delete`                                | —            |
-| `ckms access-rights` | `grant`, `revoke`, `list`, `obtain`                             | —            |
-| `ckms rng`           | (random number generation)                                      | —            |
-| `ckms secret-data`   | (create, export, import)                                        | —            |
-| `ckms opaque-object` | (create, export, import)                                        | —            |
-| `ckms aws`           | (BYOK export/import)                                            | —            |
-| `ckms azure`         | (BYOK export/import)                                            | —            |
-| `ckms google`        | (CSE operations)                                                | —            |
-| `ckms server`        | `version`, `query`, `discover-versions`                         | —            |
-| `ckms bench`         | (performance benchmarks)                                        | —            |
-| `ckms cc`            | (Covercrypt operations)                                         | `non-fips`   |
-| `ckms fpe`           | `keys create`, `encrypt`, `decrypt`                             | `non-fips`   |
-| `ckms pqc`           | (ML-KEM, ML-DSA, SLH-DSA operations)                            | `non-fips`   |
-| `ckms tokenize`      | (hash, noise, mask, pattern, aggregate)                         | `non-fips`   |
+Read [commands.rs](../../../../crate/clients/ckms/src/commands.rs) for top-level commands, then follow the relevant handler into [the clap actions](../../../../crate/clients/clap/src/actions/) for subcommands, flags, and feature gates. If the test binary is already built, use its `--help` to check which commands and flags that build exposes.
 
 ---
 
@@ -72,12 +49,12 @@ cargo run -p ckms --features non-fips -- sym decrypt -k <key-id> test_data/plain
 ### Key lifecycle (Antisocial tour example)
 
 ```bash
-KEY_ID=$(cargo run -p ckms --features non-fips -- sym keys create --algorithm aes --number-of-bits 256 2>&1 | grep -oP '[0-9a-f-]{36}')
+KEY_ID=$(cargo run -p ckms --features non-fips -- sym keys create --algorithm aes --number-of-bits 256 --activation-date $(( $(date +%s) + 3600 )) 2>&1 | grep -oP '[0-9a-f-]{36}')
 
 # PreActive → encrypt should fail
 cargo run -p ckms --features non-fips -- sym encrypt -k "$KEY_ID" test_data/plain.txt
 
 # Destroy → export should fail
-cargo run -p ckms --features non-fips -- objects destroy -k "$KEY_ID"
+cargo run -p ckms --features non-fips -- sym keys destroy -k "$KEY_ID"
 cargo run -p ckms --features non-fips -- sym keys export -k "$KEY_ID" /tmp/dead-key.json
 ```

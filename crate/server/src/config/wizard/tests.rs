@@ -11,8 +11,15 @@ use std::path::{Path, PathBuf};
 use openssl::{nid::Nid, pkey::PKey, x509::X509};
 use tempfile::TempDir;
 
-use super::cert_gen::{CertGenOptions, generate_self_signed_pki};
-use crate::config::{ClapConfig, HttpConfig, MainDBConfig, TlsConfig};
+use super::{
+    audit_wizard::{AuditBackend, AuditCheckpointAnswers, build_audit_config},
+    cert_gen::{CertGenOptions, generate_self_signed_pki},
+    profile_wizard::{
+        DeploymentProfile, NodeLocation, ProfileAnswers, allowed_databases, profile_notes,
+        region_role_for_choice, resolve_profile,
+    },
+};
+use crate::config::{ClapConfig, DatabaseType, HttpConfig, MainDBConfig, RegionRole, TlsConfig};
 
 // ── cert_gen tests ────────────────────────────────────────────────────────────
 
@@ -235,11 +242,7 @@ fn test_config_toml_round_trip_preserves_values() {
         http: HttpConfig {
             port: 8443,
             hostname: "127.0.0.1".to_owned(),
-            api_token_id: None,
-            rate_limit_per_second: None,
-            cors_allowed_origins: None,
-            http_workers: None,
-            jwks_enabled: false,
+            ..Default::default()
         },
         db: MainDBConfig {
             database_type: Some("sqlite".to_owned()),
@@ -251,10 +254,17 @@ fn test_config_toml_round_trip_preserves_values() {
             tls_cert_file: Some(PathBuf::from("/etc/cosmian/server.crt")),
             tls_key_file: Some(PathBuf::from("/etc/cosmian/server.key")),
             clients_ca_cert_file: Some(PathBuf::from("/etc/cosmian/ca.crt")),
+            clients_crl_dir: Some(PathBuf::from("/etc/cosmian/crls")),
             ..TlsConfig::default()
         },
         kms_public_url: Some("https://kms.example.com".to_owned()),
         ms_dke_service_url: Some("https://kms.example.com/ms_dke".to_owned()),
+        kv: crate::config::KvConfig {
+            enabled: true,
+            mount: "secrets".to_owned(),
+            ttl_check_interval_secs: 15,
+        },
+        region_role: RegionRole::Follower,
         ..ClapConfig::default()
     };
 
@@ -264,9 +274,12 @@ fn test_config_toml_round_trip_preserves_values() {
     // Must be non-empty and contain expected keys.
     assert_ne!(toml_str.len(), 0);
     assert!(toml_str.contains("force_default_username"));
+    assert!(toml_str.contains("region_role = \"follower\""));
 
     let restored: ClapConfig =
         toml::from_str(&toml_str).expect("ClapConfig must round-trip through TOML");
+
+    assert_eq!(restored.region_role, RegionRole::Follower);
 
     assert_eq!(restored.default_username, "operator");
     assert!(restored.force_default_username);
@@ -287,6 +300,10 @@ fn test_config_toml_round_trip_preserves_values() {
         Some(Path::new("/etc/cosmian/ca.crt"))
     );
     assert_eq!(
+        restored.tls.clients_crl_dir.as_deref(),
+        Some(Path::new("/etc/cosmian/crls"))
+    );
+    assert_eq!(
         restored.kms_public_url.as_deref(),
         Some("https://kms.example.com")
     );
@@ -294,6 +311,9 @@ fn test_config_toml_round_trip_preserves_values() {
         restored.ms_dke_service_url.as_deref(),
         Some("https://kms.example.com/ms_dke")
     );
+    assert!(restored.kv.enabled);
+    assert_eq!(restored.kv.mount, "secrets");
+    assert_eq!(restored.kv.ttl_check_interval_secs, 15);
 }
 
 /// Default `ClapConfig` must also round-trip cleanly (no panics, no data loss
@@ -311,4 +331,190 @@ fn test_config_toml_round_trip_default() {
     assert_eq!(restored.default_username, original.default_username);
     assert_eq!(restored.http.port, original.http.port);
     assert_eq!(restored.http.hostname, original.http.hostname);
+}
+
+// ── deployment profile ────────────────────────────────────────────────────────
+
+/// Every edge of the decision tree of the high-availability guide.
+#[test]
+fn test_resolve_profile_matches_decision_tree() {
+    let base = ProfileAnswers::default();
+    let multi = ProfileAnswers {
+        several_nodes: true,
+        ..base
+    };
+    let cases = [
+        (
+            ProfileAnswers {
+                confidential_vm: true,
+                ..base
+            },
+            DeploymentProfile::SingleNode,
+        ),
+        // The confidential VM answer wins over every later one.
+        (
+            ProfileAnswers {
+                confidential_vm: true,
+                several_regions: true,
+                ..multi
+            },
+            DeploymentProfile::SingleNode,
+        ),
+        (
+            ProfileAnswers {
+                several_regions: true,
+                ..base
+            },
+            DeploymentProfile::MultiRegion,
+        ),
+        (base, DeploymentProfile::SingleNode),
+        (
+            ProfileAnswers {
+                location: Some(NodeLocation::CloudLoadBalancer),
+                ..multi
+            },
+            DeploymentProfile::CloudLoadBalancer,
+        ),
+        (
+            ProfileAnswers {
+                location: Some(NodeLocation::NoLoadBalancer),
+                ..multi
+            },
+            DeploymentProfile::RoundRobinDns,
+        ),
+        (
+            ProfileAnswers {
+                location: Some(NodeLocation::OnPremises),
+                spread_load: Some(false),
+                ..multi
+            },
+            DeploymentProfile::KeepalivedOnly,
+        ),
+        (
+            ProfileAnswers {
+                location: Some(NodeLocation::OnPremises),
+                spread_load: Some(true),
+                ..multi
+            },
+            DeploymentProfile::HaProxy,
+        ),
+    ];
+    for (answers, expected) in cases {
+        assert_eq!(resolve_profile(answers), expected, "{answers:?}");
+    }
+}
+
+/// `SQLite` is for one node only; multi-region requires `PostgreSQL` or `MySQL` (Galera).
+#[test]
+fn test_allowed_databases_per_profile() {
+    let all = DatabaseType::FIPS_VARIANTS;
+    assert_eq!(
+        allowed_databases(DeploymentProfile::SingleNode, all),
+        [
+            DatabaseType::Sqlite,
+            DatabaseType::Postgresql,
+            DatabaseType::Mysql
+        ]
+    );
+    assert_eq!(
+        allowed_databases(DeploymentProfile::HaProxy, all),
+        [DatabaseType::Postgresql, DatabaseType::Mysql]
+    );
+    assert_eq!(
+        allowed_databases(DeploymentProfile::MultiRegion, all),
+        [DatabaseType::Postgresql, DatabaseType::Mysql]
+    );
+}
+
+#[test]
+fn test_region_role_for_choice() {
+    assert_eq!(region_role_for_choice(0), RegionRole::Leader);
+    assert_eq!(region_role_for_choice(1), RegionRole::Follower);
+}
+
+#[test]
+fn test_profile_notes() {
+    let follower_line = "CRL generation and Crypto Officer ceremonies are rejected on this follower \
+                         region; send them to the leader.";
+    let health_line = "Point the health check at GET /health?strict=true on the HTTPS port.";
+
+    assert!(
+        profile_notes(DeploymentProfile::MultiRegion, RegionRole::Follower)
+            .contains(&follower_line)
+    );
+    assert!(
+        !profile_notes(DeploymentProfile::MultiRegion, RegionRole::Leader).contains(&follower_line)
+    );
+    assert!(
+        !profile_notes(DeploymentProfile::RoundRobinDns, RegionRole::Leader).contains(&health_line)
+    );
+    assert!(profile_notes(DeploymentProfile::HaProxy, RegionRole::Leader).contains(&health_line));
+    assert_eq!(
+        profile_notes(DeploymentProfile::SingleNode, RegionRole::Leader).len(),
+        1
+    );
+}
+
+/// The audit step yields a config that survives the TOML round trip with the signing key,
+/// intervals and TSA URL under `[audit.checkpoint]`.
+#[test]
+fn test_audit_wizard_checkpoint_round_trip() {
+    let audit = build_audit_config(
+        AuditBackend::Postgres {
+            url: "postgresql://u:p@h/audit".to_owned(),
+            instance_id: "kms-1".to_owned(),
+        },
+        Some(AuditCheckpointAnswers {
+            signing_key: "audit-key".to_owned(),
+            every_events: 10,
+            every_seconds: 20,
+            tsa_url: Some("https://tsa.example.com/tsr".to_owned()),
+        }),
+    );
+    let toml = toml::to_string_pretty(&ClapConfig {
+        audit,
+        ..ClapConfig::default()
+    })
+    .expect("serialize");
+    let back: ClapConfig = toml::from_str(&toml).expect("deserialize");
+    let cp = &back.audit.checkpoint;
+    assert!(back.audit.audit_enable);
+    assert_eq!(cp.audit_signing_key.as_deref(), Some("audit-key"));
+    assert_eq!(
+        (cp.audit_checkpoint_events, cp.audit_checkpoint_seconds),
+        (10, 20)
+    );
+    assert_eq!(
+        cp.audit_tsa_url.as_deref(),
+        Some("https://tsa.example.com/tsr")
+    );
+    assert_eq!(
+        back.audit.postgres.audit_instance_id.as_deref(),
+        Some("kms-1")
+    );
+    assert!(back.audit.file.audit_file_path.is_none());
+
+    let file_only = build_audit_config(AuditBackend::File(None), None);
+    assert!(file_only.audit_enable && file_only.checkpoint.audit_signing_key.is_none());
+}
+
+/// The wizard output must not inherit the access rights of its parent directory.
+/// Account names are localised and runners add their own owner ACEs: assert on the `(I)` / `(F)` markers only.
+#[cfg(windows)]
+#[test]
+fn write_owner_only_drops_inherited_access() {
+    let tmp = TempDir::new().expect("failed to create temp dir");
+    let path = tmp.path().join("kms.toml");
+    std::fs::write(&path, "old").unwrap();
+
+    super::write_owner_only(&path, b"secret").unwrap();
+
+    assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+    let output = std::process::Command::new("icacls")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let acl = String::from_utf8_lossy(&output.stdout);
+    assert!(!acl.contains("(I)"), "inherited ACE left:\n{acl}");
+    assert!(acl.contains("(F)"), "no explicit full-control ACE:\n{acl}");
 }

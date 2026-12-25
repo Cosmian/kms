@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="440" viewBox="0 0 820 440" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">The Web UI is served by the KMS and signs users in with the configured method</title>
+  <desc id="d">The browser loads the Web UI from /ui on the KMS HTTP server, which reports the configured authentication method. Users sign in with OIDC and PKCE at an identity provider, with a username and password at the Cosmian authentication server, through the Authentication Verifier with a SAML identity provider, or with an mTLS client certificate presented to the KMS.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="166" width="120" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="264" y="136" width="204" height="176" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="250" y="100" width="230" height="228" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="262" y="120" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M132 196L264 196" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M132 246L264 246" marker-end="url(#ah)"/>
+    <path class="edge" d="M500 56L500 258"/>
+    <path class="edge" d="M468 224L500 224"/>
+    <path class="edge" d="M500 56L620 56" marker-end="url(#ah)"/>
+    <path class="edge" d="M500 158L620 158" marker-end="url(#ah)"/>
+    <path class="edge" d="M500 258L620 258" marker-end="url(#ah)"/>
+    <path class="edge" d="M714 302L714 340" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="166" width="120" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="166" width="120" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="62" y="185" width="20" height="20"/>
+    <text class="t" x="72" y="223" text-anchor="middle">Web browser</text>
+    <text class="s" x="72" y="239" text-anchor="middle">KMS Web UI</text>
+    <rect x="264" y="136" width="204" height="176" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="264" y="136" width="204" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="356" y="163" width="20" height="20"/>
+    <text class="t" x="366" y="201" text-anchor="middle">HTTP server</text>
+    <text class="s" x="366" y="217" text-anchor="middle">Web UI on /ui</text>
+    <text class="s" x="366" y="233" text-anchor="middle">GET /ui/auth_method</text>
+    <text class="s" x="366" y="249" text-anchor="middle">UI bundle from</text>
+    <text class="s" x="366" y="265" text-anchor="middle">ui_index_html_folder</text>
+    <text class="s" x="366" y="281" text-anchor="middle">own session cookie</text>
+    <rect x="620" y="12" width="188" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="714" y="44" text-anchor="middle">OIDC identity</text>
+    <text class="t" x="714" y="60" text-anchor="middle">provider</text>
+    <text class="s" x="714" y="76" text-anchor="middle">PKCE, S256</text>
+    <rect x="620" y="114" width="188" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="714" y="138" text-anchor="middle">Cosmian</text>
+    <text class="t" x="714" y="154" text-anchor="middle">authentication</text>
+    <text class="t" x="714" y="170" text-anchor="middle">server</text>
+    <text class="s" x="714" y="186" text-anchor="middle">username, password, TOTP</text>
+    <rect x="620" y="214" width="188" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="714" y="238" text-anchor="middle">Authentication</text>
+    <text class="t" x="714" y="254" text-anchor="middle">Verifier</text>
+    <text class="s" x="714" y="270" text-anchor="middle">SAML 2.0 service</text>
+    <text class="s" x="714" y="286" text-anchor="middle">provider realm</text>
+    <rect x="620" y="340" width="188" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="714" y="364" text-anchor="middle">SAML identity</text>
+    <text class="t" x="714" y="380" text-anchor="middle">provider</text>
+    <text class="s" x="714" y="396" text-anchor="middle">Entra ID, Okta, ADFS,</text>
+    <text class="s" x="714" y="412" text-anchor="middle">Keycloak</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="173" y="185" width="50" height="22" rx="9"/>
+    <text class="lbl" x="198" y="200" text-anchor="middle" fill="#1a1a1a">HTTPS</text>
+    <rect class="pill" x="152" y="227" width="92" height="38" rx="9"/>
+    <text class="lbl" x="198" y="242" text-anchor="middle" fill="#1a1a1a">mTLS</text>
+    <text class="lbl" x="198" y="258" text-anchor="middle" fill="#1a1a1a">client cert</text>
+    <rect class="pill" x="529" y="37" width="57" height="38" rx="9"/>
+    <text class="lbl" x="558" y="52" text-anchor="middle" fill="#1a1a1a">OIDC +</text>
+    <text class="lbl" x="558" y="68" text-anchor="middle" fill="#1a1a1a">PKCE</text>
+    <rect class="pill" x="512" y="139" width="92" height="38" rx="9"/>
+    <text class="lbl" x="558" y="154" text-anchor="middle" fill="#1a1a1a">credentials</text>
+    <text class="lbl" x="558" y="170" text-anchor="middle" fill="#1a1a1a">(+ TOTP)</text>
+    <rect class="pill" x="526" y="247" width="64" height="22" rx="9"/>
+    <text class="lbl" x="558" y="262" text-anchor="middle" fill="#1a1a1a">/whoami</text>
+    <rect class="pill" x="692" y="310" width="44" height="22" rx="9"/>
+    <text class="lbl" x="714" y="325" text-anchor="middle" fill="#1a1a1a">SAML</text>
+  </g>
+</svg>

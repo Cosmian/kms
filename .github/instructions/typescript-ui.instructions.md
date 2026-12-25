@@ -6,6 +6,8 @@ applyTo: 'ui/src/**/*.{ts,tsx}'
 
 # Web UI conventions
 
+Every UI feature ships positive, negative and edge tests: see `.github/instructions/rust.instructions.md` § Positive, negative and edge tests.
+
 ## Stack
 
 - **React 19** with functional components and hooks only (no class components).
@@ -37,8 +39,8 @@ Never expose non-FIPS algorithms in the UI when running in FIPS mode.
 
 ## User-facing text and storage
 
-- Every user-facing string (labels, toasts, error messages shown to the user, `aria-label`, link text) comes from `useTranslation()`; never hardcoded English, including inside `throw new Error(..)` messages that reach the UI. Conventions and en/zh-CN/fr parity: `i18n.instructions.md`.
-- No `console.log` / `console.debug` in committed code (`console.warn` / `console.error` for real faults only). Never put tokens, keys or secrets in `localStorage`, `sessionStorage` or cookies (today only `darkMode` and `locale` are stored).
+- Every user-facing string (labels, toasts, error messages shown to the user, `aria-label`, link text) comes from `useTranslation()`; never hardcoded English, including inside `throw new Error(..)` messages that reach the UI. Conventions and parity across every shipped locale: `i18n.instructions.md`.
+- No `console.log` / `console.debug` in committed code (`console.warn` / `console.error` for real faults only). Never put tokens, keys or secrets in `localStorage`, `sessionStorage` or cookies (today only `darkMode`, `locale` and the Server Health auto-refresh period `serverHealthRefreshSeconds` are stored).
 - External links with `target="_blank"` carry `rel="noopener noreferrer"`.
 
 ## WASM integration
@@ -48,11 +50,6 @@ Never expose non-FIPS algorithms in the UI when running in FIPS mode.
 
 ## Actions structure
 
-`ui/src/actions/` contains 16 feature modules mapping to KMIP operation groups:
-
-```text
-Access/ Attributes/ Certificates/ CloudProviders/ Covercrypt/ EC/ FPE/ Keys/
-MAC/ Objects/ Pgp/ PQC/ RSA/ RotationPolicy/ Symmetric/ Tokenize/
-```
+Find forms under [ui/src/actions/](../../ui/src/actions/). Follow imports in [App.tsx](../../ui/src/App.tsx) to match a route to its form.
 
 > For deeper guidance on patterns and component structure, run `/react-ant-patterns`.

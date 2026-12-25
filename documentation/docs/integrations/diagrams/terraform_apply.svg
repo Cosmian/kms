@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="732" viewBox="0 0 820 732" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">terraform apply creating a key, a key pair and an access right</title>
+  <desc id="d">Terraform asks the kms provider to create a symmetric key, an RSA key pair and an access right. The provider calls Eviden KMS with KMIP Create, CreateKeyPair and a grant request for Get and Decrypt, receives the UIDs and returns them as outputs.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .ret{stroke-dasharray:5 4}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="35" y="16" width="170" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="325" y="16" width="170" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="615" y="16" width="170" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="120" y1="68" x2="120" y2="712"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="712"/>
+    <line class="life" x1="700" y1="68" x2="700" y2="712"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M120 186H410" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 230H695" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M695 274H410" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M120 334H410" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 378H695" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M695 438H410" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M120 498H410" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 558H695" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M695 602H410" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M410 662H120" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="380" y="90" width="350" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="35" y="16" width="170" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="35" y="16" width="170" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="71.8" y="25" width="20" height="20"/>
+    <text class="t" x="99.8" y="40">Terraform</text>
+    <text class="s" x="120" y="57" text-anchor="middle">apply</text>
+    <rect x="325" y="16" width="170" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="325" y="16" width="170" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-app" x="350.4" y="25" width="20" height="20"/>
+    <text class="t" x="378.4" y="40">kms provider</text>
+    <text class="s" x="410" y="57" text-anchor="middle">Cosmian/kms</text>
+    <rect x="615" y="16" width="170" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="615" y="16" width="170" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="648" y="33" width="20" height="20"/>
+    <text class="t" x="676" y="48">Eviden KMS</text>
+    <rect x="695" y="222" width="10" height="60" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="695" y="370" width="10" height="76" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="695" y="550" width="10" height="60" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="s" x="555" y="110" text-anchor="middle">Provider configured with server_url</text>
+    <text class="s" x="555" y="126" text-anchor="middle">and api_key or mTLS certificate</text>
+    <text class="lbl" x="265" y="162" text-anchor="middle">Create</text>
+    <text class="lbl" x="265" y="178" text-anchor="middle">kms_symmetric_key</text>
+    <circle cx="98" cy="186" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="190" text-anchor="middle">1</text>
+    <text class="lbl" x="552.5" y="222" text-anchor="middle">KMIP Create (AES, 256 bits)</text>
+    <circle cx="388" cy="230" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="234" text-anchor="middle">2</text>
+    <text class="lbl" x="552.5" y="266" text-anchor="middle">UID</text>
+    <circle cx="717" cy="274" r="10" fill="#f14611"/>
+    <text class="num" x="717" y="278" text-anchor="middle">3</text>
+    <text class="lbl" x="265" y="310" text-anchor="middle">Create</text>
+    <text class="lbl" x="265" y="326" text-anchor="middle">kms_key_pair</text>
+    <circle cx="98" cy="334" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="338" text-anchor="middle">4</text>
+    <text class="lbl" x="552.5" y="370" text-anchor="middle">KMIP CreateKeyPair (RSA, 4096)</text>
+    <circle cx="388" cy="378" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="382" text-anchor="middle">5</text>
+    <text class="lbl" x="552.5" y="414" text-anchor="middle">private_key_uid,</text>
+    <text class="lbl" x="552.5" y="430" text-anchor="middle">public_key_uid</text>
+    <circle cx="717" cy="438" r="10" fill="#f14611"/>
+    <text class="num" x="717" y="442" text-anchor="middle">6</text>
+    <text class="lbl" x="265" y="474" text-anchor="middle">Create</text>
+    <text class="lbl" x="265" y="490" text-anchor="middle">kms_access_right</text>
+    <circle cx="98" cy="498" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="502" text-anchor="middle">7</text>
+    <text class="lbl" x="552.5" y="534" text-anchor="middle">Grant Get, Decrypt</text>
+    <text class="lbl" x="552.5" y="550" text-anchor="middle">to alice@example.com</text>
+    <circle cx="388" cy="558" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="562" text-anchor="middle">8</text>
+    <text class="lbl" x="552.5" y="594" text-anchor="middle">Granted</text>
+    <circle cx="717" cy="602" r="10" fill="#f14611"/>
+    <text class="num" x="717" y="606" text-anchor="middle">9</text>
+    <text class="lbl" x="265" y="638" text-anchor="middle">Outputs: dek_uid,</text>
+    <text class="lbl" x="265" y="654" text-anchor="middle">private_key_uid, public_key_uid</text>
+    <circle cx="432" cy="662" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="666" text-anchor="middle">10</text>
+  </g>
+</svg>

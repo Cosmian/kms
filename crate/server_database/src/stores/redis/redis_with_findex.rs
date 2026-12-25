@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
-    sync::Arc,
+    sync::{Arc, LazyLock},
 };
 
 use async_trait::async_trait;
@@ -12,26 +12,29 @@ use cosmian_kmip::{
         extra::tagging::{SYSTEM_TAG_CERTIFICATE, SYSTEM_TAG_CERTIFICATE_SERIAL_PREFIX},
         kmip_attributes::Attributes,
         kmip_objects::{Object, ObjectType},
+        kmip_operations::LocateDateRange,
+        kmip_types::UniqueIdentifier,
     },
 };
 use cosmian_kms_crypto::{
-    crypto::password_derivation::derive_key_from_password,
+    crypto::{KmsRng, password_derivation::derive_key_from_password},
     reexport::cosmian_crypto_core::{FixedSizeCBytes, Secret, SymmetricKey, kdf256},
 };
 use cosmian_kms_interfaces::{
-    AtomicOperation, InterfaceError, InterfaceResult, ObjectHandle, ObjectWithMetadata,
-    ObjectsStore, PermissionsStore, UserId,
+    AtomicOperation, FindOptions, GCM_MAX_INVOCATIONS, InterfaceError, InterfaceResult,
+    KeyInventoryBucket, ObjectHandle, ObjectWithMetadata, ObjectsStore, PermissionsStore, UserId,
 };
 use cosmian_logger::{debug, error, trace, warn};
 use cosmian_sse_memories::{ADDRESS_LENGTH, Address, RedisMemory};
-use redis::aio::ConnectionManager;
+use redis::{Script, aio::ConnectionManager};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
     FINDEX_KEY_LENGTH,
     objects_db::{
-        ACTIVE_KEY_COUNT_KEY, DB_KEY_LENGTH, LIVE_COUNT_KEY, ObjectsDB, RedisDbObject,
-        keywords_from_attributes,
+        ACTIVE_KEY_COUNT_KEY, DB_KEY_LENGTH, KeyScan, LIVE_COUNT_KEY, ObjectsDB, RedisDbObject,
+        SCAN_BATCH_HINT, attribute_keyword, keywords_from_attributes,
     },
     permissions::PermissionDB,
 };
@@ -40,10 +43,8 @@ use crate::{
     error::{DbError, DbResult},
     stores::{
         REDIS_WITH_FINDEX_MASTER_KEY_LENGTH,
-        migrate::{
-            CERTIFICATE_SERIAL_TAG_BACKFILL_PARAM, DbState, Migrate, WRAPPING_KEY_BACKFILL_PARAM,
-            certificate_serial_tag,
-        },
+        attribute_index::{Predicate, criteria, matches},
+        migrate::{Migrate, MigrationStep, certificate_serial_tag},
         redis::{
             findex::{CUSTOM_WORD_LENGTH, FindexRedis, IndexedValue, Keyword},
             objects_db::{AtomicScriptOutcome, ScriptOp},
@@ -52,8 +53,96 @@ use crate::{
     },
 };
 
+/// Objects whose `attr::` keywords one backfill chunk inserts together: bounds the memory of the
+/// keyword map while sharing one Findex insert between the objects carrying the same keyword.
+const ATTRIBUTE_INDEX_BACKFILL_CHUNK: usize = 1000;
+
 const REDIS_WITH_FINDEX_MASTER_KEY_DERIVATION_SALT: &[u8; 16] = b"rediswithfindex_";
 const REDIS_WITH_FINDEX_MASTER_DB_KEY_DERIVATION_SALT: &[u8; 2] = b"db";
+
+/// Adds ARGV[1] to the AES-GCM invocation count in KEYS[1] unless the result exceeds ARGV[2];
+/// returns the new count, or nil (nothing reserved) when it would exceed the cap.
+/// Lua numbers are doubles, exact up to 2^53, so they hold the 2^32 cap.
+const RESERVE_GCM_INVOCATIONS_LUA: &str = "
+local total = tonumber(redis.call('GET', KEYS[1]) or '0') + tonumber(ARGV[1])
+if total > tonumber(ARGV[2]) then return false end
+redis.call('SET', KEYS[1], total)
+return total
+";
+
+/// JSON form of a ceremony record in Redis. The field order is the serialized order: it is
+/// persisted, so it must not change.
+#[derive(Serialize, Deserialize)]
+struct CeremonyRecord {
+    sealed: Option<String>,
+    revoked_at: Option<String>,
+    revoked_by: Option<String>,
+}
+
+/// JSON form of a CRL record in Redis. The field order is the serialized order: it is
+/// persisted, so it must not change.
+#[derive(Serialize, Deserialize)]
+struct CrlRecord {
+    crl_der: Option<Vec<u8>>,
+    crl_number: Option<u64>,
+    generated_at: Option<String>,
+    next_update: Option<String>,
+}
+
+static RESERVE_GCM_INVOCATIONS_SCRIPT: LazyLock<Script> =
+    LazyLock::new(|| Script::new(RESERVE_GCM_INVOCATIONS_LUA));
+
+/// Reserve a NIST800-108-C derivation tuple (`KEYS[1]`, set once, never deleted) and raise the
+/// highest counter of its keyset, label and length (`KEYS[2]`) to `ARGV[1]`, atomically.
+/// Returns 1 when reserved, 0 when the tuple was already reserved.
+const RESERVE_DERIVATION_LUA: &str = "
+if not redis.call('SET', KEYS[1], '1', 'NX') then return 0 end
+local max = tonumber(redis.call('GET', KEYS[2]) or '-1')
+if tonumber(ARGV[1]) > max then redis.call('SET', KEYS[2], ARGV[1]) end
+return 1
+";
+
+static RESERVE_DERIVATION_SCRIPT: LazyLock<Script> =
+    LazyLock::new(|| Script::new(RESERVE_DERIVATION_LUA));
+
+/// Store the CRL record `ARGV[1]` at `KEYS[1]` unless the stored record has a CRL Number ≥
+/// `ARGV[2]` (decimal), atomically. Returns 1 when stored, 0 when the stored CRL was kept.
+/// The numbers are compared as digit strings (length, then lexical order): Lua numbers are
+/// doubles, inexact above 2^53. `serde_json` writes `crl_number` without leading zeros, and a
+/// record without a number (written before the field existed) is replaced.
+const UPSERT_CRL_LUA: &str = r#"
+local cur = redis.call('GET', KEYS[1])
+if cur then
+  local n = string.match(cur, '"crl_number":(%d+)')
+  if n and (#n > #ARGV[2] or (#n == #ARGV[2] and n >= ARGV[2])) then return 0 end
+end
+redis.call('SET', KEYS[1], ARGV[1])
+return 1
+"#;
+
+static UPSERT_CRL_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(UPSERT_CRL_LUA));
+
+/// `derivation_reservations::<length>::<counter>::<label digest>::<master uid>`: the fixed-shape
+/// parts first, so the free-form UID (which holds `::`) cannot make two keys collide.
+fn derivation_reservation_key(
+    master_uid: &str,
+    label_digest: &str,
+    length_bits: u32,
+    counter: u32,
+) -> String {
+    format!("derivation_reservations::{length_bits}::{counter}::{label_digest}::{master_uid}")
+}
+
+/// `derivation_max_counter::<length>::<label digest>::<keyset base>`.
+fn derivation_max_counter_key(keyset_base: &str, label_digest: &str, length_bits: u32) -> String {
+    format!("derivation_max_counter::{length_bits}::{label_digest}::{keyset_base}")
+}
+
+const GCM_INVOCATIONS_KEY_PREFIX: &str = "gcm_invocations::";
+
+fn gcm_invocations_key(uid: &str) -> String {
+    format!("{GCM_INVOCATIONS_KEY_PREFIX}{uid}")
+}
 
 /// Returns `true` when an object's state counts toward the live-object total.
 ///
@@ -79,12 +168,20 @@ const fn is_key_type(object_type: ObjectType) -> bool {
     )
 }
 
-/// Derive a Redis Master Key from a password
-pub fn redis_master_key_from_password(
+/// Byte length of the master-password KDF salt.
+const REDIS_KDF_SALT_LENGTH: usize = 16;
+
+/// Redis key holding the (non-secret) salt of the master-password KDF, 16 raw bytes.
+/// Plain key, not an encrypted parameter: it is needed to derive the key that decrypts those.
+pub(crate) const REDIS_KDF_SALT_KEY: &str = "kms_kdf_salt";
+
+/// Derive a Redis Master Key from a password and a salt
+pub(crate) fn redis_master_key_from_password_with_salt(
     master_password: &str,
+    salt: &[u8; REDIS_KDF_SALT_LENGTH],
 ) -> DbResult<SymmetricKey<REDIS_WITH_FINDEX_MASTER_KEY_LENGTH>> {
     let output_key_material = derive_key_from_password::<REDIS_WITH_FINDEX_MASTER_KEY_LENGTH>(
-        REDIS_WITH_FINDEX_MASTER_KEY_DERIVATION_SALT,
+        salt,
         master_password.as_bytes(),
     )?;
 
@@ -92,6 +189,81 @@ pub fn redis_master_key_from_password(
         SymmetricKey::try_from_slice(&output_key_material)?;
 
     Ok(master_secret_key)
+}
+
+/// Derive a Redis Master Key from a password with the legacy fixed salt (databases created
+/// before the per-database salt).
+pub fn redis_master_key_from_password(
+    master_password: &str,
+) -> DbResult<SymmetricKey<REDIS_WITH_FINDEX_MASTER_KEY_LENGTH>> {
+    redis_master_key_from_password_with_salt(
+        master_password,
+        REDIS_WITH_FINDEX_MASTER_KEY_DERIVATION_SALT,
+    )
+}
+
+/// Read the KDF salt stored in the database, if any.
+async fn read_kdf_salt(
+    mgr: &mut ConnectionManager,
+) -> DbResult<Option<[u8; REDIS_KDF_SALT_LENGTH]>> {
+    let stored: Option<Vec<u8>> = redis::cmd("GET")
+        .arg(REDIS_KDF_SALT_KEY)
+        .query_async(mgr)
+        .await
+        .map_err(|e| DbError::DatabaseError(format!("Failed to read the Redis KDF salt: {e}")))?;
+    stored
+        .map(|bytes| {
+            <[u8; REDIS_KDF_SALT_LENGTH]>::try_from(bytes.as_slice()).map_err(|_e| {
+                DbError::DatabaseError(format!(
+                    "The Redis KDF salt '{REDIS_KDF_SALT_KEY}' must be {REDIS_KDF_SALT_LENGTH} \
+                     bytes, got {}",
+                    bytes.len()
+                ))
+            })
+        })
+        .transpose()
+}
+
+/// Derive the master key of the database at `redis_url` from `password`.
+///
+/// The salt is stored in the database (`kms_kdf_salt`). A database created by an older KMS
+/// (it holds data but no salt) keeps the legacy fixed salt, which is then recorded; an empty
+/// database gets a random salt. Concurrent instances converge on the first salt written.
+pub(crate) async fn redis_master_key_for_database(
+    redis_url: &str,
+    password: &str,
+) -> DbResult<SymmetricKey<REDIS_WITH_FINDEX_MASTER_KEY_LENGTH>> {
+    let mut mgr = ConnectionManager::new(redis::Client::open(redis_url)?).await?;
+    let salt = if let Some(salt) = read_kdf_salt(&mut mgr).await? {
+        salt
+    } else {
+        let dbsize: usize = redis::cmd("DBSIZE")
+            .query_async(&mut mgr)
+            .await
+            .map_err(|e| DbError::DatabaseError(format!("Failed to get Redis DB size: {e}")))?;
+        let mut candidate = *REDIS_WITH_FINDEX_MASTER_KEY_DERIVATION_SALT;
+        if dbsize == 0 {
+            KmsRng::new().fill_public_bytes(&mut candidate)?;
+        }
+        let written: Option<String> = redis::cmd("SET")
+            .arg(REDIS_KDF_SALT_KEY)
+            .arg(&candidate[..])
+            .arg("NX")
+            .query_async(&mut mgr)
+            .await
+            .map_err(|e| {
+                DbError::DatabaseError(format!("Failed to write the Redis KDF salt: {e}"))
+            })?;
+        if written.is_some() {
+            candidate
+        } else {
+            // another instance won the race
+            read_kdf_salt(&mut mgr).await?.ok_or_else(|| {
+                DbError::DatabaseError("The Redis KDF salt disappeared during startup".to_owned())
+            })?
+        }
+    };
+    redis_master_key_from_password_with_salt(password, &salt)
 }
 
 fn intersect_all_refs<'a>(sets: &'a Vec<HashSet<&'a IndexedValue>>) -> HashSet<&'a IndexedValue> {
@@ -129,6 +301,11 @@ pub(crate) struct RedisWithFindex {
     /// Obfuscated Redis SET key tracking the set of currently-active CO usernames.
     /// Used for efficient `is_any_crypto_officer_activated` without scanning all keys.
     ceremony_active_cos_key: String,
+    /// Key inventory and deactivation dates from the last full scan, refreshed
+    /// by `reconcile_counts`; `None` until the first scan.
+    key_scan: Arc<tokio::sync::RwLock<Option<KeyScan>>>,
+    /// Active startup migration lease token, fencing `DbParameters` writes while held.
+    pub(crate) migration_lock_token: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// How a `UidState`'s physical write must be guarded.
@@ -257,12 +434,274 @@ fn has_all_keywords<'a>(
     keywords.into_iter().all(|keyword| stored.contains(keyword))
 }
 
+/// `true` if `uid` is the requested unique identifier, or the filter has none.
+fn has_requested_uid(uid: &str, attributes: Option<&Attributes>) -> bool {
+    !matches!(
+        attributes.and_then(|a| a.unique_identifier.as_ref()),
+        Some(UniqueIdentifier::TextString(wanted)) if wanted != uid
+    )
+}
+
 impl RedisWithFindex {
+    /// Locate on the Findex index. The equality criteria are searched as `attr::` keywords; every
+    /// criterion (ranges, usage masks, `>=` limits, instance correlation) is then evaluated
+    /// exactly on the attributes of the candidates, which also discards stale index hits.
+    async fn find_matching(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        user: &UserId,
+        user_must_be_owner: bool,
+        vendor_id: &str,
+        date_ranges: &[LocateDateRange],
+    ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        let no_attributes = Attributes::default();
+        let criteria = criteria(
+            researched_attributes.unwrap_or(&no_attributes),
+            vendor_id,
+            date_ranges,
+        )?;
+        let mut keywords = researched_attributes.map_or_else(HashSet::new, |attributes| {
+            let tags = attributes.get_tags(vendor_id);
+            trace!("find: tags: {tags:?}");
+            let mut keywords = tags
+                .iter()
+                .map(|tag| Keyword::from(tag.as_bytes()))
+                .collect::<HashSet<Keyword>>();
+            // index some of the attributes
+            keywords.extend(keywords_from_attributes(attributes));
+            keywords
+        });
+        // keywords searched in the index, in addition to the ones every candidate must hold
+        let mut search_keywords = keywords.clone();
+        for leaf in criteria.iter().flat_map(|c| &c.leaves) {
+            if let Predicate::Eq(value) = &leaf.pred {
+                search_keywords.insert(Keyword::from(
+                    format!("attr::{}\u{1f}{value}", leaf.name).as_bytes(),
+                ));
+            }
+        }
+        if user_must_be_owner {
+            trace!("find: user must be owner");
+            keywords.insert(Keyword::from(user.as_bytes()));
+            search_keywords.insert(Keyword::from(user.as_bytes()));
+        }
+        // if the user is not the owner, we need to check the permissions
+        let permissions: HashMap<String, _> = if user_must_be_owner {
+            HashMap::new()
+        } else {
+            self.permission_db
+                .list_user_permissions(&FindexUserId(user.as_str().to_owned()))
+                .await?
+                .into_iter()
+                .map(|(k, v)| (k.0, v))
+                .collect()
+        };
+
+        let uids = if search_keywords.is_empty() {
+            // Nothing is searchable (an empty filter, or only ranges): the candidates are the
+            // objects the user owns or was granted.
+            let owned = self
+                .findex
+                .search(&Keyword::from(user.as_bytes()))
+                .await
+                .map_err(|e| db_error!(format!("Error while searching for owner: {e:?}")))?;
+            let mut uids = owned
+                .iter()
+                .map(|uid| {
+                    String::from_utf8(uid.to_vec())
+                        .map_err(|e| db_error!(format!("Invalid uid. Error: {e:?}")))
+                })
+                .collect::<DbResult<HashSet<String>>>()?;
+            uids.extend(permissions.keys().cloned());
+            uids
+        } else {
+            // search the keywords in the index
+            let mut uids_per_keyword = HashMap::with_capacity(search_keywords.len());
+            for keyword in &search_keywords {
+                let search_result = self
+                    .findex
+                    .search(keyword)
+                    .await
+                    .map_err(|e| db_error!(format!("Error while searching for tags: {e:?}")))?;
+                uids_per_keyword.insert(keyword, search_result);
+            }
+            let indexed_values_set: Vec<HashSet<&IndexedValue>> = uids_per_keyword
+                .values()
+                .map(|set| set.iter().collect::<HashSet<_>>())
+                .collect();
+            // we want the intersection of all the results
+            intersect_all_refs(&indexed_values_set)
+                .into_iter()
+                .collect::<HashSet<&IndexedValue>>()
+                .into_iter()
+                .map(|uid| {
+                    String::from_utf8(uid.to_vec())
+                        .map_err(|e| db_error!(format!("Invalid uid. Error: {e:?}")))
+                })
+                .collect::<DbResult<HashSet<String>>>()?
+        };
+        trace!("find: uids before permissions: {:?}", uids);
+
+        // fetch the corresponding objects
+        let redis_db_objects = self.objects_db.objects_get(&uids).await?;
+        let mut rows = Vec::new();
+        for (uid, redis_db_object) in redis_db_objects {
+            if !(has_all_keywords(&redis_db_object, &keywords)
+                && has_requested_uid(&uid, researched_attributes)
+                && state.is_none_or(|state| redis_db_object.state == state)
+                && (redis_db_object.owner == *user || permissions.contains_key(&uid)))
+            {
+                continue;
+            }
+            if !criteria.is_empty() && !matches(&redis_db_object.index_entries()?, &criteria) {
+                continue;
+            }
+            rows.push(Self::found_row(uid, &redis_db_object));
+        }
+        Ok(rows)
+    }
+
+    /// Locate for `CryptoOfficer`: no user filter, so a full scan of the object store.
+    async fn find_all_matching(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        vendor_id: &str,
+        date_ranges: &[LocateDateRange],
+    ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        let no_attributes = Attributes::default();
+        let criteria = criteria(
+            researched_attributes.unwrap_or(&no_attributes),
+            vendor_id,
+            date_ranges,
+        )?;
+        let tags = researched_attributes.map_or_else(HashSet::new, |a| a.get_tags(vendor_id));
+        // Redis does not support a bypass-all-user-filtering scan via Findex.
+        // Fall back to a full SCAN of the object store and filter by attributes/state.
+        let mut rows = Vec::new();
+        for (uid, obj) in self.objects_db.scan_all_objects().await? {
+            if state.is_some_and(|s| obj.state != s)
+                || !has_requested_uid(&uid, researched_attributes)
+            {
+                continue;
+            }
+            if !tags.is_empty() {
+                // The stored tag set is the reference (see `retrieve_tags`); the JSON copy in
+                // the attributes can be stale. Only objects written before the tag set was
+                // stored fall back to the copy.
+                let obj_tags = obj.tags.as_ref().map_or_else(
+                    || {
+                        std::borrow::Cow::Owned(
+                            obj.object
+                                .attributes()
+                                .map(|a| a.get_tags(vendor_id))
+                                .unwrap_or_default(),
+                        )
+                    },
+                    std::borrow::Cow::Borrowed,
+                );
+                if !tags.iter().all(|t| obj_tags.contains(t)) {
+                    continue;
+                }
+            }
+            if !criteria.is_empty() && !matches(&obj.index_entries()?, &criteria) {
+                continue;
+            }
+            rows.push(Self::found_row(uid, &obj));
+        }
+        Ok(rows)
+    }
+
+    /// The stored metadata attributes, like the SQL stores return; the key block ones are only a
+    /// fallback for records written without them.
+    fn found_row(uid: String, object: &RedisDbObject) -> (String, State, Attributes) {
+        let mut attributes = object.attributes.as_ref().map_or_else(
+            || object.object.attributes().cloned().unwrap_or_default(),
+            Clone::clone,
+        );
+        attributes.object_type.get_or_insert(object.object_type);
+        (uid, object.state, attributes)
+    }
+
+    /// Index every attribute of the stored objects under its `attr::` keywords.
+    ///
+    /// Run at every start, not once: an older KMS (rolling upgrade, or a downgrade followed by an
+    /// upgrade) writes objects without the keywords, which no equality filter could ever find
+    /// again. Re-inserting an indexed keyword is idempotent.
+    pub(crate) async fn backfill_attribute_index(&self) -> DbResult<()> {
+        let objects = self.objects_db.scan_all_objects().await?;
+        for chunk in objects.chunks(ATTRIBUTE_INDEX_BACKFILL_CHUNK) {
+            let mut by_keyword: HashMap<Keyword, Vec<IndexedValue>> = HashMap::new();
+            for (uid, object) in chunk {
+                let uid = IndexedValue::from(uid.as_bytes());
+                for entry in object.index_entries()? {
+                    by_keyword
+                        .entry(attribute_keyword(&entry))
+                        .or_default()
+                        .push(uid.clone());
+                }
+            }
+            for (keyword, uids) in by_keyword {
+                self.findex.insert(keyword, uids).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove the `attr::` keywords of `uid`, as an older KMS that does not write them leaves
+    /// an object (see the reconcile test).
+    #[cfg(test)]
+    pub(crate) async fn drop_attribute_keywords(&self, uid: &str) -> DbResult<()> {
+        let Some(object) = self.objects_db.object_get(uid).await? else {
+            return Ok(());
+        };
+        let indexed = IndexedValue::from(uid.as_bytes());
+        for entry in object.index_entries()? {
+            self.findex
+                .delete(attribute_keyword(&entry), [indexed.clone()])
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Run a full key scan and replace the cached snapshot with it.
+    async fn refresh_key_scan(&self) -> DbResult<KeyScan> {
+        let scan = self.objects_db.scan_keys().await?;
+        *self.key_scan.write().await = Some(scan.clone());
+        Ok(scan)
+    }
+
+    /// Read the cached key snapshot through `read`, bootstrapping it with a
+    /// full scan when no reconcile has run yet.
+    async fn with_cached_key_scan<T>(&self, read: impl Fn(&KeyScan) -> T) -> DbResult<T> {
+        if let Some(scan) = self.key_scan.read().await.as_ref() {
+            return Ok(read(scan));
+        }
+        Ok(read(&self.refresh_key_scan().await?))
+    }
+
     pub(crate) async fn instantiate(
         redis_url: &str,
         master_key: Secret<REDIS_WITH_FINDEX_MASTER_KEY_LENGTH>,
         clear_database: bool,
     ) -> DbResult<Self> {
+        let (redis_with_findex, _applied) = Self::instantiate_at_version(
+            redis_url,
+            master_key,
+            clear_database,
+            env!("CARGO_PKG_VERSION"),
+        )
+        .await?;
+        Ok(redis_with_findex)
+    }
+
+    pub(crate) async fn instantiate_at_version(
+        redis_url: &str,
+        master_key: Secret<REDIS_WITH_FINDEX_MASTER_KEY_LENGTH>,
+        clear_database: bool,
+        target: &str,
+    ) -> DbResult<(Self, Vec<MigrationStep>)> {
         // derive a DB Key
         let mut db_key = SymmetricKey::<DB_KEY_LENGTH>::default();
         kdf256!(
@@ -280,18 +719,6 @@ impl RedisWithFindex {
         let findex = Arc::new(init_findex_redis(&master_key, redis_url).await?);
 
         let permission_db = PermissionDB::new(findex.clone());
-
-        if clear_database {
-            redis::cmd("FLUSHDB")
-                .query_async::<()>(&mut mgr.clone())
-                .await?;
-        }
-
-        let count: usize = redis::cmd("DBSIZE")
-            .query_async(&mut mgr.clone())
-            .await
-            .map_err(|e| DbError::DatabaseError(format!("Failed to get Redis DB size: {e}")))?;
-        trace!("Redis DB size: {count}");
 
         // Derive ceremony key material from the master key.
         // Per-user ceremony record keys are computed at call time using this derivation key.
@@ -311,45 +738,59 @@ impl RedisWithFindex {
             findex,
             ceremony_derivation_key,
             ceremony_active_cos_key,
+            key_scan: Arc::new(tokio::sync::RwLock::new(None)),
+            migration_lock_token: Arc::new(std::sync::Mutex::new(None)),
         };
 
-        if count == 0 {
-            debug!("Empty Redis database detected. Initializing a new database instance.");
-            redis_with_findex
-                .set_current_db_version(env!("CARGO_PKG_VERSION"))
-                .await?;
-            redis_with_findex.set_db_state(DbState::Ready).await?;
-        } else {
-            // Existing database detected. Accept databases that have our version/state markers;
-            // refuse truly legacy databases (no markers or non-ready state) since migrations were removed.
-            let db_version = redis_with_findex.get_current_db_version().await?;
-            let db_state = redis_with_findex.get_db_state().await?;
+        let applied = redis_with_findex.bootstrap(clear_database, target).await?;
+        Ok((redis_with_findex, applied))
+    }
 
-            match (db_version, db_state) {
-                (Some(version), Some(DbState::Ready)) => {
-                    debug!(
-                        "Existing Redis database detected (version {version}). Using current database."
-                    );
-                    // proceed without reinitialization
+    /// Delete AES-GCM invocation counters whose object no longer exists (HSM keys excepted).
+    ///
+    /// An older KMS deletes keys without deleting their counters; a reused UID
+    /// would otherwise inherit the stale count.
+    pub(crate) async fn purge_orphan_gcm_invocations(&self) -> DbResult<()> {
+        let map_err = |e: redis::RedisError| {
+            DbError::DatabaseError(format!("Failed to purge AES-GCM invocation counters: {e}"))
+        };
+        let mut cursor: u64 = 0;
+        loop {
+            let (next_cursor, keys): (u64, Vec<String>) = redis::cmd("SCAN")
+                .arg(cursor)
+                .arg("MATCH")
+                .arg(format!("{GCM_INVOCATIONS_KEY_PREFIX}*"))
+                .arg("COUNT")
+                .arg(SCAN_BATCH_HINT)
+                .query_async(&mut self.mgr.clone())
+                .await
+                .map_err(map_err)?;
+            for key in keys {
+                let uid = key
+                    .strip_prefix(GCM_INVOCATIONS_KEY_PREFIX)
+                    .unwrap_or(key.as_str());
+                // an HSM key has no object row: its counter stays
+                if uid.starts_with("hsm::") {
+                    continue;
                 }
-                _ => {
-                    return Err(DbError::DatabaseError(
-                        "Legacy Redis/Findex migration support has been removed. \
-                        Please export your data from the legacy KMS and reimport into the current version."
-                            .to_owned(),
-                    ));
+                let exists: u64 = redis::cmd("EXISTS")
+                    .arg(ObjectsDB::object_key(uid))
+                    .query_async(&mut self.mgr.clone())
+                    .await
+                    .map_err(map_err)?;
+                if exists == 0 {
+                    redis::cmd("DEL")
+                        .arg(&key)
+                        .query_async::<()>(&mut self.mgr.clone())
+                        .await
+                        .map_err(map_err)?;
                 }
             }
+            cursor = next_cursor;
+            if cursor == 0 {
+                return Ok(());
+            }
         }
-
-        // One-time backfill of the `wrapped_by::<uid>` Findex index for objects
-        // created before that index existed. Gated by a completion marker so the
-        // O(N) scan runs at most once per database (a fresh database has no
-        // objects, so this is a no-op that only writes the marker).
-        redis_with_findex.backfill_wrapped_by_index().await?;
-        Box::pin(redis_with_findex.backfill_certificate_serial_tags()).await?;
-
-        Ok(redis_with_findex)
     }
 
     /// Backfill the `wrapped_by::<uid>` Findex index for wrapped objects that
@@ -358,56 +799,25 @@ impl RedisWithFindex {
     /// `find_wrapped_by` (used by key rotation) relies on a `wrapped_by::<uid>`
     /// keyword that newer code writes at insert time. Objects stored by earlier
     /// versions lack it, so they would be invisible to rotation. This method
-    /// scans every object once, (re-)inserts the keyword for wrapped ones, and
-    /// records a `wrapping_key_id_backfilled` marker so the scan never re-runs.
-    /// Re-inserting an already-indexed keyword is idempotent.
+    /// scans every object once and (re-)inserts the keyword for wrapped ones.
+    /// Re-inserting an already-indexed keyword is idempotent; completion markers
+    /// are owned by the migration runner.
     pub(crate) async fn backfill_wrapped_by_index(&self) -> DbResult<()> {
-        let marker: Option<String> = redis::cmd("GET")
-            .arg(WRAPPING_KEY_BACKFILL_PARAM)
-            .query_async(&mut self.mgr.clone())
-            .await
-            .map_err(|e| {
-                DbError::DatabaseError(format!("Failed to read wrapped_by backfill marker: {e}"))
-            })?;
-        if marker.as_deref() == Some("true") {
-            return Ok(());
-        }
-
         let wrapped = self.objects_db.scan_wrapped_objects().await?;
         for (uid, wrapping_key_uid) in wrapped {
             let keyword = Keyword::from(format!("wrapped_by::{wrapping_key_uid}").as_bytes());
             let indexed_uid = IndexedValue::from(uid.as_bytes());
             self.findex.insert(keyword, [indexed_uid]).await?;
         }
-
-        redis::cmd("SET")
-            .arg(WRAPPING_KEY_BACKFILL_PARAM)
-            .arg("true")
-            .query_async::<()>(&mut self.mgr.clone())
-            .await
-            .map_err(|e| {
-                DbError::DatabaseError(format!("Failed to set wrapped_by backfill marker: {e}"))
-            })?;
         Ok(())
     }
 
     /// Add the `_serial=<HEX>` tag to certificates stored before that tag existed.
     ///
     /// Candidates come from the `_cert` Findex keyword. Updating the tags through the normal
-    /// atomic path re-indexes the Findex keywords. Gated by a completion marker so the scan runs
-    /// at most once per database; a failed update leaves the marker unset so the next boot retries.
+    /// atomic path re-indexes the Findex keywords. Completion markers are owned by the
+    /// migration runner.
     pub(crate) async fn backfill_certificate_serial_tags(&self) -> DbResult<()> {
-        let marker: Option<String> = redis::cmd("GET")
-            .arg(CERTIFICATE_SERIAL_TAG_BACKFILL_PARAM)
-            .query_async(&mut self.mgr.clone())
-            .await
-            .map_err(|e| {
-                DbError::DatabaseError(format!("Failed to read serial tag backfill marker: {e}"))
-            })?;
-        if marker.as_deref() == Some("true") {
-            return Ok(());
-        }
-
         let indexed_uids = self
             .findex
             .search(&Keyword::from(SYSTEM_TAG_CERTIFICATE.as_bytes()))
@@ -436,7 +846,7 @@ impl RedisWithFindex {
             {
                 continue;
             }
-            let Some(tag) = certificate_serial_tag(&db_object.object) else {
+            let Some(tag) = certificate_serial_tag(&uid, &db_object.object) else {
                 continue;
             };
             tags.insert(tag);
@@ -449,6 +859,7 @@ impl RedisWithFindex {
                         db_object.attributes.unwrap_or_default(),
                         Some(tags),
                     ))],
+                    None,
                 )
                 .await
             {
@@ -457,15 +868,50 @@ impl RedisWithFindex {
                 Err(e) => return Err(e),
             }
         }
+        Ok(())
+    }
 
-        redis::cmd("SET")
-            .arg(CERTIFICATE_SERIAL_TAG_BACKFILL_PARAM)
-            .arg("true")
-            .query_async::<()>(&mut self.mgr.clone())
-            .await
-            .map_err(|e| {
-                DbError::DatabaseError(format!("Failed to set serial tag backfill marker: {e}"))
-            })?;
+    /// Write the state clients already see into the stored attributes and the key block's
+    /// embedded attributes (same precedence and destroyed-payload rule as
+    /// [`crate::stores::migrate::sync_state_json`]). Only changed records are rewritten, through
+    /// the normal atomic path so tags and Findex keywords stay untouched.
+    pub(crate) async fn sync_stored_state(&self) -> DbResult<()> {
+        // shortcut: loads every object into memory, as the other Redis migration steps do; page it if a Redis deployment exceeds the pod memory.
+        for (uid, db_object) in self.objects_db.scan_all_objects().await? {
+            let column = db_object.state;
+            let mut object = db_object.object;
+            let mut attributes = db_object.attributes.unwrap_or_default();
+            let state = ObjectWithMetadata::stored_state_precedence(column, attributes.state);
+            let mut changed = attributes.state != Some(state);
+            attributes.state = Some(state);
+            if !matches!(column, State::Destroyed | State::Destroyed_Compromised)
+                && let Ok(embedded) = object.attributes_mut()
+                && embedded.state != Some(state)
+            {
+                embedded.state = Some(state);
+                changed = true;
+            }
+            if !changed {
+                continue;
+            }
+            match self
+                .run_atomic(
+                    None,
+                    &[AtomicOperation::UpdateObject((
+                        uid,
+                        object,
+                        attributes,
+                        db_object.tags,
+                    ))],
+                    None,
+                )
+                .await
+            {
+                // ItemNotFound: deleted since the scan started
+                Ok(_) | Err(DbError::ItemNotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
         Ok(())
     }
 
@@ -509,9 +955,10 @@ impl RedisWithFindex {
         &self,
         user: Option<&UserId>,
         operations: &[AtomicOperation],
+        domain: Option<&str>,
     ) -> DbResult<Vec<String>> {
         for attempt in 0..MAX_ATOMIC_CAS_ATTEMPTS {
-            match self.try_atomic(user, operations).await? {
+            match self.try_atomic(user, operations, domain).await? {
                 AtomicAttempt::Committed(uids) => return Ok(uids),
                 AtomicAttempt::Retry => tokio::time::sleep(retry_backoff(attempt)).await,
             }
@@ -531,10 +978,12 @@ impl RedisWithFindex {
         &self,
         user: Option<&UserId>,
         operations: &[AtomicOperation],
+        domain: Option<&str>,
     ) -> DbResult<AtomicAttempt> {
         let mut attempt = Attempt::default();
         for operation in operations {
-            self.apply_operation(user, operation, &mut attempt).await?;
+            self.apply_operation(user, operation, domain, &mut attempt)
+                .await?;
         }
         let (script_ops, index_diffs) = build_batch(&attempt.uids);
         match self.objects_db.atomic_script(&script_ops).await? {
@@ -560,10 +1009,13 @@ impl RedisWithFindex {
         &self,
         user: Option<&UserId>,
         operation: &AtomicOperation,
+        domain: Option<&str>,
         attempt: &mut Attempt,
     ) -> DbResult<()> {
         match operation {
-            AtomicOperation::Create(create) => Self::apply_create(user, create, attempt)?,
+            AtomicOperation::Create(create) => {
+                Self::apply_create(user, domain, create, attempt)?;
+            }
             AtomicOperation::Upsert(upsert) => self.apply_upsert(user, upsert, attempt).await?,
             AtomicOperation::UpdateObject((uid, object, attributes, tags)) => {
                 self.apply_update(attempt, uid, object, attributes, tags.as_ref(), None)
@@ -586,7 +1038,38 @@ impl RedisWithFindex {
                 )
                 .await?;
             }
-            AtomicOperation::UpdateState((uid, state)) => {
+            AtomicOperation::CompareAndSwapObject {
+                uid,
+                expected_version,
+                object,
+                attributes,
+                tags,
+            } => {
+                let user = require_user(user)?;
+                let entry = self.touch(&mut attempt.uids, uid).await?;
+                let Some(db_object) = entry.current.as_mut() else {
+                    return Err(DbError::Conflict(uid.clone()));
+                };
+                // Same outcome as PostgreSQL/SQLite, where any mismatch matches no row. A version
+                // mismatch is a hard conflict, never a retry (see `apply_update`).
+                if db_object.owner != user.as_str()
+                    || matches!(
+                        db_object.state,
+                        State::Destroyed | State::Destroyed_Compromised
+                    )
+                    || db_object.version != *expected_version
+                {
+                    return Err(DbError::Conflict(uid.clone()));
+                }
+                db_object.object = object.as_ref().clone();
+                if tags.is_some() {
+                    db_object.tags.clone_from(tags);
+                }
+                db_object.attributes = Some(attributes.clone());
+                db_object.version += 1;
+            }
+            AtomicOperation::UpdateState((uid, state))
+            | AtomicOperation::ResetState((uid, state)) => {
                 let entry = self.touch(&mut attempt.uids, uid).await?;
                 let Some(db_object) = entry.current.as_mut() else {
                     return Err(DbError::ItemNotFound(uid.clone()));
@@ -653,6 +1136,7 @@ impl RedisWithFindex {
 
     fn apply_create(
         user: Option<&UserId>,
+        domain: Option<&str>,
         (uid, _owner, object, attributes, tags): &(
             String,
             UserId,
@@ -669,6 +1153,7 @@ impl RedisWithFindex {
             Some(tags.clone()),
             attributes.clone(),
         );
+        domain.unwrap_or_default().clone_into(&mut db_object.domain);
         // New objects are always live.
         attempt.add_live(1, is_key_type(db_object.object_type));
         match attempt.uids.get_mut(uid) {
@@ -744,6 +1229,9 @@ impl RedisWithFindex {
             attributes.clone(),
         );
         db_object.version = old_obj.as_ref().map_or(0, |o| o.version + 1);
+        db_object.domain = old_obj
+            .as_ref()
+            .map_or_else(String::new, |o| o.domain.clone());
         let new_live = i64::from(is_live(*state));
         let is_key = is_key_type(db_object.object_type);
         entry.current = Some(db_object);
@@ -820,27 +1308,42 @@ impl RedisWithFindex {
         old_keywords: &HashSet<Keyword>,
         new_keywords: &HashSet<Keyword>,
     ) -> DbResult<()> {
-        let indexed_uid = IndexedValue::from(uid.as_bytes());
-        for keyword in new_keywords {
-            self.findex
-                .insert(keyword.clone(), [indexed_uid.clone()])
-                .await?;
-        }
-        for keyword in old_keywords.difference(new_keywords) {
-            self.findex
-                .delete(keyword.clone(), [indexed_uid.clone()])
-                .await?;
-        }
-        Ok(())
+        self.push_keywords(
+            uid,
+            new_keywords.iter().cloned(),
+            old_keywords.difference(new_keywords).cloned(),
+        )
+        .await
     }
 
     /// Delete all Findex index entries for the given object.
     async fn delete_findex_keywords(&self, uid: &str, keywords: &HashSet<Keyword>) -> DbResult<()> {
-        let indexed_uid = IndexedValue::from(uid.as_bytes());
-        for keyword in keywords {
-            self.findex
-                .delete(keyword.clone(), [indexed_uid.clone()])
-                .await?;
+        self.push_keywords(uid, std::iter::empty(), keywords.iter().cloned())
+            .await
+    }
+
+    /// Insert `uid` under `insert` and remove it from `delete`, all pushes in flight together:
+    /// each keyword is its own Findex vector, so the pushes are independent and cost about one
+    /// round trip instead of one each. The first error is returned; the remaining pushes are
+    /// aborted (index writes are idempotent and `after_commit` retries the whole diff).
+    async fn push_keywords(
+        &self,
+        uid: &str,
+        insert: impl IntoIterator<Item = Keyword>,
+        delete: impl IntoIterator<Item = Keyword>,
+    ) -> DbResult<()> {
+        let value = IndexedValue::from(uid.as_bytes());
+        let mut tasks = tokio::task::JoinSet::new();
+        for keyword in insert {
+            let (findex, value) = (Arc::clone(&self.findex), value.clone());
+            tasks.spawn(async move { findex.insert(keyword, [value]).await });
+        }
+        for keyword in delete {
+            let (findex, value) = (Arc::clone(&self.findex), value.clone());
+            tasks.spawn(async move { findex.delete(keyword, [value]).await });
+        }
+        while let Some(joined) = tasks.join_next().await {
+            joined.map_err(|e| db_error!(format!("Findex push task failed: {e}")))??;
         }
         Ok(())
     }
@@ -851,11 +1354,8 @@ impl RedisWithFindex {
         let Some(current) = self.objects_db.object_get(uid).await? else {
             return Ok(());
         };
-        let indexed_uid = IndexedValue::from(uid.as_bytes());
-        for keyword in current.keywords() {
-            self.findex.insert(keyword, [indexed_uid.clone()]).await?;
-        }
-        Ok(())
+        self.push_keywords(uid, current.keywords(), std::iter::empty())
+            .await
     }
 
     // ── Ceremony helpers ────────────────────────────────────────────────────
@@ -886,13 +1386,12 @@ impl RedisWithFindex {
         redis_key: &str,
         sealed_record: &str,
     ) -> InterfaceResult<()> {
-        let json = serde_json::json!({
-            "sealed": sealed_record,
-            "revoked_at": null,
-            "revoked_by": null,
-        });
-        let value = serde_json::to_string(&json)
-            .map_err(|e| InterfaceError::Default(format!("Failed to serialize ceremony: {e}")))?;
+        let value = serde_json::to_string(&CeremonyRecord {
+            sealed: Some(sealed_record.to_owned()),
+            revoked_at: None,
+            revoked_by: None,
+        })
+        .map_err(|e| InterfaceError::Default(format!("Failed to serialize ceremony: {e}")))?;
         redis::cmd("SET")
             .arg(redis_key)
             .arg(value)
@@ -912,14 +1411,14 @@ impl RedisWithFindex {
         match raw {
             None => Ok(None),
             Some(json_str) => {
-                let v: serde_json::Value = serde_json::from_str(&json_str).map_err(|e| {
+                let record: CeremonyRecord = serde_json::from_str(&json_str).map_err(|e| {
                     InterfaceError::Default(format!("Failed to parse ceremony record: {e}"))
                 })?;
                 // If revoked_at is set, treat as non-existent (revoked).
-                if v.get("revoked_at").and_then(|v| v.as_str()).is_some() {
+                if record.revoked_at.is_some() {
                     return Ok(None);
                 }
-                Ok(v.get("sealed").and_then(|s| s.as_str()).map(String::from))
+                Ok(record.sealed)
             }
         }
     }
@@ -936,20 +1435,15 @@ impl RedisWithFindex {
             .await
             .map_err(|e| InterfaceError::Default(format!("Failed to read ceremony: {e}")))?;
         if let Some(json_str) = raw {
-            let mut v: serde_json::Value = serde_json::from_str(&json_str).map_err(|e| {
+            let mut record: CeremonyRecord = serde_json::from_str(&json_str).map_err(|e| {
                 InterfaceError::Default(format!("Failed to parse ceremony record: {e}"))
             })?;
-            if let Some(obj) = v.as_object_mut() {
-                obj.insert(
-                    "revoked_at".to_owned(),
-                    serde_json::Value::String("revoked".to_owned()),
-                );
-                obj.insert(
-                    "revoked_by".to_owned(),
-                    serde_json::Value::String(revoked_by.to_owned()),
-                );
-            }
-            let updated = serde_json::to_string(&v).map_err(|e| {
+            record.revoked_at = Some("revoked".to_owned());
+            record.revoked_by = Some(revoked_by.to_owned());
+            // Erase the sealed record: a revoked ceremony must not be revivable by
+            // clearing `revoked_at`.
+            record.sealed = Some(String::new());
+            let updated = serde_json::to_string(&record).map_err(|e| {
                 InterfaceError::Default(format!("Failed to serialize ceremony record: {e}"))
             })?;
             redis::cmd("SET")
@@ -977,7 +1471,7 @@ impl ObjectsStore for RedisWithFindex {
         object: &Object,
         attributes: &Attributes,
         tags: &HashSet<String>,
-        _domain: &str,
+        domain: &str,
     ) -> InterfaceResult<String> {
         let uid = uid.unwrap_or_else(|| Uuid::new_v4().to_string());
         let operation = AtomicOperation::Create((
@@ -987,7 +1481,8 @@ impl ObjectsStore for RedisWithFindex {
             attributes.clone(),
             tags.clone(),
         ));
-        self.run_atomic(Some(owner), &[operation]).await?;
+        self.run_atomic(Some(owner), &[operation], Some(domain))
+            .await?;
         Ok(uid)
     }
 
@@ -1004,7 +1499,7 @@ impl ObjectsStore for RedisWithFindex {
                     o.owner,
                     o.state,
                     o.attributes.unwrap_or_default(),
-                    String::new(),
+                    o.domain,
                 )
                 .with_version(o.version)
             })
@@ -1037,7 +1532,7 @@ impl ObjectsStore for RedisWithFindex {
             attributes.clone(),
             tags.cloned(),
         ));
-        self.run_atomic(None, &[operation]).await?;
+        self.run_atomic(None, &[operation], None).await?;
         Ok(())
     }
 
@@ -1045,13 +1540,14 @@ impl ObjectsStore for RedisWithFindex {
         self.run_atomic(
             None,
             &[AtomicOperation::UpdateState((uid.to_owned(), state))],
+            None,
         )
         .await?;
         Ok(())
     }
 
     async fn delete(&self, uid: &str) -> InterfaceResult<()> {
-        self.run_atomic(None, &[AtomicOperation::Delete(uid.to_owned())])
+        self.run_atomic(None, &[AtomicOperation::Delete(uid.to_owned())], None)
             .await?;
         Ok(())
     }
@@ -1061,7 +1557,7 @@ impl ObjectsStore for RedisWithFindex {
         user: &UserId,
         operations: &[AtomicOperation],
     ) -> InterfaceResult<Vec<String>> {
-        Ok(self.run_atomic(Some(user), operations).await?)
+        Ok(self.run_atomic(Some(user), operations, None).await?)
     }
 
     /// Test if an object identified by its `uid` is currently owned by `owner`
@@ -1074,13 +1570,28 @@ impl ObjectsStore for RedisWithFindex {
         Ok(object.owner == *owner)
     }
 
+    async fn get_parameter(&self, name: &'static str) -> InterfaceResult<Option<String>> {
+        Ok(self.objects_db.get_parameter(name).await?)
+    }
+
+    async fn set_parameter(&self, name: &'static str, value: &str) -> InterfaceResult<()> {
+        Ok(self.objects_db.set_parameter(name, value).await?)
+    }
+
+    async fn get_or_insert_parameter(
+        &self,
+        name: &'static str,
+        value: &str,
+    ) -> InterfaceResult<String> {
+        Ok(self.objects_db.get_or_insert_parameter(name, value).await?)
+    }
+
     async fn list_uids_for_tags(&self, tags: &HashSet<String>) -> InterfaceResult<HashSet<String>> {
         let tag_keywords = tags
             .iter()
             .map(|tag| Keyword::from(tag.as_bytes()))
             .collect::<HashSet<Keyword>>();
         // find the indexed values that match at least one of the tags
-        // TODO: upon release of `batch_findex`, use `batch_search` instead of `search`
         let mut uids_per_keyword = HashMap::with_capacity(tag_keywords.len());
         for keyword in &tag_keywords {
             let search_result = self
@@ -1128,95 +1639,38 @@ impl ObjectsStore for RedisWithFindex {
         user_must_be_owner: bool,
         vendor_id: &str,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
-        let mut keywords = {
-            researched_attributes.map_or_else(HashSet::new, |attributes| {
-                let tags = attributes.get_tags(vendor_id);
-                trace!("find: tags: {tags:?}");
-                let mut keywords = tags
-                    .iter()
-                    .map(|tag| Keyword::from(tag.as_bytes()))
-                    .collect::<HashSet<Keyword>>();
-                // index some of the attributes
-                keywords.extend(keywords_from_attributes(attributes));
-                keywords
-            })
-        };
-        if user_must_be_owner {
-            trace!("find: user must be owner");
-            keywords.insert(Keyword::from(user.as_bytes()));
-        }
-        // if there are now keywords, we return an empty list
-        if keywords.is_empty() {
-            return Ok(vec![]);
-        }
-        // search the keywords in the index
-        let mut uids_per_keyword = HashMap::with_capacity(keywords.len());
-        for keyword in &keywords {
-            let search_result = self
-                .findex
-                .search(keyword)
-                .await
-                .map_err(|e| db_error!(format!("Error while searching for tags: {e:?}")))?;
-            uids_per_keyword.insert(keyword, search_result);
-        }
+        self.find_matching(
+            researched_attributes,
+            state,
+            user,
+            user_must_be_owner,
+            vendor_id,
+            &[],
+        )
+        .await
+    }
 
-        let indexed_values_set: Vec<HashSet<&IndexedValue>> = uids_per_keyword
-            .values()
-            .map(|set| set.iter().collect::<HashSet<_>>())
-            .collect();
-        // we want the intersection of all the results
-        let uids = intersect_all_refs(&indexed_values_set)
-            .into_iter()
-            .collect::<HashSet<&IndexedValue>>();
-
-        let uids = uids
-            .into_iter()
-            .map(|uid| {
-                String::from_utf8(uid.to_vec())
-                    .map_err(|e| db_error!(format!("Invalid uid. Error: {e:?}")))
-            })
-            .collect::<DbResult<HashSet<String>>>()?;
-        trace!("find: uids before permissions: {:?}", uids);
-        // if the user is not the owner, we need to check the permissions
-        let permissions = if user_must_be_owner {
-            HashMap::new()
-        } else {
-            self.permission_db
-                .list_user_permissions(&FindexUserId(user.as_str().to_owned()))
-                .await?
-                .into_iter()
-                .map(|(k, v)| (k.0, v))
-                .collect()
-        };
-
-        // fetch the corresponding objects
-        let redis_db_objects = self.objects_db.objects_get(&uids).await?;
-        Ok(redis_db_objects
-            .into_iter()
-            .filter(|(uid, redis_db_object)| {
-                has_all_keywords(redis_db_object, &keywords)
-                    && state.is_none_or(|state| redis_db_object.state == state)
-                    && (if redis_db_object.owner == *user {
-                        true
-                    } else {
-                        permissions.contains_key(uid)
-                    })
-            })
-            .map(|(uid, redis_db_object)| {
-                (
-                    uid,
-                    redis_db_object.state,
-                    redis_db_object
-                        .object
-                        .attributes()
-                        .cloned()
-                        .unwrap_or_else(|_| Attributes {
-                            object_type: Some(redis_db_object.object.object_type()),
-                            ..Default::default()
-                        }),
-                )
-            })
-            .collect())
+    async fn find_with_options(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        user: &UserId,
+        user_must_be_owner: bool,
+        vendor_id: &str,
+        options: &FindOptions,
+    ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        let mut rows = self
+            .find_matching(
+                researched_attributes,
+                state,
+                user,
+                user_must_be_owner,
+                vendor_id,
+                &options.date_ranges,
+            )
+            .await?;
+        options.apply(state, &mut rows);
+        Ok(rows)
     }
 
     async fn find_all(
@@ -1225,75 +1679,27 @@ impl ObjectsStore for RedisWithFindex {
         state: Option<State>,
         vendor_id: &str,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
-        // Redis does not support a bypass-all-user-filtering scan via Findex.
-        // Fall back to a full SCAN of the object store and filter by attributes/state.
-        let all_objects = self.objects_db.scan_all_objects().await?;
-        let results = all_objects
-            .into_iter()
-            .filter(|(_uid, obj)| {
-                if state.is_some_and(|s| obj.state != s) {
-                    return false;
-                }
-                if let Some(attrs) = researched_attributes {
-                    // Filter by object_type if specified.
-                    if let Some(required_type) = attrs.object_type
-                        && obj.object_type != required_type
-                    {
-                        return false;
-                    }
+        self.find_all_matching(researched_attributes, state, vendor_id, &[])
+            .await
+    }
 
-                    // Filter by tags if specified.
-                    let tags = attrs.get_tags(vendor_id);
-                    if !tags.is_empty() {
-                        let obj_tags = obj
-                            .object
-                            .attributes()
-                            .map(|a| a.get_tags(vendor_id))
-                            .unwrap_or_default();
-                        if !tags.iter().all(|t| obj_tags.contains(t)) {
-                            return false;
-                        }
-                    }
-
-                    // Filter by link attributes if specified — each required link must
-                    // appear in the object's own link list (matched by type and identifier).
-                    // Use the dedicated `attributes` field (covers Certificate objects
-                    // which have no key block and would return an error from
-                    // `obj.object.attributes()`).
-                    if let Some(required_links) = &attrs.link
-                        && !required_links.is_empty()
-                    {
-                        let obj_links = obj
-                            .attributes
-                            .as_ref()
-                            .and_then(|a| a.link.as_deref())
-                            .unwrap_or(&[]);
-                        for req in required_links {
-                            let found = obj_links.iter().any(|l| {
-                                l.link_type == req.link_type
-                                    && l.linked_object_identifier == req.linked_object_identifier
-                            });
-                            if !found {
-                                return false;
-                            }
-                        }
-                    }
-                }
-                true
-            })
-            .map(|(uid, obj)| {
-                let attrs = obj
-                    .object
-                    .attributes()
-                    .cloned()
-                    .unwrap_or_else(|_| Attributes {
-                        object_type: Some(obj.object.object_type()),
-                        ..Default::default()
-                    });
-                (uid, obj.state, attrs)
-            })
-            .collect();
-        Ok(results)
+    async fn find_all_with_options(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        vendor_id: &str,
+        options: &FindOptions,
+    ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        let mut rows = self
+            .find_all_matching(
+                researched_attributes,
+                state,
+                vendor_id,
+                &options.date_ranges,
+            )
+            .await?;
+        options.apply(state, &mut rows);
+        Ok(rows)
     }
 
     async fn find_by_rotate_name(
@@ -1337,6 +1743,28 @@ impl ObjectsStore for RedisWithFindex {
             results.push((uid, attrs));
         }
         Ok(results)
+    }
+
+    async fn find_all_wrapped_by(&self, wrapping_key_uid: &str) -> InterfaceResult<Vec<String>> {
+        let keyword = Keyword::from(format!("wrapped_by::{wrapping_key_uid}").as_bytes());
+        let indexed_uids = self
+            .findex
+            .search(&keyword)
+            .await
+            .map_err(|e| db_error!(format!("Error searching wrapped_by keyword: {e:?}")))?;
+        let candidate_uids: HashSet<String> = indexed_uids
+            .iter()
+            .filter_map(|v| String::from_utf8(v.to_vec()).ok())
+            .collect();
+        Ok(self
+            .objects_db
+            .objects_get(&candidate_uids)
+            .await?
+            .into_iter()
+            // Discard stale index hits: the object must still carry the keyword.
+            .filter(|(_, dbo)| has_all_keywords(dbo, [&keyword]))
+            .map(|(uid, _)| uid)
+            .collect())
     }
 
     async fn find_wrapped_by(
@@ -1450,13 +1878,87 @@ impl ObjectsStore for RedisWithFindex {
         if let Some(count) = self.objects_db.get_active_key_count().await? {
             return Ok(count);
         }
-        let count = self.objects_db.scan_count_non_destroyed_keys().await?;
+        let count = self.refresh_key_scan().await?.key_count();
         self.objects_db.set_active_key_count(count).await?;
         debug!(
             "[redis-metrics] bootstrapped {} non-destroyed key(s) into `{}`",
             count, ACTIVE_KEY_COUNT_KEY
         );
         Ok(count)
+    }
+
+    async fn reserve_gcm_invocations(
+        &self,
+        uid: &str,
+        invocations: u64,
+    ) -> InterfaceResult<Option<u64>> {
+        RESERVE_GCM_INVOCATIONS_SCRIPT
+            .key(gcm_invocations_key(uid))
+            .arg(invocations)
+            .arg(GCM_MAX_INVOCATIONS)
+            .invoke_async::<Option<u64>>(&mut self.mgr.clone())
+            .await
+            .map_err(|e| {
+                InterfaceError::Default(format!("Failed to reserve AES-GCM invocations: {e}"))
+            })
+    }
+
+    async fn delete_gcm_invocations(&self, uid: &str) -> InterfaceResult<()> {
+        redis::cmd("DEL")
+            .arg(gcm_invocations_key(uid))
+            .query_async::<()>(&mut self.mgr.clone())
+            .await
+            .map_err(|e| {
+                InterfaceError::Default(format!("Failed to delete AES-GCM invocations: {e}"))
+            })
+    }
+
+    async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> InterfaceResult<bool> {
+        RESERVE_DERIVATION_SCRIPT
+            .key(derivation_reservation_key(
+                master_uid,
+                label_digest,
+                length_bits,
+                counter,
+            ))
+            .key(derivation_max_counter_key(
+                keyset_base,
+                label_digest,
+                length_bits,
+            ))
+            .arg(counter)
+            .invoke_async::<u8>(&mut self.mgr.clone())
+            .await
+            .map(|reserved| reserved == 1)
+            .map_err(|e| {
+                InterfaceError::Default(format!("Failed to reserve a key derivation: {e}"))
+            })
+    }
+
+    async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> InterfaceResult<Option<u32>> {
+        redis::cmd("GET")
+            .arg(derivation_max_counter_key(
+                keyset_base,
+                label_digest,
+                length_bits,
+            ))
+            .query_async::<Option<u32>>(&mut self.mgr.clone())
+            .await
+            .map_err(|e| {
+                InterfaceError::Default(format!("Failed to read the key derivation counter: {e}"))
+            })
     }
 
     /// Authoritative reconcile: recompute both Redis counter keys from a full
@@ -1468,12 +1970,27 @@ impl ObjectsStore for RedisWithFindex {
     async fn reconcile_counts(&self) -> InterfaceResult<()> {
         let live_count = self.objects_db.scan_count_non_destroyed().await?;
         self.objects_db.set_live_count(live_count).await?;
-        let key_count = self.objects_db.scan_count_non_destroyed_keys().await?;
+        let key_count = self.refresh_key_scan().await?.key_count();
         self.objects_db.set_active_key_count(key_count).await?;
         debug!(
             "[redis-metrics] reconcile: live_objects={live_count}, non_destroyed_keys={key_count}"
         );
         Ok(())
+    }
+
+    /// Served from the snapshot cached by the last reconcile (at most ~5
+    /// minutes old); the first call bootstraps it with a full scan.
+    async fn key_inventory(&self) -> InterfaceResult<Vec<(KeyInventoryBucket, u64)>> {
+        Ok(self
+            .with_cached_key_scan(|scan| scan.inventory.clone())
+            .await?)
+    }
+
+    /// Same caching as [`Self::key_inventory`].
+    async fn key_deactivation_dates(&self) -> InterfaceResult<Vec<time::OffsetDateTime>> {
+        Ok(self
+            .with_cached_key_scan(|scan| scan.deactivation_dates.clone())
+            .await?)
     }
 }
 
@@ -1599,25 +2116,24 @@ impl PermissionsStore for RedisWithFindex {
         crl_number: u64,
         generated_at: &str,
         next_update: &str,
-    ) -> InterfaceResult<()> {
+    ) -> InterfaceResult<bool> {
         // Store as a JSON blob keyed by "crl:<issuer_id>".
         let key = format!("crl:{issuer_id}");
-        let json = serde_json::json!({
-            "crl_der": crl_der,
-            "crl_number": crl_number,
-            "generated_at": generated_at,
-            "next_update": next_update,
-        });
-        let value = serde_json::to_string(&json).map_err(|e| {
-            InterfaceError::Default(format!("Failed to serialize CRL for Redis: {e}"))
-        })?;
-        redis::cmd("SET")
-            .arg(&key)
+        let value = serde_json::to_string(&CrlRecord {
+            crl_der: Some(crl_der.to_vec()),
+            crl_number: Some(crl_number),
+            generated_at: Some(generated_at.to_owned()),
+            next_update: Some(next_update.to_owned()),
+        })
+        .map_err(|e| InterfaceError::Default(format!("Failed to serialize CRL for Redis: {e}")))?;
+        let stored: i64 = UPSERT_CRL_SCRIPT
+            .key(key)
             .arg(value)
-            .query_async::<()>(&mut self.mgr.clone())
+            .arg(crl_number)
+            .invoke_async(&mut self.mgr.clone())
             .await
             .map_err(|e| InterfaceError::Default(format!("Failed to store CRL in Redis: {e}")))?;
-        Ok(())
+        Ok(stored == 1)
     }
 
     async fn get_crl(&self, issuer_id: &str) -> InterfaceResult<Option<(Vec<u8>, String)>> {
@@ -1630,16 +2146,9 @@ impl PermissionsStore for RedisWithFindex {
         let Some(json_str) = raw else {
             return Ok(None);
         };
-        let v: serde_json::Value = serde_json::from_str(&json_str)
+        let record: CrlRecord = serde_json::from_str(&json_str)
             .map_err(|e| InterfaceError::Default(format!("Failed to parse CRL from Redis: {e}")))?;
-        let der = v
-            .get("crl_der")
-            .and_then(|v| serde_json::from_value::<Vec<u8>>(v.clone()).ok());
-        let generated_at = v
-            .get("generated_at")
-            .and_then(|s| s.as_str())
-            .map(String::from);
-        match (der, generated_at) {
+        match (record.crl_der, record.generated_at) {
             (Some(der), Some(generated_at)) => Ok(Some((der, generated_at))),
             _ => Ok(None),
         }
@@ -1667,14 +2176,10 @@ impl PermissionsStore for RedisWithFindex {
             let Some(json_str) = raw else {
                 continue;
             };
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(&json_str) else {
+            let Ok(record) = serde_json::from_str::<CrlRecord>(&json_str) else {
                 continue;
             };
-            let Some(next_update) = v
-                .get("next_update")
-                .and_then(|s| s.as_str())
-                .map(String::from)
-            else {
+            let Some(next_update) = record.next_update else {
                 continue;
             };
             // Strip the "crl:" prefix to get the issuer_id.
@@ -1709,15 +2214,46 @@ impl PermissionsStore for RedisWithFindex {
             let Some(json_str) = raw else {
                 continue;
             };
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(&json_str) else {
+            let Ok(record) = serde_json::from_str::<CrlRecord>(&json_str) else {
                 continue;
             };
-            let Some(n) = v.get("crl_number").and_then(serde_json::Value::as_u64) else {
+            let Some(n) = record.crl_number else {
                 continue;
             };
             max_number = Some(max_number.map_or(n, |prev| prev.max(n)));
         }
         Ok(max_number)
+    }
+
+    async fn revoke_ui_session(&self, sid: &str, expires_at: i64, now: i64) -> InterfaceResult<()> {
+        // The key expires with the session: no purge needed. `NX` keeps a re-revocation a no-op.
+        let ttl = expires_at.saturating_sub(now);
+        if ttl <= 0 {
+            return Ok(());
+        }
+        redis::cmd("SET")
+            .arg(format!("ui_session_revoked:{sid}"))
+            .arg(1)
+            .arg("EX")
+            .arg(ttl)
+            .arg("NX")
+            .query_async::<()>(&mut self.mgr.clone())
+            .await
+            .map_err(|e| {
+                InterfaceError::Default(format!("Failed to revoke UI session in Redis: {e}"))
+            })?;
+        Ok(())
+    }
+
+    async fn is_ui_session_revoked(&self, sid: &str) -> InterfaceResult<bool> {
+        let exists: u64 = redis::cmd("EXISTS")
+            .arg(format!("ui_session_revoked:{sid}"))
+            .query_async(&mut self.mgr.clone())
+            .await
+            .map_err(|e| {
+                InterfaceError::Default(format!("Failed to read UI session revocation: {e}"))
+            })?;
+        Ok(exists > 0)
     }
 
     async fn activate_crypto_officer_ceremony(
@@ -1793,7 +2329,7 @@ pub(crate) mod tests {
         kmip_types::CryptographicAlgorithm, requests::create_symmetric_key_kmip_object,
     };
     use cosmian_kms_crypto::{crypto::KmsRng, reexport::cosmian_crypto_core::Secret};
-    use cosmian_kms_interfaces::{ObjectsStore as _, UserId};
+    use cosmian_kms_interfaces::{ObjectsStore as _, PermissionsStore as _, UserId};
     use uuid::Uuid;
 
     use crate::{
@@ -1917,6 +2453,28 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// Revoking a ceremony record erases the sealed blob, so clearing `revoked_at` cannot
+    /// bring it back.
+    pub(crate) async fn test_db_redis_revoked_ceremony_record_is_tombstoned()
+    -> crate::error::DbResult<()> {
+        let mut rng = KmsRng::new().seeded_csrng()?;
+        let master_key = Secret::<REDIS_WITH_FINDEX_MASTER_KEY_LENGTH>::random(&mut rng);
+        let store = RedisWithFindex::instantiate(&get_redis_url(), master_key, false).await?;
+        let user = format!("co-{}", Uuid::new_v4());
+        store
+            .activate_crypto_officer_ceremony("blob", &user, &user)
+            .await?;
+        store.revoke_crypto_officer_activation(&user, &user).await?;
+        let raw: Option<String> = redis::cmd("GET")
+            .arg(store.derive_per_user_ceremony_key_name("crypto_officer", &user))
+            .query_async(&mut store.mgr.clone())
+            .await?;
+        let record: serde_json::Value =
+            serde_json::from_str(&raw.ok_or_else(|| crate::db_error!("ceremony record missing"))?)?;
+        assert_eq!(record["sealed"], "");
+        Ok(())
+    }
+
     /// Writer B (u -> old) finishes its index update before the slower writer A
     /// (old -> u): A's late removal of `old` must not leave the final object
     /// (tagged `old`) unfindable.
@@ -2019,5 +2577,65 @@ pub(crate) mod tests {
         assert_eq!(res.len(), 2);
         assert!(res.contains(&IndexedValue::from(b"3".as_slice())));
         assert!(res.contains(&IndexedValue::from(b"4".as_slice())));
+    }
+
+    /// The Redis ceremony and CRL records are persisted JSON: the typed records must serialize
+    /// to exactly the bytes of the `serde_json::json!` objects they replaced, and read them
+    /// back.
+    #[test]
+    fn test_redis_record_json_is_unchanged() {
+        use super::{CeremonyRecord, CrlRecord};
+
+        let sealed = serde_json::to_string(&CeremonyRecord {
+            sealed: Some("c2VhbGVk".to_owned()),
+            revoked_at: None,
+            revoked_by: None,
+        })
+        .expect("serialize ceremony");
+        assert_eq!(
+            sealed,
+            serde_json::json!({"sealed": "c2VhbGVk", "revoked_at": null, "revoked_by": null})
+                .to_string()
+        );
+        assert_eq!(
+            sealed,
+            r#"{"sealed":"c2VhbGVk","revoked_at":null,"revoked_by":null}"#
+        );
+        let mut record: CeremonyRecord = serde_json::from_str(&sealed).expect("parse ceremony");
+        assert_eq!(record.sealed.as_deref(), Some("c2VhbGVk"));
+        assert!(record.revoked_at.is_none());
+        record.revoked_at = Some("revoked".to_owned());
+        record.revoked_by = Some("admin".to_owned());
+        record.sealed = Some(String::new());
+        assert_eq!(
+            serde_json::to_string(&record).expect("serialize revoked ceremony"),
+            r#"{"sealed":"","revoked_at":"revoked","revoked_by":"admin"}"#
+        );
+
+        let crl_der: &[u8] = &[0, 1, 255];
+        let crl = serde_json::to_string(&CrlRecord {
+            crl_der: Some(crl_der.to_vec()),
+            crl_number: Some(7),
+            generated_at: Some("2026-01-01T00:00:00Z".to_owned()),
+            next_update: Some("2026-01-02T00:00:00Z".to_owned()),
+        })
+        .expect("serialize crl");
+        assert_eq!(
+            crl,
+            serde_json::json!({
+                "crl_der": crl_der,
+                "crl_number": 7_u64,
+                "generated_at": "2026-01-01T00:00:00Z",
+                "next_update": "2026-01-02T00:00:00Z",
+            })
+            .to_string()
+        );
+        assert_eq!(
+            crl,
+            r#"{"crl_der":[0,1,255],"crl_number":7,"generated_at":"2026-01-01T00:00:00Z","next_update":"2026-01-02T00:00:00Z"}"#
+        );
+        let crl: CrlRecord = serde_json::from_str(&crl).expect("parse crl");
+        assert_eq!(crl.crl_der.as_deref(), Some(crl_der));
+        assert_eq!(crl.crl_number, Some(7));
     }
 }

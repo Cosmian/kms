@@ -2,7 +2,7 @@
 
 use cosmian_kms_base_hsm::hsm_capabilities::{
     AesCapabilities, AesGcmCapabilities, EcCapabilities, HsmCapabilities, HsmProvider,
-    RsaCapabilities,
+    KeyDistributionCapabilities, RsaCapabilities,
 };
 
 /// Path to the `SmartcardHSM` `PKCS#11` shared library
@@ -24,7 +24,6 @@ impl HsmProvider for SmartcardHsmCapabilityProvider {
                 key_wrap_pad_is_rfc5649: false,
                 gcm: AesGcmCapabilities {
                     supports_caller_iv: true,
-                    allows_caller_iv_in_fips: false,
                     supports_message: true,
                 },
             },
@@ -42,9 +41,30 @@ impl HsmProvider for SmartcardHsmCapabilityProvider {
             supports_key_dates: true,
             skip_finalize_on_drop: false,
             max_concurrent_sessions: 8,
+            key_distribution: KeyDistributionCapabilities::default(),
         }
     }
 }
 
 /// The smartcardhsm is fully supported by the `BaseHsm` implementation
 pub type Smartcardhsm = cosmian_kms_base_hsm::BaseHsm<SmartcardHsmCapabilityProvider>;
+
+#[cfg(test)]
+mod key_distribution_status_tests {
+    use cosmian_kms_base_hsm::hsm_capabilities::HsmProvider;
+
+    use super::SmartcardHsmCapabilityProvider;
+
+    /// Key distribution is validated on Kryoptic and Proteccio only. This model has not been
+    /// measured, so it stays disabled (fail closed) and the KMS refuses it. Enable it only after
+    /// `tests_shared::key_distribution_matches_capability` reports it as working on the hardware.
+    #[test]
+    fn key_distribution_is_disabled_until_validated() {
+        assert!(
+            !SmartcardHsmCapabilityProvider::capabilities()
+                .key_distribution
+                .supports_key_templates,
+            "SmartCard-HSM must keep key distribution disabled until it is validated on hardware"
+        );
+    }
+}

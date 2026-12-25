@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="282" viewBox="0 0 820 282" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">HSM keysets: a keyset address selects a generation, the HSM runs the operation</title>
+  <desc id="d">A request names an HSM key by base UID, @latest, @first or @0, or @N. The KMS resolves the keyset to a generation, checks the caller authorization on it, and runs the operation on the HSM, where CKA_LABEL, CKA_START_DATE and CKA_END_DATE describe the keyset. The scheduler re-keys the head when it is due.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="16" y="40" width="200" height="95" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="260" y="50" width="288" height="95" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="260" y="168" width="288" height="79" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="620" y="70" width="184" height="95" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 7v5l3.2 2"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="244" y="16" width="320" height="250" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="256" y="36" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M216 86L260 86" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M216 208L222 208Q230 208 230 200L230 120Q230 112 238 112L260 112" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M548 110L620 110" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M548 206L576 206Q584 206 584 198L584 138Q584 130 592 130L620 130" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="40" width="200" height="95" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="40" width="200" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="76" y="55" width="20" height="20"/>
+    <text class="t" x="102" y="71">Request</text>
+    <text class="s" x="116" y="89" text-anchor="middle">hsm::m::s::k</text>
+    <text class="s" x="116" y="105" text-anchor="middle">hsm::m::s::k@latest</text>
+    <text class="s" x="116" y="121" text-anchor="middle">@first, @0, @N</text>
+    <rect x="16" y="176" width="200" height="77" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="65" y="189" width="20" height="20"/>
+    <text class="t" x="91" y="205">Operations</text>
+    <text class="s" x="116" y="223" text-anchor="middle">Re-Key, Encrypt, Decrypt,</text>
+    <text class="s" x="116" y="239" text-anchor="middle">Sign, Verify, MAC</text>
+    <rect x="260" y="50" width="288" height="95" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="260" y="50" width="288" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="326" y="65" width="20" height="20"/>
+    <text class="t" x="352" y="81">Keyset resolution</text>
+    <text class="s" x="404" y="99" text-anchor="middle">generation selected by address</text>
+    <text class="s" x="404" y="115" text-anchor="middle">lookups cached for 2 seconds</text>
+    <text class="s" x="404" y="131" text-anchor="middle">authorization on that generation</text>
+    <rect x="260" y="168" width="288" height="79" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="260" y="168" width="288" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-clock" x="303" y="183" width="20" height="20"/>
+    <text class="t" x="329" y="199">Auto-rotation scheduler</text>
+    <text class="s" x="404" y="217" text-anchor="middle">due: label + both dates,</text>
+    <text class="s" x="404" y="233" text-anchor="middle">today (UTC) ≥ CKA_END_DATE, head</text>
+    <rect x="620" y="70" width="184" height="95" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="620" y="70" width="184" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="687" y="85" width="20" height="20"/>
+    <text class="t" x="713" y="101">HSM</text>
+    <text class="s" x="712" y="119" text-anchor="middle">operation runs on token</text>
+    <text class="s" x="712" y="135" text-anchor="middle">CKA_LABEL</text>
+    <text class="s" x="712" y="151" text-anchor="middle">CKA_START/END_DATE</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

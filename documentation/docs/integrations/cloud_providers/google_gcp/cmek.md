@@ -4,6 +4,10 @@ To import a Customer Managed Encryption Key in the Google KMS, follow the
 instructions [on Google documentation](https://docs.cloud.google.com/kms/docs/importing-a-key) related to importing
 a manually wrapped key.
 
+![Google CMEK: import job wrapping key, symmetric key wrapped by Eviden KMS](diagrams/cmek_overview.svg)
+
+![Google CMEK: import a symmetric key wrapped by Eviden KMS into Google Cloud KMS](diagrams/cmek_import-flow.svg)
+
 ## Prepare the symmetric key and wrapping key in Google Cloud KMS
 
 Using the Google Console, first create a key in an existing Cloud KMS key ring.

@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::LazyLock,
 };
 
@@ -9,6 +9,7 @@ use cosmian_kmip::{
     kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_objects::{Object, ObjectType},
+        kmip_types::RotateName,
     },
 };
 use cosmian_kms_crypto::{
@@ -17,15 +18,44 @@ use cosmian_kms_crypto::{
         Aes256Gcm, Dem, Instantiable, Nonce, RandomFixedSizeCBytes, SymmetricKey,
     },
 };
+use cosmian_kms_interfaces::KeyInventoryBucket;
 use cosmian_logger::debug;
 use redis::{AsyncCommands, Script, aio::ConnectionManager, pipe};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    DbError, db_bail, error::DbResult, migrate_block_cipher_mode_if_needed,
-    stores::redis::findex::Keyword,
+    DbError, db_bail, db_error,
+    error::DbResult,
+    migrate_block_cipher_mode_if_needed,
+    stores::{
+        attribute_index::{IndexEntry, index_entries},
+        redis::findex::Keyword,
+    },
 };
+
+/// Snapshot of the non-destroyed key objects built by a full scan; Redis
+/// cannot aggregate encrypted blobs server-side, so the snapshot is cached
+/// between reconciles.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct KeyScan {
+    pub(crate) inventory: Vec<(KeyInventoryBucket, u64)>,
+    pub(crate) deactivation_dates: Vec<OffsetDateTime>,
+}
+
+impl KeyScan {
+    /// Total number of non-destroyed keys.
+    pub(crate) fn key_count(&self) -> u64 {
+        self.inventory.iter().map(|(_, n)| n).sum()
+    }
+}
+
+/// Findex keyword of one attribute index row. The value is part of the keyword, so only equality
+/// is searchable: ranges, masks and `>=` are evaluated on the stored object after the search.
+pub(crate) fn attribute_keyword(entry: &IndexEntry) -> Keyword {
+    Keyword::from(format!("attr::{}\u{1f}{}", entry.name, entry.value).as_bytes())
+}
 
 /// Extract the keywords from the attributes
 pub(crate) fn keywords_from_attributes(attributes: &Attributes) -> HashSet<Keyword> {
@@ -67,11 +97,10 @@ pub(crate) fn keywords_from_attributes(attributes: &Attributes) -> HashSet<Keywo
             }
         }
     }
-    // Index rotate_name so find_by_rotate_name can search by keyword
-    if let Some(rotate_name) = &attributes.rotate_name {
-        keywords.insert(Keyword::from(
-            format!("rotate_name::{rotate_name}").as_bytes(),
-        ));
+    // Index rotate_name so find_by_rotate_name can search by keyword. A type-only Locate filter
+    // has no value to index.
+    if let Some(value) = attributes.rotate_name.as_ref().and_then(RotateName::value) {
+        keywords.insert(Keyword::from(format!("rotate_name::{value}").as_bytes()));
     }
     keywords
 }
@@ -95,6 +124,9 @@ pub(crate) struct RedisDbObject {
     /// Bumped on every write; legacy records (no field) deserialize as 0.
     #[serde(rename = "v", default)]
     pub(crate) version: u64,
+    /// The authorization domain associated with this object.
+    #[serde(rename = "d", default)]
+    pub(crate) domain: String,
 }
 
 impl RedisDbObject {
@@ -114,7 +146,20 @@ impl RedisDbObject {
             tags,
             attributes: Some(attributes),
             version: 0,
+            domain: String::new(),
         }
+    }
+
+    /// The attribute index rows of this object (see [`index_entries`]): from the stored
+    /// attributes, or from the key block's for a legacy record, with the object type of the
+    /// record when the attributes omit it.
+    pub(crate) fn index_entries(&self) -> DbResult<BTreeSet<IndexEntry>> {
+        let mut attributes = self.attributes.as_ref().map_or_else(
+            || self.object.attributes().cloned().unwrap_or_default(),
+            Clone::clone,
+        );
+        attributes.object_type.get_or_insert(self.object_type);
+        index_entries(&attributes)
     }
 
     pub(crate) fn keywords(&self) -> HashSet<Keyword> {
@@ -130,6 +175,10 @@ impl RedisDbObject {
         // index some of the attributes
         if let Ok(attributes) = self.object.attributes() {
             keywords.extend(keywords_from_attributes(attributes));
+        }
+        // index every attribute (Vendor Attributes included) as `attr::<name>\u{1f}<value>`
+        if let Ok(entries) = self.index_entries() {
+            keywords.extend(entries.iter().map(attribute_keyword));
         }
         // also index the stored Attributes if present (may include ObjectGroup and others)
         if let Some(attributes) = &self.attributes {
@@ -160,11 +209,12 @@ impl ObjectsDB {
         }
     }
 
-    fn object_key(uid: &str) -> String {
+    pub(crate) fn object_key(uid: &str) -> String {
         format!("do::{uid}")
     }
 
-    fn encrypt_object(&self, uid: &str, redis_db_object: &RedisDbObject) -> DbResult<Vec<u8>> {
+    /// AES-256-GCM under the database key: `nonce || ciphertext || tag`, bound to `aad`.
+    fn seal(&self, aad: &[u8], plaintext: &[u8]) -> DbResult<Vec<u8>> {
         let nonce = {
             let mut nonce_bytes = [0_u8; Aes256Gcm::NONCE_LENGTH];
             KmsRng::new()
@@ -172,38 +222,100 @@ impl ObjectsDB {
                 .map_err(|e| DbError::CryptographicError(format!("RNG failure: {e}")))?;
             Nonce::from(nonce_bytes)
         };
-        let plaintext = serde_json::to_vec(redis_db_object)?;
-        let ct: Vec<u8> = self.dem.encrypt(&nonce, &plaintext, Some(uid.as_bytes()))?;
+        let ct: Vec<u8> = self.dem.encrypt(&nonce, plaintext, Some(aad))?;
         let mut ciphertext = Vec::with_capacity(Aes256Gcm::NONCE_LENGTH + ct.len());
         ciphertext.extend_from_slice(nonce.as_bytes());
         ciphertext.extend(ct);
         Ok(ciphertext)
     }
 
-    pub(crate) fn decrypt_object(&self, uid: &str, ciphertext: &[u8]) -> DbResult<RedisDbObject> {
-        if ciphertext.len() <= Aes256Gcm::NONCE_LENGTH {
+    /// Inverse of [`Self::seal`].
+    fn open(&self, aad: &[u8], ciphertext: &[u8]) -> DbResult<Zeroizing<Vec<u8>>> {
+        let Some((nonce_bytes, ct)) = ciphertext
+            .split_at_checked(Aes256Gcm::NONCE_LENGTH)
+            .filter(|(_, ct)| !ct.is_empty())
+        else {
             return Err(DbError::CryptographicError("invalid ciphertext".to_owned()));
-        }
-        let nonce_bytes = &ciphertext.get(..Aes256Gcm::NONCE_LENGTH).ok_or_else(|| {
-            DbError::ServerError("decrypt_object: indexing slicing failed for nonce".to_owned())
-        })?;
+        };
+        Ok(Zeroizing::new(self.dem.decrypt(
+            &Nonce::try_from(nonce_bytes)?,
+            ct,
+            Some(aad),
+        )?))
+    }
+
+    fn encrypt_object(&self, uid: &str, redis_db_object: &RedisDbObject) -> DbResult<Vec<u8>> {
+        let plaintext = Zeroizing::new(serde_json::to_vec(redis_db_object)?);
+        self.seal(uid.as_bytes(), &plaintext)
+    }
+
+    pub(crate) fn decrypt_object(&self, uid: &str, ciphertext: &[u8]) -> DbResult<RedisDbObject> {
         let plaintext = self
-            .dem
-            .decrypt(
-                &Nonce::try_from(*nonce_bytes)?,
-                ciphertext.get(Aes256Gcm::NONCE_LENGTH..).ok_or_else(|| {
-                    DbError::CryptographicError(
-                        "decrypt_object: indexing slicing failed for plaintext".to_owned(),
-                    )
-                })?,
-                Some(uid.as_bytes()),
-            )
+            .open(uid.as_bytes(), ciphertext)
             .with_context(|| format!("decrypt_object uid: {uid}"))?;
         // Mutability below is needed to Migrate legacy BlockCipherMode in-place - otherwise we should destructure and that's very verbose.
         let mut redis_db_object: RedisDbObject = serde_json::from_slice(&plaintext)
             .with_context(|| format!("decrypt_object uid: {uid}"))?;
         redis_db_object.object = migrate_block_cipher_mode_if_needed(redis_db_object.object);
         Ok(redis_db_object)
+    }
+
+    /// Redis key of the encrypted server parameter `name`.
+    pub(crate) fn parameter_key(name: &str) -> String {
+        format!("kms::parameter::{name}")
+    }
+
+    /// Read and decrypt a server parameter without inserting or changing it.
+    pub(crate) async fn get_parameter(&self, name: &str) -> DbResult<Option<String>> {
+        let stored: Option<Vec<u8>> = self.mgr.clone().get(Self::parameter_key(name)).await?;
+        let Some(sealed) = stored else {
+            return Ok(None);
+        };
+        let aad = format!("\0kms-parameter\0{name}");
+        let plaintext = self
+            .open(aad.as_bytes(), &sealed)
+            .with_context(|| format!("server parameter {name}"))?;
+        String::from_utf8(plaintext.to_vec())
+            .map(Some)
+            .map_err(|e| {
+                e.into_bytes().zeroize();
+                db_error!("server parameter {name} is not UTF-8")
+            })
+    }
+
+    /// Return the server parameter `name`, storing `value` first if it is absent.
+    ///
+    /// The value is stored sealed under the database key, bound to `name`, with `SET NX`: the
+    /// first stored value wins across concurrent callers and replicas, and every caller returns
+    /// the winner.
+    pub(crate) async fn get_or_insert_parameter(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> DbResult<String> {
+        if let Some(stored) = self.get_parameter(name).await? {
+            return Ok(stored);
+        }
+        let aad = format!("\0kms-parameter\0{name}");
+        let candidate = self.seal(aad.as_bytes(), value.as_bytes())?;
+        self.mgr
+            .clone()
+            .set_nx::<_, _, bool>(Self::parameter_key(name), candidate)
+            .await?;
+        self.get_parameter(name)
+            .await?
+            .ok_or_else(|| db_error!("server parameter {name} vanished right after insertion"))
+    }
+
+    /// Store or replace the server parameter `name`, sealed like [`Self::get_or_insert_parameter`].
+    pub(crate) async fn set_parameter(&self, name: &str, value: &str) -> DbResult<()> {
+        let aad = format!("\0kms-parameter\0{name}");
+        let sealed = self.seal(aad.as_bytes(), value.as_bytes())?;
+        self.mgr
+            .clone()
+            .set::<_, _, ()>(Self::parameter_key(name), sealed)
+            .await?;
+        Ok(())
     }
 
     /// Unconditionally write an object. Test-only (seeds legacy objects): production
@@ -460,7 +572,7 @@ pub(crate) const ACTIVE_KEY_COUNT_KEY: &str = "kms::metrics::active_key_count";
 
 /// SCAN batch hint passed to Redis.  Redis may return more or fewer keys per
 /// batch; `200` is a pragmatic balance between round-trips and command latency.
-const SCAN_BATCH_HINT: u64 = 200;
+pub(crate) const SCAN_BATCH_HINT: u64 = 200;
 
 impl ObjectsDB {
     /// Atomically adjust the live-object counter by `delta`.
@@ -645,13 +757,16 @@ impl ObjectsDB {
         Ok(())
     }
 
-    /// One-time bootstrap: scan every `do::*` key, decrypt each blob, and count
-    /// objects that are both a key type (`SymmetricKey`, `PrivateKey`, `PublicKey`,
-    /// `SplitKey`) **and** non-destroyed.
+    /// Scan every `do::*` key, decrypt each blob, and build a [`KeyScan`] of the
+    /// non-destroyed key objects (`SymmetricKey`, `PrivateKey`, `PublicKey`,
+    /// `SplitKey`): their inventory breakdown and the `DeactivationDate` of the
+    /// `PreActive`/`Active` ones.
     ///
-    /// Same cost and error-handling semantics as `scan_count_non_destroyed`.
-    pub(crate) async fn scan_count_non_destroyed_keys(&self) -> DbResult<u64> {
-        let mut count: u64 = 0;
+    /// Same cost and error-handling semantics as `scan_count_non_destroyed`:
+    /// O(N) decryptions, corrupted blobs are skipped.
+    pub(crate) async fn scan_keys(&self) -> DbResult<KeyScan> {
+        let mut inventory: HashMap<KeyInventoryBucket, u64> = HashMap::new();
+        let mut deactivation_dates = Vec::new();
         let mut cursor: u64 = 0;
         loop {
             let (next_cursor, keys): (u64, Vec<String>) = redis::cmd("SCAN")
@@ -684,12 +799,28 @@ impl ObjectsDB {
                                     | ObjectType::PublicKey
                                     | ObjectType::SplitKey
                             );
-                            let is_non_destroyed = !matches!(
-                                obj.state,
-                                State::Destroyed | State::Destroyed_Compromised
-                            );
-                            if is_key && is_non_destroyed {
-                                count += 1;
+                            if !is_key
+                                || matches!(
+                                    obj.state,
+                                    State::Destroyed | State::Destroyed_Compromised
+                                )
+                            {
+                                continue;
+                            }
+                            let attributes = obj.attributes.as_ref();
+                            let bucket = KeyInventoryBucket {
+                                object_type: obj.object_type.to_string(),
+                                algorithm: attributes
+                                    .and_then(|a| a.cryptographic_algorithm)
+                                    .map(|a| a.to_string()),
+                                key_length: attributes.and_then(|a| a.cryptographic_length),
+                                state: Some(obj.state.to_string()),
+                            };
+                            *inventory.entry(bucket).or_default() += 1;
+                            if matches!(obj.state, State::PreActive | State::Active)
+                                && let Some(date) = attributes.and_then(|a| a.deactivation_date)
+                            {
+                                deactivation_dates.push(date);
                             }
                         }
                         Err(e) => {
@@ -704,12 +835,16 @@ impl ObjectsDB {
                 break;
             }
         }
-        Ok(count)
+        Ok(KeyScan {
+            inventory: inventory.into_iter().collect(),
+            deactivation_dates,
+        })
     }
 
-    /// Scan all `do::*` keys and return `(uid, owner)` pairs for every `Active`
-    /// object that has `rotate_automatic = true` and whose next rotation instant
-    /// is ≤ `now`.
+    /// Scan all `do::*` keys and return `(uid, owner)` pairs for every `Active` object, or
+    /// `PreActive` object carrying an Activation Date, that has `rotate_automatic = true` and
+    /// whose next rotation instant is ≤ `now` (a Pre-Active key joins the schedule once its
+    /// Activation Date has passed, see `is_due_for_rotation`).
     ///
     /// This is an O(N) scan used by the auto-rotation scheduler (cron job),
     /// whose low invocation frequency makes the cost acceptable.  The method
@@ -745,12 +880,15 @@ impl ObjectsDB {
                     let uid = key.strip_prefix("do::").unwrap_or(key.as_str());
                     match self.decrypt_object(uid, &ciphertext) {
                         Ok(obj) => {
-                            if obj.state != State::Active {
-                                continue;
-                            }
-                            let Some(ref attrs) = obj.attributes else {
+                            let Some(attrs) = &obj.attributes else {
                                 continue;
                             };
+                            let rotatable = obj.state == State::Active
+                                || (obj.state == State::PreActive
+                                    && attrs.activation_date.is_some());
+                            if !rotatable {
+                                continue;
+                            }
                             if attrs.rotate_automatic != Some(true) {
                                 continue;
                             }

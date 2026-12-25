@@ -1,10 +1,12 @@
 use std::{cmp::min, collections::HashSet};
 
-#[cfg(feature = "non-fips")]
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
+use cosmian_kms_access::audit::{
+    AuditEventDraft, AuditResult, OperationAuditContext, RequestAuditContext, audit_now,
+};
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         creation_time,
+        kmip_0::kmip_types::ErrorReason,
         kmip_2_1::{
             extra::{
                 VENDOR_ATTR_X509_EXTENSION,
@@ -13,7 +15,7 @@ use cosmian_kms_server_database::reexport::{
             kmip_attributes::Attributes,
             kmip_objects::{Object, ObjectType},
             kmip_operations::Certify,
-            kmip_types::{KeyFormatType, LinkType, VendorAttributeValue},
+            kmip_types::{CryptographicAlgorithm, KeyFormatType, LinkType, VendorAttributeValue},
         },
     },
     cosmian_kms_crypto::{
@@ -24,45 +26,92 @@ use cosmian_kms_server_database::reexport::{
         },
     },
 };
-use cosmian_logger::debug;
-#[cfg(feature = "non-fips")]
-use cosmian_logger::warn;
-#[cfg(feature = "non-fips")]
-use openssl::x509::extension::KeyUsage;
+use cosmian_logger::{debug, error, warn};
+use der::{Encode, asn1::Ia5String};
 use openssl::{
     asn1::{Asn1Integer, Asn1OctetString, Asn1Time},
     hash::MessageDigest,
     nid::Nid,
-    x509::{X509, X509Extension},
+    x509::{X509, X509Extension, X509Ref, X509VerifyResult, extension::KeyUsage},
+};
+use uuid::Uuid;
+use x509_cert::ext::pkix::{
+    CrlDistributionPoints,
+    crl::dp::DistributionPoint,
+    name::{DistributionPointName, GeneralName},
 };
 
 use super::{
     issuer::{Issuer, IssuerKey},
-    rfc9608,
+    rfc9608, rfc9881, rfc9909, rfc9935,
     subject::Subject,
+    template::{CertTemplate, check_requested_extensions},
 };
-#[cfg(feature = "non-fips")]
-use super::{rfc9881, rfc9909, rfc9935};
 use crate::{
     core::{
         KMS,
         certificate::oracle_signing::{placeholder_signing_key, sign_certificate_with_oracle},
+        operations::attributes::reset_certificate_metadata,
     },
     error::KmsError,
+    middlewares::UserId,
     result::{KResult, KResultHelper},
+    routes::enrollment::log_safe,
 };
 
 const X509_VERSION3: i32 = 2;
 
+/// Build and sign the certificate of `subject` with `issuer`, for `user`.
+///
+/// Single choke point of every certificate issuance (`Certify`, `ReCertify`, auto-rotation,
+/// EST / SCEP and the Vault PKI mounts): the issuance profile bound to the issuer, if any, is
+/// enforced here on the request and on the certificate, before anything is persisted.
 pub(crate) async fn build_and_sign_certificate(
     kms: &KMS,
     issuer: &Issuer<'_>,
     subject: &Subject,
     request: Certify,
     kms_public_url: Option<&str>,
+    user: &UserId,
 ) -> KResult<(Object, HashSet<String>, Attributes)> {
     let vendor_id = kms.vendor_id();
     debug!("Building and signing certificate");
+    let profile = match (issuer.profile(), subject) {
+        // The issuer's own self-signed certificate re-signed as is: nothing new is issued.
+        (Some(_), Subject::Certificate(_, certificate, ..))
+            if is_plain_self_signed_renewal(certificate, issuer, &request, vendor_id)? =>
+        {
+            None
+        }
+        (profile, _) => profile,
+    };
+    // Every refusal by the profile is audited, whichever path issued the request.
+    let refuse = |e: KmsError| match profile {
+        Some(profile) => audit_profile_refusal(kms, user, issuer, profile, e),
+        None => e,
+    };
+    let enforce_profile = |certificate: &X509| {
+        profile
+            .map_or(Ok(()), |profile| profile.check_certificate(certificate))
+            .map_err(refuse)
+    };
+    if let Subject::X509Req(_, csr) = subject {
+        // RFC 2986 §3: the requester must prove possession of the private key
+        let invalid_csr = |error: &dyn std::fmt::Display| {
+            KmsError::Kmip21Error(
+                ErrorReason::Invalid_CSR,
+                format!("Certify: invalid certificate request: {error}"),
+            )
+        };
+        let public_key = csr.public_key().map_err(|e| invalid_csr(&e))?;
+        if !csr.verify(&public_key).map_err(|e| invalid_csr(&e))? {
+            return Err(invalid_csr(&"the signature does not verify"));
+        }
+        if profile.is_some() {
+            // `Certify` copies every CSR extension into the certificate: only vetted ones pass.
+            check_requested_extensions(&csr.to_der()?).map_err(refuse)?;
+        }
+    }
     // recover the attributes
     let mut attributes = request.attributes.unwrap_or_default();
     // Set the object type
@@ -86,8 +135,11 @@ pub(crate) async fn build_and_sign_certificate(
     // Create a new Asn1Time object for the current time
     let now = Asn1Time::days_from_now(0).context("could not get a date in ASN.1")?;
     // retrieve the number of days for the validity of the certificate
-    let mut number_of_days =
-        u32::try_from(attributes.remove_validity_days(vendor_id).unwrap_or(365))?;
+    let requested_days = attributes.remove_validity_days(vendor_id);
+    let mut number_of_days = match profile {
+        Some(profile) => profile.validity_days(requested_days).map_err(refuse)?,
+        None => u32::try_from(requested_days.unwrap_or(365))?,
+    };
 
     // the number of days cannot exceed that of the issuer certificate
     if let Some(issuer_not_after) = issuer.not_after() {
@@ -111,17 +163,13 @@ pub(crate) async fn build_and_sign_certificate(
         .try_for_each(|extension| x509_builder.append_extension(extension))?;
 
     // RFC 9881 §5 / RFC 9909 §6 / RFC 9935 §5: auto-add PQC keyUsage
-    #[cfg(feature = "non-fips")]
     apply_pqc_key_usage(&mut x509_builder, subject, &attributes, vendor_id)?;
 
+    // `apply_user_extensions` consumes the vendor attribute carrying the extension config:
+    // read whether it declares a CA now, for the RFC 9608 §3 check below.
+    let user_config_is_ca = extension_config_is_ca(&attributes, vendor_id);
+
     // RFC 5280 §4.2: user-supplied extensions from vendor attribute CNF
-    #[cfg_attr(
-        not(feature = "non-fips"),
-        expect(
-            unused_variables,
-            reason = "only read by the non-fips PQC keyUsage warning"
-        )
-    )]
     let (has_cdp, has_user_key_usage) =
         apply_user_extensions(&mut x509_builder, &mut attributes, vendor_id, issuer)?;
     // Combine: CDP is present if it came from the subject (CSR/existing cert) OR user vendor attrs.
@@ -136,7 +184,6 @@ pub(crate) async fn build_and_sign_certificate(
     let has_cdp = has_cdp || inject_server_crl_dp(&mut x509_builder, issuer, kms_public_url)?;
 
     // Warn when user-supplied keyUsage overrides RFC-mandated PQC keyUsage
-    #[cfg(feature = "non-fips")]
     if has_user_key_usage && subject_pqc_algorithm(subject).is_some() {
         warn!(
             "User-supplied keyUsage in extension config overrides the RFC-mandated PQC keyUsage \
@@ -145,7 +192,7 @@ pub(crate) async fn build_and_sign_certificate(
     }
 
     // RFC 9608 §2–§3: auto-add noRevAvail for self-signed end-entity certs
-    apply_no_rev_avail(&mut x509_builder, issuer, &attributes, vendor_id, has_cdp)?;
+    apply_no_rev_avail(&mut x509_builder, issuer, user_config_is_ca, has_cdp)?;
 
     // Set the issuer name and serial number
     x509_builder.set_issuer_name(issuer.subject_name())?;
@@ -154,7 +201,9 @@ pub(crate) async fn build_and_sign_certificate(
         IssuerKey::Local(key) => {
             // The digest must match the *issuer's signing key* type, not the subject key.
             x509_builder.sign(key, x509_signing_digest(key))?;
-            x509_builder.build()
+            let certificate = x509_builder.build();
+            enforce_profile(&certificate)?;
+            certificate
         }
         IssuerKey::Oracle(key) => {
             // HSM key: OpenSSL serialises the certificate with a throwaway key, the HSM then
@@ -164,6 +213,8 @@ pub(crate) async fn build_and_sign_certificate(
                 x509_builder.sign(&placeholder, MessageDigest::sha256())?;
                 x509_builder.build()
             };
+            // before the HSM signs anything
+            enforce_profile(&draft)?;
             Box::pin(sign_certificate_with_oracle(kms, key, &draft)).await?
         }
     };
@@ -174,8 +225,8 @@ pub(crate) async fn build_and_sign_certificate(
     if !tags.is_empty() {
         Attributes::check_user_tags(&tags)?;
     }
-    // add subject tags if any
-    tags.extend(subject.tags(vendor_id).iter().cloned());
+    // add subject tags from the authoritative DB tag index if any
+    tags.extend(subject.tags());
     // add the certificate "system" tag
     tags.insert(SYSTEM_TAG_CERTIFICATE.to_owned());
     // a renewed certificate inherits the old certificate's tags: replace the old serial tag
@@ -200,10 +251,13 @@ pub(crate) async fn build_and_sign_certificate(
     attributes.key_format_type = Some(KeyFormatType::X509);
 
     // Add certificate attributes
-    attributes.certificate_attributes = Some(certificate_attributes);
+    attributes.certificate_attributes = Some(Box::new(certificate_attributes));
+    // The standard Certificate Subject/Issuer attributes describe the issued certificate (a CSR
+    // overrides the requested subject, KMIP 2.1 §6.1.6): they are set from it.
+    reset_certificate_metadata(&mut attributes, &x509)?;
 
     // KMIP §4.48 / §4.51: set initial_date so the auto-rotation scheduler can
-    // compute the first rotation deadline via `initial_date + rotate_offset + interval`
+    // compute the first rotation deadline via `initial_date + interval`
     // without requiring a prior `rotate_date` (which is only set after the first rotation).
     attributes.initial_date = Some(creation_time()?);
 
@@ -214,10 +268,73 @@ pub(crate) async fn build_and_sign_certificate(
     ))
 }
 
+/// Whether `certificate` is self-signed by the key of `issuer` and the request adds no
+/// extension: its renewal re-signs content the key already signed for itself, so the issuance
+/// profile of the issuer (which constrains what it signs for others) does not apply.
+fn is_plain_self_signed_renewal(
+    certificate: &X509Ref,
+    issuer: &Issuer<'_>,
+    request: &Certify,
+    vendor_id: &str,
+) -> KResult<bool> {
+    if request.attributes.as_ref().is_some_and(|attributes| {
+        attributes
+            .get_vendor_attribute_value(vendor_id, VENDOR_ATTR_X509_EXTENSION)
+            .is_some()
+    }) {
+        return Ok(false);
+    }
+    let public_key = certificate.public_key()?;
+    let same_key = match issuer.key() {
+        IssuerKey::Local(key) => public_key.public_eq(key),
+        IssuerKey::Oracle(key) => public_key.public_eq(&key.public_key),
+    };
+    Ok(same_key
+        && certificate.issued(certificate) == X509VerifyResult::OK
+        && certificate.verify(&public_key)?)
+}
+
+/// Record the refusal of a certificate by the issuance profile of its issuer, in the audit store
+/// when enabled and in the log, and hand `error` back to the caller.
+fn audit_profile_refusal(
+    kms: &KMS,
+    user: &UserId,
+    issuer: &Issuer<'_>,
+    profile: &CertTemplate,
+    error: KmsError,
+) -> KmsError {
+    let reason = log_safe(&error.to_string());
+    warn!(
+        "certify audit: `{user}` refused by the issuance profile `{}` of issuer {}: {reason}",
+        profile.name,
+        issuer.unique_identifier()
+    );
+    if let Some(store) = &kms.audit_store {
+        let draft = AuditEventDraft::build(
+            &RequestAuditContext {
+                timestamp: audit_now(),
+                user: user.to_string(),
+                client_ip: None,
+                duration_ms: 0,
+                request_id: Some(Uuid::new_v4()),
+            },
+            OperationAuditContext {
+                operation: "CertifyProfileRefusal".to_owned(),
+                object_uid: Some(issuer.unique_identifier().to_string()),
+                algorithm: None,
+            },
+            AuditResult::Failure(reason),
+        );
+        if !store.enqueue(std::iter::once(draft)) {
+            error!("certify audit: the profile refusal event could not be queued");
+        }
+    }
+    error
+}
+
 /// RFC 9881 (ML-DSA) / RFC 9935 (ML-KEM): extract the KMIP `CryptographicAlgorithm` from a
 /// Subject that represents a fresh keypair or standalone public key. Returns `None` for
 /// CSR-based and re-certification cases (they already carry RFC-compliant extensions).
-#[cfg(feature = "non-fips")]
 const fn subject_pqc_algorithm(subject: &Subject) -> Option<CryptographicAlgorithm> {
     match subject {
         Subject::PublicKeyAndSubjectName(_, owm, _) => {
@@ -274,7 +391,6 @@ pub(super) fn extension_config_is_ca(attributes: &Attributes, vendor_id: &str) -
 /// - CA (`is_ca=true`): `digitalSignature | keyCertSign | cRLSign` (critical)
 ///
 /// Called by [`rfc9881::apply_extensions`] and [`rfc9909::apply_extensions`].
-#[cfg(feature = "non-fips")]
 pub(super) fn pqc_signing_key_usage(is_ca: bool) -> KResult<openssl::x509::X509Extension> {
     let mut ku = KeyUsage::new();
     ku.critical().digital_signature();
@@ -291,7 +407,6 @@ pub(super) fn pqc_signing_key_usage(is_ca: bool) -> KResult<openssl::x509::X509E
 /// Dispatches to the per-RFC submodule based on the algorithm family.
 /// CSR-based and re-certification cases already carry extensions from the original object,
 /// so this only fires when `subject_pqc_algorithm` returns `Some`.
-#[cfg(feature = "non-fips")]
 fn apply_pqc_key_usage(
     x509_builder: &mut openssl::x509::X509Builder,
     subject: &Subject,
@@ -378,42 +493,12 @@ fn inject_server_crl_dp(
         return Ok(false);
     };
     // Only inject for non-self-signed certificates (issuer has a CA certificate).
-    let Issuer::PrivateKeyAndCertificate(issuer_id, _, _) = issuer else {
+    let Issuer::PrivateKeyAndCertificate(issuer_id, ..) = issuer else {
         return Ok(false);
     };
-    let crl_url = format!(
-        "{}/public/certificates/{}/crl",
-        base_url.trim_end_matches('/'),
-        issuer_id
-    );
+    let crl_url = server_crl_url(base_url, &issuer_id.to_string())?;
     debug!("Auto-injecting CRL Distribution Point: {crl_url}");
-    // Build crlDistributionPoints with a single full-name URI entry.
-    // The OID 2.5.29.31 is id-ce-cRLDistributionPoints (RFC 5280 §4.2.1.13).
-    // We encode the extension value manually as ASN.1 DER:
-    //   SEQUENCE { SEQUENCE { [0] { [0] { [6] <uri-bytes> } } } }
-    let uri_bytes = crl_url.as_bytes();
-    let uri_len = uri_bytes.len();
-    // Build inner DER: [6] IMPLICIT IA5String of length uri_len
-    // 0x86 = context-specific primitive tag 6
-    let mut ia5 = vec![0x86_u8]; // [6] IMPLICIT
-    encode_der_length(&mut ia5, uri_len)?;
-    ia5.extend_from_slice(uri_bytes);
-    // 0xA0 = [0] CONSTRUCTED (GeneralName CHOICE fullName)
-    let mut general_name = vec![0xA0_u8]; // [0] CONSTRUCTED
-    encode_der_length(&mut general_name, ia5.len())?;
-    general_name.extend_from_slice(&ia5);
-    // 0xA0 = [0] distributionPoint CHOICE
-    let mut dp_name = vec![0xA0_u8]; // [0] CONSTRUCTED
-    encode_der_length(&mut dp_name, general_name.len())?;
-    dp_name.extend_from_slice(&general_name);
-    // 0x30 = SEQUENCE (DistributionPoint)
-    let mut dp_seq = vec![0x30_u8]; // SEQUENCE
-    encode_der_length(&mut dp_seq, dp_name.len())?;
-    dp_seq.extend_from_slice(&dp_name);
-    // 0x30 = SEQUENCE OF DistributionPoint
-    let mut outer = vec![0x30_u8]; // SEQUENCE
-    encode_der_length(&mut outer, dp_seq.len())?;
-    outer.extend_from_slice(&dp_seq);
+    let outer = crl_distribution_points_der(&crl_url)?;
     let oid = asn1_object(Nid::CRL_DISTRIBUTION_POINTS)?;
     let val = Asn1OctetString::new_from_bytes(&outer)?;
     x509_builder.append_extension(X509Extension::new_from_der(
@@ -424,40 +509,52 @@ fn inject_server_crl_dp(
     Ok(true)
 }
 
-/// Encode a DER length field into `buf` (short or long form).
-///
-/// Supports lengths up to 65 535 (two-byte long form). Lengths above this
-/// limit are rejected with an error to prevent silent DER truncation.
-fn encode_der_length(buf: &mut Vec<u8>, len: usize) -> KResult<()> {
-    if let Ok(len_u8) = u8::try_from(len) {
-        if len_u8 >= 0x80 {
-            // one-byte long form (short form: len fits in 7 bits)
-            buf.push(0x81_u8);
-        }
-        buf.push(len_u8);
-    } else if let Ok(len_u16) = u16::try_from(len) {
-        // two-byte long form
-        buf.push(0x82_u8);
-        buf.extend_from_slice(&len_u16.to_be_bytes());
-    } else {
-        return Err(KmsError::InvalidRequest(format!(
-            "CRL Distribution Point URI produces a DER length of {len} bytes, \
-which exceeds the maximum supported value of 65535. \
-Shorten kms_public_url or the issuer identifier."
-        )));
-    }
-    Ok(())
+/// The public CRL URL of `issuer_id` under the server's public URL. The issuer identifier is
+/// percent-encoded and an internationalized host is punycoded, so the URL is always ASCII (an
+/// `IA5String`); the CRL route decodes the path segment.
+fn server_crl_url(base_url: &str, issuer_id: &str) -> KResult<String> {
+    let mut url = url::Url::parse(base_url).map_err(|e| {
+        KmsError::InvalidRequest(format!(
+            "kms_public_url `{base_url}` is not a valid URL: {e}"
+        ))
+    })?;
+    url.path_segments_mut()
+        .map_err(|()| {
+            KmsError::InvalidRequest(format!("kms_public_url `{base_url}` cannot hold a path"))
+        })?
+        .pop_if_empty()
+        .extend(["public", "certificates", issuer_id, "crl"]);
+    Ok(url.into())
+}
+
+/// DER of a `CRLDistributionPoints` value (RFC 5280 §4.2.1.13) with a single full-name URI entry.
+fn crl_distribution_points_der(crl_url: &str) -> KResult<Vec<u8>> {
+    let uri = Ia5String::new(crl_url).map_err(|e| {
+        KmsError::InvalidRequest(format!(
+            "CRL Distribution Point URI `{crl_url}` is not an IA5String: {e}"
+        ))
+    })?;
+    CrlDistributionPoints(vec![DistributionPoint {
+        distribution_point: Some(DistributionPointName::FullName(vec![
+            GeneralName::UniformResourceIdentifier(uri),
+        ])),
+        reasons: None,
+        crl_issuer: None,
+    }])
+    .to_der()
+    .map_err(|e| {
+        KmsError::ServerError(format!("Failed to DER-encode CRL distribution points: {e}"))
+    })
 }
 
 /// RFC 9608 §2–§3 — delegate to [`rfc9608::apply_extensions`].
 fn apply_no_rev_avail(
     x509_builder: &mut openssl::x509::X509Builder,
     issuer: &Issuer,
-    attributes: &Attributes,
-    vendor_id: &str,
+    is_ca: bool,
     has_cdp: bool,
 ) -> KResult<()> {
-    rfc9608::apply_extensions(x509_builder, issuer, attributes, vendor_id, has_cdp)
+    rfc9608::apply_extensions(x509_builder, issuer, is_ca, has_cdp)
 }
 
 /// Generate a fresh random certificate serial number (RFC 5280 §4.1.2.2).
@@ -485,45 +582,82 @@ pub(crate) fn generate_serial_number(rng: &KmsRng) -> KResult<Asn1Integer> {
 
 #[cfg(test)]
 mod characterization_tests {
-    //! Characterization tests pinning BASE behavior of `encode_der_length`.
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier;
+    use openssl::{
+        ec::{EcGroup, EcKey},
+        nid::Nid,
+        pkey::PKey,
+        x509::{X509, X509NameBuilder},
+    };
 
-    use super::encode_der_length;
-
-    fn encoded(len: usize) -> Vec<u8> {
-        let mut buf = vec![0xAA_u8];
-        encode_der_length(&mut buf, len).unwrap();
-        buf
-    }
-
-    #[test]
-    fn characterization_encode_der_length_short_form() {
-        assert_eq!(encoded(0), vec![0xAA, 0x00]);
-        assert_eq!(encoded(1), vec![0xAA, 0x01]);
-        assert_eq!(encoded(127), vec![0xAA, 0x7F]);
-    }
+    use super::{crl_distribution_points_der, inject_server_crl_dp, server_crl_url};
+    use crate::core::operations::certify::issuer::{Issuer, IssuerKey};
 
     #[test]
-    fn characterization_encode_der_length_one_byte_long_form() {
-        assert_eq!(encoded(128), vec![0xAA, 0x81, 0x80]);
-        assert_eq!(encoded(200), vec![0xAA, 0x81, 0xC8]);
-        assert_eq!(encoded(255), vec![0xAA, 0x81, 0xFF]);
-    }
-
-    #[test]
-    fn characterization_encode_der_length_two_byte_long_form() {
-        assert_eq!(encoded(256), vec![0xAA, 0x82, 0x01, 0x00]);
-        assert_eq!(encoded(0x1234), vec![0xAA, 0x82, 0x12, 0x34]);
-        assert_eq!(encoded(65535), vec![0xAA, 0x82, 0xFF, 0xFF]);
-    }
-
-    #[test]
-    fn characterization_encode_der_length_too_large() {
-        let mut buf = vec![0xAA_u8];
-        let err = encode_der_length(&mut buf, 65536).unwrap_err();
+    fn characterization_crl_distribution_points_der_short_and_long_lengths() {
+        let url = "https://kms.example.com/public/certificates/ca-1/crl";
+        assert_eq!(url.len(), 52);
         assert_eq!(
-            err.to_string(),
-            "Invalid Request: CRL Distribution Point URI produces a DER length of 65536 bytes, which exceeds the maximum supported value of 65535. Shorten kms_public_url or the issuer identifier."
+            crl_distribution_points_der(url).unwrap(),
+            [
+                hex::decode("303c303aa038a0368634").unwrap(),
+                url.as_bytes().to_vec()
+            ]
+            .concat()
         );
-        assert_eq!(buf, vec![0xAA]);
+        let url = format!("https://kms.example.com/{}", "a".repeat(106));
+        assert_eq!(url.len(), 130);
+        assert_eq!(
+            crl_distribution_points_der(&url).unwrap(),
+            [
+                hex::decode("30818e30818ba08188a08185868182").unwrap(),
+                url.into_bytes()
+            ]
+            .concat()
+        );
+    }
+
+    #[test]
+    fn crl_url_is_ascii_and_percent_encodes_the_issuer_id() {
+        assert_eq!(
+            server_crl_url("https://kms.example.com/", "ca-1").unwrap(),
+            "https://kms.example.com/public/certificates/ca-1/crl"
+        );
+        assert_eq!(
+            server_crl_url("http://localhost:9998/kms", "autorité-ca").unwrap(),
+            "http://localhost:9998/kms/public/certificates/autorit%C3%A9-ca/crl"
+        );
+        assert!(
+            server_crl_url("https://société.fr", "ca")
+                .unwrap()
+                .is_ascii()
+        );
+    }
+
+    #[test]
+    fn characterization_crl_distribution_points_der_accepts_65536_bytes() {
+        // The hand-written encoder rejected lengths above 65535.
+        let der = crl_distribution_points_der(&"a".repeat(65_536)).unwrap();
+        assert!(der.starts_with(&[0x30, 0x83]) || der.starts_with(&[0x30, 0x84]));
+    }
+
+    #[test]
+    fn characterization_inject_server_crl_dp_is_skipped_without_url_or_ca() {
+        let mut builder = X509::builder().unwrap();
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let pkey = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_nid(Nid::COMMONNAME, "test").unwrap();
+        let name = name.build();
+        let issuer = Issuer::PrivateKeyAndSubjectName(
+            UniqueIdentifier::TextString("ca".to_owned()),
+            IssuerKey::Local(pkey),
+            &name,
+            None,
+        );
+        assert!(!inject_server_crl_dp(&mut builder, &issuer, None).unwrap());
+        assert!(
+            !inject_server_crl_dp(&mut builder, &issuer, Some("https://kms.example.com")).unwrap()
+        );
     }
 }

@@ -1,23 +1,28 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, HttpResponse, delete, post,
     web::{Data, Json, Path},
 };
-use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{CryptographicUsageMask, RevocationReason, RevocationReasonCode},
-    kmip_2_1::{
-        extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
-        kmip_attributes::{Attribute, Attributes},
-        kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
-        kmip_objects::{Object, PrivateKey, PublicKey, SymmetricKey},
-        kmip_operations::{Destroy, Revoke, SetAttribute},
-        kmip_types::{KeyFormatType, Link, LinkType, LinkedObjectIdentifier, UniqueIdentifier},
-        requests::{
-            create_ec_key_pair_request, create_rsa_key_pair_request, import_object_request,
-            symmetric_key_create_request,
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::{
+        kmip_0::kmip_types::{CryptographicUsageMask, RevocationReason, RevocationReasonCode},
+        kmip_2_1::{
+            KmipOperation,
+            extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
+            kmip_attributes::{Attribute, Attributes},
+            kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
+            kmip_objects::{Object, PrivateKey, PublicKey, SymmetricKey},
+            kmip_operations::{Destroy, Import, ImportResponse, Operation, Revoke, SetAttribute},
+            kmip_types::{
+                KeyFormatType, Link, LinkType, LinkedObjectIdentifier, RecommendedCurve,
+                UniqueIdentifier,
+            },
+            requests::{
+                EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request,
+                import_object_request, symmetric_key_create_request,
+            },
         },
     },
+    cosmian_kms_crypto::crypto::is_fips_build,
 };
 use cosmian_logger::trace;
 use openssl::{
@@ -27,7 +32,6 @@ use openssl::{
     pkey::PKey,
     rsa::Rsa,
 };
-use zeroize::Zeroizing;
 
 use super::{
     CryptoApiError, KeyCreateRequest, KeyCreateResponse,
@@ -37,7 +41,10 @@ use super::{
     b64_decode,
 };
 use crate::{
-    core::{KMS, ObjectHandle},
+    core::{
+        KMS, ObjectHandle, operations::algorithm_policy::enforce_kmip_algorithm_policy_for_request,
+        retrieve_object_utils::retrieve_object_for_operation,
+    },
     middlewares::UserId,
     routes::jwks::JWKS_TAG,
 };
@@ -50,7 +57,7 @@ use crate::{
 #[post("/keys")]
 pub(crate) async fn create_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<KeyCreateRequest>,
 ) -> Result<Json<KeyCreateResponse>, CryptoApiError> {
     let user = kms.get_user(&req);
@@ -101,7 +108,6 @@ pub(crate) async fn create_key(
             "oct" => import_symmetric_key(&kms, &user, &body).await,
             "EC" => import_ec_key(&kms, &user, &body).await,
             "RSA" => import_rsa_key(&kms, &user, &body).await,
-            #[cfg(feature = "non-fips")]
             "OKP" => import_okp_key(&kms, &user, &body).await,
             other => Err(CryptoApiError::BadRequest(format!(
                 "Unsupported key type '{other}' for import."
@@ -113,10 +119,9 @@ pub(crate) async fn create_key(
             "oct" => generate_symmetric_key(&kms, &user, &body).await,
             "EC" => generate_ec_key_pair(&kms, &user, &body).await,
             "RSA" => generate_rsa_key_pair(&kms, &user, &body).await,
-            #[cfg(feature = "non-fips")]
             "OKP" => generate_okp_key_pair(&kms, &user, &body).await,
             other => Err(CryptoApiError::BadRequest(format!(
-                "Unsupported key type '{other}'. Supported: oct, EC, RSA, OKP (non-FIPS). \
+                "Unsupported key type '{other}'. Supported: oct, EC, RSA, OKP. \
                  alg={alg_str}"
             ))),
         }
@@ -129,7 +134,7 @@ pub(crate) async fn create_key(
 #[delete("/keys/{kid}")]
 pub(crate) async fn delete_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     kid: Path<String>,
 ) -> Result<HttpResponse, CryptoApiError> {
     let user = kms.get_user(&req);
@@ -165,10 +170,42 @@ pub(crate) async fn delete_key(
     Ok(HttpResponse::NoContent().finish())
 }
 
+/// Public JWK members (`x`, `y`, `n`, `e`) of the generated public key `kid_public`.
+///
+/// All `None` for a curve without a JWK form (e.g. Ed448, secp256k1).
+async fn public_jwk_members(
+    kms: &KMS,
+    user: &UserId,
+    kid_public: &str,
+) -> Result<[Option<String>; 4], CryptoApiError> {
+    let owm = Box::pin(retrieve_object_for_operation(
+        ObjectHandle::from(kid_public),
+        KmipOperation::Get,
+        kms,
+        user,
+    ))
+    .await
+    .map_err(CryptoApiError::from)?;
+    let object = Box::pin(kms.get_readable(kid_public, owm.object(), user))
+        .await
+        .map_err(CryptoApiError::from)?;
+    let Some(jwk) = crate::routes::jwks::object_to_jwk(kid_public, &object, owm.attributes())
+        .map_err(CryptoApiError::from)?
+    else {
+        return Ok([None, None, None, None]);
+    };
+    let member = |name: &str| {
+        jwk.get(name)
+            .and_then(serde_json::Value::as_str)
+            .map(ToOwned::to_owned)
+    };
+    Ok([member("x"), member("y"), member("n"), member("e")])
+}
+
 // ─── Internal: symmetric key generation ─────────────────────────────────────
 
 async fn generate_symmetric_key(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -199,6 +236,11 @@ async fn generate_symmetric_key(
     )
     .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
 
+    enforce_kmip_algorithm_policy_for_request(
+        &kms.params,
+        &Operation::Create(Box::new(create_req.clone())),
+    )
+    .map_err(CryptoApiError::from)?;
     let resp = kms
         .create(create_req, user)
         .await
@@ -225,7 +267,7 @@ async fn generate_symmetric_key(
 // ─── Internal: EC key pair generation ───────────────────────────────────────
 
 async fn generate_ec_key_pair(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -243,22 +285,29 @@ async fn generate_ec_key_pair(
     } else {
         &[]
     };
+    // ECDH-ES* algorithms agree on a key, every other algorithm signs; without an `alg` the
+    // key can do both.
+    let usage = match alg {
+        Some("ECDH-ES" | "ECDH-ES+A128KW" | "ECDH-ES+A256KW") => EcKeyUsage::KeyAgreement,
+        Some(_) => EcKeyUsage::Sign,
+        None => EcKeyUsage::SignAndKeyAgreement,
+    };
     let mut create_req = create_ec_key_pair_request(
         kms.vendor_id(),
         None, // auto-generate UID
         tags,
         recommended_curve,
+        usage,
         false, // not sensitive
         None,  // no wrapping key
     )
-    .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
+    .map_err(|e| CryptoApiError::BadRequest(e.to_string()))?;
 
-    // `create_ec_key_pair_request` defaults P-curve keys to a combined
-    // Sign|Verify|ECDH usage mask (suitable for the ES256/384/512 signature
-    // algorithms). For ECDH-ES* key-agreement algorithms this is wrong: it
-    // would let JWKS publishing treat the key as a signature key (`use=sig`,
-    // `alg=ES256/384`) instead of a pure encryption/key-agreement key. Override
-    // the usage mask on every attribute set to the KeyAgreement-only mask in
+    // The builder sets the algorithm and, in FIPS builds, the usage masks from the intended
+    // usage. In non-FIPS builds it leaves the masks Unrestricted: for ECDH-ES*
+    // key-agreement algorithms that would let JWKS publishing treat the key as a signature
+    // key (`use=sig`, `alg=ES256/384`) instead of a pure encryption/key-agreement key, so
+    // override the usage mask on every attribute set to the KeyAgreement-only mask in
     // that case.
     if let Some(alg) = alg
         && matches!(alg, "ECDH-ES" | "ECDH-ES+A128KW" | "ECDH-ES+A256KW")
@@ -276,6 +325,11 @@ async fn generate_ec_key_pair(
         }
     }
 
+    enforce_kmip_algorithm_policy_for_request(
+        &kms.params,
+        &Operation::CreateKeyPair(Box::new(create_req.clone())),
+    )
+    .map_err(CryptoApiError::from)?;
     let resp = kms
         .create_key_pair(create_req, user)
         .await
@@ -283,6 +337,7 @@ async fn generate_ec_key_pair(
 
     let kid = resp.private_key_unique_identifier.to_string();
     let kid_public = resp.public_key_unique_identifier.to_string();
+    let [x, y, n, e] = public_jwk_members(kms, user, &kid_public).await?;
 
     let key_ops = alg.map_or_else(
         || vec!["sign".to_owned(), "verify".to_owned()],
@@ -296,10 +351,10 @@ async fn generate_ec_key_pair(
         alg: alg.map(ToOwned::to_owned),
         crv: Some(crv.to_owned()),
         key_ops,
-        x: None, // TODO: retrieve from public key material in a follow-up
-        y: None,
-        n: None,
-        e: None,
+        x,
+        y,
+        n,
+        e,
     })
 }
 
@@ -317,7 +372,7 @@ fn rsa_public_usage_from_alg(alg: Option<&str>) -> CryptographicUsageMask {
 }
 
 async fn generate_rsa_key_pair(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -366,6 +421,11 @@ async fn generate_rsa_key_pair(
         }
     }
 
+    enforce_kmip_algorithm_policy_for_request(
+        &kms.params,
+        &Operation::CreateKeyPair(Box::new(create_req.clone())),
+    )
+    .map_err(CryptoApiError::from)?;
     let resp = kms
         .create_key_pair(create_req, user)
         .await
@@ -373,6 +433,7 @@ async fn generate_rsa_key_pair(
 
     let kid = resp.private_key_unique_identifier.to_string();
     let kid_public = resp.public_key_unique_identifier.to_string();
+    let [x, y, n, e] = public_jwk_members(kms, user, &kid_public).await?;
 
     let key_ops = alg.map_or_else(
         || vec!["sign".to_owned(), "verify".to_owned()],
@@ -386,22 +447,26 @@ async fn generate_rsa_key_pair(
         alg: alg.map(ToOwned::to_owned),
         crv: None,
         key_ops,
-        x: None,
-        y: None,
-        n: None, // TODO: retrieve from public key material in a follow-up
-        e: None,
+        x,
+        y,
+        n,
+        e,
     })
 }
 
-// ─── Internal: OKP (Ed25519) key pair generation (non-FIPS) ─────────────────
+// ─── Internal: OKP (Ed25519, X25519 non-FIPS) key pair generation ───────────
 
-#[cfg(feature = "non-fips")]
 async fn generate_okp_key_pair(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
     let crv = body.crv.as_deref().unwrap_or("Ed25519");
+    if crv == "X25519" && is_fips_build() {
+        return Err(CryptoApiError::BadRequest(
+            "X25519 OKP keys are not available in a FIPS build".to_owned(),
+        ));
+    }
     let alg = body.alg.as_deref();
 
     // X25519 is a key-agreement-only curve: it cannot sign, so an `alg` must be
@@ -430,9 +495,24 @@ async fn generate_okp_key_pair(
     } else {
         &[]
     };
-    let mut create_req =
-        create_ec_key_pair_request(kms.vendor_id(), None, tags, recommended_curve, false, None)
-            .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
+    let usage = if matches!(
+        recommended_curve,
+        RecommendedCurve::CURVE25519 | RecommendedCurve::CURVE448
+    ) {
+        EcKeyUsage::KeyAgreement
+    } else {
+        EcKeyUsage::Sign
+    };
+    let mut create_req = create_ec_key_pair_request(
+        kms.vendor_id(),
+        None,
+        tags,
+        recommended_curve,
+        usage,
+        false,
+        None,
+    )
+    .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
 
     // `create_ec_key_pair_request` assigns CryptographicUsageMask::Unrestricted to
     // both keys on the non-FIPS path (see build_mask_from_curve), which would leave
@@ -455,6 +535,11 @@ async fn generate_okp_key_pair(
         }
     }
 
+    enforce_kmip_algorithm_policy_for_request(
+        &kms.params,
+        &Operation::CreateKeyPair(Box::new(create_req.clone())),
+    )
+    .map_err(CryptoApiError::from)?;
     let resp = kms
         .create_key_pair(create_req, user)
         .await
@@ -462,6 +547,7 @@ async fn generate_okp_key_pair(
 
     let kid = resp.private_key_unique_identifier.to_string();
     let kid_public = resp.public_key_unique_identifier.to_string();
+    let [x, y, n, e] = public_jwk_members(kms, user, &kid_public).await?;
 
     let key_ops = alg.map_or_else(
         || vec!["sign".to_owned(), "verify".to_owned()],
@@ -475,17 +561,17 @@ async fn generate_okp_key_pair(
         alg: alg.map(ToOwned::to_owned),
         crv: Some(crv.to_owned()),
         key_ops,
-        x: None, // TODO: retrieve from public key material
-        y: None,
-        n: None,
-        e: None,
+        x,
+        y,
+        n,
+        e,
     })
 }
 
 // ─── Internal: symmetric key import ─────────────────────────────────────────
 
 async fn import_symmetric_key(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -558,7 +644,7 @@ async fn import_symmetric_key(
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
                 key_material: KeyMaterial::TransparentSymmetricKey {
-                    key: Zeroizing::from(key_bytes),
+                    key: key_bytes.into(),
                 },
                 attributes: Some(Box::new(attributes.clone())),
             }),
@@ -579,10 +665,7 @@ async fn import_symmetric_key(
     )
     .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
 
-    let resp = kms
-        .import(import_req, user)
-        .await
-        .map_err(CryptoApiError::from)?;
+    let resp = policy_checked_import(kms, import_req, user).await?;
 
     let kid = resp.unique_identifier.to_string();
     let key_ops = key_ops_from_alg(alg);
@@ -608,7 +691,7 @@ fn spki_public_key_object(spki_der: Vec<u8>, attributes: Attributes) -> Object {
             key_format_type: KeyFormatType::PKCS8,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::from(spki_der)),
+                key_material: KeyMaterial::ByteString(spki_der.into()),
                 attributes: Some(Box::new(attributes)),
             }),
             cryptographic_algorithm: None,
@@ -618,6 +701,22 @@ fn spki_public_key_object(spki_der: Vec<u8>, attributes: Attributes) -> Object {
     })
 }
 
+/// `Import` after the request passed the `kmip.policy_id` check, as the KMIP endpoint does.
+pub(super) async fn policy_checked_import(
+    kms: &KMS,
+    import_req: Import,
+    user: &UserId,
+) -> Result<ImportResponse, CryptoApiError> {
+    enforce_kmip_algorithm_policy_for_request(
+        &kms.params,
+        &Operation::Import(Box::new(import_req.clone())),
+    )
+    .map_err(CryptoApiError::from)?;
+    kms.import(import_req, user)
+        .await
+        .map_err(CryptoApiError::from)
+}
+
 // ─── Internal: derive and import the public key for an imported private key ──
 
 /// After importing a private key, derive its public key (SPKI DER), import it
@@ -625,7 +724,7 @@ fn spki_public_key_object(spki_der: Vec<u8>, attributes: Attributes) -> Object {
 /// bidirectional links (`PublicKeyLink` on the private key, `PrivateKeyLink` on
 /// the public key).
 async fn import_public_key_for_private(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     pkey: &PKey<openssl::pkey::Private>,
     private_key_uid: &str,
@@ -663,9 +762,7 @@ async fn import_public_key_for_private(
     )
     .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
 
-    kms.import(import_req, user)
-        .await
-        .map_err(CryptoApiError::from)?;
+    policy_checked_import(kms, import_req, user).await?;
 
     // Set PublicKeyLink on the private key so sign.rs can resolve the public kid
     // for the JWS protected header (RFC 7515 §4.1.4).
@@ -688,7 +785,7 @@ async fn import_public_key_for_private(
 // ─── Internal: EC key import ────────────────────────────────────────────────
 
 async fn import_ec_key(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -806,7 +903,7 @@ async fn import_ec_key(
             key_format_type: KeyFormatType::PKCS8,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::from(pkcs8_der)),
+                key_material: KeyMaterial::ByteString(pkcs8_der.into()),
                 attributes: Some(Box::new(ec_attributes.clone())),
             }),
             cryptographic_algorithm: None,
@@ -826,10 +923,7 @@ async fn import_ec_key(
     )
     .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
 
-    let resp = kms
-        .import(import_req, user)
-        .await
-        .map_err(CryptoApiError::from)?;
+    let resp = policy_checked_import(kms, import_req, user).await?;
 
     let kid = resp.unique_identifier.to_string();
 
@@ -865,7 +959,7 @@ async fn import_ec_key(
 // ─── Internal: RSA key import ───────────────────────────────────────────────
 
 async fn import_rsa_key(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -947,7 +1041,7 @@ async fn import_rsa_key(
             key_format_type: KeyFormatType::PKCS8,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::from(pkcs8_der)),
+                key_material: KeyMaterial::ByteString(pkcs8_der.into()),
                 attributes: Some(Box::new(rsa_attributes.clone())),
             }),
             cryptographic_algorithm: None,
@@ -967,10 +1061,7 @@ async fn import_rsa_key(
     )
     .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
 
-    let resp = kms
-        .import(import_req, user)
-        .await
-        .map_err(CryptoApiError::from)?;
+    let resp = policy_checked_import(kms, import_req, user).await?;
 
     let kid = resp.unique_identifier.to_string();
 
@@ -1047,7 +1138,7 @@ fn rsa_public_components(body: &KeyCreateRequest) -> Result<(BigNum, BigNum), Cr
 /// The key is stored as a standalone `PublicKey` (no private-key link, no `jwks` tag: the
 /// KMS does not publish third-party keys). `key_ops` selects the usage mask.
 async fn import_rsa_public_key(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -1072,7 +1163,13 @@ async fn import_rsa_public_key(
         Some([]) => return Err(unsupported("")),
         Some(ops) => {
             let mut mask = CryptographicUsageMask::empty();
+            // RFC 7517 §4.3: "Duplicate key operation values MUST NOT be present in the
+            // array" — the echoed `key_ops` is deduplicated, order preserved.
+            let mut unique_ops: Vec<String> = Vec::with_capacity(ops.len());
             for op in ops {
+                if !unique_ops.contains(op) {
+                    unique_ops.push(op.clone());
+                }
                 mask |= match op.as_str() {
                     "encrypt" => CryptographicUsageMask::Encrypt,
                     "wrapKey" => CryptographicUsageMask::WrapKey,
@@ -1080,7 +1177,7 @@ async fn import_rsa_public_key(
                     other => return Err(unsupported(other)),
                 };
             }
-            (mask, ops.to_vec())
+            (mask, unique_ops)
         }
     };
 
@@ -1102,10 +1199,7 @@ async fn import_rsa_public_key(
     )
     .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
 
-    let resp = kms
-        .import(import_req, user)
-        .await
-        .map_err(CryptoApiError::from)?;
+    let resp = policy_checked_import(kms, import_req, user).await?;
 
     Ok(KeyCreateResponse {
         kid: resp.unique_identifier.to_string(),
@@ -1121,11 +1215,10 @@ async fn import_rsa_public_key(
     })
 }
 
-// ─── Internal: OKP (Ed25519) key import (non-FIPS) ──────────────────────────
+// ─── Internal: OKP (Ed25519, X25519 non-FIPS) key import ────────────────────
 
-#[cfg(feature = "non-fips")]
 async fn import_okp_key(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -1136,6 +1229,11 @@ async fn import_okp_key(
     })?;
 
     let crv = body.crv.as_deref().unwrap_or("Ed25519");
+    if crv == "X25519" && is_fips_build() {
+        return Err(CryptoApiError::BadRequest(
+            "X25519 OKP keys are not available in a FIPS build".to_owned(),
+        ));
+    }
     let alg = body.alg.as_deref();
 
     if crv != "Ed25519" && crv != "X25519" {
@@ -1197,7 +1295,7 @@ async fn import_okp_key(
             key_format_type: KeyFormatType::PKCS8,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::from(pkcs8_der)),
+                key_material: KeyMaterial::ByteString(pkcs8_der.into()),
                 attributes: Some(Box::new(okp_attributes.clone())),
             }),
             cryptographic_algorithm: None,
@@ -1217,10 +1315,7 @@ async fn import_okp_key(
     )
     .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
 
-    let resp = kms
-        .import(import_req, user)
-        .await
-        .map_err(CryptoApiError::from)?;
+    let resp = policy_checked_import(kms, import_req, user).await?;
 
     let kid = resp.unique_identifier.to_string();
 

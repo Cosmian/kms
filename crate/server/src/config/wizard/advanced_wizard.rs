@@ -1,27 +1,33 @@
 //! Advanced / miscellaneous configuration step of the KMS configuration wizard.
 //!
 //! Covers: workspace paths, key management, vendor identification, Microsoft
-//! DKE, KMS public URL, KMIP policy, Google CSE, Azure EKM, AWS XKS, and UI
-//! settings.
+//! DKE, KMS public URL, KMIP policy, Google CSE, Azure EKM, AWS XKS, Vault KV,
+//! Vault API (transit and PKI mounts),
+//! and UI settings.
 
 #![expect(
     unreachable_pub,
     reason = "wizard items are pub for sibling modules; narrowing deferred"
 )]
 
-use std::{collections::HashMap, io::Write as _, path::PathBuf};
+use std::{
+    collections::HashMap,
+    io::Write as _,
+    path::{Path, PathBuf},
+};
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     extra::tagging::VENDOR_ID_COSMIAN, kmip_objects::ObjectType,
 };
 use dialoguer::{Confirm, Input, MultiSelect, Select, theme::ColorfulTheme};
-use strum::IntoEnumIterator;
+use strum::{IntoEnumIterator, VariantArray as _};
 
 use super::PromptResultExt;
 use crate::{
     config::{
-        AzureEkmConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId, ScepConfig,
-        TlsConfig, UiConfig, WorkspaceConfig,
+        AzureEkmConfig, CmcConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId,
+        KvConfig, PkiMountConfig, ScepConfig, TlsConfig, TspConfig, UiConfig, VaultConfig,
+        VaultPkiConfig, WorkspaceConfig,
     },
     core::operations::certify::template::CertTemplate,
     error::KmsError,
@@ -31,12 +37,24 @@ use crate::{
 
 /// Name of the certificate template the wizard generates for EST / SCEP.
 const ENROLLMENT_TEMPLATE: &str = "enrollment";
+/// Name of the certificate template the wizard generates for CMC.
+const CMC_TEMPLATE: &str = "cmc";
+
+/// Whether `r`, alone and anchored, is a valid template regular expression.
+fn valid_regex(r: &str) -> Result<(), String> {
+    regex::Regex::new(r.trim())
+        .and_then(|_| regex::Regex::new(&format!("^(?:{})$", r.trim())))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
 
 pub struct AdvancedConfig {
     pub workspace: WorkspaceConfig,
     pub vendor_identification: String,
     pub key_encryption_key: Option<String>,
     pub key_encryption_key_wrapping_algorithm: Option<String>,
+    pub previous_key_encryption_key: Option<String>,
+    pub hsm_transport_key: Option<String>,
     pub default_unwrap_type: Option<Vec<String>>,
     pub crypto_officer_users: Option<Vec<String>>,
     pub crypto_officer_require_ceremony: bool,
@@ -46,9 +64,15 @@ pub struct AdvancedConfig {
     pub google_cse_config: GoogleCseConfig,
     pub azure_ekm_config: AzureEkmConfig,
     pub aws_xks_config: AwsXksConfig,
+    pub kv_config: KvConfig,
+    pub vault: VaultConfig,
+    pub vault_pki: VaultPkiConfig,
     pub est: EstConfig,
     pub scep: ScepConfig,
+    pub tsp: TspConfig,
+    pub cmc: CmcConfig,
     pub templates: HashMap<String, CertTemplate>,
+    pub issuer_profiles: HashMap<String, String>,
     pub ui_config: UiConfig,
 }
 
@@ -71,13 +95,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         ))
     })?;
 
-    #[cfg(not(target_os = "windows"))]
-    let default_tmp = "/tmp".to_owned();
-    #[cfg(target_os = "windows")]
-    let default_tmp = std::env::temp_dir()
-        .to_str()
-        .unwrap_or("C:\\Temp")
-        .to_owned();
+    let default_tmp = default_tmp_path(&root_data_pb);
 
     let tmp_path: String = Input::with_theme(&theme)
         .with_prompt("Temporary data directory")
@@ -125,11 +143,13 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     };
     let key_encryption_key_wrapping_algorithm = if key_encryption_key.is_some() {
         let items = [
-            "default (HSM: AES-GCM or RSA-OAEP; software: AES-KWP)",
+            "default (HSM: AES-GCM or RSA-OAEP; software: AES-KWP or CKM_RSA_AES_KEY_WRAP)",
             "aes-gcm",
             "aes-key-wrap",
             "aes-key-wrap-padding",
             "rsa-oaep",
+            "rsa-aes-key-wrap",
+            "ecdh-aes-key-wrap",
         ];
         let idx = Select::with_theme(&theme)
             .with_prompt("Algorithm used to wrap keys at rest with the KEK")
@@ -143,6 +163,31 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     } else {
         None
     };
+
+    let previous_key_encryption_key = if key_encryption_key.is_some() {
+        let previous: String = Input::with_theme(&theme)
+            .with_prompt(
+                "UID of the previous KEK this one replaces: objects it still wraps are \
+                 re-wrapped once at startup (leave blank if none)",
+            )
+            .allow_empty(true)
+            .interact_text()
+            .prompt_err()?;
+        Some(previous.trim().to_owned()).filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+
+    let hsm_transport_key: String = Input::with_theme(&theme)
+        .with_prompt(
+            "HSM transport key UID (certificate, key pair or AES key in the KMS): HSM symmetric \
+             keys are wrapped by the HSM under its copy and used in the KMS (leave blank to \
+             disable)",
+        )
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    let hsm_transport_key = Some(hsm_transport_key.trim().to_owned()).filter(|s| !s.is_empty());
 
     let mut unwrap_type_labels: Vec<&str> = vec!["All"];
     unwrap_type_labels.extend(ObjectType::iter().map(|t| -> &'static str { t.into() }));
@@ -240,6 +285,13 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         .default(0)
         .interact()
         .prompt_err()?;
+    let json_spec_names: bool = Confirm::with_theme(&theme)
+        .with_prompt(
+            "Use KMIP Profiles 2.1 tag and enumeration names in /kmip JSON responses? (clients up to 5.31 cannot decode them)",
+        )
+        .default(false)
+        .interact()
+        .prompt_err()?;
     let kmip_policy = KmipPolicyConfig {
         policy_id: if policy_idx == 0 {
             None
@@ -249,6 +301,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
                 .map(|v| v.as_str().to_owned())
         },
         allowlists: KmipPolicyConfig::unrestricted_allowlists(),
+        json_spec_names,
     };
 
     // ── Google CSE ────────────────────────────────────────────────────────────
@@ -260,6 +313,14 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     // ── AWS XKS ───────────────────────────────────────────────────────────────
     let aws_xks_config = configure_aws_xks(&theme)?;
 
+    // ── Vault KV ──────────────────────────────────────────────────────────────
+    let kv_config = configure_kv(&theme)?;
+    let tsp = configure_tsp(&theme)?;
+    let (cmc, cmc_template) = configure_cmc(&theme)?;
+
+    // ── Vault-compatible API (transit + PKI mounts) ──────────────────────────
+    let (vault, vault_pki) = configure_vault(&theme)?;
+
     // ── UI dist path ──────────────────────────────────────────────────────────
     let ui_dist: String = Input::with_theme(&theme)
         .with_prompt("UI distribution folder path")
@@ -270,7 +331,8 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
 
     let session_salt: String = Input::with_theme(&theme)
         .with_prompt(
-            "Session cookie salt (leave blank to auto-generate; \
+            "Session cookie salt: >=32 random bytes as hex or base64, e.g. \
+             `openssl rand -hex 32` (leave blank to auto-generate; \
              must match across load-balanced instances)",
         )
         .allow_empty(true)
@@ -284,13 +346,17 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     ui.enable = true;
 
     // ── EST / SCEP enrollment ─────────────────────────────────────────────────
-    let (est, scep, templates) = configure_enrollment(&theme, tls)?;
+    let (est, scep, mut templates) = configure_enrollment(&theme, tls)?;
+    templates.extend(cmc_template);
+    let issuer_profiles = configure_issuer_profiles(&theme, &mut templates)?;
 
     Ok(AdvancedConfig {
         workspace,
         vendor_identification,
         key_encryption_key,
         key_encryption_key_wrapping_algorithm,
+        previous_key_encryption_key,
+        hsm_transport_key,
         default_unwrap_type,
         crypto_officer_users,
         crypto_officer_require_ceremony,
@@ -300,11 +366,298 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         google_cse_config,
         azure_ekm_config,
         aws_xks_config,
+        kv_config,
+        vault,
+        vault_pki,
         est,
         scep,
+        tsp,
+        cmc,
         templates,
+        issuer_profiles,
         ui_config: ui,
     })
+}
+
+/// Bind certificate issuance profiles to CA key tags: every `Certify` / `ReCertify` signed by an
+/// issuer carrying the tag is checked against the profile (one `[templates.<name>]` section per
+/// binding). The server re-validates every value at startup.
+fn configure_issuer_profiles(
+    theme: &ColorfulTheme,
+    templates: &mut HashMap<String, CertTemplate>,
+) -> KResult<HashMap<String, String>> {
+    let mut issuer_profiles = HashMap::new();
+    while Confirm::with_theme(theme)
+        .with_prompt(if issuer_profiles.is_empty() {
+            "Bind a certificate issuance profile to a CA key tag (enforced on every Certify)?"
+        } else {
+            "Bind another issuance profile?"
+        })
+        .default(false)
+        .interact()
+        .prompt_err()?
+    {
+        let tag: String = Input::with_theme(theme)
+            .with_prompt("Tag of the CA private key or certificate")
+            .interact_text()
+            .prompt_err()?;
+        let tag = tag.trim().to_owned();
+        let ekus = prompt_list(
+            theme,
+            "Allowed Extended Key Usages, comma-separated (empty = clientAuth)",
+        )?;
+        let max_validity: u32 = Input::with_theme(theme)
+            .with_prompt("Maximum certificate validity in days")
+            .default(365)
+            .interact_text()
+            .prompt_err()?;
+        let cn_regex: String = Input::with_theme(theme)
+            .with_prompt("Regular expression every subject CN must match, anchored (`.*` = any)")
+            .interact_text()
+            .prompt_err()?;
+        let san_dns_regex: String = Input::with_theme(theme)
+            .with_prompt(
+                "Regular expression every DNS SAN must match, anchored (empty = refuse DNS SANs)",
+            )
+            .allow_empty(true)
+            .interact_text()
+            .prompt_err()?;
+        let allow_ca = Confirm::with_theme(theme)
+            .with_prompt("Let this issuer sign CA certificates (CA:TRUE)?")
+            .default(false)
+            .interact()
+            .prompt_err()?;
+        // named after the tag: binding a tag again replaces its template instead of orphaning it
+        let name = format!("issuer_{tag}");
+        let defaults = CertTemplate::default();
+        templates.insert(
+            name.clone(),
+            CertTemplate {
+                name: name.clone(),
+                allowed_ekus: if ekus.is_empty() {
+                    defaults.allowed_ekus
+                } else {
+                    ekus
+                },
+                max_validity_days: max_validity,
+                default_validity_days: max_validity.min(defaults.default_validity_days),
+                subject_cn_regex: Some(cn_regex.trim().to_owned()),
+                san_dns_regex: Some(san_dns_regex.trim().to_owned()).filter(|r| !r.is_empty()),
+                allow_ca,
+                ..CertTemplate::default()
+            },
+        );
+        issuer_profiles.insert(tag, name);
+    }
+    Ok(issuer_profiles)
+}
+
+/// Comma-separated prompt, empty answer = empty list.
+fn prompt_list(theme: &ColorfulTheme, prompt: &str) -> KResult<Vec<String>> {
+    let answer: String = Input::with_theme(theme)
+        .with_prompt(prompt)
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    Ok(answer
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+fn configure_vault(theme: &ColorfulTheme) -> KResult<(VaultConfig, VaultPkiConfig)> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Enable the Vault-compatible API (SPIRE transit and PKI engines)?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    if !enabled {
+        return Ok((VaultConfig::default(), VaultPkiConfig::default()));
+    }
+
+    let auth_verifier_url: String = Input::with_theme(theme)
+        .with_prompt("Token verifier base URL (Cosmian Auth Verifier or OpenBao/Vault)")
+        .interact_text()
+        .prompt_err()?;
+    let mut vault = VaultConfig {
+        api_enabled: true,
+        auth_verifier_url: Some(auth_verifier_url),
+        transit_mount: "transit".to_owned(),
+        pki_mount: "pki".to_owned(),
+        pki_ca_key_label: "vault_pki_ca".to_owned(),
+        token_cache_ttl_secs: 30,
+        ..VaultConfig::default()
+    };
+
+    let per_mount = Confirm::with_theme(theme)
+        .with_prompt("Serve several PKI mounts, each with its own CA key and issuance policy?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    let mut vault_pki = VaultPkiConfig::default();
+    if !per_mount {
+        vault.pki_ca_key_label = Input::with_theme(theme)
+            .with_prompt("Tag of the PKI CA private key (mount `pki`)")
+            .default(vault.pki_ca_key_label)
+            .interact_text()
+            .prompt_err()?;
+        return Ok((vault, vault_pki));
+    }
+
+    loop {
+        let name: String = Input::with_theme(theme)
+            .with_prompt("PKI mount name (URL path segment)")
+            .interact_text()
+            .prompt_err()?;
+        let ca_key_label: String = Input::with_theme(theme)
+            .with_prompt("Tag of the CA private key of this mount")
+            .interact_text()
+            .prompt_err()?;
+        let allowed_trust_domains = prompt_list(
+            theme,
+            "Allowed SPIFFE trust domains (comma-separated, empty = any)",
+        )?;
+        let uri_san_patterns = prompt_list(
+            theme,
+            "Allowed URI SAN regular expressions (comma-separated, empty = any)",
+        )?;
+        let max_ttl: String = Input::with_theme(theme)
+            .with_prompt("Maximum certificate validity in days (0 = unlimited)")
+            .default("0".to_owned())
+            .interact_text()
+            .prompt_err()?;
+        let max_ttl_days = max_ttl
+            .trim()
+            .parse::<u32>()
+            .map_err(|e| KmsError::ServerError(format!("invalid maximum validity: {e}")))?;
+        let allowed_algorithms = prompt_list(
+            theme,
+            "Allowed CSR key algorithms: rsa, prime256v1, secp384r1, secp521r1, ed25519 (empty = any)",
+        )?;
+        let name_constraints = !allowed_trust_domains.is_empty()
+            && Confirm::with_theme(theme)
+                .with_prompt(
+                    "Constrain the issued intermediate to these trust domains (nameConstraints)?",
+                )
+                .default(false)
+                .interact()
+                .prompt_err()?;
+        vault_pki.mounts.push(PkiMountConfig {
+            name,
+            ca_key_label,
+            allowed_trust_domains,
+            uri_san_patterns,
+            max_ttl_days: (max_ttl_days > 0).then_some(max_ttl_days),
+            allowed_algorithms,
+            name_constraints,
+        });
+        let more = Confirm::with_theme(theme)
+            .with_prompt("Add another PKI mount?")
+            .default(false)
+            .interact()
+            .prompt_err()?;
+        if !more {
+            return Ok((vault, vault_pki));
+        }
+    }
+}
+
+fn configure_kv(theme: &ColorfulTheme) -> KResult<KvConfig> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Enable the Vault KV v2-compatible secret store?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+
+    if !enabled {
+        return Ok(KvConfig::default());
+    }
+
+    let mount: String = Input::with_theme(theme)
+        .with_prompt("Vault KV mount name")
+        .default("kv".to_owned())
+        .interact_text()
+        .prompt_err()?;
+    let ttl_check_interval_secs: u64 = Input::with_theme(theme)
+        .with_prompt("KV TTL-expiry sweep interval in seconds (0 disables the sweep)")
+        .default(30)
+        .interact_text()
+        .prompt_err()?;
+
+    Ok(KvConfig {
+        enabled,
+        mount,
+        ttl_check_interval_secs,
+    })
+}
+
+/// RFC 3161 Timestamping Authority. The TSA key and its `timeStamping` certificate must
+/// already exist in the KMS (see the TSP documentation).
+fn configure_tsp(theme: &ColorfulTheme) -> KResult<TspConfig> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Enable the RFC 3161 Timestamping Authority endpoint (POST /tsp)?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    if !enabled {
+        return Ok(TspConfig::default());
+    }
+    let signing_key_uid: String = Input::with_theme(theme)
+        .with_prompt(
+            "TSA: unique identifier of the TSA private key (linked to a timeStamping certificate)",
+        )
+        .interact_text()
+        .prompt_err()?;
+    let policy_oid: String = Input::with_theme(theme)
+        .with_prompt("TSA: policy OID put in every token (dotted form, from an arc you own)")
+        .interact_text()
+        .prompt_err()?;
+    Ok(TspConfig {
+        enabled,
+        signing_key_uid: Some(signing_key_uid.trim().to_owned()),
+        policy_oid: Some(policy_oid.trim().to_owned()),
+        ..TspConfig::default()
+    })
+}
+
+/// RFC 5272 Certificate Management over CMS, and the issuance template it requires. The CA
+/// certificate and its private key must already exist in the KMS (see the CMC documentation).
+fn configure_cmc(theme: &ColorfulTheme) -> KResult<(CmcConfig, Option<(String, CertTemplate)>)> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Enable the RFC 5272 CMC endpoint (POST /cmc)?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    if !enabled {
+        return Ok((CmcConfig::default(), None));
+    }
+    let ca_uid: String = Input::with_theme(theme)
+        .with_prompt("CMC: unique identifier of the CA certificate that issues the certificates")
+        .interact_text()
+        .prompt_err()?;
+    let cn_regex: String = Input::with_theme(theme)
+        .with_prompt(
+            "CMC: regular expression every subject CN must match, anchored (`.*` accepts any CN)",
+        )
+        .default(".*".to_owned())
+        .validate_with(|r: &String| valid_regex(r))
+        .interact_text()
+        .prompt_err()?;
+    let template = CertTemplate {
+        name: CMC_TEMPLATE.to_owned(),
+        subject_cn_regex: Some(cn_regex.trim().to_owned()),
+        ..CertTemplate::default()
+    };
+    Ok((
+        CmcConfig {
+            enabled,
+            ca_uid: Some(ca_uid.trim().to_owned()),
+            template: Some(CMC_TEMPLATE.to_owned()),
+        },
+        Some((CMC_TEMPLATE.to_owned(), template)),
+    ))
 }
 
 fn configure_google_cse(theme: &ColorfulTheme) -> KResult<GoogleCseConfig> {
@@ -349,6 +702,26 @@ fn configure_google_cse(theme: &ColorfulTheme) -> KResult<GoogleCseConfig> {
         .interact_text()
         .prompt_err()?;
 
+    let privileged_users_str: String = Input::with_theme(theme)
+        .with_prompt(
+            "CSE privileged users: emails allowed to call the privileged endpoints \
+             (comma-separated; leave blank for migration tokens only)",
+        )
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    let google_cse_privileged_users = if privileged_users_str.trim().is_empty() {
+        None
+    } else {
+        Some(
+            privileged_users_str
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect(),
+        )
+    };
+
     Ok(GoogleCseConfig {
         enable: true,
         disable_tokens_validation: disable_validation,
@@ -358,6 +731,7 @@ fn configure_google_cse(theme: &ColorfulTheme) -> KResult<GoogleCseConfig> {
         } else {
             Some(migration_key)
         },
+        privileged_users: google_cse_privileged_users,
     })
 }
 
@@ -468,18 +842,12 @@ fn configure_enrollment(
 
     // The enrollment secret authenticates a class of devices, not the name a device asks for:
     // the template must constrain the subject CN (`.*` explicitly accepts any CN).
-    let valid_regex = |r: &String| -> Result<(), String> {
-        regex::Regex::new(r.trim())
-            .and_then(|_| regex::Regex::new(&format!("^(?:{})$", r.trim())))
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    };
     let cn_regex: String = Input::with_theme(theme)
         .with_prompt(
             "Regular expression every enrolled subject CN must match, anchored \
              (required; `.*` accepts any CN)",
         )
-        .validate_with(valid_regex)
+        .validate_with(|r: &String| valid_regex(r))
         .interact_text()
         .prompt_err()?;
     // SANs are default-deny: without a pattern, CSRs carrying DNS SANs are refused.
@@ -489,7 +857,7 @@ fn configure_enrollment(
              (leave blank to refuse CSRs with DNS SANs)",
         )
         .allow_empty(true)
-        .validate_with(valid_regex)
+        .validate_with(|r: &String| valid_regex(r))
         .interact_text()
         .prompt_err()?;
     templates.insert(
@@ -624,4 +992,16 @@ fn configure_aws_xks(theme: &ColorfulTheme) -> KResult<AwsXksConfig> {
         sigv4_access_key_id: Some(access_key_id),
         sigv4_secret_access_key: Some(secret_access_key),
     })
+}
+
+/// Default temporary directory offered by the wizard.
+#[cfg(not(windows))]
+fn default_tmp_path(_root: &Path) -> String {
+    "/tmp".to_owned()
+}
+
+/// Default temporary directory offered by the wizard: under the (ACL'd) data root.
+#[cfg(windows)]
+fn default_tmp_path(root: &Path) -> String {
+    root.join("tmp").display().to_string()
 }

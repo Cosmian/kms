@@ -1,5 +1,7 @@
 # Re-Key Key Pair
 
+![Re-Key Key Pair: replacement private and public keys, Covercrypt in place](diagrams/re-key_key_pair_overview.svg)
+
 ## Specification
 
 This request is used to generate a replacement key pair for an existing public/private key pair. It is analogous to the
@@ -35,6 +37,9 @@ the new public key gets `<private key uid>_pk`. It also rotates Covercrypt maste
   Stop and Deactivation Dates are shifted by the same amount. Without it these dates are copied.
 - The request Common, Private and Public Key `Attributes` are applied to the new keys, except the attributes the server
   manages (identity, links, names, lifecycle dates, state, rotation metadata).
+- The user tags of the existing keys (Covercrypt and HSM keys excepted) move to the new keys, as for
+  [Re-Key](_re-key.md#implementation). The `jwks` tag is copied instead: the existing public key stays in the JWKS
+  endpoint so that tokens signed before the rotation remain verifiable.
 - Active existing keys become Deactivated (Deactivation Date = now); keys in another state keep their state.
 
 For Covercrypt, by updating, through this operation, the Policy held by a master secret key in its Vendor Attributes,
@@ -43,6 +48,8 @@ the Eviden KMS Server will automatically
 - update the Policy held by the Master Public Key
 - and re-key all non revoked User Decryption Keys holding the rotated policy attributes in a way that they will now be
   able to decrypt cipher texts encrypted with attributes before and after the rotation.
+
+![Re-Key Key Pair on a Covercrypt master key: policy edit and key re-keying](diagrams/re-key_key_pair_covercrypt-flow.svg)
 
 ## Example - Rotate the `Security Level::Confidential` attribute
 

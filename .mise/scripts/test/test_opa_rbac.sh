@@ -636,7 +636,7 @@ EOF
 
   # ── Provision users ───────────────────────────────────────────────────────
   echo "==> Provisioning auth verifier test users..."
-  PROVISION_SCRIPT="${REPO_ROOT}/test_data/configs/auth_verifier/provision_opa_users.sh"
+  PROVISION_SCRIPT="${REPO_ROOT}/test_configs/auth_verifier/provision_opa_users.sh"
   # The script prints `export KMS_TEST_OPA_*_JWT='<jwt>'` lines. Parse them strictly instead
   # of `eval`-ing the output, so nothing but a JWT can ever be assigned.
   PROVISION_OUT=$(AUTH_URL="${AUTH_SERVER_URL}" CA_CERT="${CA_CERT}" \

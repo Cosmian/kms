@@ -9,6 +9,8 @@ Cosmian-owned files, by overriding the systemd service environment.
     Static builds embed OpenSSL at compile time and cannot be redirected at
     runtime.
 
+![Custom OpenSSL selected by a systemd drop-in for cosmian_kms](diagrams/openssl_override_overview.svg)
+
 ## How it works
 
 The KMS systemd unit (/lib/systemd/system/cosmian_kms.service) sets three environment variables that together control which OpenSSL is loaded:
@@ -153,7 +155,7 @@ is documented in the
     ```bash
     sudo mkdir -p /usr/local/ssl
     sudo env LD_LIBRARY_PATH=/opt/openssl-custom/lib64 \
-      /opt/openssl-custom/bin/openssl fipsinstall \
+      /opt/openssl-custom/bin/openssl fipsinstall -pedantic \
       -module /opt/openssl-custom/lib64/ossl-modules/fips.so \
       -out /usr/local/ssl/fipsmodule.cnf
 

@@ -17,14 +17,14 @@ const env = (globalThis as GlobalWithProcess).process?.env ?? {};
  *
  * This is a TRUE end-to-end suite: it drives a real browser through the real
  * Auth0 hosted login page configured in
- * `test_data/configs/server/test/auth_ui.toml` (demo-kms.eu.auth0.com). It
+ * `test_configs/server/test/auth_ui.toml` (demo-kms.eu.auth0.com). It
  * therefore requires network access, a valid client secret (server-side) and
  * real test-user credentials (`OIDC_TEST_USERNAME` / `OIDC_TEST_PASSWORD`).
  * The specs skip themselves when those credentials are absent.
  *
  * The redirect URI is pre-registered with the Auth0 application, so the KMS
  * MUST be reachable at the fixed origin http://127.0.0.1:9998 (no dynamic
- * ports). The harness `.github/scripts/test/test_ui_oidc.sh` builds and starts
+ * ports). The harness `.mise/scripts/test/ui/test_ui_oidc.sh` builds and starts
  * everything, then sets `PLAYWRIGHT_BASE_URL` accordingly.
  */
 export default defineConfig({

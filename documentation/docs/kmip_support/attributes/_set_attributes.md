@@ -1,5 +1,7 @@
 # Set
 
+![SetAttribute: read-only and grant checks, then create or modify the attribute](diagrams/set_attributes_overview.svg)
+
 ## Specification
 
 This operation requests the server to either add or modify an attribute. The request contains the Unique Identifier of the Managed Object to which the attribute pertains, along with the attribute and value. If the object did not have any instances of the attribute, one is created. If the object had exactly one instance, then it is modified. If it has more than one instance an error is raised. Read-Only attributes SHALL NOT be added or modified using this operation.
@@ -12,13 +14,14 @@ This operation can be applied to all [supported objects](../objects.md). One or 
 
 The following attributes are **read-only** for `SetAttribute` (KMIP 2.1 §6.1.51). Any attempt returns a
 `Read_Only_Attribute` error before the object is touched; the message begins with
-`DENIED: this attribute is server-managed`:
+`DENIED: this attribute is read-only`:
 
 - `UniqueIdentifier`, `ObjectType`, `ShortUniqueIdentifier`, `KeyFormatType`, `KeyValuePresent`, `OpaqueDataType`
 - `CryptographicAlgorithm`, `CryptographicDomainParameters`, `CryptographicLength`, `DigitalSignatureAlgorithm`,
   `NISTKeyType`, `Digest`, `RandomNumberGenerator`, `ProtectionStorageMasks`
 - `CertificateType`, `CertificateLength`, `CertificateAttributes`, `X509CertificateIdentifier`,
-  `X509CertificateSubject`, `X509CertificateIssuer`
+  `X509CertificateSubject`, `X509CertificateIssuer`, and the 24 `Certificate Subject *` / `Certificate Issuer *`
+  attributes (`CertificateSubjectCN` ... `CertificateIssuerDNQualifier`)
 - `InitialDate`, `LastChangeDate`, `OriginalCreationDate`, `ArchiveDate`, `DestroyDate`, `CompromiseDate`,
   `CompromiseOccurrenceDate`, `Fresh`
 - `State` (use Revoke and Destroy to change it)
@@ -26,6 +29,11 @@ The following attributes are **read-only** for `SetAttribute` (KMIP 2.1 §6.1.51
 - `RotateGeneration`, `RotateDate`, `RotateLatest`
 
 `AddAttribute` refuses the same attributes, plus `RotateAutomatic`, with the same `Read_Only_Attribute` error.
+
+- `NISTKeyType` (KMIP 2.1 §4.34, "MAY be set by the client, preferably when the object is registered or created") is
+  set at Create/Register only; it is never added, set, modified or deleted afterwards.
+- `RotateAutomatic` cannot be added or deleted; it is changed with `SetAttribute` or `ModifyAttribute` (a deviation
+  from KMIP 2.1 §4.48, which makes it not modifiable by the client).
 
 ### Attributes requiring a grant
 
@@ -117,6 +125,8 @@ Corresponding [KMS CLI](../../kms_clients/index.md) command:
 
 The request set the KMIP links of the public key and the private key of the underlying certificate.
 The `SetAttribute` operation being unitary, 2 requests are sent to the server, one for each link.
+
+![ckms attributes set: one SetAttribute request per key link](diagrams/set_attributes_cli-links.svg)
 
 Output is:
 

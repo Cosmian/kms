@@ -1,0 +1,10 @@
+{
+  "tag": "Get",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{tsa_private_key_id}}"
+    }
+  ]
+}

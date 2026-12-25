@@ -10,30 +10,7 @@ managed by the Eviden KMS.
     `kube-apiserver` through a Unix domain socket — it never needs to be deployed as a Pod.
     Kubernetes control-plane nodes are always Linux regardless of the OS used by worker nodes.
 
-```mermaid
-sequenceDiagram
-    participant U as kubectl / API client
-    participant A as kube-apiserver
-    participant P as kubernetes-kms-plugin<br/>(gRPC · Unix socket)
-    participant K as Eviden KMS
-    participant E as etcd
-
-    Note over U,E: Secret creation (Encrypt)
-    U->>A: kubectl create secret
-    A->>P: gRPC EncryptRequest (plaintext DEK)
-    P->>K: KMIP Encrypt (KEK UID + plaintext)
-    K-->>P: ciphertext + IV + AEAD tag
-    P-->>A: gRPC EncryptResponse (ciphertext · key_id · annotations)
-    A->>E: store k8s:enc:kms:v2:cosmian-kms: + ciphertext
-
-    Note over U,E: Secret retrieval (Decrypt)
-    U->>A: kubectl get secret
-    A->>P: gRPC DecryptRequest (ciphertext + annotations)
-    P->>K: KMIP Decrypt (key_id + ciphertext + IV + AEAD tag)
-    K-->>P: plaintext DEK
-    P-->>A: gRPC DecryptResponse (plaintext DEK)
-    A-->>U: Decrypted Secret
-```
+![Kubernetes KMS provider plugin: encrypt on create, decrypt on read](diagrams/kms-provider-plugin_encrypt-decrypt.svg)
 
 ---
 
@@ -175,14 +152,49 @@ cosmian_kms:
   # UID of the AES-256-GCM wrapping key (KEK) stored in the KMS
   wrapping_key_uid: "YOUR_KEK_UID"
 
+  # Older KEK UIDs that still have ciphertext in etcd
+  allowed_decryption_key_ids: []
+
+  # owner_only (0600) or owner_and_group (0660)
+  socket_access: owner_only
+
   # Unix socket path exposed to the kube-apiserver
   socket_path: "/var/run/kubernetes-kms-plugin/kms.sock"
+
+  # UIDs allowed to connect (0 for root; 65532 for a distroless non-root apiserver).
+  allowed_peer_uids: [0, 65532]
+
+  # Required when allowing a non-root UID. Set to a group the apiserver belongs to.
+  socket_gid: 65532
 EOF
 sudo chmod 600 /etc/kubernetes-kms-plugin/config.yaml
 ```
 
-Only `server_url` and `wrapping_key_uid` are required. `socket_path` defaults to
-`/var/run/kubernetes-kms-plugin/kms.sock`.
+`server_url`, `wrapping_key_uid` and `allowed_peer_uids` are required; the plugin refuses to
+start with `allowed_peer_uids must list the kube-apiserver UID` when the list is empty. If
+`allowed_peer_uids` contains a non-root UID, `socket_gid` is also required. The plugin assigns that
+group to the Unix socket, which is created with mode `0660`; ensure the kube-apiserver belongs to
+the configured group. `socket_path` defaults to `/var/run/kubernetes-kms-plugin/kms.sock`.
+The packaged systemd unit grants only `CAP_CHOWN` to set the configured group.
+
+### Peer-credential check
+
+The plugin reads the kernel peer credentials (`SO_PEERCRED`) of every connection to its socket
+and disconnects peers whose UID is not in `allowed_peer_uids`, logging
+`rejected KMS plugin peer` with the peer `uid` and `gid`. This keeps any other local process,
+for example one that obtained write access to the socket directory, from using the KEK to
+decrypt data.
+
+!!! warning "Upgrading"
+    Plugin configurations written for earlier releases must add `allowed_peer_uids`, and
+    `socket_gid` when they allow a non-root UID, otherwise the plugin does not start.
+
+### Decryption key policy
+
+The configured `wrapping_key_uid` is always permitted. A `Decrypt` request whose `key_id` is not the
+wrapping key is rejected before any KMS call unless that UID is listed in
+`allowed_decryption_key_ids`. After a KEK rotation, add the previous KEK UIDs there for as long as
+etcd contains ciphertext encrypted with them, before deploying the new configuration.
 
 ### KMS reachability
 
@@ -393,7 +405,7 @@ For each **Encrypt** call the plugin:
 
 For each **Decrypt** call:
 
-1. The plugin uses the `key_id` provided by kube-apiserver (stored alongside the ciphertext in etcd) to select the KEK for the KMIP `Decrypt` call. This supports decrypting data encrypted with an older KEK after key rotation.
+1. The plugin uses the `key_id` provided by kube-apiserver (stored alongside the ciphertext in etcd) to select the KEK for the KMIP `Decrypt` call. The UID must be the configured wrapping key or an entry in `allowed_decryption_key_ids`, preserving decryption across rotation without allowing arbitrary KMS object IDs.
 2. It extracts the IV and AEAD tag from annotations.
 3. It sends a KMIP `Decrypt` request to the KMS and returns the plaintext.
 
@@ -434,7 +446,7 @@ For each **Decrypt** call:
 
 ```bash
 kubectl create secret generic kms-test \
-  --from-literal=password=supersecret \
+  --from-literal=password='<PASSWORD>' \
   -n default
 ```
 
@@ -522,9 +534,9 @@ It is **not** available via `minikube ssh` or as a system binary on most distrib
 
 ## Security considerations
 
-- The Unix socket must be readable only by the `kube-apiserver` process (mode `0600`).
+- The Unix socket uses mode `0660` and a configurable group; `SO_PEERCRED` still rejects every UID not listed in `allowed_peer_uids`.
 - The `config.yaml` must be readable only by the plugin process (mode `0600`).
-- The KEK should be created with restricted access controls in the KMS.
+- Restrict the plugin's KMS identity to the wrapping key and explicitly retained KEKs.
 - Rotate the KEK regularly and re-encrypt Secrets after rotation with:
 
   ```bash

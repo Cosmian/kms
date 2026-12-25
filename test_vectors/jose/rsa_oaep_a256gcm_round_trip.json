@@ -1,0 +1,14 @@
+{
+  "type": "encrypt_decrypt_round_trip",
+  "description": "RSA-OAEP (SHA-1/MGF1-SHA-1) key wrapping + AES-256-GCM content encryption — RFC 7516 §A.1",
+  "key": {
+    "kty": "RSA",
+    "alg": "RSA-OAEP",
+    "bits": 2048
+  },
+  "algorithm": "RSA-OAEP",
+  "enc": "A256GCM",
+  "request": {
+    "data_plaintext": "The true sign of intelligence is not knowledge but imagination."
+  }
+}

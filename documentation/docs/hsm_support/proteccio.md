@@ -2,6 +2,8 @@
 
 Eviden KMS natively integrates with the [Trustway Proteccio](https://eviden.com/solutions/digital-security/data-encryption/trustway-proteccio-nethsm/) HSM.
 
+![Eviden KMS reaches a Proteccio HSM through libnethsm.so over mutual TLS](diagrams/proteccio_overview.svg)
+
 ## Proteccio library setup
 
 This solution works on Linux (x86_64) and has been validated against the Proteccio `nethsm` library version 3.17.
@@ -128,6 +130,8 @@ Proteccio running firmware 194 (client library `nethsm` 4.5, PKCS#11 token flags
     The command must print `TLS is enabled`, `Token state: 0X40 OPERATIONAL` and one `Token (Slot N)` block
     per virtual HSM, with its label. The `N` shown is the slot number to configure in `hsm_slot`.
 
+    ![Proteccio connectivity check with nethsmstatus and pkcs11-tool](diagrams/proteccio_connectivity-check.svg)
+
 6. Optionally verify the PKCS#11 login of one slot with `pkcs11-tool` (package `opensc`). Run it **once**:
    repeated failed logins can lock the virtual HSM.
 
@@ -186,6 +190,19 @@ The `hsm-model` parameter is the HSM model to be used; use `proteccio`
 The `hsm-admin` parameter is the username of the HSM administrator. The HSM administrator is the only user that can create objects on the HSM via the KMIP `Create` operation the delegate other operations to other users. (see below)
 
 The `hsm-slot` and `hsm-password` parameters are the slot number and password of the HSM slots to be used by the KMS. These arguments can be repeated multiple times to specify multiple slots.
+
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in slot 0, encrypt and decrypt a small file with it, then destroy it. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM admin](hsm_operations.md#hsm-admin)).
+
+```shell
+echo 'ckms HSM check' > verify.txt
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::0::verify
+ckms sym encrypt --key-id hsm::0::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::0::verify -o verify.out verify.enc
+diff verify.txt verify.out
+ckms sym keys destroy --key-id hsm::0::verify
+```
 
 ## Kubernetes (Helm chart)
 

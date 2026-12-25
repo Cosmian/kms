@@ -8,6 +8,8 @@ and covers other options such as migrating from Virtru or Microsoft Exchange.
 A more general view of all the migration options to and from Gmail can be found at
 [this link](https://support.google.com/a/topic/13002773)
 
+![Migrating PST and Mbox archives to Gmail CSE](diagrams/migrating_gmail_overview.svg)
+
 - [Migrating existing emails to Gmail CSE](#migrating-existing-emails-to-gmail-cse)
     - [Install the migration utility](#install-the-migration-utility)
     - [Create a service account credential with domain-wide access](#create-a-service-account-credential-with-domain-wide-access)
@@ -27,7 +29,7 @@ service account (see below).
 ## Create a service account credential with domain-wide access
 
 Head to the GCP console and follow the Google Documentation on creating a
-[Service Account](https://developers.google.com/workspace/guides/create-credentials#create_a_service_account)
+[Service Account](https://developers.google.com/workspace/guides/create-credentials#create-service-account)
 
 ### Create a service account
 

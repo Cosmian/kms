@@ -7,8 +7,10 @@ use cosmian_kms_server_database::{
     DbError,
     reexport::{
         cosmian_kmip::{
-            KmipError, kmip_0::kmip_types::ErrorReason, kmip_1_4::kmip_types::ResultReason,
-            ttlv::TtlvError,
+            KmipError,
+            kmip_0::kmip_types::ErrorReason,
+            kmip_1_4::kmip_types::ResultReason,
+            ttlv::{LOCATE_UNSUPPORTED_FILTER, TtlvError, UNKNOWN_LOCATE_ATTRIBUTE},
         },
         cosmian_kms_crypto::CryptoError,
         cosmian_kms_interfaces::InterfaceError,
@@ -119,7 +121,15 @@ impl KmsError {
 
 impl From<TtlvError> for KmsError {
     fn from(e: TtlvError) -> Self {
-        Self::Kmip21Error(ErrorReason::Codec_Error, e.to_string())
+        // UNKNOWN_LOCATE_ATTRIBUTE starts with LOCATE_UNSUPPORTED_FILTER: test it first.
+        let reason = if e.error.contains(UNKNOWN_LOCATE_ATTRIBUTE) {
+            ErrorReason::Invalid_Attribute
+        } else if e.error.contains(LOCATE_UNSUPPORTED_FILTER) {
+            ErrorReason::Feature_Not_Supported
+        } else {
+            ErrorReason::Codec_Error
+        };
+        Self::Kmip21Error(reason, e.to_string())
     }
 }
 
@@ -265,11 +275,13 @@ impl From<InterfaceError> for KmsError {
                 Self::Kmip21Error(ErrorReason::Object_Already_Exists, msg)
             }
             InterfaceError::NotSupported(msg) => Self::NotSupported(msg),
+            InterfaceError::ItemNotFound(msg) => Self::ItemNotFound(msg),
             // Preserve the InvalidRequest variant (used by ObjectHandle::hsm_parts / TryFrom and
             // the object stores) instead of collapsing it into `Default`, which would drop the
             // variant and prefix the message with "Invalid Request: ".
             InterfaceError::InvalidRequest(msg) => Self::InvalidRequest(msg),
             InterfaceError::Conflict(msg) => Self::Conflict(msg),
+            InterfaceError::Sensitive(msg) => Self::Kmip21Error(ErrorReason::Sensitive, msg),
             other => Self::Default(other.to_string()),
         }
     }
@@ -311,6 +323,9 @@ impl From<CryptoError> for KmsError {
             // but unsupported by this server (KMIP 2.1 §11.17 "Unsupported Cryptographic Parameters").
             CryptoError::NotSupported(s) => {
                 Self::Kmip21Error(ErrorReason::Unsupported_Cryptographic_Parameters, s)
+            }
+            CryptoError::BadCryptographicParameters(s) => {
+                Self::Kmip21Error(ErrorReason::Bad_Cryptographic_Parameters, s)
             }
             // Object lookup failures
             CryptoError::ObjectNotFound(s) => Self::Kmip21Error(ErrorReason::Item_Not_Found, s),

@@ -304,10 +304,7 @@ async fn test_sensitive_cannot_be_stripped_with_only_get_grant() -> KResult<()> 
     // Bob Get -> denied because key is sensitive and unwrapped.
     let get_req = Get {
         unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-        key_wrapping_specification: None,
-        key_compression_type: None,
-        key_format_type: None,
-        key_wrap_type: None,
+        ..Default::default()
     };
     let err = kms.get(get_req.clone(), &bob).await.unwrap_err();
     assert!(matches!(
@@ -542,10 +539,7 @@ async fn test_extractable_and_never_extractable_enforcement() -> KResult<()> {
     // 2. Get with no wrapping spec -> rejected with Not_Extractable.
     let get_req_plain = Get {
         unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-        key_wrapping_specification: None,
-        key_compression_type: None,
-        key_format_type: None,
-        key_wrap_type: None,
+        ..Default::default()
     };
     let err_plain = kms.get(get_req_plain, &user).await.unwrap_err();
     assert!(
@@ -560,9 +554,7 @@ async fn test_extractable_and_never_extractable_enforcement() -> KResult<()> {
     let get_req_wrapped = Get {
         unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
         key_wrapping_specification: Some(KeyWrappingSpecification::default()),
-        key_compression_type: None,
-        key_format_type: None,
-        key_wrap_type: None,
+        ..Default::default()
     };
     let err_wrapped = kms.get(get_req_wrapped, &user).await.unwrap_err();
     assert!(
@@ -626,10 +618,7 @@ async fn test_extractable_and_never_extractable_enforcement() -> KResult<()> {
         .await?;
     let def_get = Get {
         unique_identifier: Some(UniqueIdentifier::TextString(def_uid)),
-        key_wrapping_specification: None,
-        key_compression_type: None,
-        key_format_type: None,
-        key_wrap_type: None,
+        ..Default::default()
     };
     let def_err = kms.get(def_get, &user).await.unwrap_err();
     assert!(
@@ -646,9 +635,7 @@ async fn test_extractable_and_never_extractable_enforcement() -> KResult<()> {
         .rekey(
             ReKey {
                 unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-                offset: None,
-                attributes: None,
-                protection_storage_masks: None,
+                ..Default::default()
             },
             &user,
         )
@@ -739,9 +726,9 @@ async fn test_pkcs12_sensitive_export_requires_non_empty_password() -> KResult<(
     // Export certificate target (which links to the sensitive private key) as PKCS#12
     let cert_attrs = Attributes {
         activation_date: Some(time::OffsetDateTime::now_utc()),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
             "C=FR, O=KMS Test, CN=Cert Sensitive PKCS12",
-        )?),
+        )?)),
         ..Default::default()
     };
     let cert_res = kms
@@ -767,6 +754,66 @@ async fn test_pkcs12_sensitive_export_requires_non_empty_password() -> KResult<(
     assert!(
         matches!(err_cert, KmsError::Kmip21Error(ErrorReason::Sensitive, _)),
         "Certificate->linked sensitive private key PKCS#12 export with dummy wrapping spec must be denied Sensitive, got: {err_cert:?}"
+    );
+    Ok(())
+}
+
+/// The `hsm-bound` marker is client-settable: a plaintext key registered with it, Sensitive and
+/// not Extractable must stay undownloadable, whatever the wrapping request.
+#[tokio::test]
+async fn test_plaintext_key_marked_hsm_bound_is_not_exportable() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_objects::ObjectType,
+        kmip_operations::{Export, Import},
+        requests::create_symmetric_key_kmip_object,
+    };
+
+    log_init(option_env!("RUST_LOG"));
+    let kms = test_kms().await?;
+    let user = UserId::from(USER);
+
+    let mut attributes = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        Vec::<String>::new(),
+        true,
+        None,
+    )?
+    .attributes;
+    attributes.unique_identifier = None;
+    attributes.extractable = Some(false);
+    attributes.set_hsm_bound(VENDOR_ID_COSMIAN);
+    let object = create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[0x42; 32], &attributes)?;
+    let uid = kms
+        .import(
+            Import {
+                unique_identifier: UniqueIdentifier::default(),
+                object_type: ObjectType::SymmetricKey,
+                object,
+                attributes,
+                key_wrap_type: None,
+                replace_existing: None,
+            },
+            &user,
+        )
+        .await?
+        .unique_identifier;
+
+    let err = kms
+        .export(
+            Export {
+                unique_identifier: Some(uid),
+                ..Default::default()
+            },
+            &user,
+        )
+        .await
+        .expect_err("a plaintext key must not leave through the hsm-bound exemption");
+    assert!(
+        matches!(err, KmsError::Kmip21Error(ErrorReason::Not_Extractable, _)),
+        "expected Not_Extractable, got: {err:?}"
     );
     Ok(())
 }

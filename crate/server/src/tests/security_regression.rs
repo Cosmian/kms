@@ -12,7 +12,6 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         requests::symmetric_key_create_request,
     },
 };
-use zeroize::Zeroizing;
 
 use crate::{
     core::KMS,
@@ -60,7 +59,7 @@ async fn test_encrypt_no_plaintext_in_traces() -> KResult<()> {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             ..Default::default()
         }),
-        data: Some(Zeroizing::new(sensitive_plaintext.to_vec())),
+        data: Some(sensitive_plaintext.to_vec().into()),
         ..Default::default()
     };
 
@@ -101,14 +100,14 @@ async fn test_decrypt_no_ciphertext_in_traces() -> KResult<()> {
                     cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
                     ..Default::default()
                 }),
-                data: Some(Zeroizing::new(plaintext.to_vec())),
+                data: Some(plaintext.to_vec().into()),
                 ..Default::default()
             },
             &UserId::from("test_user"),
         )
         .await?;
 
-    let ciphertext = encrypt_response.data.unwrap();
+    let ciphertext = encrypt_response.data.unwrap().to_vec();
     let iv = encrypt_response.i_v_counter_nonce;
 
     // Decrypt with trace level logging active
@@ -155,9 +154,7 @@ async fn test_hash_no_data_in_traces() -> KResult<()> {
             ..Default::default()
         },
         data: Some(sensitive_data.to_vec()),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
 
     let response = kms.hash(hash_request, &UserId::from("test_user")).await?;
@@ -207,9 +204,7 @@ async fn test_mac_no_hmac_value_in_traces() -> KResult<()> {
             ..Default::default()
         }),
         data: Some(message.to_vec()),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
 
     let response = kms.mac(mac_request, &UserId::from("test_user")).await?;
@@ -317,14 +312,14 @@ async fn test_decrypt_preserves_kek_wrapping_with_usage_limits() -> KResult<()> 
                     cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
                     ..Default::default()
                 }),
-                data: Some(Zeroizing::new(plaintext.to_vec())),
+                data: Some(plaintext.to_vec().into()),
                 ..Default::default()
             },
             &owner,
         )
         .await?;
 
-    let ciphertext = encrypt_response.data.unwrap();
+    let ciphertext = encrypt_response.data.unwrap().to_vec();
     let decrypt_response = kms
         .decrypt(
             Decrypt {
@@ -374,7 +369,7 @@ async fn test_sign_preserves_kek_wrapping_with_usage_limits() -> KResult<()> {
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
         kmip_operations::Sign,
         kmip_types::{RecommendedCurve, UsageLimits, UsageLimitsUnit},
-        requests::create_ec_key_pair_request,
+        requests::{EcKeyUsage, create_ec_key_pair_request},
     };
 
     cosmian_logger::log_init(option_env!("RUST_LOG"));
@@ -404,12 +399,13 @@ async fn test_sign_preserves_kek_wrapping_with_usage_limits() -> KResult<()> {
     clap_config_kek.key_encryption_key = Some(kek_id.to_string());
     let kms = test_kms_with_config(clap_config_kek).await?;
 
-    // Create an Ed25519 keypair with UsageLimits on the private key
+    // Create an EC P-256 keypair with UsageLimits on the private key
     let mut create_request = create_ec_key_pair_request(
         VENDOR_ID_COSMIAN,
         None,
         EMPTY_TAGS,
-        RecommendedCurve::CURVEED25519,
+        RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )
@@ -441,17 +437,12 @@ async fn test_sign_preserves_kek_wrapping_with_usage_limits() -> KResult<()> {
         .sign(
             Sign {
                 unique_identifier: Some(private_key_id.clone()),
-                cryptographic_parameters: Some(CryptographicParameters {
-                    cryptographic_algorithm: Some(CryptographicAlgorithm::Ed25519),
-                    ..Default::default()
-                }),
-                data: Some(Zeroizing::new(
-                    b"Regression test: KEK wrapping must survive sign".to_vec(),
-                )),
-                digested_data: None,
-                correlation_value: None,
-                init_indicator: None,
-                final_indicator: None,
+                data: Some(
+                    cosmian_kms_server_database::reexport::cosmian_kmip::SensitiveBytes::from(
+                        b"Regression test: KEK wrapping must survive sign".to_vec(),
+                    ),
+                ),
+                ..Default::default()
             },
             &owner,
         )
@@ -545,10 +536,7 @@ async fn test_get_fresh_wrapped_key_preserves_wrapping_in_db() -> KResult<()> {
         .get(
             Get {
                 unique_identifier: Some(key_id.clone()),
-                key_format_type: None,
-                key_compression_type: None,
-                key_wrap_type: None,
-                key_wrapping_specification: None,
+                ..Default::default()
             },
             &owner,
         )
@@ -652,10 +640,8 @@ async fn test_get_fresh_wrapped_key_explicit_not_wrapped_preserves_wrapping_in_d
         .get(
             Get {
                 unique_identifier: Some(key_id.clone()),
-                key_format_type: None,
-                key_compression_type: None,
                 key_wrap_type: Some(KeyWrapType::NotWrapped),
-                key_wrapping_specification: None,
+                ..Default::default()
             },
             &owner,
         )
@@ -701,7 +687,7 @@ async fn test_crypto_op_does_not_reveal_foreign_keys() -> KResult<()> {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             ..Default::default()
         }),
-        data: Some(Zeroizing::new(b"probe".to_vec())),
+        data: Some(b"probe".to_vec().into()),
         ..Default::default()
     };
 
@@ -882,7 +868,7 @@ async fn test_request_work_limits() -> KResult<()> {
             base_key.clone(),
             DerivationMethod::PBKDF2,
             DerivationParameters {
-                salt: Some(b"limits salt".to_vec()),
+                salt: Some(b"limits salt".to_vec().into()),
                 iteration_count: Some(iteration_count),
                 ..DerivationParameters::default()
             },
@@ -1381,4 +1367,806 @@ async fn test_get_attributes_without_identifier_selects_nothing() -> KResult<()>
     assert!(matches!(err, KmsError::UnsupportedPlaceholder), "{err:?}");
     assert!(!err.to_string().contains(&foreign_key.to_string()));
     Ok(())
+}
+
+/// Regression test: the server owns the Usage Limits Count of a `ReKey` replacement. A Count
+/// sent in the request attributes is reset to the Total instead of granting a larger budget.
+///
+/// Guards: KMIP 2.1 §4.59 (Usage Limits Count is server-managed)
+#[tokio::test]
+async fn test_rekey_ignores_client_usage_limits_count() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_attributes::Attributes,
+        kmip_operations::ReKey,
+        kmip_types::{UsageLimits, UsageLimitsUnit},
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("rekey_usage_limits_owner@example.com");
+    let key = create_aes_key(&kms, owner.as_ref()).await?;
+    let response = kms
+        .rekey(
+            ReKey {
+                unique_identifier: Some(key),
+                attributes: Some(Attributes {
+                    usage_limits: Some(UsageLimits {
+                        usage_limits_unit: UsageLimitsUnit::Object,
+                        usage_limits_count: Some(1_000_000_000),
+                        usage_limits_total: 4,
+                    }),
+                    ..Attributes::default()
+                }),
+                ..ReKey::default()
+            },
+            &owner,
+        )
+        .await?;
+    let owm = kms
+        .database
+        .retrieve_object(&response.unique_identifier.to_string())
+        .await?
+        .expect("replacement key must be stored");
+    assert_eq!(
+        owm.attributes().usage_limits,
+        Some(UsageLimits {
+            usage_limits_unit: UsageLimitsUnit::Object,
+            usage_limits_count: Some(4),
+            usage_limits_total: 4,
+        })
+    );
+    Ok(())
+}
+
+/// Regression test: the split-key bookkeeping attributes that `JoinSplitKey` trusts
+/// (`x-cosmian-split-key-source`, `x-cosmian-share-wrapping-key`) are server-owned:
+/// `SetAttribute` refuses them. The client-settable ceremony marker stays accepted.
+///
+/// Guards: #1500 R-03 (client-writable `x-cosmian-*` attributes trusted by `JoinSplitKey`)
+#[tokio::test]
+async fn test_set_attribute_rejects_server_only_cosmian_vendor_attributes() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_attributes::Attribute,
+        kmip_operations::SetAttribute,
+        kmip_types::{VendorAttribute, VendorAttributeValue},
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("vendor_set_owner@example.com");
+    let key = create_aes_key(&kms, owner.as_str()).await?;
+    let set = |name: &str| SetAttribute {
+        unique_identifier: Some(key.clone()),
+        new_attribute: Attribute::VendorAttribute(VendorAttribute {
+            vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+            attribute_name: name.to_owned(),
+            attribute_value: VendorAttributeValue::TextString("victim".to_owned()),
+        }),
+    };
+    for name in ["x-cosmian-share-wrapping-key", "x-cosmian-split-key-source"] {
+        kms.set_attribute(set(name), &owner)
+            .await
+            .expect_err("a server-only vendor attribute must be refused");
+    }
+    kms.set_attribute(set("x-cosmian-crypto-officer-ceremony"), &owner)
+        .await?;
+    Ok(())
+}
+
+/// Regression test: Import refuses client-supplied server-only `x-cosmian-*` attributes.
+///
+/// Guards: #1500 R-03
+#[tokio::test]
+async fn test_import_rejects_server_only_cosmian_vendor_attributes() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_attributes::Attributes,
+        kmip_objects::{Object, ObjectType, OpaqueObject},
+        kmip_types::{OpaqueDataType, VendorAttributeValue},
+        requests::import_object_request,
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("vendor_import_owner@example.com");
+    let import = |attribute_name: &str| {
+        let mut attributes = Attributes {
+            object_type: Some(ObjectType::OpaqueObject),
+            ..Attributes::default()
+        };
+        attributes.set_vendor_attribute(
+            VENDOR_ID_COSMIAN,
+            attribute_name,
+            VendorAttributeValue::TextString("victim".to_owned()),
+        );
+        import_object_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            Object::OpaqueObject(OpaqueObject {
+                opaque_data_type: OpaqueDataType::Unknown,
+                opaque_data_value: vec![7; 16],
+            }),
+            Some(attributes),
+            false,
+            false,
+            EMPTY_TAGS,
+        )
+        .map_err(|e| KmsError::InvalidRequest(e.to_string()))
+    };
+    let err = kms
+        .import(import("x-cosmian-split-key-source")?, &owner)
+        .await
+        .expect_err("a server-only vendor attribute must be refused on Import");
+    assert!(matches!(err, KmsError::InvalidRequest(_)), "{err:?}");
+    kms.import(import("x-cosmian-crypto-officer-ceremony")?, &owner)
+        .await?;
+    Ok(())
+}
+
+/// Regression test (#1544): duplicate `(vendor_id, "tag")` entries cannot smuggle `_` tags
+/// through `Create` or `CreateKeyPair`, and KMIP attribute operations cannot mutate the
+/// `(vendor_id, "tag")` vendor attribute or clobber DB-indexed tags.
+#[tokio::test]
+async fn test_system_tag_boundary_and_attribute_isolation() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::CryptographicUsageMask,
+        kmip_2_1::{
+            extra::tagging::{SYSTEM_TAG_SYMMETRIC_KEY, VENDOR_ATTR_TAG},
+            kmip_attributes::{Attribute, Attributes},
+            kmip_objects::{Object, ObjectType, SymmetricKey},
+            kmip_operations::{
+                AddAttribute, Create, CreateKeyPair, DeleteAttribute, ModifyAttribute, SetAttribute,
+            },
+            kmip_types::{
+                AttributeReference, KeyFormatType, VendorAttribute, VendorAttributeReference,
+                VendorAttributeValue,
+            },
+            requests::{
+                create_rsa_key_pair_request, import_object_request, symmetric_key_create_request,
+            },
+        },
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("tag_boundary_owner@example.com");
+
+    // 1. Duplicate `(vendor_id, "tag")` smuggling a `_` tag must be rejected on `Create`.
+    let mut create_req = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        ["clean"],
+        false,
+        None,
+    )
+    .map_err(|e| KmsError::InvalidRequest(e.to_string()))?;
+    create_req.attributes.add_vendor_attribute(VendorAttribute {
+        vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+        attribute_name: VENDOR_ATTR_TAG.to_owned(),
+        attribute_value: VendorAttributeValue::TextString("[\"_aws_xks\"]".to_owned()),
+    });
+    assert!(
+        kms.create(create_req, &owner).await.is_err(),
+        "duplicate tag vendor attribute smuggling `_` must be rejected on Create"
+    );
+
+    // 2. Duplicate `(vendor_id, "tag")` smuggling a `_` tag must be rejected on `CreateKeyPair`.
+    let mut kp_req: CreateKeyPair =
+        create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, ["clean"], 2048, false, None)
+            .map_err(|e| KmsError::InvalidRequest(e.to_string()))?;
+    kp_req
+        .common_attributes
+        .as_mut()
+        .expect("common_attributes set")
+        .add_vendor_attribute(VendorAttribute {
+            vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+            attribute_name: VENDOR_ATTR_TAG.to_owned(),
+            attribute_value: VendorAttributeValue::TextString("[\"_azure_ekm\"]".to_owned()),
+        });
+    assert!(
+        kms.create_key_pair(kp_req, &owner).await.is_err(),
+        "duplicate tag vendor attribute smuggling `_` must be rejected on CreateKeyPair"
+    );
+
+    // 3. Stamp a server-managed `_` feature tag via `KMS::update_tags`.
+    let base_create = Create {
+        object_type: ObjectType::SymmetricKey,
+        attributes: Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+            ),
+            key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+            object_type: Some(ObjectType::SymmetricKey),
+            ..Attributes::default()
+        },
+        protection_storage_masks: None,
+    };
+    let created = kms.create(base_create, &owner).await?;
+    let uid = created.unique_identifier.to_string();
+    kms.update_tags(&uid, |tags| tags.insert("_azure_ekm".to_owned()))
+        .await?;
+
+    // 4. KMIP Add/Modify/Set/DeleteAttribute must refuse `_`-prefixed tags and malformed
+    //    values, allow ordinary user tags while keeping the DB index in sync, preserve `_`
+    //    system markers, and reject users holding only a `Get` grant.
+    let forged_va = VendorAttribute {
+        vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+        attribute_name: VENDOR_ATTR_TAG.to_owned(),
+        attribute_value: VendorAttributeValue::TextString("[\"_forged\"]".to_owned()),
+    };
+    let _add_err = kms
+        .add_attribute(
+            AddAttribute {
+                unique_identifier: created.unique_identifier.clone(),
+                new_attribute: Attribute::VendorAttribute(forged_va.clone()),
+            },
+            &owner,
+        )
+        .await
+        .expect_err("AddAttribute must refuse `_`-prefixed tags");
+    let _set_err = kms
+        .set_attribute(
+            SetAttribute {
+                unique_identifier: Some(created.unique_identifier.clone()),
+                new_attribute: Attribute::VendorAttribute(forged_va.clone()),
+            },
+            &owner,
+        )
+        .await
+        .expect_err("SetAttribute must refuse `_`-prefixed tags");
+    let _mod_err = kms
+        .modify_attribute(
+            ModifyAttribute {
+                unique_identifier: Some(created.unique_identifier.clone()),
+                current_attribute: None,
+                new_attribute: Attribute::VendorAttribute(forged_va),
+            },
+            &owner,
+        )
+        .await
+        .expect_err("ModifyAttribute must refuse `_`-prefixed tags");
+    let _del_sys_err = kms
+        .delete_attribute(
+            DeleteAttribute {
+                unique_identifier: Some(created.unique_identifier.clone()),
+                current_attribute: Some(Attribute::VendorAttribute(VendorAttribute {
+                    vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                    attribute_name: VENDOR_ATTR_TAG.to_owned(),
+                    attribute_value: VendorAttributeValue::TextString(
+                        "[\"_azure_ekm\"]".to_owned(),
+                    ),
+                })),
+                attribute_references: None,
+            },
+            &owner,
+        )
+        .await
+        .expect_err("DeleteAttribute must refuse deleting `_` system tags");
+    // Deleting all user tags when none are set returns Attribute_Not_Found and preserves `_azure_ekm`.
+    let _del_empty_err = kms
+        .delete_attribute(
+            DeleteAttribute {
+                unique_identifier: Some(created.unique_identifier.clone()),
+                current_attribute: None,
+                attribute_references: Some(vec![AttributeReference::Vendor(
+                    VendorAttributeReference {
+                        vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                        attribute_name: VENDOR_ATTR_TAG.to_owned(),
+                    },
+                )]),
+            },
+            &owner,
+        )
+        .await
+        .expect_err("DeleteAttribute with no user tags must fail without removing system tags");
+
+    // Ordinary user tags work across Add/Set/Modify/Delete and update the DB index.
+    let user_tag_va = |json: &str| {
+        Attribute::VendorAttribute(VendorAttribute {
+            vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+            attribute_name: VENDOR_ATTR_TAG.to_owned(),
+            attribute_value: VendorAttributeValue::TextString(json.to_owned()),
+        })
+    };
+    kms.add_attribute(
+        AddAttribute {
+            unique_identifier: created.unique_identifier.clone(),
+            new_attribute: user_tag_va("[\"payments\"]"),
+        },
+        &owner,
+    )
+    .await?;
+    let tags = kms.database.retrieve_tags(&uid).await?;
+    assert!(
+        tags.contains("payments")
+            && tags.contains("_azure_ekm")
+            && tags.contains(SYSTEM_TAG_SYMMETRIC_KEY)
+    );
+
+    // A user with only a `Get` grant must not be allowed to edit tags over KMIP.
+    let reader = UserId::from("tag_reader_only@example.com");
+    kms.grant_access(
+        &cosmian_kms_access::access::Access {
+            unique_identifier: Some(created.unique_identifier.clone()),
+            user_id: reader.to_string(),
+            operation_types: vec![
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::KmipOperation::Get,
+            ],
+        },
+        &owner,
+    )
+    .await?;
+    let _reader_err = kms
+        .set_attribute(
+            SetAttribute {
+                unique_identifier: Some(created.unique_identifier.clone()),
+                new_attribute: user_tag_va("[\"hijacked\"]"),
+            },
+            &reader,
+        )
+        .await
+        .expect_err("Get-only grantee must not edit tags via KMIP SetAttribute");
+
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(created.unique_identifier.clone()),
+            new_attribute: user_tag_va("[\"billing\",\"ops\"]"),
+        },
+        &owner,
+    )
+    .await?;
+    let tags = kms.database.retrieve_tags(&uid).await?;
+    assert!(
+        !tags.contains("payments")
+            && tags.contains("billing")
+            && tags.contains("ops")
+            && tags.contains("_azure_ekm")
+    );
+
+    kms.modify_attribute(
+        ModifyAttribute {
+            unique_identifier: Some(created.unique_identifier.clone()),
+            current_attribute: Some(user_tag_va("[\"billing\",\"ops\"]")),
+            new_attribute: user_tag_va("[\"finance\",\"ops\"]"),
+        },
+        &owner,
+    )
+    .await?;
+    let tags = kms.database.retrieve_tags(&uid).await?;
+    assert!(
+        !tags.contains("billing")
+            && tags.contains("finance")
+            && tags.contains("ops")
+            && tags.contains("_azure_ekm")
+    );
+
+    // Delete a single user tag via Current Attribute, then wipe remaining user tags via Vendor ref.
+    kms.delete_attribute(
+        DeleteAttribute {
+            unique_identifier: Some(created.unique_identifier.clone()),
+            current_attribute: Some(user_tag_va("[\"ops\"]")),
+            attribute_references: None,
+        },
+        &owner,
+    )
+    .await?;
+    let tags = kms.database.retrieve_tags(&uid).await?;
+    assert!(!tags.contains("ops") && tags.contains("finance") && tags.contains("_azure_ekm"));
+
+    kms.delete_attribute(
+        DeleteAttribute {
+            unique_identifier: Some(created.unique_identifier.clone()),
+            current_attribute: None,
+            attribute_references: Some(vec![AttributeReference::Vendor(
+                VendorAttributeReference {
+                    vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                    attribute_name: VENDOR_ATTR_TAG.to_owned(),
+                },
+            )]),
+        },
+        &owner,
+    )
+    .await?;
+    let tags = kms.database.retrieve_tags(&uid).await?;
+    assert!(
+        !tags.contains("finance")
+            && tags.contains("_azure_ekm")
+            && tags.contains(SYSTEM_TAG_SYMMETRIC_KEY)
+    );
+
+    // 5. KMIP SetAttribute on another attribute must not clobber DB-indexed tags.
+    let owm = kms
+        .database
+        .retrieve_object(&uid)
+        .await?
+        .expect("created key must exist");
+    let mut updated_tags = kms.database.retrieve_tags(&uid).await?;
+    updated_tags.insert("rest-added-tag".to_owned());
+    kms.database
+        .update_object(&uid, owm.object(), owm.attributes(), Some(&updated_tags))
+        .await?;
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(created.unique_identifier.clone()),
+            new_attribute: Attribute::VendorAttribute(VendorAttribute {
+                vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                attribute_name: "x-user-note".to_owned(),
+                attribute_value: VendorAttributeValue::TextString("ok".to_owned()),
+            }),
+        },
+        &owner,
+    )
+    .await?;
+    let tags_after_set = kms.database.retrieve_tags(&uid).await?;
+    assert!(tags_after_set.contains("rest-added-tag"));
+    assert!(tags_after_set.contains("_azure_ekm"));
+
+    // 6. Replace-mode Import must preserve server `_` feature tags while refreshing `_kk`.
+    let replacement_key = Object::SymmetricKey(SymmetricKey {
+        key_block: cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_data_structures::KeyBlock {
+            key_format_type: KeyFormatType::TransparentSymmetricKey,
+            key_compression_type: None,
+            key_value: Some(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_data_structures::KeyValue::Structure {
+                    key_material: cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_data_structures::KeyMaterial::TransparentSymmetricKey {
+                        key: vec![0x42_u8; 32].into(),
+                    },
+                    attributes: None,
+                },
+            ),
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            key_wrapping_data: None,
+        },
+    });
+    let replace_req = import_object_request(
+        VENDOR_ID_COSMIAN,
+        Some(uid.clone()),
+        replacement_key,
+        Some(Attributes {
+            object_type: Some(ObjectType::SymmetricKey),
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+            ),
+            ..Attributes::default()
+        }),
+        false,
+        true,
+        ["new-user-tag"],
+    )
+    .map_err(|e| KmsError::InvalidRequest(e.to_string()))?;
+    kms.import(replace_req, &owner).await?;
+    let tags_after_replace = kms.database.retrieve_tags(&uid).await?;
+    assert!(
+        tags_after_replace.contains("_azure_ekm"),
+        "replace-mode Import must preserve server feature tag: {tags_after_replace:?}"
+    );
+    assert!(tags_after_replace.contains(SYSTEM_TAG_SYMMETRIC_KEY));
+    assert!(tags_after_replace.contains("new-user-tag"));
+
+    Ok(())
+}
+
+/// Regression test (#1544): `DeriveKey` rejects `_`-prefixed tags and persists user tags +
+/// `_kk` into the DB tag index.
+#[tokio::test]
+async fn test_derive_key_validates_and_indexes_tags() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::CryptographicUsageMask,
+        kmip_2_1::{
+            extra::tagging::SYSTEM_TAG_SYMMETRIC_KEY, kmip_attributes::Attributes,
+            kmip_data_structures::DerivationParameters, kmip_objects::ObjectType,
+            kmip_operations::DeriveKey, kmip_types::DerivationMethod,
+        },
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("derive_tag_owner@example.com");
+    let mut base_req = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        EMPTY_TAGS,
+        false,
+        None,
+    )
+    .map_err(|e| KmsError::InvalidRequest(e.to_string()))?;
+    base_req.attributes.cryptographic_usage_mask = Some(CryptographicUsageMask::DeriveKey);
+    base_req.attributes.activation_date =
+        Some(cosmian_kms_server_database::reexport::cosmian_kmip::time_normalize()?);
+    let base = kms.create(base_req, &owner).await?;
+
+    let mut bad_attrs = Attributes {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+        cryptographic_length: Some(256),
+        cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
+        ..Attributes::default()
+    };
+    bad_attrs.set_tags(VENDOR_ID_COSMIAN, ["_aws_xks"])?;
+    let bad_derive = DeriveKey {
+        object_type: ObjectType::SymmetricKey,
+        object_unique_identifier: vec![base.unique_identifier.clone()],
+        derivation_method: DerivationMethod::HKDF,
+        derivation_parameters: DerivationParameters {
+            cryptographic_parameters: Some(CryptographicParameters {
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..Default::default()
+            }),
+            salt: Some(vec![1_u8; 16].into()),
+            derivation_data: Some(b"info".to_vec().into()),
+            ..Default::default()
+        },
+        attributes: bad_attrs,
+    };
+    assert!(
+        kms.derive_key(bad_derive, &owner).await.is_err(),
+        "DeriveKey must reject `_`-prefixed user tags"
+    );
+
+    let mut ok_attrs = Attributes {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+        cryptographic_length: Some(256),
+        cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
+        ..Attributes::default()
+    };
+    ok_attrs.set_tags(VENDOR_ID_COSMIAN, ["derived-label"])?;
+    let ok_derive = DeriveKey {
+        object_type: ObjectType::SymmetricKey,
+        object_unique_identifier: vec![base.unique_identifier],
+        derivation_method: DerivationMethod::HKDF,
+        derivation_parameters: DerivationParameters {
+            cryptographic_parameters: Some(CryptographicParameters {
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..Default::default()
+            }),
+            salt: Some(vec![1_u8; 16].into()),
+            derivation_data: Some(b"info".to_vec().into()),
+            ..Default::default()
+        },
+        attributes: ok_attrs,
+    };
+    let derived = kms.derive_key(ok_derive, &owner).await?;
+    let tags = kms
+        .database
+        .retrieve_tags(&derived.unique_identifier.to_string())
+        .await?;
+    assert!(tags.contains("derived-label"), "missing user tag: {tags:?}");
+    assert!(
+        tags.contains(SYSTEM_TAG_SYMMETRIC_KEY),
+        "missing _kk system tag: {tags:?}"
+    );
+    Ok(())
+}
+
+/// Regression test (#1544): non-FIPS `ConfigurableKEM` and `CoverCrypt` `CreateKeyPair` reject
+/// `_`-prefixed user tags.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_non_fips_create_key_pair_rejects_system_tags() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_attributes::Attributes,
+        kmip_operations::CreateKeyPair,
+        kmip_types::{CryptographicDomainParameters, RecommendedCurve},
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("non_fips_tag_owner@example.com");
+
+    let mut kem_common = Attributes {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::ConfigurableKEM),
+        cryptographic_domain_parameters: Some(CryptographicDomainParameters {
+            recommended_curve: Some(RecommendedCurve::CURVE25519),
+            ..Default::default()
+        }),
+        ..Attributes::default()
+    };
+    kem_common.set_tags(VENDOR_ID_COSMIAN, ["_forged_kem"])?;
+    let kem_req = CreateKeyPair {
+        common_attributes: Some(kem_common),
+        ..Default::default()
+    };
+    let kem_err = kms
+        .create_key_pair(kem_req, &owner)
+        .await
+        .expect_err("ConfigurableKEM CreateKeyPair must reject `_`-prefixed tags");
+    assert!(
+        kem_err
+            .to_string()
+            .contains("user tags cannot start with _"),
+        "expected reserved-tag error for ConfigurableKEM, got: {kem_err}"
+    );
+
+    let mut cc_common = Attributes {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::CoverCrypt),
+        ..Attributes::default()
+    };
+    cc_common.set_tags(VENDOR_ID_COSMIAN, ["_forged_cc"])?;
+    let cc_req = CreateKeyPair {
+        common_attributes: Some(cc_common),
+        ..Default::default()
+    };
+    let cc_err = kms
+        .create_key_pair(cc_req, &owner)
+        .await
+        .expect_err("CoverCrypt CreateKeyPair must reject `_`-prefixed tags");
+    assert!(
+        cc_err.to_string().contains("user tags cannot start with _"),
+        "expected reserved-tag error for CoverCrypt, got: {cc_err}"
+    );
+    Ok(())
+}
+
+/// Step 4 (#1544): raw KMIP `Create(FPE_FF1)` without tags still receives the mutable `fpe-ff1`
+/// discovery label (and `_kk`, with no `_fpe_ff1` protected marker), `Locate` finds it, and
+/// removing `fpe-ff1` does not affect FPE encryption or decryption.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_fpe_ff1_mutable_discovery_tag_and_crypto_independence() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::CryptographicUsageMask,
+        kmip_2_1::{
+            extra::tagging::SYSTEM_TAG_SYMMETRIC_KEY,
+            kmip_attributes::Attributes,
+            kmip_objects::ObjectType,
+            kmip_operations::{Create, Locate},
+            kmip_types::KeyFormatType,
+        },
+        time_normalize,
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("fpe_owner@example.com");
+
+    // Raw KMIP Create without any client-supplied tags.
+    let create_req = Create {
+        object_type: ObjectType::SymmetricKey,
+        attributes: Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::FPE_FF1),
+            cryptographic_length: Some(256),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+            ),
+            key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+            object_type: Some(ObjectType::SymmetricKey),
+            activation_date: Some(time_normalize()?),
+            ..Attributes::default()
+        },
+        protection_storage_masks: None,
+    };
+    let created = kms.create(create_req, &owner).await?;
+    let uid = created.unique_identifier.to_string();
+
+    let tags = kms.database.retrieve_tags(&uid).await?;
+    assert!(tags.contains("fpe-ff1"), "missing fpe-ff1 stamp: {tags:?}");
+    assert!(tags.contains(SYSTEM_TAG_SYMMETRIC_KEY));
+    assert!(!tags.contains("_fpe_ff1"));
+
+    // Locate by `fpe-ff1` finds the key.
+    let mut filter = Attributes::default();
+    filter.set_tags(VENDOR_ID_COSMIAN, ["fpe-ff1"])?;
+    let located = kms
+        .locate(
+            Locate {
+                attributes: filter,
+                ..Locate::default()
+            },
+            &owner,
+        )
+        .await?;
+    assert_eq!(located.located_items, Some(1));
+
+    // Remove the mutable `fpe-ff1` label and verify FPE Encrypt/Decrypt still succeeds.
+    let owm = kms
+        .database
+        .retrieve_object(&uid)
+        .await?
+        .expect("FPE key exists");
+    let mut stripped = tags;
+    stripped.remove("fpe-ff1");
+    kms.database
+        .update_object(&uid, owm.object(), owm.attributes(), Some(&stripped))
+        .await?;
+    assert!(!kms.database.retrieve_tags(&uid).await?.contains("fpe-ff1"));
+
+    let plaintext = b"1234567890123456";
+    let enc = kms
+        .encrypt(
+            Encrypt {
+                unique_identifier: Some(created.unique_identifier.clone()),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::FPE_FF1),
+                    ..Default::default()
+                }),
+                data: Some(plaintext.as_slice().into()),
+                i_v_counter_nonce: Some(b"tweak123".as_slice().into()),
+                ..Default::default()
+            },
+            &owner,
+        )
+        .await?;
+    let ct = enc.data.expect("FPE ciphertext");
+    assert_eq!(ct.len(), plaintext.len());
+
+    let dec = kms
+        .decrypt(
+            Decrypt {
+                unique_identifier: Some(created.unique_identifier),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::FPE_FF1),
+                    ..Default::default()
+                }),
+                data: Some(ct.to_vec()),
+                i_v_counter_nonce: Some(b"tweak123".as_slice().into()),
+                ..Default::default()
+            },
+            &owner,
+        )
+        .await?;
+    assert_eq!(dec.data.expect("FPE plaintext").as_slice(), plaintext);
+    Ok(())
+}
+
+/// Step 4 (#1544): `FPE_FF1` key creation remains refused in FIPS builds.
+#[cfg(not(feature = "non-fips"))]
+#[tokio::test]
+async fn test_fpe_ff1_create_refused_in_fips() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::CryptographicUsageMask,
+        kmip_2_1::{
+            kmip_attributes::Attributes, kmip_objects::ObjectType, kmip_operations::Create,
+            kmip_types::KeyFormatType,
+        },
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("fpe_fips@example.com");
+    let create_req = Create {
+        object_type: ObjectType::SymmetricKey,
+        attributes: Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::FPE_FF1),
+            cryptographic_length: Some(256),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+            ),
+            key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+            object_type: Some(ObjectType::SymmetricKey),
+            ..Attributes::default()
+        },
+        protection_storage_masks: None,
+    };
+    assert!(
+        kms.create(create_req, &owner).await.is_err(),
+        "FPE_FF1 creation must remain refused in FIPS mode"
+    );
+    Ok(())
+}
+
+/// Regression test for #1757: `StandardOutput=journal+console` made the KMS
+/// stall under load, because journald blocks on a slow serial console
+/// (115 200 baud on EC2) and stops draining the service stdout socket.
+#[test]
+fn test_service_units_do_not_log_to_console() {
+    for unit in ["cosmian_kms.service", "kubernetes_kms_plugin.service"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../pkg")
+            .join(unit);
+        let content = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        assert!(
+            !content.contains("console"),
+            "{unit} must not send its logs to the console"
+        );
+        assert!(
+            content
+                .lines()
+                .any(|l| l.trim() == "StandardOutput=journal"),
+            "{unit} must set StandardOutput=journal"
+        );
+        assert!(
+            content.lines().any(|l| l.trim() == "StandardError=journal"),
+            "{unit} must set StandardError=journal"
+        );
+    }
 }

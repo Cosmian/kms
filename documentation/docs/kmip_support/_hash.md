@@ -1,5 +1,7 @@
 # Hash
 
+![Hash: request checks, single-part or by-parts digest](diagrams/hash_overview.svg)
+
 ## Specification
 
 This operation requests the server to perform a hash operation on provided data, using a specified Hashing Algorithm.
@@ -98,6 +100,8 @@ ckms hash --algorithm sha3-512 --data 0011223344556677889900
 
 Hashing a large file in multiple parts using SHA-256. The Init response returns a 16-byte random Correlation Value;
 every later part sends it back unchanged. The three parts `61`, `62`, `63` (`abc`) give SHA-256(`abc`).
+
+![Stream hash: three Hash requests sharing one Correlation Value](diagrams/hash_stream.svg)
 
 Corresponding [KMS CLI](../kms_clients/index.md) command:
 

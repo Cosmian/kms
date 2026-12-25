@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::LazyLock};
+use std::{collections::HashMap, str::FromStr, sync::LazyLock};
 
 use strum::IntoEnumIterator;
 
@@ -40,26 +40,18 @@ pub fn lookup_enum_code(name: &str) -> Option<(u32, &'static str)> {
 /// `"HashingAlgorithm"`), this function intercepts the small set of variant
 /// names that collide across enums before falling through to the global table.
 ///
-/// The only actual collision is the SHA3 family (`SHA3224`/`SHA3256`/`SHA3384`/
-/// `SHA3512`): these names appear in both `HashingAlgorithm` and
-/// `CryptographicAlgorithm` with **different** numeric codes. The global
-/// [`FORWARD_TABLE`] resolves them to `CryptographicAlgorithm` codes (inserted
-/// first); when the TTLV tag is `HashingAlgorithm` or
-/// `MaskGeneratorHashingAlgorithm` the correct `HashingAlgorithm` codes are
-/// returned directly without touching the global table.
+/// The only actual collision is the SHA3 family (`SHA3224`/`SHA3_224`, ...):
+/// these names appear in both `HashingAlgorithm` and `CryptographicAlgorithm`
+/// with **different** numeric codes. The global [`FORWARD_TABLE`] resolves them
+/// to `CryptographicAlgorithm` codes (inserted first); when the TTLV tag is
+/// `HashingAlgorithm` or `MaskGeneratorHashingAlgorithm` the name is resolved
+/// by `HashingAlgorithm` itself.
 #[must_use]
 pub fn lookup_enum_code_for_tag(name: &str, tag: &str) -> Option<(u32, &'static str)> {
-    if matches!(tag, "HashingAlgorithm" | "MaskGeneratorHashingAlgorithm") {
-        let resolved = match name {
-            "SHA3224" => Some((u32::from(k0::HashingAlgorithm::SHA3224), "SHA3224")),
-            "SHA3256" => Some((u32::from(k0::HashingAlgorithm::SHA3256), "SHA3256")),
-            "SHA3384" => Some((u32::from(k0::HashingAlgorithm::SHA3384), "SHA3384")),
-            "SHA3512" => Some((u32::from(k0::HashingAlgorithm::SHA3512), "SHA3512")),
-            _ => None,
-        };
-        if resolved.is_some() {
-            return resolved;
-        }
+    if matches!(tag, "HashingAlgorithm" | "MaskGeneratorHashingAlgorithm")
+        && let Ok(hash) = k0::HashingAlgorithm::from_str(name)
+    {
+        return Some((u32::from(hash), hash.into()));
     }
     lookup_enum_code(name)
 }
@@ -76,17 +68,37 @@ pub fn lookup_enum_name(code: u32) -> Option<&'static str> {
     REVERSE_TABLE.get(&code).copied()
 }
 
+/// KMIP Profiles 2.1 §5.5.1.1 name of the enumeration value `code` carried by the TTLV tag
+/// `tag` (e.g. `PaddingMethod` `0x08` → `PKCS1V1_5`), `None` when the tag is not an
+/// enumeration the library knows or the value is not one of its variants.
+#[must_use]
+pub fn lookup_normalized_name(tag: &str, code: u32) -> Option<&'static str> {
+    NORMALIZED_TABLE.get(tag)?.get(&code).copied()
+}
+
+/// KMIP Profiles 2.1 §5.5.1.1 name of the TTLV tag the server names `tag`, `None` when they
+/// are the same or the tag is unknown (e.g. `PKCS12FriendlyName` → `PKCS_12FriendlyName`).
+#[must_use]
+pub fn lookup_normalized_tag(tag: &str) -> Option<&'static str> {
+    NORMALIZED_TAGS.get(tag).copied()
+}
+
 // ─── Table construction macros ───────────────────────────────────────────────
 
-/// Insert all variants of one or more enums into the forward table.
+/// Insert all variants of one or more enums into the forward table, and queue their
+/// `#[strum]` names (e.g. the KMIP Profiles 2.1 §5.5.1.1 spelling `SHA_256`) in `$aliases`,
+/// inserted once every canonical name is in.
 /// Uses `or_insert` so the first-inserted entry wins for duplicate names.
 macro_rules! insert_forward {
-    ($map:expr, $($enum_type:ty),+ $(,)?) => {
+    ($map:expr, $aliases:expr, $($enum_type:ty),+ $(,)?) => {
         $(
             for variant in <$enum_type>::iter() {
                 let name: &'static str = variant.into();
                 let code = u32::from(variant);
                 $map.entry(name).or_insert((code, name));
+            }
+            for &(variant, alias) in <$enum_type>::KMIP_NAME_ALIASES {
+                $aliases.push((alias, (u32::from(variant), variant.into())));
             }
         )+
     };
@@ -106,6 +118,69 @@ macro_rules! insert_reverse {
     };
 }
 
+/// Insert, under each TTLV tag, the KMIP Profiles name of every variant of its enumeration:
+/// the first `#[strum]` name other than the variant's own (persisted) name and the legacy
+/// spellings, else the variant's own name.
+macro_rules! insert_normalized {
+    ($map:expr, $($tag:literal => $enum_type:ty),+ $(,)?) => {
+        $(
+            let names = $map.entry($tag).or_default();
+            for variant in <$enum_type>::iter() {
+                names.insert(u32::from(variant), variant.into());
+            }
+            // reversed: the first qualifying name is inserted last and wins
+            for &(variant, alias) in <$enum_type>::KMIP_NAME_ALIASES.iter().rev() {
+                let own: &'static str = variant.into();
+                if alias != own && !LEGACY_NAMES.contains(&alias) {
+                    names.insert(u32::from(variant), alias);
+                }
+            }
+        )+
+    };
+}
+
+/// `#[strum]` names that are not KMIP Profiles names: earlier releases persisted them (or
+/// took them from a misread spec table), and they are still decoded. Checked against the
+/// KMIP 2.1 spec tables by `normalize_enumerations_uses_kmip_2_1_spec_names`.
+const LEGACY_NAMES: &[&str] = &[
+    // AlternativeNameType
+    "X500DirectoryName",
+    // CryptographicAlgorithm
+    "Page166Of230McEliece",
+    // KeyValueLocationType
+    "Unspecified",
+    "OnPremise",
+    "OffPremise",
+    "OnPremiseOffPremise",
+    // NistKeyType
+    "AESP1",
+    "AESP2",
+    "AESP3",
+    "AESP4",
+    "AESP5",
+    "TDES2",
+    "TDES3",
+    "DESRW128",
+    "DESRW192",
+    "DESRW256",
+    "HMACSHA1",
+    "HMACSHA224",
+    "HMACSHA256",
+    "HMACSHA384",
+    "HMACSHA512",
+    // ProfileName
+    "OpaqueMangedObjectStoreClient",
+    "OpaqueMangedObjectStoreServer",
+    // ShreddingAlgorithm
+    "Unsupervised",
+    // UnwrapMode
+    "UsingWrappingKey",
+    "UsingTransportKey",
+    // UsageLimitsUnit
+    "Block",
+    "Operation",
+];
+
 // ─── Forward table ───────────────────────────────────────────────────────────
 
 /// Forward mapping: textual name → (numeric code, canonical name).
@@ -115,11 +190,13 @@ macro_rules! insert_reverse {
 /// Additional aliases for alternative name forms (e.g. `PKCS_1` → `PKCS1`) are
 /// appended after the canonical entries.
 static FORWARD_TABLE: LazyLock<HashMap<&'static str, (u32, &'static str)>> = LazyLock::new(|| {
-    let mut map: HashMap<&'static str, (u32, &'static str)> = HashMap::with_capacity(512);
+    let mut map: HashMap<&'static str, (u32, &'static str)> = HashMap::with_capacity(1024);
+    let mut enum_aliases: Vec<(&'static str, (u32, &'static str))> = Vec::with_capacity(512);
 
     // ── KMIP 2.1 types (highest priority) ────────────────────────────────
     insert_forward!(
         map,
+        enum_aliases,
         k21::OperationEnumeration,
         k21_obj::ObjectType,
         k21::KeyFormatType,
@@ -131,6 +208,7 @@ static FORWARD_TABLE: LazyLock<HashMap<&'static str, (u32, &'static str)>> = Laz
         k21::ProtectionLevel,
         k21::LinkType,
         k21::NameType,
+        k21::RotateNameType,
         k21::BatchErrorContinuationOption,
         k21::UsageLimitsUnit,
         k21::DerivationMethod,
@@ -146,7 +224,7 @@ static FORWARD_TABLE: LazyLock<HashMap<&'static str, (u32, &'static str)>> = Laz
     );
 
     #[cfg(feature = "interop")]
-    insert_forward!(map, k21_ops::InteropFunction);
+    insert_forward!(map, enum_aliases, k21_ops::InteropFunction);
 
     // ── KMIP 1.4 types ───────────────────────────────────────────────────
     // ResultReason maps PascalCase names → ErrorReason underscore canonical names.
@@ -164,6 +242,7 @@ static FORWARD_TABLE: LazyLock<HashMap<&'static str, (u32, &'static str)>> = Laz
     }
     insert_forward!(
         map,
+        enum_aliases,
         k14::KeyFormatType,
         k14::WrappingMethod,
         k14::EncodingOption,
@@ -177,6 +256,7 @@ static FORWARD_TABLE: LazyLock<HashMap<&'static str, (u32, &'static str)>> = Laz
     // ── KMIP 0 (base) types ──────────────────────────────────────────────
     insert_forward!(
         map,
+        enum_aliases,
         k0::ResultStatusEnumeration,
         k0::BlockCipherMode,
         k0::PaddingMethod,
@@ -200,6 +280,24 @@ static FORWARD_TABLE: LazyLock<HashMap<&'static str, (u32, &'static str)>> = Laz
         k0::AlternativeNameType,
     );
 
+    // ── Enumerations no name above collides with (lowest priority) ───────
+    insert_forward!(
+        map,
+        enum_aliases,
+        k21::KeyCompressionType,
+        k21::CertificateRequestType,
+        k21::ObjectGroupMember,
+        k21::OpaqueDataType,
+        k21::UniqueIdentifierEnumeration,
+        k21::NistKeyType,
+        k21::ItemType,
+        k14::CancellationResult,
+        k0::TicketType,
+        k0::AsynchronousIndicator,
+        k0::AttestationType,
+        k0::KeyValueLocationType,
+    );
+
     // ErrorReason: insert underscore canonical names AND PascalCase aliases.
     // XML test vectors use PascalCase (e.g. "WrongKeyLifecycleState") while
     // the Rust variants use underscores (e.g. "Wrong_Key_Lifecycle_State").
@@ -215,97 +313,35 @@ static FORWARD_TABLE: LazyLock<HashMap<&'static str, (u32, &'static str)>> = Laz
         }
     }
 
+    for (alias, entry) in enum_aliases {
+        map.entry(alias).or_insert(entry);
+    }
+
     // ── Aliases ──────────────────────────────────────────────────────────
-    // Alternative name forms used in test vectors and XML payloads.
+    // Other name forms used in test vectors and XML payloads (the KMIP Profiles
+    // spellings come from the enums' `#[strum]` names above).
     // Each (alias, canonical) maps the alias to the same (code, name) entry.
     let aliases: &[(&str, &str)] = &[
-        // KeyFormatType
-        ("PKCS_1", "PKCS1"),
-        ("PKCS_8", "PKCS8"),
-        ("PKCS_12", "PKCS12"),
-        ("X_509", "X509"),
-        // LinkType (KMIP XML profile spelling of "PKCS#12 ... Link")
-        ("PKCS_12CertificateLink", "PKCS12CertificateLink"),
-        ("PKCS_12PasswordLink", "PKCS12PasswordLink"),
-        // Tag, as Attribute Reference values ("X.509 Certificate ...")
-        ("X_509CertificateIdentifier", "X509CertificateIdentifier"),
-        ("X_509CertificateIssuer", "X509CertificateIssuer"),
-        ("X_509CertificateSubject", "X509CertificateSubject"),
         // CryptographicAlgorithm
         ("3DES", "THREE_DES"),
-        ("DES3", "THREE_DES"),
-        ("HMAC_SHA1", "HMACSHA1"),
-        ("HMAC_SHA224", "HMACSHA224"),
-        ("HMAC_SHA256", "HMACSHA256"),
-        ("HMAC_SHA384", "HMACSHA384"),
-        ("HMAC_SHA512", "HMACSHA512"),
-        // OperationEnumeration
-        ("PKCS_11", "PKCS11"),
-        // DerivationMethod (KMIP XML profile spelling of "Asymmetric Key")
-        ("AsymmetricKey", "Asymmetric_Key"),
-        // HashingAlgorithm
-        ("SHA_1", "SHA1"),
-        ("SHA_224", "SHA224"),
-        ("SHA_256", "SHA256"),
-        ("SHA_384", "SHA384"),
-        ("SHA_512", "SHA512"),
-        // DigitalSignatureAlgorithm (KMIP XML profile spelling of the spec names,
-        // e.g. "SHA-256 with RSA Encryption" -> "SHA_256WithRSAEncryption")
-        ("SHA_1WithRSAEncryption", "SHA1WithRSAEncryption"),
-        ("SHA_224WithRSAEncryption", "SHA224WithRSAEncryption"),
-        ("SHA_256WithRSAEncryption", "SHA256WithRSAEncryption"),
-        ("SHA_384WithRSAEncryption", "SHA384WithRSAEncryption"),
-        ("SHA_512WithRSAEncryption", "SHA512WithRSAEncryption"),
-        ("SHA3_256WithRSAEncryption", "SHA3256WithRSAEncryption"),
-        ("SHA3_384WithRSAEncryption", "SHA3384WithRSAEncryption"),
-        ("SHA3_512WithRSAEncryption", "SHA3512WithRSAEncryption"),
-        ("RSASSA_PSS", "RSASSAPSS"),
-        ("DSAWithSHA_1", "DSAWithSHA1"),
-        ("ECDSAWithSHA_1", "ECDSAWithSHA1"),
-        // SplitKeyMethod ("Polynomial Sharing GF (2^8)" -> "PolynomialSharingGF2_8")
-        ("PolynomialSharingGF2_16", "PolynomialSharingGf216"),
-        ("PolynomialSharingGF2_8", "PolynomialSharingGf28"),
         // ResultStatusEnumeration
         ("Pending", "OperationPending"),
         ("Undo", "OperationUndone"),
         // RNGAlgorithm
-        ("ANSIX9_31", "ANSI_X931"),
         ("ANSI_X9_31", "ANSI_X931"),
         ("FIPS_186_2", "FIPS186_2"),
         ("ANSI_X9_62", "ANSI_X962"),
-        // DRBGAlgorithm ("Dual-EC")
-        ("Dual_EC", "DualEC"),
         // RevocationReasonCode / RNGAlgorithm (shared "Unspecified" name)
         ("UNSPECIFIED_RNG", "Unspecified"),
         ("RNG_Unspecified", "Unspecified"),
-        // MaskGenerator (historical misspelling)
-        ("MFG1", "MGF1"),
-        // RecommendedCurve (underscore-separated forms)
-        ("P_192", "P192"),
-        ("K_163", "K163"),
-        ("B_163", "B163"),
-        ("P_224", "P224"),
-        ("K_233", "K233"),
-        ("B_233", "B233"),
-        ("P_256", "P256"),
-        ("K_283", "K283"),
-        ("B_283", "B283"),
-        ("P_384", "P384"),
-        ("K_409", "K409"),
-        ("B_409", "B409"),
-        ("P_521", "P521"),
-        ("K_571", "K571"),
-        ("B_571", "B571"),
-        // BlockCipherMode
+        // BlockCipherMode: spelling accepted before the KMIP Profiles `X9_102AESKW` (kept
+        // so input stays backward compatible)
         ("X9_102_AESKW", "X9102AESKW"),
         ("X9_102_TDKW", "X9102TDKW"),
         ("X9_102_AKW1", "X9102AKW1"),
         ("X9_102_AKW2", "X9102AKW2"),
         // PaddingMethod
-        ("ANSIX9_23", "ANSI_X923"),
         ("PKCS1v1_5", "PKCS1v15"),
-        // CertificateType
-        ("X_509", "X509"),
         // CertificateAttributes fields: PascalCase serde renames produce
         // lowercase second letter for two-letter abbreviations (e.g. "Cn"),
         // but the Tag enum uses all-caps ("CN"). Add aliases so the
@@ -392,6 +428,7 @@ static REVERSE_TABLE: LazyLock<HashMap<u32, &'static str>> = LazyLock::new(|| {
         k21::ProtectionLevel,
         k21::LinkType,
         k21::NameType,
+        k21::RotateNameType,
         k21::BatchErrorContinuationOption,
         k21::UsageLimitsUnit,
         k21::DerivationMethod,
@@ -406,6 +443,96 @@ static REVERSE_TABLE: LazyLock<HashMap<u32, &'static str>> = LazyLock::new(|| {
 
     map
 });
+
+// ─── Normalized names ────────────────────────────────────────────────────────
+
+/// Server tag name → §5.5.1.1 name, for the tags where they differ. A server name is a `Tag`
+/// name, or a forward-table alias the binary serializer resolves to a tag (the `PascalCase`
+/// `CertificateSubjectCn` of `CertificateAttributes`); either takes the `Tag` enumeration's
+/// normalized name, checked against the KMIP 2.1 Tag table like every other enumeration.
+static NORMALIZED_TAGS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
+    let own_names = k21::Tag::iter().map(|tag| (<&'static str>::from(tag), u32::from(tag)));
+    let aliases = FORWARD_TABLE.iter().map(|(&name, &(code, _))| (name, code));
+    own_names
+        .chain(aliases)
+        .filter_map(|(name, code)| {
+            k21::Tag::from_repr(code)?;
+            lookup_normalized_name("Tag", code)
+                .filter(|normalized| *normalized != name)
+                .map(|normalized| (name, normalized))
+        })
+        .collect()
+});
+
+/// TTLV tag → enumeration value → KMIP Profiles 2.1 §5.5.1.1 name, for the KMIP 2.1
+/// enumerations (KMIP 1.x shares their values).
+static NORMALIZED_TABLE: LazyLock<HashMap<&'static str, HashMap<u32, &'static str>>> =
+    LazyLock::new(|| {
+        let mut map: HashMap<&'static str, HashMap<u32, &'static str>> = HashMap::with_capacity(64);
+        insert_normalized!(
+            map,
+            "AlternativeNameType" => k0::AlternativeNameType,
+            "AsynchronousIndicator" => k0::AsynchronousIndicator,
+            "AttestationType" => k0::AttestationType,
+            "AttributeReference" => k21::Tag,
+            "BatchErrorContinuationOption" => k21::BatchErrorContinuationOption,
+            "BlockCipherMode" => k0::BlockCipherMode,
+            "CertificateRequestType" => k21::CertificateRequestType,
+            "CertificateType" => k0::CertificateType,
+            "ClientRegistrationMethod" => k21::ClientRegistrationMethod,
+            "CredentialType" => k0::CredentialType,
+            "CryptographicAlgorithm" => k21::CryptographicAlgorithm,
+            "DerivationMethod" => k21::DerivationMethod,
+            "DestroyAction" => k0::DestroyAction,
+            "DigitalSignatureAlgorithm" => k21::DigitalSignatureAlgorithm,
+            "DRBGAlgorithm" => k0::DRBGAlgorithm,
+            "EncodingOption" => k21::EncodingOption,
+            "FIPS186Variation" => k0::FIPS186Variation,
+            "HashingAlgorithm" => k0::HashingAlgorithm,
+            "ItemType" => k21::ItemType,
+            "KeyCompressionType" => k21::KeyCompressionType,
+            "KeyFormatType" => k21::KeyFormatType,
+            "KeyRoleType" => k0::KeyRoleType,
+            "KeyValueLocationType" => k0::KeyValueLocationType,
+            "KeyWrapType" => k0::KeyWrapType,
+            "LinkType" => k21::LinkType,
+            "MaskGenerator" => k0::MaskGenerator,
+            "MaskGeneratorHashingAlgorithm" => k0::HashingAlgorithm,
+            "NameType" => k21::NameType,
+            "NISTKeyType" => k21::NistKeyType,
+            "ObjectGroupMember" => k21::ObjectGroupMember,
+            "ObjectType" => k21_obj::ObjectType,
+            "OpaqueDataType" => k21::OpaqueDataType,
+            "Operation" => k21::OperationEnumeration,
+            "PaddingMethod" => k0::PaddingMethod,
+            "PKCS11Function" => k21_ops::PKCS11Function,
+            "PKCS11ReturnCode" => k21_ops::PKCS11ReturnCode,
+            "ProfileName" => k21::ProfileName,
+            "ProtectionLevel" => k21::ProtectionLevel,
+            "QueryFunction" => k21::QueryFunction,
+            "RecommendedCurve" => k21::RecommendedCurve,
+            "ResultReason" => k0::ErrorReason,
+            "ResultStatus" => k0::ResultStatusEnumeration,
+            "RevocationReasonCode" => k0::RevocationReasonCode,
+            "RNGAlgorithm" => k0::RNGAlgorithm,
+            "RNGMode" => k21::RNGMode,
+            "RotateNameType" => k21::RotateNameType,
+            "SecretDataType" => k0::SecretDataType,
+            "ShreddingAlgorithm" => k0::ShreddingAlgorithm,
+            "SplitKeyMethod" => k21::SplitKeyMethod,
+            "State" => k0::State,
+            "Tag" => k21::Tag,
+            "TicketType" => k0::TicketType,
+            "UniqueIdentifier" => k21::UniqueIdentifierEnumeration,
+            "UnwrapMode" => k0::UnwrapMode,
+            "UsageLimitsUnit" => k21::UsageLimitsUnit,
+            "ValidationAuthorityType" => k0::ValidationAuthorityType,
+            "ValidationType" => k0::ValidationType,
+            "ValidityIndicator" => k21::ValidityIndicator,
+            "WrappingMethod" => k21::WrappingMethod,
+        );
+        map
+    });
 
 #[cfg(test)]
 mod tests {
@@ -460,6 +587,8 @@ mod tests {
         assert!(FORWARD_TABLE.get("PKCS_1").is_some());
         assert!(FORWARD_TABLE.get("THREE_DES").is_some());
         assert!(FORWARD_TABLE.get("3DES").is_some());
+        // Pre-#1681 spelling, still accepted next to the normalized `X9_102AESKW`
+        assert_eq!(lookup_enum_code("X9_102_AESKW"), Some((0x0E, "X9102AESKW")));
 
         // k14 cross-version compat
         assert!(lookup_enum_code("THREE_DES").is_some());

@@ -8,7 +8,7 @@
 use actix_web::{App, test as actix_test, web::Data};
 
 #[cfg(not(windows))]
-use crate::config::{ClapConfig, ServerParams};
+use crate::config::{ClapConfig, ServerParams, UnauthenticatedBind};
 use crate::routes::access::get_crypto_officer_status;
 
 #[cfg(not(windows))]
@@ -27,6 +27,8 @@ fn parse(flags: &[&str]) -> ClapConfig {
 const DEFAULT_TOML: &str = r#"vendor_identification = "cosmian"
 default_username = "admin"
 force_default_username = false
+region_role = "leader"
+region_leader_claim_ttl_minutes = 5
 info = false
 hsm_model = ""
 hsm_admin = []
@@ -35,6 +37,8 @@ hsm_password = []
 hsm_instances = []
 auto_rotation_check_interval_secs = 0
 metrics_count_interval_secs = 30
+expiry_alert_check_interval_secs = 86400
+expiry_alert_horizon_days = 30
 keyset_warn_depth = 5
 
 [db]
@@ -54,6 +58,7 @@ socket_server_hostname = "0.0.0.0"
 [http]
 port = 9998
 hostname = "0.0.0.0"
+insecure_allow_unauthenticated = false
 
 [proxy]
 
@@ -96,6 +101,9 @@ aws_xks_enable = false
 [opa]
 opa_mode = "disabled"
 
+[kmip]
+json_spec_names = false
+
 [kmip.allowlists]
 
 [jwks_endpoint]
@@ -111,15 +119,26 @@ vault_pki_mount = ""
 vault_pki_ca_key_label = ""
 vault_token_cache_ttl_secs = 0
 
+[kv]
+kv_enabled = false
+kv_mount = ""
+kv_ttl_check_interval_secs = 30
+
 [audit]
 enabled = false
 channel_capacity = 0
 trusted_proxy_cidrs = []
 failure_mode = "continue"
+fail_closed = false
+max_backlog = 0
 
 [audit.file]
 
 [audit.postgres]
+
+[audit.checkpoint]
+every_events = 1000
+every_seconds = 300
 
 [crl]
 crl_default_validity_days = 7
@@ -139,7 +158,15 @@ est_require_client_cert = true
 
 [scep]
 scep_enabled = false
-scep_allow_renewal_without_challenge = true
+scep_allow_renewal_without_challenge = false
+
+[tsp]
+tsp_enabled = false
+tsp_accuracy_seconds = 1
+tsp_include_tsa_name = true
+
+[cmc]
+cmc_enabled = false
 "#;
 
 #[cfg(not(windows))]
@@ -160,6 +187,7 @@ fn characterization_clap_config_flags_and_redaction() {
         "9999",
         "--hostname",
         "example.org",
+        "--insecure-allow-unauthenticated",
         "--proxy-url",
         "http://p:3128",
         "--proxy-basic-auth-username",
@@ -181,6 +209,7 @@ fn characterization_clap_config_flags_and_redaction() {
     assert!(c.print_default_config);
     assert_eq!(c.http.port, 9999);
     assert_eq!(c.http.hostname, "example.org");
+    assert!(c.http.insecure_allow_unauthenticated);
     assert_eq!(c.socket_server.port, 6000);
     assert!(c.socket_server.start);
     assert_eq!(c.db.database_type.as_deref(), Some("sqlite"));
@@ -201,18 +230,54 @@ fn characterization_clap_config_flags_and_redaction() {
         r#" { config_path: None, print_default_config: true, db: sqlite: /tmp/x.db, clear_database?: false, proxy: Proxy URL: http://p:3128, Basic Auth Username: alice, Basic Auth Password: ***, No Custom Auth Header, No Proxy Exclusion List: ["a.com"], socket server: tls socket: 0.0.0.0:6000, TLS: No TLS config, socket server: tls socket: 0.0.0.0:6000, ui_index_html_folder: "#
     ));
     assert!(debug.contains(
-        r#", KMS http: "http://example.org:9999", KMS public URL: None, workspace: WorkspaceConfig { root_data_path: "./cosmian-kms", tmp_path: "/tmp" }, vendor identification: "cosmian", default username: "admin", force default username: false, google_cse_enable: false, azure_ekm_enable: false, Microsoft Double Key Encryption URL: None"#
+        r#", KMS http: "http://example.org:9999", KMS public URL: None, workspace: WorkspaceConfig { root_data_path: "./cosmian-kms", tmp_path: "/tmp" }, vendor identification: "cosmian", default username: "admin", force default username: false, region_role: Leader, region_id: None, google_cse_enable: false, azure_ekm_enable: false, Microsoft Double Key Encryption URL: None"#
     ));
     let params = ServerParams::try_from(c).unwrap();
+    assert_eq!(params.unauthenticated_bind, UnauthenticatedBind::AllowAny);
     let params_debug = format!("{params:?}");
-    // BASE behavior: `ProxyParams`'s Debug prints the proxy password in clear text.
-    assert!(params_debug.contains(r#"basic_auth_password: Some("s3cr3t-pw")"#));
+    // `ProxyParams`'s Debug redacts the proxy password.
+    assert!(!params_debug.contains(secret));
+    assert!(params_debug.contains(r#"basic_auth_password: Some("[****]")"#));
     assert!(params_debug.starts_with(
-        r#"ServerParams { jwt_svid_auth_enabled: false, default_username: "admin", force_default_username: false, vendor_identification: "cosmian", main_db_params: sqlite: "#
+        r#"ServerParams { jwt_svid_auth_enabled: false, default_username: "admin", force_default_username: false, region_role: Leader, region_id: None, vendor_identification: "cosmian", main_db_params: sqlite: "#
     ));
     assert!(params_debug.contains(
         r#"x.db, clear_db_on_start: false, unwrapped_cache_max_age: 900s, unwrapped_cache_max_size: 1000, unwrapped_cache_max_ttl: None, disable_unwrapped_cache: false, otel_params: OpenTelemetryConfig { otlp_url: None, otlp_allow_insecure: false, enable_metering: false, environment: Some("development") }, kmip_policy_id: None, kmip_algorithm_policy: "no restrictions — all supported algorithms are allowed", socket_server_hostname: "0.0.0.0", socket_server_port: 6000, google_cse_enable: false, aws_xks_params: "not configured", azure_ekm_enable: false, hsm_instances: "no HSM configure"#
     ));
+}
+
+/// Startup config dumps never print proxy, Redis or CSE migration secrets. Values set through
+/// `secret://` are resolved into these same fields before the dumps are logged.
+#[cfg(not(windows))]
+#[test]
+fn startup_config_debug_redacts_secrets() {
+    let secrets = ["url-secret", "pw-secret", "hdr-secret", "migration-secret"];
+    let c = parse(&[
+        "--proxy-url",
+        "http://u:url-secret@p:3128",
+        "--proxy-basic-auth-password",
+        "pw-secret",
+        "--proxy-custom-auth-header",
+        "hdr-secret",
+        "--google-cse-enable",
+        "--google-cse-migration-key",
+        "migration-secret",
+    ]);
+    let clap_debug = format!("{c:#?}");
+    for secret in secrets {
+        assert!(
+            !clap_debug.contains(secret),
+            "{secret} leaked: {clap_debug}"
+        );
+    }
+    assert!(format!("{c:?}").contains(r#"google_cse_migration_key: Some("[****]")"#));
+    let params_debug = format!("{:#?}", ServerParams::try_from(c).unwrap());
+    for secret in secrets {
+        assert!(
+            !params_debug.contains(secret),
+            "{secret} leaked: {params_debug}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -220,7 +285,7 @@ async fn characterization_get_crypto_officer_status_without_role() {
     let kms = crate::tests::test_utils::test_kms().await.unwrap();
     let app = actix_test::init_service(
         App::new()
-            .app_data(Data::new(kms))
+            .app_data(Data::from(kms))
             .service(get_crypto_officer_status),
     )
     .await;

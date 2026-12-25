@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="364" viewBox="0 0 820 364" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Luna client setup: files, client certificate and partition check</title>
+  <desc id="d">The HSM administrator provides the pre-configured files. The operator generates a client certificate with vtl createCert, then runs vtl verify, which contacts the Luna SA appliance over NTLS on TCP port 5656 and lists the slots and partitions.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="58.4" y="16" width="183.2" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="330.2" y="16" width="159.6" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="578.4" y="16" width="183.2" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="150" y1="68" x2="150" y2="344"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="344"/>
+    <line class="life" x1="670" y1="68" x2="670" y2="344"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M150 128H410" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 168L440 168Q446 168 446 174L446 182Q446 188 440 188L410 188" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 248H665" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M665 308H410" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="58.4" y="16" width="183.2" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="58.4" y="16" width="183.2" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="71.4" y="34" width="20" height="20"/>
+    <text class="t" x="99.4" y="48">HSM administrator</text>
+    <rect x="330.2" y="16" width="159.6" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="330.2" y="16" width="159.6" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-terminal" x="343.2" y="34" width="20" height="20"/>
+    <text class="t" x="371.2" y="40">Operator host</text>
+    <text class="s" x="371.2" y="56">Luna Client: vtl</text>
+    <rect x="578.4" y="16" width="183.2" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="578.4" y="16" width="183.2" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="591.4" y="34" width="20" height="20"/>
+    <text class="t" x="619.4" y="48">Luna SA appliance</text>
+    <rect x="665" y="240" width="10" height="76" fill="#eceff1" stroke="#37474f" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="280.0" y="104" text-anchor="middle">Pre-configured files:</text>
+    <text class="lbl" x="280.0" y="120" text-anchor="middle">Chrystoki.conf, server certs, .pid</text>
+    <circle cx="128" cy="128" r="10" fill="#f14611"/>
+    <text class="num" x="128" y="132" text-anchor="middle">1</text>
+    <text class="lbl" x="456" y="172" text-anchor="start">vtl createCert</text>
+    <text class="lbl" x="456" y="188" text-anchor="start">-n &lt;client-name&gt;</text>
+    <circle cx="388" cy="168" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="172" text-anchor="middle">2</text>
+    <text class="lbl" x="537.5" y="224" text-anchor="middle">vtl verify</text>
+    <text class="lbl" x="537.5" y="240" text-anchor="middle">NTLS, TCP port 5656</text>
+    <circle cx="388" cy="248" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="252" text-anchor="middle">3</text>
+    <text class="lbl" x="537.5" y="284" text-anchor="middle">Slots and partitions found</text>
+    <text class="lbl" x="537.5" y="300" text-anchor="middle">(slot, serial, label)</text>
+    <circle cx="687" cy="308" r="10" fill="#f14611"/>
+    <text class="num" x="687" y="312" text-anchor="middle">4</text>
+  </g>
+</svg>

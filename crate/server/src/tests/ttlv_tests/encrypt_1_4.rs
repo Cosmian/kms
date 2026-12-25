@@ -50,7 +50,7 @@ pub(super) fn encrypt(
         request_header: RequestMessageHeader {
             protocol_version: ProtocolVersion {
                 protocol_version_major: protocol_major,
-                protocol_version_minor: 3,
+                protocol_version_minor: 4,
             },
             batch_count: 1,
             ..Default::default()
@@ -67,12 +67,12 @@ pub(super) fn encrypt(
                         cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
                         ..Default::default()
                     }),
-                    data: Some(data.to_vec()),
+                    data: Some(data.to_vec().into()),
                     i_v_counter_nonce: None,
                     correlation_value: None,
                     init_indicator: None,
                     final_indicator: None,
-                    authenticated_encryption_additional_data: aad.map(Vec::from),
+                    authenticated_encryption_additional_data: aad.map(Vec::from).map(Into::into),
                 })),
                 message_extension: None,
             },
@@ -87,7 +87,7 @@ pub(super) fn encrypt(
         response.response_header.protocol_version,
         ProtocolVersion {
             protocol_version_major: protocol_major,
-            protocol_version_minor: 3,
+            protocol_version_minor: 4,
         }
     );
     assert_eq!(response.batch_item.len(), 1);
@@ -109,8 +109,12 @@ pub(super) fn encrypt(
     assert!(response.authenticated_encryption_tag.is_some());
 
     (
-        response.i_v_counter_nonce.clone().unwrap(),
-        response.data.clone().unwrap(),
-        response.authenticated_encryption_tag.clone().unwrap(),
+        response.i_v_counter_nonce.clone().unwrap().to_vec(),
+        response.data.clone().unwrap().to_vec(),
+        response
+            .authenticated_encryption_tag
+            .clone()
+            .unwrap()
+            .to_vec(),
     )
 }

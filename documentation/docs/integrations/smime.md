@@ -4,6 +4,10 @@ S/MIME is a [standard](https://en.wikipedia.org/wiki/S/MIME) for public key encr
 of MIME data.
 It is used to secure email messages and is supported by most email clients and servers.
 
+For OpenPGP keys managed in the KMS, see [OpenPGP keys](gnupg/openpgp.md).
+
+![S/MIME certificates are issued in the KMS and exported to email clients](diagrams/smime_overview.svg)
+
 - [Deploying email encryption with S/MIME](#deploying-email-encryption-with-smime)
     - [Overview of the S/MIME workflow](#overview-of-the-smime-workflow)
         - [Setup (once)](#setup-once)
@@ -41,6 +45,8 @@ To enable S/MIME, a user will go through the following steps:
 - Receive a signed, encrypted, or non-encrypted, email from the recipient and import its certificate
 
 No further actions are required to exchange signed encrypted emails with this recipient.
+
+![S/MIME handshake: exchanging certificates with a recipient](diagrams/smime_handshake.svg)
 
 ## Generating a key pair and a certificate
 

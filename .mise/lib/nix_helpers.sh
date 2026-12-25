@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # .mise/lib/nix_helpers.sh — Nix shell re-entry and build helpers.
 #
-# Replaces the IN_NIX_SHELL guard pattern from nix.sh. When a task requires
+# Replaces the legacy IN_NIX_SHELL guard pattern. When a task requires
 # Nix-provided tools (OpenSSL FIPS, SoftHSM2, etc.), it calls ensure_nix_shell
 # which re-execs the task script inside nix-shell if not already inside one.
 #
@@ -84,7 +84,7 @@ ensure_nix_shell() {
     TEST_GOOGLE_OAUTH_REFRESH_TOKEN GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY \
     CI GITHUB_ACTIONS \
     KMS_XKS_HOST KMS_XKS_URI_PREFIX KMS_XKS_REGION KMS_XKS_SIGV4_ACCESS_KEY_ID KMS_XKS_SIGV4_SECRET_ACCESS_KEY KMS_ADMIN_URL \
-    WITH_WASM WITH_HSM WITH_PYTHON WITH_GO WITH_CURL WITH_XKS WITH_OPENSSH WITH_LUKS WITH_GNUPG_PKCS11; do
+    WITH_WASM WITH_HSM WITH_PYTHON WITH_GO WITH_CURL WITH_XKS WITH_OPENSSH WITH_LUKS WITH_GNUPG_PKCS11 WITH_SOPS WITH_NGINX WITH_STUNNEL WITH_HAPROXY; do
     if [ -n "${!var:-}" ]; then
       export "${var?}"
     fi

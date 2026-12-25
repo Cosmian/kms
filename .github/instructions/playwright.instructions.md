@@ -6,6 +6,8 @@ applyTo: 'ui/tests/e2e/**/*.ts'
 
 # Playwright E2E test rules
 
+Every test set includes positive, negative and edge tests: see `.github/instructions/rust.instructions.md` § Positive, negative and edge tests.
+
 ## Selectors
 
 - **Always** use `data-testid` selectors: `page.getByTestId('feature-action')`.
@@ -17,8 +19,8 @@ applyTo: 'ui/tests/e2e/**/*.ts'
 Ant Design Select renders options in a portal (outside the component DOM). Use the helpers from `ui/tests/e2e/helpers.ts`:
 
 ```typescript
-import { selectAntOption } from './helpers';
-await selectAntOption(page, 'testid-of-select', 'Option Label');
+import { selectOption } from './helpers';
+await selectOption(page, 'testid-of-select', 'Option Label');
 ```
 
 ## FIPS mode handling

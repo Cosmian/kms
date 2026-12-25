@@ -3,8 +3,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(feature = "non-fips")]
-use cosmian_kms_client::kmip_2_1::requests::create_pqc_key_pair_request;
 use cosmian_kms_client::{
     KmsClient,
     cosmian_kmip::kmip_0::kmip_types::{
@@ -21,11 +19,12 @@ use cosmian_kms_client::{
             RecommendedCurve, UniqueIdentifier,
         },
         requests::{
-            build_revoke_key_request, create_ec_key_pair_request, create_rsa_key_pair_request,
-            symmetric_key_create_request,
+            EcKeyUsage, build_revoke_key_request, create_ec_key_pair_request,
+            create_pqc_key_pair_request, create_rsa_key_pair_request, symmetric_key_create_request,
         },
     },
 };
+use cosmian_kms_crypto::crypto::is_fips_build;
 use tokio::runtime::Runtime;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -115,7 +114,7 @@ pub(super) fn run_warmup(rt: &Runtime, client: &KmsClient, warmup_secs: u64) -> 
         let enc_req = Encrypt {
             unique_identifier: Some(key_id.clone()),
             cryptographic_parameters: Some(params.clone()),
-            data: Some(data.clone()),
+            data: Some(data.clone().into()),
             ..Default::default()
         };
         drop(rt.block_on(client.encrypt(enc_req)));
@@ -212,7 +211,7 @@ pub(super) fn rsa_oaep_params() -> CryptographicParameters {
 /// hash/MGF1 variant from `hashing_algorithm`, so both are separate
 /// HSM-delegated operations worth benchmarking individually. Not gated by
 /// `non-fips`: confirmed supported by the oracle unconditionally (see
-/// `test_data/vectors/hsm/resident_rsa2048_encrypt_oaep_sha1`).
+/// `test_vectors/hsm/resident_rsa2048_encrypt_oaep_sha1`).
 pub(super) fn rsa_oaep_sha1_params() -> CryptographicParameters {
     CryptographicParameters {
         cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
@@ -224,9 +223,9 @@ pub(super) fn rsa_oaep_sha1_params() -> CryptographicParameters {
 
 /// RSA PKCS#1 v1.5 encrypt (`CryptoAlgorithm::RsaPkcsV15` on the HSM oracle).
 /// Not gated by `non-fips` like the software `rsa_pkcs15_params()` below: the
-/// HSM oracle exposes `CKM_RSA_PKCS` encrypt unconditionally (see
-/// `test_data/vectors/hsm/resident_rsa2048_encrypt_pkcs1v15`), independent of
-/// the software crypto module's own FIPS restriction on this legacy padding.
+/// HSM oracle exposes `CKM_RSA_PKCS` encrypt in a non-FIPS build (see
+/// `test_vectors/hsm/resident_rsa2048_encrypt_pkcs1v15`). A FIPS server
+/// refuses it, so the HSM benchmarks skip it when built without `non-fips`.
 pub(super) fn hsm_rsa_pkcs1v15_encrypt_params() -> CryptographicParameters {
     CryptographicParameters {
         cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
@@ -235,11 +234,28 @@ pub(super) fn hsm_rsa_pkcs1v15_encrypt_params() -> CryptographicParameters {
     }
 }
 
+/// RSA encrypt variants benchmarked against an HSM, as `(label, parameters)`.
+///
+/// A FIPS build keeps only RSA-OAEP-SHA256: the FIPS HSM support check refuses both
+/// RSA-OAEP-SHA1 and RSA PKCS#1 v1.5 (NIST SP 800-131A r2), so benchmarking them would time a
+/// rejection rather than an encryption.
+pub(super) fn hsm_rsa_encrypt_variants() -> Vec<(&'static str, CryptographicParameters)> {
+    let fips = is_fips_build();
+    [
+        ("rsa-oaep", rsa_oaep_params()),
+        ("rsa-oaep-sha1", rsa_oaep_sha1_params()),
+        ("rsa-pkcs1v15", hsm_rsa_pkcs1v15_encrypt_params()),
+    ]
+    .into_iter()
+    .filter(|(label, _)| !fips || *label == "rsa-oaep")
+    .collect()
+}
+
 /// RSA PKCS#1 v1.5 sign, hash-and-sign in one HSM call
 /// (`SigningAlgorithm::Sha1WithRsa`/`Sha256WithRsa`/`Sha384WithRsa`/
 /// `Sha512WithRsa` on the oracle, selected via the explicit
 /// `DigitalSignatureAlgorithm::SHA*WithRSAEncryption`, non-digested input —
-/// see `test_data/vectors/hsm/resident_rsa2048_sign_sha{1,256,384,512}`).
+/// see `test_vectors/hsm/resident_rsa2048_sign_sha{1,256,384,512}`).
 /// Not gated by `non-fips`: confirmed supported unconditionally by the oracle.
 pub(super) fn hsm_rsa_pkcs1v15_sign_params(
     dsa: DigitalSignatureAlgorithm,
@@ -461,6 +477,7 @@ pub(super) fn try_create_ec_kp(
                 Some(uid),
                 ["bench"],
                 curve,
+                EcKeyUsage::SignAndKeyAgreement,
                 false,
                 None,
             )
@@ -491,6 +508,7 @@ pub(super) fn try_create_ec_kp_no_fips(
             Some(uid),
             ["bench"],
             curve,
+            EcKeyUsage::SignAndKeyAgreement,
             false,
             None,
         )
@@ -503,7 +521,6 @@ pub(super) fn try_create_ec_kp_no_fips(
     })
 }
 
-#[cfg(feature = "non-fips")]
 pub(super) fn try_create_pqc_kp(
     rt: &Runtime,
     client: &KmsClient,
@@ -641,10 +658,10 @@ pub(super) fn try_create_hsm_rsa_kp(
 
 /// Create an HSM-resident EC/EdDSA key pair for the given curve. Key
 /// generation happens on the HSM itself via `HsmKeypairAlgorithm::EC` (NIST
-/// curves) or `HsmKeypairAlgorithm::Ed25519`/`Ed448` (non-FIPS only).
+/// curves) or `HsmKeypairAlgorithm::Ed25519`/`Ed448`.
 ///
-/// Curve support on the HSM oracle: P-224/256/384/521 (FIPS), Ed25519/Ed448
-/// (non-FIPS). Note: as of this writing, Ed25519/Ed448 keys can be created on
+/// Curve support on the HSM oracle: P-224/256/384/521 , Ed25519/Ed448
+/// (all FIPS). Note: as of this writing, Ed25519/Ed448 keys can be created on
 /// the HSM but `Sign` against them fails on `SoftHSM2` (`CKR_MECHANISM_INVALID`)
 /// — this helper is still useful for HSM key-*creation* timing, but callers
 /// must not use its output for HSM sign benchmarks.
@@ -664,6 +681,7 @@ pub(super) fn try_create_hsm_ec_kp(
             Some(uid.clone()),
             ["bench"],
             curve,
+            EcKeyUsage::SignAndKeyAgreement,
             true, // sensitive: HSMs (e.g. Luna) may refuse extractable private keys
             None,
         ) {
@@ -695,3 +713,30 @@ pub(super) fn try_create_hsm_ec_kp(
 // =============================================================================
 // ENCRYPT BENCHMARKS
 // =============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(not(feature = "non-fips"))]
+    const EXPECTED_LABELS: [&str; 1] = ["rsa-oaep"];
+    #[cfg(feature = "non-fips")]
+    const EXPECTED_LABELS: [&str; 3] = ["rsa-oaep", "rsa-oaep-sha1", "rsa-pkcs1v15"];
+
+    #[test]
+    fn hsm_rsa_encrypt_variants_follow_build_mode() {
+        let variants = hsm_rsa_encrypt_variants();
+        let labels: Vec<_> = variants.iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, EXPECTED_LABELS);
+        if is_fips_build() {
+            for (label, params) in &variants {
+                assert_eq!(params.padding_method, Some(PaddingMethod::OAEP), "{label}");
+                assert_eq!(
+                    params.hashing_algorithm,
+                    Some(HashingAlgorithm::SHA256),
+                    "{label}"
+                );
+            }
+        }
+    }
+}

@@ -37,9 +37,7 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             kmip_attributes::Attributes,
             kmip_objects::{Object, ObjectType},
-            kmip_types::{
-                CryptographicAlgorithm, RandomNumberGenerator, UniqueIdentifier, UsageLimitsUnit,
-            },
+            kmip_types::{CryptographicAlgorithm, RandomNumberGenerator, UniqueIdentifier},
         },
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
@@ -51,17 +49,26 @@ use crate::{
     core::{
         KMS,
         operations::{
-            algorithm_policy::enforce_kmip_algorithm_policy_for_retrieved_key, digest::digest,
+            algorithm_policy::enforce_kmip_algorithm_policy_for_retrieved_key,
+            digest::digest,
+            disable_key::{disabled_error, ensure_enabled},
+            rekey::versioned_update_op,
         },
+        otel_metrics::outcome_label,
+        retrieve_object_utils::ensure_not_reserved_for_tsa,
         uid_utils::{
-            KeysetVersion, ObjectHandle, as_keyset_ref, resolve_keyset_to_single_uid, resolve_uids,
-            walk_keyset_chain,
+            KeysetVersion, ObjectHandle, as_keyset_ref, parse_keyset_identifier,
+            resolve_keyset_to_single_uid, resolve_uids, walk_keyset_chain,
         },
+        wrapping::transported_hsm_key,
     },
     error::KmsError,
     middlewares::UserId,
     result::{KResult, KResultHelper},
 };
+
+/// Attempts made to reserve usage limits against concurrent updates of the same key.
+const USAGE_LIMITS_MAX_ATTEMPTS: usize = 8;
 
 // ─── Key lifecycle initialization ─────────────────────────────────────────────
 
@@ -185,6 +192,19 @@ pub(crate) trait CryptoOpSpec {
         KeysetMode::SingleLatest
     }
 
+    /// Refuse a request that cannot be run by walking a keyset ([`KeysetMode::TryEach`]):
+    /// the walk keeps the first key that succeeds, so the operation must fail with a wrong
+    /// key. Default: every request may walk.
+    fn check_keyset_walk(_owm: &ObjectWithMetadata, _request: &Self::Request) -> KResult<()> {
+        Ok(())
+    }
+
+    /// `true` when `response` means "not this key" without being an error (a verification
+    /// answering `Invalid`): a keyset walk then tries the next, older key.
+    fn is_wrong_key(_response: &Self::Response) -> bool {
+        false
+    }
+
     /// Compute the data length for `UsageLimits` enforcement.
     ///
     /// The meaning varies per operation:
@@ -193,6 +213,15 @@ pub(crate) trait CryptoOpSpec {
     /// - Sign/SignatureVerify: max(data, `digested_data`) length
     /// - MAC/MACVerify: data length
     fn usage_data_len(request: &Self::Request) -> usize;
+
+    /// Number of AES-GCM invocations with a server-generated IV that this request makes with the
+    /// key `owm`, which is already unwrapped. NIST SP 800-38D §8.3 caps them at 2^32 per key; the
+    /// server refuses more.
+    ///
+    /// Default: 0 - override for the operations that encrypt with AES-GCM.
+    fn gcm_invocations(_owm: &ObjectWithMetadata, _request: &Self::Request) -> u64 {
+        0
+    }
 
     /// Key states accepted by this operation.
     ///
@@ -251,7 +280,28 @@ pub(crate) trait CryptoOpSpec {
         request: &Self::Request,
         uid: &str,
         prefix: &str,
-    ) -> impl std::future::Future<Output = KResult<Self::Response>> + Send;
+    ) -> impl Future<Output = KResult<Self::Response>> + Send;
+
+    /// Execute the operation via a crypto oracle on the resolved object `owm`, so that its
+    /// stored attributes can complete the request.
+    fn execute_oracle_with_object(
+        kms: &KMS,
+        request: &Self::Request,
+        owm: &ObjectWithMetadata,
+        prefix: &str,
+    ) -> impl Future<Output = KResult<Self::Response>> + Send {
+        Self::execute_oracle(kms, request, owm.id(), prefix)
+    }
+
+    /// Execute one oracle member of a keyset walk without unauthenticated default fallbacks.
+    fn execute_oracle_for_keyset(
+        kms: &KMS,
+        request: &Self::Request,
+        owm: &ObjectWithMetadata,
+        prefix: &str,
+    ) -> impl Future<Output = KResult<Self::Response>> + Send {
+        Self::execute_oracle_with_object(kms, request, owm, prefix)
+    }
 }
 
 /// Every `CryptoOpSpec` implementor automatically satisfies `KeySelectionSpec`.
@@ -288,6 +338,7 @@ fn ineligibility_reason(operation: KmipOperation, owm: &ObjectWithMetadata) -> O
         ],
         KmipOperation::Sign => &[ObjectType::PrivateKey, ObjectType::PGPKey],
         KmipOperation::SignatureVerify => &[
+            ObjectType::Certificate,
             ObjectType::PublicKey,
             ObjectType::PrivateKey,
             ObjectType::PGPKey,
@@ -307,7 +358,11 @@ fn ineligibility_reason(operation: KmipOperation, owm: &ObjectWithMetadata) -> O
 /// Result of key resolution for a cryptographic operation.
 enum ResolvedKey {
     /// Key lives on an external crypto oracle (HSM / external key store).
-    Oracle { uid: String, prefix: String },
+    Oracle {
+        uid: String,
+        prefix: String,
+        owm: Arc<ObjectWithMetadata>,
+    },
     /// Key is in the local database: selected, Active, lifecycle-validated.
     /// NOT yet unwrapped — `perform_crypto_operation` handles unwrapping.
     Local(Arc<ObjectWithMetadata>),
@@ -388,6 +443,8 @@ impl KMS {
         let mut wrong_state: Option<(String, State)> = None;
         // The caller is authorized on these keys, so telling why one is unusable leaks nothing.
         let mut ineligible: Option<(String, ErrorReason)> = None;
+        // Same reasoning for a key an administrator disabled (reversible kill-switch).
+        let mut disabled: Option<String> = None;
 
         for candidate in candidates {
             let owm = candidate.borrow();
@@ -419,7 +476,13 @@ impl KMS {
                 continue;
             }
 
-            // 2. State filter
+            // 2. Administrative disable: refused whatever the operation or state.
+            if owm.is_disabled() {
+                disabled.get_or_insert_with(|| owm.id().to_owned());
+                continue;
+            }
+
+            // 3. State filter
             let effective = owm.effective_state();
             if !Spec::accepted_states().contains(&effective) {
                 // Track live-but-wrong-state for a useful error message.
@@ -430,7 +493,7 @@ impl KMS {
                 continue;
             }
 
-            // 3. Eligibility (object type + usage mask)
+            // 4. Eligibility (object type + usage mask)
             if !Spec::is_key_eligible(owm, self.vendor_id()) {
                 if let Some(reason) = ineligibility_reason(Spec::KMIP_OP, owm) {
                     ineligible.get_or_insert_with(|| (owm.id().to_owned(), reason));
@@ -438,7 +501,7 @@ impl KMS {
                 continue;
             }
 
-            // 4. Extra validation (hard error on failure — not skipped)
+            // 5. Extra validation (hard error on failure — not skipped)
             extra_validation(owm)?;
 
             eligible.push(candidate);
@@ -454,6 +517,8 @@ impl KMS {
                     "{}: user {user} does not have permission to use key: {uid_display}",
                     Spec::OP_NAME,
                 ))
+            } else if let Some(uid) = disabled {
+                disabled_error(&uid)
             } else if let Some((uid, state)) = wrong_state {
                 KmsError::Kmip21Error(
                     ErrorReason::Wrong_Key_Lifecycle_State,
@@ -511,16 +576,9 @@ impl KMS {
             .resolve_key_for_operation::<Op>(unique_identifier, user)
             .await?
         {
-            ResolvedKey::Oracle { uid, prefix } => {
-                let result = Op::execute_oracle(self, &request, &uid, &prefix).await?;
-                if let Some(ref metrics) = self.metrics {
-                    let model = crate::core::uid_utils::hsm_model_from_prefix(
-                        &self.params.hsm_instances,
-                        &prefix,
-                    );
-                    metrics.record_hsm_operation(Op::OP_NAME, model);
-                }
-                Ok(result)
+            ResolvedKey::Oracle { uid, prefix, owm } => {
+                self.execute_oracle_recorded::<Op>(&request, &uid, &owm, &prefix, false, user)
+                    .await
             }
             ResolvedKey::Local(owm) => {
                 self.execute_local_with_limits::<Op>(&owm, &request, user)
@@ -551,80 +609,91 @@ impl KMS {
         // Algorithm policy enforcement only inspects `KeyBlock`/`Attributes` metadata
         // (algorithm, length, curve), which is identical whether the key is wrapped or
         // not, so it can run once on `owm`, before any unwrapping takes place.
+        ensure_not_reserved_for_tsa(self, owm, Op::KMIP_OP).await?;
         enforce_kmip_algorithm_policy_for_retrieved_key(&self.params, Op::OP_NAME, owm.id(), owm)?;
         owm.enforce_usage_limits(data_len)?;
 
-        // Fast path: a non-wrapped key with no usage limits — by far the most
-        // common crypto request (e.g. a plain symmetric key served from the
-        // object cache). There is nothing to unwrap, so no plaintext key material
-        // ever needs to leave `owm`, and `decrement_usage_limits` would be a
-        // no-op. Operate directly on the cached `owm`, skipping both the
-        // ~800-byte deep clone and the persistence round-trip.
-        //
-        // COSMIAN-2026-015 does not apply here: the key is not wrapped, so nothing
-        // is unwrapped and no key material is ever written back to storage.
-        if !owm.object().is_wrapped() && owm.attributes().usage_limits.is_none() {
-            return Op::execute_local(self, owm, request, user);
-        }
-
-        // Slow path: the key is wrapped and/or carries usage limits, so a clone is
-        // required.
-        //
-        // - Wrapped keys: unwrapping mutates the object, replacing the wrapped key
-        //   material with plaintext. `decrement_usage_limits` below persists
-        //   `owm.object()` back to the database, so unwrapping `owm` directly would
-        //   leak the plaintext key to storage (COSMIAN-2026-015). Only the
-        //   disposable `local_owm` clone may ever hold plaintext key material --
-        //   `owm` must remain wrapped for persistence.
-        // - Usage limits: `local_owm.attributes_mut()` holds the decremented
-        //   counter, while the still-wrapped `owm.object()` is persisted alongside
-        //   it -- no second clone needed (COSMIAN-2026-015).
-        let (mut local_owm, _is_wrapped) = if owm.object().is_wrapped() {
-            let unwrapped = Box::pin(self.get_unwrapped(owm.id(), owm.object(), user))
+        // Unwrapping replaces the wrapped key material with plaintext: only the disposable
+        // `unwrapped` copy may ever hold it. `owm` must remain wrapped, as it is what the
+        // usage-limit reservation persists (COSMIAN-2026-015). A non-wrapped key is used in
+        // place, without the ~800-byte deep clone.
+        let unwrapped = if owm.object().is_wrapped() {
+            let object = Box::pin(self.get_unwrapped(owm.id(), owm.object(), user))
                 .await
-                .with_context(|| {
-                    format!(
-                        "{}: the key: {}, cannot be unwrapped.",
+                .map_err(|e| match e {
+                    // A deliberate refusal (hsm-bound key, distribution KEK) keeps its KMIP
+                    // reason instead of becoming a generic server error.
+                    KmsError::NotSupported(_) => e,
+                    e => KmsError::ServerError(format!(
+                        "{}: the key: {}, cannot be unwrapped.: {e}",
                         Op::OP_NAME,
                         owm.id()
-                    )
+                    )),
                 })?;
-            let local_owm = ObjectWithMetadata::new(
+            Some(ObjectWithMetadata::new(
                 owm.id().to_owned(),
-                unwrapped,
+                object,
                 owm.owner(),
                 owm.state(),
                 owm.attributes().clone(),
                 owm.domain().to_owned(),
-            );
-            (Some(local_owm), true)
+            ))
         } else {
-            (None, false)
+            None
         };
+        let key = unwrapped.as_ref().unwrap_or(owm);
 
-        let res = if let Some(local) = &local_owm {
-            Op::execute_local(self, local, request, user)?
-        } else {
-            Op::execute_local(self, owm, request, user)?
-        };
-
-        // Persist usage limits: `owm.object()` is still wrapped, avoiding
-        // plaintext leakage; decremented counter is computed on attributes.
-        if let Some(local) = &mut local_owm {
-            self.decrement_usage_limits(
-                owm.id(),
-                owm.object(),
-                local.attributes_mut(),
-                Op::OP_NAME,
-                data_len,
-            )
-            .await?;
-        } else {
-            let mut attrs = owm.attributes().clone();
-            self.decrement_usage_limits(owm.id(), owm.object(), &mut attrs, Op::OP_NAME, data_len)
+        // Reserved before the operation: a failure afterwards wastes invocations, it never lets
+        // one be used twice. Classified on the unwrapped key: the cipher needs its key bytes.
+        let gcm_invocations = Op::gcm_invocations(key, request);
+        if gcm_invocations > 0 {
+            self.database
+                .reserve_gcm_invocations(owm.id(), gcm_invocations)
                 .await?;
         }
-        Ok(res)
+
+        // Reserved before the operation, atomically: concurrent requests can never overrun the
+        // budget, a failure afterwards wastes units. The still-wrapped stored object is what
+        // gets persisted (COSMIAN-2026-015).
+        if owm.attributes().usage_limits.is_some() {
+            self.reserve_usage_limits(owm, user, Op::OP_NAME, data_len)
+                .await?;
+        }
+        Op::execute_local(self, key, request, user)
+    }
+
+    /// Run the operation on the HSM / crypto oracle owning `prefix` and count it in the
+    /// HSM metrics. With `hsm_transport_key`, Encrypt and Decrypt with a sensitive HSM AES
+    /// key run locally on the copy of the key that the HSM wrapped for the KMS.
+    async fn execute_oracle_recorded<Op: CryptoOpSpec>(
+        &self,
+        request: &Op::Request,
+        uid: &str,
+        owm: &ObjectWithMetadata,
+        prefix: &str,
+        keyset_member: bool,
+        user: &UserId,
+    ) -> KResult<Op::Response> {
+        // The AES-GCM invocation cap of a transported key is counted in the default database
+        // under the HSM uid (`Database::reserve_gcm_invocations`); the HSM keeps no usage limits.
+        if matches!(Op::KMIP_OP, KmipOperation::Encrypt | KmipOperation::Decrypt)
+            && let Some(local) = transported_hsm_key(self, uid, owm, prefix).await?
+        {
+            return self
+                .execute_local_with_limits::<Op>(&local, request, user)
+                .await;
+        }
+        let result = if keyset_member {
+            Op::execute_oracle_for_keyset(self, request, owm, prefix).await
+        } else {
+            Op::execute_oracle_with_object(self, request, owm, prefix).await
+        };
+        if let Some(metrics) = &self.metrics {
+            let model =
+                crate::core::uid_utils::hsm_model_from_prefix(&self.params.hsm_instances, prefix);
+            metrics.record_hsm_operation(Op::OP_NAME, model, outcome_label(&result));
+        }
+        result
     }
 
     /// Try each key in a keyset chain (newest→oldest) until one succeeds.
@@ -639,6 +708,8 @@ impl KMS {
         user: &UserId,
     ) -> KResult<Op::Response> {
         let mut last_err: Option<KmsError> = None;
+        // First (newest) member's `Invalid` verdict, returned when no member verifies.
+        let mut invalid: Option<Op::Response> = None;
 
         for (depth, uid) in chain.iter().enumerate() {
             let Some(owm) = self.database.retrieve_object_arc(uid).await? else {
@@ -660,8 +731,17 @@ impl KMS {
                 continue;
             }
 
-            // Eligibility check
-            if !Op::is_key_eligible(&owm, self.vendor_id()) {
+            // A disabled member is never used; keep the reason in case no other member works.
+            if owm.is_disabled() {
+                last_err = Some(disabled_error(owm.id()));
+                continue;
+            }
+
+            // Eligibility check. Like on the standard oracle path, HSM members skip it: their
+            // usage mask is derived from the key type, not read from the token, and the HSM
+            // enforces key usage itself.
+            let hsm = ObjectHandle::from(uid.as_str());
+            if !hsm.is_hsm() && !Op::is_key_eligible(&owm, self.vendor_id()) {
                 continue;
             }
 
@@ -670,10 +750,31 @@ impl KMS {
                 continue;
             }
 
-            match self
-                .execute_local_with_limits::<Op>(&owm, request, user)
+            ensure_not_reserved_for_tsa(self, &owm, Op::KMIP_OP).await?;
+            Op::check_keyset_walk(&owm, request)?;
+
+            let result = if let ObjectHandle::Hsm { prefix, .. } = hsm {
+                // Same algorithm policy as for the local path (metadata only).
+                async {
+                    enforce_kmip_algorithm_policy_for_retrieved_key(
+                        &self.params,
+                        Op::OP_NAME,
+                        owm.id(),
+                        &owm,
+                    )?;
+                    self.execute_oracle_recorded::<Op>(request, uid, &owm, prefix, true, user)
+                        .await
+                }
                 .await
-            {
+            } else {
+                self.execute_local_with_limits::<Op>(&owm, request, user)
+                    .await
+            };
+            match result {
+                // A verification with the wrong generation answers `Invalid`: try older ones.
+                Ok(response) if Op::is_wrong_key(&response) => {
+                    invalid.get_or_insert(response);
+                }
                 Ok(response) => {
                     let depth_u32 = u32::try_from(depth).unwrap_or(u32::MAX);
                     let warn_threshold = self.params.keyset_warn_depth;
@@ -701,6 +802,9 @@ impl KMS {
             }
         }
 
+        if let Some(response) = invalid {
+            return Ok(response);
+        }
         Err(last_err.unwrap_or_else(|| {
             KmsError::Kmip21Error(
                 ErrorReason::Item_Not_Found,
@@ -783,53 +887,63 @@ impl KMS {
             .any(|p| *p == operation || *p == KmipOperation::Get))
     }
 
-    /// Decrement and persist `UsageLimits` after a successful cryptographic operation.
-    ///
-    /// For `Byte`-based limits, `data_len` bytes are subtracted from the remaining total.
-    /// For `Object`, `Block`, and `Operation` units, one unit is consumed.
-    ///
-    /// Persistence is skipped when no usage limits are set on the key,
-    /// avoiding unnecessary row-level lock contention on the hot path.
-    /// Decrement the `UsageLimits` counter on `attributes` and persist the original
-    /// `object` together with the updated attributes to the database.
-    ///
-    /// The `object` and `attributes` are split so the caller can pass the
-    /// original (still-wrapped) key material alongside the decremented
-    /// attributes from a disposable clone — this avoids a full second clone
-    /// just for persistence (COSMIAN-2026-015).
-    async fn decrement_usage_limits(
+    /// Consume `data_len` from the key's Usage Limits before the operation runs. The update is
+    /// conditional on the stored version, so concurrent requests can never overrun the budget.
+    /// The stored (still wrapped) object is persisted, never an unwrapped copy (COSMIAN-2026-015).
+    async fn reserve_usage_limits(
         &self,
-        id: &str,
-        object: &Object,
-        attributes: &mut Attributes,
+        owm: &ObjectWithMetadata,
+        user: &UserId,
         op_name: &str,
         data_len: usize,
     ) -> KResult<()> {
-        let mut decremented = false;
-        if let Some(ul) = attributes.usage_limits.as_mut() {
-            match ul.usage_limits_unit {
-                UsageLimitsUnit::Byte => {
-                    let consumed = i64::try_from(data_len).unwrap_or(i64::MAX);
-                    ul.usage_limits_total = (ul.usage_limits_total - consumed).max(0);
-                    decremented = true;
+        let mut fresh: Option<Arc<ObjectWithMetadata>> = None;
+        for _ in 0..USAGE_LIMITS_MAX_ATTEMPTS {
+            // `Database::atomic` invalidates the cache on `Conflict`, so a re-read is fresh.
+            let current: &ObjectWithMetadata = fresh.as_deref().unwrap_or(owm);
+            // The conflict may come from a concurrent disable: re-check the fresh copy.
+            ensure_enabled(current)?;
+            current.enforce_usage_limits(data_len)?;
+            // The limit may have been deleted concurrently.
+            let Some(mut limits) = current.attributes().usage_limits.clone() else {
+                return Ok(());
+            };
+            limits.consume(data_len);
+            let mut attributes = current.attributes().clone();
+            attributes.usage_limits = Some(limits.clone());
+            // Get and Export return the key-block copy inside the object: keep both in step.
+            // A wrapped object has no readable key-block attributes and stays untouched.
+            let mut object = current.object().clone();
+            if let Ok(object_attributes) = object.attributes_mut() {
+                object_attributes.usage_limits = Some(limits);
+            }
+            let op = versioned_update_op(current, object, attributes);
+            match self
+                .database
+                .atomic(user, &[op])
+                .await
+                .map_err(KmsError::from)
+            {
+                Ok(_) => return Ok(()),
+                Err(KmsError::Conflict(_)) => {
+                    fresh = Some(
+                        self.database
+                            .retrieve_object_arc(owm.id())
+                            .await?
+                            .ok_or_else(|| KmsError::ItemNotFound(owm.id().to_owned()))?,
+                    );
                 }
-                UsageLimitsUnit::Object => {
-                    ul.usage_limits_total = (ul.usage_limits_total - 1).max(0);
-                    decremented = true;
+                Err(e) => {
+                    return Err(KmsError::ServerError(format!(
+                        "{op_name}: failed to persist updated usage limits: {e}"
+                    )));
                 }
             }
         }
-        if decremented {
-            self.database
-                .update_object(id, object, attributes, None)
-                .await
-                .map_err(|e| {
-                    KmsError::ServerError(format!(
-                        "{op_name}: failed to persist updated usage limits: {e}"
-                    ))
-                })?;
-        }
-        Ok(())
+        Err(KmsError::Conflict(format!(
+            "{op_name}: the usage limits of {} changed concurrently, retry the request",
+            owm.id()
+        )))
     }
 
     /// Collect the single eligible crypto-oracle UID for a cryptographic operation.
@@ -912,9 +1026,21 @@ impl KMS {
                 not_found()
             });
         }
+        ensure_enabled(&owm)?;
         owm.check_process_window()?;
         // KMIP §4.57: enforce state requirements for keyset-addressed keys
-        let effective = owm.effective_state();
+        let mut effective = owm.effective_state();
+        // PKCS#11 has no KMIP state. Validate the live head, including for cached bare-name
+        // resolutions: another KMS node can have rotated it since it entered the cache.
+        if effective == State::Active
+            && !Op::accepted_states().contains(&State::Deactivated)
+            && ObjectHandle::from(uid).is_hsm()
+            && !self
+                .hsm_protection_key_is_latest(&owm, unique_identifier, user)
+                .await?
+        {
+            effective = State::Deactivated;
+        }
         if !Op::accepted_states().contains(&effective) {
             return Err(KmsError::Kmip21Error(
                 ErrorReason::Wrong_Key_Lifecycle_State,
@@ -926,6 +1052,51 @@ impl KMS {
             ));
         }
         Ok(owm)
+    }
+
+    /// Check the live HSM keyset, not cached attributes that can predate enrollment.
+    async fn hsm_protection_key_is_latest(
+        &self,
+        owm: &ObjectWithMetadata,
+        requested: &UniqueIdentifier,
+        user: &UserId,
+    ) -> KResult<bool> {
+        // A generated public-key id is `base@N_pk`, not `base_pk@N`.
+        let (private_uid, public_suffix) = owm
+            .id()
+            .strip_suffix("_pk")
+            .map_or_else(|| (owm.id(), ""), |id| (id, "_pk"));
+        let parsed = ObjectHandle::from(private_uid).hsm_parts()?;
+        let fallback_name = format!("{}{public_suffix}", parsed.full_base_uid());
+        let name = owm
+            .attributes()
+            .rotate_name
+            .as_ref()
+            .and_then(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::value).unwrap_or(fallback_name.as_str());
+        let members = self
+            .database
+            .find_by_rotate_name_uncached(name, None, user)
+            .await?;
+        let Some((_, current)) = members.iter().find(|(id, _)| id == owm.id()) else {
+            // A genuinely unenrolled, unversioned key has no keyset yet.
+            if members.is_empty()
+                && owm.attributes().rotate_name.is_none()
+                && requested.as_str().is_some_and(|id| !id.contains('@'))
+            {
+                return Ok(true);
+            }
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Item_Not_Found,
+                format!(
+                    "HSM key '{}' is absent from its live keyset '{name}'",
+                    owm.id()
+                ),
+            ));
+        };
+        let generation = current.rotate_generation.unwrap_or(parsed.generation);
+        Ok(!members
+            .iter()
+            .any(|(_, attrs)| attrs.rotate_generation.unwrap_or(0) > generation))
     }
 
     /// Resolve the key for a cryptographic operation using the [`CryptoOpSpec`] trait.
@@ -947,30 +1118,19 @@ impl KMS {
             .context("The unique identifier must be a string")?;
         let object_handle = ObjectHandle::from(uid_str);
 
-        // ── Fast-path for explicit HSM generation UIDs ───────────────────────────
-        // Only skip keyset resolution for HSM UIDs with an explicit `@N` generation
-        // suffix (e.g., `hsm::5::my-key@1`). Bare HSM UIDs (without `@`) are keyset
-        // names that need rotation resolution: Encrypt/Sign→latest, Decrypt/Verify→chain-walk.
-        if let ObjectHandle::Hsm { prefix, .. } = &object_handle
+        // ── Single member: explicit HSM generation or keyset reference ───────────
+        // An HSM UID with an explicit `@N` generation suffix, N >= 1 (e.g. `hsm::5::my-key@1`)
+        // is a direct handle on that generation. Bare HSM UIDs and `@latest`/`@first`/`@0`
+        // are keyset names that need rotation resolution: Encrypt/Sign→latest,
+        // Decrypt/Verify→chain-walk. Both end up checked as keyset members, so a retired
+        // generation is refused for protection operations however it is addressed.
+        let explicit_hsm_generation = object_handle.is_hsm()
             && uid_str.contains('@')
-        {
-            // Explicit generation handle: skip keyset resolution, go direct to oracle
-            if self
-                .is_user_authorized_with_get_wildcard(uid_str, user, Op::KMIP_OP)
-                .await?
-            {
-                return Ok(ResolvedKey::Oracle {
-                    uid: uid_str.to_owned(),
-                    prefix: prefix.to_string(),
-                });
-            }
-            // Authorization check failed; fall through to standard error handling below
-        }
-        // Bare HSM UID (no `@`): fall through to keyset resolution for rotation handling
-
-        // ── Keyset detection ─────────────────────────────────────────────────────
-        if let Some(keyset_ref) = as_keyset_ref(object_handle) {
-            let single_uid = match (&keyset_ref.version, Op::keyset_mode()) {
+            && parse_keyset_identifier(uid_str).is_none();
+        let single_uid = if explicit_hsm_generation {
+            Some(uid_str.to_owned())
+        } else if let Some(keyset_ref) = as_keyset_ref(object_handle) {
+            match (&keyset_ref.version, Op::keyset_mode()) {
                 (KeysetVersion::Bare, KeysetMode::TryEach) => {
                     let chain = walk_keyset_chain(&keyset_ref.name, self, user).await?;
                     if !chain.is_empty() {
@@ -979,15 +1139,32 @@ impl KMS {
                     None
                 }
                 _ => resolve_keyset_to_single_uid(&keyset_ref, self, user).await?,
-            };
-            if let Some(uid) = single_uid {
-                return Ok(ResolvedKey::Local(
-                    self.load_keyset_member::<Op>(&uid, unique_identifier, user)
-                        .await?,
-                ));
             }
-            // Not a keyset → fall through to normal UID resolution
+        } else {
+            None
+        };
+        if let Some(uid) = single_uid {
+            let owm = self
+                .load_keyset_member::<Op>(&uid, unique_identifier, user)
+                .await?;
+            // The HSM key material never leaves the token: run on the HSM, under the
+            // same algorithm policy as the local path.
+            if let ObjectHandle::Hsm { prefix, .. } = ObjectHandle::from(uid.as_str()) {
+                enforce_kmip_algorithm_policy_for_retrieved_key(
+                    &self.params,
+                    Op::OP_NAME,
+                    owm.id(),
+                    &owm,
+                )?;
+                return Ok(ResolvedKey::Oracle {
+                    uid: uid.clone(),
+                    prefix: prefix.to_owned(),
+                    owm,
+                });
+            }
+            return Ok(ResolvedKey::Local(owm));
         }
+        // Not a keyset → fall through to normal UID resolution
 
         // ── Standard UID / tag resolution ────────────────────────────────────────
         let uids = resolve_uids(object_handle, self)
@@ -999,7 +1176,16 @@ impl KMS {
             .select_eligible_oracle_uid(Op::KMIP_OP, Op::OP_NAME, &uids, unique_identifier, user)
             .await?
         {
-            return Ok(ResolvedKey::Oracle { uid, prefix });
+            let owm = self
+                .load_keyset_member::<Op>(&uid, unique_identifier, user)
+                .await?;
+            enforce_kmip_algorithm_policy_for_retrieved_key(
+                &self.params,
+                Op::OP_NAME,
+                owm.id(),
+                &owm,
+            )?;
+            return Ok(ResolvedKey::Oracle { uid, prefix, owm });
         }
 
         // Phase 2 — Standard database path: fetch candidates, filter, enforce uniqueness.
@@ -1047,7 +1233,6 @@ mod tests {
         cosmian_kms_interfaces::ObjectWithMetadata,
     };
     use time::Duration;
-    use zeroize::Zeroizing;
 
     use super::ObjectLifecycleExt;
     use crate::result::KResult;
@@ -1057,7 +1242,7 @@ mod tests {
             key_block: KeyBlock {
                 key_format_type: KeyFormatType::Raw,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(Zeroizing::new(vec![1, 2, 3, 4])),
+                    key_material: KeyMaterial::ByteString(vec![1, 2, 3, 4].into()),
                     attributes: Some(Box::new(Attributes::default())),
                 }),
                 key_compression_type: None,

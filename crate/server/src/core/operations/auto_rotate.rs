@@ -36,14 +36,14 @@ const WARNING_THRESHOLDS_DAYS: [i64; 3] = [1, 7, 30];
 /// Rotate all keys that are past their scheduled rotation time.
 ///
 /// Queries the database for Active keys whose `rotate_interval` has elapsed
-/// since their last rotation (or `initial_date + rotate_offset` for first rotation),
+/// since their last rotation (or since `initial_date` for the first rotation),
 /// then issues a `ReKey` or `ReKeyKeyPair` on behalf of the key owner.
 ///
 /// Each key is rotated independently: a failure on one key never blocks the others.
 /// A key whose rotation fails with `Conflict` (modified concurrently) is skipped without a metric;
 /// if it is still due, the next check rotates it.
-/// HSM-resident keys (UID prefix `hsm::`) are skipped — the KMS cannot generate
-/// key material inside an HSM.
+/// HSM-resident keys (UID prefix `hsm::`) are rotated on the HSM: AES keys via
+/// `C_GenerateKey`, key pairs via `C_GenerateKeyPair`; the scheduler acts as the HSM admin.
 ///
 /// # Metrics
 ///
@@ -86,21 +86,15 @@ pub(crate) async fn run_auto_rotation(kms: &KMS) {
 /// Attempt to rotate a single key, returning `Ok(())` on success.
 ///
 /// After a successful rotation the replacement key inherits the original key's
-/// rotation policy (`rotate_automatic = true`, `rotate_interval = old_interval`)
+/// rotation policy (`rotate_automatic = true`, `rotate_interval`, `rotate_offset`)
 /// so that auto-rotation continues indefinitely — matching the behaviour of
 /// AWS KMS, Azure Key Vault, and GCP Cloud KMS.
 ///
 /// Errors are also logged as `warn!` here so the caller loop can continue.
 async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> KResult<()> {
     let uid = handle.as_str();
-    // HSM keys: the KMS cannot generate new key material inside an HSM
-    if handle.is_hsm() {
-        debug!("[auto-rotate] Skipping HSM key {uid}");
-        return Ok(());
-    }
-
     // Retrieve the object to determine its type, algorithm, and rotation policy.
-    // We capture `old_interval` here so the replacement can be re-armed after rotation.
+    // We capture the policy here so the replacement can be re-armed after rotation.
     let owm = match kms.database.retrieve_object_arc(uid).await {
         Ok(Some(owm)) => owm,
         Ok(None) => {
@@ -120,14 +114,30 @@ async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> 
         .map_or_else(|| "unknown".to_owned(), |a| format!("{a:?}"));
 
     // Capture the rotation policy before dispatching so we can re-arm the replacement.
-    let old_interval = owm.attributes().rotate_interval.filter(|&i| i > 0);
+    // The HSM re-key re-stamps CKA_START_DATE/CKA_END_DATE on the replacement itself;
+    // HsmStore::update_object cannot persist a re-armed policy.
+    let old_policy = if handle.is_hsm() {
+        None
+    } else {
+        owm.attributes()
+            .rotate_interval
+            .filter(|&i| i > 0)
+            .map(|interval| (interval, owm.attributes().rotate_offset))
+    };
+
+    // The Rotate Offset is the Offset of the re-key (KMIP 2.1 §4.54): the replacement's
+    // Activation Date is now + Offset and, when the old key has an Activation Date, its other
+    // dates shift by as much (Tables 298/303/308). Without a Rotate Offset (0), a chain never
+    // inherits an elapsed Deactivation Date. HSM re-keys refuse an Offset: they stamp their
+    // own dates.
+    let offset = (!handle.is_hsm()).then(|| owm.attributes().rotate_offset.unwrap_or(0));
 
     // Dispatch to the appropriate KMIP rotation operation and return the new key's UID.
     let new_uid_result: KResult<String> = match object_type {
         ObjectType::SymmetricKey => {
             let request = ReKey {
                 unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
-                offset: None,
+                offset,
                 attributes: None,
                 protection_storage_masks: None,
             };
@@ -138,6 +148,7 @@ async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> 
         ObjectType::PrivateKey => {
             let request = ReKeyKeyPair {
                 private_key_unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+                offset,
                 ..ReKeyKeyPair::default()
             };
             Box::pin(rekey_keypair(kms, request, owner))
@@ -147,12 +158,8 @@ async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> 
         ObjectType::Certificate => {
             let request = ReCertify {
                 unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
-                certificate_request_unique_identifier: None,
-                offset: None,
-                attributes: None,
-                certificate_request_type: None,
-                certificate_request_value: None,
-                protection_storage_masks: None,
+                offset,
+                ..Default::default()
             };
             Box::pin(recertify(kms, request, owner))
                 .await
@@ -175,7 +182,7 @@ async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> 
         }
     };
 
-    finish_rotation(kms, uid, owner, &algorithm, old_interval, new_uid_result).await
+    finish_rotation(kms, uid, owner, &algorithm, old_policy, new_uid_result).await
 }
 
 /// Log and count the outcome of a rotation, re-arming the replacement on success.
@@ -184,7 +191,7 @@ async fn finish_rotation(
     uid: &str,
     owner: &UserId,
     algorithm: &str,
-    old_interval: Option<i64>,
+    old_policy: Option<(i64, Option<i64>)>,
     new_uid_result: KResult<String>,
 ) -> KResult<()> {
     // The rotation commits against the key's version as read, so a concurrent write makes it
@@ -209,9 +216,9 @@ async fn finish_rotation(
             // `set_rotation_metadata_from` zeroes `rotate_interval` to prevent
             // accidental double-rotation on manual rekeys; the scheduler is
             // responsible for re-arming its own replacements.
-            if let Some(interval) = old_interval
+            if let Some((interval, offset)) = old_policy
                 && let Err(e) =
-                    rearm_rotation_policy(kms, ObjectHandle::from(new_uid), interval).await
+                    rearm_rotation_policy(kms, ObjectHandle::from(new_uid), interval, offset).await
             {
                 warn!(
                     "[auto-rotate] Failed to re-arm rotation policy on replacement {new_uid}: {e}"
@@ -231,10 +238,17 @@ async fn finish_rotation(
 
 /// Re-arm the rotation policy on a replacement key after a successful auto-rotation.
 ///
-/// `set_rotation_metadata_from` intentionally zeroes `rotate_interval` on manual rekeys so
-/// the user must opt back in. For auto-rotation, the scheduler re-arms the replacement here,
-/// preserving perpetual rotation — matching AWS KMS, Azure Key Vault, and GCP Cloud KMS.
-async fn rearm_rotation_policy(kms: &KMS, handle: ObjectHandle<'_>, interval: i64) -> KResult<()> {
+/// `set_rotation_metadata_from` intentionally zeroes `rotate_interval` and clears
+/// `rotate_offset` on manual rekeys so the user must opt back in. For auto-rotation, the
+/// scheduler re-arms the replacement here, preserving perpetual rotation — matching AWS KMS,
+/// Azure Key Vault, and GCP Cloud KMS. The Rotate Offset is kept: it is the Offset of every
+/// automatic re-key of the chain (KMIP 2.1 §4.54).
+async fn rearm_rotation_policy(
+    kms: &KMS,
+    handle: ObjectHandle<'_>,
+    interval: i64,
+    offset: Option<i64>,
+) -> KResult<()> {
     let new_uid = handle.as_str();
     let owm = match kms.database.retrieve_object(new_uid).await {
         Ok(Some(owm)) => owm,
@@ -253,6 +267,7 @@ async fn rearm_rotation_policy(kms: &KMS, handle: ObjectHandle<'_>, interval: i6
     let (_id, object, mut new_attrs) = owm.into_parts();
     new_attrs.rotate_automatic = Some(true);
     new_attrs.rotate_interval = Some(interval);
+    new_attrs.rotate_offset = offset;
 
     kms.database
         .update_object(new_uid, &object, &new_attrs, None)
@@ -273,8 +288,6 @@ async fn rearm_rotation_policy(kms: &KMS, handle: ObjectHandle<'_>, interval: i6
 /// old UID is deactivated and disappears from future query results, so stale
 /// entries never cause problems.  On server restart the map is empty; at most one
 /// extra warning fires per key per restart, which is harmless.
-///
-/// Full notification delivery (SMTP, webhook) is wired in a follow-up PR.
 pub(crate) async fn dispatch_renewal_warnings(kms: &KMS, warned: &mut HashMap<String, i64>) {
     let now = time::OffsetDateTime::now_utc();
     let max_horizon = WARNING_THRESHOLDS_DAYS.iter().copied().max().unwrap_or(30);
@@ -290,11 +303,6 @@ pub(crate) async fn dispatch_renewal_warnings(kms: &KMS, warned: &mut HashMap<St
     };
 
     for (uid, owner) in &approaching {
-        // HSM keys are excluded from auto-rotation, skip warnings too
-        if ObjectHandle::from(uid).is_hsm() {
-            continue;
-        }
-
         let Ok(Some(owm)) = kms.database.retrieve_object_arc(uid).await else {
             continue;
         };
@@ -342,7 +350,8 @@ pub(crate) async fn dispatch_renewal_warnings(kms: &KMS, warned: &mut HashMap<St
 
 /// Compute the number of whole days until the next scheduled rotation for a key.
 ///
-/// Returns `None` if the rotation schedule cannot be determined (no interval, no anchor date).
+/// Returns `None` if the rotation schedule cannot be determined (no interval, no anchor date)
+/// or the schedule leaves the supported date range.
 /// Returns a negative number if the deadline has already passed.
 fn days_until_next_rotation(
     attrs: &cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_attributes::Attributes,
@@ -352,11 +361,9 @@ fn days_until_next_rotation(
     let interval = time::Duration::seconds(interval_secs);
 
     let next_rotation = if let Some(last_rotate) = attrs.rotate_date {
-        last_rotate + interval
+        last_rotate.checked_add(interval)?
     } else {
-        let initial = attrs.initial_date?;
-        let offset = time::Duration::seconds(attrs.rotate_offset.unwrap_or(0));
-        initial + offset + interval
+        attrs.initial_date?.checked_add(interval)?
     };
 
     Some((next_rotation - now).whole_days())
@@ -372,12 +379,12 @@ mod tests {
 
     use cosmian_kms_server_database::reexport::{
         cosmian_kmip::{
-            kmip_0::kmip_types::State,
+            kmip_0::kmip_types::{ErrorReason, State},
             kmip_2_1::{
                 kmip_attributes::{Attribute, Attributes},
                 kmip_operations::SetAttribute,
                 kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
-                requests::create_symmetric_key_kmip_object,
+                requests::{create_symmetric_key_kmip_object, symmetric_key_create_request},
             },
         },
         cosmian_kms_crypto::crypto::KmsRng,
@@ -473,19 +480,20 @@ mod tests {
         );
     }
 
-    /// Key with `rotate_offset` shifts the first deadline.
+    /// `rotate_offset` is the re-key Offset (KMIP 2.1 §4.54), not a delay: the first deadline
+    /// is `initial_date + rotate_interval` (§4.51).
     #[test]
-    fn test_rotate_offset_applied() {
+    fn test_rotate_offset_does_not_delay_the_deadline() {
         let now = now();
         let attrs = Attributes {
-            rotate_interval: Some(10 * 86_400),                // 10 days
-            rotate_offset: Some(5 * 86_400),                   // 5-day delay before first rotation
-            initial_date: Some(now - time::Duration::days(6)), // 6 days ago
+            rotate_interval: Some(10 * 86_400),
+            rotate_offset: Some(5 * 86_400),
+            initial_date: Some(now - time::Duration::days(6)),
             ..Default::default()
         };
-        // next = initial + offset + interval = -6 + 5 + 10 = +9 days from now
+        // next = initial + interval = -6 + 10 = +4 days from now
         let days = days_until_next_rotation(&attrs, now).expect("should have a schedule");
-        assert_eq!(days, 9, "offset applied: 9 days remaining, got {days}");
+        assert_eq!(days, 4, "offset ignored: 4 days remaining, got {days}");
     }
 
     /// Key with no `rotate_interval` → `None` (no rotation schedule).
@@ -532,6 +540,172 @@ mod tests {
             days_until_next_rotation(&attrs, now).is_none(),
             "no anchor dates should return None"
         );
+    }
+
+    /// A schedule outside the date range has no next rotation instead of panicking.
+    #[test]
+    fn test_out_of_range_schedule_returns_none() {
+        let now = now();
+        let attrs = Attributes {
+            rotate_interval: Some(i64::MAX),
+            rotate_date: Some(now),
+            ..Default::default()
+        };
+        assert!(days_until_next_rotation(&attrs, now).is_none(), "{attrs:?}");
+    }
+
+    /// Rotation values are KMIP Intervals (0..=`u32::MAX` seconds): larger or negative values
+    /// are refused on write.
+    #[tokio::test]
+    async fn test_set_attribute_rejects_out_of_range_rotation_values() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("rotation_bounds_test@example.com");
+        let uid = uuid::Uuid::new_v4().to_string();
+        kms.database
+            .create(
+                Some(uid.clone()),
+                &owner,
+                &make_aes256_key(),
+                &Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    state: Some(State::Active),
+                    ..Default::default()
+                },
+                &HashSet::new(),
+                "",
+            )
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?;
+
+        for rejected in [
+            Attribute::RotateInterval(i64::MAX),
+            Attribute::RotateOffset(-1),
+        ] {
+            let res = Box::pin(set_attribute(
+                &kms,
+                SetAttribute {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                    new_attribute: rejected.clone(),
+                },
+                &owner,
+            ))
+            .await;
+            assert!(
+                matches!(
+                    res,
+                    Err(crate::error::KmsError::Kmip21Error(
+                        ErrorReason::Invalid_Attribute_Value,
+                        _
+                    ))
+                ),
+                "{rejected:?}: {res:?}"
+            );
+        }
+
+        Box::pin(set_attribute(
+            &kms,
+            SetAttribute {
+                unique_identifier: Some(UniqueIdentifier::TextString(uid)),
+                new_attribute: Attribute::RotateInterval(i64::from(u32::MAX)),
+            },
+            &owner,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Create refuses Interval attributes (KMIP 2.1 §10.1.2) outside 0..=`u32::MAX` seconds:
+    /// they could not be returned on the TTLV wire as an `Interval`.
+    #[tokio::test]
+    async fn test_create_rejects_out_of_range_interval_values() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("interval_bounds_test@example.com");
+        for set in [
+            |a: &mut Attributes| a.rotate_interval = Some(-1),
+            |a: &mut Attributes| a.rotate_offset = Some(i64::from(u32::MAX) + 1),
+            |a: &mut Attributes| a.protection_period = Some(-1),
+        ] {
+            let mut request = symmetric_key_create_request(
+                kms.vendor_id(),
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                Vec::<String>::new(),
+                false,
+                None,
+            )?;
+            set(&mut request.attributes);
+            let res = Box::pin(kms.create(request, &owner)).await;
+            assert!(
+                matches!(
+                    res,
+                    Err(crate::error::KmsError::Kmip21Error(
+                        ErrorReason::Invalid_Attribute_Value,
+                        _
+                    ))
+                ),
+                "{res:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// Out-of-range schedules and offsets stored before the write-side bound used to panic the
+    /// scheduler on every tick; the schedule is skipped and the offset fails the re-key.
+    #[tokio::test]
+    async fn test_auto_rotation_survives_out_of_range_schedule() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("out_of_range_schedule_test@example.com");
+        let now = time::OffsetDateTime::now_utc();
+
+        let mut uids = Vec::new();
+        for schedule in [
+            Attributes {
+                rotate_interval: Some(i64::MAX),
+                initial_date: Some(now - time::Duration::hours(1)),
+                ..Default::default()
+            },
+            Attributes {
+                rotate_interval: Some(3600),
+                rotate_offset: Some(i64::MAX),
+                initial_date: Some(now - time::Duration::hours(2)),
+                ..Default::default()
+            },
+        ] {
+            let uid = uuid::Uuid::new_v4().to_string();
+            // `database.create` bypasses the write-side validation, like a pre-bound stored value.
+            kms.database
+                .create(
+                    Some(uid.clone()),
+                    &owner,
+                    &make_aes256_key(),
+                    &Attributes {
+                        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                        state: Some(State::Active),
+                        rotate_automatic: Some(true),
+                        ..schedule
+                    },
+                    &HashSet::new(),
+                    "",
+                )
+                .await
+                .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?;
+            uids.push(uid);
+        }
+
+        run_auto_rotation(&kms).await;
+        dispatch_renewal_warnings(&kms, &mut std::collections::HashMap::new()).await;
+
+        for uid in uids {
+            let owm = kms
+                .database
+                .retrieve_object_arc(&uid)
+                .await
+                .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?
+                .expect("key must still exist");
+            assert_eq!(owm.state(), State::Active, "{uid} must not be rotated");
+        }
+        Ok(())
     }
 
     // ── Integration: run_auto_rotation dispatches ReKey for due symmetric key ─
@@ -644,7 +818,7 @@ mod tests {
 
             let owm = kms
                 .database
-                .retrieve_object_arc(&hsm_uid)
+                .retrieve_object(&hsm_uid)
                 .await
                 .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?
                 .expect("HSM key must still exist");
@@ -660,7 +834,6 @@ mod tests {
 
         Ok(())
     }
-
     /// Verify that a key whose owner only set `RotateInterval` (without `RotateAutomatic`)
     /// is still picked up and rotated by the scheduler.
     ///
@@ -788,9 +961,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=initial-date-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -866,9 +1039,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=policy-at-creation-test",
-                )?),
+                )?)),
                 rotate_automatic: Some(true),
                 rotate_interval: Some(3600), // 1 hour
                 ..Attributes::default()
@@ -928,9 +1101,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=auto-rotate-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -1192,9 +1365,9 @@ mod tests {
                 cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                 cryptographic_length: Some(2048),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=keypair-rotation-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -1324,9 +1497,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=keyset-uid-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -1345,7 +1518,7 @@ mod tests {
             .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?
             .expect("certificate must exist after Certify");
         let mut attrs = owm.attributes().clone();
-        attrs.rotate_name = Some(cert_id.clone()); // keyset name = cert UID (gen 0 invariant)
+        attrs.rotate_name = Some(cert_id.clone().into()); // keyset name = cert UID (gen 0 invariant)
         attrs.rotate_automatic = Some(true);
         attrs.rotate_interval = Some(3600); // 1 hour
         attrs.initial_date = Some(now - time::Duration::hours(2)); // overdue
@@ -1393,7 +1566,10 @@ mod tests {
             .expect("gen-1 cert must exist");
         let gen1_attrs = gen1_owm.attributes();
         assert_eq!(
-            gen1_attrs.rotate_name.as_deref(),
+            gen1_attrs
+                .rotate_name
+                .as_ref()
+                .and_then(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::value),
             Some(cert_id.as_str()),
             "gen-1 cert must inherit rotate_name"
         );
@@ -1439,9 +1615,9 @@ mod tests {
                     ..CryptographicDomainParameters::default()
                 }),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=elapsed-lifecycle-test",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()
@@ -1543,12 +1719,7 @@ mod tests {
                 .recertify(
                     ReCertify {
                         unique_identifier: Some(UniqueIdentifier::TextString(cert_id.clone())),
-                        certificate_request_unique_identifier: None,
-                        offset: None,
-                        attributes: None,
-                        certificate_request_type: None,
-                        certificate_request_value: None,
-                        protection_storage_masks: None,
+                        ..Default::default()
                     },
                     &owner,
                 )
@@ -1596,6 +1767,399 @@ mod tests {
             !due.iter().any(|(uid, _)| uid == &cert_id),
             "the renewed certificate must leave the rotation schedule"
         );
+        Ok(())
+    }
+
+    // ── Renewal chains: every generation is dated from its own rotation ───────
+    //
+    // Time is simulated by backdating the stored dates (`age`) before each tick; the re-key
+    // paths stamp the real clock, so the tests assert on dates relative to the test start.
+
+    /// Create an AES key rotating every hour (`edit` adjusts the attributes) and return its UID.
+    async fn create_rotating_aes(
+        kms: &crate::core::KMS,
+        owner: &UserId,
+        state: State,
+        edit: impl FnOnce(&mut Attributes),
+    ) -> KResult<String> {
+        let uid = uuid::Uuid::new_v4().to_string();
+        let mut attributes = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            state: Some(state),
+            rotate_automatic: Some(true),
+            rotate_interval: Some(3600),
+            ..Default::default()
+        };
+        edit(&mut attributes);
+        kms.database
+            .create(
+                Some(uid.clone()),
+                owner,
+                &make_aes256_key(),
+                &attributes,
+                &HashSet::new(),
+                "",
+            )
+            .await?;
+        Ok(uid)
+    }
+
+    /// Edit the stored attributes of `uid`; the state column is left untouched.
+    async fn rewrite(
+        kms: &crate::core::KMS,
+        uid: &str,
+        edit: impl FnOnce(&mut Attributes),
+    ) -> KResult<()> {
+        let owm = kms
+            .database
+            .retrieve_object(uid)
+            .await?
+            .expect("key must exist");
+        let mut attributes = owm.attributes().clone();
+        edit(&mut attributes);
+        kms.database
+            .update_object(uid, owm.object(), &attributes, None)
+            .await?;
+        Ok(())
+    }
+
+    /// Make `hours` pass for `uid`: shift every stored date back by that much.
+    async fn age(kms: &crate::core::KMS, uid: &str, hours: i64) -> KResult<()> {
+        let shift = time::Duration::hours(hours);
+        rewrite(kms, uid, |attributes| {
+            for date in [
+                &mut attributes.initial_date,
+                &mut attributes.rotate_date,
+                &mut attributes.activation_date,
+                &mut attributes.deactivation_date,
+            ] {
+                *date = date.map(|d| d - shift);
+            }
+        })
+        .await
+    }
+
+    /// Assert that `uid` was rotated (it is Deactivated) and return its replacement's UID.
+    async fn replacement_of(kms: &crate::core::KMS, uid: &str) -> KResult<String> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::LinkType;
+
+        let old = kms
+            .database
+            .retrieve_object(uid)
+            .await?
+            .expect("rotated key must still exist");
+        assert_eq!(old.state(), State::Deactivated, "{uid} must be rotated");
+        Ok(old
+            .attributes()
+            .get_link(LinkType::ReplacementObjectLink)
+            .expect("rotated key must link its replacement")
+            .to_string())
+    }
+
+    /// The auto-rotated chain keeps rotating generation after generation: each replacement is
+    /// Active, re-armed, linked back, and not rotated again by an immediate second tick.
+    #[tokio::test]
+    async fn test_auto_rotation_chain_renews_over_several_cycles() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::LinkType;
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("auto_rotate_chain@example.com");
+        let started = now();
+        let mut head = create_rotating_aes(&kms, &owner, State::Active, |attributes| {
+            attributes.initial_date = Some(started - time::Duration::hours(2));
+        })
+        .await?;
+
+        for cycle in 1..=3 {
+            run_auto_rotation(&kms).await;
+            let next = replacement_of(&kms, &head).await?;
+
+            let new = kms
+                .database
+                .retrieve_object(&next)
+                .await?
+                .expect("successor");
+            assert_eq!(new.state(), State::Active, "cycle {cycle}");
+            assert_eq!(
+                new.attributes().rotate_automatic,
+                Some(true),
+                "cycle {cycle}"
+            );
+            assert_eq!(
+                new.attributes().rotate_interval,
+                Some(3600),
+                "cycle {cycle}"
+            );
+            assert_eq!(
+                new.attributes()
+                    .get_link(LinkType::ReplacedObjectLink)
+                    .map(|link| link.to_string()),
+                Some(head.clone()),
+                "cycle {cycle}"
+            );
+
+            // Just rotated: the next tick must leave the new head alone.
+            run_auto_rotation(&kms).await;
+            let again = kms
+                .database
+                .retrieve_object(&next)
+                .await?
+                .expect("successor");
+            assert_eq!(again.state(), State::Active, "cycle {cycle}: rotated twice");
+
+            age(&kms, &next, 2).await?;
+            head = next;
+        }
+        let last = kms.database.retrieve_object(&head).await?.expect("head");
+        assert_eq!(last.state(), State::Active);
+        Ok(())
+    }
+
+    /// A replacement is dated from the rotation (KMIP 2.1 Re-key with Offset 0): it activates
+    /// now and keeps the window between the old Activation and Deactivation Dates, instead of
+    /// inheriting the previous generation's dates.
+    #[tokio::test]
+    async fn test_auto_rotation_dates_replacement_from_now() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("auto_rotate_dates@example.com");
+        let started = now();
+        let window = time::Duration::minutes(150);
+        let mut head = create_rotating_aes(&kms, &owner, State::Active, |attributes| {
+            attributes.initial_date = Some(started - time::Duration::hours(2));
+            attributes.activation_date = Some(started - time::Duration::hours(2));
+            attributes.deactivation_date = Some(started + time::Duration::minutes(30));
+        })
+        .await?;
+
+        for cycle in 1..=2 {
+            run_auto_rotation(&kms).await;
+            let next = replacement_of(&kms, &head).await?;
+
+            let new = kms
+                .database
+                .retrieve_object(&next)
+                .await?
+                .expect("successor");
+            assert_eq!(new.state(), State::Active, "cycle {cycle}");
+            let activation = new.attributes().activation_date.expect("Activation Date");
+            let deactivation = new
+                .attributes()
+                .deactivation_date
+                .expect("Deactivation Date");
+            assert!(
+                activation >= started - time::Duration::seconds(1),
+                "cycle {cycle}: activation {activation} predates the rotation"
+            );
+            assert!(
+                (deactivation - activation - window).abs() < time::Duration::seconds(2),
+                "cycle {cycle}: window {} instead of {window}",
+                deactivation - activation
+            );
+            assert!(deactivation > now(), "cycle {cycle}: born past its end");
+
+            age(&kms, &next, 2).await?;
+            head = next;
+        }
+        Ok(())
+    }
+
+    /// The Rotate Offset is the Offset of every automatic re-key (KMIP 2.1 §4.54): each
+    /// replacement activates that long after its rotation, is Pre-Active until then, and keeps
+    /// the Rotate Offset for the next generation.
+    #[tokio::test]
+    async fn test_auto_rotation_uses_rotate_offset_as_rekey_offset() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("auto_rotate_offset@example.com");
+        let started = now();
+        let offset = time::Duration::minutes(30);
+        let mut head = create_rotating_aes(&kms, &owner, State::Active, |attributes| {
+            attributes.initial_date = Some(started - time::Duration::hours(2));
+            attributes.rotate_offset = Some(offset.whole_seconds());
+        })
+        .await?;
+
+        for cycle in 1..=2 {
+            run_auto_rotation(&kms).await;
+            let next = replacement_of(&kms, &head).await?;
+
+            let new = kms
+                .database
+                .retrieve_object(&next)
+                .await?
+                .expect("successor");
+            assert_eq!(new.state(), State::PreActive, "cycle {cycle}");
+            let activation = new.attributes().activation_date.expect("Activation Date");
+            assert!(
+                (activation - started - offset).abs() < time::Duration::seconds(5),
+                "cycle {cycle}: activation {activation} is not rotation + {offset}"
+            );
+            assert_eq!(
+                new.attributes().rotate_offset,
+                Some(offset.whole_seconds()),
+                "cycle {cycle}: the Rotate Offset must reach the next generation"
+            );
+            assert_eq!(
+                new.attributes().rotate_interval,
+                Some(3600),
+                "cycle {cycle}"
+            );
+
+            // Time passes: the Activation Date is reached and the generation is due again.
+            age(&kms, &next, 2).await?;
+            head = next;
+        }
+        Ok(())
+    }
+
+    /// Without an Activation Date there is no window to shift: the replacement activates now
+    /// and keeps the Deactivation Date as is (`Attributes::for_replacement`).
+    #[tokio::test]
+    async fn test_auto_rotation_without_activation_date_keeps_deactivation_date() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("auto_rotate_no_activation@example.com");
+        let started = now();
+        let deactivation = started + time::Duration::hours(1);
+        let uid = create_rotating_aes(&kms, &owner, State::Active, |attributes| {
+            attributes.initial_date = Some(started - time::Duration::hours(2));
+            attributes.deactivation_date = Some(deactivation);
+        })
+        .await?;
+
+        run_auto_rotation(&kms).await;
+
+        let next = replacement_of(&kms, &uid).await?;
+        let new = kms
+            .database
+            .retrieve_object(&next)
+            .await?
+            .expect("successor");
+        let activation = new.attributes().activation_date.expect("Activation Date");
+        assert!(activation >= started - time::Duration::seconds(1));
+        let kept = new
+            .attributes()
+            .deactivation_date
+            .expect("Deactivation Date");
+        assert!((kept - deactivation).abs() < time::Duration::seconds(2));
+        Ok(())
+    }
+
+    /// A Pre-Active key (stored state, Activation Date ahead) joins the schedule once its
+    /// Activation Date has passed, without anyone having to use it first.
+    #[tokio::test]
+    async fn test_auto_rotation_activates_due_pre_active_key() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::LinkType;
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("auto_rotate_pre_active@example.com");
+        let started = now();
+        let uid = create_rotating_aes(&kms, &owner, State::PreActive, |attributes| {
+            attributes.initial_date = Some(started - time::Duration::hours(2));
+            attributes.activation_date = Some(started + time::Duration::hours(1));
+        })
+        .await?;
+
+        // Activation Date ahead: the interval elapsed, but the key is not yet in service.
+        run_auto_rotation(&kms).await;
+        let untouched = kms.database.retrieve_object(&uid).await?.expect("key");
+        assert_eq!(untouched.state(), State::PreActive);
+        assert!(
+            untouched
+                .attributes()
+                .get_link(LinkType::ReplacementObjectLink)
+                .is_none()
+        );
+
+        // The Activation Date passes; the stored state is still Pre-Active.
+        age(&kms, &uid, 2).await?;
+        run_auto_rotation(&kms).await;
+        let next = replacement_of(&kms, &uid).await?;
+        let new = kms
+            .database
+            .retrieve_object(&next)
+            .await?
+            .expect("successor");
+        assert_eq!(new.state(), State::Active);
+        Ok(())
+    }
+
+    /// A key pair created by `CreateKeyPair` and armed on its private key keeps rotating:
+    /// each new private key is Active, re-armed and linked to its public key.
+    #[tokio::test]
+    async fn test_auto_rotation_key_pair_chain_renews() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            extra::tagging::VENDOR_ID_COSMIAN,
+            kmip_types::{LinkType, RecommendedCurve},
+            requests::{EcKeyUsage, create_ec_key_pair_request},
+        };
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("auto_rotate_key_pair_chain@example.com");
+        let request = create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            Vec::<String>::new(),
+            RecommendedCurve::P256,
+            EcKeyUsage::Sign,
+            false,
+            None,
+        )?;
+        let mut head = kms
+            .create_key_pair(request, &owner)
+            .await?
+            .private_key_unique_identifier
+            .to_string();
+        let started = now();
+        rewrite(&kms, &head, |attributes| {
+            attributes.rotate_automatic = Some(true);
+            attributes.rotate_interval = Some(3600);
+            attributes.initial_date = Some(started - time::Duration::hours(2));
+        })
+        .await?;
+
+        for cycle in 1..=2 {
+            run_auto_rotation(&kms).await;
+            let next = replacement_of(&kms, &head).await?;
+
+            let new = kms
+                .database
+                .retrieve_object(&next)
+                .await?
+                .expect("private key");
+            assert_eq!(new.state(), State::Active, "cycle {cycle}");
+            assert_eq!(
+                new.attributes().rotate_automatic,
+                Some(true),
+                "cycle {cycle}"
+            );
+            assert_eq!(
+                new.attributes().rotate_interval,
+                Some(3600),
+                "cycle {cycle}"
+            );
+            let public = new
+                .attributes()
+                .get_link(LinkType::PublicKeyLink)
+                .expect("the new private key must link its public key")
+                .to_string();
+            let public = kms
+                .database
+                .retrieve_object(&public)
+                .await?
+                .expect("public key");
+            assert_eq!(public.state(), State::Active, "cycle {cycle}");
+
+            // Just rotated: not rotated again by the next tick.
+            run_auto_rotation(&kms).await;
+            let again = kms
+                .database
+                .retrieve_object(&next)
+                .await?
+                .expect("private key");
+            assert_eq!(again.state(), State::Active, "cycle {cycle}: rotated twice");
+
+            age(&kms, &next, 2).await?;
+            head = next;
+        }
         Ok(())
     }
 }

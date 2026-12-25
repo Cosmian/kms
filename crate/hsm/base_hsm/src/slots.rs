@@ -2,6 +2,7 @@ use std::{
     num::NonZeroUsize,
     ptr,
     sync::{Arc, Mutex, OnceLock},
+    time::Duration,
 };
 
 use cosmian_logger::{debug, warn};
@@ -9,7 +10,8 @@ use lru::LruCache;
 use pkcs11_sys::{
     CK_FLAGS, CK_MECHANISM_INFO, CK_MECHANISM_TYPE, CK_OBJECT_HANDLE, CK_SESSION_HANDLE,
     CK_SLOT_ID, CK_ULONG, CKF_RW_SESSION, CKF_SERIAL_SESSION, CKR_ARGUMENTS_BAD, CKR_OK,
-    CKR_USER_ALREADY_LOGGED_IN, CKU_USER,
+    CKR_PIN_EXPIRED, CKR_PIN_INCORRECT, CKR_PIN_INVALID, CKR_PIN_LEN_RANGE, CKR_PIN_LOCKED,
+    CKR_USER_ALREADY_LOGGED_IN, CKR_USER_PIN_NOT_INITIALIZED, CKU_USER,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use zeroize::Zeroizing;
@@ -181,6 +183,61 @@ impl<'a> SessionGuard<'a> {
 struct LoginSessionState {
     password: Option<Zeroizing<String>>,
     session: Option<Session>,
+    /// Set once the token refused the PIN: no further `C_Login` is attempted, so requests cannot
+    /// drive the token's retry counter to `CKR_PIN_LOCKED`.
+    rejection: Option<String>,
+}
+
+impl LoginSessionState {
+    /// The PIN to log in with, `None` when no login is due, or the latched rejection.
+    fn next_attempt(&mut self) -> HResult<Option<Zeroizing<String>>> {
+        if let Some(message) = &self.rejection {
+            return Err(HError::LoginRejected(message.clone()));
+        }
+        if self.session.is_some() {
+            return Ok(None);
+        }
+        Ok(self.password.take())
+    }
+
+    /// A PIN refusal is latched; any other failure (e.g. no free session) keeps the PIN for a retry.
+    fn record_failure(&mut self, password: Zeroizing<String>, error: &HError) {
+        if let HError::LoginRejected(message) = error {
+            self.rejection = Some(message.clone());
+        } else {
+            self.password = Some(password);
+        }
+    }
+}
+
+/// `C_Login` return codes that mean the token refused the PIN itself.
+const fn is_pin_rejection(rv: pkcs11_sys::CK_RV) -> bool {
+    matches!(
+        rv,
+        CKR_PIN_INCORRECT
+            | CKR_PIN_INVALID
+            | CKR_PIN_LEN_RANGE
+            | CKR_PIN_EXPIRED
+            | CKR_PIN_LOCKED
+            | CKR_USER_PIN_NOT_INITIALIZED
+    )
+}
+
+/// Best-effort close of a session whose login failed; it is not wrapped in a `Session`, so
+/// nothing else would release the handle.
+fn close_failed_login_session(hsm_lib: &HsmLib, session_handle: CK_SESSION_HANDLE) {
+    let closed = || -> HResult<()> {
+        hsm_call!(
+            hsm_lib,
+            "Failed closing a session after a failed login",
+            C_CloseSession,
+            session_handle
+        );
+        Ok(())
+    };
+    if let Err(e) = closed() {
+        warn!("{e}");
+    }
 }
 
 /// A manager for a specific PKCS#11 slot in a Hardware Security Module (HSM).
@@ -253,6 +310,7 @@ impl SlotManager {
             login_state: Mutex::new(LoginSessionState {
                 password: login_password.map(Zeroizing::new),
                 session: None,
+                rejection: None,
             }),
             session_pool,
             hsm_capabilities,
@@ -351,15 +409,14 @@ impl SlotManager {
             .login_state
             .lock()
             .map_err(|e| HError::Default(format!("Failed to lock HSM login state: {e}")))?;
-        if login_state.session.is_none()
-            && let Some(password) = login_state.password.take()
-        {
-            match self.open_session_(false, Some(password.as_str())) {
-                Ok(session) => login_state.session = Some(session),
-                Err(error) => {
-                    login_state.password = Some(password);
-                    return Err(error);
-                }
+        let Some(password) = login_state.next_attempt()? else {
+            return Ok(());
+        };
+        match self.open_session_(false, Some(password.as_str())) {
+            Ok(session) => login_state.session = Some(session),
+            Err(error) => {
+                login_state.record_failure(password, &error);
+                return Err(error);
             }
         }
         Ok(())
@@ -397,14 +454,10 @@ impl SlotManager {
     /// the session is returned or dropped.
     ///
     /// # Errors
-    /// Returns an error only if the semaphore has been closed, which never happens in this
-    /// codebase (nothing calls `Semaphore::close`).
+    /// Returns an error if no session frees up within [`HSM_SESSION_PERMIT_TIMEOUT`], or if the
+    /// semaphore has been closed (nothing calls `Semaphore::close`).
     pub(crate) async fn acquire_session_permit(&self) -> HResult<OwnedSemaphorePermit> {
-        self.session_semaphore
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|e| HError::Default(format!("HSM session semaphore closed unexpectedly: {e}")))
+        acquire_with_timeout(self.session_semaphore.clone(), HSM_SESSION_PERMIT_TIMEOUT).await
     }
 
     /// Checkout for `sign`/`verify`: keeps any message context left open on the pooled
@@ -522,9 +575,16 @@ impl SlotManager {
             if rv == CKR_USER_ALREADY_LOGGED_IN {
                 warn!("user already logged in, ignoring logging");
             } else if rv != CKR_OK {
-                return Err(HError::Default(format!(
-                    "Failed logging in. Return code: {rv}"
-                )));
+                close_failed_login_session(hsm_lib, session_handle);
+                let message = format!(
+                    "Failed logging in. Return code: {rv} ({})",
+                    crate::pkcs11_return_code_name(rv)
+                );
+                return Err(if is_pin_rejection(rv) {
+                    HError::LoginRejected(message)
+                } else {
+                    HError::Default(message)
+                });
             }
         }
 
@@ -537,5 +597,81 @@ impl SlotManager {
             login_password.is_some(),
             self.hsm_capabilities.clone(),
         ))
+    }
+}
+
+/// Longest wait for a pooled HSM session before the request fails.
+const HSM_SESSION_PERMIT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Wait for a permit of `semaphore`, at most `timeout`.
+async fn acquire_with_timeout(
+    semaphore: Arc<Semaphore>,
+    timeout: Duration,
+) -> HResult<OwnedSemaphorePermit> {
+    tokio::time::timeout(timeout, semaphore.acquire_owned())
+        .await
+        .map_err(|_elapsed| {
+            HError::Default(format!(
+                "timed out after {timeout:?} waiting for an HSM session"
+            ))
+        })?
+        .map_err(|e| HError::Default(format!("HSM session semaphore closed unexpectedly: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::Arc, time::Duration};
+
+    use pkcs11_sys::{CKR_DEVICE_ERROR, CKR_PIN_INCORRECT, CKR_PIN_LOCKED};
+    use tokio::sync::Semaphore;
+    use zeroize::Zeroizing;
+
+    use super::{LoginSessionState, acquire_with_timeout, is_pin_rejection};
+    use crate::HError;
+
+    fn state_with_pin() -> LoginSessionState {
+        LoginSessionState {
+            password: Some(Zeroizing::new("1234".to_owned())),
+            session: None,
+            rejection: None,
+        }
+    }
+
+    #[test]
+    fn rejected_pin_is_never_retried() {
+        let mut state = state_with_pin();
+        let pin = state.next_attempt().unwrap().unwrap();
+        state.record_failure(pin, &HError::LoginRejected("PIN incorrect".to_owned()));
+        // every later request fails fast without handing out the PIN again
+        for _ in 0..3 {
+            let err = state.next_attempt().unwrap_err();
+            assert!(matches!(err, HError::LoginRejected(_)), "{err}");
+        }
+        assert!(state.password.is_none());
+    }
+
+    #[test]
+    fn transient_login_failure_keeps_the_pin_for_a_retry() {
+        let mut state = state_with_pin();
+        let pin = state.next_attempt().unwrap().unwrap();
+        state.record_failure(pin, &HError::Default("no free session".to_owned()));
+        assert!(state.next_attempt().unwrap().is_some());
+    }
+
+    #[test]
+    fn only_pin_refusals_are_latched() {
+        assert!(is_pin_rejection(CKR_PIN_INCORRECT));
+        assert!(is_pin_rejection(CKR_PIN_LOCKED));
+        assert!(!is_pin_rejection(CKR_DEVICE_ERROR));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn session_permit_wait_times_out() {
+        let semaphore = Arc::new(Semaphore::new(1));
+        let _held = semaphore.clone().acquire_owned().await.unwrap();
+        let err = acquire_with_timeout(semaphore.clone(), Duration::from_secs(30))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("timed out"), "{err}");
     }
 }

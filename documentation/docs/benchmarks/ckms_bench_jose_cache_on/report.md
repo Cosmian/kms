@@ -3,6 +3,8 @@
 **Versions**: `v5.29.0`
 **Generated**: 2026-11-10
 
+![Benchmark architecture](diagrams/architecture.svg)
+
 ---
 
 ## Benchmark Environment
@@ -82,19 +84,6 @@ Vulnerability Vmscape:                   Mitigation; IBPB before exit to userspa
 ---
 
 ## Architecture
-
-```mermaid
-graph LR
-    ckms["<b>ckms bench --load</b><br/>(--protocol jose)"]
-    api["KMS JOSE REST API<br/>/v1/crypto/*"]
-    cache["UnwrappedCache<br/>(JOSE CEK entries)"]
-    rsa["RSA-OAEP-256 unwrap<br/>(OpenSSL)"]
-    db["Key storage<br/>(temporary SQLite)"]
-    ckms -->|HTTP| api
-    api -->|peek / insert CEK| cache
-    api -->|cache miss| rsa
-    api --> db
-```
 
 - **ckms**: concurrent load driver sending JWE requests to the JOSE endpoints
 - **JOSE REST API**: `POST /v1/crypto/encrypt` and `POST /v1/crypto/decrypt`

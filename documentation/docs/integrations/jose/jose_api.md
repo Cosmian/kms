@@ -8,6 +8,8 @@ This API follows the **JOSE** (JSON Object Signing and Encryption) conventions f
 
 Key material **never leaves the KMS**. Only ciphertext, signatures, and MACs travel over the network.
 
+![REST Native Crypto API: clients call /v1/crypto on Eviden KMS](diagrams/jose_api_overview.svg)
+
 ---
 
 ## Table of Contents
@@ -96,6 +98,8 @@ use `Encrypt | Decrypt`, resp. `Sign | Verify`.
 import only) and `key_ops` (`encrypt`, `wrapKey`, `verify`; default `encrypt` + `verify`).
 `e` must be odd and below 2^256.
 
+When `key_ops` is omitted, the key is imported with `["encrypt", "verify"]`. Duplicate values in a supplied `key_ops` are removed from the echoed array, order preserved ([RFC 7517 §4.3](https://www.rfc-editor.org/rfc/rfc7517#section-4.3) forbids duplicates). An empty array or any other value is refused with HTTP 400.
+
 #### Examples
 
 **Symmetric key generation (AES-256-GCM)**:
@@ -168,18 +172,7 @@ using `POST /v1/crypto/decrypt` with `alg=dir`.
 
 #### Flow — Unwrap CEK then decrypt
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    Note over Client,KMS: Prerequisite: RSA key pair exists in KMS
-    Client->>KMS: POST /v1/crypto/keys/unwrap<br/>{protected: {alg,enc,kid}, encrypted_key}
-    Note over KMS: RSA-OAEP decrypt → CEK<br/>Import CEK as Active symmetric key
-    KMS-->>Client: {"kid":"<cek-uuid>","kty":"oct","alg":"A256GCM","key_ops":[...]}
-    Client->>KMS: POST /v1/crypto/decrypt<br/>{protected: {alg:"dir",enc,kid:"<cek-uuid>"},<br/>iv, ciphertext, tag}
-    Note over KMS: AES-GCM decrypt with persisted CEK
-    KMS-->>Client: {"kid":"<cek-uuid>","data":"..."}
-```
+![JOSE API: unwrap an RSA-wrapped CEK, then decrypt](diagrams/jose_api_unwrap-decrypt.svg)
 
 #### Request body
 
@@ -272,39 +265,11 @@ Encrypt plaintext using either:
 
 #### Flow — Direct (`dir`)
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    Client->>KMS: POST /v1/crypto/keys {"kty":"oct","alg":"A256GCM"}
-    KMS-->>Client: {"kid":"<uuid>"}
-    Client->>KMS: POST /v1/crypto/encrypt {"kid":"<uuid>","alg":"dir","enc":"A256GCM","data":"..."}
-    Note over KMS: AES-GCM encrypt with symmetric key
-    KMS-->>Client: {"protected":"...","encrypted_key":"","iv":"...","ciphertext":"...","tag":"..."}
-    Client->>KMS: POST /v1/crypto/decrypt {"protected":"...","iv":"...","ciphertext":"...","tag":"..."}
-    Note over KMS: AES-GCM decrypt with symmetric key
-    KMS-->>Client: {"kid":"<uuid>","data":"..."}
-    Client->>KMS: DELETE /v1/crypto/keys/<uuid>
-    KMS-->>Client: 204 No Content
-```
+![JOSE API: symmetric key lifecycle with encrypt and decrypt](diagrams/jose_api_symmetric-lifecycle.svg)
 
 #### Flow — RSA-OAEP
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    Client->>KMS: POST /v1/crypto/keys {"kty":"RSA","bits":2048}
-    KMS-->>Client: {"kid":"<priv-uuid>","kid_public":"<pub-uuid>"}
-    Client->>KMS: POST /v1/crypto/encrypt {"kid":"<pub-uuid>","alg":"RSA-OAEP-256","enc":"A256GCM","data":"..."}
-    Note over KMS: Generate ephemeral CEK<br/>Wrap CEK with RSA-OAEP-256<br/>AES-GCM encrypt data<br/>Wipe CEK from memory
-    KMS-->>Client: {"protected":"...","encrypted_key":"<wrapped-CEK>","iv":"...","ciphertext":"...","tag":"..."}
-    Client->>KMS: POST /v1/crypto/decrypt {"protected":"...","encrypted_key":"<wrapped-CEK>","iv":"...","ciphertext":"...","tag":"..."}
-    Note over KMS: RSA-OAEP unwrap → CEK<br/>AES-GCM decrypt<br/>(implicit rejection on OAEP failure)
-    KMS-->>Client: {"kid":"<priv-uuid>","data":"..."}
-    Client->>KMS: DELETE /v1/crypto/keys/<priv-uuid>
-    KMS-->>Client: 204 No Content (cascades to public key)
-```
+![JOSE API: RSA key lifecycle with RSA-OAEP-256 encrypt and decrypt](diagrams/jose_api_rsa-lifecycle.svg)
 
 #### Request body
 
@@ -472,21 +437,7 @@ in the response).
 
 #### Flow — Sign and verify
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    Client->>KMS: POST /v1/crypto/keys {"kty":"RSA","alg":"PS256"}
-    KMS-->>Client: {"kid":"<priv-uuid>","kid_public":"<pub-uuid>"}
-    Client->>KMS: POST /v1/crypto/sign {"kid":"<priv-uuid>","alg":"PS256","data":"<b64>"}
-    Note over KMS: RSA-PSS sign with private key
-    KMS-->>Client: {"protected":"<b64-header>","signature":"<b64>"}
-    Client->>KMS: POST /v1/crypto/verify {"protected":"<b64-header>","data":"<b64>","signature":"<b64>"}
-    Note over KMS: Decode protected header → kid<br/>Fetch public key<br/>RSA-PSS verify
-    KMS-->>Client: {"kid":"<pub-uuid>","valid":true}
-    Client->>KMS: DELETE /v1/crypto/keys/<priv-uuid>
-    KMS-->>Client: 204 No Content (cascades to public key)
-```
+![JOSE API: RSA-PSS sign and verify with key lifecycle](diagrams/jose_api_sign-verify.svg)
 
 #### Request body
 
@@ -577,21 +528,7 @@ Compute or verify a MAC (Message Authentication Code).
 
 #### Flow — MAC compute and verify
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    Client->>KMS: POST /v1/crypto/keys {"kty":"oct","alg":"HS256"}
-    KMS-->>Client: {"kid":"<uuid>"}
-    Client->>KMS: POST /v1/crypto/mac {"kid":"<uuid>","alg":"HS256","data":"<b64>"}
-    Note over KMS: HMAC-SHA256 compute
-    KMS-->>Client: {"kid":"<uuid>","mac":"<b64>"}
-    Client->>KMS: POST /v1/crypto/mac {"kid":"<uuid>","alg":"HS256","data":"<b64>","mac":"<b64>"}
-    Note over KMS: HMAC-SHA256 verify
-    KMS-->>Client: {"kid":"<uuid>","valid":true}
-    Client->>KMS: DELETE /v1/crypto/keys/<uuid>
-    KMS-->>Client: 204 No Content
-```
+![JOSE API: HMAC compute and verify with key lifecycle](diagrams/jose_api_mac-lifecycle.svg)
 
 #### Request body
 
@@ -673,6 +610,8 @@ enable key discovery (for example the JWKS endpoint returns only keys tagged
   and cannot be created or deleted through these endpoints.
 - All write operations are **idempotent**: adding an existing tag or removing a
   missing tag has no effect.
+- The tags of an HSM key (`hsm::…`) are set when the key is created: adding or
+  removing them through these endpoints returns `422`.
 
 ---
 
@@ -710,6 +649,7 @@ operation (sorted, system tags excluded).
 | `400`  | Empty tag string or `_`-prefixed (system) tag supplied |
 | `403`  | Key access denied |
 | `404`  | Key not found |
+| `422`  | HSM key: its tags cannot be changed |
 
 #### curl example
 
@@ -756,6 +696,7 @@ The `tags` array reflects the **remaining** user tags after removal.
 | `400`  | Empty tag string or `_`-prefixed (system) tag supplied |
 | `403`  | Key access denied |
 | `404`  | Key not found |
+| `422`  | HSM key: its tags cannot be changed |
 
 #### curl example
 

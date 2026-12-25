@@ -6,7 +6,7 @@
 //! actually issued (see [`find_ca_issued_certificates`]).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     sync::{Arc, LazyLock, atomic::Ordering},
     time::Instant,
 };
@@ -24,12 +24,13 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_crypto::openssl::crl::{CrlReasonCode, RevokedEntry, build_crl},
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
-use cosmian_logger::{debug, error, trace, warn};
+use cosmian_logger::{debug, info, trace, warn};
 use openssl::{
     bn::BigNum,
     x509::{X509, X509Crl},
 };
 use time::OffsetDateTime;
+use x509_parser::prelude::{CertificateRevocationList, FromDer};
 
 use crate::{
     core::{
@@ -53,13 +54,62 @@ use crate::{
 /// this cache so it can serve pre-signed bytes without requiring any
 /// authentication or access to key material.
 ///
-/// The cache is populated every time the authenticated endpoint calls
-/// `generate_crl()`. It is lost on server restart; once the CA owner
+/// The cache is populated when the authenticated endpoint calls `generate_crl()`
+/// (never with a lower CRL Number than the cached one). It is lost on server restart; once the CA owner
 /// re-generates a CRL (or the first post-startup `Revoke` triggers
 /// auto-regeneration) the public endpoint becomes available again.
 ///
-/// Map: `issuer_certificate_id` → `(der_bytes, generated_at, next_update_iso8601, cached_at)`
-type CrlCacheInner = HashMap<String, (Vec<u8>, Instant, String, Instant)>;
+/// Map: `issuer_certificate_id` →
+/// `(der_bytes, generated_at, next_update_iso8601, cached_at, crl_number)`
+type CrlCacheInner = HashMap<String, CrlCacheEntry>;
+type CrlCacheEntry = (Vec<u8>, Instant, String, Instant, u64);
+
+/// Cache `entry` unless the cached CRL for `issuer_id` has a higher CRL Number, and return the
+/// entry left in the cache. Concurrent generations and database reloads finish in any order;
+/// the CDP endpoint must never go back to a lower CRL Number (RFC 5280 §5.2.3).
+fn cache_unless_older<'a>(
+    cache: &'a mut CrlCacheInner,
+    issuer_id: &str,
+    entry: CrlCacheEntry,
+) -> &'a CrlCacheEntry {
+    match cache.entry(issuer_id.to_owned()) {
+        Entry::Occupied(mut cached) => {
+            if cached.get().4 <= entry.4 {
+                cached.insert(entry);
+            }
+            cached.into_mut()
+        }
+        Entry::Vacant(vacant) => vacant.insert(entry),
+    }
+}
+
+/// Cache a CRL read from the database at `read_started`. A generation cached during this read
+/// may hold a higher CRL than the one read: keep it. An entry cached before the read is the
+/// stale one, always replaced, so the TTL still bounds how long this node serves a CRL the
+/// database does not hold.
+fn cache_db_crl<'a>(
+    cache: &'a mut CrlCacheInner,
+    issuer_id: &str,
+    entry: CrlCacheEntry,
+    read_started: Instant,
+) -> &'a CrlCacheEntry {
+    if cache
+        .get(issuer_id)
+        .is_some_and(|(.., cached_at, _)| *cached_at < read_started)
+    {
+        cache.remove(issuer_id);
+    }
+    cache_unless_older(cache, issuer_id, entry)
+}
+
+/// CRL Number of a DER-encoded CRL; 0 when absent or unreadable, so such a CRL never
+/// replaces a numbered one cached during the same database read.
+fn der_crl_number(der: &[u8]) -> u64 {
+    CertificateRevocationList::from_der(der)
+        .ok()
+        .and_then(|(_, crl)| crl.crl_number().and_then(|n| u64::try_from(n).ok()))
+        .unwrap_or(0)
+}
 
 /// How long a node may serve its in-memory CRL copy before re-reading the DB.
 ///
@@ -67,15 +117,35 @@ type CrlCacheInner = HashMap<String, (Vec<u8>, Instant, String, Instant)>;
 /// per-process: without a bound, a node that did not regenerate the CRL itself kept
 /// serving its stale copy (missing new revocations, even past its nextUpdate).
 const CRL_MEMORY_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Largest client-requested CRL validity (`GET /certificates/{id}/crl?validity_days=`), as
+/// documented in `pki-revocation.md` and the CRL ADR (1–365): a later `nextUpdate` lets
+/// public caches keep a stale CRL.
+pub(crate) const MAX_CRL_VALIDITY_DAYS: u32 = 365;
+
 static GENERATED_CRL_CACHE: LazyLock<tokio::sync::RwLock<CrlCacheInner>> =
     LazyLock::new(|| tokio::sync::RwLock::new(HashMap::new()));
+
+/// Test-only: clear the process-global CRL cache.
+///
+/// `GENERATED_CRL_CACHE` is a single process-wide static keyed only by `issuer_id`. Tests that
+/// instantiate multiple `KMS` instances *in the same test process* (simulating multiple KMS
+/// regions, each with its own Postgres database) share this cache across instances. A test
+/// asserting that a given `KMS` instance served a CRL from its own local DB row (not a
+/// coincidental cache hit populated by a *different* simulated region's `generate_crl` call in
+/// the same process) must call this first.
+#[cfg(test)]
+pub(crate) async fn clear_generated_crl_cache_for_tests() {
+    GENERATED_CRL_CACHE.write().await.clear();
+}
 
 /// Retrieve the most recently cached CRL DER bytes for an issuer.
 ///
 /// Called by the public CRL endpoint (`GET /public/certificates/{issuer_id}/crl`).
 ///
 /// **Cache strategy** (two-level):
-/// 1. In-memory `GENERATED_CRL_CACHE` — fast path, populated on every `generate_crl` call.
+/// 1. In-memory `GENERATED_CRL_CACHE` — fast path, populated by `generate_crl` unless the
+///    cached CRL Number is higher or the database kept a higher one.
 /// 2. Database `crls` table — warm the cache on cold start (server restart) so the CDP
 ///    endpoint can immediately serve the last signed CRL without requiring a manual
 ///    `generate-crl` call.
@@ -90,7 +160,7 @@ pub(crate) async fn get_cached_crl(
 ) -> Option<(Vec<u8>, Instant, String)> {
     // 1. Fast path: recent in-memory cache hit.
     let cached = GENERATED_CRL_CACHE.read().await.get(issuer_id).cloned();
-    if let Some((der, generated_at, next_update, cached_at)) = &cached
+    if let Some((der, generated_at, next_update, cached_at, _)) = &cached
         && cached_at.elapsed() < CRL_MEMORY_CACHE_TTL
     {
         return Some((der.clone(), *generated_at, next_update.clone()));
@@ -98,6 +168,7 @@ pub(crate) async fn get_cached_crl(
 
     // 2. Cold start or stale entry: (re)load from the DB `crls` table, which another
     //    node may have updated.
+    let read_started = Instant::now();
     let db_result = kms.database.get_crl(issuer_id).await;
     match db_result {
         Ok(Some((der, next_update))) => {
@@ -107,16 +178,15 @@ pub(crate) async fn get_cached_crl(
                 .as_ref()
                 .filter(|(cached_der, ..)| *cached_der == der)
                 .map_or_else(Instant::now, |(_, generated_at, ..)| *generated_at);
-            GENERATED_CRL_CACHE.write().await.insert(
-                issuer_id.to_owned(),
-                (
-                    der.clone(),
-                    generated_at,
-                    next_update.clone(),
-                    Instant::now(),
-                ),
+            let number = der_crl_number(&der);
+            let mut cache = GENERATED_CRL_CACHE.write().await;
+            let (der, generated_at, next_update, ..) = cache_db_crl(
+                &mut cache,
+                issuer_id,
+                (der, generated_at, next_update, Instant::now(), number),
+                read_started,
             );
-            Some((der, generated_at, next_update))
+            Some((der.clone(), *generated_at, next_update.clone()))
         }
         Ok(None) => None,
         Err(e) => {
@@ -125,7 +195,7 @@ pub(crate) async fn get_cached_crl(
                 issuer_id = issuer_id,
                 "Failed to load CRL from database for issuer '{issuer_id}': {e}"
             );
-            cached.map(|(der, generated_at, next_update, _)| (der, generated_at, next_update))
+            cached.map(|(der, generated_at, next_update, ..)| (der, generated_at, next_update))
         }
     }
 }
@@ -139,12 +209,14 @@ pub(crate) enum CrlRequester<'a> {
     Server,
 }
 
-/// Regenerate a CRL on behalf of the server after a revocation or during refresh.
+/// Regenerate the CRL of `issuer_certificate_id` on behalf of the server.
 ///
-/// The server reads the public issuer certificate directly and authorizes its signing key as
-/// the certificate owner, never as the revoking caller. This avoids stale CRLs while preventing
-/// an imported certificate from using the server as a signing oracle for another owner's key.
-/// Server-triggered refreshes bypass the Crypto Officer gate; caller-driven generation does not.
+/// Used by automatic regeneration (post-Revoke and the refresh cron). Those run as
+/// identities — the revoking leaf owner, or `default_username` — that usually have no access
+/// to the CA, so regeneration failed silently and the published CRL went stale or expired.
+/// The issuer certificate is public and read directly; the signing key is authorized as the
+/// issuer certificate's owner, never as the caller, so a copy of someone else's CA certificate
+/// cannot be used to make the server sign with that CA's key.
 pub(crate) async fn regenerate_crl(kms: &KMS, issuer_certificate_id: &str) -> KResult<X509Crl> {
     Box::pin(generate_crl(
         kms,
@@ -153,6 +225,51 @@ pub(crate) async fn regenerate_crl(kms: &KMS, issuer_certificate_id: &str) -> KR
         CrlRequester::Server,
     ))
     .await
+}
+
+/// `true` when the stored CRL `crl_der` of `issuer_certificate_id` lists a different set of
+/// serials than the certificates revoked in the database now.
+///
+/// A revocation served by a follower region replicates to the leader without regenerating the
+/// CRL (a follower never writes `crls`): the leader's refresh job uses this to republish it
+/// before the stored CRL nears its nextUpdate.
+pub(crate) async fn crl_revocations_changed(
+    kms: &KMS,
+    issuer_certificate_id: &str,
+    crl_der: &[u8],
+) -> KResult<bool> {
+    let issuer_owm =
+        retrieve_issuer_certificate(kms, issuer_certificate_id, CrlRequester::Server).await?;
+    let Object::Certificate(Certificate {
+        certificate_value, ..
+    }) = issuer_owm.object()
+    else {
+        kms_bail!(KmsError::InvalidRequest(format!(
+            "Object '{issuer_certificate_id}' is not a certificate"
+        )));
+    };
+    let issuer_x509 = X509::from_der(certificate_value).map_err(|e| {
+        KmsError::InvalidRequest(format!("Failed to parse issuer certificate DER: {e}"))
+    })?;
+    let current: HashSet<Vec<u8>> =
+        Box::pin(find_revoked_certificates(kms, &issuer_owm, &issuer_x509))
+            .await?
+            .into_iter()
+            .map(|entry| entry.serial_number)
+            .collect();
+    let crl = X509Crl::from_der(crl_der)
+        .map_err(|e| KmsError::ServerError(format!("Failed to parse stored CRL: {e}")))?;
+    let mut listed = HashSet::new();
+    for revoked in crl.get_revoked().into_iter().flatten() {
+        listed.insert(
+            revoked
+                .serial_number()
+                .to_bn()
+                .map_err(|e| KmsError::ServerError(format!("Failed to decode CRL serial: {e}")))?
+                .to_vec(),
+        );
+    }
+    Ok(current != listed)
 }
 
 /// Retrieve the issuer certificate: ACL-checked for a user, read directly (but not destroyed)
@@ -193,54 +310,27 @@ async fn retrieve_issuer_certificate(
 ///
 /// CRL content is **public information** by definition (RFC 5280 §3): any relying
 /// party must be able to verify whether a certificate has been revoked.  There is no
-/// private data in a CRL.  Accordingly, when no Crypto Officer is configured any
-/// authenticated user who can read the CA certificate may request its CRL. When
-/// `crypto_officer.users` is non-empty the caller must additionally be an active Crypto
-/// Officer: that role is the documented gate for the `find_all` bypass described below.
+/// private data in a CRL.  Accordingly, no special role (Crypto Officer or otherwise)
+/// is required to generate one — any authenticated user who can read the CA
+/// certificate may request its CRL.
 ///
 /// `find_all` is used internally to collect revoked certificates across all owners.
 /// This is correct and intentional: a CA's CRL must list *every* revoked certificate
-/// it issued, regardless of who owns the DB record. When Crypto Officers are configured,
-/// only an active Crypto Officer may invoke this cross-owner operation.
+/// it issued, regardless of who owns the DB record.
 pub(crate) async fn generate_crl(
     kms: &KMS,
     issuer_certificate_id: &str,
     validity_days: Option<u32>,
     requester: CrlRequester<'_>,
 ) -> KResult<X509Crl> {
-    if let CrlRequester::User(user) = requester {
-        if !kms.params.crypto_officer.users.is_empty() && !kms.is_crypto_officer(user).await? {
-            return Err(KmsError::Unauthorized(format!(
-                "Generating a CRL requires the Crypto Officer role. \
-                 User '{user}' is not an active Crypto Officer."
-            )));
-        }
-        if !kms.params.crypto_officer.users.is_empty() {
-            error!(
-                target: "audit",
-                user = %user,
-                issuer_id = issuer_certificate_id,
-                "CRYPTO_OFFICER_ACCESS: crypto officer generating CRL (find_all bypass)",
-            );
-        }
+    crate::core::require_leader_region(kms, "CRL generation")?;
+    if let Some(days) = validity_days
+        && days > MAX_CRL_VALIDITY_DAYS
+    {
+        kms_bail!(KmsError::InvalidRequest(format!(
+            "validity_days must be at most {MAX_CRL_VALIDITY_DAYS}, got {days}"
+        )));
     }
-
-    Box::pin(sign_crl(
-        kms,
-        issuer_certificate_id,
-        validity_days,
-        requester,
-    ))
-    .await
-}
-
-/// Build and sign the CRL of `issuer_certificate_id` after the caller-level CO check.
-async fn sign_crl(
-    kms: &KMS,
-    issuer_certificate_id: &str,
-    validity_days: Option<u32>,
-    requester: CrlRequester<'_>,
-) -> KResult<X509Crl> {
     debug!(
         "Generating CRL for issuer certificate: {}",
         issuer_certificate_id
@@ -350,9 +440,19 @@ async fn sign_crl(
     );
 
     // 4. Assign a monotonically increasing CRL number (RFC 5280 §5.2.3).
-    // The counter is seeded at startup from max(unix_timestamp, db_max + 1) to
-    // ensure CRL Numbers are strictly greater than any previously issued number
-    // across server restarts.  fetch_add ensures uniqueness within a single run.
+    // `crl_counter` is this node's floor; the highest number stored in the database is the
+    // floor of every node sharing it (cluster nodes, old and new leader region), which a node
+    // started earlier would otherwise number below. Fail closed: falling back to the counter
+    // alone would reintroduce decreasing numbers.
+    let db_next = kms
+        .database
+        .get_max_crl_number()
+        .await
+        .context("CRL generation: reading the highest stored CRL Number")?
+        .map_or(0, |max| max.saturating_add(1));
+    // Raise the counter to the database floor, then take the number with `fetch_add`: the
+    // counter never decreases, so the number is ≥ `db_next` and unique on this node.
+    kms.crl_counter.fetch_max(db_next, Ordering::Relaxed);
     let crl_number = kms.crl_counter.fetch_add(1, Ordering::Relaxed);
 
     // 5. Build and sign the CRL
@@ -394,7 +494,13 @@ async fn sign_crl(
 
     // Compute next_update timestamp for DB storage (validity_days from now).
     let generated_at = OffsetDateTime::now_utc();
-    let next_update = generated_at + time::Duration::days(i64::from(validity));
+    let next_update = generated_at
+        .checked_add(time::Duration::days(i64::from(validity)))
+        .ok_or_else(|| {
+            KmsError::ServerError(format!(
+                "CRL nextUpdate is out of range for a validity of {validity} days"
+            ))
+        })?;
     let generated_at_str = generated_at
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|e| {
@@ -407,7 +513,7 @@ async fn sign_crl(
         })?;
 
     // Persist to DB so the public CDP endpoint survives server restarts.
-    if let Err(e) = kms
+    let stored = kms
         .database
         .upsert_crl(
             issuer_certificate_id,
@@ -417,21 +523,45 @@ async fn sign_crl(
             &next_update_str,
         )
         .await
-    {
-        // DB errors must not fail CRL generation — the in-memory cache still works.
-        warn!(
-            issuer_id = issuer_certificate_id,
-            "Failed to persist CRL to database for issuer '{issuer_certificate_id}': {e}"
-        );
-    }
+        .unwrap_or_else(|e| {
+            // DB errors must not fail CRL generation — the in-memory cache still works.
+            warn!(
+                issuer_id = issuer_certificate_id,
+                "Failed to persist CRL to database for issuer '{issuer_certificate_id}': {e}"
+            );
+            true
+        });
 
-    {
-        let mut cache = GENERATED_CRL_CACHE.write().await;
-        cache.insert(
-            issuer_certificate_id.to_owned(),
-            (crl_der, Instant::now(), next_update_str, Instant::now()),
+    let mut cache = GENERATED_CRL_CACHE.write().await;
+    if stored {
+        cache_unless_older(
+            &mut cache,
+            issuer_certificate_id,
+            (
+                crl_der,
+                Instant::now(),
+                next_update_str,
+                Instant::now(),
+                crl_number,
+            ),
         );
+    } else {
+        // A concurrent generation (possibly on another node) stored a CRL with a CRL Number
+        // ≥ this one: drop an older cached CRL so the CDP endpoint reloads the stored one.
+        // Info level: the stored CRL may predate a revocation this one holds (pki-revocation.md).
+        info!(
+            issuer_id = issuer_certificate_id,
+            "CRL {crl_number} for issuer '{issuer_certificate_id}' not stored: the database holds \
+             a CRL with a CRL Number greater than or equal to it"
+        );
+        if cache
+            .get(issuer_certificate_id)
+            .is_some_and(|cached| cached.4 <= crl_number)
+        {
+            cache.remove(issuer_certificate_id);
+        }
     }
+    drop(cache);
 
     Ok(crl)
 }
@@ -577,5 +707,73 @@ pub(crate) const fn kmip_reason_to_crl_reason(reason: RevocationReasonCode) -> C
         // RFC 5280 §5.3.1 codes absent from the KMIP standard set, mapped via extensions.
         RevocationReasonCode::CertificateHold => CrlReasonCode::CertificateHold,
         RevocationReasonCode::AaCompromise => CrlReasonCode::AaCompromise,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{CrlCacheEntry, CrlCacheInner, cache_db_crl, cache_unless_older, der_crl_number};
+
+    fn entry(der: u8, number: u64) -> CrlCacheEntry {
+        (
+            vec![der],
+            Instant::now(),
+            String::new(),
+            Instant::now(),
+            number,
+        )
+    }
+
+    /// Concurrent generations and database reloads finish in any order: a lower CRL Number
+    /// written last must not replace the cached higher one (#1801).
+    #[test]
+    fn cache_keeps_the_highest_crl_number() {
+        let mut cache = CrlCacheInner::new();
+        assert_eq!(cache_unless_older(&mut cache, "ca", entry(1, 10)).0, [1]);
+        assert_eq!(cache_unless_older(&mut cache, "ca", entry(2, 12)).0, [2]);
+        // Lower: kept out, the higher one is returned.
+        assert_eq!(cache_unless_older(&mut cache, "ca", entry(3, 11)).0, [2]);
+        // Equal (a reload of the same CRL): replaced, so its TTL restarts.
+        assert_eq!(cache_unless_older(&mut cache, "ca", entry(4, 12)).0, [4]);
+        // Per issuer.
+        assert_eq!(cache_unless_older(&mut cache, "other", entry(5, 0)).0, [5]);
+    }
+
+    /// A CRL read from the database replaces an entry cached before the read, even a higher
+    /// one (a CRL whose write failed must not outlive the TTL), but not a higher entry cached
+    /// during the read by a concurrent generation (#1801).
+    #[test]
+    fn db_reload_replaces_only_entries_cached_before_the_read() {
+        let before = Instant::now();
+        let read_started = before + Duration::from_secs(1);
+        let during = before + Duration::from_secs(2);
+        let at = |der: u8, number: u64, cached_at: Instant| {
+            (vec![der], before, String::new(), cached_at, number)
+        };
+        let mut cache = CrlCacheInner::new();
+        // Cached before the read: replaced, even by a lower CRL Number.
+        cache.insert("ca".to_owned(), at(1, 20, before));
+        assert_eq!(
+            cache_db_crl(&mut cache, "ca", at(2, 10, during), read_started).0,
+            [2]
+        );
+        // Cached during the read: a higher one is kept, a lower or equal one is replaced.
+        cache.insert("ca".to_owned(), at(3, 30, during));
+        assert_eq!(
+            cache_db_crl(&mut cache, "ca", at(4, 25, during), read_started).0,
+            [3]
+        );
+        assert_eq!(
+            cache_db_crl(&mut cache, "ca", at(5, 31, during), read_started).0,
+            [5]
+        );
+    }
+
+    #[test]
+    fn unreadable_crl_has_number_zero() {
+        assert_eq!(der_crl_number(&[]), 0);
+        assert_eq!(der_crl_number(b"not a CRL"), 0);
     }
 }

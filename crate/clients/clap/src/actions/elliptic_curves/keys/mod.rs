@@ -4,9 +4,10 @@ use cosmian_kms_client::KmsClient;
 use self::{create_key_pair::CreateKeyPairAction, destroy_key::DestroyKeyAction};
 use crate::{
     actions::shared::{
-        ActivateKeyAction, ExportSecretDataOrKeyAction, GetRotationPolicyAction,
-        ImportSecretDataOrKeyAction, ReKeyKeyPairAction, RevokeKeyAction, SetRotationPolicyAction,
-        UnwrapSecretDataOrKeyAction, WrapSecretDataOrKeyAction, dispatch_run,
+        ActivateKeyAction, DisableKeyAction, EnableKeyAction, ExportSecretDataOrKeyAction,
+        GetRotationPolicyAction, ImportSecretDataOrKeyAction, ReKeyKeyPairAction, RevokeKeyAction,
+        SetRotationPolicyAction, UnwrapSecretDataOrKeyAction, WrapSecretDataOrKeyAction,
+        dispatch_run,
     },
     error::result::KmsCliResult,
 };
@@ -18,6 +19,8 @@ pub(crate) mod destroy_key;
 #[derive(Subcommand)]
 pub enum KeysCommands {
     Activate(ActivateKeyAction),
+    Disable(DisableKeyAction),
+    Enable(EnableKeyAction),
     Create(CreateKeyPairAction),
     Export(ExportSecretDataOrKeyAction),
     Import(ImportSecretDataOrKeyAction),
@@ -25,8 +28,7 @@ pub enum KeysCommands {
     Unwrap(UnwrapSecretDataOrKeyAction),
     /// Revoke a public or private key.
     ///
-    /// Once a key is revoked, it can only be exported by the owner of the key,
-    /// using the --allow-revoked flag on the export function.
+    /// A revoked key can still be exported (KMIP 2.1 §6.1.19).
     ///
     /// Revoking a public or private key will revoke the whole key pair
     /// (the two keys need to be stored in the KMS).
@@ -44,6 +46,8 @@ impl KeysCommands {
             kms_rest_client,
             [
                 Activate,
+                Disable,
+                Enable,
                 Create,
                 Export,
                 Import,

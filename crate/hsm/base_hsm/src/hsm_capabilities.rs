@@ -36,8 +36,8 @@ pub struct HsmCapabilities {
     /// Crypt2pay and AWS `CloudHSM` return `CKR_ATTRIBUTE_TYPE_INVALID` for these attributes;
     /// `SoftHSM2` accepts the write on private objects but then fails every read of them
     /// with `CKR_GENERAL_ERROR`.
-    /// When `false`, reads report no dates and writes are refused, so HSM key
-    /// auto-rotation scheduling is unavailable.
+    /// When `false`, reads report no dates and dated requests are refused with
+    /// `Feature_Not_Supported`; the label-based auto-rotation schedule is unaffected.
     pub supports_key_dates: bool,
 
     /// Whether the provider crashes when the PKCS#11 library is finalized during drop.
@@ -48,6 +48,9 @@ pub struct HsmCapabilities {
     /// Also bounds the idle-session pool size (a pool larger than the concurrency cap
     /// can never be filled).
     pub max_concurrent_sessions: usize,
+
+    /// Key templates and trusted keys, for `hsm-bound` key distribution.
+    pub key_distribution: KeyDistributionCapabilities,
 }
 
 impl Default for HsmCapabilities {
@@ -63,6 +66,51 @@ impl Default for HsmCapabilities {
             supports_key_dates: true,
             skip_finalize_on_drop: false,
             max_concurrent_sessions: 128,
+            key_distribution: KeyDistributionCapabilities::default(),
+        }
+    }
+}
+
+/// Key-template support of a model, for `hsm-bound` key distribution (see the guarantee levels in
+/// the HSM documentation).
+#[derive(Debug, Clone)]
+pub struct KeyDistributionCapabilities {
+    /// Level-1 guarantee of `hsm-bound` key distribution: the token accepts and returns
+    /// `CKA_DERIVE_TEMPLATE` and `CKA_UNWRAP_TEMPLATE`. When `false`, the KMS refuses
+    /// NIST SP 800-108 derivation and wrapped import on this model instead of silently
+    /// degrading.
+    ///
+    /// Kryoptic (the CI token) is allowed although it cannot store them, see
+    /// [`Self::stores_key_templates`]: it only gives the KMS-side guarantee (Level 1).
+    pub supports_key_templates: bool,
+
+    /// Whether the token can store `CKA_DERIVE_TEMPLATE` and `CKA_UNWRAP_TEMPLATE`. `false`
+    /// (kryoptic-lib 1.5.2 answers `CKR_ATTRIBUTE_TYPE_INVALID` to either in any template): the
+    /// driver omits them when creating keys, and neither requires nor reads them back.
+    pub stores_key_templates: bool,
+
+    /// Level-2 (hardware) guarantee: the firmware rejects a `C_DeriveKey`/`C_UnwrapKey` template
+    /// that conflicts with `CKA_DERIVE_TEMPLATE`/`CKA_UNWRAP_TEMPLATE`, so even a compromised KMS
+    /// process cannot read a derived or unwrapped key as plaintext. `false` by default; a model
+    /// is set to `true` only once the shared enforcement test passes on real hardware.
+    pub enforces_key_templates: bool,
+
+    /// Whether the token can hold a `CKA_TRUSTED` wrapping key and enforces
+    /// `CKA_WRAP_WITH_TRUSTED`. `CKA_TRUSTED` can only be set by the Security Officer outside the
+    /// KMS. When `false` (Kryoptic: `CKA_TRUSTED` is never settable), the derived key and the
+    /// master key `CKA_DERIVE_TEMPLATE` omit `CKA_WRAP_WITH_TRUSTED` and the distribution KEK is
+    /// not required to be trusted: Level 1 only, no protection against wrapping the derived key
+    /// under a non-ceremony key.
+    pub supports_trusted_keys: bool,
+}
+
+impl Default for KeyDistributionCapabilities {
+    fn default() -> Self {
+        Self {
+            supports_key_templates: false,
+            stores_key_templates: true,
+            enforces_key_templates: false,
+            supports_trusted_keys: true,
         }
     }
 }
@@ -101,12 +149,9 @@ pub struct AesGcmCapabilities {
     /// Whether `C_EncryptInit` for AES-GCM accepts a caller-provided IV.
     /// AWS `CloudHSM` rejects any non-zero IV for GCM with error 0x71 ("Iv invalid").
     /// When false, encryption proceeds without caller IV (HSM generates internally).
+    /// Only a non-FIPS build ever sends a caller IV: FIPS 140-3 IG C.H requires GCM encryption
+    /// IVs to be generated inside the module.
     pub supports_caller_iv: bool,
-
-    /// Whether a caller-chosen AES-GCM IV may still be sent in FIPS builds.
-    /// Only for development tokens that are not FIPS-validated modules (`SoftHSM2`, Kryoptic).
-    /// FIPS 140-3 IG C.H requires GCM encryption IVs to be generated inside the module.
-    pub allows_caller_iv_in_fips: bool,
 
     /// Whether the HSM supports PKCS#11 v3.0 message-based AES-GCM encryption.
     pub supports_message: bool,
@@ -116,7 +161,6 @@ impl Default for AesGcmCapabilities {
     fn default() -> Self {
         Self {
             supports_caller_iv: true,
-            allows_caller_iv_in_fips: false,
             supports_message: true,
         }
     }

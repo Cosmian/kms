@@ -7,7 +7,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     extra::tagging::VENDOR_ID_COSMIAN,
     kmip_operations::{Operation, Sign, SignatureVerify},
     kmip_types::{RecommendedCurve, UniqueIdentifier, ValidityIndicator},
-    requests::create_ec_key_pair_request,
+    requests::{EcKeyUsage, create_ec_key_pair_request},
 };
 use cosmian_logger::{info, warn};
 use uuid::Uuid;
@@ -33,6 +33,7 @@ async fn create_sign_verify(kms: &Arc<KMS>, slot: usize, curve: RecommendedCurve
         Some(UniqueIdentifier::TextString(sk_uid.clone())),
         EMPTY_TAGS,
         curve,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;

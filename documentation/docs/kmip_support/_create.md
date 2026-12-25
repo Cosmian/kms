@@ -1,5 +1,7 @@
 # Create
 
+![Create: request checks, object generation and the stored object](diagrams/create_overview.svg)
+
 ## Specification
 
 This operation requests the server to generate a new symmetric key or generate Secret Data as a Managed Cryptographic
@@ -17,7 +19,14 @@ This operation can be used to create a new symmetric key, a secret data object (
 Other object types return `Invalid_Object_Type`.
 
 Cryptographic Domain Parameters on a symmetric key or secret data return `Invalid_Attribute`.
+
+A 3DES (`THREE_DES`) key needs a `Cryptographic Length` of 112 or 168, the effective key length without parity bits.
+Any other value, including 192, returns `Invalid_Attribute_Value`. KMIP Profiles 2.1 §5.7.4 lists only 168; 112 is
+an extension (see the [deviations](./support.md#deviations-from-the-kmip-specification)).
+
 A request that breaches the server constraints (see Set Constraints) returns `Constraint_Violation`.
+In FIPS mode, a ChaCha20 symmetric key returns `Unsupported_Cryptographic_Parameters` ("ChaCha20 is not available in
+FIPS mode"), and a ChaCha20-Poly1305 key returns it too ("ChaCha20-Poly1305 is not available in FIPS mode").
 
 ## Example - Symmetric Key
 

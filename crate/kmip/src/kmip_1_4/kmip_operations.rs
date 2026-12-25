@@ -4,9 +4,9 @@ use std::{
 };
 
 use cosmian_logger::{debug, trace};
+use num_bigint_dig::BigInt;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use zeroize::Zeroizing;
 
 use super::{
     kmip_data_structures::{
@@ -23,7 +23,7 @@ use super::{
     },
 };
 use crate::{
-    KmipError, KmipResultHelper,
+    KmipError, KmipResultHelper, SensitiveBytes,
     kmip_0::{
         kmip_data_structures::ValidationInformation,
         kmip_operations::{DiscoverVersions, DiscoverVersionsResponse},
@@ -34,6 +34,7 @@ use crate::{
     },
     kmip_1_4::kmip_attributes::Attribute,
     kmip_2_1::{self, kmip_attributes::Attributes},
+    len_display::LenDisplay,
 };
 
 /// Implements `Debug` by delegating to `Display`.
@@ -685,8 +686,33 @@ impl From<Locate> for kmip_2_1::kmip_operations::Locate {
         {
             all_attrs.extend(ta_attrs.into_iter().map(Into::into));
         }
+        // KMIP 1.4 §4.9: two instances of one Date attribute are an inclusive range. A third
+        // instance is ignored: the conversion cannot fail.
+        let mut date_ranges: Vec<kmip_2_1::kmip_operations::LocateDateRange> = Vec::new();
+        let mut seen: Vec<(&'static str, OffsetDateTime)> = Vec::new();
+        for attr in &all_attrs {
+            let Some((name, date)) = attr.as_date() else {
+                continue;
+            };
+            if let Some(&(_, first)) = seen.iter().find(|(n, _)| *n == name) {
+                if !date_ranges.iter().any(|r| r.attribute_name == name) {
+                    date_ranges.push(kmip_2_1::kmip_operations::LocateDateRange {
+                        attribute_name: name.to_owned(),
+                        start: first,
+                        end: date,
+                    });
+                }
+            } else {
+                seen.push((name, date));
+            }
+        }
+        all_attrs.retain(|attr| {
+            attr.as_date()
+                .is_none_or(|(name, _)| !date_ranges.iter().any(|r| r.attribute_name == name))
+        });
         let attributes: Attributes = all_attrs.into();
         Self {
+            date_ranges,
             maximum_items: locate.maximum_items,
             offset_items: locate.offset_items,
             storage_status_mask: locate.storage_status_mask,
@@ -1507,7 +1533,7 @@ impl From<Query> for kmip_2_1::kmip_operations::Query {
 }
 
 /// Response to a Query request
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Default)]
 #[serde(rename_all = "PascalCase")]
 pub struct QueryResponse {
     /// List of operations supported by the server.
@@ -1672,12 +1698,12 @@ pub struct Encrypt {
 
     /// The data to be encrypted.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Vec<u8>>,
+    pub data: Option<SensitiveBytes>,
 
     /// The initialization vector, counter or
     /// nonce to be used (where appropriate).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub i_v_counter_nonce: Option<Vec<u8>>,
+    pub i_v_counter_nonce: Option<SensitiveBytes>,
 
     /// Specifies the existing stream or by-
     /// parts cryptographic operation (as
@@ -1698,7 +1724,7 @@ pub struct Encrypt {
     /// Tag. If supplied in multi-part encryption,
     /// this data MUST be supplied on the initial Encrypt request
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authenticated_encryption_additional_data: Option<Vec<u8>>,
+    pub authenticated_encryption_additional_data: Option<SensitiveBytes>,
 }
 
 impl From<Encrypt> for kmip_2_1::kmip_operations::Encrypt {
@@ -1708,7 +1734,7 @@ impl From<Encrypt> for kmip_2_1::kmip_operations::Encrypt {
                 .unique_identifier
                 .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
             cryptographic_parameters: value.cryptographic_parameters.map(Into::into),
-            data: value.data.map(Zeroizing::new),
+            data: value.data,
             i_v_counter_nonce: value.i_v_counter_nonce,
             correlation_value: value.correlation_value,
             init_indicator: value.init_indicator,
@@ -1726,12 +1752,12 @@ pub struct EncryptResponse {
     pub unique_identifier: String,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Vec<u8>>,
+    pub data: Option<SensitiveBytes>,
 
     /// The initialization vector, counter or
     /// nonce to be used (where appropriate).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub i_v_counter_nonce: Option<Vec<u8>>,
+    pub i_v_counter_nonce: Option<SensitiveBytes>,
 
     /// Specifies the existing stream or by-
     /// parts cryptographic operation (as
@@ -1744,7 +1770,7 @@ pub struct EncryptResponse {
     /// Only returned on completion of the encryption of the last of the plaintext
     /// by an authenticated encryption cipher.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authenticated_encryption_tag: Option<Vec<u8>>,
+    pub authenticated_encryption_tag: Option<SensitiveBytes>,
 }
 
 impl TryFrom<kmip_2_1::kmip_operations::EncryptResponse> for EncryptResponse {
@@ -1789,7 +1815,7 @@ pub struct Decrypt {
     /// The initialization vector, counter or
     /// nonce to be used (where appropriate).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub i_v_counter_nonce: Option<Vec<u8>>,
+    pub i_v_counter_nonce: Option<SensitiveBytes>,
 
     /// Specifies the existing stream or by-
     /// parts cryptographic operation (as
@@ -1810,13 +1836,13 @@ pub struct Decrypt {
     /// Tag. If supplied in multipart encryption,
     /// this data MUST be supplied on the initial Decrypt request
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authenticated_encryption_additional_data: Option<Vec<u8>>,
+    pub authenticated_encryption_additional_data: Option<SensitiveBytes>,
 
     /// Specifies the tag that will be needed to authenticate the decrypted data.
     /// If supplied in multipart decryption, this data MUST be supplied on the initial
     /// Decrypt request
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authenticated_encryption_tag: Option<Vec<u8>>,
+    pub authenticated_encryption_tag: Option<SensitiveBytes>,
 }
 
 impl From<Decrypt> for kmip_2_1::kmip_operations::Decrypt {
@@ -1845,7 +1871,7 @@ pub struct DecryptResponse {
     pub unique_identifier: String,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Vec<u8>>,
+    pub data: Option<SensitiveBytes>,
 
     /// Specifies the existing stream or by-
     /// parts cryptographic operation (as
@@ -1863,7 +1889,7 @@ impl TryFrom<kmip_2_1::kmip_operations::DecryptResponse> for DecryptResponse {
 
         Ok(Self {
             unique_identifier: value.unique_identifier.to_string(),
-            data: value.data.map(|d| d.to_vec()),
+            data: value.data,
             correlation_value: value.correlation_value,
         })
     }
@@ -1895,7 +1921,7 @@ pub struct Sign {
 
     /// The data to be signed
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Zeroizing<Vec<u8>>>,
+    pub data: Option<SensitiveBytes>,
 
     /// The digest of the data to be signed.
     /// Provided when the data has been pre-hashed.
@@ -1925,7 +1951,7 @@ impl From<Sign> for kmip_2_1::kmip_operations::Sign {
                 .unique_identifier
                 .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
             cryptographic_parameters: value.cryptographic_parameters.map(Into::into),
-            data: value.data.map(|d| Zeroizing::new(d.to_vec())),
+            data: value.data,
             digested_data: value.digested_data,
             correlation_value: value.correlation_value,
             init_indicator: value.init_indicator,
@@ -1963,10 +1989,10 @@ impl Display for SignResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "SignResponse {{ unique_identifier: {}, signature_data_len: {}, correlation_value: \
+            "SignResponse {{ unique_identifier: {}, signature_data: {}, correlation_value: \
              {} }}",
             self.unique_identifier,
-            self.signature_data.as_ref().map_or(0, Vec::len),
+            self.signature_data.len_display(),
             self.correlation_value.is_some()
         )
     }
@@ -2097,6 +2123,7 @@ impl From<MAC> for kmip_2_1::kmip_operations::MAC {
                 .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
             cryptographic_parameters: value.cryptographic_parameters.map(Into::into),
             data: value.data,
+            i_v_counter_nonce: None,
             correlation_value: value.correlation_value,
             init_indicator: value.init_indicator,
             final_indicator: value.final_indicator,
@@ -2374,6 +2401,9 @@ pub struct CreateSplitKey {
     pub split_key_threshold: i32,
     /// The method to be used to split the key.
     pub split_key_method: SplitKeyMethod,
+    /// Required when `split_key_method` is Polynomial Sharing Prime Field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prime_field_size: Option<BigInt>,
     /// Specifies desired object attributes using templates and/or individual attributes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template_attribute: Option<TemplateAttribute>,
@@ -2515,7 +2545,7 @@ impl From<CreateSplitKey> for kmip_2_1::kmip_operations::CreateSplitKey {
             split_key_parts: req.split_key_parts,
             split_key_threshold: req.split_key_threshold,
             split_key_method: req.split_key_method.into(),
-            prime_field_size: None,
+            prime_field_size: req.prime_field_size,
             attributes: req.template_attribute.map(Into::into),
             protection_storage_masks: None,
         }
@@ -2550,7 +2580,7 @@ impl From<JoinSplitKey> for kmip_2_1::kmip_operations::JoinSplitKey {
                 .into_iter()
                 .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString)
                 .collect(),
-            secret_data_type: None,
+            secret_data_type: req.secret_data_type,
             attributes: req.template_attribute.map(Into::into),
             protection_storage_masks: None,
         }
@@ -2558,7 +2588,7 @@ impl From<JoinSplitKey> for kmip_2_1::kmip_operations::JoinSplitKey {
 }
 
 /// The operation that processes a specific request
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, strum::IntoStaticStr)]
 #[serde(untagged)]
 pub enum Operation {
     Activate(Activate),
@@ -2781,96 +2811,7 @@ impl Operation {
 
 impl Display for Operation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Operation {{")?;
-        let name = match self {
-            Self::Activate(_) => "Activate",
-            Self::ActivateResponse(_) => "ActivateResponse",
-            Self::AddAttribute(_) => "AddAttribute",
-            Self::AddAttributeResponse(_) => "AddAttributeResponse",
-            Self::Archive(_) => "Archive",
-            Self::ArchiveResponse(_) => "ArchiveResponse",
-            Self::Cancel(_) => "Cancel",
-            Self::CancelResponse(_) => "CancelResponse",
-            Self::Certify(_) => "Certify",
-            Self::CertifyResponse(_) => "CertifyResponse",
-            Self::Check(_) => "Check",
-            Self::CheckResponse(_) => "CheckResponse",
-            Self::Create(_) => "Create",
-            Self::CreateKeyPair(_) => "CreateKeyPair",
-            Self::CreateKeyPairResponse(_) => "CreateKeyPairResponse",
-            Self::CreateResponse(_) => "CreateResponse",
-            Self::CreateSplitKey(_) => "CreateSplitKey",
-            Self::CreateSplitKeyResponse(_) => "CreateSplitKeyResponse",
-            Self::Decrypt(_) => "Decrypt",
-            Self::DecryptResponse(_) => "DecryptResponse",
-            Self::DeleteAttribute(_) => "DeleteAttribute",
-            Self::DeleteAttributeResponse(_) => "DeleteAttributeResponse",
-            Self::DeriveKey(_) => "DeriveKey",
-            Self::DeriveKeyResponse(_) => "DeriveKeyResponse",
-            Self::Destroy(_) => "Destroy",
-            Self::DestroyResponse(_) => "DestroyResponse",
-            Self::DiscoverVersions(_) => "DiscoverVersions",
-            Self::DiscoverVersionsResponse(_) => "DiscoverVersionsResponse",
-            Self::Encrypt(_) => "Encrypt",
-            Self::EncryptResponse(_) => "EncryptResponse",
-            Self::Export(_) => "Export",
-            Self::ExportResponse(_) => "ExportResponse",
-            Self::Get(_) => "Get",
-            Self::GetAttributes(_) => "GetAttributes",
-            Self::GetAttributesResponse(_) => "GetAttributesResponse",
-            Self::GetAttributeList(_) => "GetAttributeList",
-            Self::GetAttributeListResponse(_) => "GetAttributeListResponse",
-            Self::GetResponse(_) => "GetResponse",
-            Self::GetUsageAllocation(_) => "GetUsageAllocation",
-            Self::GetUsageAllocationResponse(_) => "GetUsageAllocationResponse",
-            Self::Hash(_) => "Hash",
-            Self::HashResponse(_) => "HashResponse",
-            Self::Import(_) => "Import",
-            Self::ImportResponse(_) => "ImportResponse",
-            Self::JoinSplitKey(_) => "JoinSplitKey",
-            Self::JoinSplitKeyResponse(_) => "JoinSplitKeyResponse",
-            Self::Locate(_) => "Locate",
-            Self::LocateResponse(_) => "LocateResponse",
-            Self::MAC(_) => "MAC",
-            Self::MACResponse(_) => "MACResponse",
-            Self::MACVerify(_) => "MACVerify",
-            Self::MACVerifyResponse(_) => "MACVerifyResponse",
-            Self::ModifyAttribute(_) => "ModifyAttribute",
-            Self::ModifyAttributeResponse(_) => "ModifyAttributeResponse",
-            Self::ObtainLease(_) => "ObtainLease",
-            Self::ObtainLeaseResponse(_) => "ObtainLeaseResponse",
-            Self::Poll(_) => "Poll",
-            Self::PollResponse(_) => "PollResponse",
-            Self::Query(_) => "Query",
-            Self::QueryResponse(_) => "QueryResponse",
-            Self::ReCertify(_) => "ReCertify",
-            Self::ReCertifyResponse(_) => "ReCertifyResponse",
-            Self::Recover(_) => "Recover",
-            Self::RecoverResponse(_) => "RecoverResponse",
-            Self::Register(_) => "Register",
-            Self::RegisterResponse(_) => "RegisterResponse",
-            Self::ReKey(_) => "ReKey",
-            Self::ReKeyKeyPair(_) => "ReKeyKeyPair",
-            Self::ReKeyKeyPairResponse(_) => "ReKeyKeyPairResponse",
-            Self::ReKeyResponse(_) => "ReKeyResponse",
-            Self::RNGRetrieve(_) => "RNGRetrieve",
-            Self::RNGRetrieveResponse(_) => "RNGRetrieveResponse",
-            Self::RNGSeed(_) => "RNGSeed",
-            Self::RNGSeedResponse(_) => "RNGSeedResponse",
-            Self::Revoke(_) => "Revoke",
-            Self::RevokeResponse(_) => "RevokeResponse",
-            Self::Sign(_) => "Sign",
-            Self::SignResponse(_) => "SignResponse",
-            Self::SignatureVerify(_) => "SignatureVerify",
-            Self::SignatureVerifyResponse(_) => "SignatureVerifyResponse",
-            Self::Validate(_) => "Validate",
-            Self::ValidateResponse(_) => "ValidateResponse",
-            Self::Notify(_) => "Notify",
-            Self::NotifyResponse(_) => "NotifyResponse",
-            Self::Put(_) => "Put",
-            Self::PutResponse(_) => "PutResponse",
-        };
-        write!(f, "{name}}}")
+        write!(f, "Operation {{{}}}", <&'static str>::from(self))
     }
 }
 

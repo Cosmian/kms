@@ -1,14 +1,18 @@
 use std::{collections::HashMap, fmt, io::Write as _, path::PathBuf};
 
-use clap::{CommandFactory, Parser};
+use clap::{CommandFactory, Parser, ValueEnum};
+use cosmian_kms_secret_backends::SecretBackendConfig;
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AuditConfig, AuthVerifierConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig, HttpConfig,
-    IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig, OpaConfig,
-    RolesConfig, ScepConfig, WorkspaceConfig, logging::LoggingConfig,
-    secret_backends::SecretBackendConfig, ui_config::UiConfig, vault_config::VaultConfig,
+    AuditConfig, AuthVerifierConfig, CmcConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig,
+    HttpConfig, IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig,
+    OpaConfig, RolesConfig, ScepConfig, TspConfig, WorkspaceConfig,
+    kv_config::KvConfig,
+    logging::LoggingConfig,
+    ui_config::UiConfig,
+    vault_config::{VaultConfig, VaultPkiConfig},
 };
 use crate::{
     config::{AzureEkmConfig, ProxyConfig, SocketServerConfig, TlsConfig},
@@ -34,7 +38,21 @@ pub const DEFAULT_COSMIAN_KMS_CONF: &str = "/etc/cosmian/kms.toml";
 #[cfg(test)]
 const TEST_DEFAULT_CONF_PATH_ENV_VAR: &str = "COSMIAN_KMS_TEST_DEFAULT_CONF_PATH";
 
-// On Windows, we need to resolve %LOCALAPPDATA% at runtime
+/// Directory of the Windows server installer: `%ProgramFiles%\Cosmian KMS Server`. The service
+/// runs as `LocalSystem`, whose `%LOCALAPPDATA%` is a system profile directory, so the installer
+/// does not use it.
+#[cfg(target_os = "windows")]
+#[must_use]
+pub fn windows_install_dir() -> PathBuf {
+    std::env::var_os("ProgramFiles")
+        .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from)
+        .join("Cosmian KMS Server")
+}
+
+// On Windows, resolve the default configuration file at runtime. The installer puts
+// `kms.toml` next to `cosmian_kms.exe` and the service is started with `-c` pointing at it;
+// looking there first lets a console run of the installed binary find the same file, and the
+// install directory is the fallback for a binary run from elsewhere.
 #[cfg(target_os = "windows")]
 #[must_use]
 pub fn get_default_config_path() -> String {
@@ -42,10 +60,17 @@ pub fn get_default_config_path() -> String {
     if let Ok(overridden) = std::env::var(TEST_DEFAULT_CONF_PATH_ENV_VAR) {
         return overridden;
     }
-    std::env::var("LOCALAPPDATA").map_or_else(
-        |_| String::from("C:\\ProgramData\\cosmian\\kms.toml"),
-        |localappdata| format!("{localappdata}\\Cosmian KMS Server\\kms.toml"),
-    )
+    if let Some(path) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("kms.toml")))
+        .filter(|path| path.is_file())
+    {
+        return path.to_string_lossy().into_owned();
+    }
+    windows_install_dir()
+        .join("kms.toml")
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -58,7 +83,36 @@ pub fn get_default_config_path() -> String {
     DEFAULT_COSMIAN_KMS_CONF.to_owned()
 }
 
+/// The topological role of this KMS node's region in a multi-region active-active
+/// deployment: `PostgreSQL` with logical multi-master replication (Spock/BDR/pgEdge-class) or a
+/// `MySQL` Galera cluster (Percona `XtraDB` Cluster, MariaDB Galera). A follower on `SQLite` or
+/// Redis-with-Findex is rejected at startup. Exactly one region across the whole deployment
+/// should be `leader`; every other region is `follower`. This is a static, operator-set value
+/// — the KMS performs no election or consensus.
+///
+/// The leader is the only region allowed to generate/regenerate X.509 CRLs (RFC 5280
+/// §5.2.3 requires strict per-issuer CRL number monotonicity, incompatible with
+/// uncoordinated multi-writer issuance) and to activate or revoke a Crypto Officer
+/// ceremony (quorum-sensitive; correctness matters more than availability there). Every
+/// other KMIP/REST operation is unaffected and continues to work locally in every region.
+///
+/// Single-region deployments should leave this at the default (`leader`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum RegionRole {
+    /// The single region allowed to generate CRLs and activate/revoke Crypto Officer
+    /// ceremonies. Default; correct for single-region deployments.
+    #[default]
+    Leader,
+    /// A non-leader region. CRL generation and Crypto Officer ceremony
+    /// activation/revocation are rejected with a clear error naming the restriction.
+    Follower,
+}
+
 const DEFAULT_USERNAME: &str = "admin";
+
+/// Default validity, in minutes, of a leader-region claim.
+const DEFAULT_REGION_LEADER_CLAIM_TTL_MINUTES: u32 = 5;
 
 impl Default for ClapConfig {
     fn default() -> Self {
@@ -78,14 +132,20 @@ impl Default for ClapConfig {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             default_username: DEFAULT_USERNAME.to_owned(),
             force_default_username: false,
+            region_role: RegionRole::default(),
+            region_id: None,
+            region_leader_claim_ttl_minutes: DEFAULT_REGION_LEADER_CLAIM_TTL_MINUTES,
             ms_dke_service_url: None,
             logging: LoggingConfig::default(),
             info: false,
             print_default_config: false,
+            support_bundle: false,
             hsm: HsmConfig::default(),
             hsm_instances: vec![],
             key_encryption_key: None,
             key_encryption_key_wrapping_algorithm: None,
+            previous_key_encryption_key: None,
+            hsm_transport_key: None,
             default_unwrap_type: None,
             non_revocable_key_id: None,
             roles: RolesConfig::default(),
@@ -96,16 +156,23 @@ impl Default for ClapConfig {
             azure_ekm_config: AzureEkmConfig::default(),
             auto_rotation_check_interval_secs: 0,
             metrics_count_interval_secs: 30,
+            expiry_alert_check_interval_secs: 86400,
+            expiry_alert_horizon_days: 30,
             keyset_warn_depth: 5,
             jwks_endpoint: JwksEndpointConfig::default(),
             secret_backends: SecretBackendConfig::default(),
             vault: VaultConfig::default(),
+            kv: KvConfig::default(),
             audit: AuditConfig::default(),
             crl: CrlConfig::default(),
             ocsp: OcspConfig::default(),
             est: EstConfig::default(),
             scep: ScepConfig::default(),
+            tsp: TspConfig::default(),
+            cmc: CmcConfig::default(),
             templates: HashMap::new(),
+            issuer_profiles: HashMap::new(),
+            vault_pki: VaultPkiConfig::default(),
         }
     }
 }
@@ -134,6 +201,40 @@ pub struct ClapConfig {
     #[clap(long, env = "KMS_FORCE_DEFAULT_USERNAME", verbatim_doc_comment)]
     pub force_default_username: bool,
 
+    /// Role of this node's region in a multi-region active-active deployment:
+    /// `leader` (default) or `follower`. Exactly one region of the deployment is the leader;
+    /// a single-region deployment keeps `leader`.
+    /// Only the leader generates CRLs and activates or revokes Crypto Officer ceremonies.
+    /// A follower requires `PostgreSQL` with logical multi-master replication
+    /// or a `MySQL` Galera cluster.
+    #[clap(
+        long = "region-role",
+        env = "KMS_REGION_ROLE",
+        default_value = "leader",
+        verbatim_doc_comment
+    )]
+    pub region_role: RegionRole,
+
+    /// Identifier of this node's region in a multi-region active-active deployment (letters,
+    /// digits, `.`, `_` and `-`, at most 64 characters). When set on a `leader` region, the
+    /// leader writes a claim to the replicated `parameters` table and refuses to start while
+    /// another region holds a claim younger than `region_leader_claim_ttl_minutes`: this
+    /// detects a second leader. Unset disables the check.
+    #[clap(long = "region-id", env = "KMS_REGION_ID", verbatim_doc_comment)]
+    pub region_id: Option<String>,
+
+    /// How long, in minutes, the leader claim of another region blocks the start of a leader
+    /// in this region. The running leader refreshes its claim, so after a leader is lost the
+    /// claim expires this long after its last refresh. Only used when `region_id` is set.
+    #[clap(
+        long = "region-leader-claim-ttl-minutes",
+        env = "KMS_REGION_LEADER_CLAIM_TTL_MINUTES",
+        default_value_t = DEFAULT_REGION_LEADER_CLAIM_TTL_MINUTES,
+        value_parser = clap::value_parser!(u32).range(crate::core::region_leader::CLAIM_TTL_MINUTES_RANGE),
+        verbatim_doc_comment
+    )]
+    pub region_leader_claim_ttl_minutes: u32,
+
     /// This setting enables the Microsoft Double Key Encryption service feature of this server.
     ///
     /// It should contain the external URL of this server as configured in Azure App Registrations
@@ -152,6 +253,14 @@ pub struct ClapConfig {
     #[clap(long, default_value = "false")]
     #[serde(skip)]
     pub print_default_config: bool,
+
+    /// Write a redacted diagnostic archive for Eviden support to
+    /// ./kms-support-bundle-<UTC timestamp>.tar.gz and exit. Uses this host's configuration
+    /// and log files; does not start the server, open the database or HSMs, or require a
+    /// Crypto Officer. Usage: `cosmian_kms [-c kms.toml] --support-bundle`
+    #[clap(long, default_value = "false", verbatim_doc_comment)]
+    #[serde(skip)]
+    pub support_bundle: bool,
 
     /// Legacy single-HSM configuration (flat CLI flags / top-level TOML fields).
     /// Keys use the old prefix convention: `hsm::<slot_id>::<key_id>`.
@@ -175,15 +284,54 @@ pub struct ClapConfig {
     /// `aes-gcm`, `aes-key-wrap` (NIST SP 800-38F KW, RFC 3394), `aes-key-wrap-padding`
     /// (NIST SP 800-38F KWP, RFC 5649) or `rsa-oaep` (SHA-256). The AES modes need an AES key
     /// encryption key, `rsa-oaep` an RSA one. Unset: AES-GCM for an HSM AES key, RSA-OAEP
-    /// (SHA-256) for an HSM RSA key, AES-KWP for a software AES key; a software RSA key requires
-    /// `rsa-oaep`. Startup probing covers HSM AES keys only.
+    /// (SHA-256) for an HSM RSA key, AES-KWP for a software AES key, `CKM_RSA_AES_KEY_WRAP` (as
+    /// `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys and `ecdh-aes-key-wrap`.
+    /// `rsa-aes-key-wrap` (`CKM_RSA_AES_KEY_WRAP`: RSA-OAEP SHA-256 of an ephemeral AES-256 key,
+    /// then AES-KWP) needs an RSA key; with an HSM RSA key, the HSM receives only the ephemeral
+    /// key, never the wrapped key material.
+    /// `ecdh-aes-key-wrap` needs an HSM EC P-384 key (`CKA_DERIVE`): each object is AES-KWP wrapped
+    /// under a key derived by ECDH between an ephemeral server key and the KEK; the HSM
+    /// re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH key, so
+    /// neither the key material nor the wrapping key crosses the KMS-HSM channel in clear.
     #[clap(
         verbatim_doc_comment,
         long,
         env = "KMS_KEY_ENCRYPTION_KEY_WRAPPING_ALGORITHM",
-        value_parser(["aes-gcm", "aes-key-wrap", "aes-key-wrap-padding", "rsa-oaep"])
+        value_parser([
+            "aes-gcm",
+            "aes-key-wrap",
+            "aes-key-wrap-padding",
+            "rsa-oaep",
+            "rsa-aes-key-wrap",
+            "ecdh-aes-key-wrap"
+        ])
     )]
     pub key_encryption_key_wrapping_algorithm: Option<String>,
+
+    /// UID of the key encryption key that `key_encryption_key` replaces. At startup, every
+    /// object it still wraps is re-wrapped once under `key_encryption_key`, bound to its row,
+    /// and stays readable as before until then. Unset: the previous key encryption key is read
+    /// from the database (`kek_row_bound`) when it names another key. Startup fails while an
+    /// object cannot be re-wrapped.
+    #[clap(long, env = "KMS_PREVIOUS_KEY_ENCRYPTION_KEY", verbatim_doc_comment)]
+    pub previous_key_encryption_key: Option<String>,
+
+    /// UID of the KMS key (a certificate, an RSA or NIST EC private or public key, or an AES
+    /// key) of which the HSM holds a copy, that receives the HSM symmetric keys before they are
+    /// used in the KMS: for a certificate or a key, the HSM copy is the public key, its `CKA_ID`
+    /// or `CKA_LABEL` being the UID of the public key in the KMS; for an AES key, the HSM copy is
+    /// an AES key whose `CKA_ID` or `CKA_LABEL` is this UID. When set, Encrypt and Decrypt with a
+    /// sensitive HSM AES key run in the KMS: at a miss of the unwrapped objects cache the HSM
+    /// wraps the key under that copy (`C_WrapKey`: RSA-OAEP SHA-256, `CKM_ECDH_AES_KEY_WRAP`, or
+    /// AES key wrap RFC 3394), the KMS unwraps it and caches it in memory only. A key the HSM
+    /// refuses to wrap because it is not extractable is still used inside the HSM.
+    /// Rotations (`ReKey`, `ReKeyKeyPair`, `ReCertify`, auto-rotation) are followed through
+    /// `ReplacementObjectLink`: the newest generation is used, and the previous one while a slot
+    /// has no copy of the newest yet. The setting keeps the UID it was given.
+    ///   `--hsm-transport-key tk_cert`
+    ///   or set `KMS_HSM_TRANSPORT_KEY=tk_cert`
+    #[clap(long, env = "KMS_HSM_TRANSPORT_KEY", verbatim_doc_comment)]
+    pub hsm_transport_key: Option<String>,
 
     /// Specifies which KMIP object types should be automatically unwrapped when retrieved.
     /// Repeat this option to specify multiple object types
@@ -279,7 +427,7 @@ pub struct ClapConfig {
     ///
     /// This policy is configured via parameter-specific allowlists under `[kmip.allowlists]`.
     ///
-    /// Policy selection is controlled by `kmip.policy_id` (accepted values: `DEFAULT`, `CUSTOM`).
+    /// Policy selection is controlled by `kmip.policy_id` (accepted values: `DEFAULT`, `CUSTOM`, `PQC`).
     ///
     /// If `kmip.policy_id` is unset, the KMIP policy layer is disabled.
     ///
@@ -303,6 +451,18 @@ pub struct ClapConfig {
     #[clap(long, default_value = "30", verbatim_doc_comment)]
     pub metrics_count_interval_secs: u64,
 
+    /// Interval in seconds between background checks for objects about to expire.
+    /// Each check logs one WARN line per object (any type with a Deactivation Date,
+    /// and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+    /// The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+    /// Default: 86400 (daily).
+    #[clap(long, default_value = "86400", verbatim_doc_comment)]
+    pub expiry_alert_check_interval_secs: u64,
+
+    /// Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+    #[clap(long, default_value = "30", verbatim_doc_comment)]
+    pub expiry_alert_horizon_days: u32,
+
     /// Depth at which a successful keyset chain decryption triggers a server-side warning.
     /// Keyset chain traversal is unbounded (stopped only by cycle detection);
     /// this threshold emits a warning log so operators can flag stale ciphertexts.
@@ -325,6 +485,11 @@ pub struct ClapConfig {
     #[command(flatten)]
     #[serde(default)]
     pub vault: VaultConfig,
+
+    /// Configuration for the Vault KV v2-compatible secret store (`/<kv_mount>/` scope).
+    #[command(flatten)]
+    #[serde(default)]
+    pub kv: KvConfig,
 
     #[clap(flatten)]
     #[serde(rename = "audit")]
@@ -350,11 +515,35 @@ pub struct ClapConfig {
     #[serde(default)]
     pub scep: ScepConfig,
 
-    /// Certificate templates (`[templates.<name>]`) selectable by `est_template` /
-    /// `scep_template`. TOML-only: nested map configuration has no flat CLI surface.
+    /// TSP (RFC 3161) Timestamping Authority endpoint settings.
+    #[command(flatten)]
+    #[serde(default)]
+    pub tsp: TspConfig,
+
+    /// CMC (RFC 5272) Certificate Management over CMS endpoint settings.
+    #[command(flatten)]
+    #[serde(default)]
+    pub cmc: CmcConfig,
+
+    /// Certificate templates (`[templates.<name>]`) selectable by `est_template`,
+    /// `scep_template` and `cmc_template`. TOML-only: nested map configuration has no flat CLI surface.
     #[clap(skip)]
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub templates: HashMap<String, CertTemplate>,
+
+    /// Certificate issuance profiles bound to issuers (`[issuer_profiles]`): maps the tag of
+    /// a CA private key or certificate to the name of a `[templates.<name>]` section, enforced
+    /// on every `Certify` / `ReCertify` it signs. TOML-only: nested map configuration has no
+    /// flat CLI surface.
+    #[clap(skip)]
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub issuer_profiles: HashMap<String, String>,
+
+    /// Vault PKI mounts (`[[vault_pki.mounts]]`), each with its own CA key and issuance policy.
+    /// TOML-only: nested tables have no flat CLI surface.
+    #[clap(skip)]
+    #[serde(default, skip_serializing_if = "VaultPkiConfig::is_empty")]
+    pub vault_pki: VaultPkiConfig,
 }
 
 impl ClapConfig {
@@ -542,6 +731,8 @@ impl ClapConfig {
         let has_extra_args = args_vec.len() > 1;
         // Parse preliminarily to capture the optional config path (this also handles --help / --version)
         let preliminary = Self::parse_from(args_vec);
+        // Meta flag: absent from the TOML file, so it survives the file load below.
+        let support_bundle = preliminary.support_bundle;
 
         // --print-default-config is a meta flag: it must bypass any config file so that
         // it always outputs the built-in defaults regardless of what is on disk.
@@ -583,10 +774,11 @@ impl ClapConfig {
                     p.display()
                 ))
             })?;
-            super::secret_backends::resolve_config(
+            cosmian_kms_secret_backends::resolve_config(
                 &mut config_value,
                 &preliminary.secret_backends,
-            )?;
+            )
+            .map_err(|e| KmsError::ServerError(e.to_string()))?;
 
             let mut unknown_fields: Vec<String> = Vec::new();
             let config: Self = serde_ignored::deserialize(config_value, |path| {
@@ -618,7 +810,9 @@ impl ClapConfig {
                      env variables are ignored.",
                     path.display()
                 )?;
-                return load_file(&path);
+                let mut config = load_file(&path)?;
+                config.support_bundle = support_bundle;
+                return Ok(config);
             }
             if path.exists() {
                 return Err(KmsError::ServerError(format!(
@@ -640,7 +834,9 @@ impl ClapConfig {
                      and env variables are ignored.",
                     env_path.display()
                 )?;
-                return load_file(&env_path);
+                let mut config = load_file(&env_path)?;
+                config.support_bundle = support_bundle;
+                return Ok(config);
             }
             if env_path.exists() {
                 writeln!(
@@ -666,7 +862,7 @@ impl ClapConfig {
             // If the user also passed CLI arguments (beyond the binary name itself) they
             // would silently be ignored because the file takes precedence.  This is almost
             // certainly a mistake, so fail fast with a clear message.
-            if has_extra_args && !info_only {
+            if has_extra_args && !info_only && !support_bundle {
                 return Err(KmsError::ServerError(format!(
                     "Configuration file found at the default path ({}) but extra command-line \
                      arguments were also provided. When a configuration file is present, all \
@@ -688,6 +884,7 @@ impl ClapConfig {
             if info_only {
                 config.info = true;
             }
+            config.support_bundle = support_bundle;
             return Ok(config);
         }
 
@@ -736,6 +933,8 @@ impl fmt::Debug for ClapConfig {
         let x = x.field("vendor identification", &self.vendor_identification);
         let x = x.field("default username", &self.default_username);
         let x = x.field("force default username", &self.force_default_username);
+        let x = x.field("region_role", &self.region_role);
+        let x = x.field("region_id", &self.region_id);
         let x = if self.google_cse_config.enable {
             x.field("google_cse_enable", &self.google_cse_config.enable)
                 .field(
@@ -748,7 +947,15 @@ impl fmt::Debug for ClapConfig {
                 )
                 .field(
                     "google_cse_migration_key",
-                    &self.google_cse_config.migration_key,
+                    &self
+                        .google_cse_config
+                        .migration_key
+                        .as_ref()
+                        .map(|_| "[****]"),
+                )
+                .field(
+                    "google_cse_privileged_users",
+                    &self.google_cse_config.privileged_users,
                 )
         } else {
             x.field("google_cse_enable", &self.google_cse_config.enable)
@@ -798,6 +1005,11 @@ impl fmt::Debug for ClapConfig {
             "key encryption key wrapping algorithm",
             &self.key_encryption_key_wrapping_algorithm,
         );
+        let x = x.field(
+            "previous key wrapping key",
+            &self.previous_key_encryption_key,
+        );
+        let x = x.field("hsm transport key", &self.hsm_transport_key);
         let x = x.field("default unwrap type", &self.default_unwrap_type);
         let x = x.field("non_revocable_key_id", &self.non_revocable_key_id);
         let x = x.field("privileged_users (deprecated)", &self.privileged_users);
@@ -831,6 +1043,11 @@ impl fmt::Debug for ClapConfig {
             "metrics_count_interval_secs",
             &self.metrics_count_interval_secs,
         );
+        let x = x.field(
+            "expiry_alert_check_interval_secs",
+            &self.expiry_alert_check_interval_secs,
+        );
+        let x = x.field("expiry_alert_horizon_days", &self.expiry_alert_horizon_days);
         let x = x.field("keyset_warn_depth", &self.keyset_warn_depth);
         let x = x.field(
             "opa_url",
@@ -846,6 +1063,53 @@ impl fmt::Debug for ClapConfig {
 
         x.finish_non_exhaustive()
     }
+}
+
+/// Command-line flags that carry a secret; the same value is available from the matching
+/// `KMS_*` environment variable and from the configuration file, which `ps` does not show.
+const SECRET_FLAGS: [&str; 11] = [
+    "--hsm-password",
+    "--ceremony-secret",
+    "--proxy-basic-auth-password",
+    "--proxy-custom-auth-header",
+    "--redis-master-password",
+    "--est-bootstrap-password",
+    "--scep-challenge-password",
+    "--tls-p12-password",
+    "--ui-session-salt",
+    "--ui-oidc-client-secret",
+    "--google-cse-migration-key",
+];
+
+/// Command-line flags whose value is a connection string, secret only when it holds credentials.
+const CONNECTION_STRING_FLAGS: [&str; 2] = ["--database-url", "--audit-postgres-url"];
+
+/// The secret-bearing flags (see [`SECRET_FLAGS`]) present in `args`, as `--flag value` or
+/// `--flag=value`, plus the connection-string flags whose value embeds credentials. Values are
+/// never returned, so the result can be logged.
+pub fn secret_flags_on_command_line(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Vec<&'static str> {
+    let args: Vec<String> = args
+        .into_iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let mut found = Vec::new();
+    for (index, arg) in args.iter().enumerate() {
+        let (flag, inline_value) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(flag, value)| (flag, Some(value)));
+        if let Some(secret_flag) = SECRET_FLAGS.iter().find(|secret| **secret == flag) {
+            found.push(*secret_flag);
+        } else if let Some(url_flag) = CONNECTION_STRING_FLAGS.iter().find(|url| **url == flag) {
+            let value = inline_value.or_else(|| args.get(index + 1).map(String::as_str));
+            if value.is_some_and(|v| cosmian_kms_server_database::redact_connection_string(v) != v)
+            {
+                found.push(*url_flag);
+            }
+        }
+    }
+    found
 }
 
 #[cfg(test)]
@@ -875,6 +1139,24 @@ mod tests {
     use cosmian_logger::debug;
 
     use super::ClapConfig;
+
+    /// The Windows installer ships `pkg/kms.toml` and the service loads it as is: it must
+    /// deserialize on every OS, without unknown keys (a Windows-only cfg gate on a config
+    /// field makes the service fail at startup).
+    #[test]
+    fn packaged_kms_toml_is_accepted() {
+        let value: toml::Value = toml::from_str(include_str!("../../../../../pkg/kms.toml"))
+            .expect("pkg/kms.toml is valid TOML");
+        let mut unknown_fields: Vec<String> = Vec::new();
+        serde_ignored::deserialize::<_, _, ClapConfig>(value, |path| {
+            unknown_fields.push(path.to_string());
+        })
+        .expect("pkg/kms.toml deserializes into ClapConfig");
+        assert!(
+            unknown_fields.is_empty(),
+            "unknown keys: {unknown_fields:?}"
+        );
+    }
 
     // Global mutex to serialize environment variable access across all tests
     static ENV_MUTEX: Mutex<()> = Mutex::new(());
@@ -1010,6 +1292,22 @@ mod tests {
         });
     }
 
+    /// `--support-bundle` is not a TOML key: it must survive loading the `-c` file.
+    #[test]
+    fn support_bundle_flag_survives_config_file_load() {
+        with_clean_env(|| {
+            let file = write_temp("[http]\nport=12345\n");
+            let path = file.to_str().unwrap();
+            let with_flag = ClapConfig::load_from_args(["kms", "-c", path, "--support-bundle"])
+                .expect("load with flag");
+            assert!(with_flag.support_bundle);
+            assert_eq!(with_flag.http.port, 12345);
+            let without = ClapConfig::load_from_args(["kms", "-c", path]).expect("load");
+            assert!(!without.support_bundle);
+            cleanup_temp(&file);
+        });
+    }
+
     #[test]
     fn precedence_env_config_over_default() {
         with_clean_env(|| {
@@ -1103,6 +1401,37 @@ mod tests {
                 eprintln!(
                     "Skipping default_config_with_extra_args_is_error: cannot write to default \
                      path"
+                );
+            }
+        });
+    }
+
+    /// `sudo cosmian_kms --support-bundle` with the default config file present must not be
+    /// rejected as "extra command-line arguments", and must keep the flag.
+    #[test]
+    fn default_config_accepts_support_bundle_flag() {
+        with_clean_env(|| {
+            if default_path_exists() {
+                eprintln!(
+                    "Skipping default_config_accepts_support_bundle_flag: default config \
+                     already exists"
+                );
+                return;
+            }
+            let default_path = PathBuf::from(super::get_default_config_path());
+            if let Some(parent) = default_path.parent() {
+                drop(std::fs::create_dir_all(parent));
+            }
+            if std::fs::write(&default_path, "[http]\nport=34567\n").is_ok() {
+                let _cleanup = RemoveOnDrop(default_path);
+                let cfg = ClapConfig::load_from_args(["kms", "--support-bundle"])
+                    .expect("--support-bundle is allowed with a default config file");
+                assert!(cfg.support_bundle);
+                assert_eq!(cfg.http.port, 34567);
+            } else {
+                eprintln!(
+                    "Skipping default_config_accepts_support_bundle_flag: cannot write to \
+                     default path"
                 );
             }
         });
@@ -1313,5 +1642,68 @@ mod tests {
         let debug = format!("{conf:#?}");
         assert!(!debug.contains("xks-secret-value"), "{debug}");
         assert!(debug.contains("aws_xks_sigv4_secret_access_key"), "{debug}");
+    }
+
+    #[test]
+    fn secret_flags_on_command_line_detects_flags() {
+        let args = |v: &[&str]| v.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            super::secret_flags_on_command_line(args(&[
+                "kms",
+                "--hsm-password=x",
+                "--ceremony-secret",
+                "y",
+                "--port",
+                "1"
+            ])),
+            ["--hsm-password", "--ceremony-secret"]
+        );
+        // Connection strings are flagged only when they embed credentials.
+        assert_eq!(
+            super::secret_flags_on_command_line(args(&[
+                "kms",
+                "--database-url",
+                "postgresql://kms:pw@db:5432/kms"
+            ])),
+            ["--database-url"]
+        );
+        assert_eq!(
+            super::secret_flags_on_command_line(args(&[
+                "kms",
+                "--database-url=postgresql://db:5432/kms"
+            ])),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn hsm_transport_key_parses_a_single_uid() {
+        let cli = ClapConfig::load_from_args([
+            "cosmian_kms",
+            "--print-default-config",
+            "--hsm-transport-key",
+            "tk_cert",
+        ])
+        .expect("cli");
+        assert_eq!(cli.hsm_transport_key.as_deref(), Some("tk_cert"));
+
+        let dir = tempfile::tempdir().expect("tmp");
+        let path = dir.path().join("kms.toml");
+        let load = |toml: &str| {
+            std::fs::write(&path, toml).expect("write");
+            ClapConfig::load_from_args([
+                "cosmian_kms".to_owned(),
+                "-c".to_owned(),
+                path.display().to_string(),
+            ])
+        };
+        assert_eq!(
+            load("hsm_transport_key = \"tk_cert\"\n")
+                .expect("toml")
+                .hsm_transport_key
+                .as_deref(),
+            Some("tk_cert")
+        );
+        load("hsm_transport_key = [\"a\", \"b\"]\n").expect_err("a list is not a single UID");
     }
 }

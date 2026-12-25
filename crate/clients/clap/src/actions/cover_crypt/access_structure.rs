@@ -359,8 +359,14 @@ pub(crate) struct Attribute {
     hint: bool,
 }
 
-fn parse_attributes(s: &str) -> Result<Vec<Attribute>, String> {
-    serde_json::from_str(s).map_err(|e| e.to_string())?
+/// The attributes given to `--attributes` as one JSON array.
+#[derive(Debug, Clone)]
+pub(crate) struct AttributeList(Vec<Attribute>);
+
+fn parse_attributes(s: &str) -> Result<AttributeList, String> {
+    serde_json::from_str(s)
+        .map(AttributeList)
+        .map_err(|e| e.to_string())
 }
 
 /// Add an anarchical dimension to the access structure of an existing private master key.
@@ -371,12 +377,11 @@ pub struct AddDimensionAction {
     #[clap(required = true)]
     pub(crate) dimension: String,
 
-    /// The name associated to each attributes of the new dimension. In case
-    /// this dimension is hierarchical, the attributes are listed in increasing
-    /// order.
-    #[clap(required = true, long)]
-    #[arg(value_parser(parse_attributes))]
-    pub(crate) attributes: Vec<Attribute>,
+    /// The attributes of the new dimension, as a JSON array of
+    /// `{"name": <string>, "hint": <bool>}` objects (`hint`: hybridized encryption). In case
+    /// this dimension is hierarchical, the attributes are listed in increasing order.
+    #[clap(required = true, long, value_parser = parse_attributes)]
+    pub(crate) attributes: AttributeList,
 
     /// Is this dimension hierarchical?
     #[clap(required = false, long, default_value = "false")]
@@ -399,6 +404,7 @@ impl AddDimensionAction {
 
         let attributes = self
             .attributes
+            .0
             .iter()
             .map(|attribute| {
                 let attr = QualifiedAttribute::new(&self.dimension, &attribute.name);

@@ -49,7 +49,9 @@ use crate::{
     core::{KMS, operations::generate_crl::get_cached_crl},
     middlewares::UserId,
     result::KResult,
-    tests::test_utils::{https_clap_config_opts, setup_app, test_kms, test_kms_with_config},
+    tests::test_utils::{
+        https_clap_config, https_clap_config_opts, setup_app, test_kms, test_kms_with_config,
+    },
 };
 
 trait TestUserIdExt {
@@ -65,7 +67,7 @@ impl TestUserIdExt for UserId {
 // ── Extension strings ────────────────────────────────────────────────────────
 
 /// CA certificate extension: has `cRLSign` (required by our new enforcement).
-const CA_EXT: &[u8] = b"[v3_ca]
+pub(crate) const CA_EXT: &[u8] = b"[v3_ca]
 subjectKeyIdentifier=hash
 basicConstraints=critical,CA:TRUE
 keyUsage=critical,keyCertSign,crlSign,digitalSignature
@@ -79,7 +81,7 @@ keyUsage=critical,keyCertSign,digitalSignature
 ";
 
 /// Leaf certificate extension (no crlDistributionPoints — avoids live fetches).
-const LEAF_EXT: &[u8] = b"[v3_ca]
+pub(crate) const LEAF_EXT: &[u8] = b"[v3_ca]
 subjectKeyIdentifier=hash
 authorityKeyIdentifier=keyid:always,issuer
 basicConstraints=critical,CA:FALSE
@@ -97,7 +99,7 @@ async fn make_kms_with_public_url(url: &str) -> KResult<Arc<KMS>> {
 /// Uses RSA-2048 (FIPS-approved) unless `CryptographicAlgorithm::RSA` is unavailable.
 /// When `issuer_cert_id` / `issuer_sk_id` are `None`, a self-signed root is created.
 /// Returns `(cert_id, private_key_id)`.
-async fn certify(
+pub(crate) async fn certify(
     kms: &Arc<KMS>,
     owner: &UserId,
     cn: &str,
@@ -124,7 +126,9 @@ async fn certify(
         cryptographic_length: Some(2048),
         key_format_type: None,
         activation_date: Some(time::OffsetDateTime::now_utc()),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(&subject_name)?),
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+            &subject_name,
+        )?)),
         link: if links.is_empty() { None } else { Some(links) },
         vendor_attributes: Some(vec![VendorAttribute {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
@@ -156,7 +160,7 @@ async fn certify(
 }
 
 /// Revoke a certificate with the given reason code.
-async fn revoke_cert(
+pub(crate) async fn revoke_cert(
     kms: &Arc<KMS>,
     owner: &UserId,
     cert_id: &str,
@@ -178,7 +182,7 @@ async fn revoke_cert(
 }
 
 /// Return the serial number bytes from a DER-encoded certificate.
-fn cert_serial(cert_der: &[u8]) -> Vec<u8> {
+pub(crate) fn cert_serial(cert_der: &[u8]) -> Vec<u8> {
     x509_parser::prelude::X509Certificate::from_der(cert_der)
         .expect("parse cert DER")
         .1
@@ -187,7 +191,7 @@ fn cert_serial(cert_der: &[u8]) -> Vec<u8> {
 }
 
 /// Retrieve the DER-encoded certificate from the KMS.
-async fn get_cert_der(kms: &Arc<KMS>, owner: &UserId, cert_id: &str) -> Vec<u8> {
+pub(crate) async fn get_cert_der(kms: &Arc<KMS>, owner: &UserId, cert_id: &str) -> Vec<u8> {
     let resp = kms
         .get(
             Get {
@@ -233,8 +237,17 @@ fn big_uint_to_u64(n: &x509_parser::num_bigint::BigUint) -> u64 {
     u64::from_be_bytes(arr)
 }
 
+/// Return the CRL Number extension of a DER-encoded CRL.
+fn crl_number(der: &[u8]) -> u64 {
+    let (_, crl) = CertificateRevocationList::from_der(der).expect("parse CRL");
+    big_uint_to_u64(
+        crl.crl_number()
+            .expect("CRL Number extension must be present"),
+    )
+}
+
 /// Parse DER CRL with `x509_parser` and return the serial numbers of revoked entries.
-fn revoked_serials(crl_der: &[u8]) -> Vec<Vec<u8>> {
+pub(crate) fn revoked_serials(crl_der: &[u8]) -> Vec<Vec<u8>> {
     let (_, parsed) = CertificateRevocationList::from_der(crl_der).expect("parse CRL DER");
     parsed
         .iter_revoked_certificates()
@@ -311,6 +324,54 @@ async fn test_crl_includes_revoked_cert() -> KResult<()> {
     Ok(())
 }
 
+/// A revocation that did not regenerate the CRL (e.g. served by a follower region and replicated
+/// here) is published by the refresh job even though the stored CRL is far from its nextUpdate.
+#[tokio::test]
+async fn test_refresh_job_publishes_revocation_missing_from_stored_crl() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::new("crl_owner");
+
+    let (ca_id, ca_sk_id) = certify(&kms, &owner, "Refresh CA", None, None, CA_EXT).await?;
+    let (leaf_id, _) = certify(
+        &kms,
+        &owner,
+        "Refresh Leaf",
+        Some(&ca_id),
+        Some(&ca_sk_id),
+        LEAF_EXT,
+    )
+    .await?;
+    let leaf_serial = cert_serial(&get_cert_der(&kms, &owner, &leaf_id).await);
+
+    let crl_before = generate_crl_der(&kms, &owner, &ca_id).await;
+    revoke_cert(&kms, &owner, &leaf_id, RevocationReasonCode::KeyCompromise).await?;
+    let (unchanged, _) = kms
+        .database
+        .get_crl(&ca_id)
+        .await?
+        .expect("CRL must be stored");
+    assert_eq!(
+        unchanged, crl_before,
+        "revoke without kms_public_url must not regenerate the CRL"
+    );
+
+    // overlap 0h: the CRL is not near expiry, so only the revoked-set check can trigger it.
+    crate::cron::refresh_expiring_crls(&kms, 0).await;
+    let (stored, _) = kms
+        .database
+        .get_crl(&ca_id)
+        .await?
+        .expect("CRL must be stored");
+    assert_ne!(stored, crl_before, "refresh must have regenerated the CRL");
+    assert!(revoked_serials(&stored).contains(&leaf_serial));
+
+    // Nothing changed since: no further regeneration.
+    crate::cron::refresh_expiring_crls(&kms, 0).await;
+    let (again, _) = kms.database.get_crl(&ca_id).await?.expect("CRL stored");
+    assert_eq!(again, stored, "an up-to-date CRL must not be regenerated");
+    Ok(())
+}
+
 /// CRL Number must strictly increase across successive `generate_crl` calls.
 /// This tests RFC 5280 §5.2.3 within a single server instance.
 #[tokio::test]
@@ -322,16 +383,8 @@ async fn test_crl_number_strictly_increases() -> KResult<()> {
     let crl_der_1 = generate_crl_der(&kms, &owner, &ca_id).await;
     let crl_der_2 = generate_crl_der(&kms, &owner, &ca_id).await;
 
-    let parse_crl_number = |der: &[u8]| -> u64 {
-        let (_, crl) = CertificateRevocationList::from_der(der).expect("parse CRL");
-        big_uint_to_u64(
-            crl.crl_number()
-                .expect("CRL Number extension must be present"),
-        )
-    };
-
-    let n1 = parse_crl_number(&crl_der_1);
-    let n2 = parse_crl_number(&crl_der_2);
+    let n1 = crl_number(&crl_der_1);
+    let n2 = crl_number(&crl_der_2);
     assert!(
         n2 > n1,
         "CRL Number must be strictly greater on each successive call ({n1} ≥ {n2})"
@@ -668,6 +721,98 @@ async fn test_crl_number_monotonicity_seed_exceeds_db_max() -> KResult<()> {
         seed > db_max,
         "CRL counter seed {seed} must be > DB max {db_max} (RFC 5280 §5.2.3 non-regression)"
     );
+    Ok(())
+}
+
+/// Two KMS instances sharing one database (cluster nodes, or the old and new leader of a
+/// multi-region setup) must never issue a CRL Number lower than one already stored
+/// (RFC 5280 §5.2.3, issue #1760). B starts after A, so B's startup seed is ≥ A's: without
+/// reading the database max at each generation, A would number below B.
+#[tokio::test]
+async fn test_crl_number_increases_across_instances_sharing_database() -> KResult<()> {
+    let conf_a = https_clap_config();
+    let sqlite_path = conf_a.db.sqlite_path.clone();
+    let kms_a = test_kms_with_config(conf_a).await?;
+    let mut conf_b = https_clap_config();
+    conf_b.db.sqlite_path = sqlite_path;
+    let kms_b = test_kms_with_config(conf_b).await?;
+
+    let owner = UserId::new("crl_owner");
+    let (ca1, _) = certify(&kms_a, &owner, "Shared DB CA 1", None, None, CA_EXT).await?;
+    let (ca2, _) = certify(&kms_a, &owner, "Shared DB CA 2", None, None, CA_EXT).await?;
+
+    // B, A, B, A alternate between nodes; A, A checks the node's own counter stays ahead of
+    // the database; B on CA2 then A on CA1 checks numbering across issuers never goes back.
+    let steps = [
+        (&kms_b, &ca1),
+        (&kms_a, &ca1),
+        (&kms_b, &ca1),
+        (&kms_a, &ca1),
+        (&kms_a, &ca1),
+        (&kms_b, &ca2),
+        (&kms_a, &ca1),
+    ];
+    let mut previous = 0;
+    for (i, (kms, ca)) in steps.into_iter().enumerate() {
+        let n = crl_number(&generate_crl_der(kms, &owner, ca).await);
+        assert!(
+            n > previous,
+            "step {i}: CRL Number {n} must be greater than the previous one {previous}"
+        );
+        previous = n;
+    }
+    Ok(())
+}
+
+/// Two KMS instances sharing one database generate a CRL for the same CA at the same time:
+/// the stored CRL is the one with the higher CRL Number, its number never decreases from one
+/// round to the next, and the CDP cache serves the stored CRL, never a lower one (RFC 5280
+/// §5.2.3, issue #1801).
+#[tokio::test]
+async fn test_concurrent_crl_generations_never_lower_stored_number() -> KResult<()> {
+    let conf_a = https_clap_config();
+    let sqlite_path = conf_a.db.sqlite_path.clone();
+    let kms_a = test_kms_with_config(conf_a).await?;
+    let mut conf_b = https_clap_config();
+    conf_b.db.sqlite_path = sqlite_path;
+    let kms_b = test_kms_with_config(conf_b).await?;
+
+    let owner = UserId::new("crl_owner");
+    let (ca, _) = certify(&kms_a, &owner, "Concurrent CRL CA", None, None, CA_EXT).await?;
+
+    let mut previous = 0;
+    for round in 0..10 {
+        let (der_a, der_b) = tokio::join!(
+            generate_crl_der(&kms_a, &owner, &ca),
+            generate_crl_der(&kms_b, &owner, &ca)
+        );
+        let (n_a, n_b) = (crl_number(&der_a), crl_number(&der_b));
+        let (stored_der, _) = kms_a
+            .database
+            .get_crl(&ca)
+            .await?
+            .expect("a CRL must be stored");
+        let stored = crl_number(&stored_der);
+        assert_eq!(
+            stored,
+            n_a.max(n_b),
+            "round {round}: the stored CRL Number must be the higher of {n_a} and {n_b}"
+        );
+        assert!(
+            stored >= previous,
+            "round {round}: the stored CRL Number {stored} went below {previous}"
+        );
+        previous = stored;
+        for kms in [&kms_a, &kms_b] {
+            let (cached, _, _) = get_cached_crl(&ca, kms)
+                .await
+                .expect("the CDP must serve a CRL");
+            assert_eq!(
+                cached, stored_der,
+                "round {round}: the CDP must serve the stored CRL (number {stored})"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -1457,6 +1602,306 @@ async fn test_crl_counting_revoked_certs_with_co() -> KResult<()> {
     Ok(())
 }
 
+/// Certify must reject targeting the reserved UID `"*"` (GHSA-pvw2-jxwc-95xq Part A).
+#[tokio::test]
+async fn test_certify_rejects_reserved_uid_star() -> KResult<()> {
+    let kms = test_kms().await?;
+    let alice = UserId::new("alice");
+
+    let subject_name = "C=FR, O=KMS Test, CN=Star CA";
+    let attrs = Attributes {
+        unique_identifier: Some(UniqueIdentifier::TextString("*".to_owned())),
+        cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+        cryptographic_length: Some(2048),
+        key_format_type: None,
+        activation_date: Some(time::OffsetDateTime::now_utc()),
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+            subject_name,
+        )?)),
+        ..Attributes::default()
+    };
+    let result = kms
+        .certify(
+            Certify {
+                attributes: Some(attrs),
+                ..Certify::default()
+            },
+            &alice,
+        )
+        .await;
+
+    let err = result.expect_err("Certify with uid '*' must be rejected");
+    assert!(
+        err.to_string().contains("reserved"),
+        "expected reserved identifier error, got: {err}"
+    );
+    Ok(())
+}
+
+/// Certify must reject overwriting an existing object owned by another user (GHSA-pvw2-jxwc-95xq Part B).
+#[tokio::test]
+async fn test_certify_cannot_overwrite_victim_object() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        extra::tagging::EMPTY_TAGS, kmip_objects::ObjectType,
+        requests::symmetric_key_create_request,
+    };
+
+    use crate::core::ObjectHandle;
+
+    let kms = test_kms().await?;
+    let alice = UserId::new("alice");
+    let bob = UserId::new("bob");
+
+    // Alice creates a CA.
+    let (ca_id, ca_sk_id) = certify(&kms, &alice, "Shared CA", None, None, CA_EXT).await?;
+    // Alice grants Bob Certify permission on the CA.
+    grant_certify_access(&kms, &ca_id, &ca_sk_id, &bob).await?;
+
+    // Alice creates her own symmetric key.
+    let req = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        EMPTY_TAGS,
+        false,
+        None,
+    )?;
+    let key_id = kms.create(req, &alice).await?.unique_identifier.to_string();
+    let subject_name = "C=FR, O=KMS Test, CN=Victim Overwrite";
+    let links = vec![
+        Link {
+            link_type: LinkType::CertificateLink,
+            linked_object_identifier: LinkedObjectIdentifier::TextString(ca_id.clone()),
+        },
+        Link {
+            link_type: LinkType::PrivateKeyLink,
+            linked_object_identifier: LinkedObjectIdentifier::TextString(ca_sk_id.clone()),
+        },
+    ];
+    let attrs = Attributes {
+        unique_identifier: Some(UniqueIdentifier::TextString(key_id.clone())),
+        cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+        cryptographic_length: Some(2048),
+        key_format_type: None,
+        activation_date: Some(time::OffsetDateTime::now_utc()),
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+            subject_name,
+        )?)),
+        link: Some(links),
+        ..Attributes::default()
+    };
+    let result = kms
+        .certify(
+            Certify {
+                attributes: Some(attrs),
+                ..Certify::default()
+            },
+            &bob,
+        )
+        .await;
+
+    let err = result.expect_err("Bob must not be able to certify over Alice's key UID");
+    assert!(
+        err.to_string().contains("does not own object") || err.to_string().contains("Unauthorized"),
+        "expected unauthorized/does not own error, got: {err}"
+    );
+
+    // Alice's key must remain unchanged.
+    let existing = kms
+        .database
+        .retrieve_objects(ObjectHandle::from(&key_id))
+        .await?
+        .into_values()
+        .next()
+        .expect("Alice's key must still exist");
+    assert_eq!(existing.owner(), &alice);
+    assert_eq!(existing.object().object_type(), ObjectType::SymmetricKey);
+
+    Ok(())
+}
+
+// ── Non-regression: CRL/OCSP review findings ────────────────────────────────
+
+/// A revoked certificate that is later destroyed must stay on its issuer's CRL
+/// (RFC 5280 §3.3): Destroy used to wipe the issuer link, dropping it silently.
+#[tokio::test]
+async fn test_crl_keeps_revoked_certificate_after_destroy() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::Destroy;
+
+    let kms = test_kms().await?;
+    let owner = UserId::new("crl_owner");
+    let (ca_id, ca_sk_id) = certify(&kms, &owner, "Destroy CA", None, None, CA_EXT).await?;
+    let (leaf_id, _) = certify(
+        &kms,
+        &owner,
+        "Destroyed Leaf",
+        Some(&ca_id),
+        Some(&ca_sk_id),
+        LEAF_EXT,
+    )
+    .await?;
+    let leaf_serial = cert_serial(&get_cert_der(&kms, &owner, &leaf_id).await);
+
+    revoke_cert(&kms, &owner, &leaf_id, RevocationReasonCode::KeyCompromise).await?;
+    kms.destroy(
+        Destroy {
+            unique_identifier: Some(UniqueIdentifier::TextString(leaf_id.clone())),
+            ..Destroy::default()
+        },
+        &owner,
+    )
+    .await?;
+
+    let serials = revoked_serials(&generate_crl_der(&kms, &owner, &ca_id).await);
+    assert!(
+        serials.contains(&leaf_serial),
+        "a revoked-then-destroyed certificate must remain on the CRL"
+    );
+    Ok(())
+}
+
+/// `ReCertify` must issue the renewed certificate with a new serial: serials used
+/// to be SHA-1(SPKI), so the renewed certificate shared the serial of the old
+/// (now Deactivated, hence CRL-listed) one and appeared revoked.
+#[tokio::test]
+async fn test_recertify_issues_new_serial_not_listed_in_crl() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::ReCertify;
+
+    let kms = test_kms().await?;
+    let owner = UserId::new("crl_owner");
+    let (ca_id, ca_sk_id) = certify(&kms, &owner, "Renew CA", None, None, CA_EXT).await?;
+    let (leaf_id, _) = certify(
+        &kms,
+        &owner,
+        "Renewed Leaf",
+        Some(&ca_id),
+        Some(&ca_sk_id),
+        LEAF_EXT,
+    )
+    .await?;
+    let old_serial = cert_serial(&get_cert_der(&kms, &owner, &leaf_id).await);
+
+    let mut issuer_links = Attributes::default();
+    issuer_links.set_link(
+        LinkType::CertificateLink,
+        LinkedObjectIdentifier::TextString(ca_id.clone()),
+    );
+    issuer_links.set_link(
+        LinkType::PrivateKeyLink,
+        LinkedObjectIdentifier::TextString(ca_sk_id.clone()),
+    );
+    let new_id = kms
+        .recertify(
+            ReCertify {
+                unique_identifier: Some(UniqueIdentifier::TextString(leaf_id.clone())),
+                attributes: Some(issuer_links),
+                ..Default::default()
+            },
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    let new_serial = cert_serial(&get_cert_der(&kms, &owner, &new_id).await);
+    assert_ne!(old_serial, new_serial, "renewal must use a fresh serial");
+
+    let serials = revoked_serials(&generate_crl_der(&kms, &owner, &ca_id).await);
+    assert!(
+        !serials.contains(&new_serial),
+        "the renewed certificate must not appear revoked"
+    );
+    Ok(())
+}
+
+/// A user holding only a `Certify` grant on a leaf certificate cannot make `ReCertify`
+/// sign with the owner's CA key: the issuer and subject are authorized as the requester,
+/// not as the certificate owner.
+///
+/// Guards: COSMIAN-2026-054 (`ReCertify` issuer authorization)
+#[tokio::test]
+async fn test_recertify_authorizes_issuer_as_requester() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        KmipOperation, kmip_operations::ReCertify,
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::new("crl_owner");
+    let grantee = UserId::new("recertify_grantee");
+    let (ca_id, ca_sk_id) = certify(&kms, &owner, "Guarded CA", None, None, CA_EXT).await?;
+    let (leaf_id, _) = certify(
+        &kms,
+        &owner,
+        "Shared Leaf",
+        Some(&ca_id),
+        Some(&ca_sk_id),
+        LEAF_EXT,
+    )
+    .await?;
+    kms.database
+        .grant_operations(
+            &leaf_id,
+            &grantee,
+            std::collections::HashSet::from([KmipOperation::Get, KmipOperation::Certify]),
+        )
+        .await?;
+
+    let recertify = || {
+        let mut issuer_links = Attributes::default();
+        issuer_links.set_link(
+            LinkType::CertificateLink,
+            LinkedObjectIdentifier::TextString(ca_id.clone()),
+        );
+        issuer_links.set_link(
+            LinkType::PrivateKeyLink,
+            LinkedObjectIdentifier::TextString(ca_sk_id.clone()),
+        );
+        ReCertify {
+            unique_identifier: Some(UniqueIdentifier::TextString(leaf_id.clone())),
+            attributes: Some(issuer_links),
+            ..Default::default()
+        }
+    };
+    kms.recertify(recertify(), &grantee)
+        .await
+        .expect_err("the grantee must not sign with the owner's CA key");
+    kms.recertify(recertify(), &owner).await?;
+    Ok(())
+}
+
+/// When a user who cannot read the CA key revokes a certificate, the automatic
+/// CRL regeneration must still happen (signed on behalf of the CA owner).
+#[tokio::test]
+async fn test_auto_crl_regeneration_when_revoker_lacks_ca_key_access() -> KResult<()> {
+    let kms = make_kms_with_public_url("https://kms.example.com").await?;
+    let ca_admin = UserId::new("ca_admin");
+    let bob = UserId::new("bob");
+    let (ca_id, ca_sk_id) = certify(&kms, &ca_admin, "Owner CA", None, None, CA_EXT).await?;
+    let (leaf_id, _) = certify(
+        &kms,
+        &ca_admin,
+        "Bob Leaf",
+        Some(&ca_id),
+        Some(&ca_sk_id),
+        LEAF_EXT,
+    )
+    .await?;
+    let leaf_serial = cert_serial(&get_cert_der(&kms, &ca_admin, &leaf_id).await);
+    // Bob may revoke the leaf but has no access to the CA certificate or key.
+    grant_revoke_access(&kms, &leaf_id, &bob).await?;
+
+    revoke_cert(&kms, &bob, &leaf_id, RevocationReasonCode::KeyCompromise).await?;
+
+    let (crl_der, _, _) = get_cached_crl(&ca_id, &kms)
+        .await
+        .expect("the revocation must have regenerated the CRL");
+    assert!(
+        revoked_serials(&crl_der).contains(&leaf_serial),
+        "the regenerated CRL must list the certificate bob revoked"
+    );
+    Ok(())
+}
+
 // ── CSR-based Certify with TTL ────────────────────────────────────────────────
 //
 // Regression tests for the SPIRE / kmip-go limitation documented at
@@ -1638,310 +2083,45 @@ async fn test_certify_from_csr_default_validity() -> KResult<()> {
         (364..=366).contains(&actual_days),
         "CSR-based Certify with no TTL attribute must default to ~365 days, got {actual_days} days"
     );
-
     Ok(())
 }
 
-/// Certify must reject targeting the reserved UID `"*"` (GHSA-pvw2-jxwc-95xq Part A).
+/// `validity_days` above `MAX_CRL_VALIDITY_DAYS` is refused before any state change
+/// (it used to panic on `u32::MAX` and publish far-future `nextUpdate` values).
 #[tokio::test]
-async fn test_certify_rejects_reserved_uid_star() -> KResult<()> {
-    let kms = test_kms().await?;
-    let alice = UserId::new("alice");
-
-    let subject_name = "C=FR, O=KMS Test, CN=Star CA";
-    let attrs = Attributes {
-        unique_identifier: Some(UniqueIdentifier::TextString("*".to_owned())),
-        cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
-        cryptographic_length: Some(2048),
-        key_format_type: None,
-        activation_date: Some(time::OffsetDateTime::now_utc()),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(subject_name)?),
-        ..Attributes::default()
-    };
-    let result = kms
-        .certify(
-            Certify {
-                attributes: Some(attrs),
-                ..Certify::default()
-            },
-            &alice,
-        )
-        .await;
-
-    let err = result.expect_err("Certify with uid '*' must be rejected");
-    assert!(
-        err.to_string().contains("reserved"),
-        "expected reserved identifier error, got: {err}"
-    );
-    Ok(())
-}
-
-/// Certify must reject overwriting an existing object owned by another user (GHSA-pvw2-jxwc-95xq Part B).
-#[tokio::test]
-async fn test_certify_cannot_overwrite_victim_object() -> KResult<()> {
-    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-        extra::tagging::EMPTY_TAGS, kmip_objects::ObjectType,
-        requests::symmetric_key_create_request,
-    };
-
-    use crate::core::ObjectHandle;
-
-    let kms = test_kms().await?;
-    let alice = UserId::new("alice");
-    let bob = UserId::new("bob");
-
-    // Alice creates a CA.
-    let (ca_id, ca_sk_id) = certify(&kms, &alice, "Shared CA", None, None, CA_EXT).await?;
-    // Alice grants Bob Certify permission on the CA.
-    grant_certify_access(&kms, &ca_id, &ca_sk_id, &bob).await?;
-
-    // Alice creates her own symmetric key.
-    let req = symmetric_key_create_request(
-        VENDOR_ID_COSMIAN,
-        None,
-        256,
-        CryptographicAlgorithm::AES,
-        EMPTY_TAGS,
-        false,
-        None,
-    )?;
-    let key_id = kms.create(req, &alice).await?.unique_identifier.to_string();
-    let subject_name = "C=FR, O=KMS Test, CN=Victim Overwrite";
-    let links = vec![
-        Link {
-            link_type: LinkType::CertificateLink,
-            linked_object_identifier: LinkedObjectIdentifier::TextString(ca_id.clone()),
-        },
-        Link {
-            link_type: LinkType::PrivateKeyLink,
-            linked_object_identifier: LinkedObjectIdentifier::TextString(ca_sk_id.clone()),
-        },
-    ];
-    let attrs = Attributes {
-        unique_identifier: Some(UniqueIdentifier::TextString(key_id.clone())),
-        cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
-        cryptographic_length: Some(2048),
-        key_format_type: None,
-        activation_date: Some(time::OffsetDateTime::now_utc()),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(subject_name)?),
-        link: Some(links),
-        ..Attributes::default()
-    };
-    let result = kms
-        .certify(
-            Certify {
-                attributes: Some(attrs),
-                ..Certify::default()
-            },
-            &bob,
-        )
-        .await;
-
-    let err = result.expect_err("Bob must not be able to certify over Alice's key UID");
-    assert!(
-        err.to_string().contains("does not own object") || err.to_string().contains("Unauthorized"),
-        "expected unauthorized/does not own error, got: {err}"
-    );
-
-    // Alice's key must remain unchanged.
-    let existing = kms
-        .database
-        .retrieve_objects(ObjectHandle::from(&key_id))
-        .await?
-        .into_values()
-        .next()
-        .expect("Alice's key must still exist");
-    assert_eq!(existing.owner(), &alice);
-    assert_eq!(existing.object().object_type(), ObjectType::SymmetricKey);
-
-    Ok(())
-}
-
-// ── Non-regression: CRL/OCSP review findings ────────────────────────────────
-
-/// A revoked certificate that is later destroyed must stay on its issuer's CRL
-/// (RFC 5280 §3.3): Destroy used to wipe the issuer link, dropping it silently.
-#[tokio::test]
-async fn test_crl_keeps_revoked_certificate_after_destroy() -> KResult<()> {
-    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::Destroy;
-
-    let kms = test_kms().await?;
-    let owner = UserId::new("crl_owner");
-    let (ca_id, ca_sk_id) = certify(&kms, &owner, "Destroy CA", None, None, CA_EXT).await?;
-    let (leaf_id, _) = certify(
-        &kms,
-        &owner,
-        "Destroyed Leaf",
-        Some(&ca_id),
-        Some(&ca_sk_id),
-        LEAF_EXT,
-    )
-    .await?;
-    let leaf_serial = cert_serial(&get_cert_der(&kms, &owner, &leaf_id).await);
-
-    revoke_cert(&kms, &owner, &leaf_id, RevocationReasonCode::KeyCompromise).await?;
-    kms.destroy(
-        Destroy {
-            unique_identifier: Some(UniqueIdentifier::TextString(leaf_id.clone())),
-            ..Destroy::default()
-        },
-        &owner,
-    )
-    .await?;
-
-    let serials = revoked_serials(&generate_crl_der(&kms, &owner, &ca_id).await);
-    assert!(
-        serials.contains(&leaf_serial),
-        "a revoked-then-destroyed certificate must remain on the CRL"
-    );
-    Ok(())
-}
-
-/// `ReCertify` must issue the renewed certificate with a new serial: serials used
-/// to be SHA-1(SPKI), so the renewed certificate shared the serial of the old
-/// (now Deactivated, hence CRL-listed) one and appeared revoked.
-#[tokio::test]
-async fn test_recertify_issues_new_serial_not_listed_in_crl() -> KResult<()> {
-    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::ReCertify;
-
-    let kms = test_kms().await?;
-    let owner = UserId::new("crl_owner");
-    let (ca_id, ca_sk_id) = certify(&kms, &owner, "Renew CA", None, None, CA_EXT).await?;
-    let (leaf_id, _) = certify(
-        &kms,
-        &owner,
-        "Renewed Leaf",
-        Some(&ca_id),
-        Some(&ca_sk_id),
-        LEAF_EXT,
-    )
-    .await?;
-    let old_serial = cert_serial(&get_cert_der(&kms, &owner, &leaf_id).await);
-
-    let mut issuer_links = Attributes::default();
-    issuer_links.set_link(
-        LinkType::CertificateLink,
-        LinkedObjectIdentifier::TextString(ca_id.clone()),
-    );
-    issuer_links.set_link(
-        LinkType::PrivateKeyLink,
-        LinkedObjectIdentifier::TextString(ca_sk_id.clone()),
-    );
-    let new_id = kms
-        .recertify(
-            ReCertify {
-                unique_identifier: Some(UniqueIdentifier::TextString(leaf_id.clone())),
-                certificate_request_unique_identifier: None,
-                certificate_request_type: None,
-                certificate_request_value: None,
-                offset: None,
-                attributes: Some(issuer_links),
-                protection_storage_masks: None,
-            },
-            &owner,
-        )
-        .await?
-        .unique_identifier
-        .to_string();
-    let new_serial = cert_serial(&get_cert_der(&kms, &owner, &new_id).await);
-    assert_ne!(old_serial, new_serial, "renewal must use a fresh serial");
-
-    let serials = revoked_serials(&generate_crl_der(&kms, &owner, &ca_id).await);
-    assert!(
-        !serials.contains(&new_serial),
-        "the renewed certificate must not appear revoked"
-    );
-    Ok(())
-}
-
-/// A user holding only a `Certify` grant on a leaf certificate cannot make `ReCertify`
-/// sign with the owner's CA key: the issuer and subject are authorized as the requester,
-/// not as the certificate owner.
-///
-/// Guards: COSMIAN-2026-054 (`ReCertify` issuer authorization)
-#[tokio::test]
-async fn test_recertify_authorizes_issuer_as_requester() -> KResult<()> {
-    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-        KmipOperation, kmip_operations::ReCertify,
+async fn test_crl_rejects_out_of_range_validity_days() -> KResult<()> {
+    use crate::{
+        core::operations::generate_crl::{CrlRequester, MAX_CRL_VALIDITY_DAYS, generate_crl},
+        error::KmsError,
     };
 
     let kms = test_kms().await?;
     let owner = UserId::new("crl_owner");
-    let grantee = UserId::new("recertify_grantee");
-    let (ca_id, ca_sk_id) = certify(&kms, &owner, "Guarded CA", None, None, CA_EXT).await?;
-    let (leaf_id, _) = certify(
-        &kms,
-        &owner,
-        "Shared Leaf",
-        Some(&ca_id),
-        Some(&ca_sk_id),
-        LEAF_EXT,
-    )
-    .await?;
-    kms.database
-        .grant_operations(
-            &leaf_id,
-            &grantee,
-            std::collections::HashSet::from([KmipOperation::Get, KmipOperation::Certify]),
-        )
-        .await?;
+    let (ca_id, _) = certify(&kms, &owner, "Validity CA", None, None, CA_EXT).await?;
 
-    let recertify = || {
-        let mut issuer_links = Attributes::default();
-        issuer_links.set_link(
-            LinkType::CertificateLink,
-            LinkedObjectIdentifier::TextString(ca_id.clone()),
+    for days in [MAX_CRL_VALIDITY_DAYS + 1, u32::MAX] {
+        let res = generate_crl(&kms, &ca_id, Some(days), CrlRequester::User(&owner))
+            .await
+            .map(|_| ());
+        assert!(
+            matches!(res, Err(KmsError::InvalidRequest(_))),
+            "validity_days {days} must be rejected, got {res:?}"
         );
-        issuer_links.set_link(
-            LinkType::PrivateKeyLink,
-            LinkedObjectIdentifier::TextString(ca_sk_id.clone()),
-        );
-        ReCertify {
-            unique_identifier: Some(UniqueIdentifier::TextString(leaf_id.clone())),
-            certificate_request_unique_identifier: None,
-            certificate_request_type: None,
-            certificate_request_value: None,
-            offset: None,
-            attributes: Some(issuer_links),
-            protection_storage_masks: None,
-        }
-    };
-    kms.recertify(recertify(), &grantee)
-        .await
-        .expect_err("the grantee must not sign with the owner's CA key");
-    kms.recertify(recertify(), &owner).await?;
-    Ok(())
-}
+    }
 
-/// When a user who cannot read the CA key revokes a certificate, the automatic
-/// CRL regeneration must still happen (signed on behalf of the CA owner).
-#[tokio::test]
-async fn test_auto_crl_regeneration_when_revoker_lacks_ca_key_access() -> KResult<()> {
-    let kms = make_kms_with_public_url("https://kms.example.com").await?;
-    let ca_admin = UserId::new("ca_admin");
-    let bob = UserId::new("bob");
-    let (ca_id, ca_sk_id) = certify(&kms, &ca_admin, "Owner CA", None, None, CA_EXT).await?;
-    let (leaf_id, _) = certify(
+    let crl = generate_crl(
         &kms,
-        &ca_admin,
-        "Bob Leaf",
-        Some(&ca_id),
-        Some(&ca_sk_id),
-        LEAF_EXT,
+        &ca_id,
+        Some(MAX_CRL_VALIDITY_DAYS),
+        CrlRequester::User(&owner),
     )
     .await?;
-    let leaf_serial = cert_serial(&get_cert_der(&kms, &ca_admin, &leaf_id).await);
-    // Bob may revoke the leaf but has no access to the CA certificate or key.
-    grant_revoke_access(&kms, &leaf_id, &bob).await?;
-
-    revoke_cert(&kms, &bob, &leaf_id, RevocationReasonCode::KeyCompromise).await?;
-
-    let (crl_der, _, _) = get_cached_crl(&ca_id, &kms)
-        .await
-        .expect("the revocation must have regenerated the CRL");
+    let next_update = crl.next_update().expect("CRL must have a nextUpdate");
+    let diff = crl.last_update().diff(next_update).expect("time diff");
     assert!(
-        revoked_serials(&crl_der).contains(&leaf_serial),
-        "the regenerated CRL must list the certificate bob revoked"
+        (364..=365).contains(&diff.days),
+        "nextUpdate must be about 365 days after thisUpdate, got {} days",
+        diff.days
     );
     Ok(())
 }

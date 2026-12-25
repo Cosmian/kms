@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use cosmian_kms_access::access::{CryptoOfficerConfig, Role, RoleDecision};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_operations::DiscoverVersions,
+    kmip_0::{kmip_operations::DiscoverVersions, kmip_types::ErrorReason},
     kmip_2_1::{
         kmip_operations::{
             Activate, AddAttribute, Certify, Check, Create, CreateKeyPair, CreateSplitKey, Decrypt,
@@ -14,7 +14,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         },
         kmip_types::OperationEnumeration,
     },
-    ttlv::{TTLV, from_ttlv},
+    ttlv::{TTLV, TTLValue, from_ttlv},
 };
 
 use crate::{
@@ -24,6 +24,7 @@ use crate::{
             algorithm_policy::enforce_kmip_algorithm_policy_for_operation,
             attributes::get_attribute_list, check, mac::mac_verify,
         },
+        otel_metrics::outcome_label,
     },
     error::KmsError,
     kms_bail,
@@ -61,12 +62,6 @@ macro_rules! op {
     (pin_fn $ttlv:expr, $kms:expr, $user:expr, $Req:ty, $func:expr, $Resp:ident) => {{
         let req = from_ttlv::<$Req>(&$ttlv)?;
         let resp = Box::pin($func($kms, req, $user)).await?;
-        Operation::$Resp(resp)
-    }};
-    // Variant for infallible KMS methods (no `?`)
-    (infallible $ttlv:expr, $kms:expr, $user:expr, $Req:ty, $method:ident, $Resp:ident) => {{
-        let req = from_ttlv::<$Req>(&$ttlv)?;
-        let resp = $kms.$method(req, $user).await;
         Operation::$Resp(resp)
     }};
 }
@@ -173,7 +168,7 @@ pub(crate) async fn dispatch(kms: &KMS, ttlv: TTLV, user: &UserId) -> KResult<Op
         let operation_tag = ttlv.tag.clone();
         let result = Box::pin(dispatch_inner(kms, ttlv, user, &operation_tag)).await;
         let duration = start.elapsed().as_secs_f64();
-        metrics.record_kmip_operation(&operation_tag, user);
+        metrics.record_kmip_operation(&operation_tag, user, outcome_label(&result));
         metrics.record_kmip_operation_duration(&operation_tag, duration);
         if result.is_err() {
             metrics.record_error(&operation_tag);
@@ -198,6 +193,22 @@ fn parse_operation(tag: &str) -> KResult<OperationEnumeration> {
     }
 }
 
+/// A bare operation has no batch: Enumeration and Integer Linked Object Identifiers designate nothing.
+fn reject_batch_relative_links(ttlv: &TTLV) -> KResult<()> {
+    if ttlv.tag == "LinkedObjectIdentifier" && !matches!(ttlv.value, TTLValue::TextString(_)) {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            "Enumeration and Integer Linked Object Identifiers are only valid inside a batched \
+             Request Message"
+                .to_owned()
+        ));
+    }
+    if let TTLValue::Structure(children) = &ttlv.value {
+        children.iter().try_for_each(reject_batch_relative_links)?;
+    }
+    Ok(())
+}
+
 async fn dispatch_inner(
     kms: &KMS,
     ttlv: TTLV,
@@ -211,6 +222,7 @@ async fn dispatch_inner(
     let operation = parse_operation(operation_tag)?;
     // Enforce role-based access control before any other check.
     check_role_permission(kms, user, operation, &kms.params.crypto_officer).await?;
+    reject_batch_relative_links(&ttlv)?;
 
     // For operations where the request carries algorithm choices, validate them
     // before executing any cryptographic action.  Skip entirely when no policy
@@ -267,9 +279,9 @@ async fn dispatch_inner(
         }
         Op::DeriveKey => op!(pin ttlv, kms, user, DeriveKey, derive_key, DeriveKeyResponse),
         Op::Destroy => op!(ttlv, kms, user, Destroy, destroy, DestroyResponse),
-        Op::DiscoverVersions => {
-            op!(infallible ttlv, kms, user, DiscoverVersions, discover_versions, DiscoverVersionsResponse)
-        }
+        Op::DiscoverVersions => Operation::DiscoverVersionsResponse(
+            crate::core::operations::discover_versions(from_ttlv::<DiscoverVersions>(&ttlv)?),
+        ),
         Op::Encrypt => op!(ttlv, kms, user, Encrypt, encrypt, EncryptResponse),
         Op::Export => op!(boxed ttlv, kms, user, Export, export, ExportResponse),
         Op::Get => op!(boxed ttlv, kms, user, Get, get, GetResponse),
@@ -462,7 +474,6 @@ mod tests {
             OperationEnumeration::Revoke,
             OperationEnumeration::Destroy,
             OperationEnumeration::ReKey,
-            OperationEnumeration::DeriveKey,
             OperationEnumeration::Certify,
             OperationEnumeration::ModifyAttribute,
             OperationEnumeration::JoinSplitKey,
@@ -569,5 +580,35 @@ mod tests {
             &kms.params.crypto_officer,
         )
         .await
+    }
+
+    /// A bare operation is not in a batch: a batch-relative Linked Object Identifier is refused.
+    #[tokio::test]
+    async fn bare_operation_rejects_batch_relative_link() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_attributes::Attribute,
+            kmip_types::{Link, LinkType, LinkedObjectIdentifier, UniqueIdentifier},
+        };
+
+        let kms = test_kms().await?;
+        let request = AddAttribute {
+            unique_identifier: UniqueIdentifier::TextString("any".to_owned()),
+            new_attribute: Attribute::Link(Link {
+                link_type: LinkType::ParentLink,
+                linked_object_identifier: LinkedObjectIdentifier::Index(0),
+            }),
+        };
+        match dispatch(
+            &kms,
+            to_ttlv(&request)?,
+            &UserId::from("dispatch-link@example.com"),
+        )
+        .await
+        {
+            Err(KmsError::Kmip21Error(ErrorReason::Invalid_Field, _)) => Ok(()),
+            other => Err(KmsError::Default(format!(
+                "a batch-relative link must be refused outside a batch: {other:?}"
+            ))),
+        }
     }
 }

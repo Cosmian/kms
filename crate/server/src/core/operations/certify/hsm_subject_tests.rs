@@ -190,16 +190,19 @@ impl HSM for KeyPairHsm {
     ) -> InterfaceResult<Option<KeyMetadata>> {
         Ok(
             key_type(key_id).map(|(key_type, key_length_in_bits, curve)| KeyMetadata {
+                rotation_schedule: None,
                 sensitive: matches!(key_type, KeyType::RsaPrivateKey | KeyType::EcPrivateKey),
                 key_type,
                 key_length_in_bits,
                 id: String::from_utf8_lossy(key_id).into_owned(),
+                label: String::new(),
                 tags: HashSet::new(),
                 curve,
                 start_date: None,
                 end_date: None,
                 rotate_name: None,
                 rotate_generation: None,
+                usage: None,
             }),
         )
     }
@@ -243,14 +246,27 @@ impl HSM for KeyPairHsm {
         not_supported()
     }
 
-    async fn set_key_dates(
+    async fn set_key_validity_dates(
         &self,
         _slot_id: usize,
         _key_id: &[u8],
-        _start_date: Option<time::Date>,
-        _end_date: Option<time::Date>,
+        _start: Option<time::Date>,
+        _end: Option<time::Date>,
     ) -> InterfaceResult<()> {
         not_supported()
+    }
+
+    async fn set_key_rotation_schedule(
+        &self,
+        _slot_id: usize,
+        _key_id: &[u8],
+        _schedule: cosmian_kms_interfaces::RotationSchedule,
+    ) -> InterfaceResult<()> {
+        not_supported()
+    }
+
+    fn supports_key_dates(&self) -> bool {
+        false
     }
 
     async fn set_key_label(
@@ -295,9 +311,9 @@ async fn test_certify_subject_of_hsm_private_key_is_its_pk() -> KResult<()> {
         let request = Certify {
             unique_identifier: Some(UniqueIdentifier::TextString(sk.to_owned())),
             attributes: Some(Attributes {
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=HSM key",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()

@@ -56,7 +56,7 @@ pub(super) fn decrypt(
         request_header: RequestMessageHeader {
             protocol_version: ProtocolVersion {
                 protocol_version_major: protocol_major,
-                protocol_version_minor: 3,
+                protocol_version_minor: 4,
             },
             batch_count: 1,
             ..Default::default()
@@ -74,12 +74,12 @@ pub(super) fn decrypt(
                         ..Default::default()
                     }),
                     data: Some(data.to_vec()),
-                    i_v_counter_nonce: Some(nonce.to_vec()),
+                    i_v_counter_nonce: Some(nonce.to_vec().into()),
                     correlation_value: None,
                     init_indicator: None,
                     final_indicator: None,
-                    authenticated_encryption_additional_data: aad.map(Vec::from),
-                    authenticated_encryption_tag: Some(tag.to_vec()),
+                    authenticated_encryption_additional_data: aad.map(Vec::from).map(Into::into),
+                    authenticated_encryption_tag: Some(tag.to_vec().into()),
                 })),
                 message_extension: None,
             },
@@ -94,7 +94,7 @@ pub(super) fn decrypt(
         response.response_header.protocol_version,
         ProtocolVersion {
             protocol_version_major: protocol_major,
-            protocol_version_minor: 3,
+            protocol_version_minor: 4,
         }
     );
     assert_eq!(response.batch_item.len(), 1);
@@ -113,5 +113,5 @@ pub(super) fn decrypt(
     assert_eq!(response.unique_identifier, key_id.to_owned());
     assert!(response.data.is_some());
     let data = response.data.as_ref().unwrap();
-    data.clone()
+    data.to_vec()
 }

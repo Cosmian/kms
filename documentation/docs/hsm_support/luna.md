@@ -4,6 +4,8 @@ The Thales Luna SA HSM client (v10.9.3) is supported on **Linux (x86_64, Debian/
 
 This guide covers installation, configuration, and verification of PKCS#11 communication with Thales Luna SA appliances.
 
+![Eviden KMS reaches Thales Luna SA appliances through the Luna Client over NTLS](diagrams/luna_overview.svg)
+
 ## System Requirements
 
 ### Hardware
@@ -200,6 +202,8 @@ Expected output (or similar):
 
 ## Certificate Setup
 
+![Luna client setup: files, client certificate and partition check](diagrams/luna_client-setup.svg)
+
 ### Step 1: Deploy Server Certificates
 
 Server certificates authenticate the HSM appliances. Copy them from the pre-configured directory:
@@ -359,7 +363,7 @@ The Crypto Officer role must report `Activated.`.
 The KMS loads the Luna PKCS#11 library natively with `hsm_model = "luna"`.
 
 !!! note "See Also"
-    Refer to [HSM Operations](hsm_operations.md) for detailed KMS HSM integration steps.
+    Refer to [Keys stored in the HSM](hsm_operations.md) for detailed KMS HSM integration steps.
 
 ### Configuration via TOML File
 
@@ -388,15 +392,28 @@ KMS_HSM_PASSWORD='<partition-password>' ./cosmian_kms \
   to the directory of the one to use with `ChrystokiConfigurationPath=<directory>`.
 - **Sensitive keys**: Luna rejects an explicit `CKA_SENSITIVE=false` with
   `CKR_ATTRIBUTE_VALUE_INVALID`. The KMS therefore omits `CKA_SENSITIVE` on Luna and sets only
-  `CKA_EXTRACTABLE`: a key created without `--sensitive` gets `CKA_EXTRACTABLE=true` (it can be
-  wrapped) and Luna's default `CKA_SENSITIVE` value; a key created with `--sensitive` gets
-  `CKA_EXTRACTABLE=false` (it cannot be wrapped).
+  `CKA_EXTRACTABLE`: a key created with `--sensitive` gets `CKA_EXTRACTABLE=false` (it cannot be
+  wrapped); a key created without it or with `--sensitive false` gets `CKA_EXTRACTABLE=true` (it
+  can be wrapped) and Luna's default `CKA_SENSITIVE` value.
 - **AES-GCM**: the KMS uses classic `C_EncryptInit` AES-GCM (the PKCS#11 3.0 message API fails on
   Luna). In FIPS mode Luna generates the IV and appends it to the output; the KMS uses that IV with
   firmware 7.9.3 or later (96-bit IV) and rejects the 16-byte IV of older firmware.
 - **Login lockout**: the partition locks after *Max failed user logins allowed* (10 by default)
   wrong passwords. Check the password before starting the KMS repeatedly.
 - **Verified on**: Luna Network HSM 7, firmware 7.8.5 and 7.9.1, Luna Client 10.9.3.
+
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in slot 0, encrypt and decrypt a small file with it, then destroy it. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM admin](hsm_operations.md#hsm-admin)).
+
+```shell
+echo 'ckms HSM check' > verify.txt
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::0::verify
+ckms sym encrypt --key-id hsm::0::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::0::verify -o verify.out verify.enc
+diff verify.txt verify.out
+ckms sym keys destroy --key-id hsm::0::verify
+```
 
 ## Kubernetes (Helm chart)
 
@@ -553,9 +570,9 @@ log file: enable it for diagnostics only.
 
 ## References
 
-- [Thales Luna HSM Documentation](https://thalesdocs.com/luna/7.9/NetworkHSM/Content/Home.htm)
+- [Thales Luna HSM Documentation](https://thalesdocs.com/gphsm/luna/7/docs/network/Content/Home_Luna.htm)
 - [PKCS#11 Standard (RSA Labs)](http://docs.oasis-open.org/pkcs11/pkcs11-base/v2.40/)
-- [Eviden KMS HSM Integration](hsm_operations.md)
+- [Keys stored in the HSM](hsm_operations.md)
 
 ## Luna Network HSM Deployment (Complete Example)
 

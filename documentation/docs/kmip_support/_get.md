@@ -1,5 +1,7 @@
 # Get
 
+![Get: object lookup, lifecycle check and formatted response](diagrams/get_overview.svg)
+
 ## Specification
 
 This operation requests that the server returns the Managed Object specified by its Unique Identifier. Only a single
@@ -28,9 +30,8 @@ error if there is more than one valid certificate chain.
 
 ## Implementation
 
-The `Get` operation returns `Pre-Active`, `Active` and `Compromised` objects.
-A `Deactivated` object returns `Permission_Denied` and a `Destroyed` object returns `Object_Destroyed`:
-use the `Export` operation instead.
+The `Get` operation returns `Pre-Active`, `Active`, `Deactivated` and `Compromised` objects (KMIP 2.1 §6.1.19 does
+not forbid a Deactivated object). A `Destroyed` object returns `Object_Destroyed`: use the `Export` operation instead.
 
 An object registered without its Key Value (Key Value Present false) is returned as registered.
 Requesting a Key Format Type or key wrapping for it fails with `Key_Value_Not_Present`.
@@ -653,6 +654,8 @@ The Private Key must have a link to:
    link of type `CertificateLink`.
 - for intermediate certificates to be included, the certificate must have a link to a certificate with a link of type
    `CertificateLink` to its issuer.
+
+![Get PKCS#12: container built from the Links of the private key](diagrams/get_pkcs12.svg)
 
 Corresponding [KMS CLI](../kms_clients/index.md) command:
 

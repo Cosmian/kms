@@ -11,8 +11,10 @@ use cosmian_kmip::kmip_2_1::{
 use zeroize::Zeroizing;
 
 use crate::{
-    CryptoAlgorithm, InterfaceError, InterfaceResult, KeyMetadata, KeyType, MacAlgorithm,
-    MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata, crypto_oracle::EncryptedContent,
+    CryptoAlgorithm, EcdhRewrap, InterfaceError, InterfaceResult, KeyMetadata, KeyType,
+    KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule, RsaOaepRewrap,
+    SigningAlgorithm, SigningKeyMetadata, Sp800108Derivation,
+    crypto_oracle::{EncryptedContent, KeyUsageFlags},
 };
 
 /// Supported key algorithms
@@ -26,6 +28,9 @@ pub enum HsmKeypairAlgorithm {
     RSA,
     /// FIPS-approved NIST elliptic curve selected by `key_length_in_bits`.
     EC,
+    /// FIPS-approved NIST elliptic curve selected by `key_length_in_bits`, for ECDH key agreement
+    /// only (KMIP `ECDH`): the private key gets `CKA_DERIVE` instead of `CKA_SIGN`.
+    Ecdh,
     /// secp256k1 (`CKM_EC_KEY_PAIR_GEN`) for non-FIPS ECDSA signing.
     #[cfg(feature = "non-fips")]
     Secp256k1,
@@ -33,10 +38,8 @@ pub enum HsmKeypairAlgorithm {
     #[cfg(feature = "non-fips")]
     Secp192k1,
     /// Ed25519 (`CKM_EC_EDWARDS_KEY_PAIR_GEN`) for `EdDSA` signing.
-    #[cfg(feature = "non-fips")]
     Ed25519,
     /// Ed448 (`CKM_EC_EDWARDS_KEY_PAIR_GEN`) for `EdDSA` signing.
-    #[cfg(feature = "non-fips")]
     Ed448,
     /// X25519 (`CKM_EC_MONTGOMERY_KEY_PAIR_GEN`) for ECDH key agreement.
     #[cfg(feature = "non-fips")]
@@ -57,10 +60,8 @@ pub enum EcCurve {
     #[cfg(feature = "non-fips")]
     Secp192k1,
     /// Edwards curve used for `EdDSA` signing.
-    #[cfg(feature = "non-fips")]
     Ed25519,
     /// Edwards curve used for `EdDSA` signing.
-    #[cfg(feature = "non-fips")]
     Ed448,
     /// Montgomery curve used for X25519 ECDH key agreement.
     #[cfg(feature = "non-fips")]
@@ -88,12 +89,12 @@ impl EcCurve {
             Self::P256 => 256,
             Self::P384 => 384,
             Self::P521 => 521,
+            Self::Ed25519 => 256,
+            Self::Ed448 => 456,
             #[cfg(feature = "non-fips")]
-            Self::Secp256k1 | Self::Ed25519 | Self::X25519 => 256,
+            Self::Secp256k1 | Self::X25519 => 256,
             #[cfg(feature = "non-fips")]
             Self::Secp192k1 => 192,
-            #[cfg(feature = "non-fips")]
-            Self::Ed448 => 456,
         }
     }
 }
@@ -123,9 +124,9 @@ impl TryFrom<&Attributes> for HsmObjectFilter {
                 CryptographicAlgorithm::RSA => Self::RsaKey,
                 CryptographicAlgorithm::EC
                 | CryptographicAlgorithm::ECDSA
-                | CryptographicAlgorithm::ECDH => Self::EcKey,
-                #[cfg(feature = "non-fips")]
-                CryptographicAlgorithm::Ed25519 | CryptographicAlgorithm::Ed448 => Self::EcKey,
+                | CryptographicAlgorithm::ECDH
+                | CryptographicAlgorithm::Ed25519
+                | CryptographicAlgorithm::Ed448 => Self::EcKey,
                 _ => {
                     return Err(InterfaceError::Default(format!(
                         "Unsupported cryptographic algorithm for HSMs: {cryptographic_algorithm}"
@@ -184,7 +185,6 @@ impl TryFrom<&Attributes> for HsmObjectFilter {
 
 /// RSA private key value representation
 /// All values are in big-endian format
-#[derive(Debug)]
 pub struct RsaPrivateKeyMaterial {
     pub modulus: Vec<u8>,
     pub public_exponent: Vec<u8>,
@@ -194,6 +194,15 @@ pub struct RsaPrivateKeyMaterial {
     pub exponent_1: Zeroizing<Vec<u8>>,
     pub exponent_2: Zeroizing<Vec<u8>>,
     pub coefficient: Zeroizing<Vec<u8>>,
+}
+
+/// Prints only the modulus size: the private components must never reach the logs.
+impl std::fmt::Debug for RsaPrivateKeyMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RsaPrivateKeyMaterial")
+            .field("modulus_len", &self.modulus.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// RSA public key value representation
@@ -206,10 +215,19 @@ pub struct RsaPublicKeyMaterial {
 
 /// EC private key value representation.
 /// `d` is the private scalar in big-endian format; `curve` identifies the NIST curve.
-#[derive(Debug)]
 pub struct EcPrivateKeyMaterial {
     pub curve: EcCurve,
     pub d: Zeroizing<Vec<u8>>,
+}
+
+/// Prints only the curve and the scalar length: `d` must never reach the logs.
+impl std::fmt::Debug for EcPrivateKeyMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EcPrivateKeyMaterial")
+            .field("curve", &self.curve)
+            .field("d_len", &self.d.len())
+            .finish()
+    }
 }
 
 /// EC public key value representation.
@@ -221,13 +239,28 @@ pub struct EcPublicKeyMaterial {
 }
 
 /// Key material representation
-#[derive(Debug)]
 pub enum KeyMaterial {
     AesKey(Zeroizing<Vec<u8>>),
     RsaPrivateKey(RsaPrivateKeyMaterial),
     RsaPublicKey(RsaPublicKeyMaterial),
     EcPrivateKey(EcPrivateKeyMaterial),
     EcPublicKey(EcPublicKeyMaterial),
+}
+
+/// Prints the variant and sizes only: the `AesKey` bytes must never reach the logs.
+impl std::fmt::Debug for KeyMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AesKey(key) => f
+                .debug_tuple("AesKey")
+                .field(&format_args!("<{} bytes>", key.len()))
+                .finish(),
+            Self::RsaPrivateKey(key) => f.debug_tuple("RsaPrivateKey").field(key).finish(),
+            Self::RsaPublicKey(key) => f.debug_tuple("RsaPublicKey").field(key).finish(),
+            Self::EcPrivateKey(key) => f.debug_tuple("EcPrivateKey").field(key).finish(),
+            Self::EcPublicKey(key) => f.debug_tuple("EcPublicKey").field(key).finish(),
+        }
+    }
 }
 
 /// HSM object representation
@@ -285,6 +318,21 @@ pub trait HSM: Send + Sync {
     /// has been initialized with.
     async fn get_available_slot_list(&self) -> InterfaceResult<Vec<usize>>;
 
+    /// Check that the HSM answers for a given slot (no session is opened).
+    ///
+    /// The default implementation only checks that the slot is configured. Backends able to
+    /// contact the device should override it, to detect an HSM that became unreachable after
+    /// the server started.
+    async fn check_slot(&self, slot_id: usize) -> InterfaceResult<()> {
+        if self.get_available_slot_list().await?.contains(&slot_id) {
+            Ok(())
+        } else {
+            Err(InterfaceError::InvalidRequest(format!(
+                "slot {slot_id} is not configured"
+            )))
+        }
+    }
+
     /// Get the supported cryptographic algorithms for a given HSM slot.
     ///
     /// This function queries the HSM to retrieve the list of algorithms
@@ -305,13 +353,14 @@ pub trait HSM: Send + Sync {
     /// Create the given key in the HSM.
     /// The key ID will be generated by the HSM and returned.
     ///
-    /// The key will not be exportable from the HSM if the sensitive flag is set to true.
+    /// The key will not be exportable from the HSM if the sensitive flag is set to true
+    /// (the default for HSM keys: the KMS passes `true` unless the request says otherwise).
     /// # Arguments
     /// * `slot_id` - the slot ID of the HSM
     /// * `id` - the ID of the key
     /// * `algorithm` - the key algorithm to use
     /// * `key_length_in_bits` - the length of the key in bits
-    /// * `sensitive` - whether the key should be exportable
+    /// * `sensitive` - `true` makes the key non-extractable (default for HSM keys)
     /// * `tags` - tags persisted with the key
     /// # Returns
     /// * `PluginResult<usize>` - the ID of the key
@@ -329,13 +378,14 @@ pub trait HSM: Send + Sync {
     /// The private key ID and Public key ID will be generated by the HSM
     /// and returned in that order.
     ///
-    /// The key pair will not be exportable from the HSM if the sensitive flag is set to true.
+    /// The key pair will not be exportable from the HSM if the sensitive flag is set to true
+    /// (the default for HSM keys: the KMS passes `true` unless the request says otherwise).
     /// # Arguments
     /// * `slot_id` - the slot ID of the HSM
     /// * `ids` - the private and public key identifiers
     /// * `algorithm` - the key pair algorithm to use
     /// * `key_length_in_bits` - the length of the key in bits
-    /// * `sensitive` - whether the key pair should be exportable
+    /// * `sensitive` - `true` makes the key pair non-extractable (default for HSM keys)
     /// * `tags` - tags persisted with both keys
     /// # Returns
     /// * `PluginResult<(usize, usize)>` - the IDs of the private and public keys
@@ -422,6 +472,138 @@ pub trait HSM: Send + Sync {
     ) -> InterfaceResult<()> {
         Err(InterfaceError::Default(
             "setting key wrap attributes is not supported".to_owned(),
+        ))
+    }
+
+    /// Wrap the secret key `key_id` under the key `wrapping_key_id`, both on `slot_id`, by
+    /// `C_WrapKey` with the mechanism `algorithm`. The HSM enforces `CKA_EXTRACTABLE`,
+    /// `CKA_WRAP_WITH_TRUSTED` and `CKA_WRAP`; a non-extractable key gives
+    /// [`InterfaceError::Sensitive`], a `wrapping_key_id` absent from the slot
+    /// [`InterfaceError::ItemNotFound`].
+    async fn wrap_key(
+        &self,
+        _slot_id: usize,
+        _wrapping_key_id: &[u8],
+        _key_id: &[u8],
+        _algorithm: KeyWrapAlgorithm,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "wrapping a key with C_WrapKey is not supported".to_owned(),
+        ))
+    }
+
+    /// Create a secret key like [`HSM::create_key`], with the PKCS#11 usage attributes set from
+    /// `usage` instead of the default "everything allowed" template. A `usage` of
+    /// [`KeyUsageFlags::DERIVE`] alone makes a derive-only master key: `CKA_DERIVE=TRUE`, every
+    /// other usage `FALSE`, `CKA_SENSITIVE=TRUE`, `CKA_EXTRACTABLE=FALSE` and a
+    /// `CKA_DERIVE_TEMPLATE` of `{CKA_SENSITIVE=TRUE, CKA_WRAP_WITH_TRUSTED=TRUE}`.
+    async fn create_key_with_usage<'a>(
+        &'a self,
+        _slot_id: usize,
+        _id: &'a [u8],
+        _algorithm: HsmKeyAlgorithm,
+        _key_length_in_bits: usize,
+        _usage: KeyUsageFlags,
+        _tags: &'a HashSet<String>,
+    ) -> InterfaceResult<()> {
+        Err(InterfaceError::NotSupported(
+            "restricting the usage of an HSM key is not supported".to_owned(),
+        ))
+    }
+
+    /// Whether the key `key_id` has a non-empty `CKA_UNWRAP_TEMPLATE`. A token that does not
+    /// expose the attribute (`CKR_ATTRIBUTE_TYPE_INVALID`) gives `Ok(false)`; any other read
+    /// failure is an error.
+    async fn has_unwrap_template(&self, _slot_id: usize, _key_id: &[u8]) -> InterfaceResult<bool> {
+        Ok(false)
+    }
+
+    /// Whether the token accepts and returns `CKA_DERIVE_TEMPLATE` and `CKA_UNWRAP_TEMPLATE`.
+    /// `hsm-bound` key distribution is refused on an HSM where this is `false`.
+    fn supports_key_templates(&self) -> bool {
+        false
+    }
+
+    /// Whether the firmware rejects a `C_DeriveKey`/`C_UnwrapKey` template that conflicts with
+    /// `CKA_DERIVE_TEMPLATE`/`CKA_UNWRAP_TEMPLATE`. `false` means only the KMS-side guarantee
+    /// level (level 1) holds for that model.
+    fn enforces_key_templates(&self) -> bool {
+        false
+    }
+
+    /// Whether `slot_id` offers `CKM_SP800_108_COUNTER_KDF`.
+    async fn supports_sp800_108_counter_kdf(&self, _slot_id: usize) -> InterfaceResult<bool> {
+        Ok(false)
+    }
+
+    /// Check the attributes of the distribution KEK `key_id`, see
+    /// [`crate::CryptoOracle::check_distribution_kek`]. `uid` only labels the error message.
+    async fn check_distribution_kek(
+        &self,
+        _slot_id: usize,
+        _key_id: &[u8],
+        _uid: &str,
+    ) -> InterfaceResult<()> {
+        Err(InterfaceError::NotSupported(
+            "distribution KEKs are not supported".to_owned(),
+        ))
+    }
+
+    /// See [`crate::CryptoOracle::derive_and_wrap`]; both keys are on `slot_id`.
+    async fn derive_and_wrap(
+        &self,
+        _slot_id: usize,
+        _base_key_id: &[u8],
+        _wrapping_key_id: &[u8],
+        _derivation: Sp800108Derivation<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::NotSupported(
+            "NIST SP 800-108 derivation inside the HSM is not supported".to_owned(),
+        ))
+    }
+
+    /// See [`crate::CryptoOracle::unwrap_key`]; all keys are on `slot_id`.
+    async fn unwrap_key(
+        &self,
+        _slot_id: usize,
+        _unwrapping_key_id: &[u8],
+        _key_id: &[u8],
+        _wrapped: &[u8],
+        _usage: KeyUsageFlags,
+        _tags: &HashSet<String>,
+    ) -> InterfaceResult<()> {
+        Err(InterfaceError::NotSupported(
+            "importing a wrapped key into the HSM is not supported".to_owned(),
+        ))
+    }
+
+    /// Derive `T_s` from the EC private key `ec_key_id` and `request.encapsulated_point`, derive a
+    /// second AES-256 key from the same key and `request.peer_point` (`CKM_ECDH1_DERIVE` with
+    /// `CKD_SHA256_KDF`), then `C_WrapKey` (`CKM_AES_KEY_WRAP`, RFC 3394) `T_s` under it, all on
+    /// `slot_id`. See [`crate::CryptoOracle::rewrap_under_ecdh`].
+    async fn rewrap_under_ecdh(
+        &self,
+        _slot_id: usize,
+        _ec_key_id: &[u8],
+        _request: EcdhRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "re-wrapping under an ECDH key is not supported".to_owned(),
+        ))
+    }
+
+    /// `C_UnwrapKey` (RSA-OAEP) of `request.wrapped` under `rsa_key_id`, then `C_WrapKey` of the
+    /// result under the key derived by ECDH from `ec_key_id` and `request.peer_point`, all on
+    /// `slot_id`. See [`crate::CryptoOracle::rewrap_rsa_oaep_under_ecdh`].
+    async fn rewrap_rsa_oaep_under_ecdh(
+        &self,
+        _slot_id: usize,
+        _rsa_key_id: &[u8],
+        _ec_key_id: &[u8],
+        _request: RsaOaepRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "re-wrapping an RSA-OAEP block under an ECDH key is not supported".to_owned(),
         ))
     }
 
@@ -594,26 +776,37 @@ pub trait HSM: Send + Sync {
     /// can return an error; callers may choose to ignore such errors.
     async fn seed_random(&self, slot_id: usize, seed: &[u8]) -> InterfaceResult<()>;
 
-    /// Set `CKA_START_DATE` and `CKA_END_DATE` on a key object.
+    /// Write the KMIP validity period of a key into `CKA_START_DATE` (Activation Date) and
+    /// `CKA_END_DATE` (Deactivation Date).
     ///
-    /// These PKCS#11 attributes are used to track rotation scheduling:
-    /// - `start_date` — when the current rotation interval began.
-    /// - `end_date` — when the key is due for rotation.
-    ///
-    /// Passing `None` for either date clears that attribute (sets to empty `CK_DATE`).
+    /// Only the `Some` dates are written; an attribute is never cleared (KMIP forbids deleting
+    /// either date). Fails when [`HSM::supports_key_dates`] is `false`.
     ///
     /// # Arguments
     /// * `slot_id` - the slot ID of the HSM
     /// * `key_id` - the ID of the key
-    /// * `start_date` - optional start date
-    /// * `end_date` - optional end date
-    async fn set_key_dates(
+    /// * `start` - Activation Date, whole UTC day
+    /// * `end` - Deactivation Date, whole UTC day
+    async fn set_key_validity_dates(
         &self,
         slot_id: usize,
         key_id: &[u8],
-        start_date: Option<time::Date>,
-        end_date: Option<time::Date>,
+        start: Option<time::Date>,
+        end: Option<time::Date>,
     ) -> InterfaceResult<()>;
+
+    /// Persist the KMS auto-rotation schedule of a key in its tagged `CKA_LABEL`.
+    ///
+    /// Works on every HSM, including those that cannot store `CKA_START_DATE`/`CKA_END_DATE`.
+    async fn set_key_rotation_schedule(
+        &self,
+        slot_id: usize,
+        key_id: &[u8],
+        schedule: RotationSchedule,
+    ) -> InterfaceResult<()>;
+
+    /// Whether the HSM can store `CKA_START_DATE`/`CKA_END_DATE` on keys.
+    fn supports_key_dates(&self) -> bool;
 
     /// Set `CKA_LABEL` on a key object.
     ///
@@ -787,14 +980,27 @@ mod tests {
             Err(InterfaceError::NotSupported("stub".to_owned()))
         }
 
-        async fn set_key_dates(
+        async fn set_key_validity_dates(
             &self,
             _slot_id: usize,
             _key_id: &[u8],
-            _start_date: Option<time::Date>,
-            _end_date: Option<time::Date>,
+            _start: Option<time::Date>,
+            _end: Option<time::Date>,
         ) -> InterfaceResult<()> {
-            Err(InterfaceError::NotSupported("stub".to_owned()))
+            Ok(())
+        }
+
+        async fn set_key_rotation_schedule(
+            &self,
+            _slot_id: usize,
+            _key_id: &[u8],
+            _schedule: RotationSchedule,
+        ) -> InterfaceResult<()> {
+            Ok(())
+        }
+
+        fn supports_key_dates(&self) -> bool {
+            false
         }
 
         async fn set_key_label(
@@ -905,7 +1111,6 @@ mod characterization_tests {
         );
     }
 
-    #[cfg(feature = "non-fips")]
     #[test]
     fn characterization_hsm_object_filter_try_from_edwards_algorithms() {
         assert_filter(

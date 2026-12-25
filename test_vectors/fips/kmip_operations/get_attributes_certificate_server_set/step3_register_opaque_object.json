@@ -1,0 +1,35 @@
+{
+  "tag": "Register",
+  "value": [
+    {
+      "tag": "ObjectType",
+      "type": "Enumeration",
+      "value": "OpaqueObject"
+    },
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "ObjectType",
+          "type": "Enumeration",
+          "value": "OpaqueObject"
+        }
+      ]
+    },
+    {
+      "tag": "OpaqueObject",
+      "value": [
+        {
+          "tag": "OpaqueDataType",
+          "type": "Enumeration",
+          "value": "0x80123456"
+        },
+        {
+          "tag": "OpaqueDataValue",
+          "type": "ByteString",
+          "value": "48656C6C6F"
+        }
+      ]
+    }
+  ]
+}

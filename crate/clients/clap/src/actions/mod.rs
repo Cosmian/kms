@@ -5,6 +5,7 @@ pub mod aws;
 pub mod azure;
 pub mod bench;
 pub mod certificates;
+pub mod cms;
 pub mod cng;
 pub(crate) mod cng_verify;
 pub mod console;
@@ -14,7 +15,9 @@ pub mod elliptic_curves;
 pub mod fpe;
 pub mod google;
 pub mod hash;
+pub mod inventory;
 pub mod kms_actions;
+pub mod kv;
 pub(crate) mod labels;
 pub mod login;
 pub mod mac;
@@ -24,7 +27,10 @@ pub mod rng;
 pub mod rsa;
 pub mod secret_data;
 pub mod shared;
+pub mod ssh;
+pub mod support_bundle;
 pub mod symmetric;
+pub mod tsp;
 pub mod vault;
 pub mod version;
 
@@ -32,7 +38,6 @@ pub mod version;
 pub mod cover_crypt;
 #[cfg(feature = "non-fips")]
 pub mod pgp;
-#[cfg(feature = "non-fips")]
 pub mod pqc;
 #[cfg(feature = "non-fips")]
 pub mod tokenize;

@@ -1,5 +1,7 @@
 # Create Key Pair
 
+![Create Key Pair: attribute checks, two linked keys and the stored objects](diagrams/create_key_pair_overview.svg)
+
 ## Specification
 
 This operation requests the server to generate a new public/private key pair and register the two corresponding new
@@ -27,6 +29,19 @@ Both keys must end up with identical values, otherwise the server returns `Inval
 An invalid RSA length returns `Invalid_Attribute_Value`.
 A request that breaches the server constraints returns `Constraint_Violation`.
 
+For `EC`, `ECDH` and `ECDSA` key pairs, the curve is chosen the same way in FIPS and non-FIPS builds:
+
+| Request | Curve |
+|---|---|
+| Recommended Curve set | that curve |
+| no curve, Cryptographic Length 224 / 256 / 521 | `P224` / `P256` / `P521` |
+| no curve, any other or no length | `P384` |
+
+`P384` is the default because NSA CNSA 1.0 ([RFC 9151](https://www.rfc-editor.org/rfc/rfc9151)) requires it for
+ECDH and ECDSA, and `ckms` and the Web UI use it too. Asymmetric (ECDH) `DeriveKey` only supports X25519 keys
+(non-FIPS builds): set the Recommended Curve to `CURVE25519` to create them. A curve chosen by the server is checked
+against the KMIP algorithm policy.
+
 ## Example - X25519 Key Pair
 
 Creating an X25519 key pair with the tag `MyECKeyPair`.
@@ -42,7 +57,7 @@ Please note:
 Corresponding [KMS CLI](../kms_clients/index.md) command:
 
 ```shell
-ckms ec keys create
+ckms ec keys create --curve x25519
 ```
 
 === "Request"

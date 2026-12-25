@@ -25,7 +25,7 @@ fn workspace_root() -> &'static Path {
     })
 }
 
-/// Load a client config template from `test_data/configs/client/{template}`,
+/// Load a client config template from `test_configs/client/{template}`,
 /// patch the `server_url` port to match the running test server, resolve relative
 /// TLS cert/key paths to absolute paths, write the result to a temp file, and
 /// return the path.
@@ -50,7 +50,7 @@ pub(crate) fn load_client_config(template: &str, ctx: &TestsContext) -> String {
     }
 
     let root = workspace_root();
-    let template_path = root.join("test_data/configs/client").join(template);
+    let template_path = root.join("test_configs/client").join(template);
 
     let mut conf: ClientConfig = ClientConfig::from_toml(
         template_path
@@ -129,6 +129,7 @@ fn resolve_path(opt: &mut Option<String>, root: &Path) {
 /// Unlike `load_client_config` which loads a static template, this serializes
 /// the actual `TestsContext` configs — essential for auth tests where each
 /// server has unique auth settings (JWT, certs, API tokens, etc.).
+#[cfg(feature = "non-fips")] // only used by the non-FIPS auth and PKCS#11 tests
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn force_save_kms_cli_config(ctx: &TestsContext) -> (String, String) {
     let pid = std::process::id();

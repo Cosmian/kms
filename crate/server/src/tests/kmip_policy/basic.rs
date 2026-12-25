@@ -23,7 +23,9 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operatio
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier;
 #[cfg(feature = "non-fips")]
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::create_ec_key_pair_request;
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::{
+    EcKeyUsage, create_ec_key_pair_request,
+};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, PaddingMethod},
     kmip_2_1::{
@@ -37,7 +39,6 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     },
 };
 use strum::IntoEnumIterator;
-use zeroize::Zeroizing;
 
 #[cfg(feature = "non-fips")]
 use super::helpers::{
@@ -54,21 +55,12 @@ fn default_policy_allows_aes_gcm_encrypt_params() {
     let params = params_with_default_policy();
 
     let op = Operation::Encrypt(Box::new(Encrypt {
-        unique_identifier: None,
         cryptographic_parameters: Some(CryptographicParameters {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             block_cipher_mode: Some(BlockCipherMode::GCM),
-            padding_method: None,
-            hashing_algorithm: None,
-            digital_signature_algorithm: None,
             ..Default::default()
         }),
-        data: None,
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
+        ..Default::default()
     }));
 
     enforce(&params, "Encrypt", &op).expect("AES-GCM should be allowed by default policy");
@@ -92,7 +84,7 @@ async fn e2e_default_policy_allows_aes_gcm_encrypt_params() {
             block_cipher_mode: Some(BlockCipherMode::GCM),
             ..Default::default()
         }),
-        data: Some(Zeroizing::new(b"hello".to_vec())),
+        data: Some(b"hello".to_vec().into()),
         ..Default::default()
     }));
 
@@ -253,18 +245,12 @@ fn default_policy_denies_disallowed_block_cipher_mode_ecb() {
     let params = params_with_allowlists(conf);
 
     let op = Operation::Encrypt(Box::new(Encrypt {
-        unique_identifier: None,
         cryptographic_parameters: Some(CryptographicParameters {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             block_cipher_mode: Some(BlockCipherMode::ECB),
             ..Default::default()
         }),
-        data: None,
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
+        ..Default::default()
     }));
 
     assert_policy_denied(enforce(&params, "Encrypt", &op));
@@ -289,7 +275,7 @@ async fn e2e_default_policy_denies_disallowed_block_cipher_mode_ecb() {
             block_cipher_mode: Some(BlockCipherMode::ECB),
             ..Default::default()
         }),
-        data: Some(Zeroizing::new(b"hello".to_vec())),
+        data: Some(b"hello".to_vec().into()),
         ..Default::default()
     }));
 
@@ -327,7 +313,7 @@ async fn e2e_message_policy_denies_disallowed_block_cipher_mode_ecb() {
                     block_cipher_mode: Some(BlockCipherMode::ECB),
                     ..Default::default()
                 }),
-                data: Some(Zeroizing::new(b"hello".to_vec())),
+                data: Some(b"hello".to_vec().into()),
                 ..Default::default()
             }))),
         ))],
@@ -405,6 +391,7 @@ async fn e2e_default_policy_allows_curve_p256() {
         None,
         ["e2e-curve-p256"],
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )
@@ -422,18 +409,13 @@ fn default_policy_denies_padding_method_none_allowed_list() {
     let params = params_with_allowlists(conf);
 
     let op = Operation::Encrypt(Box::new(Encrypt {
-        unique_identifier: None,
         cryptographic_parameters: Some(CryptographicParameters {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
             padding_method: Some(PaddingMethod::OAEP),
             ..Default::default()
         }),
-        data: Some(Zeroizing::new(b"hello".to_vec())),
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
+        data: Some(b"hello".to_vec().into()),
+        ..Default::default()
     }));
 
     assert_policy_denied(enforce(&params, "Encrypt", &op));
@@ -458,7 +440,7 @@ async fn e2e_default_policy_denies_padding_method_none_allowed_list() {
             padding_method: Some(PaddingMethod::OAEP),
             ..Default::default()
         }),
-        data: Some(Zeroizing::new(b"hello".to_vec())),
+        data: Some(b"hello".to_vec().into()),
         ..Default::default()
     }));
 
@@ -497,18 +479,12 @@ fn enforced_policy_with_empty_allowlists_denies_all_operations() {
     }
 
     let encrypt = Operation::Encrypt(Box::new(Encrypt {
-        unique_identifier: None,
         cryptographic_parameters: Some(CryptographicParameters {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             block_cipher_mode: Some(BlockCipherMode::GCM),
             ..Default::default()
         }),
-        data: None,
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
+        ..Default::default()
     }));
     assert_policy_denied(enforce(&params, "Encrypt", &encrypt));
 
@@ -517,10 +493,7 @@ fn enforced_policy_with_empty_allowlists_denies_all_operations() {
             hashing_algorithm: Some(HashingAlgorithm::SHA256),
             ..Default::default()
         },
-        data: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     });
     assert_policy_denied(enforce(&params, "Hash", &hash));
 }
@@ -544,4 +517,37 @@ fn _create_aes_key_request_for_export(tag: &str) -> Operation {
         },
         protection_storage_masks: None,
     }))
+}
+
+/// `Get` may carry a Key Wrapping Specification, like `Export`: its algorithm parameters
+/// are checked against the policy.
+///
+/// Guards: #1500 R-07
+#[test]
+fn default_policy_denies_get_with_disallowed_wrapping_params() {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_data_structures::KeyWrappingSpecification,
+        kmip_operations::Get,
+        kmip_types::{EncryptionKeyInformation, UniqueIdentifier},
+    };
+
+    let params = params_with_default_policy();
+    let get = |algorithm| {
+        Operation::Get(Get {
+            unique_identifier: Some(UniqueIdentifier::TextString("target".to_owned())),
+            key_wrapping_specification: Some(KeyWrappingSpecification {
+                encryption_key_information: Some(EncryptionKeyInformation {
+                    unique_identifier: UniqueIdentifier::TextString("w".to_owned()),
+                    cryptographic_parameters: Some(CryptographicParameters {
+                        cryptographic_algorithm: Some(algorithm),
+                        ..Default::default()
+                    }),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    };
+    assert_policy_denied(enforce(&params, "Get", &get(CryptographicAlgorithm::DES)));
+    enforce(&params, "Get", &get(CryptographicAlgorithm::AES)).expect("AES is allowed");
 }

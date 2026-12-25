@@ -8,6 +8,8 @@ that can be used alone or together.
 | **Native KMS permissions** | Object ownership + per-user grants | Runtime API (`/access/grant`, `/access/revoke`) and `kms.toml` |
 | **OPA RBAC** | JWT roles + domain scoping | Rego policy on an OPA sidecar + Eviden Authentication Server |
 
+![Authorization: native KMS permissions and OPA RBAC](diagrams/index_overview.svg)
+
 ---
 
 ## Quick-start: pick your mode
@@ -48,15 +50,7 @@ unrestricted access:
 
 ## OPA role model
 
-```mermaid
-graph TD
-    SA["SuperAdmin<br/>cross-domain"] -->|subsumes| DA
-    DA["DomainAdmin<br/>full access, own domain"] -->|subsumes| CO
-    DA -->|subsumes| AU
-    CO["CryptoOfficer<br/>key lifecycle, own domain"] -->|subsumes| US
-    AU["Auditor<br/>read-only, own domain"]
-    US["User<br/>crypto-use only, own domain"]
-```
+![OPA role hierarchy: SuperAdmin down to User, with own-domain scoping](diagrams/index_role-model.svg)
 
 | Role | Allowed operations | Domain-scoped? |
 | ---- | ------------------ | :------------: |
@@ -81,32 +75,7 @@ flag is computed by the KMS and included in the OPA input.
 
 ## Architecture overview
 
-```mermaid
-flowchart TB
-    subgraph AuthPlane["Eviden Authentication Server"]
-        AuthSrv["Auth Server<br/>password + TOTP"]
-    end
-
-    subgraph PolicyPlane["Policy Plane"]
-        OPA["OPA Server<br/>/v1/data/kms/allow"]
-        Rego["kms.rego"]
-        OPA -.- Rego
-    end
-
-    subgraph KMSPlane["Eviden KMS"]
-        KMS["KMS Server"]
-        DB[("KMS Database")]
-        KMS -.- DB
-    end
-
-    U(["Client"])
-
-    U -->|"Login"| AuthSrv
-    AuthSrv -->|"JWT: email, roles, as_rid"| U
-    U -->|"KMIP + JWT"| KMS
-    KMS -->|"OpaInput"| OPA
-    OPA -->|"allow: true/false"| KMS
-```
+![OPA RBAC architecture: client, Auth Server, KMS and OPA policy plane](diagrams/index_architecture.svg)
 
 ---
 
@@ -163,7 +132,7 @@ For every dispatchable KMIP operation (in Modes 2 and 3), the KMS sends:
 
 | Field | Source | Default |
 | ----- | ------ | ------- |
-| `user` | JWT `email` (falls back to `sub` when absent or blank) / TLS CN / API-token id | — |
+| `user` | JWT verified `email` (`email#issuer` for the second and later JWT providers; `sub` for Authentication Verifier tokens and SPIFFE JWT-SVIDs) / TLS CN / API-token id | — |
 | `user_domain` | JWT `as_rid` (legacy alias `as_domain`) | `""` |
 | `roles` | JWT `roles` (RFC 9068) | `[]` |
 | `operation` | KMIP operation name (snake_case) | — |

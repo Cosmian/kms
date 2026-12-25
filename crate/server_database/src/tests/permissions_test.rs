@@ -19,6 +19,7 @@ pub(super) async fn permissions<DB: ObjectsStore + PermissionsStore>(db: &DB) ->
     permissions_granted_includes_wildcard(db).await?;
     permissions_find_includes_wildcard(db).await?;
     crl_persistence(db).await?;
+    crl_upsert_never_lowers_number(db).await?;
     Ok(())
 }
 
@@ -474,5 +475,87 @@ async fn crl_persistence<DB: PermissionsStore>(db: &DB) -> DbResult<()> {
         "CRL counter seed must be strictly greater than DB max (RFC 5280 §5.2.3 monotonicity)"
     );
 
+    Ok(())
+}
+
+/// A stored CRL is replaced only by one with a higher CRL Number for the same issuer, even
+/// under concurrent writes (RFC 5280 §5.2.3, #1801). Runs after `crl_persistence`, whose
+/// issuers hold CRL Numbers up to 99.
+async fn crl_upsert_never_lowers_number<DB: PermissionsStore>(db: &DB) -> DbResult<()> {
+    const T1: &str = "2026-02-01T00:00:00Z";
+    const T2: &str = "2026-02-02T00:00:00Z";
+    const N: &str = "2026-03-01T00:00:00Z";
+    let issuer = Uuid::new_v4().to_string();
+    let other = Uuid::new_v4().to_string();
+
+    // CRL Number 0 into an empty row is stored.
+    assert!(db.upsert_crl(&other, &[0], 0, T1, N).await?);
+
+    // A lower or equal CRL Number never replaces the stored CRL (regression: it did).
+    assert!(db.upsert_crl(&issuer, &[9, 9], 1_099, T1, N).await?);
+    assert!(!db.upsert_crl(&issuer, &[5, 0], 1_050, T2, N).await?);
+    assert!(!db.upsert_crl(&issuer, &[9, 8], 1_099, T2, N).await?);
+    assert_eq!(
+        db.get_crl(&issuer).await?,
+        Some((vec![9, 9], T1.to_owned()))
+    );
+
+    // The comparison is per issuer: `other` (0) rises to 1 although `issuer` holds 1099.
+    assert!(db.upsert_crl(&other, &[1], 1, T2, N).await?);
+    assert_eq!(db.get_crl(&other).await?, Some((vec![1], T2.to_owned())));
+
+    // A higher CRL Number replaces the stored CRL.
+    assert!(db.upsert_crl(&issuer, &[1, 1], 1_100, T2, N).await?);
+    assert_eq!(
+        db.get_crl(&issuer).await?,
+        Some((vec![1, 1], T2.to_owned()))
+    );
+
+    // Concurrent writes, in shuffled order: the highest CRL Number is stored and its write
+    // reports it; every lower write leaves no trace.
+    let racing = Uuid::new_v4().to_string();
+    let numbers = [2_003_u64, 2_001, 2_007, 2_000, 2_006, 2_002, 2_005, 2_004];
+    let ders: Vec<Vec<u8>> = numbers.iter().map(|n| n.to_be_bytes().to_vec()).collect();
+    let results = futures::future::join_all(
+        numbers
+            .iter()
+            .zip(&ders)
+            .map(|(n, der)| db.upsert_crl(&racing, der, *n, T1, N)),
+    )
+    .await;
+    let mut max_stored = None;
+    for (n, result) in numbers.iter().zip(results) {
+        if result? {
+            max_stored = max_stored.max(Some(*n));
+        }
+    }
+    assert_eq!(
+        max_stored,
+        Some(2_007),
+        "the highest write must report it was stored"
+    );
+    assert_eq!(
+        db.get_crl(&racing).await?,
+        Some((2_007_u64.to_be_bytes().to_vec(), T1.to_owned()))
+    );
+
+    // Two concurrent writes with the same CRL Number: exactly one is stored.
+    let tied = Uuid::new_v4().to_string();
+    let (a, b) = futures::join!(
+        db.upsert_crl(&tied, &[0xA], 7, T1, N),
+        db.upsert_crl(&tied, &[0xB], 7, T2, N)
+    );
+    assert!(
+        a? ^ b?,
+        "exactly one of two equal CRL Numbers must be stored"
+    );
+
+    // Above 2^53 a double cannot tell n from n + 1: the comparison must still be exact.
+    let big = 1_u64 << 53;
+    let edge = Uuid::new_v4().to_string();
+    assert!(db.upsert_crl(&edge, &[0xFE], big, T1, N).await?);
+    assert!(db.upsert_crl(&edge, &[0xFF], big + 1, T2, N).await?);
+    assert!(!db.upsert_crl(&edge, &[0xFD], big, T1, N).await?);
+    assert_eq!(db.get_crl(&edge).await?, Some((vec![0xFF], T2.to_owned())));
     Ok(())
 }

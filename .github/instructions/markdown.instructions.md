@@ -11,14 +11,13 @@ applyTo: '**/*.md'
 
 ## README.md (root and crate-level)
 
-- **Root `README.md`**: brief summary, badges, quick-start, links only. No full duplication of docs.
-- **Crate-level `README.md`**: purpose, public API overview, usage example. Keep under 100 lines.
-- Update the README when adding features or changing public interfaces.
+- **Root `README.md`**: landing page that links to the mdBook; its rules are in `docs.instructions.md` (applies to `README.md`).
+- **Crate-level `README.md`**: purpose, public API overview, usage example. Keep under 100 lines. Update it when the crate's public interface changes.
 
 ## CHANGELOG files
 
-- Branch-specific changelogs live in `CHANGELOG/<branch-name>.md` (slashes replaced by underscores) and are ephemeral.
-- The root `CHANGELOG.md` is hand-maintained at release time: `/kms-changelog consolidate <version>` merges every branch file into the `## [X.Y.Z]` entry and deletes them. Do not edit it otherwise.
+- Branch-specific changelogs live in `CHANGELOG/<branch-name>.md` (slashes replaced by underscores) and are archived into `CHANGELOG/<X.Y.Z>/` at release time.
+- The root `CHANGELOG.md` is hand-maintained at release time: `/kms-changelog consolidate <version>` merges every branch file into the `## [X.Y.Z]` entry and archives them into `CHANGELOG/<X.Y.Z>/`. Do not edit it otherwise.
 - Use the format produced by `/kms-changelog`: section headings (Features, Bug Fixes, …), bullet points per change.
 
 ## Skill and instruction documents (`.github/skills/`, `.github/instructions/`)
@@ -26,6 +25,8 @@ applyTo: '**/*.md'
 - Skill files (`SKILL.md`) start with a one-line purpose summary, then sections.
 - Instruction files must have valid YAML frontmatter with `name`, `description`, and `applyTo`.
 - Use fenced code blocks with language identifiers for all code examples.
+- Link to the code or configuration instead of copying inventories into agent instructions or `SKILL.md`. Use an on-demand skill reference only when it adds guidance the source cannot provide.
+- Sync rule 4.23: after changing `AGENTS.md`, `CONTRIBUTING.md`, `.github/copilot-instructions.md`, `.github/instructions/` or `.github/skills/`, run `mise run docs:check-ai`, then `/ai-docs-audit` on the changed files, and fix its confirmed findings.
 
 ## General formatting
 

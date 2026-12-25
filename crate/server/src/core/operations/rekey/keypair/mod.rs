@@ -1,6 +1,7 @@
 //! KMIP `ReKeyKeyPair` for asymmetric key pairs — dispatcher.
 //!
-//! Routes the request to either:
+//! Routes the request to one of:
+//! - The HSM PKCS#11 rotation path (UID starts with `hsm::`, [`super::hsm`] module).
 //! - The Covercrypt in-place attribute rekey (non-FIPS only, [`covercrypt`] module).
 //! - The SQL-backed key pair rotation pipeline ([`sql::SqlKeypairRekeyer`]).
 
@@ -20,16 +21,37 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::trace;
 
 use self::sql::SqlKeypairRekeyer;
-use super::common::execute_rekey;
+use super::{common::execute_rekey, hsm::conceal_hsm_rekey_error};
 use crate::{
     core::{
         KMS,
-        uid_utils::{ObjectHandle, resolve_uid_or_keyset},
+        uid_utils::{ObjectHandle, addresses_one_generation, resolve_uid_or_keyset},
     },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
 };
+
+/// Covercrypt early-return: uses a completely different code path (in-place attribute rekey)
+/// that doesn't fit the rotation trait pattern. `None` when the request is not a Covercrypt one.
+#[cfg(feature = "non-fips")]
+async fn try_covercrypt_rekey(
+    kms: &KMS,
+    request: &ReKeyKeyPair,
+    user: &UserId,
+) -> KResult<Option<ReKeyKeyPairResponse>> {
+    covercrypt::try_covercrypt_rekey(kms, request, user).await
+}
+
+/// FIPS builds have no Covercrypt keys.
+#[cfg(not(feature = "non-fips"))]
+fn try_covercrypt_rekey(
+    _kms: &KMS,
+    _request: &ReKeyKeyPair,
+    _user: &UserId,
+) -> impl core::future::Future<Output = KResult<Option<ReKeyKeyPairResponse>>> {
+    core::future::ready(Ok(None))
+}
 
 /// KMIP `ReKeyKeyPair` operation for asymmetric key pairs.
 ///
@@ -44,6 +66,9 @@ use crate::{
 /// - If `offset` is provided, date computation per Table 176 is applied.
 /// - Rotation metadata is set on both old and new keys.
 ///
+/// For HSM-resident key pairs (private key UID starts with `hsm::`), generates a new pair
+/// with `C_GenerateKeyPair` on the same slot and retires the old one in `CKA_LABEL`.
+///
 /// For Covercrypt keys (non-FIPS only), delegates to the existing in-place
 /// attribute-level rekey which mutates the key material without creating new UIDs.
 pub(crate) async fn rekey_keypair(
@@ -52,11 +77,32 @@ pub(crate) async fn rekey_keypair(
     user: &UserId,
 ) -> KResult<ReKeyKeyPairResponse> {
     trace!("ReKeyKeyPair request");
+    for attrs in [
+        &request.common_attributes,
+        &request.private_key_attributes,
+        &request.public_key_attributes,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        crate::core::operations::attributes::policy::check_attributes_rotate_name_type(
+            "ReKeyKeyPair",
+            attrs,
+        )?;
+    }
 
-    // Covercrypt early-return: uses a completely different code path (in-place attribute rekey)
-    // that doesn't fit the rotation trait pattern.
-    #[cfg(feature = "non-fips")]
-    if let Some(response) = covercrypt::try_covercrypt_rekey(kms, &request, user).await? {
+    if let Some(uid) = request
+        .private_key_unique_identifier
+        .as_ref()
+        .and_then(|u| u.as_str())
+        && ObjectHandle::from(uid).is_hsm()
+    {
+        return Box::pin(route_hsm_keypair(kms, &request, uid, user))
+            .await
+            .map_err(|error| conceal_hsm_rekey_error(error, uid));
+    }
+
+    if let Some(response) = try_covercrypt_rekey(kms, &request, user).await? {
         return Ok(response);
     }
 
@@ -102,6 +148,36 @@ pub(crate) async fn rekey_keypair(
             .or_else(|| request.public_key_attributes.clone()),
     };
     Box::pin(execute_rekey(&rekeyer, kms, &request, user)).await
+}
+
+/// `ReKeyKeyPair` on an HSM-resident private key. Re-key attributes and storage masks have
+/// nowhere to go on a PKCS#11 token, so they are refused instead of silently dropped.
+async fn route_hsm_keypair(
+    kms: &KMS,
+    request: &ReKeyKeyPair,
+    uid: &str,
+    user: &UserId,
+) -> KResult<ReKeyKeyPairResponse> {
+    if request.offset.is_some()
+        || request.common_attributes.is_some()
+        || request.private_key_attributes.is_some()
+        || request.public_key_attributes.is_some()
+        || request.common_protection_storage_masks.is_some()
+        || request.private_protection_storage_masks.is_some()
+        || request.public_protection_storage_masks.is_some()
+    {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Feature_Not_Supported,
+            "ReKeyKeyPair: Offset, Attributes and Protection Storage Masks are not supported \
+             for HSM-resident keys"
+                .to_owned(),
+        ));
+    }
+    let pinned = addresses_one_generation(uid);
+    let uid = resolve_uid_or_keyset(ObjectHandle::from(uid), "ReKeyKeyPair", kms, user)
+        .await?
+        .unwrap_or_else(|| uid.to_owned());
+    Box::pin(kms.rekey_hsm_keypair(&uid, user, pinned)).await
 }
 
 impl KMS {

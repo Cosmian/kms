@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1200" viewBox="0 0 820 1200" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Middleware pipeline applied to every request to the KMS</title>
+  <desc id="d">A client request passes TLS 1.2 or 1.3 with mTLS, then the application stack in order: session cookie, identity middleware, security headers, rate limiter keyed by peer IP, OTel metrics. In the default KMIP and REST scope it passes the CORS filter, audit middleware, SPIRE or Vault token, client certificate, JWT or OIDC token, auth verifier token, API bearer token and session authentication, then EnsureAuth. If no identity is resolved the answer is 401 Unauthorized; otherwise object ownership and access rights are checked before the cryptographic engine (KMIP or HSM).</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="164" width="560" height="284" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="330" y="184" fill="#6e7781">APPLICATION STACK (LIFO)</text>
+    <rect class="zone" x="16" y="476" width="560" height="500" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="300" y="496" fill="#6e7781">DEFAULT KMIP &amp; REST SCOPE (LIFO)</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M152 60L152 88" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M152 132L152 204" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M268 232L320 232" marker-end="url(#ah)"/>
+    <path class="edge" d="M436 260L436 288" marker-end="url(#ah)"/>
+    <path class="edge" d="M320 316L268 316" marker-end="url(#ah)"/>
+    <path class="edge" d="M152 344L152 372" marker-end="url(#ah)"/>
+    <path class="edge" d="M152 428L152 516" marker-end="url(#ah)"/>
+    <path class="edge" d="M268 544L320 544" marker-end="url(#ah)"/>
+    <path class="edge" d="M436 572L436 600" marker-end="url(#ah)"/>
+    <path class="edge" d="M320 628L268 628" marker-end="url(#ah)"/>
+    <path class="edge" d="M152 656L152 684" marker-end="url(#ah)"/>
+    <path class="edge" d="M268 712L320 712" marker-end="url(#ah)"/>
+    <path class="edge" d="M436 740L436 768" marker-end="url(#ah)"/>
+    <path class="edge" d="M320 796L268 796" marker-end="url(#ah)"/>
+    <path class="edge" d="M152 824L152 852" marker-end="url(#ah)"/>
+    <path class="edge" d="M268 904L640 904" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M152 956L152 1040" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M152 1096L152 1128" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="36" y="16" width="232" height="44" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="85" y="28" width="20" height="20"/>
+    <text class="t" x="113" y="43">Client Request</text>
+    <rect x="36" y="88" width="232" height="44" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-lock" x="62" y="100" width="20" height="20"/>
+    <text class="t" x="90" y="115">TLS 1.2 / 1.3 &amp; mTLS</text>
+    <rect x="36" y="204" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="152" y="237" text-anchor="middle">Session cookie</text>
+    <rect x="320" y="204" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="436" y="237" text-anchor="middle">Identity middleware</text>
+    <rect x="320" y="288" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="436" y="313" text-anchor="middle">Security headers</text>
+    <text class="s" x="436" y="329" text-anchor="middle">CSP &amp; X-Frame-Options</text>
+    <rect x="36" y="288" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="152" y="313" text-anchor="middle">Rate limiter</text>
+    <text class="s" x="152" y="329" text-anchor="middle">Keyed by peer IP</text>
+    <rect x="36" y="372" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="152" y="405" text-anchor="middle">OTel metrics</text>
+    <rect x="36" y="516" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="152" y="541" text-anchor="middle">CORS filter</text>
+    <text class="s" x="152" y="557" text-anchor="middle">Same-origin / allowed origins</text>
+    <rect x="320" y="516" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="436" y="541" text-anchor="middle">Audit middleware</text>
+    <text class="s" x="436" y="557" text-anchor="middle">Log request &amp; outcome</text>
+    <rect x="320" y="600" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="436" y="633" text-anchor="middle">SPIRE / Vault token</text>
+    <rect x="36" y="600" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="152" y="625" text-anchor="middle">Client certificate</text>
+    <text class="s" x="152" y="641" text-anchor="middle">tls_auth</text>
+    <rect x="36" y="684" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="152" y="717" text-anchor="middle">JWT / OIDC token</text>
+    <rect x="320" y="684" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="436" y="717" text-anchor="middle">Auth verifier token</text>
+    <rect x="320" y="768" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="436" y="801" text-anchor="middle">API bearer token</text>
+    <rect x="36" y="768" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="152" y="801" text-anchor="middle">Session auth</text>
+    <polygon points="152,852 268,904 152,956 36,904" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="152" y="901" text-anchor="middle">EnsureAuth</text>
+    <text class="lbl" x="152" y="917" text-anchor="middle">Identity resolved?</text>
+    <rect x="640" y="880" width="160" height="48" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="720" y="909" text-anchor="middle">401 Unauthorized</text>
+    <rect x="36" y="1040" width="232" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="152" y="1065" text-anchor="middle">Object ownership</text>
+    <text class="s" x="152" y="1081" text-anchor="middle">&amp; access rights</text>
+    <rect x="36" y="1128" width="232" height="56" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="152" y="1153" text-anchor="middle">Cryptographic engine</text>
+    <text class="s" x="152" y="1169" text-anchor="middle">KMIP / HSM</text>
+  </g>
+  <g id="labels">
+    <rect x="441" y="893" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="456" y="909" text-anchor="middle" fill="#cf222e">No</text>
+    <rect x="134" y="997" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="152" y="1013" text-anchor="middle" fill="#1a7f37">Yes</text>
+  </g>
+</svg>

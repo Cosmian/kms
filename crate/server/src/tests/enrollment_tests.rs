@@ -172,9 +172,9 @@ async fn make_kms_inner(
         cryptographic_length: Some(3072),
         // only Active keys may sign certificates (KMIP 2.1 §4.57)
         activation_date: Some(time_normalize()?),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
             "C=FR, O=KMS Test, CN=Enrollment Test CA",
-        )?),
+        )?)),
         vendor_attributes: Some(vec![VendorAttribute {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             attribute_name: VENDOR_ATTR_X509_EXTENSION.to_owned(),
@@ -234,7 +234,7 @@ macro_rules! app {
     ($kms:expr) => {
         test::init_service(
             App::new()
-                .app_data(Data::new($kms.clone()))
+                .app_data(Data::from($kms.clone()))
                 .service(est::get_cacerts)
                 .service(est::get_csrattrs)
                 .service(est::post_simpleenroll)
@@ -1329,6 +1329,34 @@ async fn scep_renewal_can_be_disabled() -> KResult<()> {
     Ok(())
 }
 
+/// A `RenewalReq` is refused under the default configuration: the default must not let a
+/// device renew with only a previously issued certificate and no challenge.
+#[tokio::test]
+async fn scep_renewal_is_refused_under_the_default_configuration() -> KResult<()> {
+    let default_allow = ScepConfig::default().allow_renewal_without_challenge;
+    assert!(!default_allow, "the SCEP renewal default must be false");
+    let (kms, ca) = make_kms(false, true, default_allow).await?;
+    let app = app!(kms);
+    let (key, cert) = enroll_device(&app, &ca, "dev1.iot.example").await;
+    let message = pki_message(
+        &ca,
+        &cert,
+        &key,
+        &csr(&key, "dev1.iot.example"),
+        MESSAGE_TYPE_RENEWAL_REQ,
+        "TX-DEFAULT",
+    );
+    let req = test::TestRequest::post()
+        .uri("/scep?operation=PKIOperation")
+        .set_payload(message)
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, req).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn est_simpleenroll_requires_client_certificate_when_configured() -> KResult<()> {
     let (kms, _) = make_kms_with(true, false, true, |c| {
@@ -1854,7 +1882,7 @@ async fn serial_fallback_is_not_blocked_by_a_planted_copy() -> KResult<()> {
             genuine.object(),
             &attributes,
             &tags,
-            genuine.domain(),
+            "",
         )
         .await?;
     let resp =
@@ -2055,5 +2083,77 @@ async fn est_simpleenroll_refuses_an_unverifiable_tls_unique() -> KResult<()> {
         est_enroll(&app, &bound, Some(basic_auth("testuser", "testpass"))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(String::from_utf8_lossy(&body).contains("tls-unique"));
+    Ok(())
+}
+
+/// The issuance profile bound to the CA (`[issuer_profiles]`) applies to EST and SCEP on top of
+/// the endpoint template: a CA profile forbidding `clientAuth` refuses what the `iot_device`
+/// template allows, and a compliant profile changes nothing.
+#[tokio::test]
+async fn issuer_profile_applies_to_est_and_scep_enrollment() -> KResult<()> {
+    const TAG: &str = "enrollment-ca";
+    let profile = |ekus: &[&str]| CertTemplate {
+        name: "ca_profile".to_owned(),
+        allowed_ekus: ekus.iter().map(|e| (*e).to_owned()).collect(),
+        max_validity_days: 365,
+        default_validity_days: 90,
+        subject_cn_regex: Some(r"[a-z0-9-]+\.iot\.example".to_owned()),
+        ..CertTemplate::default()
+    };
+    for (ekus, accepted) in [(&["serverAuth"][..], false), (&["clientAuth"][..], true)] {
+        let (kms, ca) = make_kms_with(true, true, true, |c| {
+            c.templates.insert("ca_profile".to_owned(), profile(ekus));
+            c.issuer_profiles
+                .insert(TAG.to_owned(), "ca_profile".to_owned());
+        })
+        .await?;
+        // bind the profile: tag the private key of the enrollment CA
+        let owner = UserId::from(kms.params.default_username.as_str());
+        let (ca_key, _) = Box::pin(retrieve_issuer_private_key_and_certificate(
+            None,
+            Some(ObjectHandle::from(CA_UID)),
+            &kms,
+            &owner,
+        ))
+        .await?;
+        let mut tags = kms.database.retrieve_tags(ca_key.id()).await?;
+        tags.insert(TAG.to_owned());
+        kms.database
+            .update_object(
+                ca_key.id(),
+                ca_key.object(),
+                ca_key.attributes(),
+                Some(&tags),
+            )
+            .await?;
+        let app = app!(kms);
+        let key = rsa_key(2048);
+
+        let (status, body, _) = est_enroll(
+            &app,
+            &csr(&key, "dev1.iot.example"),
+            Some(basic_auth("testuser", "testpass")),
+        )
+        .await;
+        let outcome = scep_roundtrip(
+            &app,
+            &ca,
+            (&self_signed(&key, "dev1.iot.example"), &key),
+            &pkcs_req_csr(&key, "dev1.iot.example", CHALLENGE),
+            MESSAGE_TYPE_PKCS_REQ,
+            "TX-PROFILE",
+            false,
+        )
+        .await;
+        if accepted {
+            assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+            assert_eq!(outcome.attrs.pki_status, Some(PKI_STATUS_SUCCESS));
+        } else {
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert!(String::from_utf8_lossy(&body).contains("extended key usage"));
+            assert_eq!(outcome.attrs.pki_status, Some(PKI_STATUS_FAILURE));
+            assert!(outcome.certificate.is_none());
+        }
+    }
     Ok(())
 }

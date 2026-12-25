@@ -2,6 +2,8 @@
 
 The Eviden KMS can be used to unlock Prim'x CRYHOD partitions
 
+![Prim'X CRYHOD unlocks partitions with keys held in Eviden KMS](diagrams/cryhod_overview.svg)
+
 ## Configuring Prim'X CRYHOD
 
 If you get the following pop-up when trying to encrypt a disk

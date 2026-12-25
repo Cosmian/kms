@@ -6,10 +6,9 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_types::{
             CryptographicParameters, DigitalSignatureAlgorithm, RecommendedCurve, UniqueIdentifier,
         },
-        requests::create_ec_key_pair_request,
+        requests::{EcKeyUsage, create_ec_key_pair_request},
     },
 };
-use zeroize::Zeroizing;
 
 use crate::{
     error::KmsError,
@@ -29,6 +28,7 @@ async fn e2e_signature_algorithm_allowlist_is_enforced_on_sign() {
         None,
         ["e2e-signature-alg-allow"],
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )
@@ -49,7 +49,7 @@ async fn e2e_signature_algorithm_allowlist_is_enforced_on_sign() {
                 ),
                 ..Default::default()
             }),
-            data: Some(Zeroizing::new(b"hello".to_vec())),
+            data: Some(b"hello".to_vec().into()),
             ..Default::default()
         },
     );

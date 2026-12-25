@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="760" viewBox="0 0 820 760" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Native permission evaluation: owner, HSM key rules, grants and the Get fallback</title>
+  <desc id="d">For a request on an object, the owner is always granted. For an HSM key, the HSM admin, an explicit grant of the operation, or the Get and Export equivalence grants access; otherwise it is denied. For other keys, an explicit grant of the operation or a Get grant gives access; otherwise it is denied.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M410 84L410 116" marker-end="url(#ah)"/>
+    <path class="edge" d="M320 160L235 160" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 204L410 256" marker-end="url(#ah)"/>
+    <path class="edge" d="M150 116L150 28Q150 20 158 20L662 20Q670 20 670 28L670 256" marker-end="url(#ah)"/>
+    <path class="edge" d="M150 204L150 256" marker-end="url(#ah)"/>
+    <path class="edge" d="M235 300L340 300" marker-end="url(#ah)"/>
+    <path class="edge" d="M150 344L150 392" marker-end="url(#ah)"/>
+    <path class="edge" d="M235 436L340 436" marker-end="url(#ah)"/>
+    <path class="edge" d="M150 480L150 528" marker-end="url(#ah)"/>
+    <path class="edge" d="M280 588L340 588" marker-end="url(#ah)"/>
+    <path class="edge" d="M150 648L150 696" marker-end="url(#ah)"/>
+    <path class="edge" d="M585 300L480 300" marker-end="url(#ah)"/>
+    <path class="edge" d="M670 344L670 392" marker-end="url(#ah)"/>
+    <path class="edge" d="M585 436L480 436" marker-end="url(#ah)"/>
+    <path class="edge" d="M670 480L670 696" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="260" y="40" width="300" height="44" rx="18" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="410" y="67" text-anchor="middle">Request for operation OP on object</text>
+    <polygon points="410,116 500,160 410,204 320,160" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="410" y="156.5" text-anchor="middle">Is user the</text>
+    <text class="lbl" x="410" y="172.5" text-anchor="middle">owner?</text>
+    <polygon points="150,116 235,160 150,204 65,160" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="150" y="156.5" text-anchor="middle">Is this an</text>
+    <text class="lbl" x="150" y="172.5" text-anchor="middle">HSM key?</text>
+    <polygon points="150,256 235,300 150,344 65,300" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="150" y="296.5" text-anchor="middle">Is user</text>
+    <text class="lbl" x="150" y="312.5" text-anchor="middle">HSM admin?</text>
+    <polygon points="150,392 235,436 150,480 65,436" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="150" y="432.5" text-anchor="middle">User has OP</text>
+    <text class="lbl" x="150" y="448.5" text-anchor="middle">granted?</text>
+    <polygon points="150,528 280,588 150,648 20,588" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="150" y="576.5" text-anchor="middle">OP=Get and has Export?</text>
+    <text class="lbl" x="150" y="592.5" text-anchor="middle">or OP=Export and</text>
+    <text class="lbl" x="150" y="608.5" text-anchor="middle">has Get?</text>
+    <polygon points="670,256 755,300 670,344 585,300" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="670" y="296.5" text-anchor="middle">User has OP</text>
+    <text class="lbl" x="670" y="312.5" text-anchor="middle">granted?</text>
+    <polygon points="670,392 755,436 670,480 585,436" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="670" y="432.5" text-anchor="middle">User has Get</text>
+    <text class="lbl" x="670" y="448.5" text-anchor="middle">granted?</text>
+    <rect x="340" y="256" width="140" height="356" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="410" y="439" text-anchor="middle">Granted</text>
+    <rect x="60" y="696" width="700" height="48" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="410" y="725" text-anchor="middle">Denied</text>
+  </g>
+  <g id="labels">
+    <rect x="262" y="149" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="277" y="165" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="392" y="219" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="410.5" y="235" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="135" y="55" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="150" y="71" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="132" y="219" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="150.5" y="235" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="268" y="289" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="286.5" y="305" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="135" y="357" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="150" y="373" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="268" y="425" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="286.5" y="441" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="135" y="493" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="150" y="509" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="287" y="577" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="305.5" y="593" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="135" y="661" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="150" y="677" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="514" y="289" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="532.5" y="305" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="655" y="357" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="670" y="373" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="514" y="425" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="532.5" y="441" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="655" y="577" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="670" y="593" text-anchor="middle" fill="#cf222e">no</text>
+  </g>
+</svg>

@@ -104,4 +104,4 @@ Flag:
 - **HSM backends**: HSM calls are inherently sequential (single session) — never parallelize HSM operations.
 - **Database connection pools**: SQLite is single-writer — parallel reads are safe, writes are not. PostgreSQL/MySQL support concurrent reads within pool limits.
 - **`kms.database`** methods are `&self` and use internal synchronization — concurrent calls from the same `KMS` reference are safe.
-- **`actix_web::web::Data<Arc<KMS>>`** is already shared across workers — don't re-wrap in `Arc`.
+- **`actix_web::web::Data<KMS>`** is already an `Arc` shared across workers (`Data::from(Arc<KMS>)`) — don't re-wrap in `Arc`.

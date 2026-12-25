@@ -1,5 +1,7 @@
 # Locate
 
+![Locate: attribute filters, search of the database and HSMs, newest-first result](diagrams/locate_overview.svg)
+
 ## Specification
 
 This operation requests that the server search for one or more Managed Objects, depending on the attributes specified in
@@ -27,6 +29,8 @@ the Maximum Items value is omitted in the request, or is set to a value larger t
 ID Placeholder, causing any subsequent operations that are batched with the Locate, and which do not specify a Unique
 Identifier explicitly, to fail. This ensures that these batched operations SHALL proceed only if a single object is
 returned by Locate.
+
+![Locate batched with Get: the ID Placeholder rule](diagrams/locate_batch-get.svg)
 
 The Date attributes in the Locate request (e.g., Initial Date, Activation Date, etc.) are used to specify a time or a
 time range for the search. If a single instance of a given Date attribute is used in the request (e.g., the Activation
@@ -82,6 +86,19 @@ Locate allows finding objects:
     - by subject common name
     - by certificate spki
 - `Object Group Member` filtering is rejected with `Feature_Not_Supported`.
+- by any other attribute: every attribute of the request must match (KMIP 2.1 §6.1.28); none is ignored.
+- A `Unique Identifier` filter given as an Integer or an Enumeration (ID Placeholder, …) designates an earlier
+  item of the same batch (KMIP 2.1 §4.58). Outside a batch it is rejected with `Feature_Not_Supported`.
+- An attribute sent with no value in it (an empty structure such as `Cryptographic Parameters`) is rejected with
+  `Invalid_Field`.
+- An attribute name (tag) that is not a KMIP attribute known to the server, for example an unknown name in JSON or
+  an unknown `0x54xxxx` extension tag in binary TTLV, is rejected with `Invalid_Attribute`. Vendor attributes are
+  sent as `Attribute` (Vendor Identification, Attribute Name, Attribute Value) and are accepted.
+- HSM keys are matched on their Unique Identifier, State, Object Type, Cryptographic Algorithm, Cryptographic Length,
+  Cryptographic Usage Mask, Cryptographic Domain Parameters, Key Format Type, Sensitive, Activation Date,
+  Deactivation Date, Rotate Name, Rotate Date, Rotate Interval, Rotate Generation, the `hsm-label` vendor attribute
+  and tags only.
+  A filter on any other attribute, or a date range, returns no HSM key.
 - by storage status: online by default, or destroyed when `Destroyed Storage` is requested. Eviden KMS has no archival tier, so `Archival Storage` matches no objects.
 
 When `Maximum Items`, `Offset Items`, or the server result cap limits a response, Eviden KMS omits `Located Items` rather than report a partial count.
@@ -89,6 +106,13 @@ When `Maximum Items`, `Offset Items`, or the server result cap limits a response
 Results are returned newest first: descending Initial Date, ties broken by ascending Unique Identifier, merged across
 the database and HSMs. A request returns at most 1000 identifiers. A negative `Offset Items` returns
 `Invalid_Field`. `Maximum Items` set to 0 returns an empty response.
+
+The certificate metadata the server sets (KMIP 2.1 §4.6 `Certificate Subject *` / `Certificate Issuer *`,
+X.509 Certificate Identifier, Digital Signature Algorithm) is stored when a certificate is registered,
+imported or certified, so Locate matches it. Certificates stored before 5.32.0 report these values in
+Get Attributes but are not found by them until they are re-registered.
+The X.509 Certificate Issuer / Subject Structures (§4.62, §4.63) are response-only: a Locate that
+filters on one returns `Feature_Not_Supported`. Their Text String form is accepted as before.
 
 ## Example - Symmetric Keys using the `_kk` tag
 

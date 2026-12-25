@@ -13,27 +13,32 @@ use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, EncryptedContent,
     HashingAlgorithm, HsmObject, HsmObjectFilter, KeyMaterial, KeyMetadata, KeyType,
     KeyType::{AesKey, EcPrivateKey, EcPublicKey, RsaPrivateKey, RsaPublicKey},
-    RsaPrivateKeyMaterial, RsaPublicKeyMaterial, SigningAlgorithm, SigningKeyMetadata,
+    KeyUsageFlags, MacAlgorithm, RotationSchedule, RsaPrivateKeyMaterial, RsaPublicKeyMaterial,
+    SigningAlgorithm, SigningKeyMetadata,
 };
 use cosmian_logger::{debug, trace};
+use openssl::{bn::BigNum, ecdsa::EcdsaSig, error::ErrorStack};
 use pkcs11_sys::{
     CK_AES_GCM_PARAMS, CK_ATTRIBUTE, CK_BBOOL, CK_DATE, CK_FALSE, CK_HKDF_PARAMS, CK_KEY_TYPE,
     CK_MECHANISM, CK_MECHANISM_TYPE, CK_OBJECT_CLASS, CK_OBJECT_HANDLE, CK_RSA_PKCS_MGF_TYPE,
     CK_RSA_PKCS_OAEP_PARAMS, CK_RSA_PKCS_PSS_PARAMS, CK_RV, CK_SESSION_HANDLE, CK_TRUE, CK_ULONG,
-    CKA_CLASS, CKA_COEFFICIENT, CKA_DERIVE, CKA_EC_PARAMS, CKA_EC_POINT, CKA_END_DATE,
-    CKA_EXPONENT_1, CKA_EXPONENT_2, CKA_EXTRACTABLE, CKA_ID, CKA_KEY_TYPE, CKA_LABEL, CKA_MODULUS,
-    CKA_PRIME_1, CKA_PRIME_2, CKA_PRIVATE_EXPONENT, CKA_PUBLIC_EXPONENT, CKA_SENSITIVE,
-    CKA_START_DATE, CKA_TOKEN, CKA_VALUE, CKA_VALUE_LEN, CKF_HKDF_SALT_DATA, CKF_HKDF_SALT_NULL,
-    CKG_MGF1_SHA1, CKG_MGF1_SHA256, CKG_MGF1_SHA384, CKG_MGF1_SHA512, CKK_AES, CKK_EC,
-    CKK_EC_EDWARDS, CKK_EC_MONTGOMERY, CKK_GENERIC_SECRET, CKK_RSA, CKK_VENDOR_DEFINED,
-    CKM_AES_CBC, CKM_AES_GCM, CKM_ECDSA, CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512,
-    CKM_EDDSA, CKM_GENERIC_SECRET_KEY_GEN, CKM_HKDF_DERIVE, CKM_RSA_PKCS, CKM_RSA_PKCS_OAEP,
-    CKM_RSA_PKCS_PSS, CKM_SHA_1, CKM_SHA1_RSA_PKCS, CKM_SHA256, CKM_SHA256_RSA_PKCS,
-    CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384, CKM_SHA384_RSA_PKCS, CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512,
-    CKM_SHA512_RSA_PKCS, CKM_SHA512_RSA_PKCS_PSS, CKO_PRIVATE_KEY, CKO_PUBLIC_KEY, CKO_SECRET_KEY,
-    CKO_VENDOR_DEFINED, CKR_ATTRIBUTE_SENSITIVE, CKR_BUFFER_TOO_SMALL, CKR_MECHANISM_INVALID,
-    CKR_MECHANISM_PARAM_INVALID, CKR_OBJECT_HANDLE_INVALID, CKR_OK, CKR_SIGNATURE_INVALID,
-    CKR_SIGNATURE_LEN_RANGE, CKZ_DATA_SPECIFIED,
+    CKA_CLASS, CKA_COEFFICIENT, CKA_DECRYPT, CKA_DERIVE, CKA_EC_PARAMS, CKA_EC_POINT, CKA_ENCRYPT,
+    CKA_END_DATE, CKA_EXPONENT_1, CKA_EXPONENT_2, CKA_EXTRACTABLE, CKA_ID, CKA_KEY_TYPE, CKA_LABEL,
+    CKA_MODULUS, CKA_PRIME_1, CKA_PRIME_2, CKA_PRIVATE_EXPONENT, CKA_PUBLIC_EXPONENT,
+    CKA_SENSITIVE, CKA_SIGN, CKA_START_DATE, CKA_TOKEN, CKA_UNWRAP, CKA_VALUE, CKA_VALUE_LEN,
+    CKA_VERIFY, CKA_WRAP, CKF_HKDF_SALT_DATA, CKF_HKDF_SALT_NULL, CKG_MGF1_SHA1, CKG_MGF1_SHA256,
+    CKG_MGF1_SHA384, CKG_MGF1_SHA512, CKK_AES, CKK_EC, CKK_EC_EDWARDS, CKK_EC_MONTGOMERY,
+    CKK_GENERIC_SECRET, CKK_RSA, CKK_VENDOR_DEFINED, CKM_AES_CBC, CKM_AES_CMAC, CKM_AES_GCM,
+    CKM_AES_GMAC, CKM_ECDSA, CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512, CKM_EDDSA,
+    CKM_GENERIC_SECRET_KEY_GEN, CKM_HKDF_DERIVE, CKM_RSA_PKCS, CKM_RSA_PKCS_OAEP, CKM_RSA_PKCS_PSS,
+    CKM_SHA_1, CKM_SHA_1_HMAC, CKM_SHA1_RSA_PKCS, CKM_SHA3_224_HMAC, CKM_SHA3_256_HMAC,
+    CKM_SHA3_384_HMAC, CKM_SHA3_512_HMAC, CKM_SHA224_HMAC, CKM_SHA256, CKM_SHA256_HMAC,
+    CKM_SHA256_RSA_PKCS, CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384, CKM_SHA384_HMAC, CKM_SHA384_RSA_PKCS,
+    CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512, CKM_SHA512_HMAC, CKM_SHA512_RSA_PKCS,
+    CKM_SHA512_RSA_PKCS_PSS, CKO_PRIVATE_KEY, CKO_PUBLIC_KEY, CKO_SECRET_KEY, CKO_VENDOR_DEFINED,
+    CKR_ATTRIBUTE_SENSITIVE, CKR_ATTRIBUTE_TYPE_INVALID, CKR_BUFFER_TOO_SMALL,
+    CKR_MECHANISM_INVALID, CKR_MECHANISM_PARAM_INVALID, CKR_OBJECT_HANDLE_INVALID, CKR_OK,
+    CKR_SIGNATURE_INVALID, CKR_SIGNATURE_LEN_RANGE, CKZ_DATA_SPECIFIED,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -45,7 +50,7 @@ use crate::{
     session::{
         RsaOaepDigest, curve_byte_size, curve_from_der_oid, deserialize_tagged_label,
         message_context::{MessageMechanismSupport, OpenMessageContexts},
-        serialize_tagged_label,
+        serialize_tagged_label, utf8_label,
     },
 };
 
@@ -54,13 +59,15 @@ const AES_BLOCK_SIZE: usize = 16;
 const AES_CBC_IV_LENGTH: usize = 16;
 const AES_GCM_IV_LENGTH: usize = 12;
 const AES_GCM_AUTH_TAG_LENGTH: usize = 16;
+/// Length in bytes of the IV that prefixes an AES-GMAC `MAC Data` (96-bit IV, NIST SP 800-38D).
+pub(crate) const AES_GMAC_IV_LENGTH: usize = AES_GCM_IV_LENGTH;
 
 /// Initial output capacity covers RSA-4096, ECDSA P-521, and Ed448 signatures.
 const MAX_SIGNATURE_BUFFER_LEN: usize = 512;
 
 /// EC key types listed by `list_ec_objects`.
 #[cfg(not(feature = "non-fips"))]
-const EC_KEY_TYPES: &[CK_KEY_TYPE] = &[CKK_EC];
+const EC_KEY_TYPES: &[CK_KEY_TYPE] = &[CKK_EC, CKK_EC_EDWARDS];
 /// EC key types listed by `list_ec_objects`.
 #[cfg(feature = "non-fips")]
 const EC_KEY_TYPES: &[CK_KEY_TYPE] = &[CKK_EC, CKK_EC_EDWARDS, CKK_EC_MONTGOMERY];
@@ -84,6 +91,48 @@ pub(super) fn checked_output_length(length: CK_ULONG, capacity: usize) -> HResul
         )));
     }
     Ok(length)
+}
+
+/// `CKM_AES_GMAC` parameter (PKCS#11 v3.0 §2.13.4): a `CK_GCM_PARAMS` with the 12-byte IV, no AAD
+/// (the message is the `pData` of `C_Sign`/`C_Verify`) and a 128-bit tag. It points into `iv`,
+/// which must outlive the returned value.
+fn gmac_params(iv: &mut [u8; AES_GMAC_IV_LENGTH]) -> HResult<CK_AES_GCM_PARAMS> {
+    Ok(CK_AES_GCM_PARAMS {
+        pIv: iv.as_mut_ptr(),
+        ulIvLen: CK_ULONG::try_from(AES_GMAC_IV_LENGTH)?,
+        ulIvBits: CK_ULONG::try_from(AES_GMAC_IV_LENGTH * 8)?,
+        pAAD: ptr::null_mut(),
+        ulAADLen: 0,
+        ulTagBits: CK_ULONG::try_from(AES_GCM_AUTH_TAG_LENGTH * 8)?,
+    })
+}
+
+/// `CKM_AES_GMAC` mechanism over `params`, which must outlive the returned value.
+fn gmac_mechanism(params: &mut CK_AES_GCM_PARAMS) -> HResult<CK_MECHANISM> {
+    Ok(CK_MECHANISM {
+        mechanism: CKM_AES_GMAC,
+        pParameter: ptr::from_mut(params).cast::<std::ffi::c_void>(),
+        ulParameterLen: CK_ULONG::try_from(size_of::<CK_AES_GCM_PARAMS>())?,
+    })
+}
+
+/// PKCS#11 mechanism used to compute or verify a MAC with `algorithm`.
+///
+/// For `CKM_AES_GMAC` the IV is passed in the mechanism parameter, see [`gmac_params`].
+const fn mac_mechanism(algorithm: MacAlgorithm) -> CK_MECHANISM_TYPE {
+    match algorithm {
+        MacAlgorithm::HmacSha1 => CKM_SHA_1_HMAC,
+        MacAlgorithm::HmacSha224 => CKM_SHA224_HMAC,
+        MacAlgorithm::HmacSha256 => CKM_SHA256_HMAC,
+        MacAlgorithm::HmacSha384 => CKM_SHA384_HMAC,
+        MacAlgorithm::HmacSha512 => CKM_SHA512_HMAC,
+        MacAlgorithm::HmacSha3224 => CKM_SHA3_224_HMAC,
+        MacAlgorithm::HmacSha3256 => CKM_SHA3_256_HMAC,
+        MacAlgorithm::HmacSha3384 => CKM_SHA3_384_HMAC,
+        MacAlgorithm::HmacSha3512 => CKM_SHA3_512_HMAC,
+        MacAlgorithm::AesCmac => CKM_AES_CMAC,
+        MacAlgorithm::AesGmac => CKM_AES_GMAC,
+    }
 }
 
 /// Encryption algorithm supported by the HSM
@@ -140,12 +189,9 @@ pub enum HsmSigningAlgorithm {
         hashing_algorithm: HashingAlgorithm,
         prehashed: bool,
     },
-    /// `CKM_EDDSA` over an Ed25519 private key (pure `EdDSA`, un-hashed input). Non-FIPS: see
-    /// `crate::crypto::elliptic_curves::sign` for the equivalent software gating (issue #1157).
-    #[cfg(feature = "non-fips")]
+    /// `CKM_EDDSA` over an Ed25519 private key (pure `EdDSA`, un-hashed input; issue #1157).
     Ed25519,
     /// `CKM_EDDSA` over an Ed448 private key.
-    #[cfg(feature = "non-fips")]
     Ed448,
     /// `CKM_EDDSA` — pure Ed25519 (OASIS Cryptoki v3.0 §2.3.9). Not (yet) reachable
     /// through `SigningAlgorithm::from`/KMIP (Phase 2); only constructed directly by
@@ -183,17 +229,20 @@ impl From<SigningAlgorithm> for HsmSigningAlgorithm {
                 hashing_algorithm,
                 prehashed,
             },
-            #[cfg(feature = "non-fips")]
             SigningAlgorithm::Ed25519 => Self::Ed25519,
-            #[cfg(feature = "non-fips")]
             SigningAlgorithm::Ed448 => Self::Ed448,
         }
     }
 }
 
+/// A FIPS build refuses the RSA encryption schemes that are not approved (SHA-1 OAEP and
+/// PKCS#1 v1.5), like the server's own RSA code.
 #[cfg(not(feature = "non-fips"))]
 const fn is_encryption_algorithm_supported(algorithm: HsmEncryptionAlgorithm) -> bool {
-    !matches!(algorithm, HsmEncryptionAlgorithm::RsaOaepSha1)
+    !matches!(
+        algorithm,
+        HsmEncryptionAlgorithm::RsaOaepSha1 | HsmEncryptionAlgorithm::RsaPkcsV15
+    )
 }
 
 #[cfg(feature = "non-fips")]
@@ -201,10 +250,11 @@ const fn is_encryption_algorithm_supported(_: HsmEncryptionAlgorithm) -> bool {
     true
 }
 
-/// FIPS 140-3 IG C.H: GCM encryption IVs must be generated inside a validated module.
+/// FIPS 140-3 IG C.H: GCM encryption IVs must be generated inside a validated module, so a FIPS
+/// build never sends a caller-chosen IV.
 #[cfg(not(feature = "non-fips"))]
-const fn caller_gcm_iv_allowed(c: &AesGcmCapabilities) -> bool {
-    c.supports_caller_iv && c.allows_caller_iv_in_fips
+const fn caller_gcm_iv_allowed(_: &AesGcmCapabilities) -> bool {
+    false
 }
 
 #[cfg(feature = "non-fips")]
@@ -270,6 +320,11 @@ pub struct DerivedKeySpec<'a> {
     pub len_bytes: usize,
     /// If `true`, the derived key is marked non-extractable.
     pub sensitive: bool,
+}
+
+/// Map an `OpenSSL` ECDSA signature codec failure.
+fn ecdsa_error(e: &ErrorStack) -> HError {
+    HError::Default(format!("ECDSA: {e}"))
 }
 
 impl Session {
@@ -457,7 +512,7 @@ impl Session {
     ///
     /// # Safety
     /// This function calls unsafe FFI functions from the HSM library.
-    fn find_object_handles(
+    pub(crate) fn find_object_handles(
         &self,
         mut template: Vec<CK_ATTRIBUTE>,
     ) -> HResult<Vec<CK_OBJECT_HANDLE>> {
@@ -557,10 +612,14 @@ impl Session {
                     .unwrap_or(object_id_trimmed);
                 object_handles = self.find_by_id_or_label(object_id_trimmed)?;
                 if object_handles.is_empty() {
-                    return Err(HError::Default("Object not found".to_owned()));
+                    return Err(HError::ObjectNotFound(
+                        String::from_utf8_lossy(object_id).into_owned(),
+                    ));
                 }
             } else {
-                return Err(HError::Default("Object not found".to_owned()));
+                return Err(HError::ObjectNotFound(
+                    String::from_utf8_lossy(object_id).into_owned(),
+                ));
             }
         }
 
@@ -1189,9 +1248,9 @@ impl Session {
         iv_counter_nonce: Option<&[u8]>,
     ) -> HResult<EncryptedContent> {
         if !is_encryption_algorithm_supported(algorithm) {
-            return Err(HError::Default(
-                "RSA-OAEP with SHA-1 is unavailable in FIPS mode".to_owned(),
-            ));
+            return Err(HError::Default(format!(
+                "{algorithm:?} is unavailable in FIPS mode"
+            )));
         }
         Ok(match &algorithm {
             HsmEncryptionAlgorithm::AesGcm => {
@@ -1289,9 +1348,9 @@ impl Session {
         ciphertext: &[u8],
     ) -> HResult<Zeroizing<Vec<u8>>> {
         if !is_encryption_algorithm_supported(algorithm) {
-            return Err(HError::Default(
-                "RSA-OAEP with SHA-1 is unavailable in FIPS mode".to_owned(),
-            ));
+            return Err(HError::Default(format!(
+                "{algorithm:?} is unavailable in FIPS mode"
+            )));
         }
         match &algorithm {
             HsmEncryptionAlgorithm::AesGcm => self.decrypt_aes_gcm(key_handle, ciphertext),
@@ -1865,7 +1924,6 @@ impl Session {
             // EdDSA (Ed25519/Ed448) is a pure, un-hashed signature scheme (RFC 8032): the raw
             // message is passed directly to CKM_EDDSA, with no digest and no DER re-encoding
             // (unlike ECDSA above), matching the software `eddsa_sign` convention.
-            #[cfg(feature = "non-fips")]
             HsmSigningAlgorithm::Ed25519 | HsmSigningAlgorithm::Ed448 => {
                 self.sign_with_simple_mechanism(key_handle, CKM_EDDSA, data)
             }
@@ -1895,61 +1953,13 @@ impl Session {
                 raw.len()
             )));
         }
-        let half = raw.len() / 2;
-        let (r, s) = raw.split_at(half);
-        let r = Self::der_encode_unsigned_integer(r)?;
-        let s = Self::der_encode_unsigned_integer(s)?;
-        let mut content = Vec::with_capacity(r.len() + s.len());
-        content.extend_from_slice(&r);
-        content.extend_from_slice(&s);
-        let mut der = vec![0x30_u8];
-        Self::der_push_length(&mut der, content.len())?;
-        der.extend_from_slice(&content);
-        Ok(der)
-    }
-
-    /// DER-encode a big-endian unsigned integer as an ASN.1 `INTEGER` (strips leading zero
-    /// bytes, then re-adds a single `0x00` prefix byte if the high bit would otherwise make the
-    /// value look negative).
-    fn der_encode_unsigned_integer(value: &[u8]) -> HResult<Vec<u8>> {
-        let leading_zeros = value
-            .iter()
-            .take(value.len().saturating_sub(1))
-            .take_while(|&&b| b == 0)
-            .count();
-        let trimmed = value.get(leading_zeros..).unwrap_or(value);
-        let needs_zero_pad = trimmed.first().is_some_and(|b| *b & 0x80 != 0);
-        let content_len = trimmed.len() + usize::from(needs_zero_pad);
-        let mut out = vec![0x02_u8];
-        Self::der_push_length(&mut out, content_len)?;
-        if needs_zero_pad {
-            out.push(0);
-        }
-        out.extend_from_slice(trimmed);
-        Ok(out)
-    }
-
-    /// Push a DER length (short or long form) onto `out`.
-    fn der_push_length(out: &mut Vec<u8>, len: usize) -> HResult<()> {
-        if len < 0x80 {
-            out.push(u8::try_from(len).map_err(|e| {
-                HError::Default(format!("ECDSA: DER length conversion failed: {e}"))
-            })?);
-        } else {
-            let bytes = len.to_be_bytes();
-            let first_nonzero = bytes
-                .iter()
-                .position(|b| *b != 0)
-                .unwrap_or(bytes.len() - 1);
-            let len_bytes = bytes.get(first_nonzero..).unwrap_or(&bytes);
-            out.push(
-                0x80 | u8::try_from(len_bytes.len()).map_err(|e| {
-                    HError::Default(format!("ECDSA: DER length conversion failed: {e}"))
-                })?,
-            );
-            out.extend_from_slice(len_bytes);
-        }
-        Ok(())
+        let (r, s) = raw.split_at(raw.len() / 2);
+        EcdsaSig::from_private_components(
+            BigNum::from_slice(r).map_err(|e| ecdsa_error(&e))?,
+            BigNum::from_slice(s).map_err(|e| ecdsa_error(&e))?,
+        )
+        .and_then(|sig| sig.to_der())
+        .map_err(|e| ecdsa_error(&e))
     }
 
     /// Sign using a parameter-less mechanism (raw PKCS#1 v1.5 or one of its hash-prefixed
@@ -2161,6 +2171,19 @@ impl Session {
         if let Some(signature) = self.try_sign_message(key_handle, mechanism, data)? {
             return Ok(signature);
         }
+        self.sign_with_classic_mechanism(key_handle, mechanism, data)
+    }
+
+    /// Signs with `C_SignInit`/`C_Sign` only, never through a persistent message context.
+    ///
+    /// Required for mechanisms whose parameter must change per operation (AES-GMAC's IV): a
+    /// message context binds its mechanism parameter at init and would replay it.
+    fn sign_with_classic_mechanism(
+        &self,
+        key_handle: CK_OBJECT_HANDLE,
+        mechanism: &mut CK_MECHANISM,
+        data: &[u8],
+    ) -> HResult<Vec<u8>> {
         self.end_message_operations();
         let mut data = data.to_vec();
         #[expect(
@@ -2293,7 +2316,6 @@ impl Session {
             }
             // EdDSA (Ed25519/Ed448) is a pure, un-hashed signature scheme (RFC 8032): the raw
             // message and signature are passed directly to CKM_EDDSA, matching `sign()` above.
-            #[cfg(feature = "non-fips")]
             HsmSigningAlgorithm::Ed25519 | HsmSigningAlgorithm::Ed448 => {
                 self.verify_with_simple_mechanism(key_handle, CKM_EDDSA, data, signature)
             }
@@ -2303,6 +2325,77 @@ impl Session {
                 self.verify_with_simple_mechanism(key_handle, CKM_EDDSA, data, signature)
             }
         }
+    }
+
+    /// Compute a MAC over `data` with the symmetric key `key_handle` (`C_SignInit`/`C_Sign`).
+    ///
+    /// HMAC and AES-CMAC return the raw MAC. AES-GMAC returns `IV (12 bytes) || tag (16 bytes)`:
+    /// the IV is drawn from the KMS random source for every call, because the MAC request
+    /// carries no IV and a GMAC nonce must never repeat under one key.
+    ///
+    /// # Errors
+    /// Returns an error if the IV cannot be generated, the mechanism is not supported by the
+    /// token, or the HSM operation fails.
+    pub fn mac(
+        &self,
+        key_handle: CK_OBJECT_HANDLE,
+        algorithm: MacAlgorithm,
+        data: &[u8],
+    ) -> HResult<Vec<u8>> {
+        if algorithm != MacAlgorithm::AesGmac {
+            return self.sign_with_simple_mechanism(key_handle, mac_mechanism(algorithm), data);
+        }
+        let mut iv = generate_random_nonce::<AES_GMAC_IV_LENGTH>()?;
+        let mut params = gmac_params(&mut iv)?;
+        let mut mechanism = gmac_mechanism(&mut params)?;
+        let tag = self.sign_with_classic_mechanism(key_handle, &mut mechanism, data)?;
+        if tag.len() != AES_GCM_AUTH_TAG_LENGTH {
+            return Err(HError::Default(format!(
+                "AES-GMAC: unexpected tag length: {}",
+                tag.len()
+            )));
+        }
+        let mut mac = Vec::with_capacity(iv.len() + tag.len());
+        mac.extend_from_slice(&iv);
+        mac.extend_from_slice(&tag);
+        Ok(mac)
+    }
+
+    /// Verify a MAC produced by [`Self::mac`] (`C_VerifyInit`/`C_Verify`); the comparison is
+    /// done by the HSM, not in software.
+    ///
+    /// For AES-GMAC `mac` is `IV (12 bytes) || tag (16 bytes)`. Returns `Ok(false)` for a MAC
+    /// that does not match (`CKR_SIGNATURE_INVALID` / `CKR_SIGNATURE_LEN_RANGE`).
+    ///
+    /// # Errors
+    /// Returns an error if an AES-GMAC `mac` is shorter than the IV, the mechanism is not
+    /// supported by the token, or the HSM operation fails.
+    pub fn verify_mac(
+        &self,
+        key_handle: CK_OBJECT_HANDLE,
+        algorithm: MacAlgorithm,
+        data: &[u8],
+        mac: &[u8],
+    ) -> HResult<bool> {
+        if algorithm != MacAlgorithm::AesGmac {
+            return self.verify_with_simple_mechanism(
+                key_handle,
+                mac_mechanism(algorithm),
+                data,
+                mac,
+            );
+        }
+        let (iv, tag) = mac.split_at_checked(AES_GMAC_IV_LENGTH).ok_or_else(|| {
+            HError::Default(format!(
+                "AES-GMAC MAC data must start with a {AES_GMAC_IV_LENGTH}-byte IV, got {} bytes",
+                mac.len()
+            ))
+        })?;
+        let mut iv = <[u8; AES_GMAC_IV_LENGTH]>::try_from(iv)
+            .map_err(|_invalid_length| HError::Default("Invalid AES-GMAC IV".to_owned()))?;
+        let mut params = gmac_params(&mut iv)?;
+        let mut mechanism = gmac_mechanism(&mut params)?;
+        self.verify_with_classic_mechanism(key_handle, &mut mechanism, data, tag)
     }
 
     /// Read `CKA_EC_PARAMS` for `key_handle` and decode it to the corresponding `EcCurve`
@@ -2345,99 +2438,14 @@ impl Session {
     /// (OASIS Cryptoki v3.0 §2.3.1): each half zero-padded to `byte_size` (the curve's field
     /// size in bytes).
     fn ecdsa_der_to_raw(der: &[u8], byte_size: usize) -> HResult<Vec<u8>> {
-        let (tag, rest) = der.split_first().ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: unexpected end of input".to_owned())
-        })?;
-        if *tag != 0x30 {
-            return Err(HError::Default(format!(
-                "ECDSA: DER signature: expected SEQUENCE tag (0x30), found {tag:#04x}"
-            )));
-        }
-        let (seq_len, rest) = Self::der_parse_length(rest)?;
-        let content = rest.get(..seq_len).ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: truncated SEQUENCE content".to_owned())
-        })?;
-        let (r, content) = Self::der_parse_unsigned_integer(content)?;
-        let (s, _) = Self::der_parse_unsigned_integer(content)?;
-        if r.len() > byte_size || s.len() > byte_size {
-            return Err(HError::Default(format!(
-                "ECDSA: DER signature component larger than curve field size ({byte_size} bytes)"
-            )));
-        }
-        let mut raw = vec![0_u8; 2 * byte_size];
-        let r_start = byte_size.checked_sub(r.len()).ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: `r` longer than field size".to_owned())
-        })?;
-        raw.get_mut(r_start..byte_size)
-            .ok_or_else(|| {
-                HError::Default("ECDSA: DER signature: `r` slice out of bounds".to_owned())
-            })?
-            .copy_from_slice(r);
-        let s_start = (2 * byte_size).checked_sub(s.len()).ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: `s` longer than field size".to_owned())
-        })?;
-        raw.get_mut(s_start..)
-            .ok_or_else(|| {
-                HError::Default("ECDSA: DER signature: `s` slice out of bounds".to_owned())
-            })?
-            .copy_from_slice(s);
-        Ok(raw)
-    }
-
-    /// Parse a single DER-encoded `INTEGER` TLV at the start of `input`, returning its raw
-    /// big-endian content bytes (with a single leading sign-padding `0x00` byte stripped, if
-    /// present) and the remaining unparsed input.
-    fn der_parse_unsigned_integer(input: &[u8]) -> HResult<(&[u8], &[u8])> {
-        let (tag, rest) = input.split_first().ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: unexpected end of input".to_owned())
-        })?;
-        if *tag != 0x02 {
-            return Err(HError::Default(format!(
-                "ECDSA: DER signature: expected INTEGER tag (0x02), found {tag:#04x}"
-            )));
-        }
-        let (len, rest) = Self::der_parse_length(rest)?;
-        let (content, rest) = if rest.len() >= len {
-            rest.split_at(len)
-        } else {
-            return Err(HError::Default(
-                "ECDSA: DER signature: truncated INTEGER content".to_owned(),
-            ));
-        };
-        // Strip a single leading 0x00 sign-padding byte (present when the high bit of the
-        // first significant byte would otherwise be mistaken for a negative sign).
-        let content = if content.len() > 1 && content.first() == Some(&0) {
-            content.get(1..).unwrap_or(content)
-        } else {
-            content
-        };
-        Ok((content, rest))
-    }
-
-    /// Parse a DER length (short or long form) at the start of `input`, returning the decoded
-    /// length and the remaining unparsed input.
-    fn der_parse_length(input: &[u8]) -> HResult<(usize, &[u8])> {
-        let (first, rest) = input.split_first().ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: unexpected end of input".to_owned())
-        })?;
-        if *first & 0x80 == 0 {
-            return Ok((usize::from(*first), rest));
-        }
-        let num_bytes = usize::from(*first & 0x7F);
-        if num_bytes == 0 || num_bytes > size_of::<usize>() || rest.len() < num_bytes {
-            return Err(HError::Default(
-                "ECDSA: DER signature: invalid long-form length".to_owned(),
-            ));
-        }
-        let (len_bytes, rest) = rest.split_at(num_bytes);
-        let mut buf = [0_u8; size_of::<usize>()];
-        let pad = size_of::<usize>().saturating_sub(num_bytes);
-        buf.get_mut(pad..)
-            .ok_or_else(|| {
-                HError::Default("ECDSA: DER signature: invalid length encoding".to_owned())
-            })?
-            .copy_from_slice(len_bytes);
-        Ok((usize::from_be_bytes(buf), rest))
+        let pad = i32::try_from(byte_size)
+            .map_err(|e| HError::Default(format!("ECDSA: invalid field size {byte_size}: {e}")))?;
+        let sig = EcdsaSig::from_der(der).map_err(|e| ecdsa_error(&e))?;
+        Ok([
+            sig.r().to_vec_padded(pad).map_err(|e| ecdsa_error(&e))?,
+            sig.s().to_vec_padded(pad).map_err(|e| ecdsa_error(&e))?,
+        ]
+        .concat())
     }
 
     /// Verify using a mechanism with no parameters (`pParameter = NULL`).
@@ -2484,6 +2492,18 @@ impl Session {
         if let Some(valid) = self.try_verify_message(key_handle, mechanism, data, signature)? {
             return Ok(valid);
         }
+        self.verify_with_classic_mechanism(key_handle, mechanism, data, signature)
+    }
+
+    /// Verifies with `C_VerifyInit`/`C_Verify` only, never through a persistent message
+    /// context (see [`Self::sign_with_classic_mechanism`]).
+    fn verify_with_classic_mechanism(
+        &self,
+        key_handle: CK_OBJECT_HANDLE,
+        mechanism: &mut CK_MECHANISM,
+        data: &[u8],
+        signature: &[u8],
+    ) -> HResult<bool> {
         self.end_message_operations();
         let mut data = data.to_vec();
         let mut signature = signature.to_vec();
@@ -2868,7 +2888,8 @@ impl Session {
     }
 
     fn decode_key_label(label_bytes: Vec<u8>) -> HResult<(String, HashSet<String>)> {
-        deserialize_tagged_label(label_bytes)
+        let (label, tags, _) = deserialize_tagged_label(label_bytes)?;
+        Ok((label, tags))
     }
 
     fn export_rsa_private_key(&self, key_handle: CK_OBJECT_HANDLE) -> HResult<Option<HsmObject>> {
@@ -3218,10 +3239,38 @@ impl Session {
         )))
     }
 
+    /// The raw `CKA_EC_POINT` bytes of an EC public key, as the token stores them (a DER
+    /// `OCTET STRING` per PKCS#11, a bare point on some tokens).
+    pub(crate) fn ec_point_attribute(&self, handle: CK_OBJECT_HANDLE) -> HResult<Vec<u8>> {
+        let mut template = [CK_ATTRIBUTE {
+            type_: CKA_EC_POINT,
+            pValue: ptr::null_mut(),
+            ulValueLen: 0,
+        }];
+        if self.call_get_attributes(handle, &mut template)?.is_none() {
+            return Err(HError::Default(
+                "the wrapping key has no CKA_EC_POINT".to_owned(),
+            ));
+        }
+        let len = template[0].ulValueLen;
+        let mut point = vec![0_u8; usize::try_from(len)?];
+        let mut template = [CK_ATTRIBUTE {
+            type_: CKA_EC_POINT,
+            pValue: point.as_mut_ptr().cast::<std::ffi::c_void>(),
+            ulValueLen: len,
+        }];
+        if self.call_get_attributes(handle, &mut template)?.is_none() {
+            return Err(HError::Default(
+                "the wrapping key has no CKA_EC_POINT".to_owned(),
+            ));
+        }
+        Ok(point)
+    }
+
     /// PKCS#11's `CKA_EC_POINT` is a DER-encoded `OCTET STRING` wrapping the raw EC point
     /// (typically uncompressed `0x04 || X || Y`). Strip the outer `OCTET STRING` tag/length to
     /// recover the raw point bytes expected by KMIP's `TransparentECPublicKey.q_string`.
-    fn der_octet_string_content(der: &[u8]) -> HResult<Vec<u8>> {
+    pub(crate) fn der_octet_string_content(der: &[u8]) -> HResult<Vec<u8>> {
         let [tag, rest @ ..] = der else {
             return Err(HError::Default("CKA_EC_POINT: empty DER value".to_owned()));
         };
@@ -3331,7 +3380,7 @@ impl Session {
     /// to interpret HSM-specific error codes (e.g. [`call_get_attributes`](Self::call_get_attributes)
     /// treats most non-`CKR_OK` codes as hard failures, while
     /// [`get_key_dates`](Self::get_key_dates) tolerates only `CKR_OBJECT_HANDLE_INVALID`).
-    fn raw_get_attributes(
+    pub(crate) fn raw_get_attributes(
         &self,
         key_handle: CK_OBJECT_HANDLE,
         template: &mut [CK_ATTRIBUTE],
@@ -3458,6 +3507,66 @@ impl Session {
         Ok((start, end))
     }
 
+    /// Read the PKCS#11 usage attributes (`CKA_ENCRYPT`, `CKA_DECRYPT`, `CKA_SIGN`, `CKA_VERIFY`,
+    /// `CKA_WRAP`, `CKA_UNWRAP`, and `CKA_DERIVE` for AES keys) defined for the key class.
+    /// Returns `None` for key types other than AES/RSA, for a vanished key, or when the HSM does
+    /// not expose these attributes (`CKR_ATTRIBUTE_TYPE_INVALID`).
+    fn get_key_usage(
+        &self,
+        key_handle: CK_OBJECT_HANDLE,
+        key_type: &KeyType,
+    ) -> HResult<Option<KeyUsageFlags>> {
+        // Querying an attribute undefined for the object class fails the whole call.
+        let attributes: &[(CK_ULONG, KeyUsageFlags)] = match key_type {
+            AesKey => &[
+                (CKA_ENCRYPT, KeyUsageFlags::ENCRYPT),
+                (CKA_DECRYPT, KeyUsageFlags::DECRYPT),
+                (CKA_SIGN, KeyUsageFlags::SIGN),
+                (CKA_VERIFY, KeyUsageFlags::VERIFY),
+                (CKA_WRAP, KeyUsageFlags::WRAP),
+                (CKA_UNWRAP, KeyUsageFlags::UNWRAP),
+                (CKA_DERIVE, KeyUsageFlags::DERIVE),
+            ],
+            RsaPrivateKey => &[
+                (CKA_DECRYPT, KeyUsageFlags::DECRYPT),
+                (CKA_SIGN, KeyUsageFlags::SIGN),
+                (CKA_UNWRAP, KeyUsageFlags::UNWRAP),
+            ],
+            RsaPublicKey => &[
+                (CKA_ENCRYPT, KeyUsageFlags::ENCRYPT),
+                (CKA_VERIFY, KeyUsageFlags::VERIFY),
+                (CKA_WRAP, KeyUsageFlags::WRAP),
+            ],
+            EcPrivateKey | EcPublicKey => return Ok(None),
+        };
+        let mut values: Vec<CK_BBOOL> = vec![CK_FALSE; attributes.len()];
+        let mut template = Vec::with_capacity(attributes.len());
+        for ((type_, _), value) in attributes.iter().zip(values.iter_mut()) {
+            template.push(CK_ATTRIBUTE {
+                type_: *type_,
+                pValue: std::ptr::from_mut(value).cast::<std::ffi::c_void>(),
+                ulValueLen: CK_ULONG::try_from(size_of::<CK_BBOOL>())?,
+            });
+        }
+        let rv = self.raw_get_attributes(key_handle, &mut template)?;
+        if rv == CKR_OBJECT_HANDLE_INVALID || rv == CKR_ATTRIBUTE_TYPE_INVALID {
+            return Ok(None);
+        }
+        if rv != CKR_OK {
+            return Err(HError::Default(format!(
+                "Failed to get the HSM key usage attributes for key handle: {key_handle}. Return \
+                 code: {rv}"
+            )));
+        }
+        let mut flags = KeyUsageFlags::empty();
+        for ((_, flag), value) in attributes.iter().zip(values) {
+            if value == CK_TRUE {
+                flags |= *flag;
+            }
+        }
+        Ok(Some(flags))
+    }
+
     /// Format a `time::Date` into a `CK_DATE` (8-byte ASCII "YYYYMMDD").
     fn format_ck_date(date: time::Date) -> CK_DATE {
         let year = date.year();
@@ -3480,56 +3589,72 @@ impl Session {
         }
     }
 
-    /// Set `CKA_START_DATE` and/or `CKA_END_DATE` on a key object.
-    /// Passing `None` clears the attribute (sets to empty `CK_DATE`).
-    pub fn set_key_dates(
+    /// Write the KMIP validity period into `CKA_START_DATE` (Activation Date) and
+    /// `CKA_END_DATE` (Deactivation Date) in one `C_SetAttributeValue`.
+    ///
+    /// Only the `Some` dates are written; an attribute is never cleared (KMIP forbids deleting
+    /// either date, and some tokens refuse the empty form). When the key still carries a
+    /// pre-upgrade rotation due date in `CKA_END_DATE`, writing a Deactivation Date makes that
+    /// attribute a real validity date, so the schedule in the label is rewritten without the
+    /// legacy flag. The date is written first: if the label write fails, the date is stored but
+    /// still ignored, and a retry succeeds.
+    pub fn set_validity_dates(
         &self,
         key_handle: CK_OBJECT_HANDLE,
-        start_date: Option<time::Date>,
-        end_date: Option<time::Date>,
+        start: Option<time::Date>,
+        end: Option<time::Date>,
     ) -> HResult<()> {
         if !self.hsm_capabilities().supports_key_dates {
             return Err(HError::Default(
-                "This HSM does not support CKA_START_DATE/CKA_END_DATE on keys; HSM key \
-                 rotation scheduling is unavailable"
-                    .to_owned(),
+                "This HSM does not support CKA_START_DATE/CKA_END_DATE on keys".to_owned(),
             ));
         }
-        let start_ck = start_date.map_or(
-            CK_DATE {
-                year: [0; 4],
-                month: [0; 2],
-                day: [0; 2],
-            },
-            Self::format_ck_date,
-        );
-        let end_ck = end_date.map_or(
-            CK_DATE {
-                year: [0; 4],
-                month: [0; 2],
-                day: [0; 2],
-            },
-            Self::format_ck_date,
-        );
-
-        let mut template = vec![
-            CK_ATTRIBUTE {
-                type_: CKA_START_DATE,
-                pValue: ptr::addr_of!(start_ck).cast_mut().cast(),
-                ulValueLen: CK_ULONG::try_from(std::mem::size_of::<CK_DATE>())?,
-            },
-            CK_ATTRIBUTE {
-                type_: CKA_END_DATE,
-                pValue: ptr::addr_of!(end_ck).cast_mut().cast(),
-                ulValueLen: CK_ULONG::try_from(std::mem::size_of::<CK_DATE>())?,
-            },
-        ];
+        // Read the pre-upgrade schedule before the write: it is inferred from the dates, and the
+        // new Deactivation Date must not stretch the interval.
+        let legacy = if end.is_some() {
+            self.get_key_metadata(key_handle)?.and_then(|meta| {
+                // A pre-upgrade keyset key without a schedule section would otherwise read
+                // start + new end as a legacy rotation: pin it as "no rotation" (or keep the
+                // inferred one when both dates were already there).
+                let schedule = if meta.rotation_schedule.is_none() && meta.rotate_name.is_some() {
+                    Some(
+                        meta.effective_rotation_schedule()
+                            .unwrap_or(RotationSchedule {
+                                interval_days: 0,
+                                anchor: None,
+                                legacy_end_date: true,
+                            }),
+                    )
+                } else {
+                    None
+                }?;
+                Some((meta, schedule))
+            })
+        } else {
+            None
+        };
+        let start_ck = start.map(Self::format_ck_date);
+        let end_ck = end.map(Self::format_ck_date);
+        let date_len = CK_ULONG::try_from(std::mem::size_of::<CK_DATE>())?;
+        let mut template = Vec::with_capacity(2);
+        for (type_, date) in [(CKA_START_DATE, &start_ck), (CKA_END_DATE, &end_ck)] {
+            if let Some(date) = date {
+                template.push(CK_ATTRIBUTE {
+                    type_,
+                    pValue: ptr::from_ref(date).cast_mut().cast(),
+                    ulValueLen: date_len,
+                });
+            }
+        }
+        if template.is_empty() {
+            return Ok(());
+        }
 
         #[expect(
             unsafe_code,
             reason = "PKCS#11 C function-pointer call through the loaded HSM library"
         )]
-        // SAFETY: `template` points to two live `CK_ATTRIBUTE`s whose `pValue` buffers
+        // SAFETY: `template` points to live `CK_ATTRIBUTE`s whose `pValue` buffers
         // (`start_ck`/`end_ck`) live on this stack frame until the call returns;
         // `self.handle` and `key_handle` are opaque PKCS#11 handles passed through unchanged.
         let rv = match self.hsm.C_SetAttributeValue {
@@ -3549,8 +3674,21 @@ impl Session {
         };
         if rv != CKR_OK {
             return Err(HError::Default(format!(
-                "Failed to set key dates for key handle: {key_handle}. Return code: {rv}"
+                "Failed to set key dates for key handle: {key_handle} (start {start:?}, end \
+                 {end:?}). Return code: {rv}"
             )));
+        }
+
+        if let Some((meta, schedule)) = legacy {
+            self.write_label(
+                key_handle,
+                &meta.id,
+                &meta.tags,
+                Some(&RotationSchedule {
+                    legacy_end_date: false,
+                    ..schedule
+                }),
+            )?;
         }
         Ok(())
     }
@@ -3594,14 +3732,47 @@ impl Session {
         (Some(rotate_name.to_owned()), Some(generation))
     }
 
-    /// Set `CKA_LABEL` on a key object while preserving embedded tags.
+    /// Set `CKA_LABEL` on a key object while preserving embedded tags and the rotation schedule.
+    ///
+    /// A keyset label (`rotate_name::generation::key_id`) always gets a schedule section, so
+    /// dates on KMS-managed keys read as validity dates, never as a pre-upgrade rotation schedule.
     pub fn set_label(&self, key_handle: CK_OBJECT_HANDLE, label: &str) -> HResult<()> {
-        let tags = self
-            .get_key_metadata(key_handle)?
-            .map_or_else(HashSet::new, |metadata| metadata.tags);
+        let metadata = self.get_key_metadata(key_handle)?;
+        let schedule = metadata
+            .as_ref()
+            .and_then(KeyMetadata::effective_rotation_schedule)
+            .or_else(|| {
+                Self::parse_label_metadata(label)
+                    .0
+                    .map(|_| RotationSchedule::default())
+            });
+        let tags = metadata.map_or_else(HashSet::new, |metadata| metadata.tags);
+        self.write_label(key_handle, label, &tags, schedule.as_ref())
+    }
+
+    /// Persist the KMS auto-rotation schedule in the tagged `CKA_LABEL`, keeping id and tags.
+    pub fn set_rotation_schedule(
+        &self,
+        key_handle: CK_OBJECT_HANDLE,
+        schedule: &RotationSchedule,
+    ) -> HResult<()> {
+        let meta = self.get_key_metadata(key_handle)?.ok_or_else(|| {
+            HError::Default(format!("Key handle {key_handle} not found on the HSM"))
+        })?;
+        self.write_label(key_handle, &meta.id, &meta.tags, Some(schedule))
+    }
+
+    pub(crate) fn write_label(
+        &self,
+        key_handle: CK_OBJECT_HANDLE,
+        label: &str,
+        tags: &HashSet<String>,
+        schedule: Option<&RotationSchedule>,
+    ) -> HResult<()> {
         let tagged_label = serialize_tagged_label(
             label.as_bytes(),
-            Some(&tags),
+            Some(tags),
+            schedule,
             self.hsm_capabilities().max_label_len,
         )?;
         let label_bytes = tagged_label.as_deref().unwrap_or(label.as_bytes());
@@ -3677,8 +3848,8 @@ impl Session {
                     .first()
                     .ok_or_else(|| HError::Default("Failed to get label length".to_owned()))?
                     .ulValueLen;
-                let (label, tags) = if label_len == 0 {
-                    (String::new(), HashSet::new())
+                let (raw_label, label, tags, rotation_schedule) = if label_len == 0 {
+                    (String::new(), String::new(), HashSet::new(), None)
                 } else {
                     let mut label_bytes: Vec<u8> = vec![0_u8; usize::try_from(label_len)?];
                     let mut template = [CK_ATTRIBUTE {
@@ -3692,10 +3863,13 @@ impl Session {
                     {
                         return Ok(None);
                     }
-                    Self::decode_key_label(label_bytes)?
+                    let raw_label = String::from_utf8_lossy(&utf8_label(&label_bytes)).into_owned();
+                    let (label, tags, rotation_schedule) = deserialize_tagged_label(label_bytes)?;
+                    (raw_label, label, tags, rotation_schedule)
                 };
                 let (start_date, end_date) = self.get_key_dates(key_handle)?;
                 let (rotate_name, rotate_generation) = Self::parse_label_metadata(&label);
+                let usage = self.get_key_usage(key_handle, &key_type)?;
                 Ok(Some(KeyMetadata {
                     key_type,
                     key_length_in_bits: usize::try_from(key_size).map_err(|e| {
@@ -3703,12 +3877,15 @@ impl Session {
                     })? * 8,
                     sensitive: sensitive == CK_TRUE,
                     id: label,
+                    label: raw_label,
                     tags,
                     curve: None,
                     start_date,
                     end_date,
+                    rotation_schedule,
                     rotate_name,
                     rotate_generation,
+                    usage,
                 }))
             }
             KeyType::RsaPrivateKey | KeyType::RsaPublicKey => {
@@ -3761,10 +3938,15 @@ impl Session {
                 }
                 let key_length_in_bits = modulus.len() * 8;
 
-                let (mut label, tags) = if label_len == 0 {
-                    (String::new(), HashSet::new())
+                let raw_label = if label_len == 0 {
+                    String::new()
                 } else {
-                    Self::decode_key_label(label_bytes)?
+                    String::from_utf8_lossy(&utf8_label(&label_bytes)).into_owned()
+                };
+                let (mut label, tags, rotation_schedule) = if label_len == 0 {
+                    (String::new(), HashSet::new(), None)
+                } else {
+                    deserialize_tagged_label(label_bytes)?
                 };
                 if key_type == KeyType::RsaPublicKey && !label.trim().ends_with("_pk") {
                     label = label.trim().to_owned().add("_pk");
@@ -3772,17 +3954,21 @@ impl Session {
                 let sensitive = sensitive == CK_TRUE;
                 let (start_date, end_date) = self.get_key_dates(key_handle)?;
                 let (rotate_name, rotate_generation) = Self::parse_label_metadata(&label);
+                let usage = self.get_key_usage(key_handle, &key_type)?;
                 Ok(Some(KeyMetadata {
                     key_type,
                     key_length_in_bits,
                     sensitive,
                     id: label,
+                    label: raw_label,
                     tags,
                     curve: None,
                     start_date,
                     end_date,
+                    rotation_schedule,
                     rotate_name,
                     rotate_generation,
+                    usage,
                 }))
             }
             KeyType::EcPrivateKey | KeyType::EcPublicKey => {
@@ -3836,10 +4022,15 @@ impl Session {
                 let curve = curve_from_der_oid(&ec_params)?;
                 let key_length_in_bits = curve.key_length_in_bits();
 
-                let (mut label, tags) = if label_len == 0 {
-                    (String::new(), HashSet::new())
+                let raw_label = if label_len == 0 {
+                    String::new()
                 } else {
-                    Self::decode_key_label(label_bytes)?
+                    String::from_utf8_lossy(&utf8_label(&label_bytes)).into_owned()
+                };
+                let (mut label, tags, rotation_schedule) = if label_len == 0 {
+                    (String::new(), HashSet::new(), None)
+                } else {
+                    deserialize_tagged_label(label_bytes)?
                 };
                 if key_type == KeyType::EcPublicKey && !label.trim().ends_with("_pk") {
                     label = label.trim().to_owned().add("_pk");
@@ -3852,12 +4043,15 @@ impl Session {
                     key_length_in_bits,
                     sensitive,
                     id: label,
+                    label: raw_label,
                     tags,
                     curve: Some(curve),
                     start_date,
                     end_date,
+                    rotation_schedule,
                     rotate_name,
                     rotate_generation,
+                    usage: None,
                 }))
             }
         }
@@ -3976,20 +4170,25 @@ impl Session {
     /// # Returns
     /// * `Result<Option<Vec<u8>>>` - The key object id if the object exists
     ///
-    /// Reads `CKA_LABEL` first for public keys so paired keys can share `CKA_ID`; for
-    /// private and symmetric keys, reads `CKA_ID` first and falls back to `CKA_LABEL`.
-    /// For public keys read via `CKA_LABEL`, the `_pk` suffix is appended if missing.
+    /// A public key created by the KMS carries its id (`…_pk`) in `CKA_ID`, while its
+    /// `CKA_LABEL` may hold a keyset label (`name::generation::key_id`) once the key pair
+    /// has been re-keyed: `CKA_ID` is read first for those. Other public keys (externally
+    /// provisioned pairs that share the private key's `CKA_ID`) read `CKA_LABEL` first, so
+    /// paired keys can share `CKA_ID`; private and symmetric keys read `CKA_ID` first and
+    /// fall back to `CKA_LABEL`. For public keys read via `CKA_LABEL`, the `_pk` suffix is
+    /// appended if missing.
     pub fn get_object_id(&self, object_handle: CK_OBJECT_HANDLE) -> HResult<Option<Vec<u8>>> {
         let is_public_key = matches!(
             self.get_key_type(object_handle)?,
             Some(KeyType::RsaPublicKey | KeyType::EcPublicKey)
         );
-        let attr_types = if is_public_key {
-            [CKA_LABEL, CKA_ID]
+        // (attribute, accepted only when it ends with `_pk`)
+        let attempts = if is_public_key {
+            vec![(CKA_ID, true), (CKA_LABEL, false), (CKA_ID, false)]
         } else {
-            [CKA_ID, CKA_LABEL]
+            vec![(CKA_ID, false), (CKA_LABEL, false)]
         };
-        for attr_type in attr_types {
+        for (attr_type, requires_pk_suffix) in attempts {
             let mut template = [CK_ATTRIBUTE {
                 type_: attr_type,
                 pValue: ptr::null_mut(),
@@ -4017,7 +4216,7 @@ impl Session {
             {
                 continue;
             }
-            if id.is_empty() {
+            if id.is_empty() || (requires_pk_suffix && !id.ends_with(b"_pk")) {
                 continue;
             }
             let (decoded_id, _) = if attr_type == CKA_LABEL {
@@ -4123,13 +4322,63 @@ mod tests {
     use super::*;
 
     #[test]
-    fn caller_gcm_iv_policy_development_token() {
-        let development_token = AesGcmCapabilities {
-            supports_caller_iv: true,
-            allows_caller_iv_in_fips: true,
-            ..Default::default()
-        };
-        assert!(caller_gcm_iv_allowed(&development_token));
+    fn mac_mechanism_maps_every_algorithm() {
+        for (algorithm, mechanism) in [
+            (MacAlgorithm::HmacSha1, CKM_SHA_1_HMAC),
+            (MacAlgorithm::HmacSha224, CKM_SHA224_HMAC),
+            (MacAlgorithm::HmacSha256, CKM_SHA256_HMAC),
+            (MacAlgorithm::HmacSha384, CKM_SHA384_HMAC),
+            (MacAlgorithm::HmacSha512, CKM_SHA512_HMAC),
+            (MacAlgorithm::HmacSha3224, CKM_SHA3_224_HMAC),
+            (MacAlgorithm::HmacSha3256, CKM_SHA3_256_HMAC),
+            (MacAlgorithm::HmacSha3384, CKM_SHA3_384_HMAC),
+            (MacAlgorithm::HmacSha3512, CKM_SHA3_512_HMAC),
+            (MacAlgorithm::AesCmac, CKM_AES_CMAC),
+            (MacAlgorithm::AesGmac, CKM_AES_GMAC),
+        ] {
+            assert_eq!(mac_mechanism(algorithm), mechanism, "{algorithm:?}");
+        }
+    }
+
+    /// `CKM_AES_GMAC` takes a `CK_GCM_PARAMS` (PKCS#11 v3.0 section 2.13.4), not a raw IV.
+    #[test]
+    fn gmac_mechanism_carries_gcm_params() {
+        let mut iv = [0x11_u8; AES_GMAC_IV_LENGTH];
+        let iv_ptr = iv.as_mut_ptr();
+        let mut params = gmac_params(&mut iv).unwrap();
+        let mechanism = gmac_mechanism(&mut params).unwrap();
+
+        // Copy the fields first: `CK_MECHANISM` and `CK_GCM_PARAMS` are packed on Windows and
+        // `assert_eq!` would take unaligned references to them.
+        let (mechanism_type, parameter_len, parameter_ptr) = (
+            mechanism.mechanism,
+            mechanism.ulParameterLen,
+            mechanism.pParameter,
+        );
+        let (p_iv, iv_len, iv_bits, tag_bits, p_aad, aad_len) = (
+            params.pIv,
+            params.ulIvLen,
+            params.ulIvBits,
+            params.ulTagBits,
+            params.pAAD,
+            params.ulAADLen,
+        );
+
+        assert_eq!(mechanism_type, CKM_AES_GMAC);
+        assert_eq!(
+            usize::try_from(parameter_len).unwrap(),
+            size_of::<CK_AES_GCM_PARAMS>()
+        );
+        assert_eq!(
+            parameter_ptr,
+            ptr::from_mut(&mut params).cast::<std::ffi::c_void>()
+        );
+        assert_eq!(p_iv, iv_ptr);
+        assert_eq!(iv_len, 12);
+        assert_eq!(iv_bits, 96);
+        assert_eq!(tag_bits, 128);
+        assert!(p_aad.is_null());
+        assert_eq!(aad_len, 0);
     }
 
     #[cfg(feature = "non-fips")]
@@ -4137,7 +4386,6 @@ mod tests {
     fn caller_gcm_iv_policy_production_non_fips() {
         let production = AesGcmCapabilities {
             supports_caller_iv: true,
-            allows_caller_iv_in_fips: false,
             ..Default::default()
         };
         assert!(caller_gcm_iv_allowed(&production));
@@ -4148,7 +4396,6 @@ mod tests {
     fn caller_gcm_iv_policy_production_fips() {
         let production = AesGcmCapabilities {
             supports_caller_iv: true,
-            allows_caller_iv_in_fips: false,
             ..Default::default()
         };
         assert!(!caller_gcm_iv_allowed(&production));
@@ -4209,8 +4456,8 @@ mod tests {
         assert_ne!(content.iv, Some(vec![0_u8; AES_GCM_IV_LENGTH]));
     }
 
-    fn check_classic_gcm_policy(rows: &[(bool, bool, bool)]) -> HResult<()> {
-        for &(supports_caller_iv, allows_caller_iv_in_fips, expect_caller_iv) in rows {
+    fn check_classic_gcm_policy(rows: &[(bool, bool)]) -> HResult<()> {
+        for &(supports_caller_iv, expect_caller_iv) in rows {
             for supports_message in [false, true] {
                 let mut args = Vec::new();
                 if expect_caller_iv {
@@ -4222,7 +4469,6 @@ mod tests {
                 let content = fips_hsm_gcm_encrypt(
                     AesGcmCapabilities {
                         supports_caller_iv,
-                        allows_caller_iv_in_fips,
                         supports_message,
                     },
                     &args,
@@ -4239,40 +4485,27 @@ mod tests {
     #[cfg(not(feature = "non-fips"))]
     #[test]
     fn classic_gcm_policy_fips() -> HResult<()> {
-        check_classic_gcm_policy(&[
-            (false, false, false),
-            (false, true, false),
-            (true, false, false),
-            (true, true, true),
-        ])
+        check_classic_gcm_policy(&[(false, false), (true, false)])
     }
 
     #[cfg(feature = "non-fips")]
     #[test]
     fn classic_gcm_policy_non_fips() -> HResult<()> {
-        check_classic_gcm_policy(&[
-            (false, false, false),
-            (false, true, false),
-            (true, false, true),
-            (true, true, true),
-        ])
+        check_classic_gcm_policy(&[(false, false), (true, true)])
     }
 
     #[test]
     fn message_gcm_precedes_classic_iv_policy() -> HResult<()> {
         for supports_caller_iv in [false, true] {
-            for allows_caller_iv_in_fips in [false, true] {
-                let content = fips_hsm_gcm_encrypt(
-                    AesGcmCapabilities {
-                        supports_caller_iv,
-                        allows_caller_iv_in_fips,
-                        supports_message: true,
-                    },
-                    &["-DMESSAGE_SUCCESS"],
-                )?;
-                assert_fixture_encryption(&content);
-                assert_eq!(content.iv, Some((0xB0_u8..=0xBB).collect()));
-            }
+            let content = fips_hsm_gcm_encrypt(
+                AesGcmCapabilities {
+                    supports_caller_iv,
+                    supports_message: true,
+                },
+                &["-DMESSAGE_SUCCESS"],
+            )?;
+            assert_fixture_encryption(&content);
+            assert_eq!(content.iv, Some((0xB0_u8..=0xBB).collect()));
         }
         Ok(())
     }
@@ -4287,7 +4520,6 @@ mod tests {
             let content = fips_hsm_gcm_encrypt(
                 AesGcmCapabilities {
                     supports_caller_iv: false,
-                    allows_caller_iv_in_fips: false,
                     supports_message,
                 },
                 &args,
@@ -4298,11 +4530,10 @@ mod tests {
         Ok(())
     }
 
-    fn check_caller_iv_policy(rows: &[(bool, bool, bool)]) -> HResult<()> {
-        for &(supports_caller_iv, allows_caller_iv_in_fips, accepted) in rows {
+    fn check_caller_iv_policy(rows: &[(bool, bool)]) -> HResult<()> {
+        for &(supports_caller_iv, accepted) in rows {
             let gcm = AesGcmCapabilities {
                 supports_caller_iv,
-                allows_caller_iv_in_fips,
                 supports_message: true,
             };
             let rejecting = gcm_fixture_session(gcm.clone(), &["-DREJECT_DRIVER_OPERATIONS"])?;
@@ -4342,32 +4573,22 @@ mod tests {
     #[cfg(not(feature = "non-fips"))]
     #[test]
     fn caller_gcm_iv_policy_fips() -> HResult<()> {
-        check_caller_iv_policy(&[
-            (false, false, false),
-            (false, true, false),
-            (true, false, false),
-            (true, true, true),
-        ])
+        check_caller_iv_policy(&[(false, false), (true, false)])
     }
 
     #[cfg(feature = "non-fips")]
     #[test]
     fn caller_gcm_iv_policy_non_fips() -> HResult<()> {
-        check_caller_iv_policy(&[
-            (false, false, false),
-            (false, true, false),
-            (true, false, true),
-            (true, true, true),
-        ])
+        check_caller_iv_policy(&[(false, false), (true, true)])
     }
 
+    #[cfg(feature = "non-fips")]
     #[test]
     fn caller_gcm_iv_driver_refusal_is_reported() -> HResult<()> {
         // Without EXPECT_CALLER_IV the fixture models an HSM that refuses a nonzero IV.
         let session = gcm_fixture_session(
             AesGcmCapabilities {
                 supports_caller_iv: true,
-                allows_caller_iv_in_fips: true,
                 supports_message: false,
             },
             &[],
@@ -4384,7 +4605,6 @@ mod tests {
         let session = gcm_fixture_session(
             AesGcmCapabilities {
                 supports_caller_iv: false,
-                allows_caller_iv_in_fips: false,
                 supports_message: false,
             },
             &["-DIGNORE_IV_BUFFER"],
@@ -4411,7 +4631,6 @@ mod tests {
         gcm_fixture_session(
             AesGcmCapabilities {
                 supports_caller_iv: false,
-                allows_caller_iv_in_fips: false,
                 supports_message,
             },
             args,
@@ -4472,11 +4691,11 @@ mod tests {
     }
 
     /// A driver that replaces the accepted caller IV must not have its output trusted.
+    #[cfg(feature = "non-fips")]
     #[test]
     fn caller_gcm_iv_replaced_by_the_driver_is_rejected() -> HResult<()> {
         let gcm = AesGcmCapabilities {
             supports_caller_iv: true,
-            allows_caller_iv_in_fips: true,
             supports_message: false,
         };
         let session = gcm_fixture_session(gcm, &["-DEXPECT_CALLER_IV", "-DOVERWRITE_CALLER_IV"])?;
@@ -4678,19 +4897,24 @@ mod tests {
 
     #[cfg(not(feature = "non-fips"))]
     #[test]
-    fn sha1_oaep_dispatchers_reject_before_driver_operation() -> HResult<()> {
+    fn unapproved_rsa_encryption_dispatchers_reject_before_driver_operation() -> HResult<()> {
         let session = decrypt_fixture_session(false, &["-DREJECT_DRIVER_OPERATIONS"])?;
-        let encrypt = session
-            .encrypt(1, HsmEncryptionAlgorithm::RsaOaepSha1, b"hello", None)
-            .expect_err("SHA1 OAEP is unavailable in FIPS");
-        let decrypt = session
-            .decrypt(1, HsmEncryptionAlgorithm::RsaOaepSha1, b"hello")
-            .expect_err("SHA1 OAEP is unavailable in FIPS");
-        for error in [encrypt, decrypt] {
-            assert_eq!(
-                error.to_string(),
-                "RSA-OAEP with SHA-1 is unavailable in FIPS mode"
-            );
+        for algorithm in [
+            HsmEncryptionAlgorithm::RsaOaepSha1,
+            HsmEncryptionAlgorithm::RsaPkcsV15,
+        ] {
+            let encrypt = session
+                .encrypt(1, algorithm, b"hello", None)
+                .expect_err("unapproved RSA encryption is unavailable in FIPS");
+            let decrypt = session
+                .decrypt(1, algorithm, b"hello")
+                .expect_err("unapproved RSA decryption is unavailable in FIPS");
+            for error in [encrypt, decrypt] {
+                assert_eq!(
+                    error.to_string(),
+                    format!("{algorithm:?} is unavailable in FIPS mode")
+                );
+            }
         }
         Ok(())
     }
@@ -4782,5 +5006,101 @@ mod tests {
             ),
             "DER wrapper must be removed"
         );
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::Session;
+
+    /// `(coordinate size, raw r || s, DER ECDSA-Sig-Value)` for P-256, P-384 and P-521. Each case
+    /// has a first half with the high bit set (needs a DER sign byte) and a second half with
+    /// leading zero bytes (stripped by DER).
+    fn vectors() -> [(usize, Vec<u8>, Vec<u8>); 3] {
+        [
+            (
+                32,
+                [&[0x80][..], &[0x11; 31], &[0x00, 0x00, 0x7f], &[0x22; 29]].concat(),
+                [
+                    &[0x30, 0x43, 0x02, 0x21, 0x00, 0x80][..],
+                    &[0x11; 31],
+                    &[0x02, 0x1e, 0x7f],
+                    &[0x22; 29],
+                ]
+                .concat(),
+            ),
+            (
+                48,
+                [&[0xff][..], &[0x55; 47], &[0x00, 0x01], &[0x66; 46]].concat(),
+                [
+                    &[0x30, 0x64, 0x02, 0x31, 0x00, 0xff][..],
+                    &[0x55; 47],
+                    &[0x02, 0x2f, 0x01],
+                    &[0x66; 46],
+                ]
+                .concat(),
+            ),
+            (
+                66,
+                [&[0x01][..], &[0x33; 65], &[0x00, 0x80], &[0x44; 64]].concat(),
+                [
+                    &[0x30, 0x81, 0x88, 0x02, 0x42, 0x01][..],
+                    &[0x33; 65],
+                    &[0x02, 0x42, 0x00, 0x80],
+                    &[0x44; 64],
+                ]
+                .concat(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn valid_vectors_are_byte_exact_in_both_directions() {
+        for (n, raw, der) in vectors() {
+            assert_eq!(Session::ecdsa_raw_to_der(&raw).unwrap(), der, "n={n}");
+            assert_eq!(Session::ecdsa_der_to_raw(&der, n).unwrap(), raw, "n={n}");
+        }
+    }
+
+    #[test]
+    fn raw_to_der_rejects_bad_lengths() {
+        assert_eq!(
+            Session::ecdsa_raw_to_der(&[]).unwrap_err().to_string(),
+            "ECDSA: unexpected raw signature length: 0"
+        );
+        assert_eq!(
+            Session::ecdsa_raw_to_der(&[1, 2, 3])
+                .unwrap_err()
+                .to_string(),
+            "ECDSA: unexpected raw signature length: 3"
+        );
+    }
+
+    #[test]
+    fn der_to_raw_malformed_inputs() {
+        let (n, raw, der) = vectors().into_iter().next().unwrap();
+
+        // OpenSSL reports malformed DER without naming the cause.
+        let truncated = &der[..der.len() - 1];
+        Session::ecdsa_der_to_raw(truncated, n).unwrap_err();
+
+        let mut wrong_tag = der.clone();
+        wrong_tag[0] = 0x31;
+        Session::ecdsa_der_to_raw(&wrong_tag, n).unwrap_err();
+
+        // Bytes after the SEQUENCE are ignored.
+        let mut trailing = der;
+        trailing.push(0x00);
+        assert_eq!(Session::ecdsa_der_to_raw(&trailing, n).unwrap(), raw);
+
+        // `r` with a redundant leading zero is not minimal DER.
+        let non_minimal = [
+            &[0x30, 0x44, 0x02, 0x22, 0x00, 0x00, 0x80][..],
+            &[0x11; 31],
+            &[0x02, 0x1e, 0x7f],
+            &[0x22; 29],
+        ]
+        .concat();
+        Session::ecdsa_der_to_raw(&non_minimal, n).unwrap_err();
     }
 }

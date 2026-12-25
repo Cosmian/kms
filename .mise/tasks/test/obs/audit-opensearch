@@ -24,45 +24,23 @@ else
   mise run test:obs:audit-fixture --output "${AUDIT_FILE}"
 fi
 OPENSEARCH_HOST=127.0.0.1
-CONTAINER_NAME="kms-audit-compat-opensearch-$$"
-audit_compat_container_cleanup_trap "${CONTAINER_NAME}"
+COMPOSE_PROJECT="kms-audit-opensearch-$$"
+audit_compat_compose_cleanup_trap "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-opensearch
 
-print_status "Starting ephemeral OpenSearch container (no volume, --rm)"
-# Pinned to the current stable release (not :latest) so this test stays reproducible;
-# bump deliberately when a new OpenSearch major/minor ships, see release notes:
-# https://github.com/opensearch-project/OpenSearch/releases
-docker run -d --rm --name "${CONTAINER_NAME}" \
-  -p "127.0.0.1::9200" \
-  -e "discovery.type=single-node" \
-  -e "DISABLE_SECURITY_PLUGIN=true" \
-  -e "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m" \
-  opensearchproject/opensearch:3.8.0 >/dev/null
+print_status "Starting ephemeral OpenSearch service via docker compose (--profile audit-opensearch)"
+audit_compat_compose "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-opensearch up -d --wait opensearch
 
-# Docker picks a free host port: the compose elasticsearch service (filebeat leaf) already binds KMS_SLOT_ES_PORT.
-OPENSEARCH_PORT="$(docker port "${CONTAINER_NAME}" 9200/tcp | head -n1 | sed 's/.*://')"
-
-print_status "Waiting for OpenSearch to accept connections"
-if ! wait_for_port "${OPENSEARCH_HOST}" "${OPENSEARCH_PORT}" 90; then
-  print_error "OpenSearch did not open port ${OPENSEARCH_PORT} in time"
-fi
-
-print_status "Waiting for cluster health (green/yellow)"
-for _ in $(seq 1 60); do
-  status=$(curl -fsS "http://${OPENSEARCH_HOST}:${OPENSEARCH_PORT}/_cluster/health" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' 2>/dev/null || true)
-  [ "${status}" = "green" ] || [ "${status}" = "yellow" ] && break
-  sleep 1
-done
-if [ "${status:-}" != "green" ] && [ "${status:-}" != "yellow" ]; then
-  print_error "OpenSearch cluster never reached a usable health status"
-fi
+# Docker picks an ephemeral host port so parallel runs and the filebeat elasticsearch service never collide.
+OPENSEARCH_PORT="$(audit_compat_compose "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-opensearch port opensearch 9200 | head -n1 | sed 's/.*://')"
+[ -n "${OPENSEARCH_PORT}" ] || print_error "Could not resolve published OpenSearch port"
 
 PYTHON_BIN=$(audit_compat_python "${REPO_ROOT}")
 
-"${PYTHON_BIN}" "${REPO_ROOT}/.mise/scripts/test/validate_audit_compat.py" \
+"${PYTHON_BIN}" "${REPO_ROOT}/.mise/scripts/test/obs/validate_audit_compat.py" \
   --backend opensearch \
   --file "${AUDIT_FILE}" \
-  --fields-file "${REPO_ROOT}/.mise/scripts/test/fixtures/schemas/kms-audit-fields.json" \
-  --mapping-file "${REPO_ROOT}/.mise/scripts/test/fixtures/schemas/kms-audit-mapping.json" \
+  --fields-file "${REPO_ROOT}/.mise/scripts/test/obs/fixtures/schemas/kms-audit-fields.json" \
+  --mapping-file "${REPO_ROOT}/.mise/scripts/test/obs/fixtures/schemas/kms-audit-mapping.json" \
   --host "${OPENSEARCH_HOST}" \
   --port "${OPENSEARCH_PORT}"
 

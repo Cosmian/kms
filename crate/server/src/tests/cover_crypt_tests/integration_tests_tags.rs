@@ -77,7 +77,8 @@ async fn test_re_key_with_tags() -> KResult<()> {
     let encrypt_response: EncryptResponse = test_utils::post_2_1(&app, &request).await?;
     let _encrypted_data = encrypt_response
         .data
-        .expect("There should be encrypted data");
+        .expect("There should be encrypted data")
+        .to_vec();
 
     Ok(())
 }
@@ -122,7 +123,8 @@ async fn integration_tests_with_tags() -> KResult<()> {
     let encrypt_response: EncryptResponse = test_utils::post_2_1(&app, request).await?;
     let encrypted_data = encrypt_response
         .data
-        .expect("There should be encrypted data");
+        .expect("There should be encrypted data")
+        .to_vec();
 
     // Create a user decryption key
     let udk_tag = "udk";
@@ -174,7 +176,8 @@ async fn integration_tests_with_tags() -> KResult<()> {
     let encrypt_response: EncryptResponse = test_utils::post_2_1(&app, &request).await?;
     let encrypted_data = encrypt_response
         .data
-        .expect("There should be encrypted data");
+        .expect("There should be encrypted data")
+        .to_vec();
 
     // Create a user decryption key
     let udk1_tag = "udk1";
@@ -284,7 +287,8 @@ async fn integration_tests_with_tags() -> KResult<()> {
     let encrypt_response: EncryptResponse = test_utils::post_2_1(&app, &request).await?;
     let encrypted_data = encrypt_response
         .data
-        .expect("There should be encrypted data");
+        .expect("There should be encrypted data")
+        .to_vec();
 
     // Make sure first user decryption key cannot decrypt new encrypted message (message being encrypted with new `MKG` value)
     let request = decrypt_request(
@@ -329,5 +333,125 @@ async fn integration_tests_with_tags() -> KResult<()> {
             .context("There should be a unique identifier in the destroy response")?
     );
 
+    Ok(())
+}
+
+/// Creating a user key re-imports the master secret key: its tags must come from the tag
+/// index, not from a stale JSON copy in the stored attributes.
+///
+/// Guards: Cosmian/kms#1632
+#[tokio::test]
+async fn user_key_creation_keeps_indexed_master_key_tags() -> KResult<()> {
+    let kms = test_utils::test_kms().await?;
+    let user = crate::middlewares::UserId::from("cc_stale_tags@example.com");
+    let access_structure = r#"{"Department":["RnD","HR"]}"#;
+    let pair = kms
+        .create_key_pair(
+            build_create_covercrypt_master_keypair_request(
+                VENDOR_ID_COSMIAN,
+                access_structure,
+                ["mkp"],
+                false,
+                None,
+            )?,
+            &user,
+        )
+        .await?;
+    let msk_uid = pair.private_key_unique_identifier.to_string();
+
+    // Index the tag `added` while the attributes keep their old copy (`mkp`, `_sk`).
+    let msk = kms
+        .database
+        .retrieve_object(&msk_uid)
+        .await?
+        .expect("master secret key");
+    let mut tags = kms.database.retrieve_tags(&msk_uid).await?;
+    tags.insert("added".to_owned());
+    kms.database
+        .update_object(&msk_uid, msk.object(), msk.attributes(), Some(&tags))
+        .await?;
+
+    kms.create(
+        build_create_covercrypt_usk_request(
+            VENDOR_ID_COSMIAN,
+            "Department::RnD",
+            &msk_uid,
+            ["usk"],
+            false,
+            None,
+        )?,
+        &user,
+    )
+    .await?;
+
+    let tags = kms.database.retrieve_tags(&msk_uid).await?;
+    for expected in ["mkp", "added", "_sk"] {
+        assert!(tags.contains(expected), "{expected} missing from {tags:?}");
+    }
+    Ok(())
+}
+
+/// Re-keying a Covercrypt master key pair re-imports the master keys and the user keys: their
+/// tags must come from the tag index, not from a stale JSON copy.
+///
+/// Guards: Cosmian/kms#1632
+#[tokio::test]
+async fn covercrypt_rekey_keeps_indexed_tags() -> KResult<()> {
+    let kms = test_utils::test_kms().await?;
+    let user = crate::middlewares::UserId::from("cc_rekey_stale_tags@example.com");
+    let pair = kms
+        .create_key_pair(
+            build_create_covercrypt_master_keypair_request(
+                VENDOR_ID_COSMIAN,
+                r#"{"Department":["RnD","HR"]}"#,
+                ["mkp-rekey"],
+                false,
+                None,
+            )?,
+            &user,
+        )
+        .await?;
+    let msk_uid = pair.private_key_unique_identifier.to_string();
+    let mpk_uid = pair.public_key_unique_identifier.to_string();
+    let usk_uid = kms
+        .create(
+            build_create_covercrypt_usk_request(
+                VENDOR_ID_COSMIAN,
+                "Department::RnD",
+                &msk_uid,
+                ["usk-rekey"],
+                false,
+                None,
+            )?,
+            &user,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    for uid in [&msk_uid, &mpk_uid, &usk_uid] {
+        let owm = kms
+            .database
+            .retrieve_object(uid)
+            .await?
+            .expect("stored key");
+        let mut tags = kms.database.retrieve_tags(uid).await?;
+        tags.insert("added".to_owned());
+        kms.database
+            .update_object(uid, owm.object(), owm.attributes(), Some(&tags))
+            .await?;
+    }
+    kms.rekey_keypair(
+        build_rekey_keypair_request(
+            VENDOR_ID_COSMIAN,
+            &msk_uid,
+            &RekeyEditAction::RekeyAccessPolicy("Department::RnD".to_owned()),
+        )?,
+        &user,
+    )
+    .await?;
+    for uid in [&msk_uid, &mpk_uid, &usk_uid] {
+        let tags = kms.database.retrieve_tags(uid).await?;
+        assert!(tags.contains("added"), "added missing from {uid}: {tags:?}");
+    }
     Ok(())
 }

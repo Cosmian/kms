@@ -7,7 +7,7 @@ applyTo: "**/*.sql"
 # Database table documentation sync rules
 
 Whenever you add, remove, or modify a `CREATE TABLE` statement in any `.sql` file under
-`crate/server_database/src/stores/sql/`, you **must** update
+`crate/server_database/src/stores/sql/` or `crate/server_database/src/stores/audit/audit.sql`, you **must** update
 `documentation/docs/configuration/database/tables.md` in the same commit.
 
 ## Normative source
@@ -19,6 +19,7 @@ The canonical table definitions live in:
 | `query.sql`        | SQLite and PostgreSQL                                                  |
 | `query_mysql.sql`  | MySQL, MariaDB, Percona                                                |
 | `query_sqlite.sql` | SQLite overrides (where SQLite JSON syntax diverges from `query.sql`) |
+| `audit.sql` (`stores/audit/`) | PostgreSQL audit database (`kms_audit_events`, `kms_audit_control`) |
 
 `query.sql` and `query_mysql.sql` must stay consistent for tables they both define. `query_sqlite.sql` only overrides `query.sql` entries by query name; any other name falls back to `query.sql`.
 
@@ -69,6 +70,7 @@ and any backend-specific differences (e.g. MySQL AUTO_INCREMENT`id` column).
 - [ ] Is the Mermaid diagram still accurate?
 - [ ] Is the table count in the overview sentence correct?
 - [ ] Is the "Links between tables" section still accurate?
+- [ ] Downgrade behaviour of the change documented (`**Downgrade.**` paragraph) per `database-compatibility.instructions.md`?
 
 ## `rawsql` loader gotcha
 

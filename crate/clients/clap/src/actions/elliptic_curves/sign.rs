@@ -1,11 +1,8 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-#[cfg(feature = "non-fips")]
-use cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
-use cosmian_kmip::{
-    kmip_0::kmip_types::HashingAlgorithm,
-    kmip_2_1::kmip_types::{CryptographicParameters, DigitalSignatureAlgorithm},
+use cosmian_kmip::kmip_2_1::kmip_types::{
+    CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
 };
 use cosmian_kms_client::{KmsClient, reexport::cosmian_kms_client_utils::create_utils::Curve};
 
@@ -18,9 +15,11 @@ use crate::{
 #[derive(Parser, Debug)]
 #[clap(verbatim_doc_comment)]
 pub struct SignAction {
-    /// The elliptic curve
-    #[clap(long, short = 'c', default_value = "nist-p256")]
-    pub(crate) curve: Curve,
+    /// The elliptic curve of the key, which selects the digest (P-256: SHA-256, P-384: SHA-384,
+    /// P-521: SHA-512). When omitted, the server digest default applies, which matches
+    /// `sign-verify` for any key curve.
+    #[clap(long, short = 'c')]
+    pub(crate) curve: Option<Curve>,
 
     /// The file to sign
     #[clap(required = true, name = "FILE")]
@@ -47,58 +46,13 @@ pub struct SignAction {
 
 impl SignAction {
     pub async fn run(&self, kms_rest_client: KmsClient) -> KmsCliResult<()> {
-        let cryptographic_parameters = Some(match self.curve {
-            Curve::NistP256 => CryptographicParameters {
-                digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
-                hashing_algorithm: Some(HashingAlgorithm::SHA256),
-                ..CryptographicParameters::default()
-            },
-            Curve::NistP384 => CryptographicParameters {
-                digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA384),
-                hashing_algorithm: Some(HashingAlgorithm::SHA384),
-                ..CryptographicParameters::default()
-            },
-            Curve::NistP521 => CryptographicParameters {
-                digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA512),
-                hashing_algorithm: Some(HashingAlgorithm::SHA512),
-                ..CryptographicParameters::default()
-            },
-            #[cfg(feature = "non-fips")]
-            Curve::Ed25519 => CryptographicParameters {
-                cryptographic_algorithm: Some(CryptographicAlgorithm::Ed25519),
-                ..CryptographicParameters::default()
-            },
-            #[cfg(feature = "non-fips")]
-            Curve::Ed448 => CryptographicParameters {
-                cryptographic_algorithm: Some(CryptographicAlgorithm::Ed448),
-                ..CryptographicParameters::default()
-            },
-            #[cfg(feature = "non-fips")]
-            Curve::X25519 | Curve::X448 => {
-                return Err(crate::error::KmsCliError::Default(
-                    "X25519/X448 cannot be used for signing".to_owned(),
-                ));
-            }
-            #[cfg(feature = "non-fips")]
-            Curve::Secp256k1 => CryptographicParameters {
-                digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
-                hashing_algorithm: Some(HashingAlgorithm::SHA256),
-                ..CryptographicParameters::default()
-            },
-            #[cfg(feature = "non-fips")]
-            Curve::Secp192k1 => CryptographicParameters {
-                digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
-                hashing_algorithm: Some(HashingAlgorithm::SHA256),
-                ..CryptographicParameters::default()
-            },
-            #[cfg(feature = "non-fips")]
-            Curve::Secp224k1 => CryptographicParameters {
-                digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
-                hashing_algorithm: Some(HashingAlgorithm::SHA256),
-                ..CryptographicParameters::default()
-            },
-        });
-        if self.digested && is_eddsa(self.curve) {
+        if self.curve.is_some_and(cannot_sign) {
+            return Err(crate::error::KmsCliError::Default(
+                "X25519/X448 cannot be used for signing".to_owned(),
+            ));
+        }
+        let cryptographic_parameters = self.curve.map(signing_parameters);
+        if self.digested && self.curve.is_some_and(is_eddsa) {
             return Err(crate::error::KmsCliError::Default(
                 "Ed25519/Ed448 signing expects the raw message; --digested is not supported"
                     .to_owned(),
@@ -117,14 +71,55 @@ impl SignAction {
     }
 }
 
-/// Whether `curve` is an `EdDSA` curve, which signs the raw message (no pre-hash).
-#[cfg(feature = "non-fips")]
-const fn is_eddsa(curve: Curve) -> bool {
-    matches!(curve, Curve::Ed25519 | Curve::Ed448)
+/// Digest parameters matching signing with a key on `curve`.
+fn signing_parameters(curve: Curve) -> CryptographicParameters {
+    match curve {
+        // The Digital Signature Algorithm alone names the hash: an extra Hashing Algorithm
+        // would make the server refuse a `--digested` input of another length.
+        Curve::NistP256 => CryptographicParameters {
+            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
+            ..CryptographicParameters::default()
+        },
+        Curve::NistP384 => CryptographicParameters {
+            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA384),
+            ..CryptographicParameters::default()
+        },
+        Curve::NistP521 => CryptographicParameters {
+            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA512),
+            ..CryptographicParameters::default()
+        },
+        Curve::Ed25519 => CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::Ed25519),
+            ..CryptographicParameters::default()
+        },
+        Curve::Ed448 => CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::Ed448),
+            ..CryptographicParameters::default()
+        },
+        // Rejected by `cannot_sign` before parameters are built.
+        #[cfg(feature = "non-fips")]
+        Curve::X25519 | Curve::X448 => CryptographicParameters::default(),
+        #[cfg(feature = "non-fips")]
+        Curve::Secp256k1 | Curve::Secp192k1 | Curve::Secp224k1 => CryptographicParameters {
+            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
+            ..CryptographicParameters::default()
+        },
+    }
 }
 
-/// FIPS builds expose no `EdDSA` curve.
+/// Key-agreement curves, which cannot sign.
+#[cfg(feature = "non-fips")]
+const fn cannot_sign(curve: Curve) -> bool {
+    matches!(curve, Curve::X25519 | Curve::X448)
+}
+
+/// FIPS builds have no key-agreement-only curve.
 #[cfg(not(feature = "non-fips"))]
-const fn is_eddsa(_curve: Curve) -> bool {
+const fn cannot_sign(_curve: Curve) -> bool {
     false
+}
+
+/// Whether `curve` is an `EdDSA` curve, which signs the raw message (no pre-hash).
+const fn is_eddsa(curve: Curve) -> bool {
+    matches!(curve, Curve::Ed25519 | Curve::Ed448)
 }

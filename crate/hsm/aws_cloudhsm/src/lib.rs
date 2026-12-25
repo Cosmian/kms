@@ -19,34 +19,27 @@ pub struct AwsCloudHsmCapabilityProvider;
 impl HsmProvider for AwsCloudHsmCapabilityProvider {
     fn capabilities() -> HsmCapabilities {
         HsmCapabilities {
-            // AWS CloudHSM's PKCS#11 v2.40 library does not document a CBC chunking limit.
-            max_cbc_data_size: None,
             // Conservative default, in line with the other proprietary HSM vendors (Utimaco).
             find_max_object_count: 64,
             aes: AesCapabilities {
                 supports_sensitive_attribute: false,
-                key_wrap_pad_is_rfc5649: false,
                 gcm: AesGcmCapabilities {
                     supports_caller_iv: false,
-                    allows_caller_iv_in_fips: false,
-                    supports_message: true,
+                    ..Default::default()
                 },
+                ..Default::default()
             },
             rsa: RsaCapabilities {
                 supports_sensitive_attribute: false,
-                oaep_requires_source_data_ptr: false,
-                supports_oaep_key_wrap: true,
+                ..Default::default()
             },
             ec: EcCapabilities {
                 supports_sensitive_attribute: false,
                 enforces_ecdsa_digest_strength: true,
             },
-            supports_message_sign_verify: false,
-            max_label_len: None,
             // C_GetAttributeValue on CKA_START_DATE/CKA_END_DATE returns CKR_ATTRIBUTE_TYPE_INVALID.
             supports_key_dates: false,
-            skip_finalize_on_drop: false,
-            max_concurrent_sessions: 128,
+            ..Default::default()
         }
     }
 }
@@ -59,3 +52,23 @@ impl HsmProvider for AwsCloudHsmCapabilityProvider {
 /// configuration convention: pass it directly as the `--hsm-password` value (or
 /// `KMS_HSM_PASSWORD` environment variable) — no code change is required here.
 pub type AwsCloudhsm = cosmian_kms_base_hsm::BaseHsm<AwsCloudHsmCapabilityProvider>;
+
+#[cfg(test)]
+mod key_distribution_status_tests {
+    use cosmian_kms_base_hsm::hsm_capabilities::HsmProvider;
+
+    use super::AwsCloudHsmCapabilityProvider;
+
+    /// Key distribution is validated on Kryoptic and Proteccio only. This model has not been
+    /// measured, so it stays disabled (fail closed) and the KMS refuses it. Enable it only after
+    /// `tests_shared::key_distribution_matches_capability` reports it as working on the hardware.
+    #[test]
+    fn key_distribution_is_disabled_until_validated() {
+        assert!(
+            !AwsCloudHsmCapabilityProvider::capabilities()
+                .key_distribution
+                .supports_key_templates,
+            "AWS CloudHSM must keep key distribution disabled until it is validated on hardware"
+        );
+    }
+}

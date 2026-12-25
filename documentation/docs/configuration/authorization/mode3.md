@@ -27,40 +27,13 @@ opa_mode = "enforcing"
 
 → **[Full setup guide: OPA + Authentication Verifier](opa-authverifier-setup.md)**
 
+![Mode 3: OPA decides, the native KMS check applies in two cases](diagrams/mode3_overview.svg)
+
 ---
 
 ## Architecture overview
 
-```mermaid
-flowchart LR
-    subgraph Client
-        U["User / Application"]
-    end
-
-    subgraph AuthServer["Authentication Verifier"]
-        IDP["Cosmian Auth Verifier<br/>(JWT issuer — roles, as_rid)"]
-    end
-
-    subgraph PolicyServer["Policy Plane"]
-        OPA["OPA Server<br/>POST /v1/data/kms/allow"]
-        Rego["kms.rego<br/>(role definitions)"]
-        OPA -.- Rego
-    end
-
-    subgraph KMSServer["KMS Server"]
-        KMS["Cosmian KMS<br/>:9998"]
-        DB[("SQLite / PostgreSQL / MySQL<br/>(Redis-Findex stores no object domain)")]
-        KMS -.- DB
-    end
-
-    U -->|"1 — login"| IDP
-    IDP -->|"2 — JWT (email, roles, as_rid)"| U
-    U -->|"3 — KMIP request + Bearer JWT"| KMS
-    KMS -->|"4 — verify JWT (JWKS)"| IDP
-    KMS -->|"5 — POST /v1/data/kms/allow"| OPA
-    OPA -->|"6 — allow / deny"| KMS
-    KMS -->|"7 — KMIP response"| U
-```
+![Mode 3 architecture: JWT login, then the KMS asks OPA for each request](diagrams/mode3_architecture.svg)
 
 ---
 
@@ -107,49 +80,7 @@ still waiting for the ceremony to complete. The table covers the operations that
 
 The diagrams of this page describe the operations that query OPA, not Locate, Encrypt, Decrypt, Sign, SignatureVerify, MAC, MACVerify, Revoke, Destroy and Rekey.
 
-```mermaid
-sequenceDiagram
-    actor Client
-    participant AuthSrv as Authentication Server
-    participant KMS as KMS Server
-    participant OPA as OPA Server
-    participant DB as KMS Database
-
-    Client->>AuthSrv: POST /login (username + password + TOTP)
-    AuthSrv-->>Client: JWT (email, roles, as_rid)
-
-    Client->>KMS: KMIP request + Bearer JWT
-    KMS->>KMS: Verify JWT signature via JWKS
-    KMS->>KMS: Extract email (or sub), roles, as_rid
-
-    KMS->>DB: retrieve_objects(uid_or_tags)
-    DB-->>KMS: ObjectWithMetadata (owner, domain, grants)
-
-    rect rgb(255, 240, 240)
-        Note over KMS,OPA: OPA evaluation (skipped for native Crypto Officers on non-HSM objects)
-        KMS->>OPA: POST /v1/data/kms/allow
-        OPA->>OPA: Evaluate kms.rego
-        OPA-->>KMS: {result: true/false}
-    end
-
-    alt OPA denies, errors or times out
-        KMS-->>Client: Error: Access Denied
-    else OPA allows a non-HSM object (or an operation without an object)
-        KMS->>DB: Execute KMIP operation
-        KMS-->>Client: KMIP response (success)
-    else OPA allows an HSM-backed object
-        rect rgb(240, 255, 240)
-            Note over KMS,DB: Native KMS check
-            KMS->>KMS: Check owner / HSM admin / explicit grant
-        end
-        alt Native KMS allows
-            KMS->>DB: Execute KMIP operation
-            KMS-->>Client: KMIP response (success)
-        else Native KMS denies
-            KMS-->>Client: Error: Access Denied
-        end
-    end
-```
+![Mode 3 request: OPA decides, then the native KMS check for HSM-backed objects](diagrams/mode3_request-flow.svg)
 
 Native Crypto Officers acting on a non-HSM object skip the OPA step and go straight to the native
 KMS check, as the decision flowchart below shows.
@@ -158,18 +89,7 @@ KMS check, as the decision flowchart below shows.
 
 ## Decision flowchart
 
-```mermaid
-flowchart TD
-    Start([KMIP request arrives]) --> CO{"Native Crypto Officer<br/>on a non-HSM object?"}
-    CO -->|Yes| KMS{"Native KMS<br/>check allows?"}
-    CO -->|No| OPA{"OPA allows?"}
-    OPA -->|"No, error or timeout"| Deny([Denied])
-    OPA -->|Yes| HSM{"HSM-backed<br/>object?"}
-    HSM -->|No| Allow([Granted])
-    HSM -->|Yes| KMS
-    KMS -->|No| Deny
-    KMS -->|Yes| Allow
-```
+![Mode 3 decision: Crypto Officers skip OPA, HSM-backed objects need both checks](diagrams/mode3_decision.svg)
 
 ### OPA evaluation
 

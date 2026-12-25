@@ -1,7 +1,7 @@
 ---
 name: "MISE Task Conventions"
 description: "Best practices for writing MISE task scripts and shell libraries in the Eviden KMS project"
-applyTo: ".mise/**, scripts/**, .github/reusable_scripts/**"
+applyTo: ".mise/**, .github/reusable_scripts/**"
 ---
 
 # MISE task and library conventions
@@ -126,34 +126,16 @@ Never assume `common.sh` is already loaded; always guard the source.
 
 ## Available shared libraries — reuse before writing new code
 
-| Library | What it provides |
-|---|---|
-| `.mise/lib/common.sh` | Colors, `print_*`, `kms_init_env`, `require_cmd`, `has_cmd`, `has_env_vars`, `docker_ready`, `get_repo_root`, `setup_test_logging`, `run_isolated`, `ensure_pnpm`, `wait_for_port`, `compute_sha256`, `build_test_deps`, `run_db_tests`, `setup_db_env`, `check_and_test_db`, `kms_wait_ready`, `pkcs11_check_warnings` |
-| `.mise/lib/kms_build.sh` | `kms_build_server`, `kms_build_cli`, `kms_build_all`, `get_kms_bin`, `get_ckms_bin`, `get_cargo_target_dir` |
-| `.mise/lib/kms_server.sh` | `kms_write_config` (**legacy**: no new callers, rule 4.20; see `test-configs.instructions.md`), `kms_start`, `kms_start_from_bin`, `kms_stop`, `kms_write_ckms_conf` + globals `KMS_PID`, `KMS_URL`, `KMS_PORT` |
-| `.mise/lib/pkcs11_helpers.sh` | PKCS#11 slot and object helpers |
-| `.mise/lib/nix_helpers.sh` | Nix shell invocation, hash lookup |
-| `.mise/lib/common.sh` (`skip_test`, `run_test_leaves`) | Test leaves: `skip_test "<reason>"` exits 77 (SKIP); a group `_default` runs its adjacent leaves with `run_test_leaves`: see § Test leaves |
-| `.mise/lib/package_build.sh` | Deb/RPM build helpers |
-| `.mise/lib/package_smoke.sh` | Smoke-test helpers for packages |
-| `.mise/lib/spire_test.sh` | SPIRE suite helpers: `spire_listener_pids`, `spire_port_listening`, `spire_wait_port_closed`, `spire_stop_port`, `spire_reset_state`, `spire_ensure_certs`, `spire_build_auth_verifier` |
-| `.mise/lib/softhsm2.sh` | SoftHSM2 token init/teardown |
-| `.mise/lib/k8s.sh` | Kubernetes helpers (helm, kubectl) |
-| `.mise/lib/bench_helpers.sh` | Benchmark setup helpers |
-| `.mise/lib/test_slots.sh` | Dynamic port-slot allocation |
-| `.mise/lib/audit_e2e.sh` | Shared ckms/audit E2E helpers: `audit_ckms(_json/_fail)`, `audit_exercise_kmip_ops`, `audit_assert_events_jsonl` |
-
-**Always check these libraries first.** Do not re-implement `wait_for_port`, TCP probing,
-free-port allocation, or SHA-256 computation — all three already exist.
+Check what the nearest related task sources, then search [.mise/lib/](../../.mise/lib/) before writing a helper. Reuse the existing port-wait (`wait_for_port`, `kms_wait_ready`), port-allocation (`kms_pick_free_port`), SHA-256, TOML override (`set_toml_value`), JSON extraction (`json_field`), regex assertion (`assert_contains`), pnpm (`run_pnpm`), HTTP (`kmip_post`, `kv_status` in [.mise/lib/kms_server.sh](../../.mise/lib/kms_server.sh)), PKCS#11 (`create_rsa_keypair` in [.mise/lib/pkcs11_helpers.sh](../../.mise/lib/pkcs11_helpers.sh)), and `ckms` ([.mise/lib/ckms.sh](../../.mise/lib/ckms.sh): `ckms`, `ckms_run`, `ckms_json`, `ckms_run_fail`, `extract_uid`) helpers. Do not add callers of the legacy `kms_write_config`; use a complete fixture per [rule 4.20](test-configs.instructions.md).
 
 ## Test leaves — `skip_test`, `run_test_leaves`
 
-Every runnable test task lives in `.mise/tasks/test/<group>/<name>` (`db`, `hsm`, `pkcs11`, `interop`, `pki`, `obs`, `ui`, `cloud`, `k8s`, `pkg`; `spire/_default` is the single `spire` leaf). It checks its own prerequisites and calls `skip_test "<reason>"` (exit 77) when it cannot run here.
+Every runnable test task lives in `.mise/tasks/test/<group>/<name>` (`db`, `hsm`, `pkcs11`, `interop`, `pki`, `obs`, `ui`, `cloud`, `k8s`, `pkg`, `spire`; `spire/_default` is a test itself, not a `run_test_leaves` list). It checks its own prerequisites and calls `skip_test "<reason>"` (exit 77) when it cannot run here.
 
 - Prologue, in order: `source common.sh`, `source nix_helpers.sh` (only with `ensure_nix_shell` or `WITH_*`), `kms_init_env "${usage_variant:-<default>}" "${usage_link:-static}"`, `setup_test_logging`, `REPO_ROOT=` (only if used), gates (variant, OS, profile, env, local probes inside `if [ "${CI:-}" != true ]`, apt), `export WITH_*` + `ensure_nix_shell`, `docker compose up -d` (skip on failure). Snippets are listed in `.mise/tasks/test/README.md` § 1.
 - An upstream leaf (repository secrets) calls `print_error` before `skip_test` when `CI=true` and a secret is unset, so a green upstream CI leg proves it ran.
 - Never hand-roll a test aggregator: a group's `_default` is `run_test_leaves "$(dirname "$0")" <leaf>...`; add the new leaf to that list.
-- To run a leaf in CI, add its id to a leg of `.github/workflows/test_all.yml` (the leaf must declare `-v --variant`).
+- To run a leaf in CI, add it to its group's `_default` (the leaf must declare `-v --variant`); `.github/ci-paths.toml` decides which pull requests run the group.
 
 ## Aggregator tasks — collect failures, report at the end
 
@@ -221,15 +203,17 @@ Use the default ports from `common.sh` slot variables (`KMS_SLOT_POSTGRES_PORT`,
 
 Always use `kms_server.sh` helpers; never inline server startup:
 
-`kms_start_from_bin` reads `KMS_PORT`, `KMS_URL`, `KMS_LOG_FILE` — set them before calling (as `kms_write_config` does):
+`kms_start_from_bin` reads `KMS_PORT`, `KMS_URL`, `KMS_LOG_FILE`; set them before calling:
 
 ```bash
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
 
 KMS_PORT="$(kms_pick_free_port)"
 WORK_DIR="$(mktemp -d)"
-cp "${MISE_CONFIG_ROOT}/test_data/configs/server/auth/plain.toml" "${WORK_DIR}/kms.toml"
-KMS_URL="https://127.0.0.1:${KMS_PORT}"
+trap 'kms_stop; rm -rf -- "${WORK_DIR:?}"' EXIT
+cp "${MISE_CONFIG_ROOT}/test_configs/server/auth/plain.toml" "${WORK_DIR}/kms.toml"
+set_toml_value "${WORK_DIR}/kms.toml" port "${KMS_PORT}"
+KMS_URL="http://127.0.0.1:${KMS_PORT}"
 KMS_LOG_FILE="${WORK_DIR}/kms.log"
 kms_start_from_bin "$(get_kms_bin)" --config "${WORK_DIR}/kms.toml"
 # server PID is in $KMS_PID
@@ -288,6 +272,35 @@ Using `exec` is cleaner than `bash … && exit $?` and preserves the exit code.
 - Use `:=` to set-and-export defaults: `": ${REDIS_HOST:=127.0.0.1}"`.
 - Never `eval`; never construct commands via string concatenation.
 
+## Docker images and compose profiles in scripts
+
+Third-party images are defined only in the root `docker-compose.yml` (see `docker.instructions.md` § Third-party
+image catalog). In a task or script:
+
+- Prefer a profile in the root `docker-compose.yml` (`monitoring-test`, `siem-rsyslog`, `audit-opensearch`,
+  `audit-splunk`, `secret-vault`, …) over hand-written `docker run` whenever the container only talks to sibling
+  containers or exposes ports to the host. Isolate parallel runs with `COMPOSE_PROJECT_NAME=kms-<test>-$$`,
+  ephemeral `127.0.0.1::<port>` bindings (`docker compose port <svc> <port>`), `up -d --wait <service...>`
+  (naming the services so unprofiled DB services are not started), `logs` on failure, and
+  `down -v --remove-orphans` in the EXIT trap. Keep `docker run` only for one-shot tools and
+  containers that must call back into a host-bound loopback KMS (or Filebeat targeting host Elasticsearch).
+- For `docker run` or heredoc consumers, look the image up with `compose_image <service>` and assign it to a
+  variable **before** use: `IMAGE="$(compose_image openbao)"`, then `docker run … "${IMAGE}"` or
+  `image: ${IMAGE}` in a heredoc. A plain assignment stops the script under `set -e` if the lookup fails;
+  `$(compose_image …)` inline in a command argument or heredoc does not (the image would be empty). Look it
+  up once, not inside a retry loop.
+- Keep an existing override variable by writing `X="${X:-$(compose_image svc)}"`.
+- Source `.mise/lib/common.sh` before the first `compose_image` call, and call it after the script's Docker
+  check. In a sourced library, resolve the image inside the function that needs it, not at load time.
+- A new image-only service goes in the `images` profile of the root `docker-compose.yml`; never hardcode a
+  `repo/name:tag` in `.mise/**`.
+- `.mise/scripts/docker-compose.yml` hardcodes its third-party images (`image: postgres:18`); keep them equal to
+  the root `docker-compose.yml` when you bump one. `saml_sso/docker-compose.yml` takes images from variables,
+  which the script that drives it sets from `compose_image`.
+- Not covered by the rule, leave them as they are: the KMS's own images (`DOCKER_IMAGE_NAME`, `${IMAGE_REF}`,
+  `local/*:e2e`, `ghcr.io/cosmian/kms-fips:${image_version}`), images derived from a pinned version
+  (`rust:${RUST_VERSION}-bookworm`, `alpine:${ALPINE_TAG}`), Dockerfile `FROM` lines, and GitHub workflows.
+
 ## Naming conventions
 
 | Scope                        | Convention                         | Example                                   |
@@ -315,3 +328,7 @@ Using `exec` is cleaner than `bash … && exit $?` and preserves the exit code.
 4. End with `print_success "…"` on the happy path.
 5. For a test, create it under `.mise/tasks/test/<group>/`, start with the leaf prologue and list it in the group `_default` (see § Test leaves).
 6. If a non-test task orchestrates sub-tasks, use the `run_step` aggregator pattern.
+
+## Benchmark regression threshold
+
+`bench:compare` flags a regression at 5% (`.github/workflows/perf-benchmark.yml`, `.mise/tasks/bench/README.md`). That value is a project decision: never raise it, give Criterion its own looser threshold, exclude benchmarks or widen the noise rule to turn a run green. A flagged benchmark is reported and investigated, not silenced.

@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="312" viewBox="0 0 820 312" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Object owner grants access rights that the KMS checks on each operation</title>
+  <desc id="d">The object owner grants, revokes and lists access rights with ckms access commands or the REST access endpoints. The KMS keeps the owner of each object and the operations granted to each user, and checks them when another user calls a KMIP operation on the object.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="16" y="60" width="220" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="16" y="200" width="220" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="304" y="52" width="266" height="141" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="304" y="212" width="266" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="620" y="100" width="170" height="80" rx="10"/>
+    </clipPath>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="284" y="16" width="520" height="280" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="296" y="36" fill="#f14611">EVIDEN KMS (AUTHENTICATION ENABLED)</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M236 108L304 108" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M236 240L304 240" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M570 140L620 140" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M570 252L697 252Q705 252 705 244L705 180" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="60" width="220" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="60" width="220" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="30" y="75" width="20" height="20"/>
+    <text class="t" x="58" y="90">Object owner</text>
+    <text class="s" x="30" y="112">ckms access grant, revoke,</text>
+    <text class="s" x="30" y="128">list, owned (or REST)</text>
+    <rect x="16" y="200" width="220" height="80" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="200" width="220" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-user" x="30" y="215" width="20" height="20"/>
+    <text class="t" x="58" y="230">Other user (grantee)</text>
+    <text class="s" x="30" y="252">ckms access obtained</text>
+    <text class="s" x="30" y="268">calls a KMIP operation</text>
+    <rect x="304" y="52" width="266" height="141" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="304" y="52" width="266" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="318" y="67" width="20" height="20"/>
+    <text class="t" x="346" y="82">Access endpoints</text>
+    <text class="s" x="318" y="108">POST /access/grant, /access/revoke</text>
+    <text class="s" x="318" y="128">GET /access/list/{object_unique_id}</text>
+    <text class="s" x="318" y="148">GET /access/owned</text>
+    <text class="s" x="318" y="168">GET /access/obtained</text>
+    <rect x="304" y="212" width="266" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="304" y="212" width="266" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-kms" x="318" y="227" width="20" height="20"/>
+    <text class="t" x="346" y="242">KMIP operations</text>
+    <text class="s" x="318" y="264">get, export, encrypt, decrypt,</text>
+    <text class="s" x="318" y="280">import, revoke, destroy</text>
+    <rect x="620" y="100" width="170" height="80" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="620" y="100" width="170" height="4" fill="#2b8a94" clip-path="url(#c5)"/>
+    <use href="#i-db" x="634" y="115" width="20" height="20"/>
+    <text class="t" x="662" y="130">Access rights</text>
+    <text class="s" x="634" y="152">owner of each object</text>
+    <text class="s" x="634" y="168">operations per user</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="587.6" y="240" width="99" height="24" rx="9"/>
+    <text class="lbl" x="637" y="255" text-anchor="middle" fill="#1a1a1a">checks right</text>
+  </g>
+</svg>

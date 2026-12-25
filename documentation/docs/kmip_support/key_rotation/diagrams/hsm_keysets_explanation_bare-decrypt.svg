@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="556" viewBox="0 0 820 556" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Decrypt by bare keyset name: generations tried newest first</title>
+  <desc id="d">The client decrypts with a bare keyset name. The KMS scans the HSM slot to find the generations, tries the newest first, gets a failure that detects the wrong key, then tries the previous generation and returns the first result that does not fail. Modes that cannot detect a wrong key are refused.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .bad{fill:#cf222e}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="30" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="340" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="640" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="110" y1="68" x2="110" y2="532"/>
+    <line class="life" x1="420" y1="68" x2="420" y2="532"/>
+    <line class="life" x1="720" y1="68" x2="720" y2="532"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M110 120L415 120" marker-end="url(#ah)"/>
+    <path class="edge" d="M425 164L715 164" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M715 208L425 208" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M425 252L715 252" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M715 296L425 296" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M425 340L715 340" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M715 384L425 384" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M415 428L115 428" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="30" y="16" width="160" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="30" y="16" width="160" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="44" y="32" width="20" height="20"/>
+    <text class="t" x="72" y="46">Client</text>
+    <rect x="340" y="16" width="160" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="340" y="16" width="160" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="354" y="32" width="20" height="20"/>
+    <text class="t" x="382" y="46">Eviden KMS</text>
+    <rect x="640" y="16" width="160" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="640" y="16" width="160" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="654" y="32" width="20" height="20"/>
+    <text class="t" x="682" y="46">HSM</text>
+    <rect x="415" y="112" width="10" height="316" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="715" y="156" width="10" height="52" fill="#eceff1" stroke="#37474f" stroke-width="1.2"/>
+    <rect x="715" y="244" width="10" height="52" fill="#eceff1" stroke="#37474f" stroke-width="1.2"/>
+    <rect x="715" y="332" width="10" height="52" fill="#eceff1" stroke="#37474f" stroke-width="1.2"/>
+    <rect x="70" y="448" width="690" height="64" rx="6" class="note" stroke-width="1.2"/>
+    <text class="s" x="415.0" y="468" text-anchor="middle">Wrong key detected: GCM, GCM-SIV, CCM, AEAD, NIST key wrap</text>
+    <text class="s" x="415.0" y="484" text-anchor="middle">CTR, CBC with PKCS#5 padding, RSA PKCS#1 v1.5 may return garbage:</text>
+    <text class="s" x="415.0" y="500" text-anchor="middle">the request is refused and the generation must be named</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="265" y="96" text-anchor="middle">Decrypt with a bare</text>
+    <text class="lbl" x="265" y="112" text-anchor="middle">keyset name</text>
+    <circle cx="88" cy="120" r="10" fill="#f14611"/>
+    <text class="num" x="88" y="124" text-anchor="middle">1</text>
+    <text class="lbl" x="570" y="156" text-anchor="middle">Scan the slot: find the generations</text>
+    <circle cx="403" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="403" y="168" text-anchor="middle">2</text>
+    <text class="lbl" x="570" y="200" text-anchor="middle">Keyset generations</text>
+    <circle cx="737" cy="208" r="10" fill="#f14611"/>
+    <text class="num" x="737" y="212" text-anchor="middle">3</text>
+    <text class="lbl" x="570" y="244" text-anchor="middle">Decrypt with the newest generation</text>
+    <circle cx="403" cy="252" r="10" fill="#f14611"/>
+    <text class="num" x="403" y="256" text-anchor="middle">4</text>
+    <text class="lbl bad" x="570" y="288" text-anchor="middle">Fails: wrong key detected</text>
+    <circle cx="737" cy="296" r="10" fill="#f14611"/>
+    <text class="num" x="737" y="300" text-anchor="middle">5</text>
+    <text class="lbl" x="570" y="332" text-anchor="middle">Decrypt with the previous generation</text>
+    <circle cx="403" cy="340" r="10" fill="#f14611"/>
+    <text class="num" x="403" y="344" text-anchor="middle">6</text>
+    <text class="lbl" x="570" y="376" text-anchor="middle">Plaintext: first result that does not fail</text>
+    <circle cx="737" cy="384" r="10" fill="#f14611"/>
+    <text class="num" x="737" y="388" text-anchor="middle">7</text>
+    <text class="lbl" x="265" y="420" text-anchor="middle">Plaintext</text>
+    <circle cx="437" cy="428" r="10" fill="#f14611"/>
+    <text class="num" x="437" y="432" text-anchor="middle">8</text>
+  </g>
+</svg>

@@ -10,7 +10,8 @@ User=root
 ExecStart=/usr/local/bin/kubernetes-kms-plugin --config /etc/kubernetes-kms-plugin/config.yaml
 Restart=on-failure
 RestartSec=5s
-StandardOutput=journal+console
+StandardOutput=journal
+StandardError=journal
 
 # Runtime directory for the gRPC Unix socket.
 # RuntimeDirectoryPreserve=yes is critical: the kube-apiserver mounts this
@@ -47,9 +48,8 @@ DevicePolicy=closed
 RestrictNamespaces=yes
 PrivateUsers=no
 
-# Hardening: Capability restrictions (plugin only needs outbound TCP/TLS to KMS
-# and a Unix socket — no need to bind privileged ports)
-CapabilityBoundingSet=
+# Hardening: CAP_CHOWN is only needed to assign the configured socket group.
+CapabilityBoundingSet=CAP_CHOWN
 CapabilityBoundingSet=~CAP_SYS_ADMIN
 CapabilityBoundingSet=~CAP_SYS_PTRACE
 CapabilityBoundingSet=~CAP_SYS_RAWIO

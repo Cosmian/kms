@@ -5,7 +5,12 @@ use cosmian_kms_server_database::reexport::{
         kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             KmipOperation,
-            extra::VENDOR_ID_COSMIAN,
+            extra::{
+                VENDOR_ID_COSMIAN,
+                tagging::{
+                    SYSTEM_TAG_OPAQUE_OBJECT, SYSTEM_TAG_SECRET_DATA, SYSTEM_TAG_SYMMETRIC_KEY,
+                },
+            },
             kmip_attributes::Attributes,
             kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
             kmip_objects::{Object, ObjectType, SymmetricKey},
@@ -27,7 +32,11 @@ use super::create_split_key::{
     CRYPTO_OFFICER_CEREMONY_ATTR, extract_key_bytes_ref, requested_share_attributes,
 };
 use crate::{
-    core::{KMS, retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle},
+    core::{
+        KMS, operations::disable_key::ensure_enabled,
+        retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
+        wrapping::wrap_and_cache,
+    },
     error::KmsError,
     kms_bail,
     middlewares::UserId,
@@ -51,6 +60,8 @@ pub(crate) struct ReconstructedShares {
     pub cryptographic_algorithm: Option<CryptographicAlgorithm>,
     pub cryptographic_length: Option<i32>,
     pub split_key_method: SplitKeyMethod,
+    /// Source key UID when no object holds it (ceremony joins reuse it).
+    pub free_source_uid: Option<String>,
 }
 
 /// Retrieve all share objects, validate consistency, and XOR-reconstruct the secret.
@@ -154,7 +165,7 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
     }
 
     // Reject cross-key mixing: all shares must originate from the same source key.
-    {
+    let free_source_uid = {
         let sources: Vec<Option<String>> = owms
             .iter()
             .map(|owm| {
@@ -170,13 +181,23 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
             })
             .collect();
         let first_source = sources.first().and_then(Option::as_ref);
-        if first_source.is_none() || !sources.iter().all(|s| s.as_ref() == first_source) {
+        let Some(source) =
+            first_source.filter(|_| sources.iter().all(|s| s.as_ref() == first_source))
+        else {
             kms_bail!(KmsError::InvalidRequest(format!(
                 "shares do not all belong to the same original key. \
                  Cross-key mixing is not allowed. Sources found: {sources:?}"
             )));
+        };
+        // Rebuilding a disabled key from its shares would bypass the kill-switch.
+        match kms.database.retrieve_object_arc(source).await? {
+            Some(source_owm) => {
+                ensure_enabled(&source_owm)?;
+                None
+            }
+            None => Some(source.clone()),
         }
-    }
+    };
 
     // Extract raw share bytes and XOR-reconstruct the secret.
     // If a share carries the `x-cosmian-share-wrapping-key` vendor attribute,
@@ -184,7 +205,9 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
     // the DB and unwrap before feeding the plaintext bytes into the XOR reconstruction.
     let mut raw_shares: Vec<Zeroizing<Vec<u8>>> = Vec::with_capacity(owms.len());
     for owm in &owms {
-        if let Object::SplitKey(sk) = owm.object() {
+        // Shares are stored wrapped by the server key encryption key when one is configured.
+        let share_object = kms.get_unwrapped(owm.id(), owm.object(), user).await?;
+        if let Object::SplitKey(sk) = &share_object {
             let stored_bytes = extract_share_bytes(&sk.key_block)?;
 
             // Check for an AES-KW wrapping key UID stamped by CreateSplitKey.
@@ -211,7 +234,11 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
                                  wrapped shares."
                             ))
                         })?;
-                    let wkb = extract_key_bytes_ref(wrap_owm.object())?;
+                    ensure_enabled(&wrap_owm)?;
+                    let wrap_object = kms
+                        .get_unwrapped(wrap_owm.id(), wrap_owm.object(), user)
+                        .await?;
+                    let wkb = extract_key_bytes_ref(&wrap_object)?;
                     cosmian_kms_crypto::crypto::symmetric::rfc5649::rfc5649_unwrap(
                         &stored_bytes,
                         wkb,
@@ -262,6 +289,7 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
         cryptographic_algorithm,
         cryptographic_length,
         split_key_method: method,
+        free_source_uid,
     })
 }
 
@@ -269,6 +297,9 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
 ///
 /// Reconstructs a key from all n split-key share objects (XOR n-of-n) and **always**
 /// stores the result as a new Managed Cryptographic Object owned by the requesting user.
+/// A ceremony join stores it under the source key UID when no object holds that UID
+/// (the first join after the split), and under a fresh UUID otherwise; generic joins
+/// always use a fresh UUID.
 ///
 /// When all shares carry the `x-cosmian-crypto-officer-ceremony` vendor attribute
 /// **and** `crypto_officer_require_ceremony = true`, the operation additionally
@@ -284,6 +315,9 @@ pub(crate) async fn join_split_key(
     user: &UserId,
 ) -> KResult<JoinSplitKeyResponse> {
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
+    if let Some(attrs) = &request.attributes {
+        super::attributes::policy::check_attributes_rotate_name_type("JoinSplitKey", attrs)?;
+    }
 
     // Resolve share UIDs from the request
     let mut share_uids: Vec<String> = Vec::with_capacity(request.unique_identifier.len());
@@ -340,23 +374,23 @@ pub(crate) async fn join_split_key(
         }
     }
 
-    // Build the reconstructed key object.
-    // For ceremony splits, the source key was destroyed after splitting — so we can
-    // safely reuse its UID by stripping the `#<part>` suffix from the first share UID
-    // (e.g. "ceremony-key#1" → "ceremony-key").
-    // For generic splits the source key is still alive; using the same UID would cause
-    // a "key already exists" error. In that case a fresh UUID is generated.
-    let reconstructed_uid = if reconstructed.all_ceremony_tagged {
-        share_uids
-            .first()
-            .and_then(|first| first.rfind('#').map(|pos| first[..pos].to_owned()))
-            .unwrap_or_else(|| Uuid::new_v4().to_string())
-    } else {
-        Uuid::new_v4().to_string()
+    // The ceremony activation below is leader-only: refuse before storing (and replicating) the
+    // reconstructed key instead of relying on the compensating delete.
+    if reconstructed.all_ceremony_tagged && kms.params.crypto_officer.require_ceremony {
+        crate::core::require_leader_region(kms, "JoinSplitKey ceremony reconstruction")?;
+    }
+
+    // Ceremony splits purge the source key, but an earlier join (live or destroyed, possibly
+    // replicated) can hold its UID: reuse it only when free. Generic splits get a fresh UUID.
+    // shortcut: lookup-then-insert race returns Object_Already_Exists; retry succeeds, add
+    // insert-retry if seen in practice.
+    let reconstructed_uid = match reconstructed.free_source_uid {
+        Some(uid) if reconstructed.all_ceremony_tagged => uid,
+        _ => Uuid::new_v4().to_string(),
     };
     let now = time::OffsetDateTime::now_utc();
 
-    let (reconstructed_object, mut reconstructed_attrs) = build_reconstructed_object(
+    let (mut reconstructed_object, mut reconstructed_attrs) = build_reconstructed_object(
         &request,
         reconstructed.secret,
         reconstructed.cryptographic_algorithm,
@@ -377,15 +411,39 @@ pub(crate) async fn join_split_key(
         }
     }
     reconstructed_attrs.merge(&requested_attrs, false);
+    reconstructed_attrs.reset_usage_limits_count();
     kms.constraints
         .check(reconstructed_object.object_type(), &reconstructed_attrs)?;
 
-    // Store the reconstructed key
+    // Store the reconstructed key with protected system markers + legacy alias.
     let mut tags: HashSet<String> = requested_tags;
+    tags.insert("_reconstructed_split_key".to_owned());
     tags.insert("reconstructed-split-key".to_owned());
+    match reconstructed_object.object_type() {
+        ObjectType::SymmetricKey => {
+            tags.insert(SYSTEM_TAG_SYMMETRIC_KEY.to_owned());
+        }
+        ObjectType::SecretData => {
+            tags.insert(SYSTEM_TAG_SECRET_DATA.to_owned());
+        }
+        ObjectType::OpaqueObject => {
+            tags.insert(SYSTEM_TAG_OPAQUE_OBJECT.to_owned());
+        }
+        _ => {}
+    }
 
     // Session ID for audit-log correlation of this JoinSplitKey invocation.
     let join_session_id = Uuid::new_v4();
+
+    // Apply the server key encryption key (and any requested wrapping) before storage.
+    Box::pin(wrap_and_cache(
+        kms,
+        user,
+        &UniqueIdentifier::TextString(reconstructed_uid.clone()),
+        &mut reconstructed_object,
+    ))
+    .await?;
+    reconstructed_object.copy_wrapping_key_link_to(&mut reconstructed_attrs);
 
     kms.database
         .create(
@@ -500,6 +558,7 @@ pub(crate) async fn perform_crypto_officer_ceremony_activation(
     share_ids: &[String],
     user: &UserId,
 ) -> KResult<()> {
+    crate::core::require_leader_region(kms, "Crypto Officer ceremony activation")?;
     let co_cfg = &kms.params.crypto_officer;
 
     if co_cfg.users.is_empty() {
@@ -590,7 +649,7 @@ fn build_reconstructed_object(
         key_format_type: KeyFormatType::Opaque,
         key_compression_type: None,
         key_value: Some(KeyValue::Structure {
-            key_material: KeyMaterial::ByteString(secret),
+            key_material: KeyMaterial::ByteString(secret.into()),
             attributes: None,
         }),
         cryptographic_algorithm: effective_algo,
@@ -631,7 +690,6 @@ mod tests {
         kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
         kmip_types::{CryptographicAlgorithm, KeyFormatType},
     };
-    use zeroize::Zeroizing;
 
     use super::*;
 
@@ -640,7 +698,7 @@ mod tests {
             key_format_type: KeyFormatType::Opaque,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::new(raw)),
+                key_material: KeyMaterial::ByteString(raw.into()),
                 attributes: None,
             }),
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
@@ -676,7 +734,7 @@ mod tests {
         let kb = KeyBlock {
             key_format_type: KeyFormatType::Opaque,
             key_compression_type: None,
-            key_value: Some(KeyValue::ByteString(Zeroizing::new(vec![0_u8; 8]))),
+            key_value: Some(KeyValue::ByteString(vec![0_u8; 8].into())),
             cryptographic_algorithm: None,
             cryptographic_length: None,
             key_wrapping_data: None,

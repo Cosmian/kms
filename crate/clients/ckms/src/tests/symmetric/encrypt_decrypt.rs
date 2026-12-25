@@ -17,6 +17,7 @@ use crate::{
     config::CKMS_CONF_ENV,
     error::{CosmianError, result::CosmianResult},
     tests::{
+        shared::revoke,
         symmetric::create_key::create_symmetric_key,
         utils::{ckms_bin, owner_config, recover_cmd_logs},
     },
@@ -178,6 +179,43 @@ pub(crate) fn run_encrypt_decrypt_test(
     Ok(())
 }
 
+/// A decrypted file is readable by its owner only.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_decrypted_file_is_owner_only() -> CosmianResult<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let ctx = start_default_test_kms_server().await;
+    let owner_client_conf_path = owner_config(ctx);
+    let dek = create_symmetric_key(
+        &owner_client_conf_path,
+        &["--algorithm", "aes", "--number-of-bits", "256"],
+    )?;
+    let tmp_dir = TempDir::new()?;
+    let enc = tmp_dir.path().join("plain.enc");
+    let plain = tmp_dir.path().join("plain.txt");
+    encrypt(
+        &owner_client_conf_path,
+        "../../../test_data/plain.txt",
+        &dek,
+        DataEncryptionAlgorithm::AesGcm,
+        None,
+        Some(enc.to_str().unwrap()),
+        None,
+    )?;
+    decrypt(
+        &owner_client_conf_path,
+        enc.to_str().unwrap(),
+        &dek,
+        DataEncryptionAlgorithm::AesGcm,
+        None,
+        Some(plain.to_str().unwrap()),
+        None,
+    )?;
+    assert_eq!(fs::metadata(&plain)?.permissions().mode() & 0o777, 0o600);
+    Ok(())
+}
+
 #[tokio::test]
 async fn test_aes_gcm_server_side() -> CosmianResult<()> {
     let ctx = start_default_test_kms_server().await;
@@ -213,6 +251,7 @@ async fn test_aes_cbc_server_side() -> CosmianResult<()> {
     )
 }
 
+#[cfg(feature = "non-fips")]
 #[tokio::test]
 async fn test_aes_xts_server_side() -> CosmianResult<()> {
     let ctx = start_default_test_kms_server().await;
@@ -333,6 +372,53 @@ async fn test_encrypt_decrypt_with_tags() -> CosmianResult<()> {
     Ok(())
 }
 
+/// KMIP 2.1 §4.57: hybrid encryption wraps a new DEK with the KEK, which a revoked
+/// (Deactivated) KEK must not do; it still decapsulates what it encrypted before.
+#[tokio::test]
+async fn test_hybrid_encryption_refuses_a_revoked_kek() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let owner_client_conf_path = owner_config(ctx);
+    let tmp_dir = TempDir::new()?;
+    let input_file = "../../../test_data/plain.txt";
+    let encrypted_file = tmp_dir.path().join("plain.enc");
+    let encrypted_file = encrypted_file.to_str().unwrap();
+    let recovered_file = tmp_dir.path().join("plain.txt");
+
+    let kek = create_symmetric_key(
+        &owner_client_conf_path,
+        &["--algorithm", "aes", "--number-of-bits", "256"],
+    )?;
+    let encrypt_with_kek = |output_file: &str| {
+        encrypt(
+            &owner_client_conf_path,
+            input_file,
+            &kek,
+            DataEncryptionAlgorithm::AesGcm,
+            Some(KeyEncryptionAlgorithm::AesGcm),
+            Some(output_file),
+            None,
+        )
+    };
+    encrypt_with_kek(encrypted_file)?;
+
+    revoke(&owner_client_conf_path, SUB_COMMAND, &kek, "test")?;
+    decrypt(
+        &owner_client_conf_path,
+        encrypted_file,
+        &kek,
+        DataEncryptionAlgorithm::AesGcm,
+        Some(KeyEncryptionAlgorithm::AesGcm),
+        Some(recovered_file.to_str().unwrap()),
+        None,
+    )?;
+    assert_eq!(fs::read(&recovered_file)?, fs::read(input_file)?);
+
+    let err = encrypt_with_kek(tmp_dir.path().join("again.enc").to_str().unwrap()).unwrap_err();
+    assert!(err.to_string().contains("Deactivated"), "{err}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn test_aes_gcm_aes_gcm_client_side() -> CosmianResult<()> {
     let ctx = start_default_test_kms_server().await;
@@ -353,6 +439,7 @@ async fn test_aes_gcm_aes_gcm_client_side() -> CosmianResult<()> {
     )
 }
 
+#[cfg(feature = "non-fips")]
 #[tokio::test]
 async fn test_aes_gcm_aes_xts_client_side() -> CosmianResult<()> {
     let ctx = start_default_test_kms_server().await;
@@ -439,7 +526,8 @@ async fn test_client_side_encryption_with_buffer() -> CosmianResult<()> {
     for size in [0, 1, 16, 64, 256, 1024, 4096, 16384] {
         let plaintext: Vec<u8> = vec![0; size];
         for dea in DataEncryptionAlgorithm::iter() {
-            if dea == DataEncryptionAlgorithm::AesXts {
+            // XTS has no client-side flow (and is not in the FIPS build)
+            if dea.to_string() == "aes-xts" {
                 continue;
             }
             let ciphertext = EncryptAction::default().client_side_encrypt_with_buffer(

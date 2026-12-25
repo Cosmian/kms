@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="620" viewBox="0 0 820 620" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">EST enrollment and renewal between a device and the KMS</title>
+  <desc id="d">The device gets the CA chain and the CSR attributes, then posts a simpleenroll with its CSR and a TLS client certificate or HTTP Basic credentials. The KMS applies the template checks, signs with the CA key and returns the device certificate. Before expiry the device posts a simplereenroll with a new CSR over mutual TLS; the KMS checks the same Subject and SAN and that the certificate is Active, and returns the renewed certificate.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="140" y1="68" x2="140" y2="596"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="596"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 96L680 96" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 140L140 140" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 184L680 184" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 228L140 228" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 288L680 288" marker-end="url(#ah)"/>
+    <path class="edge" d="M680 332L708 332Q716 332 716 340L716 346Q716 354 708 354L682 354" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 376L140 376" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 472L680 472" marker-end="url(#ah)"/>
+    <path class="edge" d="M680 516L708 516Q716 516 716 524L716 530Q716 538 708 538L682 538" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 560L140 560" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="120" y="408" width="580" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="103" y="34" width="20" height="20"/>
+    <text class="t" x="131" y="49">Device</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="639" y="34" width="20" height="20"/>
+    <text class="t" x="667" y="49">KMS EST</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="410.0" y="88" text-anchor="middle">GET cacerts</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
+    <text class="lbl" x="410.0" y="132" text-anchor="middle">CA chain</text>
+    <circle cx="702" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="144" text-anchor="middle">2</text>
+    <text class="lbl" x="410.0" y="176" text-anchor="middle">GET csrattrs</text>
+    <circle cx="118" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="188" text-anchor="middle">3</text>
+    <text class="lbl" x="410.0" y="220" text-anchor="middle">CSR attributes</text>
+    <circle cx="702" cy="228" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="232" text-anchor="middle">4</text>
+    <text class="lbl" x="410.0" y="264" text-anchor="middle">POST simpleenroll with CSR and</text>
+    <text class="lbl" x="410.0" y="280" text-anchor="middle">TLS client cert or Basic</text>
+    <circle cx="118" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="292" text-anchor="middle">5</text>
+    <text class="lbl" x="646" y="336" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">Template checks then sign with the CA key</text>
+    <circle cx="658" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="658" y="336" text-anchor="middle">6</text>
+    <text class="lbl" x="410.0" y="368" text-anchor="middle">Device certificate</text>
+    <circle cx="702" cy="376" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="380" text-anchor="middle">7</text>
+    <text class="nt" x="410" y="430" text-anchor="middle">Before expiry</text>
+    <text class="lbl" x="410.0" y="464" text-anchor="middle">POST simplereenroll with new CSR over mutual TLS</text>
+    <circle cx="118" cy="472" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="476" text-anchor="middle">8</text>
+    <text class="lbl" x="646" y="520" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">Same Subject and SAN, certificate Active</text>
+    <circle cx="658" cy="516" r="10" fill="#f14611"/>
+    <text class="num" x="658" y="520" text-anchor="middle">9</text>
+    <text class="lbl" x="410.0" y="552" text-anchor="middle">Renewed certificate</text>
+    <circle cx="702" cy="560" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="564" text-anchor="middle">10</text>
+  </g>
+</svg>

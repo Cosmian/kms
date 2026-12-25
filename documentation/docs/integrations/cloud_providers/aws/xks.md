@@ -1,5 +1,7 @@
 # Integration to AWS External Key Service (XKS)
 
+![AWS XKS with Eviden KMS (xksv2): AWS KMS calls a confidential KMS backed by an HSM](diagrams/xks_overview.svg)
+
 ## Background
 
 AWS XKS (External Key Store) is a feature of AWS Key Management Service (AWS KMS) that allows you to use cryptographic keys stored in an external key management system with AWS KMS.
@@ -10,8 +12,6 @@ It enables you to maintain control over your keys while leveraging AWS services 
 ## Architecture
 
 The Eviden KMS integrates to AWS XKS and proposes a novel architecture (dubbed *xksv2*) that solves the traditional XKS performance issues without compromising on security.
-
-![xksv2 architecture diagram](./xksv2.drawio.svg)
 
 The Eviden XKSv2 architecture is composed of the following components:
 
@@ -65,6 +65,8 @@ The HSM is responsible for storing the Master keys and securing the Eviden KMS k
    This signature is the trust boundary, in line with AWS's model where the AWS key policy
    and IAM are the source of truth for which principals may use the key.
 
+   ![An AWS service uses an XKS key through AWS KMS and the Eviden KMS](diagrams/xks_request-flow.svg)
+
    XKS keys are used internally through a dedicated, reserved KMS service identity, so
    **any** AWS principal whose request is correctly signed can use the key.
    You do **not** need to create or maintain a per-principal (per-ARN) permission entry on
@@ -93,12 +95,15 @@ side; it never reaches this KMS. **Lifecycle management of the external key mate
 therefore entirely your operational responsibility.**
 
 **A Crypto Officer must be designated to handle this.** Configure a real, credentialed
-identity (a TLS certificate CN or OIDC subject matching `default_username`) as a Crypto
-Officer (`crypto_officer.users` / `privileged_users`) so that a human operator can, through
-the normal `ckms` CLI or Web UI:
+identity as a Crypto Officer (`crypto_officer.users` / `privileged_users`) so that a human
+operator can, through the normal `ckms` CLI or Web UI (authenticated with the API token,
+which acts as `default_username`, the owner of every XKS key):
 
 - **List/monitor** XKS keys — `Locate` by the `aws-xks` tag, `GetAttributes`.
 - **Revoke** or **destroy** XKS keys that are no longer needed.
+
+> A TLS certificate CN, JWT subject or email equal to `default_username` is refused with
+> `401`: external identities must differ from `default_username`.
 
 **XKS keys cannot be rotated in place.** The KMS `ReKey` operation always assigns a new
 internal unique identifier, but AWS KMS always calls the XKS proxy back with the *original*

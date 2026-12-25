@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="392" viewBox="0 0 820 392" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMS pushes traces and metrics over OTLP to a collector</title>
+  <desc id="d">The Eviden KMS server pushes traces and metrics over OTLP/gRPC on port 4317 to a local or sidecar OpenTelemetry Collector. The collector forwards over TLS to the downstream backends. The collector URL is set in the logging section, with --otlp or with KMS_OTLP_URL.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="28" y="44" width="380" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="420" y="44" width="380" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="290" y="228" width="240" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="600" y="228" width="208" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="12" y="228" width="220" height="96" rx="10"/>
+    </clipPath>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="12" y="16" width="796" height="148" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="24" y="36" fill="#f14611">EVIDEN KMS SERVER</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M218 164L218 188Q218 196 226 196L402 196Q410 196 410 204L410 228" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M610 164L610 188Q610 196 602 196L410 196"/>
+    <path class="edge hot" d="M530 276L600 276" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M122 228L122 164" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="28" y="44" width="380" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="28" y="44" width="380" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="218" y="76" text-anchor="middle">Traces</text>
+    <text class="s" x="218" y="92" text-anchor="middle">server start configuration</text>
+    <text class="s" x="218" y="108" text-anchor="middle">KMIP request spans and access-rights spans</text>
+    <text class="s" x="218" y="124" text-anchor="middle">metering spans (when metering is enabled)</text>
+    <rect x="420" y="44" width="380" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="420" y="44" width="380" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <text class="t" x="610" y="68" text-anchor="middle">Metrics</text>
+    <text class="s" x="610" y="84" text-anchor="middle">pushed every 30 s</text>
+    <text class="s" x="610" y="100" text-anchor="middle">KMIP operations, users, database, HTTP,</text>
+    <text class="s" x="610" y="116" text-anchor="middle">server health, objects and keys, cluster,</text>
+    <text class="s" x="610" y="132" text-anchor="middle">cache, HSM</text>
+    <rect x="290" y="228" width="240" height="96" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="228" width="240" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-server" x="400" y="239" width="20" height="20"/>
+    <text class="t" x="410" y="277" text-anchor="middle">OpenTelemetry</text>
+    <text class="t" x="410" y="293" text-anchor="middle">Collector</text>
+    <text class="s" x="410" y="309" text-anchor="middle">local or sidecar</text>
+    <rect x="600" y="228" width="208" height="96" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="600" y="228" width="208" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <use href="#i-cloud" x="694" y="231" width="20" height="20"/>
+    <text class="t" x="704" y="269" text-anchor="middle">Downstream</text>
+    <text class="t" x="704" y="285" text-anchor="middle">backends</text>
+    <text class="s" x="704" y="301" text-anchor="middle">for example VictoriaMetrics</text>
+    <text class="s" x="704" y="317" text-anchor="middle">and Grafana</text>
+    <rect x="12" y="228" width="220" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="228" width="220" height="4" fill="#1565c0" clip-path="url(#c5)"/>
+    <use href="#i-gear" x="112" y="231" width="20" height="20"/>
+    <text class="t" x="122" y="269" text-anchor="middle">Collector URL</text>
+    <text class="s" x="122" y="285" text-anchor="middle">[logging] otlp</text>
+    <text class="s" x="122" y="301" text-anchor="middle">--otlp</text>
+    <text class="s" x="122" y="317" text-anchor="middle">KMS_OTLP_URL</text>
+    <rect x="12" y="344" width="796" height="32" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="443" y="185" width="133" height="22" rx="9"/>
+    <text class="lbl" x="510" y="200" text-anchor="middle" fill="#1a1a1a">OTLP / gRPC :4317</text>
+    <rect class="pill" x="547" y="265" width="37" height="22" rx="9"/>
+    <text class="lbl" x="565" y="280" text-anchor="middle" fill="#1a1a1a">TLS</text>
+    <rect class="pill" x="80" y="185" width="85" height="22" rx="9"/>
+    <text class="lbl" x="122" y="200" text-anchor="middle" fill="#1a1a1a">configures</text>
+    <text class="s" x="410" y="365" text-anchor="middle">No HTTP /metrics endpoint is exposed: metrics are always pushed, never scraped.</text>
+  </g>
+</svg>

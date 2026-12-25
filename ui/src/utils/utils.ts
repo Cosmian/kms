@@ -1,3 +1,5 @@
+import type { Dayjs } from "dayjs";
+
 export type AuthMethod = "None" | "JWT" | "CERT" | "AUTH_VERIFIER" | "AUTH_VERIFIER_SAML" | "SPIFFE" | undefined;
 
 /** Root of the Cosmian docs site (not the KMS-specific book — see `docsUrl`). */
@@ -11,7 +13,7 @@ export const docsUrl = (path: string, hash?: string): string =>
     `${DOCS_BASE_URL}/key_management_system/${path}.html${hash ? `#${hash}` : ""}`;
 
 /** Strip HTML tags from error responses (server may return HTML error pages). */
-const stripHtml = (text: string): string =>
+export const stripHtml = (text: string): string =>
     text
         .replace(/<[^>]*>/g, "")
         .replace(/\s+/g, " ")
@@ -30,6 +32,53 @@ export const formatFileSize = (bytes: number): string => {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+/** Even-length hex string (as enforced by the form rules) to bytes. */
+export const hexToBytes = (hex: string): Uint8Array => Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
+
+/** Extract raw signature bytes from a parsed KMIP SignResponse across wasm casing/encodings. */
+export const extractSignatureBytes = (response: unknown): Uint8Array => {
+    if (typeof response !== "object" || response === null) return new Uint8Array();
+    const respObj = response as Record<string, unknown>;
+    const sigCandidate = respObj.SignatureData ?? respObj.signature_data ?? respObj.signatureData;
+    if (sigCandidate instanceof Uint8Array) return sigCandidate;
+    if (Array.isArray(sigCandidate)) return new Uint8Array(sigCandidate as number[]);
+    if (typeof sigCandidate === "string") {
+        const base64 = sigCandidate.trim();
+        return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    }
+    return new Uint8Array();
+};
+
+/** Try to extract and decode a hex or base64 text signature; keep the original bytes on failure. */
+export const decodeUploadedSignature = (sigBuf: Uint8Array | undefined): Uint8Array | undefined => {
+    if (!sigBuf || sigBuf.byteLength === 0) return sigBuf;
+    try {
+        const text = new TextDecoder().decode(sigBuf).trim();
+        const body = text
+            .replace(/^-----.*-----$/gm, "")
+            .replace(/^[A-Za-z0-9_-]+:\s*/, "")
+            .trim();
+        const compact = body.replace(/\s+/g, "");
+        let decoded: Uint8Array | undefined;
+        // Check hex before atob(): hex chars are a subset of Base64 and would decode to wrong bytes.
+        if (/^(?:0x)?([0-9a-fA-F]{2})+$/i.test(compact)) {
+            decoded = hexToBytes(compact.replace(/^0x/i, ""));
+        } else {
+            const candidate =
+                compact.length >= 16 && compact.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(compact)
+                    ? compact
+                    : (Array.from(body.matchAll(/[A-Za-z0-9+/=]{16,}/g))
+                          .map((m) => m[0])
+                          .sort((a, b) => b.length - a.length)[0] ?? body);
+            decoded = Uint8Array.from(atob(candidate), (c) => c.charCodeAt(0));
+        }
+        if (decoded.byteLength > 0) return decoded;
+    } catch {
+        // Ignore decode issues; keep original bytes
+    }
+    return sigBuf;
 };
 
 export const fetchWhoAmI = async (serverUrl: string): Promise<{ user_id: string } | null> => {
@@ -224,11 +273,37 @@ export const postNoTTLVRequest = async (path: string, request: object, serverUrl
     return await response.json();
 };
 
-export const getNoTTLVRequest = async (path: string, serverUrl: string) => {
+export const putNoContentRequest = async (path: string, request: object, serverUrl: string) => {
+    const response = await fetch(serverUrl + path, {
+        method: "PUT",
+        credentials: "include",
+        headers: {
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(request),
+    });
+
+    if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`${response.status}: ${stripHtml(errorText)}`);
+    }
+};
+
+export const getTextRequest = async (path: string, serverUrl: string) => {
+    const response = await fetch(serverUrl + path, { method: "GET" });
+
+    if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`${response.status}: ${stripHtml(errorText)}`);
+    }
+
+    return await response.text();
+};
+
+export const getNoTTLVRequest = async (path: string, serverUrl: string, timeoutMs = 30_000) => {
     const kmsUrl = serverUrl + path;
 
     const controller = new AbortController();
-    const timeoutMs = 30_000;
     const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
 
     const response = await fetch(kmsUrl, {
@@ -248,28 +323,28 @@ export const getNoTTLVRequest = async (path: string, serverUrl: string) => {
     return await response.json();
 };
 
-export const getNoTTLVRequestWithTimeout = async (path: string, serverUrl: string, timeoutMs: number) => {
+/** GET `path` and return the raw response bytes (binary downloads such as archives). */
+export const getBytesRequest = async (path: string, serverUrl: string, timeoutMs = 30_000): Promise<Uint8Array> => {
     const kmsUrl = serverUrl + path;
+
     const controller = new AbortController();
     const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
 
-    try {
-        const response = await fetch(kmsUrl, {
-            method: "GET",
-            credentials: "include",
-            signal: controller.signal,
-            headers: {},
-        });
+    const response = await fetch(kmsUrl, {
+        method: "GET",
+        credentials: "include",
+        signal: controller.signal,
+        headers: {},
+    });
 
-        if (!response.ok) {
-            const errorText = await response.text();
-            throw new Error(`${response.status}: ${stripHtml(errorText)}`);
-        }
+    clearTimeout(timeoutHandle);
 
-        return await response.json();
-    } finally {
-        clearTimeout(timeoutHandle);
+    if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`${response.status}: ${stripHtml(errorText)}`);
     }
+
+    return new Uint8Array(await response.arrayBuffer());
 };
 
 export const downloadFile = (data: string | Uint8Array, filename: string, mimeType: string) => {
@@ -289,22 +364,9 @@ export const downloadFile = (data: string | Uint8Array, filename: string, mimeTy
 };
 
 export const saveDecryptedFile = (data: Uint8Array, fileName: string, mimeType: string) => {
-    let url: string;
-    if (mimeType === "application/pdf") {
-        let binary = "";
-        const bytes = new Uint8Array(data);
-        const len = bytes.byteLength;
-        for (let i = 0; i < len; i++) {
-            binary += String.fromCharCode(bytes[i]);
-        }
-        const base64 = btoa(binary);
-        url = "data:application/pdf;base64," + base64;
-    } else {
-        const decoder = new TextDecoder("utf-8");
-        const text = decoder.decode(new Uint8Array(data));
-        const blob = new Blob([text], { type: "application/octet-stream" });
-        url = URL.createObjectURL(blob);
-    }
+    // Raw bytes: decoding as UTF-8 text would corrupt any binary plaintext.
+    const blob = new Blob([new Uint8Array(data)], { type: mimeType === "application/pdf" ? mimeType : "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
     link.download = fileName;
@@ -364,3 +426,21 @@ export const getObjectLabel = (type: ObjectType): string => {
             return "object";
     }
 };
+
+/**
+ * Builds the `options` object of the WASM `create_*_ttlv_request` exports from a create form:
+ * wrapping key id and optional activation / deactivation dates, as Unix seconds (UTC).
+ * A missing date keeps the server default (activation = creation time, no deactivation).
+ * `vendorAttributes` are custom attributes as `VENDOR:NAME=[TYPE:]VALUE`, created with the object.
+ */
+export const toCreateOptions = (values: {
+    wrappingKeyId?: string;
+    activationDate?: Dayjs | null;
+    deactivationDate?: Dayjs | null;
+    vendorAttributes?: string[];
+}) => ({
+    wrap_key_id: values.wrappingKeyId,
+    activation_date: values.activationDate ? values.activationDate.unix() : undefined,
+    deactivation_date: values.deactivationDate ? values.deactivationDate.unix() : undefined,
+    vendor_attributes: values.vendorAttributes,
+});

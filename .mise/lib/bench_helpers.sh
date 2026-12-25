@@ -242,6 +242,9 @@ database_type = "sqlite"
 sqlite_path = "${sqlite_path}"
 
 [http]
+# Benchmark servers are unauthenticated by design: development-only opt-in (a config file
+# ignores env variables, so it lives here).
+insecure_allow_unauthenticated = true
 hostname = "0.0.0.0"
 port = ${port}
 EOF
@@ -273,12 +276,6 @@ bench_stop_server() {
   kill "${KMS_PID}" 2>/dev/null || true
   wait "${KMS_PID}" 2>/dev/null || true
   KMS_PID=""
-}
-
-# From rule://test-configs section 3: fails when the key is absent from the fixture.
-set_toml_value() { # <file> <key> <already-quoted-value>
-  grep -qE "^$2 *= " "$1" || print_error "key '$2' missing in $1"
-  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
 }
 
 # Wait for a KMS server to accept HTTP requests, using curl flags appropriate for
@@ -516,10 +513,20 @@ bench_start_server_hsm() {
 
   mkdir -p "$sqlite_path"
 
+  # The FIPS server never sends an AES-GCM IV to an HSM, so SoftHSM2 and Kryoptic (which do not
+  # generate it) wrap with AES key wrap with padding (NIST SP 800-38F) instead of the default.
+  local kek_wrapping=""
+  if [ "${BENCH_VARIANT:-non-fips}" = "fips" ]; then
+    case "${hsm_model}" in
+      softhsm2 | kryoptic) kek_wrapping='key_encryption_key_wrapping_algorithm = "aes-key-wrap-padding"' ;;
+    esac
+  fi
+
   # Write kms.toml with HSM + key_encryption_key.
   # The server will not start wrapping until the KEK is created (see below).
   cat >"${kms_conf}" <<EOF
 key_encryption_key = "${HSM_KEK_UID}"
+${kek_wrapping}
 
 hsm_model    = "${hsm_model}"
 hsm_admin    = ["admin"]
@@ -531,6 +538,7 @@ database_type = "sqlite"
 sqlite_path   = "${sqlite_path}"
 
 [http]
+insecure_allow_unauthenticated = true
 hostname = "0.0.0.0"
 port     = ${port}
 EOF
@@ -688,6 +696,7 @@ database_type = "sqlite"
 sqlite_path   = "${sqlite_path}"
 
 [http]
+insecure_allow_unauthenticated = true
 hostname = "0.0.0.0"
 port     = ${port}
 EOF

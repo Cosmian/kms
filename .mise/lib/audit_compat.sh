@@ -20,12 +20,31 @@ audit_compat_require_common_cmds() {
   require_cmd curl
 }
 
-# Registers an EXIT trap that force-removes the named ephemeral container.
-# Usage: audit_compat_container_cleanup_trap "${CONTAINER_NAME}"
-audit_compat_container_cleanup_trap() {
-  local container_name="$1"
-  # shellcheck disable=SC2064  # intentional immediate expansion of container_name
-  trap "print_status 'Removing container ${container_name}'; docker rm -f '${container_name}' >/dev/null 2>&1 || true" EXIT
+# Runs docker compose against the root docker-compose.yml with an isolated project name and profile.
+# Usage: audit_compat_compose "${REPO_ROOT}" "${COMPOSE_PROJECT}" "<profile>" <compose-args...>
+audit_compat_compose() {
+  local repo_root="$1" project="$2" profile="$3"
+  shift 3
+  COMPOSE_PROJECT_NAME="${project}" docker compose -f "${repo_root}/docker-compose.yml" --profile "${profile}" "$@"
+}
+
+# Registers an EXIT trap that prints compose logs on failure and tears down the project.
+# Usage: audit_compat_compose_cleanup_trap "${REPO_ROOT}" "${COMPOSE_PROJECT}" "<profile>"
+audit_compat_compose_cleanup_trap() {
+  _AUDIT_COMPAT_CLEANUP_ROOT="$1"
+  _AUDIT_COMPAT_CLEANUP_PROJECT="$2"
+  _AUDIT_COMPAT_CLEANUP_PROFILE="$3"
+  _audit_compat_cleanup() {
+    local rc=$?
+    if [ "${rc}" -ne 0 ]; then
+      print_warning "Dumping compose logs for ${_AUDIT_COMPAT_CLEANUP_PROJECT}" >&2
+      audit_compat_compose "${_AUDIT_COMPAT_CLEANUP_ROOT}" "${_AUDIT_COMPAT_CLEANUP_PROJECT}" "${_AUDIT_COMPAT_CLEANUP_PROFILE}" logs --tail=50 >&2 || true
+    fi
+    print_status "Stopping compose stack ${_AUDIT_COMPAT_CLEANUP_PROJECT}"
+    audit_compat_compose "${_AUDIT_COMPAT_CLEANUP_ROOT}" "${_AUDIT_COMPAT_CLEANUP_PROJECT}" "${_AUDIT_COMPAT_CLEANUP_PROFILE}" down -v --remove-orphans >/dev/null 2>&1 || true
+    exit "${rc}"
+  }
+  trap _audit_compat_cleanup EXIT
 }
 
 # Installs the shared Python requirements into an isolated, reusable venv under
@@ -45,6 +64,6 @@ audit_compat_python() {
   if [ ! -x "${venv_dir}/bin/python3" ]; then
     "$py" -m venv "${venv_dir}" >&2
   fi
-  "${venv_dir}/bin/python3" -m pip install --quiet --require-hashes -r "${repo_root}/.mise/scripts/test/requirements-audit-compat.txt" >&2
+  "${venv_dir}/bin/python3" -m pip install --quiet --require-hashes -r "${repo_root}/.mise/scripts/test/obs/requirements-audit-compat.txt" >&2
   echo "${venv_dir}/bin/python3"
 }

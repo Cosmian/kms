@@ -93,16 +93,16 @@ we'll mark the PR incomplete and ask you to follow up on the missing requirement
 Create a file `CHANGELOG/<your-branch-name-with-slashes-replaced-by-underscores>.md` and add a one-line summary of
 your change. For example, for branch `fix/my-bug` create `CHANGELOG/fix_my-bug.md`.
 
-Use one of these section headers: `Features`, `Bug Fixes`, `Build`, `Refactor`, `Documentation`, `Testing`, `CI`,
-`Security`. Group related entries under a sub-feature or component if applicable. The folder is emptied at each release
-(maintainers run `/kms-changelog consolidate <version>`), so for examples see the entry format in
-[`.github/skills/kms-changelog/SKILL.md`](.github/skills/kms-changelog/SKILL.md) or the released entries in
-[CHANGELOG.md](CHANGELOG.md).
+Use one of these section headers: `Breaking Changes`, `Features`, `Bug Fixes`, `Security`, `Refactor`, `Documentation`,
+`Testing`, `CI`, `Build`. Group related entries under a sub-feature or component if applicable. At each release maintainers run
+`/kms-changelog consolidate <version>`: the files move to `CHANGELOG/<version>/` and the root
+[CHANGELOG.md](CHANGELOG.md) keeps a short summary that links to them, so put the detail in your branch file. For the
+entry format see [`.github/skills/kms-changelog/SKILL.md`](.github/skills/kms-changelog/SKILL.md).
 
 ## Contributing to the UI
 
-The UI is a React 19 + TypeScript + Vite app located in `ui/`. It mirrors the `ckms` CLI — every CLI feature should
-have a corresponding UI action.
+The UI is a React 19 + TypeScript + Vite app located in `ui/`. It mirrors the `ckms` CLI — every CLI feature must
+have a corresponding UI action (sync rule 4.4).
 
 For new features, open an issue first describing the use case and approach - A Cosmian KMS collaborator will review it and might assist you in coding the feature if it's accepted. Bug fixes can go straight to a PR.
 
@@ -122,12 +122,8 @@ For build commands and local setup, see [Quick start](README.md#-quick-start) in
 reproducible builds and CI, see [§2 Build & test cheatsheet](AGENTS.md#build--test-cheatsheet) and
 [§8.6 Nix packaging](AGENTS.md#86-nix-packaging) in AGENTS.md.
 
-If you are using an AI coding assistant that does not natively support `AGENTS.md` (e.g. Claude Code, at the time of
-writing), create a symbolic link so it picks up the agent instructions automatically:
-
-```sh
-ln -s AGENTS.md CLAUDE.md
-```
+`CLAUDE.md` is a committed symlink to `AGENTS.md`, so assistants that read `CLAUDE.md` (e.g. Claude Code) get the agent
+instructions without setup.
 
 ## Coding Standards
 
@@ -165,12 +161,16 @@ For React/TypeScript/WASM conventions, see
   Mozilla/Google/… audits into `supply-chain/imports.lock`, which may already cover the bumped version), then add an
   exemption for what is still reported (`cargo vet suggest` lists it) on the PR branch before merging. Routine bumps
   are done by hand (`cargo update -p <crate> --precise <version>`).
+  `maint-rustsec-autofix.yml` runs daily: it bumps crates flagged by `cargo audit` to their newest compatible release,
+  adds the unaudited `cargo vet` exemptions they need and opens one PR (never auto-merged; review the exemptions).
+  Advisories it cannot fix are listed in the issue "RustSec advisories needing a manual bump".
 - **Python test dependencies** — edit the human-authored `.in` file next to the requirements (for example
-  `.mise/scripts/test/requirements-jose.in`), then regenerate the hash-pinned lockfile with
+  `.mise/scripts/test/interop/requirements-jose.in`), then regenerate the hash-pinned lockfile with
   `pip-compile --generate-hashes --output-file=<name>.txt <name>.in` and commit both. Never hand-edit the `.txt`;
-  install sites use `pip install --require-hashes`. The `jose` and `cef` lockfiles are compiled with Python 3.9 because
-  `.mise/scripts/common.sh` puts the macOS Command Line Tools `python3` first in `PATH`; the other lockfiles are
-  compiled with Python 3.12 (the CI `ubuntu-24.04` interpreter) and need Python ≥ 3.10. Check each result with
+  install sites use `pip install --require-hashes` (through `pick_python312`). Compile every lockfile with Python 3.12
+  (the CI `ubuntu-24.04` interpreter), never macOS's default `python3` (3.9): Dependabot rejects a lockfile whose
+  header says `pip-compile with Python 3.9` (`tool_version_not_supported`), and the `pip-lockfile-python-312`
+  hook and the `python-dependency-audit` CI job fail on any other version. Check each result with
   `pip-audit -r <name>.txt`; the `python-dependency-audit` CI job runs it on every lockfile.
 - **Go test dependencies** — `.mise/scripts/kmip-go/go.mod` pins the Go `toolchain`; the `govulncheck` CI job
   (`govulncheck -test ./...`) must report no vulnerabilities.
@@ -188,8 +188,8 @@ For React/TypeScript/WASM conventions, see
     advisory. `mise run audit:npm` warns once an exclusion is no longer needed.
     - `pnpm.overrides` (CVE pins) use `^` ranges, never `>=`.
     - Always install with `pnpm install --frozen-lockfile`; update dependencies with `pnpm add`/`pnpm update` and
-    review the resulting `ui/pnpm-lock.yaml` change. Lockfile changes also require updating the Nix `ui.pnpm.*`
-    hashes in `nix/expected-hashes/`.
+    review the resulting `ui/pnpm-lock.yaml` change. Do not update the Nix `ui.pnpm.*` hashes in
+    `nix/expected-hashes/` yourself: the nightly workflow recomputes them (`.github/instructions/lockfile-hashes.instructions.md`).
     - The `npm-dependency-audit` CI job runs `mise run audit:npm`: the npm policy check, OSV-Scanner on
     `ui/pnpm-lock.yaml` and `npm audit signatures` (`pnpm audit --prod` is informational). On a pull request it runs
     with `--base`: OSV-Scanner fails only on advisories the base branch does not already have, and always on a
@@ -205,10 +205,10 @@ For React/TypeScript/WASM conventions, see
   automatically.
 - **Docker base images** in `.mise/scripts/docker/**` must be pinned by digest (`FROM image:tag@sha256:...`).
 - **Bootstrap installers** — never pipe a remote script into a shell. Download it, verify its SHA-256, then run it
-  (see `.github/actions/install-mise/action.yml`), or use a version pinned by a git submodule.
+  (see `.github/actions/setup/install-mise/action.yml`), or use a version pinned by a git submodule.
 
 Pre-commit hooks enforce the policy locally (`.pre-commit-config.yaml`): `cargo-vet`, `github-actions-sha-pin`,
-`docker-base-image-digest-pin`, `no-curl-pipe-shell`, `npm-policy` and `pnpm-frozen-lockfile` run on commit;
+`docker-base-image-digest-pin`, `no-curl-pipe-shell`, `no-committed-credentials`, `npm-policy` and `pnpm-frozen-lockfile` run on commit;
 `pip-audit-lockfiles`, `govulncheck` and `npm-audit` (which need `pip-audit`, `govulncheck` and Node.js installed, and
 network access) run on `pre-push`.
 
@@ -224,8 +224,8 @@ Before submitting a pull request, please ensure that:
 
 • All existing tests pass: `cargo test --workspace --lib`
 • Your code is properly formatted: `cargo fmt --check`
-• Your code passes clippy lints: `cargo clippy --workspace --all-targets --all-features`
-• If you've added new functionality, include appropriate unit and/or integration tests
+• Your code has zero clippy warnings: `cargo clippy-all`
+• New or changed behavior ships positive, negative and edge tests, and a bug fix ships a test that fails before the fix (`.github/instructions/rust.instructions.md` § Testing)
 
 For database-specific testing, you may need to set up local database instances. See
 [§2 Database test environment](AGENTS.md#database-test-environment) in AGENTS.md for details.

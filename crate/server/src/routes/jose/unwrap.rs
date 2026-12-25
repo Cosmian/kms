@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, post,
     web::{Data, Json},
@@ -37,6 +35,7 @@ struct JweUnwrapProtectedHeader<'a> {
 use super::{
     CryptoApiError, CryptoResult, JoseAlgorithm, JoseEncAlgorithm, KeyUnwrapRequest,
     KeyUnwrapResponse, b64_decode, cek_size_bytes, ensure_json_object, jose_oaep_hashes,
+    keys::policy_checked_import,
 };
 use crate::core::{KMS, ObjectHandle, retrieve_object_utils::retrieve_object_for_operation};
 
@@ -52,7 +51,7 @@ use crate::core::{KMS, ObjectHandle, retrieve_object_utils::retrieve_object_for_
 #[post("/keys/unwrap")]
 pub(crate) async fn unwrap_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<KeyUnwrapRequest>,
 ) -> CryptoResult<KeyUnwrapResponse> {
     let user = kms.get_user(&req);
@@ -155,7 +154,11 @@ pub(crate) async fn unwrap_key(
     };
 
     // Convert to OpenSSL private key
-    let private_key = kmip_private_key_to_openssl(private_key_owm.object()).map_err(|e| {
+    let readable =
+        Box::pin(kms.get_readable(private_key_owm.id(), private_key_owm.object(), &user))
+            .await
+            .map_err(CryptoApiError::from)?;
+    let private_key = kmip_private_key_to_openssl(&readable).map_err(|e| {
         CryptoApiError::CryptoFailure(format!("Key unwrap: failed to load private key: {e}"))
     })?;
 
@@ -223,10 +226,7 @@ pub(crate) async fn unwrap_key(
         object,
     };
 
-    let import_response = kms
-        .import(import_request, &user)
-        .await
-        .map_err(CryptoApiError::from)?;
+    let import_response = policy_checked_import(&kms, import_request, &user).await?;
 
     let new_kid = import_response.unique_identifier.to_string();
 

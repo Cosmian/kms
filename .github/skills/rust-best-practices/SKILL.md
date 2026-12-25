@@ -20,6 +20,7 @@ Prefer the smallest change that fixes the request. Guidance below is a review le
 
 ## 1. Mindset
 
+- Before generating code, verify no existing workspace code or open-source library already implements it (AGENTS.md §4 Reuse before writing).
 - **Write Rust-shaped code.** Model errors with `Result`, resources with ownership and `Drop`, polymorphism with traits and enums, nullability with `Option`. Inheritance-flavored tricks (`Deref` to a "base" struct, `Manager`/`Factory` types, `throw_if_null` helpers) are smells.
 - **Make invalid states unrepresentable.** Push invariants into types: enums instead of bool flags and "must be X if Y" comments, newtypes for units and IDs, fallible constructors that validate once.
 - **Application code is not library code.** Code with external users follows the API-design rules below. Code internal to a binary favors simplicity: concrete types, `&str`/`String` parameters, no speculative generality. Keep each crate's existing error type and its `*_error!` / `*_bail!` macros (§5).
@@ -34,8 +35,8 @@ cargo fmt --all
 cargo clippy-all
 cargo clippy --workspace --all-targets -- -D warnings   # FIPS default
 cargo test -p <crate> [<test_name>]
-cargo test-fips        # full FIPS workspace suite
-cargo test-non-fips    # full non-FIPS workspace suite
+cargo test-fips        # workspace --lib unit tests (FIPS; excludes integration/binary tests)
+cargo test-non-fips    # workspace --lib unit tests (non-FIPS; excludes integration/binary tests)
 ```
 
 - Fix a lint rather than silencing it. Suppression rules live in [`rust.instructions.md` § Clippy and lint suppression](../../instructions/rust.instructions.md#clippy-and-lint-suppression--zero-new-allow--expect-policy); do not restate or extend them here.

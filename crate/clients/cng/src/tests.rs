@@ -111,6 +111,66 @@ fn test_create_ec_key_pair() {
     cleanup_key_pair(&client, &priv_id, &pub_id);
 }
 
+// ─── Export policy ────────────────────────────────────────────────────────────
+
+#[test]
+fn test_export_policy_from_attributes_fails_closed() {
+    use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kmip::kmip_2_1::kmip_attributes::Attributes;
+
+    let policy = |extractable, sensitive, never_extractable| {
+        backend::export_policy_from_attributes(&Attributes {
+            extractable,
+            sensitive,
+            never_extractable,
+            ..Default::default()
+        })
+    };
+    // Only an explicit `Extractable=true` without any protection flag allows export.
+    assert_eq!(policy(Some(true), None, None), (true, true));
+    assert_eq!(policy(Some(true), Some(false), Some(false)), (true, true));
+    // An omitted `Extractable` is not an export grant.
+    assert_eq!(policy(None, None, None), (false, false));
+    assert_eq!(policy(Some(false), None, None), (false, false));
+    assert_eq!(policy(Some(true), Some(true), None), (false, false));
+    assert_eq!(policy(Some(true), None, Some(true)), (false, false));
+}
+
+/// CNG private keys created through the KSP are non-extractable in the KMS, so the KMS (and
+/// therefore the KSP) never hands out their private material; the public key stays readable.
+#[test]
+#[serial]
+fn test_created_private_keys_are_not_exportable() {
+    use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kmip::kmip_2_1::kmip_types::RecommendedCurve;
+
+    let client = test_client();
+    let (rsa_priv, rsa_pub) =
+        backend::create_rsa_key_pair(&client, TEST_VENDOR_ID, "test-rsa-not-exportable", 2048)
+            .expect("create_rsa_key_pair failed");
+    let (ec_priv, ec_pub) = backend::create_ec_key_pair(
+        &client,
+        TEST_VENDOR_ID,
+        "test-ec-not-exportable",
+        RecommendedCurve::P256,
+    )
+    .expect("create_ec_key_pair failed");
+
+    for (priv_id, pub_id) in [(&rsa_priv, &rsa_pub), (&ec_priv, &ec_pub)] {
+        let attrs = backend::get_key_attributes(&client, priv_id).expect("get attributes");
+        assert_eq!(attrs.sensitive, Some(true));
+        assert_eq!(attrs.extractable, Some(false));
+        assert_eq!(
+            backend::export_policy_from_attributes(&attrs),
+            (false, false)
+        );
+        // The KMS must refuse to export a CNG private key.
+        backend::export_private_key_pkcs8(&client, priv_id).unwrap_err();
+        backend::export_public_key_spki(&client, pub_id).expect("public key export must work");
+    }
+
+    cleanup_key_pair(&client, &rsa_priv, &rsa_pub);
+    cleanup_key_pair(&client, &ec_priv, &ec_pub);
+}
+
 // ─── Key locate & tag ─────────────────────────────────────────────────────────
 
 #[test]
@@ -179,6 +239,24 @@ fn test_export_public_key_spki() {
     );
 
     // Cleanup
+    cleanup_key_pair(&client, &priv_id, &pub_id);
+}
+
+/// KMIP Get returns a revoked (Deactivated) key, but the KSP must refuse to export it, like the
+/// PKCS#11 provider.
+#[test]
+#[serial]
+fn test_export_public_key_spki_refuses_revoked_key() {
+    let client = test_client();
+    let (priv_id, pub_id) =
+        backend::create_rsa_key_pair(&client, TEST_VENDOR_ID, "test-export-revoked", 2048)
+            .expect("create_rsa_key_pair failed");
+    backend::revoke_key(&client, &pub_id).expect("revoke_key failed");
+
+    let err = backend::export_public_key_spki(&client, &pub_id)
+        .expect_err("a revoked public key must not be exported");
+    assert!(err.to_string().contains("is revoked"), "{err}");
+
     cleanup_key_pair(&client, &priv_id, &pub_id);
 }
 
@@ -401,6 +479,52 @@ fn test_rsa_encrypt_decrypt_oaep() {
     )
     .expect("decrypt_data OAEP failed");
     assert_eq!(&*pt, plaintext, "OAEP round-trip must recover plaintext");
+
+    cleanup_key_pair(&client, &priv_id, &pub_id);
+}
+
+#[test]
+#[serial]
+fn test_rsa_encrypt_decrypt_oaep_sha384_sha512() {
+    use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kmip::kmip_0::kmip_types::{
+        HashingAlgorithm, PaddingMethod,
+    };
+
+    let client = test_client();
+    let (priv_id, pub_id) =
+        backend::create_rsa_key_pair(&client, TEST_VENDOR_ID, "test-enc-oaep-sha2", 2048)
+            .expect("create_rsa_key_pair failed");
+
+    let plaintext = b"CNG KSP OAEP SHA-384/512 round-trip test";
+    for hash in [HashingAlgorithm::SHA384, HashingAlgorithm::SHA512] {
+        let ct =
+            backend::encrypt_data(&client, &pub_id, plaintext, PaddingMethod::OAEP, Some(hash))
+                .expect("encrypt_data OAEP failed");
+        let pt = backend::decrypt_data(&client, &priv_id, &ct, PaddingMethod::OAEP, Some(hash))
+            .expect("decrypt_data OAEP failed");
+        assert_eq!(&*pt, plaintext, "OAEP round-trip must recover plaintext");
+    }
+
+    // A ciphertext made with one OAEP hash must not decrypt under another.
+    let ct = backend::encrypt_data(
+        &client,
+        &pub_id,
+        plaintext,
+        PaddingMethod::OAEP,
+        Some(HashingAlgorithm::SHA256),
+    )
+    .expect("encrypt_data OAEP SHA-256 failed");
+    let mismatched = backend::decrypt_data(
+        &client,
+        &priv_id,
+        &ct,
+        PaddingMethod::OAEP,
+        Some(HashingAlgorithm::SHA512),
+    );
+    assert!(
+        mismatched.is_err(),
+        "OAEP decrypt with a different hash must fail"
+    );
 
     cleanup_key_pair(&client, &priv_id, &pub_id);
 }

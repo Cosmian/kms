@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-#[cfg(feature = "non-fips")]
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_objects::Object;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::State,
@@ -9,6 +7,7 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
             kmip_attributes::Attributes,
+            kmip_objects::{Object, ObjectType},
             kmip_operations::Certify,
             kmip_types::{LinkType, LinkedObjectIdentifier, UniqueIdentifier},
         },
@@ -19,11 +18,11 @@ use cosmian_kms_server_database::reexport::{
 use cosmian_logger::trace;
 use openssl::pkey::{PKey, Public};
 
-#[cfg(feature = "non-fips")]
-use super::rfc9935;
 use super::{
     issuer::{Issuer, IssuerKey},
+    rfc9935,
     subject::Subject,
+    template::CertTemplate,
 };
 use crate::{
     core::{
@@ -145,11 +144,79 @@ pub(crate) async fn get_issuer<'a>(
             issuer_private_key.object().attributes().ok(),
         )?,
     }
+    let profile = Box::pin(issuer_profile(
+        kms,
+        &issuer_private_key,
+        &[issuer_certificate.id()],
+    ))
+    .await?;
     Ok(Issuer::PrivateKeyAndCertificate(
         UniqueIdentifier::TextString(issuer_certificate.id().to_owned()),
         issuer_key,
         issuer_x509,
+        profile,
     ))
+}
+
+/// The issuance profile bound to the tags of the issuer private key, of the certificates
+/// `certificate_ids`, of the certificates linked from the key (`CertificateLink`,
+/// `PKCS12CertificateLink`) and of every certificate whose `PrivateKeyLink` is the key
+/// (`[issuer_profiles]`, or the CA key label of a Vault PKI mount), if any.
+///
+/// # Errors
+/// Fails closed: when the tags cannot be read, or select two different profiles.
+async fn issuer_profile(
+    kms: &KMS,
+    private_key: &ObjectWithMetadata,
+    certificate_ids: &[&str],
+) -> KResult<Option<Arc<CertTemplate>>> {
+    let profiles = &kms.params.issuer_profiles;
+    if profiles.is_empty() {
+        return Ok(None);
+    }
+    // The binding must not depend on the certificate the caller names: a copy of the CA
+    // certificate imported untagged would lift it. Every certificate of the key counts too,
+    // whoever owns it.
+    let mut certificates_of_key = Attributes {
+        object_type: Some(ObjectType::Certificate),
+        ..Attributes::default()
+    };
+    certificates_of_key.set_link(
+        LinkType::PrivateKeyLink,
+        LinkedObjectIdentifier::TextString(private_key.id().to_owned()),
+    );
+    let mut linked: Vec<String> = kms
+        .database
+        .find_all(Some(&certificates_of_key), None, kms.vendor_id())
+        .await?
+        .into_iter()
+        .map(|(uid, ..)| uid)
+        .collect();
+    linked.extend(
+        [LinkType::CertificateLink, LinkType::PKCS12CertificateLink]
+            .into_iter()
+            .filter_map(|link| private_key.attributes().get_link(link))
+            .map(|id| id.to_string()),
+    );
+    let uids = std::iter::once(private_key.id())
+        .chain(certificate_ids.iter().copied())
+        .chain(linked.iter().map(String::as_str));
+    let mut found: Option<&Arc<CertTemplate>> = None;
+    for uid in uids {
+        for tag in kms.database.retrieve_tags(uid).await? {
+            let Some(profile) = profiles.get(&tag) else {
+                continue;
+            };
+            if let Some(other) = found.filter(|other| other.name != profile.name) {
+                return Err(KmsError::InvalidRequest(format!(
+                    "Certify: the tags of the issuer select two issuance profiles ('{}' and '{}')",
+                    other.name, profile.name
+                )));
+            }
+            found = Some(profile);
+        }
+    }
+    Ok(found.cloned())
 }
 
 /// Load the issuer signing key: in memory for database keys, by reference for HSM keys
@@ -217,7 +284,7 @@ async fn issuer_for_self_signed_certificate<'a>(
              certificate) in the request Attributes"
                 .to_owned()
         )),
-        Subject::Certificate(unique_identifier, certificate, certificate_attributes) => {
+        Subject::Certificate(unique_identifier, certificate, certificate_attributes, _) => {
             // the user is renewing a self-signed certificate. See if we can find
             // a linked private key
             let private_key = fetch_object_from_attributes(
@@ -242,10 +309,13 @@ async fn issuer_for_self_signed_certificate<'a>(
                 user,
             ))
             .await?;
+            let certificate_id = unique_identifier.to_string();
+            let profile = issuer_profile(kms, &private_key, &[&certificate_id]).await?;
             Ok(Issuer::PrivateKeyAndCertificate(
                 unique_identifier.clone(),
                 issuer_key,
                 certificate.clone(),
+                profile,
             ))
         }
         Subject::PublicKeyAndSubjectName(unique_identifier, public_key, subject_name) => {
@@ -287,22 +357,25 @@ async fn issuer_for_self_signed_certificate<'a>(
                 user,
             )
             .await?;
+            let certificate_ids: Vec<&str> = certificate.iter().map(|c| c.id()).collect();
+            let profile = issuer_profile(kms, &private_key, &certificate_ids).await?;
             match certificate {
                 Some(certificate) => Ok(Issuer::PrivateKeyAndCertificate(
                     unique_identifier.clone(),
                     issuer_key,
                     kmip_certificate_to_openssl(certificate.object())?,
+                    profile,
                 )),
                 None => Ok(Issuer::PrivateKeyAndSubjectName(
                     unique_identifier.clone(),
                     issuer_key,
                     subject_name,
+                    profile,
                 )),
             }
         }
         Subject::KeypairAndSubjectName(unique_identifier, keypair_data, subject_name) => {
             // RFC 9935: KEM keys cannot self-sign — they must be issued by a signing CA.
-            #[cfg(feature = "non-fips")]
             {
                 let algo = if let Object::PrivateKey(sk) = &keypair_data.private_key_object {
                     sk.key_block.cryptographic_algorithm
@@ -327,6 +400,8 @@ async fn issuer_for_self_signed_certificate<'a>(
                     &keypair_data.private_key_object,
                 )?),
                 subject_name,
+                // the key pair is created by this very Certify: no tag a profile could be bound to
+                None,
             ))
         }
     }

@@ -47,7 +47,7 @@ use super::{
 /// - TLS 1.2 ECDHE-RSA: `TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384`,
 ///   `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`,
 ///   `TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256`
-#[derive(Serialize, Eq, PartialEq, Debug, Clone)]
+#[derive(Serialize, Eq, PartialEq, Clone)]
 pub struct HttpClientConfig {
     // accept_invalid_certs is useful if the cli needs to connect to an HTTPS server
     // running an invalid or insecure TLS certificate
@@ -94,10 +94,47 @@ pub struct HttpClientConfig {
     /// Example: "`TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256`"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cipher_suites: Option<String>,
+    /// Colon-separated TLS key-exchange groups offered to the server, in preference order
+    /// (OpenSSL groups list). Example: "`X25519MLKEM768:SecP256r1MLKEM768`".
+    /// Unset: OpenSSL defaults. An unknown group name makes client creation fail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tls_groups: Option<String>,
     /// Custom HTTP headers to add to every request.
     /// Each entry must be in `"Header-Name: value"` format (same as curl's `-H`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_headers: Option<Vec<String>>,
+}
+
+/// Debug output redacts every credential so tracing a config never leaks secrets.
+impl std::fmt::Debug for HttpClientConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+        let red = |o: &Option<String>| o.as_ref().map(|_| REDACTED);
+        f.debug_struct("HttpClientConfig")
+            .field("accept_invalid_certs", &self.accept_invalid_certs)
+            .field("server_url", &self.server_url)
+            .field("verified_cert", &self.verified_cert)
+            .field("access_token", &red(&self.access_token))
+            .field("vault_token", &red(&self.vault_token))
+            .field("tls_client_pkcs12_path", &self.tls_client_pkcs12_path)
+            .field(
+                "tls_client_pkcs12_password",
+                &red(&self.tls_client_pkcs12_password),
+            )
+            .field("tls_client_pem_cert_path", &self.tls_client_pem_cert_path)
+            .field("tls_client_pem_key_path", &self.tls_client_pem_key_path)
+            .field("database_secret", &red(&self.database_secret))
+            .field("oauth2_conf", &self.oauth2_conf)
+            .field("cosmian_conf", &self.cosmian_conf)
+            .field("proxy_params", &self.proxy_params)
+            .field("cipher_suites", &self.cipher_suites)
+            .field("tls_groups", &self.tls_groups)
+            .field(
+                "custom_headers",
+                &self.custom_headers.as_ref().map(|_| REDACTED),
+            )
+            .finish()
+    }
 }
 
 impl Default for HttpClientConfig {
@@ -117,6 +154,7 @@ impl Default for HttpClientConfig {
             cosmian_conf: None,
             proxy_params: None,
             cipher_suites: None,
+            tls_groups: None,
             custom_headers: None,
         }
     }
@@ -159,6 +197,8 @@ struct HttpClientConfigDeserHelper {
     proxy_params: Option<ProxyParams>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cipher_suites: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tls_groups: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     custom_headers: Option<Vec<String>>,
 }
@@ -217,6 +257,7 @@ impl<'de> Deserialize<'de> for HttpClientConfig {
             cosmian_conf: raw.cosmian_conf,
             proxy_params: raw.proxy_params,
             cipher_suites: raw.cipher_suites,
+            tls_groups: raw.tls_groups,
             custom_headers: raw.custom_headers,
         })
     }
@@ -479,6 +520,32 @@ impl HttpClient {
             self.apply_default_headers(builder)
                 .body(Full::new(body.clone()))
                 .map_err(|e| HttpClientError::Default(format!("Failed to build POST request: {e}")))
+        })
+        .await
+    }
+
+    /// Send an HTTP PUT request with a JSON body.
+    ///
+    /// # Errors
+    /// Returns an error if the request fails.
+    pub async fn put_json<B: Serialize>(
+        &self,
+        url: &str,
+        body: &B,
+    ) -> HttpClientResult<HttpResponse> {
+        let json_bytes = serde_json::to_vec(body).map_err(|e| {
+            HttpClientError::Default(format!("Failed to serialize request body: {e}"))
+        })?;
+        let body = Bytes::from(json_bytes);
+
+        self.send(|| {
+            let builder = http::Request::builder()
+                .method("PUT")
+                .uri(url)
+                .header("Content-Type", "application/json");
+            self.apply_default_headers(builder)
+                .body(Full::new(body.clone()))
+                .map_err(|e| HttpClientError::Default(format!("Failed to build PUT request: {e}")))
         })
         .await
     }
@@ -782,5 +849,32 @@ mod characterization_tests {
             json,
             r#"{"accept_invalid_certs":true,"server_url":"http://127.0.0.1:9998"}"#
         );
+    }
+}
+
+#[cfg(test)]
+mod debug_redaction_tests {
+    use super::HttpClientConfig;
+
+    #[test]
+    fn debug_redacts_credentials() {
+        let config = HttpClientConfig {
+            access_token: Some("tok-secret".to_owned()),
+            vault_token: Some("vault-secret".to_owned()),
+            database_secret: Some("db-secret".to_owned()),
+            tls_client_pkcs12_password: Some("p12-secret".to_owned()),
+            custom_headers: Some(vec!["Authorization: Bearer hdr-secret".to_owned()]),
+            ..HttpClientConfig::default()
+        };
+        let out = format!("{config:?}");
+        for s in [
+            "tok-secret",
+            "vault-secret",
+            "db-secret",
+            "p12-secret",
+            "hdr-secret",
+        ] {
+            assert!(!out.contains(s), "leaked {s}");
+        }
     }
 }

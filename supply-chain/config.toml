@@ -25,6 +25,12 @@ url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 [imports.zcash]
 url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/audits.toml"
 
+[policy.aws_cloudhsm_pkcs11_loader]
+audit-as-crates-io = false
+
+[policy.azure_cloud_hsm_pkcs11_loader]
+audit-as-crates-io = false
+
 [policy.ckms]
 audit-as-crates-io = false
 
@@ -58,6 +64,9 @@ audit-as-crates-io = false
 [policy.cosmian_kms_csi_provider]
 audit-as-crates-io = false
 
+[policy.cosmian_kms_csi_provider_proto]
+audit-as-crates-io = false
+
 [policy.cosmian_kms_interfaces]
 audit-as-crates-io = false
 
@@ -65,6 +74,12 @@ audit-as-crates-io = false
 audit-as-crates-io = false
 
 [policy.cosmian_kms_k8s_plugin]
+audit-as-crates-io = false
+
+[policy.cosmian_kms_k8s_plugin_proto]
+audit-as-crates-io = false
+
+[policy.cosmian_kms_secret_backends]
 audit-as-crates-io = false
 
 [policy.cosmian_kms_server]
@@ -82,7 +97,19 @@ audit-as-crates-io = false
 [policy.crypt2pay_pkcs11_loader]
 audit-as-crates-io = false
 
+[policy.gcp_cloud_hsm_pkcs11_loader]
+audit-as-crates-io = false
+
+[policy.idemia_sphere_pkcs11_loader]
+audit-as-crates-io = false
+
 [policy.kmip-derive]
+audit-as-crates-io = false
+
+[policy.kryoptic_pkcs11_loader]
+audit-as-crates-io = false
+
+[policy.luna_pkcs11_loader]
 audit-as-crates-io = false
 
 [policy.proteccio_pkcs11_loader]
@@ -106,9 +133,9 @@ criteria = "safe-to-deploy"
 notes = "workspace static-file serving; bump fixes RUSTSEC-2026-0443 — unaudited, pending review"
 
 [[exemptions.actix-http]]
-version = "3.20.3"
+version = "3.21.3"
 criteria = "safe-to-deploy"
-notes = "transitive of actix-files 0.7.4 bump (RUSTSEC-2026-0443) — unaudited, pending review"
+notes = "bump for RUSTSEC-2026-0552/0553/0554 (>=3.21.3) — unaudited, pending review"
 
 [[exemptions.actix-rt]]
 version = "2.15.0"
@@ -219,15 +246,6 @@ criteria = "safe-to-deploy"
 version = "1.6.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.base64]]
-version = "0.20.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.base64]]
-version = "0.23.1"
-criteria = "safe-to-deploy"
-notes = "transitive or direct dependency of the workspace (dependency bump to 0.23.1) — unaudited, pending review"
-
 [[exemptions.bitfields]]
 version = "1.0.3"
 criteria = "safe-to-deploy"
@@ -328,12 +346,7 @@ version = "0.10.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.cookie]]
-version = "0.16.2"
-criteria = "safe-to-deploy"
-notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
-
-[[exemptions.cookie]]
-version = "0.18.1"
+version = "0.18.3"
 criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
@@ -526,9 +539,9 @@ version = "0.15.7"
 criteria = "safe-to-deploy"
 
 [[exemptions.ecdsa]]
-version = "0.17.0"
+version = "0.17.1"
 criteria = "safe-to-deploy"
-notes = "transitive or direct dependency of the workspace (dependency bump to 0.17.0) — unaudited, pending review"
+notes = "security update (RUSTSEC-2026-0675, P-521 prehash nonce reuse) of the 0.17.0 dependency of k256 0.14 — unaudited, pending review"
 
 [[exemptions.ed25519-dalek]]
 version = "2.2.0"
@@ -540,9 +553,9 @@ criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
 [[exemptions.elliptic-curve]]
-version = "0.14.1"
+version = "0.14.3"
 criteria = "safe-to-deploy"
-notes = "transitive or direct dependency of the workspace (dependency bump to 0.14.1) — unaudited, pending review"
+notes = "bump to 0.14.3 required by ecdsa 0.17.1 (RUSTSEC-2026-0675) — unaudited, pending review"
 
 [[exemptions.encode_unicode]]
 version = "1.0.0"
@@ -591,6 +604,11 @@ criteria = "safe-to-deploy"
 [[exemptions.float-cmp]]
 version = "0.10.0"
 criteria = "safe-to-run"
+
+[[exemptions.form_urlencoded]]
+version = "1.2.3"
+criteria = "safe-to-deploy"
+notes = "required by url 2.5.9 (RUSTSEC-2026-0592 fix) — unaudited, pending review"
 
 [[exemptions.fragile]]
 version = "2.1.0"
@@ -693,10 +711,6 @@ notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual au
 version = "0.5.2"
 criteria = "safe-to-deploy"
 
-[[exemptions.iana-time-zone]]
-version = "0.1.65"
-criteria = "safe-to-deploy"
-
 [[exemptions.idea]]
 version = "0.5.1"
 criteria = "safe-to-deploy"
@@ -778,24 +792,24 @@ version = "0.4.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.kube]]
-version = "4.2.0"
+version = "4.2.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.kube-client]]
-version = "4.2.0"
+version = "4.2.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.kube-core]]
-version = "4.2.0"
+version = "4.2.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.kube-derive]]
-version = "4.2.0"
+version = "4.2.1"
 criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
 [[exemptions.kube-runtime]]
-version = "4.2.0"
+version = "4.2.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.language-tags]]
@@ -814,6 +828,11 @@ criteria = "safe-to-deploy"
 version = "0.39.1"
 criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
+
+[[exemptions.libz-sys]]
+version = "1.1.33"
+criteria = "safe-to-deploy"
+notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265; bump for RUSTSEC-2026-0544"
 
 [[exemptions.linked_hash_set]]
 version = "0.1.6"
@@ -921,10 +940,6 @@ notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual au
 version = "0.1.7"
 criteria = "safe-to-deploy"
 
-[[exemptions.oauth2]]
-version = "5.0.0"
-criteria = "safe-to-deploy"
-
 [[exemptions.objc2-system-configuration]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
@@ -1024,8 +1039,9 @@ criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
 [[exemptions.pin-project-lite]]
-version = "0.2.17"
+version = "0.2.19"
 criteria = "safe-to-deploy"
+notes = "transitive dependency of the async runtime, bumped from 0.2.17 by the lock file — unaudited, pending review"
 
 [[exemptions.pkcs11-sys]]
 version = "0.2.25"
@@ -1043,11 +1059,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.portable-atomic]]
 version = "1.14.0"
-criteria = "safe-to-deploy"
-notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
-
-[[exemptions.portable-atomic-util]]
-version = "0.2.8"
 criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
@@ -1117,8 +1128,33 @@ criteria = "safe-to-deploy"
 version = "2.3.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.qualifier_attr]]
-version = "0.2.2"
+[[exemptions.pyo3]]
+version = "0.30.1"
+criteria = "safe-to-deploy"
+notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
+
+[[exemptions.pyo3-async-runtimes]]
+version = "0.30.0"
+criteria = "safe-to-deploy"
+notes = "needed by the Python client crate/clients/python (tokio future bridge, issue #577) — unaudited, pending review"
+
+[[exemptions.pyo3-build-config]]
+version = "0.30.1"
+criteria = "safe-to-deploy"
+notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
+
+[[exemptions.pyo3-ffi]]
+version = "0.30.1"
+criteria = "safe-to-deploy"
+notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
+
+[[exemptions.pyo3-macros]]
+version = "0.30.1"
+criteria = "safe-to-deploy"
+notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
+
+[[exemptions.pyo3-macros-backend]]
+version = "0.30.1"
 criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
@@ -1155,11 +1191,6 @@ criteria = "safe-to-deploy"
 [[exemptions.rand_chacha]]
 version = "0.10.0"
 criteria = "safe-to-deploy"
-
-[[exemptions.rand_xorshift]]
-version = "0.5.0"
-criteria = "safe-to-run"
-notes = "transitive or direct dependency of the workspace (dependency bump to 0.5.0) — unaudited, pending review"
 
 [[exemptions.raw-cpuid]]
 version = "11.6.0"
@@ -1252,22 +1283,6 @@ criteria = "safe-to-deploy"
 version = "1.2.3"
 criteria = "safe-to-deploy"
 notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
-
-[[exemptions.scratchstack-arn]]
-version = "0.4.9"
-criteria = "safe-to-deploy"
-
-[[exemptions.scratchstack-aws-principal]]
-version = "0.4.9"
-criteria = "safe-to-deploy"
-
-[[exemptions.scratchstack-aws-signature]]
-version = "0.11.4"
-criteria = "safe-to-deploy"
-
-[[exemptions.scratchstack-errors]]
-version = "0.4.9"
-criteria = "safe-to-deploy"
 
 [[exemptions.sec1]]
 version = "0.8.1"
@@ -1397,6 +1412,21 @@ version = "0.6.2"
 criteria = "safe-to-deploy"
 notes = "wasm-only transitive dependency of rusqlite 0.41 (libsqlite3-sys) — unaudited, pending review"
 
+[[exemptions.ssh-cipher]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+notes = "Transitive OpenSSH encoding/parser dependency; workspace need; unaudited, pending review"
+
+[[exemptions.ssh-encoding]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+notes = "Transitive OpenSSH encoding/parser dependency; workspace need; unaudited, pending review"
+
+[[exemptions.ssh-key]]
+version = "0.6.7"
+criteria = "safe-to-deploy"
+notes = "Used only for OpenSSH key/certificate parsing and serialization; signing remains OpenSSL/KMS/HSM; workspace need; unaudited, pending review"
+
 [[exemptions.stable_deref_trait]]
 version = "1.2.1"
 criteria = "safe-to-deploy"
@@ -1425,6 +1455,11 @@ criteria = "safe-to-deploy"
 [[exemptions.tagptr]]
 version = "0.2.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.target-lexicon]]
+version = "0.13.6"
+criteria = "safe-to-deploy"
+notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual audit, tracked as backlog per issue #1265"
 
 [[exemptions.tempfile]]
 version = "3.27.0"

@@ -11,6 +11,14 @@ of the server.
 
 Multiple operations can be sent in a single call using the [`Messages` API](./messages.md) .
 
+The `/kmip` endpoint also accepts JSON TTLV (`Content-Type: application/json`), as KMIP Profiles 2.1 §5.5.1 defines it.
+When the server sets `[kmip] json_spec_names = true` (`--kmip-json-spec-names`), its responses name
+tags and enumerations with the Profiles §5.5.1.1 normalized names (`PKCS_12FriendlyName`, `PKCS1V1_5`, `SHA_256`) and send extension values
+(`0x80000000`–`0x8FFFFFFF`) as hex (`0x80000001`). The option is off by default for one release, because Rust clients
+up to 5.31 (including the PKCS#11 provider) post JSON to `/kmip` and cannot decode these names; the default flips in a
+later release. `/kmip/2_1` responses always keep the server names (`PKCS12FriendlyName`, `PKCS1v15`, `SHA256`, `CURVEED25519`). Both
+endpoints accept either form in requests. From 5.32, the Rust client sends its message batches to `/kmip/2_1`.
+
 !!!info  "Easily building JSON TTLV messages"
 
     Building JSON TTLV messages is a complex task and the easiest way to get started is to use
@@ -20,6 +28,8 @@ Multiple operations can be sent in a single call using the [`Messages` API](./me
     See the [JSON mode example](#json-mode-example) below.
 
 To send multiple requests in a single call, se the [`Messages` API](./messages.md) .
+
+![JSON TTLV API: clients build KMIP messages and POST them to /kmip/2_1](diagrams/json_ttlv_api_overview.svg)
 
 ## Sample JSON TTLV messages
 
@@ -31,6 +41,8 @@ binary and XML encodings.
 ## JSON mode example
 
 This creates a (default AES 256) symmetric key which will be tagged with the string `myKey`.
+
+![JSON mode: ckms prints the JSON TTLV Create request and response](diagrams/json_ttlv_api_json-mode.svg)
 
 ```bash
 ckms --kms-print-json sym keys create --tag myKey

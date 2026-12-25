@@ -4,6 +4,8 @@ The Eviden KMS is a full-featured X.509 certificate authority capable of issuing
 storing, validating, and revoking certificates for both **classical** and
 **post-quantum** algorithms.
 
+![PKI in the KMS: issuing, storing, revoking and publishing certificate status](diagrams/pki_overview.svg)
+
 ## Supported standards
 
 | Standard | Description | Scope |
@@ -18,6 +20,8 @@ storing, validating, and revoking certificates for both **classical** and
 | [RFC 9608](https://datatracker.ietf.org/doc/html/rfc9608) | No Revocation Available extension | All self-signed end-entity certs |
 | [RFC 6960](https://www.rfc-editor.org/rfc/rfc6960) | Online Certificate Status Protocol (OCSP) | Real-time certificate status |
 | [RFC 9654](https://www.rfc-editor.org/rfc/rfc9654) | OCSP Nonce Extension | OCSP request/response freshness |
+| [RFC 3161](https://www.rfc-editor.org/rfc/rfc3161) | Time-Stamp Protocol (TSA), with [RFC 5816](https://www.rfc-editor.org/rfc/rfc5816) | [Timestamping Authority](pki-tsa.md) |
+| [RFC 5652](https://www.rfc-editor.org/rfc/rfc5652) | Cryptographic Message Syntax (CMS) | `SignedData` and `EnvelopedData` with KMS-held keys |
 
 ### Not supported
 
@@ -25,7 +29,7 @@ The following specifications are **not** currently implemented:
 
 - **Merkle Tree Certificates** (IETF draft) — transparency-based certificate format.
 - **Composite Certificates** (draft-ietf-lamps-pq-composite-sigs / draft-ietf-lamps-pq-composite-kem) — hybrid classical+PQC keys in a single certificate.
-- **Delta CRLs** ([RFC 5280 §5.4](https://www.rfc-editor.org/rfc/rfc5280#section-5.4)) — incremental CRLs containing only certificates revoked since the last full CRL baseline.
+- **Delta CRLs** ([RFC 5280 §5.2.4](https://www.rfc-editor.org/rfc/rfc5280#section-5.2.4)) — incremental CRLs containing only certificates revoked since the last full CRL baseline.
 
 ## Certificate export formats
 
@@ -37,10 +41,10 @@ Certificates and their associated private keys can be exported in:
 
 ## Post-quantum algorithms
 
-!!! note "Non-FIPS build required"
-    PQC algorithms (ML-DSA, SLH-DSA, ML-KEM) are only available in the **non-FIPS** build
-    (`--features non-fips`). The FIPS build restricts algorithms to those approved under
-    the FIPS 140-3 boundary.
+!!! note "FIPS and non-FIPS builds"
+    PQC algorithms (ML-DSA, SLH-DSA, ML-KEM) are available in the FIPS and the non-FIPS builds: the
+    FIPS build serves them from the OpenSSL FIPS provider 3.5.9. `X448MLKEM1024` and `ConfigurableKEM`
+    are only available in the **non-FIPS** build (`--features non-fips`).
 
 ### Algorithm identifiers (OIDs)
 
@@ -175,6 +179,8 @@ The server will:
 3. Automatically add a **critical** `keyUsage` extension with `keyEncipherment`
    only (per RFC 9935).
 
+![Issuing an ML-KEM-512 certificate signed by an ML-DSA-44 CA](diagrams/pki_ml-kem-leaf.svg)
+
 ### SLH-DSA-SHA2-128s self-signed certificate
 
 ```shell
@@ -265,3 +271,5 @@ See **[Revocation & CRL Distribution](pki-revocation.md)** for CRL generation,
 automatic CDP injection, the public distribution endpoint, and the `noRevAvail`
 extension. See **[OCSP Responder](pki-ocsp.md)** for real-time, per-certificate
 revocation status.
+See **[CMS signatures and envelopes](pki-cms.md)** for `SignedData` and `EnvelopedData`
+with KMS-held keys.

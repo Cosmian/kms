@@ -5,5 +5,8 @@ mod permissions_store;
 
 pub use audit_sink::{AuditSink, ChainHead, SealReason, WriteOutcome};
 pub use object_with_metadata::ObjectWithMetadata;
-pub use objects_store::{AtomicOperation, DestroyedFilter, FindOptions, ObjectsStore};
+pub use objects_store::{
+    AtomicOperation, DestroyedFilter, FindOptions, GCM_MAX_INVOCATIONS, KeyInventoryBucket,
+    ObjectsStore, extract_serial_hex_from_object,
+};
 pub use permissions_store::PermissionsStore;

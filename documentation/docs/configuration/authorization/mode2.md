@@ -17,6 +17,8 @@ opa_mode = "exclusive"
 | `KMS_OPA_URL`        | `http://localhost:8181` |
 | `KMS_OPA_MODE`       | `exclusive` |
 
+![Mode 2: OPA is the sole authorization decision maker for KMIP operations](diagrams/mode2_overview.svg)
+
 ---
 
 ## Prerequisites
@@ -38,36 +40,7 @@ opa_mode = "exclusive"
 
 ## Sequence diagram
 
-```mermaid
-sequenceDiagram
-    actor Client
-    participant AuthSrv as Authentication Server
-    participant KMS as KMS Server
-    participant OPA as OPA Server
-    participant DB as KMS Database
-
-    Client->>AuthSrv: POST /login (username + password + TOTP)
-    AuthSrv-->>Client: JWT (email, roles, as_rid)
-
-    Client->>KMS: KMIP request + Bearer JWT
-    KMS->>KMS: Verify JWT signature via JWKS
-    KMS->>KMS: Extract email (or sub), roles, as_rid
-
-    KMS->>DB: retrieve_objects(uid_or_tags)
-    DB-->>KMS: ObjectWithMetadata (owner, domain)
-
-    KMS->>OPA: POST /v1/data/kms/allow
-    Note right of KMS: {input: user, roles,<br/>user_domain, operation,<br/>object_uid, object_domain,<br/>is_owner}
-    OPA->>OPA: Evaluate kms.rego
-    OPA-->>KMS: {result: true/false}
-
-    alt OPA allows
-        KMS->>DB: Execute KMIP operation
-        KMS-->>Client: KMIP response (success)
-    else OPA denies or unreachable
-        KMS-->>Client: Error: Access Denied
-    end
-```
+![Mode 2 request: JWT login, then the KMS asks OPA before each operation](diagrams/mode2_request-flow.svg)
 
 ---
 
@@ -75,35 +48,13 @@ sequenceDiagram
 
 The Rego policy evaluates rules top-to-bottom. The first matching rule grants access:
 
-```mermaid
-flowchart TD
-    Start([OPA receives input]) --> Owner{is_owner?}
-    Owner -->|Yes| Allow([Allow])
-    Owner -->|No| SA{SuperAdmin role?}
-    SA -->|Yes| Allow
-    SA -->|No| DA{DomainAdmin role?}
-    DA -->|Yes, same domain| Allow
-    DA -->|No| CO{CryptoOfficer role?}
-    CO -->|Yes, same domain + valid op| Allow
-    CO -->|No| AU{Auditor role?}
-    AU -->|Yes, same domain + audit op| Allow
-    AU -->|No| US{User role?}
-    US -->|Yes, same domain + user op| Allow
-    US -->|No| Deny([Deny])
-```
+![OPA decision: the first matching rule from is_owner to the User role allows](diagrams/mode2_opa-decision.svg)
 
 ---
 
 ## Fail-closed behaviour
 
-```mermaid
-flowchart LR
-    KMS([KMS sends query]) --> OPA{OPA reachable?}
-    OPA -->|Yes, result=true| Allow([Allow])
-    OPA -->|Yes, result=false| Deny([Deny])
-    OPA -->|Timeout / error / non-2xx| Deny
-    OPA -->|Response parse failure| Deny
-```
+![Fail-closed: only a reachable OPA returning true allows the request](diagrams/mode2_fail-closed.svg)
 
 If OPA is configured but unreachable, **all requests are denied**. This is
 intentional: a crashed sidecar does not degrade the KMS to open access.

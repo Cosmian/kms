@@ -32,7 +32,7 @@ sequenceDiagram
 | ------- | ----- | ------------ | ------- |
 | `keycloak` | `quay.io/keycloak/keycloak` | `https://keycloak.localhost:8443` | Identity provider. The realm `kms` is imported from `keycloak/kms-realm.json` |
 | `opa` | `openpolicyagent/opa` (`1.22.0-static-debug`) | `http://127.0.0.1:8181` | Evaluates `test_data/opa/kms.rego`, logs every decision on the console |
-| `kms` | `${KMS_IMAGE}` | `https://localhost:9998` | Cosmian KMS configured by `test_data/configs/server/rbac/keycloak_opa.toml` |
+| `kms` | `${KMS_IMAGE}` | `https://localhost:9998` | Cosmian KMS configured by `test_configs/server/rbac/keycloak_opa.toml` |
 
 All ports are published on the loopback interface only. The third-party images are pinned by digest in `docker-compose.yml`: a new version is a deliberate edit of the tag and of the digest.
 
@@ -63,6 +63,10 @@ docker compose up -d --wait
 ```text
 OK: 53 checks, the KMS, the expected role matrix and OPA agree.
 ```
+
+To use the Web UI, open `https://localhost:9998/ui/login`, accept the demo certificate, and sign in with a sample user's e-mail and `DEMO_USER_PASSWORD`. The separate `kms-ui` client uses the authorization-code flow with PKCE and includes the user's role groups and domain in its ID token. The KMS fixture explicitly trusts those claims for UI authorization. In another terminal, run `docker compose logs -f opa` to see the decisions when using the UI.
+
+The UI session expires no later than its ID token. Changing a user's roles or domain does not revoke an existing session immediately; the user must sign in again to receive updated claims.
 
 Tear everything down, including the KMS data volume, with `docker compose down -v`.
 
@@ -241,12 +245,12 @@ Edit `test_data/opa/kms.rego` and run `./verify.sh` again. OPA runs with `--watc
 
 ## Try the enforcing mode
 
-In `test_data/configs/server/rbac/keycloak_opa.toml`, change `opa_mode = "exclusive"` to `opa_mode = "enforcing"` and run `docker compose restart kms`. [Mode 3](../../documentation/docs/configuration/authorization/mode3.md) explains the difference: OPA stays authoritative, and the native KMS permissions still apply to native Crypto Officers and to HSM-backed objects. Revert the file when you are done.
+In `test_configs/server/rbac/keycloak_opa.toml`, change `opa_mode = "exclusive"` to `opa_mode = "enforcing"` and run `docker compose restart kms`. [Mode 3](../../documentation/docs/configuration/authorization/mode3.md) explains the difference: OPA stays authoritative, and the native KMS permissions still apply to native Crypto Officers and to HSM-backed objects. Revert the file when you are done.
 
 ## Known limitations
 
 - **Several operations on someone else's key use the native KMS grants, not OPA.** Even in `exclusive` mode, the server does not ask OPA when a non-owner calls Encrypt or Revoke: an OPA-allowed caller that has no native grant gets `Item_Not_Found`. The server code applies the same native-only check to Decrypt, Sign, SignatureVerify, MAC, MACVerify, Destroy and Rekey, which `verify.sh` does not exercise. Get, GetAttributes and Activate do go through OPA. This is why the last table above is checked against OPA only. Locate is not decided by OPA either: it returns the objects the caller owns or holds a native grant on, so a role-holder does not list the other objects of its domain (a native Crypto Officer, a role this stack does not configure, lists every matching object).
-- **The Web UI is not part of this stack.** Its plain OIDC login stores no `roles` or domain in the session, so OPA would see a user without a role. Roles reach the KMS through bearer tokens, as in this stack.
+- **OIDC UI claims require explicit trust.** The demo enables trust for its administrator-controlled Keycloak ID-token claims. Without that setting, or when the claims are absent, OPA sees empty roles or domain. Never enable it for an identity provider that lets users edit their own authorization claims.
 - **A user without a domain is denied on every key it does not own.** Its token carries no `as_rid` claim, so the KMS sends OPA an empty `user_domain`, and `same_domain` in `kms.rego` requires both the user domain and the object domain to be non-empty and equal. Such a user, like an object created without a domain, matches no role rule: only the owner of the key and a `SuperAdmin` are allowed. The realm makes the `domain` attribute mandatory when an administrator creates a user; give a `domain` attribute to every user you add to `keycloak/kms-realm.json` as well.
 - **Demo security posture.** Direct access grants (the password grant) are enabled on the public client `kms-demo` to keep the scripts simple, Keycloak runs with its embedded development database, and the certificates come from the public test CA of `test_data`. A production deployment uses the authorization code flow, a production database and its own PKI. The realm is nevertheless hardened where it costs nothing: see "Realm hardening" above.
 - **The KMS logs a `SECURITY` warning at startup.** The KMS reaches OPA over cleartext `http://opa:8181`, and the server warns about every cleartext OPA URL whose host is not `localhost` or a loopback IP. The warning is expected here because the traffic never leaves the private Compose network. The KMS has no OPA-specific authentication (no bearer token, no client certificate) and trusts its answers, so a production deployment keeps OPA on the loopback of the KMS host or behind an `https://` proxy that authenticates callers.
@@ -259,7 +263,7 @@ In `test_data/configs/server/rbac/keycloak_opa.toml`, change `opa_mode = "exclus
 | `.env.example` | Demo credentials and the KMS image name. Copy it to `.env` |
 | `keycloak/kms-realm.json` | Realm `kms`: groups, sample users and the token mappers (`roles`, `as_rid`, audience, e-mail) |
 | `verify.sh` | The end-to-end and policy checks described above |
-| `../../test_data/configs/server/rbac/keycloak_opa.toml` | Complete KMS configuration: issuer, JWKS URI and audience of Keycloak, OPA URL and mode |
+| `../../test_configs/server/rbac/keycloak_opa.toml` | Complete KMS configuration: issuer, JWKS URI and audience of Keycloak, OPA URL and mode |
 | `../../test_data/opa/kms.rego` | The RBAC policy |
 | `../../test_data/certificates/client_server/` | The test CA, and the `keycloak.localhost` certificate that `generate_idp_server_cert.sh` issues for Keycloak and for the KMS HTTPS listener |
 

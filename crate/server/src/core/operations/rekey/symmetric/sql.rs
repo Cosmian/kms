@@ -11,17 +11,25 @@ use cosmian_kms_server_database::reexport::{
             kmip_attributes::Attributes,
             kmip_objects::ObjectType,
             kmip_operations::{Create, ReKey, ReKeyResponse},
-            kmip_types::UniqueIdentifier,
+            kmip_types::{LinkType, LinkedObjectIdentifier, UniqueIdentifier},
         },
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
+use time::{Duration, OffsetDateTime};
 
 use super::super::common::{
     RekeyOperation, ReplacementObject, RotationCandidate, reject_hsm_uid, rekey_state_error,
 };
 use crate::{
-    core::{KMS, operations::key_ops::KeySelectionSpec, uid_utils::from_request},
+    core::{
+        KMS,
+        operations::{
+            derive_key_hsm::{check_rederivable, rederive_hsm_bound_key},
+            key_ops::KeySelectionSpec,
+        },
+        uid_utils::from_request,
+    },
     middlewares::UserId,
     result::KResult,
 };
@@ -93,18 +101,52 @@ impl RekeyOperation for SqlSymmetricRekeyer {
         kms.enforce_keyset_latest(owm.id(), owm.attributes(), user, "ReKey")
             .await?;
 
+        if owm.attributes().is_hsm_bound(kms.vendor_id()) {
+            // Refused before the HSM derivation of `generate_replacement`: the replacement keeps
+            // the derivation parameters of the source, so request attributes would be dropped.
+            if self.attributes.is_some() {
+                return Err(crate::error::KmsError::InvalidRequest(
+                    "Re-Key of an hsm-bound key derives the next counter and accepts no attributes"
+                        .to_owned(),
+                ));
+            }
+            hsm_bound_activation_date(self.offset)?;
+            check_rederivable(kms, owm.object(), owm.attributes())?;
+        }
+
         let uid = owm.id().to_owned();
         Ok([RotationCandidate { owm, uid }])
     }
 
-    fn generate_replacement(
+    async fn generate_replacement(
         &self,
         kms: &KMS,
-        _user: &UserId,
+        user: &UserId,
         candidates: &[RotationCandidate; 1],
-    ) -> impl Future<Output = KResult<[ReplacementObject; 1]>> {
-        // Key generation is synchronous CPU work: no suspension point is needed.
-        std::future::ready(Self::build_replacement(kms, candidates))
+    ) -> KResult<[ReplacementObject; 1]> {
+        let [candidate] = candidates;
+        let new_uid = kms
+            .rotation_successor_uid(&candidate.uid, candidate.owm.attributes())
+            .await?;
+        if candidate.owm.attributes().is_hsm_bound(kms.vendor_id()) {
+            // The key bytes exist only in HSMs: derive again with the next counter.
+            let derived = rederive_hsm_bound_key(
+                kms,
+                user,
+                candidate.owm.object(),
+                candidate.owm.attributes(),
+            )
+            .await?;
+            return Ok([ReplacementObject {
+                new_uid,
+                old_uid: candidate.uid.clone(),
+                object: derived.object,
+                attributes: derived.attributes,
+                tags: derived.tags,
+                rewrap_to: None, // wrapped under KEK_S: nothing is wrapped by a derived key
+            }]);
+        }
+        Self::build_replacement(kms, candidates, new_uid)
     }
 
     fn prepare_attributes(
@@ -115,6 +157,30 @@ impl RekeyOperation for SqlSymmetricRekeyer {
     ) -> KResult<()> {
         let [candidate] = candidates;
         let [replacement] = replacements;
+
+        if candidate.owm.attributes().is_hsm_bound(kms.vendor_id()) {
+            // The replacement is derived Active, with the lifecycle of a fresh derivation.
+            let old = candidate.owm.attributes();
+            let attributes = &mut replacement.attributes;
+            attributes.unique_identifier =
+                Some(UniqueIdentifier::TextString(replacement.new_uid.clone()));
+            attributes.name.clone_from(&old.name);
+            attributes.set_link(
+                LinkType::ReplacedObjectLink,
+                LinkedObjectIdentifier::TextString(candidate.uid.clone()),
+            );
+            attributes.set_rotation_metadata_from(old)?;
+            // The Offset delays the Activation Date (KMIP 2.1 §6.1.46): Pre-Active until then.
+            if let Some(activation) = hsm_bound_activation_date(self.offset)?
+                && attributes
+                    .activation_date
+                    .is_some_and(|now| activation > now)
+            {
+                attributes.state = Some(State::PreActive);
+                attributes.activation_date = Some(activation);
+            }
+            return Ok(());
+        }
 
         let new_attrs = candidate
             .owm
@@ -160,6 +226,7 @@ impl SqlSymmetricRekeyer {
     fn build_replacement(
         kms: &KMS,
         candidates: &[RotationCandidate; 1],
+        new_uid: String,
     ) -> KResult<[ReplacementObject; 1]> {
         let [candidate] = candidates;
 
@@ -176,11 +243,6 @@ impl SqlSymmetricRekeyer {
         };
         let (_, new_object, new_tags) = kms.create_symmetric_key_and_tags(&create_request)?;
 
-        let new_uid = UniqueIdentifier::rotation_successor(
-            candidate.owm.attributes().rotate_name.as_deref(),
-            candidate.owm.attributes().rotate_generation,
-        );
-
         Ok([ReplacementObject {
             new_uid,
             old_uid: candidate.uid.clone(),
@@ -192,19 +254,41 @@ impl SqlSymmetricRekeyer {
     }
 }
 
+/// Activation Date of an `hsm-bound` replacement: `now + offset` (KMIP 2.1 §6.1.46 `Offset`),
+/// `None` without an Offset.
+fn hsm_bound_activation_date(offset: Option<i64>) -> KResult<Option<OffsetDateTime>> {
+    offset
+        .map(|secs| {
+            OffsetDateTime::now_utc()
+                .replace_millisecond(0)
+                .map_err(|e| crate::error::KmsError::InvalidRequest(e.to_string()))?
+                .checked_add(Duration::seconds(secs))
+                .ok_or_else(|| {
+                    crate::error::KmsError::InvalidRequest(format!(
+                        "Offset {secs}s moves a date out of the supported range"
+                    ))
+                })
+        })
+        .transpose()
+}
+
 #[cfg(test)]
 #[expect(
     clippy::panic_in_result_fn,
     reason = "Result-returning tests assert with assert!/assert_eq!"
 )]
 mod tests {
+    use std::collections::HashSet;
+
     use cosmian_kms_server_database::reexport::{
         cosmian_kmip::{
             kmip_0::kmip_types::State,
             kmip_2_1::{
                 extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
                 kmip_attributes::Attributes,
-                kmip_operations::{Decrypt, Encrypt, EncryptResponse, ReKey, ReKeyResponse},
+                kmip_operations::{
+                    Decrypt, Encrypt, EncryptResponse, Locate, ReKey, ReKeyResponse,
+                },
                 kmip_types::{
                     CryptographicAlgorithm, CryptographicParameters, LinkType, UniqueIdentifier,
                 },
@@ -213,7 +297,6 @@ mod tests {
         },
         cosmian_kms_interfaces::{AtomicOperation, ObjectWithMetadata},
     };
-    use zeroize::Zeroizing;
 
     use super::{RekeyOperation, ReplacementObject, RotationCandidate, SqlSymmetricRekeyer};
     use crate::{
@@ -289,7 +372,7 @@ mod tests {
                             unique_identifier: Some(UniqueIdentifier::TextString(
                                 candidate.uid.clone(),
                             )),
-                            data: Some(Zeroizing::new(b"rotation race".to_vec())),
+                            data: Some(b"rotation race".to_vec().into()),
                             ..Encrypt::default()
                         },
                         user,
@@ -407,6 +490,384 @@ mod tests {
         Ok(())
     }
 
+    /// After a Re-Key, `GetAttributes` on the retired generation must report the stored
+    /// `Rotate Latest = false`, not the stale `true` kept inside its key block.
+    #[tokio::test]
+    async fn get_attributes_reports_retired_generation_as_not_latest() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_attributes::Attribute,
+            kmip_operations::{GetAttributes, SetAttribute},
+            kmip_types::RotateName,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("stale_latest@example.com");
+        let keyset = format!("stale-latest-{}", uuid::Uuid::new_v4().simple());
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            Some(UniqueIdentifier::TextString(keyset.clone())),
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        kms.create(request, &user).await?;
+        kms.set_attribute(
+            SetAttribute {
+                unique_identifier: Some(UniqueIdentifier::TextString(keyset.clone())),
+                new_attribute: Attribute::RotateName(RotateName::text(&keyset)),
+            },
+            &user,
+        )
+        .await?;
+        kms.rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString(keyset.clone())),
+                ..ReKey::default()
+            },
+            &user,
+        )
+        .await?;
+
+        let get = |uid: String| GetAttributes {
+            unique_identifier: Some(UniqueIdentifier::TextString(uid)),
+            attribute_reference: None,
+        };
+        let old = kms.get_attributes(get(keyset.clone()), &user).await?;
+        assert_eq!(old.attributes.rotate_latest, Some(false));
+        // Get/Export return the key-block copy: it must be retired too.
+        let stored = kms
+            .database
+            .retrieve_object(&keyset)
+            .await?
+            .expect("old key");
+        assert_eq!(stored.object().attributes()?.rotate_latest, Some(false));
+        let new = kms
+            .get_attributes(get(format!("{keyset}@1")), &user)
+            .await?;
+        assert_eq!(new.attributes.rotate_latest, Some(true));
+        Ok(())
+    }
+
+    /// The replacement keeps the user tags of the source key next to its own system tag.
+    ///
+    /// Guards: Cosmian/kms#1632
+    #[tokio::test]
+    async fn rekey_keeps_user_tags() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_tags_user@example.com");
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            ["fpe-ff1", "team-a"],
+            false,
+            None,
+        )?;
+        let uid = kms
+            .create(request, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        let new_uid = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid)),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+        let tags = kms.database.retrieve_tags(&new_uid).await?;
+        for expected in ["fpe-ff1", "team-a", "_kk"] {
+            assert!(tags.contains(expected), "{expected} missing from {tags:?}");
+        }
+        Ok(())
+    }
+
+    /// Rekey a fresh AES key whose tag index is replaced by `indexed_tags`, and return the
+    /// tags of the replacement. The index is written directly so the test can hold system and
+    /// transit tags that `Create` refuses or that only the transit routes set.
+    async fn rekeyed_tags(indexed_tags: &[&str]) -> KResult<HashSet<String>> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_tag_filter_user@example.com");
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        let uid = kms
+            .create(request, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        let stored = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .expect("created key");
+        let tags: HashSet<String> = indexed_tags.iter().map(|t| (*t).to_owned()).collect();
+        kms.database
+            .update_object(&uid, stored.object(), stored.attributes(), Some(&tags))
+            .await?;
+        let new_uid = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid)),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+        Ok(kms.database.retrieve_tags(&new_uid).await?)
+    }
+
+    /// Transit resolves a key version from its `vault_transit:<name>` and
+    /// `vault_transit_version:<N>` tags: a replacement carrying the same pair would make
+    /// version `N` ambiguous, so neither tag is inherited, nor are the old key's system tags.
+    #[tokio::test]
+    async fn rekey_does_not_inherit_transit_or_system_tags() -> KResult<()> {
+        let tags = rekeyed_tags(&[
+            "_kk",
+            "_custom_marker",
+            "vault_transit:orders",
+            "vault_transit_version:1",
+            "team-c",
+        ])
+        .await?;
+        assert!(tags.contains("team-c"), "team-c missing from {tags:?}");
+        assert!(tags.contains("_kk"), "_kk missing from {tags:?}");
+        for unexpected in [
+            "_custom_marker",
+            "vault_transit:orders",
+            "vault_transit_version:1",
+        ] {
+            assert!(
+                !tags.contains(unexpected),
+                "{unexpected} inherited: {tags:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A key with no user tags gives a replacement with only its own system tag.
+    #[tokio::test]
+    async fn rekey_without_user_tags_adds_none() -> KResult<()> {
+        let tags = rekeyed_tags(&["_kk"]).await?;
+        assert_eq!(tags, HashSet::from(["_kk".to_owned()]));
+        Ok(())
+    }
+
+    /// A key with no indexed tags (a Redis record written before the index held tags) keeps
+    /// the tag copy in its attributes when it is replaced: there is no index to move tags from.
+    ///
+    /// Guards: Cosmian/kms#1632
+    #[tokio::test]
+    async fn rekey_keeps_the_tag_copy_of_a_key_without_indexed_tags() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_legacy_tags_user@example.com");
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            ["legacy-a"],
+            false,
+            None,
+        )?;
+        let uid = kms
+            .create(request, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        let stored = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .expect("created key");
+        kms.database
+            .update_object(
+                &uid,
+                stored.object(),
+                stored.attributes(),
+                Some(&HashSet::new()),
+            )
+            .await?;
+        kms.rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                ..ReKey::default()
+            },
+            &user,
+        )
+        .await?;
+        let old = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .expect("the replaced key is still stored");
+        let copy = old.attributes().get_tags(VENDOR_ID_COSMIAN);
+        assert!(copy.contains("legacy-a"), "legacy-a wiped: {copy:?}");
+        Ok(())
+    }
+
+    /// Unique Identifiers returned by a Locate on one tag.
+    async fn located_by_tag(kms: &KMS, user: &UserId, tag: &str) -> KResult<Vec<String>> {
+        let mut attributes = Attributes::default();
+        attributes.set_tags(VENDOR_ID_COSMIAN, [tag])?;
+        let response = kms
+            .locate(
+                Locate {
+                    maximum_items: Some(100),
+                    attributes,
+                    ..Locate::default()
+                },
+                user,
+            )
+            .await?;
+        Ok(response
+            .unique_identifier
+            .unwrap_or_default()
+            .iter()
+            .map(ToString::to_string)
+            .collect())
+    }
+
+    /// Like KMIP 2.1 Table 304 for the Name attribute, the user tags move to the replacement: a
+    /// lookup by tag no longer reaches the replaced key, which stays readable by its Unique
+    /// Identifier and keeps its system tags.
+    #[tokio::test]
+    async fn rekey_moves_user_tags_to_the_replacement() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_tag_move_user@example.com");
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            ["move-a", "move-b"],
+            false,
+            None,
+        )?;
+        let uid = kms
+            .create(request, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        assert_eq!(
+            located_by_tag(&kms, &user, "move-a").await?,
+            std::slice::from_ref(&uid)
+        );
+
+        let new_uid = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+
+        for tag in ["move-a", "move-b"] {
+            assert_eq!(
+                located_by_tag(&kms, &user, tag).await?,
+                std::slice::from_ref(&new_uid),
+                "{tag} must find the replacement only"
+            );
+        }
+        let old_tags = kms.database.retrieve_tags(&uid).await?;
+        assert_eq!(old_tags, HashSet::from(["_kk".to_owned()]));
+        let old = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .expect("the replaced key is still stored");
+        assert_eq!(old.state(), State::Deactivated);
+        assert_eq!(
+            old.attributes().get_tags(VENDOR_ID_COSMIAN),
+            old_tags,
+            "the tag copy in the stored attributes follows the index"
+        );
+        let new_tags = kms.database.retrieve_tags(&new_uid).await?;
+        assert!(new_tags.contains("move-a") && new_tags.contains("move-b"));
+        Ok(())
+    }
+
+    /// The Vault transit tags are not inherited, so they are not taken from the replaced key
+    /// either: transit still resolves its version `N` to that key.
+    #[tokio::test]
+    async fn rekey_leaves_transit_tags_on_the_replaced_key() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_transit_tag_user@example.com");
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        let uid = kms
+            .create(request, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        let stored = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .expect("created key");
+        let tags = HashSet::from([
+            "_kk".to_owned(),
+            "vault_transit:ledger".to_owned(),
+            "vault_transit_version:1".to_owned(),
+            "ledger-team".to_owned(),
+        ]);
+        kms.database
+            .update_object(&uid, stored.object(), stored.attributes(), Some(&tags))
+            .await?;
+        let new_uid = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+
+        assert_eq!(
+            located_by_tag(&kms, &user, "vault_transit_version:1").await?,
+            std::slice::from_ref(&uid)
+        );
+        assert_eq!(located_by_tag(&kms, &user, "ledger-team").await?, [new_uid]);
+        assert_eq!(
+            kms.database.retrieve_tags(&uid).await?,
+            HashSet::from([
+                "_kk".to_owned(),
+                "vault_transit:ledger".to_owned(),
+                "vault_transit_version:1".to_owned(),
+            ])
+        );
+        Ok(())
+    }
+
     /// Encryption concurrent with a failed rotation must never use a replacement
     /// that conflict cleanup can subsequently delete.
     #[tokio::test]
@@ -432,7 +893,7 @@ mod tests {
             .to_string();
         assert_eq!(uid, keyset);
         let mut original = kms.database.retrieve_object(&uid).await?.expect("source");
-        original.attributes_mut().rotate_name = Some(uid.clone());
+        original.attributes_mut().rotate_name = Some(uid.clone().into());
         original.attributes_mut().rotate_generation = Some(0);
         kms.database
             .update_object(&uid, original.object(), original.attributes(), None)
@@ -470,7 +931,7 @@ mod tests {
             .decrypt(
                 Decrypt {
                     unique_identifier: Some(encrypted.unique_identifier.clone()),
-                    data: encrypted.data,
+                    data: encrypted.data.map(|d| d.to_vec()),
                     i_v_counter_nonce: encrypted.i_v_counter_nonce,
                     authenticated_encryption_tag: encrypted.authenticated_encryption_tag,
                     cryptographic_parameters: Some(CryptographicParameters::default()),
@@ -541,7 +1002,7 @@ mod tests {
         kms.encrypt(
             Encrypt {
                 unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
-                data: Some(Zeroizing::new(data.to_vec())),
+                data: Some(data.to_vec().into()),
                 ..Encrypt::default()
             },
             user,
@@ -558,7 +1019,7 @@ mod tests {
             .decrypt(
                 Decrypt {
                     unique_identifier: Some(encrypted.unique_identifier),
-                    data: encrypted.data,
+                    data: encrypted.data.map(|d| d.to_vec()),
                     i_v_counter_nonce: encrypted.i_v_counter_nonce,
                     authenticated_encryption_tag: encrypted.authenticated_encryption_tag,
                     cryptographic_parameters: Some(CryptographicParameters::default()),
@@ -684,6 +1145,48 @@ mod tests {
             .expect("generated");
         assert!(kms.database.retrieve_object(&replacement).await?.is_none());
         assert_eq!(decrypt_with(&kms, &user, before).await?, b"kept".to_vec());
+        Ok(())
+    }
+
+    /// KMIP 2.1 Table 307 does not list Wrong Key Lifecycle State: re-keying a Pre-Active key
+    /// is refused with Permission Denied.
+    #[tokio::test]
+    async fn rekey_of_pre_active_key_is_permission_denied() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_0::kmip_types::ErrorReason, time_normalize,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_pre_active_user@example.com");
+        let mut request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )
+        .map_err(|e| KmsError::InvalidRequest(e.to_string()))?;
+        request.attributes.activation_date = Some(time_normalize()? + time::Duration::hours(1));
+        let uid = kms.create(request, &user).await?.unique_identifier;
+
+        let result = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(uid),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await;
+        assert!(
+            matches!(
+                result,
+                Err(KmsError::Kmip21Error(ErrorReason::Permission_Denied, _))
+            ),
+            "{result:?}"
+        );
         Ok(())
     }
 }

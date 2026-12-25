@@ -13,7 +13,10 @@ use cosmian_kms_client::{ExportObjectParams, KmsClient, export_object};
 use serde_json::json;
 
 use crate::{
-    actions::{attributes::get_attributes, console},
+    actions::{
+        attributes::{ensure_active, get_attributes},
+        console,
+    },
     cli_bail,
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
@@ -70,8 +73,17 @@ impl ExportByokAction {
 
         // Azure expects a private key as PKCS#8: a key stored in another format (e.g. PKCS#1)
         // is wrapped as it is stored unless converted.
-        let (_, key_attributes) =
-            get_attributes(&kms_client, &self.wrapped_key_id, &[Tag::ObjectType], &[]).await?;
+        let (_, key_attributes) = get_attributes(
+            &kms_client,
+            &self.wrapped_key_id,
+            &[Tag::ObjectType, Tag::State],
+            &[],
+        )
+        .await?;
+        ensure_active(
+            &self.wrapped_key_id,
+            key_attributes.get("State").and_then(|v| v.as_str()),
+        )?;
         let key_format_type = (key_attributes.get("ObjectType").and_then(|v| v.as_str())
             == Some("PrivateKey"))
         .then_some(KeyFormatType::PKCS8);
@@ -79,17 +91,16 @@ impl ExportByokAction {
         // Export the key wrapped with the KEK
         // export the object
         let export_params = ExportObjectParams {
-            unwrap: false, // `wrapping_key_id` is ignored if `unwrap` is true
+            // `wrapping_key_id` is ignored when `unwrap` (default: false) is true
             wrapping_key_id: Some(&self.kek_id),
-            allow_revoked: false,
             key_format_type,
-            encode_to_ttlv: false,
             wrapping_cryptographic_parameters: Some(CryptographicParameters {
                 cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                 padding_method: Some(PaddingMethod::None),
                 hashing_algorithm: Some(HashingAlgorithm::SHA1),
                 ..CryptographicParameters::default()
             }),
+            ..Default::default()
         };
 
         let (_id, object, _) =

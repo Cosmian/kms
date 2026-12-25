@@ -4,8 +4,9 @@ pub mod wizard;
 
 pub use command_line::*;
 pub use params::{
-    AuditBackendParams, EstParams, HsmInstanceParams, KmipPolicyParams, OcspParams,
-    OpenTelemetryConfig, ProxyParams, ScepParams, ServerParams, TlsParams, UiParams, VaultParams,
+    AuditBackendParams, AuditCheckpointParams, CmcParams, EstParams, HsmInstanceParams,
+    KmipPolicyParams, OcspParams, OpenTelemetryConfig, ProxyParams, ScepParams, ServerParams,
+    TlsParams, TspParams, UiParams, UnauthenticatedBind, VaultParams,
 };
 
 #[derive(Debug, Clone)]

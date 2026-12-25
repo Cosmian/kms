@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="508" viewBox="0 0 820 508" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">A workload authenticates to the KMS with a SPIFFE JWT-SVID</title>
+  <desc id="d">The workload mints a JWT-SVID with spire-server jwt mint for audience cosmian-kms, then calls the Eviden KMS with an Authorization Bearer header. The KMS fetches the JWKS from the SPIRE OIDC Discovery Provider, checks that sub starts with spiffe:// and that aud is not empty, and serves the request with the SPIFFE ID as user.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .ret{stroke-dasharray:5 4}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="10" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="210" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="440" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="645" y="16" width="170" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="90" y1="68" x2="90" y2="488"/>
+    <line class="life" x1="290" y1="68" x2="290" y2="488"/>
+    <line class="life" x1="520" y1="68" x2="520" y2="488"/>
+    <line class="life" x1="730" y1="68" x2="730" y2="488"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M290 120H95" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M95 164H290" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M290 224H520" marker-end="url(#ah)"/>
+    <path class="edge" d="M520 268H725" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M725 312H520" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M520 438H290" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="260" y="342" width="290" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="10" y="16" width="160" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="10" y="16" width="160" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-server" x="30.4" y="33" width="20" height="20"/>
+    <text class="t" x="58.4" y="48">SPIRE server</text>
+    <rect x="210" y="16" width="160" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="210" y="16" width="160" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-app" x="245.6" y="25" width="20" height="20"/>
+    <text class="t" x="273.6" y="40">Workload</text>
+    <text class="s" x="290" y="57" text-anchor="middle">ckms or curl</text>
+    <rect x="440" y="16" width="160" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="440" y="16" width="160" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="468" y="33" width="20" height="20"/>
+    <text class="t" x="496" y="48">Eviden KMS</text>
+    <rect x="645" y="16" width="170" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="645" y="16" width="170" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <use href="#i-shield" x="662.8" y="25" width="20" height="20"/>
+    <text class="t" x="690.8" y="40">OIDC Discovery</text>
+    <text class="s" x="730" y="57" text-anchor="middle">SPIRE provider</text>
+    <rect x="85" y="112" width="10" height="60" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.2"/>
+    <rect x="725" y="260" width="10" height="60" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="s" x="405" y="362" text-anchor="middle">sub starts with spiffe://</text>
+    <text class="s" x="405" y="378" text-anchor="middle">aud is not empty</text>
+    <text class="lbl" x="192.5" y="96" text-anchor="middle">spire-server jwt mint</text>
+    <text class="lbl" x="192.5" y="112" text-anchor="middle">spiffeID + audience</text>
+    <circle cx="312" cy="120" r="10" fill="#f14611"/>
+    <text class="num" x="312" y="124" text-anchor="middle">1</text>
+    <text class="lbl" x="192.5" y="156" text-anchor="middle">JWT-SVID</text>
+    <circle cx="73" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="73" y="168" text-anchor="middle">2</text>
+    <text class="lbl" x="405" y="200" text-anchor="middle">Authorization: Bearer</text>
+    <text class="lbl" x="405" y="216" text-anchor="middle">&lt;JWT-SVID&gt;</text>
+    <circle cx="268" cy="224" r="10" fill="#f14611"/>
+    <text class="num" x="268" y="228" text-anchor="middle">3</text>
+    <text class="lbl" x="622.5" y="260" text-anchor="middle">Fetch JWKS (jwks_uri)</text>
+    <circle cx="498" cy="268" r="10" fill="#f14611"/>
+    <text class="num" x="498" y="272" text-anchor="middle">4</text>
+    <text class="lbl" x="622.5" y="304" text-anchor="middle">JWKS</text>
+    <circle cx="747" cy="312" r="10" fill="#f14611"/>
+    <text class="num" x="747" y="316" text-anchor="middle">5</text>
+    <text class="lbl" x="405" y="414" text-anchor="middle">Response, identity =</text>
+    <text class="lbl" x="405" y="430" text-anchor="middle">sub claim (spiffe://...)</text>
+    <circle cx="542" cy="438" r="10" fill="#f14611"/>
+    <text class="num" x="542" y="442" text-anchor="middle">6</text>
+  </g>
+</svg>

@@ -1,7 +1,7 @@
 import { Button, Card, Form, Input, InputNumber, Radio, Select, Space, Tag } from "antd";
 import React, { useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { getNoTTLVRequest, sendKmipRequest } from "../../utils/utils";
+import { getNoTTLVRequest, hexToBytes, sendKmipRequest } from "../../utils/utils";
 import {
     create_secret_data_ttlv_request,
     derive_key_asymmetric_ttlv_request,
@@ -28,22 +28,16 @@ const SYMMETRIC_ALGORITHMS = [
 ];
 
 const KEY_LENGTHS = [{ length: 128 }, { length: 192 }, { length: 256 }];
+// NIST SP 800-108 in an HSM derives AES keys of these lengths only
+const NIST_KEY_LENGTHS = [{ length: 128 }, { length: 256 }];
 
 const HEX_PATTERN = /^[0-9a-fA-F]+$/;
-
-function hexToBytes(hex: string): Uint8Array {
-    const bytes = new Uint8Array(hex.length / 2);
-    for (let i = 0; i < hex.length; i += 2) {
-        bytes[i / 2] = parseInt(hex.substring(i, i + 2), 16);
-    }
-    return bytes;
-}
 
 interface DeriveKeyFormData {
     sourceType: "key_id" | "password";
     keyId?: string;
     password?: string;
-    derivationMethod: "PBKDF2" | "HKDF" | "X25519";
+    derivationMethod: "PBKDF2" | "HKDF" | "X25519" | "NIST800-108-C";
     salt: string;
     iterationCount: number;
     initializationVector?: string;
@@ -54,6 +48,11 @@ interface DeriveKeyFormData {
     // X25519 ECDH (asymmetric) fields
     privateKeyId?: string;
     peerPublicKeyId?: string;
+    // NIST SP 800-108 counter mode (derivation inside an HSM) fields
+    masterKeyId?: string;
+    counter?: number;
+    label?: string;
+    wrappingKeyId?: string;
 }
 
 type ImportResponse = { UniqueIdentifier: string };
@@ -66,6 +65,7 @@ const DeriveKeyForm: React.FC = () => {
     const sourceType = Form.useWatch("sourceType", form);
     const derivationMethod = Form.useWatch("derivationMethod", form);
     const isAsymmetric = derivationMethod === "X25519";
+    const isNist = derivationMethod === "NIST800-108-C";
     // X25519 ECDH derivation is not supported in FIPS mode: the server rejects
     // `derive_key_asymmetric` with `NotSupported`. Query `/server-info` once to hide/disable
     // the option so users are never directed toward a request that can never succeed.
@@ -89,6 +89,11 @@ const DeriveKeyForm: React.FC = () => {
         };
     }, [serverUrl]);
 
+    // 192 bits is not a NIST SP 800-108 output length
+    useEffect(() => {
+        if (isNist && form.getFieldValue("cryptographicLength") === 192) form.setFieldValue("cryptographicLength", 256);
+    }, [isNist, form]);
+
     const onFinish = async (values: DeriveKeyFormData) => {
         await execute(async () => {
             if (isAsymmetric) {
@@ -109,6 +114,31 @@ const DeriveKeyForm: React.FC = () => {
                 return;
             }
 
+            if (isNist) {
+                if (!values.masterKeyId) throw new Error(t("deriveKey.masterKeyIdRequired"));
+                if (values.counter === undefined || values.counter === null) throw new Error(t("deriveKey.counterRequired"));
+                if (!values.wrappingKeyId) throw new Error(t("deriveKey.wrappingKeyIdRequired"));
+
+                // No salt, IV or digest with this method: the HSM takes the label and the counter only
+                const request = derive_key_ttlv_request(new Uint8Array(), undefined, {
+                    base_key_id: values.masterKeyId,
+                    derivation_method: values.derivationMethod,
+                    hashing_algorithm: "SHA256",
+                    symmetric_algorithm: "Aes",
+                    cryptographic_length: values.cryptographicLength,
+                    derived_key_id: values.derivedKeyId || null,
+                    counter: values.counter,
+                    label: values.label || null,
+                    wrapping_key_id: values.wrappingKeyId,
+                });
+                const resultStr = await sendKmipRequest(request, serverUrl);
+                if (resultStr) {
+                    const result: DeriveKeyResponse = await parse_derive_key_ttlv_response(resultStr);
+                    return t("deriveKey.success", { keyId: result.UniqueIdentifier });
+                }
+                return;
+            }
+
             let baseKeyId: string;
 
             if (values.sourceType === "password") {
@@ -116,7 +146,7 @@ const DeriveKeyForm: React.FC = () => {
                     throw new Error(t("deriveKey.passwordRequired"));
                 }
                 // Import password as a SecretData object, then derive from it
-                const importRequest = create_secret_data_ttlv_request("Password", values.password, undefined, [], true);
+                const importRequest = create_secret_data_ttlv_request("Password", values.password, undefined, [], true, undefined);
                 const importStr = await sendKmipRequest(importRequest, serverUrl);
                 if (!importStr) throw new Error(t("deriveKey.importPasswordFailed"));
                 const importResp: ImportResponse = await parse_import_ttlv_response(importStr);
@@ -163,6 +193,9 @@ const DeriveKeyForm: React.FC = () => {
                     </li>
                     <li>{t("deriveKey.introSalt")}</li>
                     <li>
+                        <Trans ns="actions" i18nKey="deriveKey.introNist" components={{ strong: <strong /> }} />
+                    </li>
+                    <li>
                         <Trans ns="actions" i18nKey="deriveKey.introX25519" components={{ strong: <strong /> }} />
                     </li>
                 </ul>
@@ -191,6 +224,9 @@ const DeriveKeyForm: React.FC = () => {
                                 </Radio>
                                 <Radio value="HKDF" data-testid="derivation-method-hkdf">
                                     HKDF
+                                </Radio>
+                                <Radio value="NIST800-108-C" data-testid="derivation-method-nist800-108-c">
+                                    {t("deriveKey.nist800108cMethod")}
                                 </Radio>
                                 <Radio value="X25519" data-testid="derivation-method-x25519" disabled={isFips}>
                                     {t("deriveKey.x25519Method")}
@@ -234,6 +270,84 @@ const DeriveKeyForm: React.FC = () => {
                                 <Input placeholder={t("deriveKey.derivedKeyIdPlaceholder")} data-testid="x25519-derived-key-id" />
                             </Form.Item>
                         </Card>
+                    ) : isNist ? (
+                        /* NIST SP 800-108 counter mode, derived inside an HSM */
+                        <>
+                            <Card title={t("deriveKey.nistCard")}>
+                                <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">{t("deriveKey.nistIntro")}</p>
+                                <KeyIdInput
+                                    form={form}
+                                    fieldName="masterKeyId"
+                                    label={t("deriveKey.masterKeyId")}
+                                    help={t("deriveKey.masterKeyIdHelp")}
+                                    rules={[{ required: true, message: t("deriveKey.pleaseEnterMasterKeyId") }]}
+                                    placeholder={t("deriveKey.enterMasterKeyId")}
+                                    data-testid="nist-master-key-id"
+                                />
+
+                                <Form.Item
+                                    name="counter"
+                                    label={t("deriveKey.counter")}
+                                    help={t("deriveKey.counterHelp")}
+                                    rules={[{ required: true, message: t("deriveKey.pleaseEnterCounter") }]}
+                                >
+                                    <InputNumber
+                                        min={0}
+                                        max={4294967295}
+                                        precision={0}
+                                        style={{ width: "100%" }}
+                                        data-testid="nist-counter"
+                                    />
+                                </Form.Item>
+
+                                <Form.Item
+                                    name="label"
+                                    label={t("deriveKey.label")}
+                                    help={t("deriveKey.labelHelp")}
+                                    rules={[
+                                        {
+                                            validator: (_, value: string) =>
+                                                value && (new TextEncoder().encode(value).length > 64 || value.includes("\u0000"))
+                                                    ? Promise.reject(new Error(t("deriveKey.labelHelp")))
+                                                    : Promise.resolve(),
+                                        },
+                                    ]}
+                                >
+                                    <Input placeholder={t("deriveKey.labelPlaceholder")} data-testid="nist-label" />
+                                </Form.Item>
+
+                                <KeyIdInput
+                                    form={form}
+                                    fieldName="wrappingKeyId"
+                                    label={t("deriveKey.wrappingKeyId")}
+                                    help={t("deriveKey.wrappingKeyIdHelp")}
+                                    rules={[{ required: true, message: t("deriveKey.pleaseEnterWrappingKeyId") }]}
+                                    placeholder={t("deriveKey.enterWrappingKeyId")}
+                                    data-testid="nist-wrapping-key-id"
+                                />
+                            </Card>
+
+                            <Card title={t("deriveKey.outputCard")}>
+                                <Form.Item
+                                    name="cryptographicLength"
+                                    label={t("deriveKey.keyLength")}
+                                    rules={[{ required: true, message: t("deriveKey.pleaseSelectKeyLength") }]}
+                                    help={t("deriveKey.keyLengthHelp")}
+                                >
+                                    <Select
+                                        data-testid="key-length-select"
+                                        options={NIST_KEY_LENGTHS.map((o) => ({
+                                            value: o.length,
+                                            label: t("deriveKey.bitsLabel", { length: o.length }),
+                                        }))}
+                                    />
+                                </Form.Item>
+
+                                <Form.Item name="derivedKeyId" label={t("deriveKey.derivedKeyId")} help={t("deriveKey.derivedKeyIdHelp")}>
+                                    <Input placeholder={t("deriveKey.derivedKeyIdPlaceholder")} data-testid="nist-derived-key-id" />
+                                </Form.Item>
+                            </Card>
+                        </>
                     ) : (
                         <>
                             {/* Source */}

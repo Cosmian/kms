@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="516" viewBox="0 0 820 516" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">ECDH key encryption key: the values at wrap and at a cache miss</title>
+  <desc id="d">At wrap the KMS derives T from an ephemeral key and kek_pk, wraps the object under T and stores e_pk and wk. At a cache miss the HSM derives T_s from e_pk and a wrapping key K from the ephemeral key of the KMS, and returns T_s wrapped under K; the KMS derives K too and opens T.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="20" width="788" height="176" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <rect class="zone" x="16" y="216" width="788" height="284" rx="14" fill="#eceff1" stroke="#37474f"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M226 86L300 86" marker-end="url(#ah)"/>
+    <path class="edge" d="M226 154L300 154" marker-end="url(#ah)"/>
+    <path class="edge" d="M540 86L585 86L585 108L630 108" marker-end="url(#ah)"/>
+    <path class="edge" d="M540 154L585 154L585 132L630 132" marker-end="url(#ah)"/>
+    <path class="edge" d="M186 290L230 290" marker-end="url(#ah)"/>
+    <path class="edge" d="M490 280L534 280" marker-end="url(#ah)"/>
+    <path class="edge" d="M490 374L512 374L512 302L534 302" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M659 318L659 346" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="36" y="58" width="190" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="36" y="126" width="190" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="300" y="58" width="240" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="300" y="126" width="240" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="630" y="92" width="160" height="56" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="241.5" y="58" width="43" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
+    <rect x="241.5" y="126" width="43" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
+    <rect x="36" y="262" width="150" height="56" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="230" y="262" width="260" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="230" y="346" width="260" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="534" y="262" width="250" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="534" y="346" width="250" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+  </g>
+  <g id="labels">
+    <text class="zl" x="30" y="42" fill="#f14611">AT WRAP: THE KMS ALONE</text>
+    <text class="t" x="50" y="85">Ephemeral e, e_pk</text>
+    <text class="s" x="50" y="108">one per wrapped object</text>
+    <text class="t" x="50" y="153">The object</text>
+    <text class="s" x="50" y="176">key and row binding</text>
+    <text class="t" x="314" y="85">T = KDF(ECDH(e, kek_pk))</text>
+    <text class="s" x="314" y="108">ANSI X9.63 SHA-256</text>
+    <text xml:space="preserve" class="t" x="314" y="153">wk = KWP<tspan dy="4">T</tspan><tspan dy="-4">(object)</tspan></text>
+    <text class="s" x="314" y="176">AES-KWP under T</text>
+    <text class="t" x="644" y="119">e_pk ‖ wk</text>
+    <text class="s" x="644" y="142">in the database</text>
+    <text class="lbl" x="263" y="72" text-anchor="middle">ECDH</text>
+    <text class="lbl" x="263" y="140" text-anchor="middle">wrap</text>
+    <text class="zl" x="30" y="238" fill="#37474f">AT A CACHE MISS: ONE HSM CALL</text>
+    <text class="t" x="50" y="289">e_pk</text>
+    <text class="s" x="50" y="312">read from e_pk ‖ wk</text>
+    <text xml:space="preserve" class="t" x="244" y="289">T<tspan dy="4">s</tspan><tspan dy="-4"> = KDF(ECDH(kek, e_pk))</tspan></text>
+    <text class="s" x="244" y="312">C_DeriveKey, session copy</text>
+    <text class="t" x="244" y="373">K = KDF(ECDH(kek, eph_pk))</text>
+    <text class="s" x="244" y="396">C_DeriveKey, wrapping key</text>
+    <text xml:space="preserve" class="t" x="548" y="289">r = KW<tspan dy="4">K</tspan><tspan dy="-4">(T</tspan><tspan dy="4">s</tspan><tspan dy="-4">)</tspan></text>
+    <text class="s" x="548" y="312">C_WrapKey, CKM_AES_KEY_WRAP</text>
+    <text class="t" x="548" y="373">The KMS derives K too</text>
+    <text class="s" x="548" y="396">K = KDF(ECDH(eph, kek_pk)),</text>
+    <text xml:space="preserve" class="s" x="548" y="412">then T = KW<tspan dy="-5">−1</tspan><tspan dy="9">K</tspan><tspan dy="-4">(r)</tspan></text>
+    <text class="s" x="36" y="474">KDF: ANSI X9.63 SHA-256; SharedInfo = SHA-256(label, kek uid, kek_pk, e_pk or eph_pk)</text>
+  </g>
+</svg>

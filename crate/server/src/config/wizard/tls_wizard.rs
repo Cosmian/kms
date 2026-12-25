@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{config::TlsConfig, result::KResult};
 
+#[derive(Default)]
 pub(crate) struct TlsWizardResult {
     pub(crate) tls: TlsConfig,
     /// CA certificate path when a self-signed PKI was generated.
@@ -36,12 +37,7 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
         .prompt_err()?;
 
     if !enable_tls {
-        return Ok(TlsWizardResult {
-            tls: TlsConfig::default(),
-            generated_ca_cert: None,
-            generated_client_cert: None,
-            generated_client_key: None,
-        });
+        return Ok(TlsWizardResult::default());
     }
 
     let generate_certs: bool = Confirm::with_theme(&theme)
@@ -57,10 +53,11 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
         #[cfg(not(target_os = "windows"))]
         let default_certs_dir = "/etc/cosmian".to_owned();
         #[cfg(target_os = "windows")]
-        let default_certs_dir = std::env::var("LOCALAPPDATA").map_or_else(
-            |_| String::from("C:\\ProgramData\\cosmian\\certs"),
-            |localappdata| format!("{localappdata}\\Cosmian KMS Server\\certs"),
-        );
+        let default_certs_dir = crate::config::windows_install_dir()
+            .join("data")
+            .join("certs")
+            .display()
+            .to_string();
 
         let certs_dir: String = Input::with_theme(&theme)
             .with_prompt("Directory to write certificate files")
@@ -118,6 +115,7 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
         let paths = generate_self_signed_pki(&opts)?;
 
         let cipher_suites = prompt_cipher_suites(&theme)?;
+        let groups = prompt_tls_groups(&theme)?;
 
         let enable_mtls: bool = Confirm::with_theme(&theme)
             .with_prompt(
@@ -132,17 +130,14 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
             tls: TlsConfig {
                 tls_cert_file: Some(paths.server_cert),
                 tls_key_file: Some(paths.server_key),
-                tls_chain_file: None,
                 clients_ca_cert_file: if enable_mtls {
                     Some(paths.ca_cert.clone())
                 } else {
                     None
                 },
                 tls_cipher_suites: cipher_suites,
-                #[cfg(feature = "non-fips")]
-                tls_p12_file: None,
-                #[cfg(feature = "non-fips")]
-                tls_p12_password: None,
+                tls_groups: groups,
+                ..Default::default()
             },
             generated_ca_cert: Some(paths.ca_cert),
             generated_client_cert: if enable_mtls {
@@ -184,25 +179,25 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
                 .interact_text()
                 .prompt_err()?;
 
+            let clients_crl_dir = prompt_clients_crl_dir(&theme, !ca_cert.trim().is_empty())?;
             let cipher_suites = prompt_cipher_suites(&theme)?;
+            let groups = prompt_tls_groups(&theme)?;
 
             return Ok(TlsWizardResult {
                 tls: TlsConfig {
                     tls_p12_file: Some(PathBuf::from(p12_path)),
                     tls_p12_password: Some(p12_password),
-                    tls_cert_file: None,
-                    tls_key_file: None,
-                    tls_chain_file: None,
                     clients_ca_cert_file: if ca_cert.trim().is_empty() {
                         None
                     } else {
                         Some(PathBuf::from(ca_cert))
                     },
+                    clients_crl_dir,
                     tls_cipher_suites: cipher_suites,
+                    tls_groups: groups,
+                    ..Default::default()
                 },
-                generated_ca_cert: None,
-                generated_client_cert: None,
-                generated_client_key: None,
+                ..Default::default()
             });
         }
     }
@@ -230,7 +225,9 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
         .interact_text()
         .prompt_err()?;
 
+    let clients_crl_dir = prompt_clients_crl_dir(&theme, !ca_cert_file.trim().is_empty())?;
     let cipher_suites = prompt_cipher_suites(&theme)?;
+    let groups = prompt_tls_groups(&theme)?;
 
     Ok(TlsWizardResult {
         tls: TlsConfig {
@@ -246,15 +243,30 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
             } else {
                 Some(PathBuf::from(ca_cert_file))
             },
+            clients_crl_dir,
             tls_cipher_suites: cipher_suites,
+            tls_groups: groups,
             #[cfg(feature = "non-fips")]
             tls_p12_file: None,
             #[cfg(feature = "non-fips")]
             tls_p12_password: None,
         },
-        generated_ca_cert: None,
-        generated_client_cert: None,
-        generated_client_key: None,
+        ..Default::default()
+    })
+}
+
+fn prompt_tls_groups(theme: &ColorfulTheme) -> KResult<Option<String>> {
+    let groups: String = Input::with_theme(theme)
+        .with_prompt(
+            "TLS key-exchange groups (colon-separated, e.g. X25519MLKEM768:SecP256r1MLKEM768, leave blank for OpenSSL defaults)",
+        )
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    Ok(if groups.trim().is_empty() {
+        None
+    } else {
+        Some(groups)
     })
 }
 
@@ -268,5 +280,26 @@ fn prompt_cipher_suites(theme: &ColorfulTheme) -> KResult<Option<String>> {
         None
     } else {
         Some(cipher_suites)
+    })
+}
+
+/// Optional CRL directory (hashed, `openssl rehash`) revoking mTLS client certificates;
+/// only asked when a clients CA certificate is configured.
+fn prompt_clients_crl_dir(theme: &ColorfulTheme, has_clients_ca: bool) -> KResult<Option<PathBuf>> {
+    if !has_clients_ca {
+        return Ok(None);
+    }
+    let dir: String = Input::with_theme(theme)
+        .with_prompt(
+            "Directory of client certificate CRLs, in `openssl rehash` format \
+             (optional, leave blank to skip)",
+        )
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    Ok(if dir.trim().is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(dir))
     })
 }

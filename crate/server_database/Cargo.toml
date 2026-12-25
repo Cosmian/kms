@@ -1,6 +1,6 @@
 [package]
 name = "cosmian_kms_server_database"
-version = "5.29.0"
+version.workspace = true
 authors.workspace = true
 categories.workspace = true
 edition.workspace = true
@@ -58,7 +58,7 @@ redis = { workspace = true, features = [
   "tls-native-tls",
   "tokio-native-tls-comp",
 ], optional = true }
-rusqlite = { workspace = true, features = ["bundled", "fallible_uint", "serde_json"] }
+rusqlite = { workspace = true, features = ["bundled", "fallible_uint", "hooks", "serde_json"] }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
 strum = { workspace = true }
@@ -75,4 +75,11 @@ uuid = { workspace = true }
 zeroize = { workspace = true, features = ["alloc"] }
 
 [dev-dependencies]
+futures = { workspace = true }
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+criterion = { workspace = true }
+
+[[bench]]
+name = "locate"
+harness = false

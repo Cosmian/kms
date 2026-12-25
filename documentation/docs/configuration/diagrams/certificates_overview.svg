@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="368" viewBox="0 0 820 368" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">TLS certificates: three paths lead to the files that kms.toml points to</title>
+  <desc id="d">The setup wizard generates a self-signed PKI, certbot obtains a Let's Encrypt certificate through a DNS challenge, or your own PKI supplies the files. The certificate files are referenced in the tls section of kms.toml and used by the KMS TLS server, with optional client certificates for mutual TLS.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="16" width="200" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="8" y="124" width="200" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="8" y="232" width="200" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="688" y="120" width="124" height="96" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M208 60L220 60Q228 60 228 68L228 136Q228 144 236 144L248 144" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M208 168L248 168" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M208 276L220 276Q228 276 228 268L228 200Q228 192 236 192L248 192" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M444 168L480 168" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M652 168L688 168" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M750 264L750 216" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="8" y="16" width="200" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="16" width="200" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-gear" x="98" y="24.5" width="20" height="20"/>
+    <text class="t" x="108" y="63.5" text-anchor="middle">Path 1: wizard</text>
+    <text class="s" x="108" y="79.5" text-anchor="middle">cosmian_kms configure</text>
+    <text class="s" x="108" y="95.5" text-anchor="middle">creates CA, server, client</text>
+    <rect x="8" y="124" width="200" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="124" width="200" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-cloud" x="98" y="132.5" width="20" height="20"/>
+    <text class="t" x="108" y="171.5" text-anchor="middle">Path 2: certbot</text>
+    <text class="s" x="108" y="187.5" text-anchor="middle">Let's Encrypt via</text>
+    <text class="s" x="108" y="203.5" text-anchor="middle">DNS challenge</text>
+    <rect x="8" y="232" width="200" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="232" width="200" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-cert" x="98" y="240.5" width="20" height="20"/>
+    <text class="t" x="108" y="279.5" text-anchor="middle">Path 3: own PKI</text>
+    <text class="s" x="108" y="295.5" text-anchor="middle">bring your own PEM</text>
+    <text class="s" x="108" y="311.5" text-anchor="middle">or PKCS#12 files</text>
+    <rect x="248" y="116" width="196" height="104" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="336" y="122.5" width="20" height="20"/>
+    <text class="t" x="346" y="161.5" text-anchor="middle">Certificate files</text>
+    <text class="s" x="346" y="177.5" text-anchor="middle">FIPS: PEM cert and key</text>
+    <text class="s" x="346" y="193.5" text-anchor="middle">non-FIPS: PKCS#12</text>
+    <text class="s" x="346" y="209.5" text-anchor="middle">(convert with openssl)</text>
+    <rect x="480" y="116" width="172" height="104" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-gear" x="556" y="122.5" width="20" height="20"/>
+    <text class="t" x="566" y="161.5" text-anchor="middle">kms.toml [tls]</text>
+    <text class="s" x="566" y="177.5" text-anchor="middle">tls_cert_file, tls_key_file</text>
+    <text class="s" x="566" y="193.5" text-anchor="middle">or tls_p12_file</text>
+    <text class="s" x="566" y="209.5" text-anchor="middle">clients_ca_cert_file</text>
+    <rect x="688" y="120" width="124" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="688" y="120" width="124" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-kms" x="740" y="132.5" width="20" height="20"/>
+    <text class="t" x="750" y="171.5" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="750" y="187.5" text-anchor="middle">TLS server</text>
+    <text class="s" x="750" y="203.5" text-anchor="middle">mTLS optional</text>
+    <rect x="688" y="264" width="124" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="740" y="278.5" width="20" height="20"/>
+    <text class="t" x="750" y="317.5" text-anchor="middle">mTLS clients</text>
+    <text class="s" x="750" y="333.5" text-anchor="middle">client.crt</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="728.2" y="231" width="43.6" height="18" rx="9"/>
+    <text class="lbl" x="750" y="244.5" text-anchor="middle">mTLS</text>
+  </g>
+</svg>

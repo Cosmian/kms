@@ -47,12 +47,21 @@ impl FromStr for OpaMode {
 }
 
 /// Configuration for the OPA sidecar integration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct OpaParams {
     /// Base URL of the OPA server (e.g. `http://localhost:8181`).
     pub url: String,
     /// Evaluation mode.
     pub mode: OpaMode,
+}
+
+impl fmt::Debug for OpaParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpaParams")
+            .field("url", &"<redacted>")
+            .field("mode", &self.mode)
+            .finish()
+    }
 }
 
 /// Render an OPA URL for logs and `Debug` output without the credentials it may embed
@@ -75,8 +84,7 @@ pub(crate) fn redact_url_credentials(raw: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Credentials embedded in the OPA URL never reach the `Debug` output of the server
-    /// parameters, which is logged at startup.
+    /// Credentials embedded in the OPA URL never reach the configuration logged at startup.
     #[test]
     fn test_redact_url_credentials_hides_userinfo() {
         let redacted = redact_url_credentials("https://kms:hunter2@opa.example.org:8181/base");
@@ -148,5 +156,19 @@ mod tests {
             let parsed: OpaMode = s.parse().expect("round-trip parse must succeed");
             assert_eq!(parsed, mode, "round-trip failed for {mode}");
         }
+    }
+
+    #[test]
+    fn test_opa_params_debug_redacts_url_credentials() {
+        let params = OpaParams {
+            url: "http://test-user:test-password@localhost:8181".to_owned(),
+            mode: OpaMode::Enforcing,
+        };
+
+        let debug = format!("{params:?}");
+
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains("test-user"));
+        assert!(!debug.contains("test-password"));
     }
 }

@@ -1,4 +1,9 @@
-use std::{fmt, path::PathBuf, sync::OnceLock, vec};
+use std::{
+    fmt,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+    vec,
+};
 
 use ckms::{
     config::ClientConfig,
@@ -6,8 +11,9 @@ use ckms::{
         cosmian_kmip::{
             self,
             kmip_0::kmip_types::{
-                BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, MaskGenerator,
-                PaddingMethod, RevocationReason, RevocationReasonCode, SecretDataType,
+                BlockCipherMode, CryptographicUsageMask, ErrorReason, HashingAlgorithm,
+                MaskGenerator, PaddingMethod, RevocationReason, RevocationReasonCode,
+                SecretDataType, State,
             },
             kmip_2_1::{
                 extra::{
@@ -18,8 +24,8 @@ use ckms::{
                 kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
                 kmip_objects::{Object, ObjectType, SecretData, SymmetricKey},
                 kmip_operations::{
-                    Activate, Decrypt, Destroy, Encrypt, GetAttributes, Import, Locate, Query,
-                    RNGRetrieve, Revoke, Sign, SignatureVerify,
+                    Decrypt, Destroy, Encrypt, GetAttributes, Import, Locate, MAC, MACVerify,
+                    Query, RNGRetrieve, Revoke, Sign, SignatureVerify,
                 },
                 kmip_types::{
                     AttributeReference, CryptographicAlgorithm, CryptographicParameters,
@@ -31,7 +37,6 @@ use ckms::{
         },
         cosmian_kms_client::{
             ExportObjectParams, KmsClient, KmsClientConfig, KmsClientError, batch_export_objects,
-            export_object,
         },
         cosmian_kms_crypto::crypto::KmsRng,
     },
@@ -40,16 +45,15 @@ use cosmian_logger::{debug, error, trace, warn};
 use cosmian_pkcs11_module::{
     profiling::{self, SignPhase},
     traits::{
-        DecryptContext, DigestType, EncryptContext, EncryptionAlgorithm, KeyAlgorithm,
-        MessageEncryptionOutput, SignatureAlgorithm,
+        AES_GMAC_TAG_SIZE, DecryptContext, DigestType, EncryptContext, EncryptionAlgorithm,
+        KeyAlgorithm, KeyProtection, MacAlgorithm, MacUsage, MessageEncryptionOutput,
+        SignatureAlgorithm,
     },
 };
+use openssl::{bn::BigNum, ecdsa::EcdsaSig, error::ErrorStack};
 use zeroize::Zeroizing;
 
-use crate::error::{
-    Pkcs11Error,
-    result::{Pkcs11Result, Pkcs11ResultHelper},
-};
+use crate::error::{Pkcs11Error, result::Pkcs11Result};
 
 /// The GCM authentication tag length (in bytes) used by the KMS's AES-GCM backend
 /// (`AES_128_GCM_MAC_LENGTH`/`AES_192_GCM_MAC_LENGTH`/`AES_256_GCM_MAC_LENGTH` in
@@ -61,36 +65,58 @@ const AES_GCM_TAG_LENGTH: usize = 16;
 /// Shared Tokio runtime — created once, reused for every blocking KMS call.
 /// Avoids the overhead (and potential `io::Error`) of spinning up a runtime per call.
 ///
-/// Also entered (via `RUNTIME.enter()`) around synchronous `KmsClient` construction in
+/// Also entered (via `runtime()?.enter()`) around synchronous `KmsClient` construction in
 /// `C_GetFunctionList`: that entrypoint is invoked directly by PKCS#11 consumers (e.g. SAP
 /// ASE) with no Tokio runtime active, and the underlying `hyper` client requires one.
-pub(crate) static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> =
-    std::sync::LazyLock::new(|| {
-        tokio::runtime::Runtime::new().unwrap_or_else(|e| {
-            // Runtime creation can only fail due to OS resource exhaustion; no
-            // recovery is possible, so terminate the process immediately.
-            eprintln!("FATAL: failed to create Tokio runtime: {e}");
-            std::process::abort()
-        })
-    });
+static RUNTIME: std::sync::LazyLock<std::io::Result<tokio::runtime::Runtime>> =
+    std::sync::LazyLock::new(tokio::runtime::Runtime::new);
+
+/// Returns the cached runtime or its construction error without aborting the host.
+pub(crate) fn runtime() -> Pkcs11Result<&'static tokio::runtime::Runtime> {
+    runtime_result(&RUNTIME)
+}
+
+/// Runs `request` on the runtime's worker threads and waits for its output. The calling thread
+/// belongs to the host and only waits: stunnel calls from threads with a 64 KiB stack, too small
+/// for an HTTP(S) request, and `HAProxy` forbids new threads after start-up (the workers exist from
+/// module load). A panic in `request` resumes in the caller.
+pub(crate) fn block_on<T: Send + 'static>(
+    request: impl Future<Output = T> + Send + 'static,
+) -> Pkcs11Result<T> {
+    let runtime = runtime()?;
+    runtime.block_on(runtime.spawn(request)).map_err(|e| {
+        if e.is_panic() {
+            std::panic::resume_unwind(e.into_panic());
+        }
+        Pkcs11Error::ServerError(format!("KMS request task failed: {e}"))
+    })
+}
+
+fn runtime_result(
+    result: &std::io::Result<tokio::runtime::Runtime>,
+) -> Pkcs11Result<&tokio::runtime::Runtime> {
+    result
+        .as_ref()
+        .map_err(|error| Pkcs11Error::ServerError(error.to_string()))
+}
 
 /// Query the KMS server for its vendor identification string.
 ///
 /// Falls back to `VENDOR_ID_COSMIAN` if the server doesn't report one.
-pub(crate) fn query_vendor_id(client: &KmsClient) -> String {
-    RUNTIME
-        .block_on(async {
-            let request = Query {
-                query_function: Some(vec![QueryFunction::QueryServerInformation]),
-                ..Default::default()
-            };
-            client
-                .query(request)
-                .await
-                .ok()
-                .and_then(|resp| resp.vendor_identification)
-        })
-        .unwrap_or_else(|| VENDOR_ID_COSMIAN.to_owned())
+pub(crate) fn query_vendor_id(client: &Arc<KmsClient>) -> Pkcs11Result<String> {
+    let client = Arc::clone(client);
+    Ok(block_on(async move {
+        let request = Query {
+            query_function: Some(vec![QueryFunction::QueryServerInformation]),
+            ..Default::default()
+        };
+        client
+            .query(request)
+            .await
+            .ok()
+            .and_then(|resp| resp.vendor_identification)
+    })?
+    .unwrap_or_else(|| VENDOR_ID_COSMIAN.to_owned()))
 }
 
 /// Write-once, read-many holder for sensitive key material.
@@ -157,15 +183,20 @@ pub(crate) struct KmsObject {
 /// Load the `KmsClientConfig` from `ckms.toml` without creating a `KmsClient`.
 /// Used by `C_GetFunctionList` when OIDC-pin mode is active (mode 2).
 pub(crate) fn get_kms_config(conf_path: Option<PathBuf>) -> Pkcs11Result<KmsClientConfig> {
-    Ok(ClientConfig::load(conf_path)?.kms_config)
+    Ok(ClientConfig::load(conf_path)?.resolve_secrets()?.kms_config)
 }
 
 pub(crate) fn locate_kms_objects(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     vendor_id: &str,
     tags: &[String],
 ) -> Pkcs11Result<Vec<String>> {
-    RUNTIME.block_on(locate_kms_objects_async(kms_rest_client, vendor_id, tags))
+    let (client, vendor_id, tags) = (
+        Arc::clone(kms_rest_client),
+        vendor_id.to_owned(),
+        tags.to_vec(),
+    );
+    block_on(async move { locate_kms_objects_async(&client, &vendor_id, &tags).await })?
 }
 
 pub(crate) async fn locate_kms_objects_async(
@@ -181,15 +212,16 @@ pub(crate) async fn locate_kms_objects_async(
 /// filter to the Locate request, preventing false matches with `SymmetricKey` objects that
 /// happen to carry the same tag (e.g. old TDE master keys tagged with `_sd`).
 pub(crate) fn get_kms_secret_data_objects(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     vendor_id: &str,
     tags: &[String],
 ) -> Pkcs11Result<Vec<KmsObject>> {
-    RUNTIME.block_on(get_kms_secret_data_objects_async(
-        kms_rest_client,
-        vendor_id,
-        tags,
-    ))
+    let (client, vendor_id, tags) = (
+        Arc::clone(kms_rest_client),
+        vendor_id.to_owned(),
+        tags.to_vec(),
+    );
+    block_on(async move { get_kms_secret_data_objects_async(&client, &vendor_id, &tags).await })?
 }
 
 /// Whether `error` is the server refusing to hand out one object (sensitive, non-extractable or
@@ -207,13 +239,37 @@ fn is_export_denial(error: &KmsClientError) -> bool {
 }
 
 /// Export `key_ids` in one batch; if the server denies one of them, retry id by id and skip the
-/// denied objects.
+/// denied objects. Revoked (Deactivated or Compromised) objects are skipped too: Get returns them
+/// (KMIP 2.1), but a token must not offer a revoked certificate or key as a usable credential.
 ///
 /// The batch is all-or-nothing: one non-exportable object (e.g. a sensitive key that another
 /// client or test process tagged identically on a shared database) must not hide the others.
 /// Any other error (unreachable server, expired token, missing object, ...) is returned as is, so
 /// callers never mistake a failure for an empty listing.
 pub(crate) async fn batch_export_skipping_denied(
+    kms_rest_client: &KmsClient,
+    key_ids: Vec<String>,
+    params: impl Fn() -> ExportObjectParams<'static>,
+) -> Pkcs11Result<Vec<(UniqueIdentifier, Object, Attributes)>> {
+    let mut responses = batch_export_including_revoked(kms_rest_client, key_ids, params).await?;
+    responses.retain(|(id, _, attributes)| {
+        let revoked = is_revoked(attributes);
+        if revoked {
+            debug!("skipping revoked object {id}");
+        }
+        !revoked
+    });
+    Ok(responses)
+}
+
+const fn is_revoked(attributes: &Attributes) -> bool {
+    matches!(
+        attributes.state,
+        Some(State::Deactivated | State::Compromised)
+    )
+}
+
+async fn batch_export_including_revoked(
     kms_rest_client: &KmsClient,
     key_ids: Vec<String>,
     params: impl Fn() -> ExportObjectParams<'static>,
@@ -244,15 +300,16 @@ pub(crate) async fn batch_export_skipping_denied(
 /// that share the same disk-encryption tag) which cannot be exported as X509 and
 /// would otherwise cause the entire batch export to fail with `CKR_GENERAL_ERROR`.
 pub(crate) fn get_kms_certificate_objects(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     vendor_id: &str,
     tags: &[String],
 ) -> Pkcs11Result<Vec<KmsObject>> {
-    RUNTIME.block_on(get_kms_certificate_objects_async(
-        kms_rest_client,
-        vendor_id,
-        tags,
-    ))
+    let (client, vendor_id, tags) = (
+        Arc::clone(kms_rest_client),
+        vendor_id.to_owned(),
+        tags.to_vec(),
+    );
+    block_on(async move { get_kms_certificate_objects_async(&client, &vendor_id, &tags).await })?
 }
 
 async fn get_kms_certificate_objects_async(
@@ -343,15 +400,18 @@ async fn get_kms_secret_data_objects_async(
 /// exports them, and rewrites `remote_id` to the first user-visible tag (e.g. `"vol1"`)
 /// so the label shown in the `VeraCrypt` GUI is meaningful.
 pub(crate) fn get_kms_disk_encryption_data_objects(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     vendor_id: &str,
     disk_encryption_tag: &str,
 ) -> Pkcs11Result<Vec<KmsObject>> {
-    RUNTIME.block_on(get_kms_disk_encryption_data_objects_async(
-        kms_rest_client,
-        vendor_id,
-        disk_encryption_tag,
-    ))
+    let (client, vendor_id, tag) = (
+        Arc::clone(kms_rest_client),
+        vendor_id.to_owned(),
+        disk_encryption_tag.to_owned(),
+    );
+    block_on(
+        async move { get_kms_disk_encryption_data_objects_async(&client, &vendor_id, &tag).await },
+    )?
 }
 
 /// The label under which a disk-encryption key is exposed: the first user-visible tag.
@@ -421,25 +481,27 @@ pub(crate) async fn get_kms_disk_encryption_data_objects_async(
 }
 
 pub(crate) fn get_kms_object(
-    kms_client: &KmsClient,
+    kms_client: &Arc<KmsClient>,
     object_id_or_tags: &str,
     key_format_type: KeyFormatType,
 ) -> Pkcs11Result<KmsObject> {
-    RUNTIME.block_on(get_kms_object_async(
-        kms_client,
-        object_id_or_tags,
-        key_format_type,
-    ))
+    let (client, object_id_or_tags) = (Arc::clone(kms_client), object_id_or_tags.to_owned());
+    block_on(
+        async move { get_kms_object_async(&client, &object_id_or_tags, key_format_type).await },
+    )?
 }
 
+/// Get one object by id or tags. A revoked (Deactivated or Compromised) object is refused, as in
+/// the listings: Get returns it (KMIP 2.1), but a token must not use a revoked credential.
 pub(crate) async fn get_kms_object_async(
     kms_client: &KmsClient,
     object_id_or_tags: &str,
     key_format_type: KeyFormatType,
 ) -> Pkcs11Result<KmsObject> {
-    let (id, object, _) = export_object(
+    // Get + GetAttributes in one batch: the State comes from GetAttributes.
+    let mut responses = batch_export_objects(
         kms_client,
-        object_id_or_tags,
+        vec![object_id_or_tags.to_owned()],
         ExportObjectParams {
             unwrap: true,
             key_format_type: Some(key_format_type),
@@ -447,8 +509,18 @@ pub(crate) async fn get_kms_object_async(
         },
     )
     .await?;
-
-    // Get request does not return attributes, try to get them form the object
+    let (Some((id, object, stored_attributes)), None) = (responses.pop(), responses.pop()) else {
+        return Err(Pkcs11Error::ServerError(format!(
+            "expected exactly one object for {object_id_or_tags}"
+        )));
+    };
+    if is_revoked(&stored_attributes) {
+        return Err(Pkcs11Error::KmipError(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!("object {id} is revoked"),
+        ));
+    }
+    // the attributes of the exported key block, which match the requested key format
     let attributes = object.attributes().cloned().unwrap_or_default();
     Ok(KmsObject {
         remote_id: id.to_string(),
@@ -495,21 +567,31 @@ async fn locate_objects_of_type(
 }
 
 pub(crate) fn kms_import_symmetric_key(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     vendor_id: &str,
     algorithm: KeyAlgorithm,
     key_length: usize,
     sensitive: bool,
     label: Option<&str>,
+    mac_usage: MacUsage,
 ) -> Pkcs11Result<KmsObject> {
-    RUNTIME.block_on(kms_import_symmetric_key_async(
-        kms_rest_client,
-        vendor_id,
-        algorithm,
-        key_length,
-        sensitive,
-        label,
-    ))
+    let (client, vendor_id, label) = (
+        Arc::clone(kms_rest_client),
+        vendor_id.to_owned(),
+        label.map(str::to_owned),
+    );
+    block_on(async move {
+        kms_import_symmetric_key_async(
+            &client,
+            &vendor_id,
+            algorithm,
+            key_length,
+            sensitive,
+            label.as_deref(),
+            mac_usage,
+        )
+        .await
+    })?
 }
 
 /// Maximum number of bytes the KMS accepts in a single KMIP `RNGRetrieve` request.
@@ -517,8 +599,19 @@ const MAX_RNG_RETRIEVE_BYTES: usize = 64 * 1024;
 
 /// Fill `buf` with random bytes retrieved from the KMS (KMIP `RNGRetrieve`), splitting the
 /// request so that no single call exceeds the server limit.
-pub(crate) fn kms_generate_random(kms_rest_client: &KmsClient, buf: &mut [u8]) -> Pkcs11Result<()> {
-    RUNTIME.block_on(kms_generate_random_async(kms_rest_client, buf))
+pub(crate) fn kms_generate_random(
+    kms_rest_client: &Arc<KmsClient>,
+    buf: &mut [u8],
+) -> Pkcs11Result<()> {
+    let (client, len) = (Arc::clone(kms_rest_client), buf.len());
+    let random = block_on(async move {
+        let mut random = Zeroizing::new(vec![0; len]);
+        kms_generate_random_async(&client, &mut random)
+            .await
+            .map(|()| random)
+    })??;
+    buf.copy_from_slice(&random);
+    Ok(())
 }
 
 async fn kms_generate_random_async(
@@ -555,6 +648,7 @@ pub(crate) async fn kms_import_symmetric_key_async(
     key_length: usize,
     sensitive: bool,
     label: Option<&str>,
+    mac_usage: MacUsage,
 ) -> Pkcs11Result<KmsObject> {
     let cryptographic_algorithm = if algorithm == KeyAlgorithm::Aes256 {
         CryptographicAlgorithm::AES
@@ -564,6 +658,10 @@ pub(crate) async fn kms_import_symmetric_key_async(
             "unsupported key algorithm: {algorithm:?}"
         )));
     };
+    let key_bits = key_length
+        .checked_mul(8)
+        .ok_or_else(|| Pkcs11Error::Conversion("key length overflow".to_owned()))?;
+    let cryptographic_length = Some(i32::try_from(key_bits)?);
     let tags = label.map(|l| vec![l.to_owned()]).unwrap_or_default();
 
     // The key is generated here and then imported into the KMS: draw it from the private DRBG
@@ -574,19 +672,28 @@ pub(crate) async fn kms_import_symmetric_key_async(
         .fill_bytes(&mut key)
         .map_err(|e| Pkcs11Error::Default(format!("failed to generate the key: {e}")))?;
 
-    let cryptographic_length = Some(i32::try_from(key_length * 8)?);
-
+    let is_hsm_key = label.is_some_and(|label| label.starts_with("hsm::"));
+    // `CKA_SIGN` / `CKA_VERIFY` of the `C_GenerateKey` template grant the MAC usage bits. An HSM
+    // key is created with the server's default mask (no MAC bits), so it must not advertise them.
+    let mut usage_mask = CryptographicUsageMask::Encrypt
+        | CryptographicUsageMask::Decrypt
+        | CryptographicUsageMask::WrapKey
+        | CryptographicUsageMask::UnwrapKey
+        | CryptographicUsageMask::KeyAgreement;
+    if mac_usage.generate && !is_hsm_key {
+        usage_mask |= CryptographicUsageMask::MACGenerate;
+    }
+    if mac_usage.verify && !is_hsm_key {
+        usage_mask |= CryptographicUsageMask::MACVerify;
+    }
     let mut attributes = Attributes {
         cryptographic_algorithm: Some(cryptographic_algorithm),
         cryptographic_length,
         cryptographic_parameters: None,
-        cryptographic_usage_mask: Some(
-            CryptographicUsageMask::Encrypt
-                | CryptographicUsageMask::Decrypt
-                | CryptographicUsageMask::WrapKey
-                | CryptographicUsageMask::UnwrapKey
-                | CryptographicUsageMask::KeyAgreement,
-        ),
+        cryptographic_usage_mask: Some(usage_mask),
+        // Back-dated: the server activates an import only if its date is not in the future, so
+        // tolerate a client clock ahead of the KMS.
+        activation_date: Some(cosmian_kmip::time_normalize()? - std::time::Duration::from_secs(60)),
         key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
         object_type: Some(ObjectType::SymmetricKey),
         unique_identifier: label.map(|l| UniqueIdentifier::TextString(l.to_owned())),
@@ -600,19 +707,18 @@ pub(crate) async fn kms_import_symmetric_key_async(
             key_format_type: KeyFormatType::TransparentSymmetricKey,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::TransparentSymmetricKey { key },
+                key_material: KeyMaterial::TransparentSymmetricKey { key: key.into() },
                 attributes: Some(Box::new(attributes.clone())),
             }),
             cryptographic_length,
             key_wrapping_data: None,
         },
     });
-    let is_hsm_key = label.is_some_and(|label| label.starts_with("hsm::"));
     let remote_id = if is_hsm_key {
         let request = symmetric_key_create_request(
             vendor_id,
             label.map(|label| UniqueIdentifier::TextString(label.to_owned())),
-            key_length * 8,
+            key_bits,
             cryptographic_algorithm,
             &tags,
             sensitive,
@@ -620,7 +726,7 @@ pub(crate) async fn kms_import_symmetric_key_async(
         )?;
         kms_rest_client.create(request).await?.unique_identifier
     } else {
-        let response = kms_rest_client
+        kms_rest_client
             .import(Import {
                 unique_identifier: label
                     .map(|l| UniqueIdentifier::TextString(l.to_owned()))
@@ -631,15 +737,8 @@ pub(crate) async fn kms_import_symmetric_key_async(
                 attributes: attributes.clone(),
                 object: object.clone(),
             })
-            .await?;
-
-        // Imported software keys start PreActive and must be activated before use.
-        kms_rest_client
-            .activate(Activate {
-                unique_identifier: response.unique_identifier.clone(),
-            })
-            .await?;
-        response.unique_identifier
+            .await?
+            .unique_identifier
     };
 
     let res = KmsObject {
@@ -652,17 +751,18 @@ pub(crate) async fn kms_import_symmetric_key_async(
 }
 
 pub(crate) fn kms_import_object(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     vendor_id: &str,
     label: &str,
     data: &[u8],
 ) -> Pkcs11Result<KmsObject> {
-    RUNTIME.block_on(kms_import_object_async(
-        kms_rest_client,
-        vendor_id,
-        label,
-        data,
-    ))
+    let (client, vendor_id, label, data) = (
+        Arc::clone(kms_rest_client),
+        vendor_id.to_owned(),
+        label.to_owned(),
+        Zeroizing::new(data.to_vec()),
+    );
+    block_on(async move { kms_import_object_async(&client, &vendor_id, &label, &data).await })?
 }
 
 pub(crate) async fn kms_import_object_async(
@@ -682,7 +782,11 @@ pub(crate) async fn kms_import_object_async(
 
     let cryptographic_length = Some(i32::try_from(secret_data_value.len() * 8)?);
 
-    let mut attributes = Attributes::default();
+    let mut attributes = Attributes {
+        // Back-dated, see `kms_import_symmetric_key_async`.
+        activation_date: Some(cosmian_kmip::time_normalize()? - std::time::Duration::from_secs(60)),
+        ..Attributes::default()
+    };
     attributes.set_tags(vendor_id, tags)?;
 
     let object = Object::SecretData(SecretData {
@@ -691,7 +795,7 @@ pub(crate) async fn kms_import_object_async(
             cryptographic_length,
             key_format_type: KeyFormatType::Raw,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::new(secret_data_value)),
+                key_material: KeyMaterial::ByteString(secret_data_value.into()),
                 attributes: Some(Box::new(attributes.clone())),
             }),
             key_compression_type: None,
@@ -721,10 +825,11 @@ pub(crate) async fn kms_import_object_async(
 }
 
 pub(crate) fn kms_revoke_object(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     unique_identifier: &str,
 ) -> Pkcs11Result<()> {
-    RUNTIME.block_on(kms_revoke_object_async(kms_rest_client, unique_identifier))
+    let (client, unique_identifier) = (Arc::clone(kms_rest_client), unique_identifier.to_owned());
+    block_on(async move { kms_revoke_object_async(&client, &unique_identifier).await })?
 }
 
 pub(crate) async fn kms_revoke_object_async(
@@ -747,10 +852,11 @@ pub(crate) async fn kms_revoke_object_async(
 }
 
 pub(crate) fn kms_destroy_object(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     unique_identifier: &str,
 ) -> Pkcs11Result<()> {
-    RUNTIME.block_on(kms_destroy_object_async(kms_rest_client, unique_identifier))
+    let (client, unique_identifier) = (Arc::clone(kms_rest_client), unique_identifier.to_owned());
+    block_on(async move { kms_destroy_object_async(&client, &unique_identifier).await })?
 }
 
 pub(crate) async fn kms_destroy_object_async(
@@ -770,12 +876,12 @@ pub(crate) async fn kms_destroy_object_async(
 }
 
 pub(crate) fn kms_encrypt(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     encrypt_ctx: &EncryptContext,
     data: Vec<u8>,
 ) -> Pkcs11Result<Vec<u8>> {
-    let mut output =
-        RUNTIME.block_on(kms_encrypt_async(kms_rest_client, encrypt_ctx, data, false))?;
+    let (client, ctx) = (Arc::clone(kms_rest_client), encrypt_ctx.clone());
+    let mut output = block_on(async move { kms_encrypt_async(&client, &ctx, data, false).await })??;
     if matches!(encrypt_ctx.algorithm, EncryptionAlgorithm::AesGcm) {
         output.ciphertext.extend_from_slice(&output.tag);
     }
@@ -784,11 +890,12 @@ pub(crate) fn kms_encrypt(
 
 /// Encrypt one PKCS#11 v3 AES-GCM message and preserve its detached artifacts.
 pub(crate) fn kms_encrypt_message(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     encrypt_ctx: &EncryptContext,
     data: Vec<u8>,
 ) -> Pkcs11Result<MessageEncryptionOutput> {
-    RUNTIME.block_on(kms_encrypt_async(kms_rest_client, encrypt_ctx, data, true))
+    let (client, ctx) = (Arc::clone(kms_rest_client), encrypt_ctx.clone());
+    block_on(async move { kms_encrypt_async(&client, &ctx, data, true).await })?
 }
 
 async fn kms_encrypt_async(
@@ -832,9 +939,9 @@ async fn kms_encrypt_async(
             encrypt_ctx.remote_object_id.clone(),
         )),
         cryptographic_parameters: Some(cryptographic_parameters),
-        data: Some(Zeroizing::new(data)),
-        i_v_counter_nonce: encrypt_ctx.iv.clone(),
-        authenticated_encryption_additional_data: encrypt_ctx.aad.clone(),
+        data: Some(data.into()),
+        i_v_counter_nonce: encrypt_ctx.iv.clone().map(Into::into),
+        authenticated_encryption_additional_data: encrypt_ctx.aad.clone().map(Into::into),
         ..Default::default()
     };
     let response = kms_rest_client.encrypt(encryption_request).await?;
@@ -843,7 +950,7 @@ async fn kms_encrypt_async(
     })?;
     let (iv, tag) = if matches!(encrypt_ctx.algorithm, EncryptionAlgorithm::AesGcm) {
         let iv = match response.i_v_counter_nonce {
-            Some(iv) => iv,
+            Some(iv) => iv.to_vec(),
             None if require_generated_nonce => {
                 return Err(Pkcs11Error::ServerError(
                     "AES-GCM message encryption response does not contain a nonce".to_owned(),
@@ -856,24 +963,25 @@ async fn kms_encrypt_async(
                 "AES-GCM encryption response does not contain an authentication tag".to_owned(),
             )
         })?;
-        (iv, tag)
+        (iv, tag.to_vec())
     } else {
         (Vec::new(), Vec::new())
     };
     debug!("kms_encrypt_async: ciphertext_len: {}", ciphertext.len());
     Ok(MessageEncryptionOutput {
-        ciphertext,
+        ciphertext: ciphertext.to_vec(),
         iv,
         tag,
     })
 }
 
 pub(crate) fn kms_decrypt(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     decrypt_ctx: &DecryptContext,
     data: Vec<u8>,
 ) -> Pkcs11Result<Zeroizing<Vec<u8>>> {
-    RUNTIME.block_on(kms_decrypt_async(kms_rest_client, decrypt_ctx, data))
+    let (client, ctx) = (Arc::clone(kms_rest_client), decrypt_ctx.clone());
+    block_on(async move { kms_decrypt_async(&client, &ctx, data).await })?
 }
 
 pub(crate) async fn kms_decrypt_async(
@@ -941,34 +1049,43 @@ pub(crate) async fn kms_decrypt_async(
         )),
         cryptographic_parameters: Some(cryptographic_parameters),
         data: Some(ciphertext),
-        i_v_counter_nonce: decrypt_ctx.iv.clone(),
-        authenticated_encryption_additional_data: decrypt_ctx.aad.clone(),
-        authenticated_encryption_tag,
+        i_v_counter_nonce: decrypt_ctx.iv.clone().map(Into::into),
+        authenticated_encryption_additional_data: decrypt_ctx.aad.clone().map(Into::into),
+        authenticated_encryption_tag: authenticated_encryption_tag.map(Into::into),
         ..Default::default()
     };
     let response = kms_rest_client.decrypt(decryption_request).await?;
-    response.data.ok_or_else(|| {
+    response.data.map(Into::into).ok_or_else(|| {
         Pkcs11Error::ServerError("Decryption response does not contain data".to_owned())
     })
 }
 
 pub(crate) fn kms_sign(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     unique_identifier: &str,
     algorithm: &SignatureAlgorithm,
     data: &[u8],
     key_algorithm: KeyAlgorithm,
 ) -> Pkcs11Result<Vec<u8>> {
+    let (client, unique_identifier, algorithm, data) = (
+        Arc::clone(kms_rest_client),
+        unique_identifier.to_owned(),
+        algorithm.clone(),
+        data.to_vec(),
+    );
     let runtime_block_on = profiling::phase(SignPhase::RuntimeBlockOn);
-    let result = RUNTIME.block_on(kms_sign_async(
-        kms_rest_client,
-        unique_identifier,
-        algorithm,
-        data,
-        key_algorithm,
-    ));
+    let result = block_on(async move {
+        kms_sign_async(
+            &client,
+            &unique_identifier,
+            &algorithm,
+            &data,
+            key_algorithm,
+        )
+        .await
+    });
     drop(runtime_block_on);
-    result
+    result?
 }
 
 /// Map a PKCS#11 `DigestType` to its KMIP `HashingAlgorithm` counterpart.
@@ -1156,39 +1273,13 @@ fn signature_algorithm_to_kmip_params(
 /// # Returns
 /// Raw signature in r || s format, each component zero-padded to `byte_size`
 fn ecdsa_der_to_raw(der: &[u8], byte_size: usize) -> Pkcs11Result<Vec<u8>> {
-    let (tag, rest) = der
-        .split_first()
-        .context("ECDSA DER: unexpected end of input")?;
-    if *tag != 0x30 {
-        return Err(Pkcs11Error::Default(format!(
-            "ECDSA DER: expected SEQUENCE tag (0x30), found {tag:#04x}"
-        )));
-    }
-    let (seq_len, rest) = der_parse_length(rest)?;
-    let content = rest
-        .get(..seq_len)
-        .context("ECDSA DER: truncated SEQUENCE content")?;
-    let (r, content) = der_parse_unsigned_integer(content)?;
-    let (s, _) = der_parse_unsigned_integer(content)?;
-
-    if r.len() > byte_size || s.len() > byte_size {
-        return Err(Pkcs11Error::Default(format!(
-            "ECDSA DER: component larger than curve field size ({byte_size} bytes)"
-        )));
-    }
-
-    let mut raw = vec![0_u8; 2 * byte_size];
-    let r_start = byte_size.saturating_sub(r.len());
-    raw.get_mut(r_start..byte_size)
-        .context("ECDSA DER: r slice out of bounds")?
-        .copy_from_slice(r);
-
-    let s_start = (2 * byte_size).saturating_sub(s.len());
-    raw.get_mut(s_start..)
-        .context("ECDSA DER: s slice out of bounds")?
-        .copy_from_slice(s);
-
-    Ok(raw)
+    let pad = i32::try_from(byte_size)?;
+    let sig = EcdsaSig::from_der(der).map_err(|e| ecdsa_error(&e))?;
+    Ok([
+        sig.r().to_vec_padded(pad).map_err(|e| ecdsa_error(&e))?,
+        sig.s().to_vec_padded(pad).map_err(|e| ecdsa_error(&e))?,
+    ]
+    .concat())
 }
 
 /// Convert raw PKCS#11 ECDSA signature (r || s) to DER-encoded format.
@@ -1201,142 +1292,17 @@ pub(crate) fn ecdsa_raw_to_der(raw: &[u8], byte_size: usize) -> Pkcs11Result<Vec
             raw.len()
         )));
     }
-
-    let r = raw
-        .get(0..byte_size)
-        .context("ECDSA raw: r component out of bounds")?;
-    let s = raw
-        .get(byte_size..2 * byte_size)
-        .context("ECDSA raw: s component out of bounds")?;
-
-    // Strip leading zeros from r and s
-    let r_trimmed = r
-        .iter()
-        .copied()
-        .skip_while(|&b| b == 0)
-        .collect::<Vec<u8>>();
-    let s_trimmed = s
-        .iter()
-        .copied()
-        .skip_while(|&b| b == 0)
-        .collect::<Vec<u8>>();
-
-    let r_trimmed = if r_trimmed.is_empty() {
-        vec![0_u8]
-    } else {
-        r_trimmed
-    };
-    let s_trimmed = if s_trimmed.is_empty() {
-        vec![0_u8]
-    } else {
-        s_trimmed
-    };
-
-    // Add padding byte if high bit is set
-    let r_needs_padding = r_trimmed.first().is_some_and(|&b| b & 0x80 != 0);
-    let s_needs_padding = s_trimmed.first().is_some_and(|&b| b & 0x80 != 0);
-
-    let r_len = r_trimmed.len() + usize::from(r_needs_padding);
-    let s_len = s_trimmed.len() + usize::from(s_needs_padding);
-
-    // Build DER: SEQUENCE { INTEGER r, INTEGER s }
-    let mut der = Vec::new();
-    der.push(0x30); // SEQUENCE tag
-
-    let seq_len = 2 + r_len + 2 + s_len; // two INTEGER tags + lengths + data
-    encode_der_length(&mut der, seq_len);
-
-    // INTEGER r
-    der.push(0x02); // INTEGER tag
-    encode_der_length(&mut der, r_len);
-    if r_needs_padding {
-        der.push(0x00);
-    }
-    der.extend_from_slice(&r_trimmed);
-
-    // INTEGER s
-    der.push(0x02); // INTEGER tag
-    encode_der_length(&mut der, s_len);
-    if s_needs_padding {
-        der.push(0x00);
-    }
-    der.extend_from_slice(&s_trimmed);
-
-    Ok(der)
+    let (r, s) = raw.split_at(byte_size);
+    EcdsaSig::from_private_components(
+        BigNum::from_slice(r).map_err(|e| ecdsa_error(&e))?,
+        BigNum::from_slice(s).map_err(|e| ecdsa_error(&e))?,
+    )
+    .and_then(|sig| sig.to_der())
+    .map_err(|e| ecdsa_error(&e))
 }
 
-/// Encode a DER length value (supports both short and long form).
-fn encode_der_length(der: &mut Vec<u8>, len: usize) {
-    if len < 128 {
-        der.push(u8::try_from(len).unwrap_or(127));
-    } else {
-        let mut len_bytes = Vec::new();
-        let mut tmp = len;
-        while tmp > 0 {
-            len_bytes.push(u8::try_from(tmp & 0xFF).unwrap_or(0));
-            tmp >>= 8;
-        }
-        len_bytes.reverse();
-        der.push(0x80 | u8::try_from(len_bytes.len()).unwrap_or(0xFF));
-        der.extend_from_slice(&len_bytes);
-    }
-}
-
-/// Parse DER length encoding (supports both short form and long form).
-fn der_parse_length(input: &[u8]) -> Pkcs11Result<(usize, &[u8])> {
-    let (len_byte, rest) = input
-        .split_first()
-        .context("ECDSA DER: unexpected end of input")?;
-
-    if len_byte & 0x80 == 0 {
-        // Short form
-        Ok((usize::from(*len_byte), rest))
-    } else {
-        // Long form
-        let len_len = usize::from(len_byte & 0x7f);
-        if rest.len() < len_len {
-            return Err(Pkcs11Error::Default(
-                "ECDSA DER: truncated length encoding".to_owned(),
-            ));
-        }
-        let (len_bytes, rest) = rest.split_at(len_len);
-        let mut len = 0_usize;
-        for byte in len_bytes {
-            len = (len << 8) | usize::from(*byte);
-        }
-        Ok((len, rest))
-    }
-}
-
-fn der_parse_unsigned_integer(input: &[u8]) -> Pkcs11Result<(&[u8], &[u8])> {
-    let (tag, rest) = input
-        .split_first()
-        .context("ECDSA DER: unexpected end of input")?;
-    if *tag != 0x02 {
-        return Err(Pkcs11Error::Default(format!(
-            "ECDSA DER: expected INTEGER tag (0x02), found {tag:#04x}"
-        )));
-    }
-    let (len, rest) = der_parse_length(rest)?;
-    let (content, rest) = if rest.len() >= len {
-        rest.split_at(len)
-    } else {
-        return Err(Pkcs11Error::Default(
-            "ECDSA DER: truncated INTEGER content".to_owned(),
-        ));
-    };
-
-    // Strip leading 0x00 sign-padding byte if present
-    let content = if content.len() > 1
-        && content.starts_with(&[0])
-        && content.get(1).is_some_and(|b| b & 0x80 != 0)
-    {
-        content.get(1..).unwrap_or(&[])
-    } else {
-        content
-    };
-
-    Ok((content, rest))
+fn ecdsa_error(e: &ErrorStack) -> Pkcs11Error {
+    Pkcs11Error::Default(format!("ECDSA DER: {e}"))
 }
 
 pub(crate) async fn kms_sign_async(
@@ -1357,11 +1323,9 @@ pub(crate) async fn kms_sign_async(
     let sign_request = Sign {
         unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier.to_owned())),
         cryptographic_parameters,
-        data: data_bytes.map(zeroize::Zeroizing::new),
+        data: data_bytes.map(Into::into),
         digested_data: digested_data_bytes,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
     drop(request_build);
 
@@ -1392,21 +1356,31 @@ pub(crate) async fn kms_sign_async(
     Ok(signature)
 }
 pub(crate) fn kms_verify(
-    kms_rest_client: &KmsClient,
+    kms_rest_client: &Arc<KmsClient>,
     unique_identifier: &str,
     algorithm: &SignatureAlgorithm,
     data: &[u8],
     signature: &[u8],
     key_algorithm: KeyAlgorithm,
 ) -> Pkcs11Result<()> {
-    RUNTIME.block_on(kms_verify_async(
-        kms_rest_client,
-        unique_identifier,
-        algorithm,
-        data,
-        signature,
-        key_algorithm,
-    ))
+    let (client, unique_identifier, algorithm, data, signature) = (
+        Arc::clone(kms_rest_client),
+        unique_identifier.to_owned(),
+        algorithm.clone(),
+        data.to_vec(),
+        signature.to_vec(),
+    );
+    block_on(async move {
+        kms_verify_async(
+            &client,
+            &unique_identifier,
+            &algorithm,
+            &data,
+            &signature,
+            key_algorithm,
+        )
+        .await
+    })?
 }
 
 /// Verifies `signature` over `data` for the public key `unique_identifier`, via a KMIP
@@ -1446,9 +1420,7 @@ pub(crate) async fn kms_verify_async(
         data: data_bytes,
         digested_data: digested_data_bytes,
         signature_data: Some(signature_data),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
 
     let response = kms_rest_client.signature_verify(verify_request).await?;
@@ -1460,11 +1432,93 @@ pub(crate) async fn kms_verify_async(
     }
 }
 
+/// KMIP `CryptographicParameters` selecting AES-CMAC (`block_cipher_mode = CMAC`) or AES-GMAC
+/// (`GCM`) on the KMIP `MAC` / `MACVerify` operations.
+fn aes_mac_parameters(block_cipher_mode: BlockCipherMode) -> CryptographicParameters {
+    CryptographicParameters {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+        block_cipher_mode: Some(block_cipher_mode),
+        ..Default::default()
+    }
+}
+
+/// Computes the AES-CMAC or the AES-GMAC tag (PKCS#11 v3.0 §2.13.4) of `data` with the KMIP
+/// `MAC` operation. GMAC passes the caller's IV (the `IVCounterNonce` extension of `MAC`), so
+/// it runs as the OpenSSL provider's `GMAC`; the server answers `IV || tag` and the signature
+/// is the tag.
+pub(crate) fn kms_mac(
+    kms_rest_client: &Arc<KmsClient>,
+    unique_identifier: &str,
+    algorithm: MacAlgorithm,
+    data: &[u8],
+) -> Pkcs11Result<Vec<u8>> {
+    let (mode, iv) = match algorithm {
+        MacAlgorithm::AesCmac => (BlockCipherMode::CMAC, None),
+        MacAlgorithm::AesGmac { iv } => (BlockCipherMode::GCM, Some(iv.to_vec())),
+    };
+    let request = MAC {
+        unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier.to_owned())),
+        cryptographic_parameters: Some(aes_mac_parameters(mode)),
+        data: Some(data.to_vec()),
+        i_v_counter_nonce: iv.map(Into::into),
+        ..Default::default()
+    };
+    let client = Arc::clone(kms_rest_client);
+    let response = block_on(async move { client.mac(request).await })??;
+    let mac_data = response.mac_data.ok_or_else(|| {
+        Pkcs11Error::ServerError("MAC response does not contain MAC data".to_owned())
+    })?;
+    match algorithm {
+        MacAlgorithm::AesCmac => Ok(mac_data),
+        MacAlgorithm::AesGmac { iv } => match mac_data.strip_prefix(iv.as_slice()) {
+            Some(tag) if tag.len() == AES_GMAC_TAG_SIZE => Ok(tag.to_vec()),
+            _ => Err(Pkcs11Error::ServerError(format!(
+                "AES-GMAC: the KMS returned {} bytes, expected the IV and a {AES_GMAC_TAG_SIZE}-byte tag",
+                mac_data.len()
+            ))),
+        },
+    }
+}
+
+/// Verifies `mac` (the exact output of [`kms_mac`]) over `data` with KMIP `MACVerify`; anything
+/// but a valid MAC is [`Pkcs11Error::SignatureInvalid`]. For AES-GMAC the `MACData` is the
+/// caller's IV followed by the tag.
+pub(crate) fn kms_mac_verify(
+    kms_rest_client: &Arc<KmsClient>,
+    unique_identifier: &str,
+    algorithm: MacAlgorithm,
+    data: &[u8],
+    mac: &[u8],
+) -> Pkcs11Result<()> {
+    let (mode, mac_data) = match algorithm {
+        MacAlgorithm::AesCmac => (BlockCipherMode::CMAC, mac.to_vec()),
+        MacAlgorithm::AesGmac { iv } => (BlockCipherMode::GCM, [iv.as_slice(), mac].concat()),
+    };
+    let request = MACVerify {
+        unique_identifier: UniqueIdentifier::TextString(unique_identifier.to_owned()),
+        cryptographic_parameters: Some(aes_mac_parameters(mode)),
+        data: data.to_vec(),
+        mac_data,
+        correlation_value: None,
+        init_indicator: None,
+        final_indicator: None,
+    };
+    let client = Arc::clone(kms_rest_client);
+    let response = block_on(async move { client.mac_verify(request).await })??;
+    match response.validity_indicator {
+        Some(ValidityIndicator::Valid) => Ok(()),
+        Some(ValidityIndicator::Invalid | ValidityIndicator::Unknown) | None => {
+            Err(Pkcs11Error::SignatureInvalid)
+        }
+    }
+}
+
 pub(crate) fn get_kms_object_attributes(
-    kms_client: &KmsClient,
+    kms_client: &Arc<KmsClient>,
     object_id: &str,
 ) -> Pkcs11Result<Attributes> {
-    RUNTIME.block_on(get_kms_object_attributes_async(kms_client, object_id))
+    let (client, object_id) = (Arc::clone(kms_client), object_id.to_owned());
+    block_on(async move { get_kms_object_attributes_async(&client, &object_id).await })?
 }
 
 pub(crate) async fn get_kms_object_attributes_async(
@@ -1479,10 +1533,21 @@ pub(crate) async fn get_kms_object_attributes_async(
                 AttributeReference::Standard(Tag::CryptographicLength),
                 AttributeReference::Standard(Tag::ObjectType),
                 AttributeReference::Standard(Tag::CryptographicDomainParameters),
+                AttributeReference::Standard(Tag::CryptographicUsageMask),
             ]),
         })
         .await?;
     Ok(response.attributes)
+}
+
+/// Sensitive/extractable attributes the KMS reported for a key.
+pub(crate) const fn key_protection_from_attributes(attributes: &Attributes) -> KeyProtection {
+    KeyProtection {
+        sensitive: attributes.sensitive,
+        extractable: attributes.extractable,
+        never_extractable: attributes.never_extractable,
+        always_sensitive: attributes.always_sensitive,
+    }
 }
 
 pub(crate) fn key_algorithm_from_attributes(attributes: &Attributes) -> Pkcs11Result<KeyAlgorithm> {
@@ -1492,13 +1557,15 @@ pub(crate) fn key_algorithm_from_attributes(attributes: &Attributes) -> Pkcs11Re
         CryptographicAlgorithm::AES => KeyAlgorithm::Aes256,
         CryptographicAlgorithm::RSA => KeyAlgorithm::Rsa,
         // KMIP 2.1 assigns Ed25519/Ed448 their own dedicated CryptographicAlgorithm
-        // values (distinct from the generic EC/ECDH used for NIST/SECG curves) — see
-        // crate/kmip/src/kmip_2_1/requests/create_key_pair.rs::build_algorithm_from_curve.
+        // values (distinct from the generic EC/ECDSA/ECDH used for NIST/SECG curves) — see
+        // crate/kmip/src/kmip_2_1/requests/create_key_pair.rs::build_algorithm.
         // The curve itself is unambiguous from the algorithm alone, so no domain
-        // parameters lookup is needed here (unlike the EC/ECDH branch below).
+        // parameters lookup is needed here (unlike the EC/ECDSA/ECDH branch below).
         CryptographicAlgorithm::Ed25519 => KeyAlgorithm::Ed25519,
         CryptographicAlgorithm::Ed448 => KeyAlgorithm::Ed448,
-        CryptographicAlgorithm::ECDH | CryptographicAlgorithm::EC => {
+        CryptographicAlgorithm::ECDH
+        | CryptographicAlgorithm::EC
+        | CryptographicAlgorithm::ECDSA => {
             let curve = attributes
                 .cryptographic_domain_parameters
                 .ok_or_else(|| {
@@ -1562,17 +1629,87 @@ mod tests {
         }
     }
 
+    /// Hosts call PKCS#11 from threads whose stack they size (stunnel's default: 64 KiB). A KMS
+    /// request that has to open a connection, here to a closed port, must fail with an error on
+    /// such a thread instead of overflowing its stack (`SIGSEGV` in the host): the calling
+    /// thread only waits for the task that runs the request. Unix only: a 64 KiB Rust thread
+    /// overflows on Windows in debug builds before the request starts (CI run 51405003174).
+    #[cfg(unix)]
+    #[test]
+    fn kms_request_on_a_small_host_stack_fails_cleanly() {
+        let mut config = KmsClientConfig::default();
+        config.http_config.server_url = "http://127.0.0.1:1".to_owned();
+        let client = {
+            let _runtime = runtime().unwrap().enter();
+            Arc::new(KmsClient::new_with_config(config).unwrap())
+        };
+        let outcome = std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(move || kms_generate_random(&client, &mut [0_u8; 16]))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(
+            matches!(&outcome, Err(Pkcs11Error::KmsClientError(e)) if e.contains("127.0.0.1:1")),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn test_setup_runtime_failure_is_cached() {
+        let creations = std::sync::atomic::AtomicUsize::new(0);
+        let cache = std::sync::LazyLock::new(|| {
+            creations.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(std::io::Error::other("runtime unavailable"))
+        });
+        for _ in 0..2 {
+            assert!(matches!(
+                runtime_result(&cache),
+                Err(Pkcs11Error::ServerError(_))
+            ));
+        }
+        assert_eq!(creations.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn test_setup_key_length_checked_before_allocation() -> Pkcs11Result<()> {
+        let client = KmsClient::new_with_config(KmsClientConfig::default())?;
+        for length in [usize::MAX, usize::try_from(i32::MAX)?] {
+            if !matches!(
+                kms_import_symmetric_key_async(
+                    &client,
+                    VENDOR_ID_COSMIAN,
+                    KeyAlgorithm::Aes256,
+                    length,
+                    true,
+                    None,
+                    MacUsage {
+                        generate: false,
+                        verify: false,
+                    },
+                )
+                .await,
+                Err(Pkcs11Error::Conversion(_) | Pkcs11Error::TryFromInt(_))
+            ) {
+                return Err(Pkcs11Error::Default(
+                    "oversized key length was not rejected before allocation".to_owned(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn test_ecdsa_der_to_raw_p256() -> Result<(), Box<dyn std::error::Error>> {
         let der_sig = vec![
-            0x30, 0x44, // SEQUENCE, length 68 bytes
+            0x30, 0x45, // SEQUENCE, length 69 bytes
             0x02, 0x20, // INTEGER, length 32 bytes
             0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
             0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00, 0x01, 0x02, 0x03, 0x04,
-            0x05, 0x06, 0x07, 0x08, 0x02, 0x20, // INTEGER, length 32 bytes
-            0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
-            0x88, 0x99, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0xaa, 0xbb, 0xcc, 0xdd,
-            0xee, 0xff, 0x00, 0x11,
+            0x05, 0x06, 0x07, 0x08, 0x02, 0x21, // INTEGER, length 33 bytes (sign byte)
+            0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+            0x77, 0x88, 0x99, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0xaa, 0xbb, 0xcc,
+            0xdd, 0xee, 0xff, 0x00, 0x11,
         ];
         let raw = ecdsa_der_to_raw(&der_sig, 32)?;
         if raw.len() != 64 {
@@ -1670,5 +1807,95 @@ mod tests {
     fn disk_encryption_label_honours_a_custom_disk_tag() {
         let label = disk_encryption_label(tags(&["custom", "a-user-label"]), "custom", "uid");
         assert_eq!(label, "a-user-label");
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::{ecdsa_der_to_raw, ecdsa_raw_to_der};
+
+    /// `(coordinate size, raw r || s, DER ECDSA-Sig-Value)` for P-256, P-384 and P-521. Each case
+    /// has a first half with the high bit set (needs a DER sign byte) and a second half with
+    /// leading zero bytes (stripped by DER).
+    fn vectors() -> [(usize, Vec<u8>, Vec<u8>); 3] {
+        [
+            (
+                32,
+                [&[0x80][..], &[0x11; 31], &[0x00, 0x00, 0x7f], &[0x22; 29]].concat(),
+                [
+                    &[0x30, 0x43, 0x02, 0x21, 0x00, 0x80][..],
+                    &[0x11; 31],
+                    &[0x02, 0x1e, 0x7f],
+                    &[0x22; 29],
+                ]
+                .concat(),
+            ),
+            (
+                48,
+                [&[0xff][..], &[0x55; 47], &[0x00, 0x01], &[0x66; 46]].concat(),
+                [
+                    &[0x30, 0x64, 0x02, 0x31, 0x00, 0xff][..],
+                    &[0x55; 47],
+                    &[0x02, 0x2f, 0x01],
+                    &[0x66; 46],
+                ]
+                .concat(),
+            ),
+            (
+                66,
+                [&[0x01][..], &[0x33; 65], &[0x00, 0x80], &[0x44; 64]].concat(),
+                [
+                    &[0x30, 0x81, 0x88, 0x02, 0x42, 0x01][..],
+                    &[0x33; 65],
+                    &[0x02, 0x42, 0x00, 0x80],
+                    &[0x44; 64],
+                ]
+                .concat(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn valid_vectors_are_byte_exact_in_both_directions() {
+        for (n, raw, der) in vectors() {
+            assert_eq!(ecdsa_raw_to_der(&raw, n).unwrap(), der, "n={n}");
+            assert_eq!(ecdsa_der_to_raw(&der, n).unwrap(), raw, "n={n}");
+        }
+    }
+
+    #[test]
+    fn raw_to_der_rejects_a_wrong_length() {
+        assert_eq!(
+            ecdsa_raw_to_der(&[1; 63], 32).unwrap_err().to_string(),
+            "ECDSA raw: expected 64 bytes, got 63"
+        );
+    }
+
+    #[test]
+    fn der_to_raw_malformed_inputs() {
+        let (n, raw, der) = vectors().into_iter().next().unwrap();
+
+        // OpenSSL reports malformed DER without naming the cause.
+        let truncated = &der[..der.len() - 1];
+        ecdsa_der_to_raw(truncated, n).unwrap_err();
+
+        let mut wrong_tag = der.clone();
+        wrong_tag[0] = 0x31;
+        ecdsa_der_to_raw(&wrong_tag, n).unwrap_err();
+
+        // Bytes after the SEQUENCE are ignored.
+        let mut trailing = der;
+        trailing.push(0x00);
+        assert_eq!(ecdsa_der_to_raw(&trailing, n).unwrap(), raw);
+
+        // `r` with a redundant leading zero is not minimal DER.
+        let non_minimal = [
+            &[0x30, 0x44, 0x02, 0x22, 0x00, 0x00, 0x80][..],
+            &[0x11; 31],
+            &[0x02, 0x1e, 0x7f],
+            &[0x22; 29],
+        ]
+        .concat();
+        ecdsa_der_to_raw(&non_minimal, n).unwrap_err();
     }
 }

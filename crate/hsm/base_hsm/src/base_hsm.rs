@@ -1,22 +1,20 @@
 use std::{
     collections::HashMap,
     marker::PhantomData,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use cosmian_kms_interfaces::CryptoAlgorithm;
 use cosmian_logger::debug;
-#[cfg(feature = "non-fips")]
-use pkcs11_sys::CKM_SHA_1;
 use pkcs11_sys::{
     CK_MECHANISM_TYPE, CKF_DECRYPT, CKF_ENCRYPT, CKF_UNWRAP, CKF_WRAP, CKM_AES_CBC, CKM_AES_GCM,
-    CKM_AES_KEY_WRAP, CKM_AES_KEY_WRAP_KWP, CKM_AES_KEY_WRAP_PAD, CKM_RSA_PKCS, CKM_RSA_PKCS_OAEP,
-    CKM_SHA256,
+    CKM_AES_KEY_WRAP, CKM_AES_KEY_WRAP_KWP, CKM_AES_KEY_WRAP_PAD, CKM_RSA_PKCS_OAEP, CKM_SHA256,
 };
+#[cfg(feature = "non-fips")]
+use pkcs11_sys::{CKM_RSA_PKCS, CKM_SHA_1};
 
 use crate::{
     HError, HResult, SlotManager,
-    error::HResultHelper,
     hsm_capabilities::{HsmCapabilities, HsmProvider},
     hsm_lib::HsmLib,
 };
@@ -66,6 +64,8 @@ pub(crate) fn algorithms_for_slot(slot: &SlotManager) -> HResult<Vec<CryptoAlgor
         match mechanism {
             CKM_AES_CBC => algorithms.push(CryptoAlgorithm::AesCbc),
             CKM_AES_GCM => algorithms.push(CryptoAlgorithm::AesGcm),
+            // RSAES-PKCS1-v1_5 is not approved: never offered by a FIPS build.
+            #[cfg(feature = "non-fips")]
             CKM_RSA_PKCS => algorithms.push(CryptoAlgorithm::RsaPkcsV15),
             CKM_RSA_PKCS_OAEP => {
                 add_supported_oaep_algorithms(&supported_hashes, &mut algorithms);
@@ -183,14 +183,18 @@ impl<P: HsmProvider> BaseHsm<P> {
         })
     }
 
+    /// Lock the slot table.
+    fn lock_slots(&self) -> HResult<MutexGuard<'_, HashMap<usize, SlotState>>> {
+        self.slots
+            .lock()
+            .map_err(|e| HError::Default(format!("Failed to acquire lock on slots: {e}")))
+    }
+
     /// Get a slot
     /// If a slot has already been opened, returns the opened slot.
     /// To close a slot before re-opening it with another password, call `close_slot()` first
     pub fn get_slot(&self, slot_id: usize) -> HResult<Arc<SlotManager>> {
-        let mut slots = self
-            .slots
-            .lock()
-            .context("Failed to acquire lock on slots")?;
+        let mut slots = self.lock_slots()?;
         if let Some(slot_state) = slots.get_mut(&slot_id) {
             if let Some(slot) = &slot_state.slot {
                 debug!("Reusing slot {slot_id}");
@@ -211,10 +215,7 @@ impl<P: HsmProvider> BaseHsm<P> {
     }
 
     pub fn close_slot(&self, slot_id: usize) -> HResult<()> {
-        let mut slots = self
-            .slots
-            .lock()
-            .context("Failed to acquire lock on slots")?;
+        let mut slots = self.lock_slots()?;
         slots.remove(&slot_id);
         Ok(())
     }
@@ -237,10 +238,7 @@ impl<P: HsmProvider> BaseHsm<P> {
     ///
     /// This function does not return any passwords.
     pub fn get_available_slot_list(&self) -> HResult<Vec<usize>> {
-        let slots = self
-            .slots
-            .lock()
-            .context("Failed to acquire lock on slots")?;
+        let slots = self.lock_slots()?;
         let mut slot_list = Vec::with_capacity(slots.len());
         for k in slots.keys() {
             slot_list.push(*k);

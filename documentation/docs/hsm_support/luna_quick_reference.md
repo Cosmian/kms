@@ -1,11 +1,15 @@
 # Thales Luna HSM Quick Reference
 
+![prepare_luna.sh installs the Luna Client so the KMS reaches a Luna appliance](diagrams/luna_quick_reference_overview.svg)
+
 ## Installation
 
 `.github/reusable_scripts/prepare_luna.sh` installs the Luna Client runtime (PKCS#11 library, STC soft
 token, `vtl`, `lunacm`) and its NTLS configuration on Debian/Ubuntu, on a host or in a container
 image. The Thales Luna Client is proprietary: pass the Thales tarball and the files delivered by
 the HSM administrator.
+
+![prepare_luna.sh run: install the Luna Client and verify partitions](diagrams/luna_quick_reference_prepare-script.svg)
 
 ```bash
 sudo apt-get install -y rpm2cpio cpio unzip
@@ -55,7 +59,7 @@ hsm_slot     = [0]                       # From vtl verify output
 hsm_password = ["<partition-password>"]  # Or the KMS_HSM_PASSWORD environment variable
 ```
 
-HSM keys must be created sensitive (`ckms ... keys create --sensitive`) on partitions where
+Create HSM keys with `--sensitive` (`ckms ... keys create --sensitive`) on partitions where
 *Allow private key wrapping* is off.
 
 ## Kubernetes and logging
@@ -80,6 +84,19 @@ nc -zv <luna-ip> 5656
 Avoid repeated logins with an unverified password: the partition locks after
 *Max failed user logins allowed* (10 by default).
 
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in slot 0, encrypt and decrypt a small file with it, then destroy it. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM admin](hsm_operations.md#hsm-admin)).
+
+```shell
+echo 'ckms HSM check' > verify.txt
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::0::verify
+ckms sym encrypt --key-id hsm::0::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::0::verify -o verify.out verify.enc
+diff verify.txt verify.out
+ckms sym keys destroy --key-id hsm::0::verify
+```
+
 ## Common Issues
 
 | Issue | Solution |
@@ -94,5 +111,5 @@ Avoid repeated logins with an unverified password: the partition locks after
 
 ## References
 
-- [Thales Luna HSM Docs](https://thalesdocs.com/luna/7.9/NetworkHSM/Content/Home.htm)
+- [Thales Luna HSM Docs](https://thalesdocs.com/gphsm/luna/7/docs/network/Content/Home_Luna.htm)
 - [Full Luna Guide](luna.md)

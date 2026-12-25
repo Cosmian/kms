@@ -107,8 +107,9 @@ fn check_ecc_mask_algorithm_compliance(
     Ok(())
 }
 
+/// Cryptographic Length, in bits, recorded on keys generated on `curve`.
 #[must_use]
-pub(crate) const fn curve_bits(curve: RecommendedCurve) -> u32 {
+pub const fn curve_bits(curve: RecommendedCurve) -> u32 {
     match curve {
         RecommendedCurve::P224 | RecommendedCurve::SECP224K1 => 224,
         RecommendedCurve::P192 | RecommendedCurve::SECP192K1 => 192,
@@ -981,6 +982,60 @@ mod tests {
             error.to_string().contains("invalid peer public key"),
             "unexpected error: {error}"
         );
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn test_x25519_official_vectors() {
+        for v in crate::kat_vectors::x25519_vectors().unwrap() {
+            let shared = x25519_key_agreement(&v.private, &v.public);
+            if v.valid {
+                assert_eq!(
+                    shared
+                        .unwrap_or_else(|e| panic!("{} ({}): {e}", v.id, v.source))
+                        .as_slice(),
+                    v.shared.as_slice(),
+                    "{} ({})",
+                    v.id,
+                    v.source
+                );
+            } else {
+                shared.unwrap_err();
+            }
+        }
+    }
+
+    #[test]
+    fn test_ecdh_official_vectors() {
+        #[cfg(not(feature = "non-fips"))]
+        Provider::load(None, "fips").unwrap();
+
+        for v in crate::kat_vectors::ecdh_vectors().unwrap() {
+            let nid = match v.curve.as_str() {
+                "P-256" => Nid::X9_62_PRIME256V1,
+                "P-384" => Nid::SECP384R1,
+                "P-521" => Nid::SECP521R1,
+                other => panic!("unknown curve {other}"),
+            };
+            let shared = ecdh_key_agreement(nid, &v.private, &v.public);
+            // `ecdh_key_agreement` deliberately rejects an all-zero shared secret (also for the
+            // Wycheproof records whose valid result is the point with x = 0).
+            if v.valid && v.shared.iter().all(|b| *b == 0) {
+                assert!(shared.is_err(), "{} ({})", v.id, v.source);
+            } else if v.valid {
+                assert_eq!(
+                    shared
+                        .unwrap_or_else(|e| panic!("{} ({}): {e}", v.id, v.source))
+                        .as_slice(),
+                    v.shared.as_slice(),
+                    "{} ({})",
+                    v.id,
+                    v.source
+                );
+            } else {
+                shared.unwrap_err();
+            }
+        }
     }
 
     #[cfg(feature = "non-fips")]

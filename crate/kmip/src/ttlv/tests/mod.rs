@@ -1,9 +1,13 @@
 mod covercrypt_serialize;
+mod enum_names;
+mod json_ttlv_input;
 mod kmip_1_4_tests;
 mod kmip_2_1_tests;
 mod mongodb;
 mod mysql;
+mod normalized_names;
 mod proptest_roundtrip;
+mod redaction;
 mod serialize_deserialize;
 mod serializer_deserializer;
 mod ttlv_wire;

@@ -1,4 +1,4 @@
-use std::{borrow::Cow, sync::Arc};
+use std::borrow::Cow;
 
 use actix_web::{
     HttpRequest, post,
@@ -13,7 +13,7 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
             kmip_objects::Object,
-            kmip_operations::Decrypt,
+            kmip_operations::{Decrypt, Operation},
             kmip_types::{CryptographicAlgorithm, LinkType, UniqueIdentifier},
         },
     },
@@ -85,7 +85,12 @@ use super::{
     jose_to_kmip_params, keys::nid_from_crv,
 };
 use crate::{
-    core::{KMS, ObjectHandle, retrieve_object_utils::retrieve_object_for_operation},
+    core::{
+        KMS, ObjectHandle,
+        operations::algorithm_policy::enforce_kmip_algorithm_policy_for_request,
+        retrieve_object_utils::retrieve_object_for_operation,
+        wrapping::{ecdh_kek_rsa_oaep_unwrap, is_ecdh_kek},
+    },
     middlewares::UserId,
 };
 
@@ -101,7 +106,7 @@ use crate::{
 #[post("/decrypt")]
 pub(crate) async fn decrypt(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<DecryptRequest>,
 ) -> CryptoResult<CryptoDecryptResponse> {
     let user = kms.get_user(&req);
@@ -202,12 +207,17 @@ async fn decrypt_dir(
         unique_identifier: Some(UniqueIdentifier::TextString(kid.clone())),
         cryptographic_parameters: Some(kmip_params),
         data: Some(ciphertext_bytes),
-        i_v_counter_nonce: Some(iv_bytes),
-        authenticated_encryption_additional_data: Some(aad_bytes),
-        authenticated_encryption_tag: Some(tag_bytes),
+        i_v_counter_nonce: Some(iv_bytes.into()),
+        authenticated_encryption_additional_data: Some(aad_bytes.into()),
+        authenticated_encryption_tag: Some(tag_bytes.into()),
         ..Default::default()
     };
 
+    enforce_kmip_algorithm_policy_for_request(
+        &kms.params,
+        &Operation::Decrypt(Box::new(decrypt_req.clone())),
+    )
+    .map_err(CryptoApiError::from)?;
     let resp = kms
         .decrypt(decrypt_req, user)
         .await
@@ -360,12 +370,18 @@ async fn decrypt_rsa_oaep(
                 }
             } else {
                 // Convert KMIP private key to OpenSSL PKey<Private>
-                let private_key =
-                    kmip_private_key_to_openssl(private_key_owm.object()).map_err(|e| {
-                        CryptoApiError::CryptoFailure(format!(
-                            "RSA-OAEP decrypt: failed to load private key: {e}"
-                        ))
-                    })?;
+                let readable = Box::pin(kms.get_readable(
+                    private_key_owm.id(),
+                    private_key_owm.object(),
+                    user,
+                ))
+                .await
+                .map_err(CryptoApiError::from)?;
+                let private_key = kmip_private_key_to_openssl(&readable).map_err(|e| {
+                    CryptoApiError::CryptoFailure(format!(
+                        "RSA-OAEP decrypt: failed to load private key: {e}"
+                    ))
+                })?;
 
                 // Validate RSA key type and minimum size
                 if private_key.id() != openssl::pkey::Id::RSA {
@@ -397,20 +413,41 @@ async fn decrypt_rsa_oaep(
                 )
                 .ok(),
                 OaepUnwrapper::Hsm { prefix, uid } => {
-                    let oaep_alg = if alg == JoseAlgorithm::RsaOaep {
-                        CryptoAlgorithm::RsaOaepSha1
-                    } else {
-                        CryptoAlgorithm::RsaOaepSha256
-                    };
                     let lock = kms.crypto_oracles.read().await;
                     let oracle = lock.get(prefix).ok_or_else(|| {
                         CryptoApiError::InternalError(format!(
                             "RSA-OAEP decrypt: unknown crypto oracle prefix: {prefix}"
                         ))
                     })?;
-                    let res = oracle
-                        .decrypt(uid, &encrypted_key_bytes, Some(oaep_alg), None)
-                        .await;
+                    let ecdh_kek = kms
+                        .params
+                        .key_wrapping_key
+                        .as_deref()
+                        .filter(|_| is_ecdh_kek(kms.params.key_wrapping_algorithm.as_ref()));
+                    let res = if let Some(kek) = ecdh_kek {
+                        // the CEK leaves the HSM only AES-KW wrapped under an ECDH key: no
+                        // `C_Decrypt` fallback
+                        ecdh_kek_rsa_oaep_unwrap(
+                            kms,
+                            oracle.as_ref(),
+                            uid,
+                            kek,
+                            alg != JoseAlgorithm::RsaOaep,
+                            &encrypted_key_bytes,
+                        )
+                        .await
+                        .map_err(|e| e.to_string())
+                    } else {
+                        let oaep_alg = if alg == JoseAlgorithm::RsaOaep {
+                            CryptoAlgorithm::RsaOaepSha1
+                        } else {
+                            CryptoAlgorithm::RsaOaepSha256
+                        };
+                        oracle
+                            .decrypt(uid, &encrypted_key_bytes, Some(oaep_alg), None)
+                            .await
+                            .map_err(|e| e.to_string())
+                    };
                     drop(lock);
                     res.inspect_err(|e| debug!("RSA-OAEP HSM unwrap failed: {e}"))
                         .ok()
@@ -567,7 +604,10 @@ async fn decrypt_ecdh_es(
         )));
     }
 
-    let private_key = kmip_private_key_to_openssl(private_key_owm.object()).map_err(|e| {
+    let readable = Box::pin(kms.get_readable(private_key_owm.id(), private_key_owm.object(), user))
+        .await
+        .map_err(CryptoApiError::from)?;
+    let private_key = kmip_private_key_to_openssl(&readable).map_err(|e| {
         CryptoApiError::CryptoFailure(format!("ECDH-ES decrypt: failed to load private key: {e}"))
     })?;
 

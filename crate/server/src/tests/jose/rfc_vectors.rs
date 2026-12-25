@@ -38,7 +38,8 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_operations::{CreateKeyPairResponse, ImportResponse},
         kmip_types::{CryptographicAlgorithm, KeyFormatType, RecommendedCurve},
         requests::{
-            create_ec_key_pair_request, create_rsa_key_pair_request, import_object_request,
+            EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request,
+            import_object_request,
         },
     },
 };
@@ -50,7 +51,6 @@ use openssl::{
     symm::{Cipher, encrypt_aead},
 };
 use serde_json::{Value, json};
-use zeroize::Zeroizing;
 
 use crate::{result::KResult, tests::test_utils};
 
@@ -159,6 +159,7 @@ async fn test_rfc7515_a3_es256_known_key_round_trip() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;
@@ -186,6 +187,7 @@ async fn test_rfc7515_a4_es512_known_key_round_trip() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::P521,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;
@@ -301,7 +303,7 @@ async fn test_rfc7516_a1_rsa_oaep_a256gcm_known_key() -> KResult<()> {
             key_format_type: KeyFormatType::PKCS8,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::from(pkcs8_der)),
+                key_material: KeyMaterial::ByteString(pkcs8_der.into()),
                 attributes: Some(Box::new(rsa_attributes.clone())),
             }),
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),

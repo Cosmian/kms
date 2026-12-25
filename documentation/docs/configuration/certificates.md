@@ -2,6 +2,8 @@
 
 Three paths are described below, from quickest to most production-ready.
 
+![TLS certificates: three paths lead to the files that kms.toml points to](diagrams/certificates_overview.svg)
+
 ---
 
 ## Path 1 — Auto-generate a self-signed PKI (recommended for quick start)
@@ -50,6 +52,8 @@ At the end the wizard writes `kms.toml` and prints the start command.
 
 Use [certbot](https://certbot.eff.org/) to obtain a free certificate from
 Let's Encrypt via a DNS challenge (no HTTP server required).
+
+![certbot DNS challenge: obtain a Let's Encrypt certificate and load it in the KMS](diagrams/certificates_certbot-flow.svg)
 
 ### 1. Install certbot
 

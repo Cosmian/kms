@@ -1,7 +1,7 @@
 ---
 name: 'Documentation'
 description: 'mdBook documentation conventions (Diátaxis framework)'
-applyTo: 'documentation/**/*.md, README.md'
+applyTo: 'documentation/**/*.md, README.md, REPOSITORY.md'
 ---
 
 # Documentation rules
@@ -21,8 +21,13 @@ Organize content into four types:
 
 - `documentation/docs/SUMMARY.md` (mdBook) and `documentation/nav.yml` are the **two navigation sources** — keep both in sync.
 - When adding or removing a page, update **both** `SUMMARY.md` and `nav.yml` — do not rely on auto-discovery.
-- Integrations require: doc file in `documentation/docs/integrations/`, nav entry in `SUMMARY.md` + `nav.yml`, row in `README.md`.
-- Root `README.md` — brief summary + link added when a new doc page is added; never duplicate full content.
+- Integrations require: doc file in `documentation/docs/integrations/`, nav entry in `SUMMARY.md` + `nav.yml`, a row in the integrations overview `documentation/docs/integrations/index.md` (delegation model or KMIP version, status) and a logo + link item in the README feature table.
+- **Menu order** (identical in both files; `nav.yml` is the reference for the order): Why use the Eviden KMS (its children, in order: Use cases, HSM Support, KMIP Support, PKI Support, Integrations), Quick start, Installation, Configuration, Troubleshooting & support, CLI & Web UI, Certifications and compliance, Benchmarks. Place a new page in the matching group; never reorder top-level entries without the user's request.
+- Configuration groups: Server configuration, Databases, Security, Web UI, Observability, Audit & SIEM. Support and diagnostics pages (for example `troubleshooting/support_bundle.md`) go under Troubleshooting & support. The CLI and Web UI pages (`kms_clients/`) are listed as "CLI & Web UI".
+- `nav.yml` layout: `---`, `nav:`, 2-space list indent at the top level, then +4 spaces per level (2/6/10/14); a `SUMMARY.md` entry that has both a page and children becomes a group whose first child is `Overview: <page>`. `SUMMARY.md` uses 2-space nesting. Check both with `python3 -c "import yaml;yaml.safe_load(open('documentation/nav.yml'))"` and by comparing the page sequence (`grep -o '[a-z0-9_./-]*\.md'`) of the two files.
+- Root `README.md` is a landing page that links to the mdBook: the feature table (one logo + link per item), then sections of one or two sentences, each linking to the mdBook page that holds the content (the unique-features diagram under the title, the HSM galaxy image, one quick-start command and the Web UI screenshot in the last section are the only exceptions). Never copy mdBook content (tables, commands, explanations) into the README: put it in the mdBook page and link it. When a page the README links is added, renamed or removed, update the README in the same change.
+- `.mise/scripts/docs/check_readme.py` (the `check-readme` pre-commit hook, also run by the `sync-rules` CI job) fails on a broken relative link in `README.md`, `REPOSITORY.md` or the integrations overview, on an integration page of `SUMMARY.md` with no row in the overview (sub-pages are covered by a row of their directory; KMS interface pages are listed in its `NOT_IN_OVERVIEW`), and on an integration of the overview missing from the README feature table.
+- Root `REPOSITORY.md` (linked from the README "Repository content" section) describes the binaries, crates, top-level directories and the build, test and run-from-source steps. Update it in the same change when a crate, binary or top-level directory is added, removed or renamed, or when a fact it states changes (OpenSSL versions, GLIBC/Alpine support, feature flags, build, packaging or test commands, `KMS_TEST_DB` values). Sync rule 4.14 fails CI when a crate manifest is added or removed, a workspace member changes in the root `Cargo.toml`, a submodule is added or removed in `.gitmodules`, or `crate/crypto/openssl_versions.json` changes without `REPOSITORY.md`.
 - CLI-visible changes also require regenerating `documentation/docs/kms_clients/`  — see `cli-ui-sync.instructions.md` (Rule 4.15).
 
 > Rule 4.14 of `/kms-sync-rules`.
@@ -34,10 +39,14 @@ Organize content into four types:
 |`documentation/docs/kms_clients/cli/main_commands.md`, `documentation/docs/kms_clients/usage.md`|`mise run docs:sync-ckms-help`|
 |`documentation/docs/configuration/server_cli.md`; first TOML fence of `server_configuration_file.md`; `crate/server/kms_template.toml` and `pkg/kms.toml` (rewritten by the same script)|`mise run docs:sync-server-help`|
 |`documentation/docs/configuration/log-reference.md`|`mise run docs:sync-logs`|
-|`documentation/docs/kmip_support/support.md`; README block between `KMIP_SUPPORT_START` / `KMIP_SUPPORT_END`|`mise run docs:sync-all kmip-tables`|
+|`documentation/docs/kmip_support/support.md`|`mise run docs:sync-all kmip-tables`|
 |`crate/test_kms_server/README.md`|`mise run docs:sync-vectors`|
 
 Regenerate with `mise run docs:sync-all`; the `generate-docs` / `gen-vector-readme` pre-commit hooks do the same for staged Rust/vector changes.
+
+## Vendor attributes
+
+- Every vendor attribute name (a `VENDOR_ATTR_*` constant or an `x-cosmian-*` name) has a row in `documentation/docs/kmip_support/vendor_attributes.md` (8 columns, in the section of its feature); the `check-vendor-attributes` hook and sync rule 4.14 enforce it.
 
 ## Examples
 
@@ -47,7 +56,7 @@ Regenerate with `mise run docs:sync-all`; the `generate-docs` / `gen-vector-read
 - Every `ckms` command, `--flag`, `KMS_*` environment variable and `kms.toml` key in a page is copied from `documentation/docs/kms_clients/cli/main_commands.md`, `documentation/docs/configuration/server_cli.md` or `crate/server/kms_template.toml` — never recalled. Run `/kms-docs-verify` before finishing any docs change.
 - Credentials in examples are placeholders (`<PASSWORD>`, `<TOKEN>`) or read from an environment variable; never `changeme`, `password`, `kms_password`. Database URLs show TLS (`sslmode=verify-full`) unless the page is about disabling it. Use `--cacert` / `--tls-ca-cert`, never `curl -k`.
 - Features that exist only in the non-FIPS build (ML-KEM, ML-DSA, SLH-DSA, Covercrypt, AES-XTS, ChaCha20-Poly1305, Redis-findex) are labelled "non-FIPS only" wherever they are advertised.
-- Hard-code a release number only in files that `.mise/scripts/release/release.sh` bumps (`index.md`, `installation_getting_started.md`, `marketplace_guide.md`, `fips.md`, `oracle_tde.md`, `kms_clients/installation.md`, `kms_clients/index.md`, `README.md`); elsewhere write "the current release".
+- Hard-code a release number only in files that `.mise/scripts/release/release.sh` bumps (`index.md`, `installation_getting_started.md`, `marketplace_guide.md`, `fips.md`, `oracle_tde.md`, `kms_clients/installation.md`, `kms_clients/index.md`, `monitoring-setup.md`, `windows_cng_ksp.md`, `README.md`); elsewhere write "the current release".
 
 ## Specification references
 
@@ -101,6 +110,26 @@ Do not rely on training-data recall for spec section numbers or OID values.
 - Code blocks with language specifier (` ```bash `, ` ```json `, etc.).
 - Do not hard-wrap Markdown prose; keep each paragraph on one physical line and rely on editor soft wrapping.
 - Admonitions use the legacy syntax `!!! note` / `=== "Tab"` (converted at build time, see `/docs-writer`); a code fence nested in one still needs a language tag.
-- Mermaid diagrams follow `mermaid.instructions.md`: no literal `\n`, no list markers in labels.
+- Diagrams in `documentation/docs/` are hand-authored SVG files under a `diagrams/` folder, never Mermaid: follow `diagrams.instructions.md`. Every page opens with an introduction SVG diagram (before the first `##`) and gets a sequence diagram per interaction flow; run `/docs-diagrams`, check with `check_svg_diagrams.py --coverage`.
 
 > For deeper guidance on documentation pages, run `/docs-writer`.
+
+## Upgrade pages (one per release)
+
+- Each minor release gets `documentation/docs/installation/upgrading/upgrade_to_<MAJOR>_<MINOR>.md` with the title `# Upgrading to <MAJOR>.<MINOR>`, a row in the `Release pages` table of `upgrading/index.md`, and entries in `SUMMARY.md` and `nav.yml` (newest release first, below Database Migrations).
+- Skeleton:
+
+```text
+# Upgrading to <MAJOR>.<MINOR>
+intro: what the release brings, who needs to act
+## Before you upgrade        (release-specific checks only; generic steps live in index.md)
+## <Area>                    (one per area that has rows, in the fixed order below)
+## Downgrading
+## Verify the upgrade
+## Tested clients            (optional)
+```
+
+- Areas, in this order: Server configuration and startup, Authentication and identities, Database and storage, KMIP clients, FIPS and HSM, HTTP APIs and integrations, Command-line client (ckms), Packages and installers, Deployment tooling and developers. Each is a table `| From <X.Y> | What to do on an existing installation |`.
+- Rows come from the archived branch files `CHANGELOG/<X.Y.Z>/*.md` (the root `CHANGELOG.md` entry is only a summary): every bullet of their `## Breaking Changes` sections and of the `### ⚠️ Breaking Changes` section of the root entry, and every bullet carrying `**Upgrade action:**`, `Setup action` or `Audit action`, plus the database facts of `database_migrations.md`.
+- The word "breaking" never appears in the page. Write "From <X.Y> the server now requires/checks/enforces/answers ..." and put the consequence in the **What to do** cell; "No action if ..." is a valid cell.
+- Advisory ids come from `SECURITY.md` only; option names are copied from `server_cli.md`, `kms_template.toml` or `main_commands.md`.

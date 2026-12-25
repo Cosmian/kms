@@ -1,4 +1,4 @@
-# HSM key labeling & tag-based location
+# HSM key labels and tags
 
 Eviden KMS supports storing, discovering, and managing keys directly on Hardware Security Modules (HSMs) via PKCS#11.
 To enable key organization, lifecycle management, and discovery across hardware tokens without relying on external databases,
@@ -6,6 +6,8 @@ Eviden KMS implements an inline **tag-based labeling** mechanism inside the PKCS
 
 This page explains how HSM keys encode application and system tags, how tag-based discovery works via KMIP `Locate`,
 and how Eviden KMS maintains backward compatibility with plain PKCS#11 labels.
+
+![ckms tags are stored in the CKA_LABEL of each HSM object and decoded by the KMS](diagrams/tagging_overview.svg)
 
 ## Overview
 
@@ -16,61 +18,34 @@ Eviden KMS solves this by serializing both the logical identifier and user/syste
 When clients execute operations such as `Locate`, `Get Attributes`, or `Export`, the KMS inspects token objects,
 decodes the tagged label, and evaluates tag-based filters.
 
-```mermaid
-flowchart TD
-    subgraph Client["KMS Client / ckms"]
-        direction TB
-        req["KMIP Locate<br/>tag: [bench, disk]"]
-    end
-
-    subgraph KMS["Eviden KMS Server"]
-        direction TB
-        store["HsmStore"]
-        filter["Tag Filter<br/>tags.is_subset(key_tags)"]
-        decode["deserialize_tagged_label()"]
-    end
-
-    subgraph HSM["PKCS#11 HSM Token"]
-        direction TB
-        slot["Slot Objects"]
-        k1["Object 1<br/>CKA_LABEL: [cosmian-kms-tags-v1, [bench, disk], key-1]"]
-        k2["Object 2<br/>CKA_LABEL: [cosmian-kms-tags-v1, [bench], key-2]"]
-        k3["Object 3 (Legacy)<br/>CKA_LABEL: legacy-key-3"]
-    end
-
-    req -->|"POST /kmip/2_1"| store
-    store -->|"C_FindObjects"| slot
-    slot -->|"Raw CKA_LABEL bytes"| decode
-    decode -->|"id: key-1, tags: {bench, disk}"| filter
-    decode -->|"id: key-2, tags: {bench}"| filter
-    decode -->|"id: legacy-key-3, tags: {}"| filter
-    filter -->|"Match: hsm::0::key-1"| store
-    store -->|"UniqueIdentifier: hsm::0::key-1"| req
-```
+![HSM tag lookup: Locate, C_FindObjects, label decoding and tag filter](diagrams/tagging_locate-flow.svg)
 
 ## Tagged label format
 
-When an HSM key is created or imported with tags, Eviden KMS formats the `CKA_LABEL` attribute as a serialized JSON envelope:
+When an HSM key is created or imported with tags (or carries a rotation schedule), Eviden KMS stores in `CKA_LABEL` the prefix `CKTAG1:` followed by the hexadecimal encoding of a binary payload. For the identifier `key-id` and the tag `bench`:
 
-```json
-["cosmian-kms-tags-v1", ["tag1", "tag2"], "key_identifier"]
+```text
+CKTAG1:434b54414731066b65792d6964010562656e6368
 ```
 
-The three components of the envelope are:
+The payload holds, in order:
 
-1. **Version marker**: `cosmian-kms-tags-v1` identifies the label as an Eviden KMS tagged structure.
-2. **Tag array**: a set of string tags associated with the object.
-3. **Key identifier**: the byte string representing the key's logical identifier within the slot.
+1. **Marker**: the bytes `CKTAG1`.
+2. **Key identifier**: length-prefixed, the key's logical identifier within the slot.
+3. **Tags**: the number of tags, then each tag length-prefixed.
+4. **Rotation schedule** (optional): one ASCII string `version:interval_days:anchor:flags`, see [HSM keysets reference](../kmip_support/key_rotation/hsm_keysets_reference.md#cka_label-examples-by-scenario).
+
+When the hex form exceeds the token's `CKA_LABEL` limit, the same payload is stored without hex (`CKTAG1` followed by the raw bytes) if it fits. Worked examples: [CKA_LABEL examples by scenario](../kmip_support/key_rotation/hsm_keysets_reference.md#cka_label-examples-by-scenario).
 
 ### Backward compatibility
 
 Eviden KMS maintains strict backward compatibility with existing or externally-provisioned PKCS#11 objects:
 
-- **Tagged labels**: If `CKA_LABEL` deserializes as a JSON tuple matching `cosmian-kms-tags-v1`,
-  the inner identifier is extracted as the key ID, and the tag set is populated from the array.
+- **Tagged labels**: a `CKTAG1:` label is decoded as above. The older JSON form
+  `["cosmian-kms-tags-v1", ["tag1", "tag2"], "key_identifier"]` is still read, never written.
 - **Legacy plain labels**: If `CKA_LABEL` does not match the marker or is not valid JSON,
   the KMS treats the entire raw byte sequence as a plain UTF-8 string identifier with an empty tag set (`HashSet::new()`).
-- **Empty tags optimization**: When a key is created without tags, Eviden KMS stores the raw identifier directly without JSON overhead.
+- **Empty tags optimization**: When a key has neither tags nor a rotation schedule, Eviden KMS stores the raw identifier directly.
 
 ## System tags on HSM objects
 
@@ -184,11 +159,25 @@ ckms --url "http://127.0.0.1:9998" sym keys create \
     hsm::0::my-tagged-key
 ```
 
+Create an RSA and an EC key pair with a tag; the private keys also get `_sk` and the public keys `_pk`:
+
+```bash
+ckms rsa keys create --size_in_bits 4096 --tag bench hsm::0::my-rsa
+ckms ec keys create --curve nist-p384 --tag bench hsm::0::my-ec
+```
+
 ### Locating keys by tag
 
 ```bash
 # Locate all keys tagged with 'bench'
 ckms --url "http://127.0.0.1:9998" locate --tag bench
+```
+
+Locate only the private halves, or only the public halves, of the tagged pairs:
+
+```bash
+ckms locate --tag bench --tag _sk
+ckms locate --tag bench --tag _pk
 ```
 
 ## Security considerations

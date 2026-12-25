@@ -1,11 +1,10 @@
-use std::{default::Default, sync::Arc};
+use std::default::Default;
 
 use actix_web::{
     HttpRequest, HttpResponse, get, post,
     web::{Data, Json, Path},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::{Duration, Utc};
 use clap::crate_version;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{HashingAlgorithm, PaddingMethod},
@@ -18,6 +17,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::{info, trace};
 use num_bigint_dig::BigInt;
 use serde::{Deserialize, Serialize};
+use time::{Duration, OffsetDateTime, macros::format_description};
 use url::Url;
 
 use crate::{
@@ -85,7 +85,7 @@ pub struct KeyData {
 }
 
 #[get("/version")]
-pub(crate) async fn version(req_http: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<Json<String>> {
+pub(crate) async fn version(req_http: HttpRequest, kms: Data<KMS>) -> KResult<Json<String>> {
     info!("GET /version {}", kms.get_user(&req_http));
     Ok(Json(crate_version!().to_owned()))
 }
@@ -94,7 +94,7 @@ pub(crate) async fn version(req_http: HttpRequest, kms: Data<Arc<KMS>>) -> KResu
 pub(crate) async fn get_key(
     req_http: HttpRequest,
     path: Path<String>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let mut key_name = path.into_inner();
     if key_name.is_empty() {
@@ -113,11 +113,7 @@ pub(crate) async fn get_key(
     }
 }
 
-async fn internal_get_key(
-    key_tag: &str,
-    req_http: HttpRequest,
-    kms: &Arc<KMS>,
-) -> KResult<KeyData> {
+async fn internal_get_key(key_tag: &str, req_http: HttpRequest, kms: &KMS) -> KResult<KeyData> {
     let user = kms.get_user(&req_http);
     let dke_service_url = kms
         .params
@@ -155,10 +151,13 @@ async fn internal_get_key(
         cache: DkePublicKeyCache {
             expiration: {
                 // make the key valid for one day
-                let now = Utc::now();
-                let later = now + Duration::days(1);
+                let later = OffsetDateTime::now_utc() + Duration::days(1);
 
-                later.format("%Y-%m-%dT%H:%M:%S").to_string()
+                later
+                    .format(format_description!(
+                        "[year]-[month]-[day]T[hour]:[minute]:[second]"
+                    ))
+                    .map_err(|e| kms_error!(e))?
             },
         },
     })
@@ -184,13 +183,17 @@ pub(crate) async fn decrypt(
     req_http: HttpRequest,
     wrap_request: Json<EncryptedData>,
     path: Path<(String, String)>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let encrypted_data = wrap_request.into_inner();
-    info!("Encrypted Data : {encrypted_data:?}",);
+    info!(
+        "Encrypted Data: alg={:?} value_len={}",
+        encrypted_data.alg,
+        encrypted_data.value.len()
+    );
     let (key_name, key_id) = path.into_inner();
     // let _key_id = key_id.into_inner();
-    trace!("POST /{key_name}/{key_id}/Decrypt {encrypted_data:?}");
+    trace!("POST /{key_name}/{key_id}/Decrypt");
     match internal_decrypt(&key_name, encrypted_data, req_http, &kms).await {
         Ok(decrypted_data) => HttpResponse::Ok().json(decrypted_data),
         Err(e) => HttpResponse::from_error(e),
@@ -201,7 +204,7 @@ async fn internal_decrypt(
     key_tag: &str,
     encrypted_data: EncryptedData,
     req_http: HttpRequest,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<DecryptedData> {
     let user = kms.get_user(&req_http);
     let decrypt_request = Decrypt {
@@ -240,8 +243,10 @@ fn big_int_to_u32(bu: &BigInt) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Utc};
     use num_bigint_dig::BigInt;
+    use time::{
+        OffsetDateTime, format_description::well_known::Rfc3339, macros::format_description,
+    };
 
     use crate::routes::ms_dke::big_int_to_u32;
 
@@ -262,11 +267,111 @@ mod tests {
 
     #[test]
     fn test_date_format() {
-        let date_time: DateTime<Utc> = "2020-11-21T21:15:55Z".parse().unwrap();
+        let date_time = OffsetDateTime::parse("2020-11-21T21:15:55Z", &Rfc3339).unwrap();
         assert_eq!(
             "2020-11-21T21:15:55",
-            date_time.format("%Y-%m-%dT%H:%M:%S").to_string()
+            date_time
+                .format(format_description!(
+                    "[year]-[month]-[day]T[hour]:[minute]:[second]"
+                ))
+                .unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod disabled_key_tests {
+    //! Issue #1363: the DKE decrypt proxy refuses a key disabled by the kill-switch.
+
+    use actix_web::test::TestRequest;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::{HashingAlgorithm, PaddingMethod},
+        kmip_2_1::{
+            extra::tagging::{SYSTEM_TAG_PUBLIC_KEY, VENDOR_ID_COSMIAN},
+            kmip_operations::Encrypt,
+            kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
+            requests::create_rsa_key_pair_request,
+        },
+    };
+
+    use super::{Algorithm, EncryptedData, internal_decrypt};
+    use crate::{
+        core::operations::disable_key::{KeyDisableRequest, set_keys_disabled},
+        error::KmsError,
+        middlewares::UserId,
+        result::KResult,
+        tests::test_utils::test_kms,
+    };
+
+    #[tokio::test]
+    #[expect(clippy::panic_in_result_fn, reason = "test assertions")]
+    async fn disabled_key_is_refused_until_enabled() -> KResult<()> {
+        let kms = test_kms().await?;
+        let user = UserId::from(kms.params.default_username.as_str());
+        kms.create_key_pair(
+            create_rsa_key_pair_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                ["dke_disable"],
+                2048,
+                false,
+                None,
+            )
+            .map_err(|e| KmsError::InvalidRequest(e.to_string()))?,
+            &user,
+        )
+        .await?;
+        let encrypted = kms
+            .encrypt(
+                Encrypt {
+                    unique_identifier: Some(UniqueIdentifier::TextString(serde_json::to_string(
+                        &["dke_disable", SYSTEM_TAG_PUBLIC_KEY],
+                    )?)),
+                    cryptographic_parameters: Some(CryptographicParameters {
+                        cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                        padding_method: Some(PaddingMethod::OAEP),
+                        hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                        ..CryptographicParameters::default()
+                    }),
+                    data: Some(b"dke secret".to_vec().into()),
+                    ..Encrypt::default()
+                },
+                &user,
+            )
+            .await?
+            .data
+            .expect("ciphertext");
+        let ciphertext = || EncryptedData {
+            alg: Algorithm::RsaOaep256,
+            value: STANDARD.encode(&encrypted),
+        };
+        let decrypt = || {
+            internal_decrypt(
+                "dke_disable",
+                ciphertext(),
+                TestRequest::default().to_http_request(),
+                &kms,
+            )
+        };
+        let toggle = |disabled| {
+            set_keys_disabled(
+                &kms,
+                KeyDisableRequest {
+                    unique_identifier: None,
+                    tags: Some(vec!["dke_disable".to_owned()]),
+                },
+                disabled,
+                &user,
+            )
+        };
+
+        assert_eq!(STANDARD.decode(decrypt().await?.value)?, b"dke secret");
+        toggle(true).await?;
+        assert!(decrypt().await.is_err(), "a disabled key must not decrypt");
+        toggle(false).await?;
+        assert_eq!(STANDARD.decode(decrypt().await?.value)?, b"dke secret");
+        Ok(())
     }
 }
 

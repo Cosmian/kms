@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="452" viewBox="0 0 820 452" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Web UI start-up: fetching branding.json and applying the theme</title>
+  <desc id="d">The browser loads the UI bundle from /ui, then fetches branding.json with cache busting. It applies the title and favicon before React renders, then loads the theme assets. A missing or invalid branding.json leaves the built-in defaults.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="10" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="580" y="16" width="230" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="90" y1="68" x2="90" y2="440"/>
+    <line class="life" x1="695" y1="68" x2="695" y2="440"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M90 116H690" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M690 160H90" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M90 204H690" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M690 248H90" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M90 368H690" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M690 412H90" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="690" y="358" width="10" height="64" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="690" y="106" width="10" height="152" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="10" y="16" width="160" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="10" y="16" width="160" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="35" y="34" width="20" height="20"/>
+    <text class="t" x="61" y="48" text-anchor="start">Web browser</text>
+    <rect x="580" y="16" width="230" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="580" y="16" width="230" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="609" y="34" width="20" height="20"/>
+    <text class="t" x="635" y="40" text-anchor="start">Eviden KMS</text>
+    <text class="s" x="635" y="56" text-anchor="start">/ui, UI dist directory</text>
+    <rect x="70" y="264" width="645" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <text class="s" x="392" y="284" text-anchor="middle">Title and favicon applied before React renders;</text>
+    <text class="s" x="392" y="300" text-anchor="middle">missing or invalid file: built-in defaults, missing key: default value</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="392" y="108" text-anchor="middle">GET /ui</text>
+    <circle cx="68" cy="116" r="10" fill="#f14611"/>
+    <text class="num" x="68" y="120" text-anchor="middle">1</text>
+    <text class="lbl" x="392" y="152" text-anchor="middle">UI bundle</text>
+    <circle cx="712" cy="160" r="10" fill="#f14611"/>
+    <text class="num" x="712" y="164" text-anchor="middle">2</text>
+    <text class="lbl" x="392" y="196" text-anchor="middle">GET /ui/branding.json (cache busting)</text>
+    <circle cx="68" cy="204" r="10" fill="#f14611"/>
+    <text class="num" x="68" y="208" text-anchor="middle">3</text>
+    <text class="lbl" x="392" y="240" text-anchor="middle">branding.json</text>
+    <circle cx="712" cy="248" r="10" fill="#f14611"/>
+    <text class="num" x="712" y="252" text-anchor="middle">4</text>
+    <text class="lbl" x="392" y="344" text-anchor="middle">GET logo and background</text>
+    <text class="lbl" x="392" y="360" text-anchor="middle">(/ui/themes/&lt;theme&gt;/...)</text>
+    <circle cx="68" cy="368" r="10" fill="#f14611"/>
+    <text class="num" x="68" y="372" text-anchor="middle">5</text>
+    <text class="lbl" x="392" y="404" text-anchor="middle">Theme assets</text>
+    <circle cx="712" cy="412" r="10" fill="#f14611"/>
+    <text class="num" x="712" y="416" text-anchor="middle">6</text>
+  </g>
+</svg>

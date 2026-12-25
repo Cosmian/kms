@@ -1,5 +1,7 @@
 # Decrypt
 
+![Decrypt: key lookup, key checks and decryption](diagrams/decrypt_overview.svg)
+
 ## Specification
 
 This operation requests the server to perform a decryption operation on the provided data using a Managed Cryptographic
@@ -25,6 +27,10 @@ a shorter or mismatching tag fails with `Invalid Field`, and an invalid declared
 `Bad Cryptographic Parameters`. A mode that needs an IV fails with `Missing Initialization Vector` when none is sent;
 an empty IV means an all-zero IV, and an IV of the wrong length fails with `Invalid Field`.
 
+Pure ChaCha20 (non-FIPS) follows the nonce rules of [`Encrypt`](./_encrypt.md): it needs a ChaCha20 key
+(`Bad Cryptographic Parameters` otherwise), the key's stored `IV Length` pins the nonce to 8 or 12 bytes, and a
+12-byte nonce (an empty IV included) whose first 4 bytes are zero fails with `Invalid Field` on a key not pinned to 96.
+
 A key in the wrong state fails with `Wrong Key Lifecycle State`, a usable object of the wrong type with
 `Invalid Object Type`, and a key whose Cryptographic Usage Mask lacks `Decrypt` with
 `Incompatible Cryptographic Usage Mask`.
@@ -38,6 +44,8 @@ part that changes them fails with `Invalid Field`. `Init Indicator` and `Final I
 `Correlation Value` make a single-part request. The `Correlation Value` is bound to the user, the operation and the
 key. The AEAD tag may be sent on the first or the final part; a final part with no tag fails with `Invalid Field`.
 Non-symmetric keys, HSM keys, XTS, key wrapping, GCM-SIV and pure ChaCha20 fail with `Feature Not Supported`.
+
+![Multi-part decryption: init, correlation value and final part](diagrams/decrypt_multi-part.svg)
 
 !!! warning "Plaintext is unauthenticated until the final part succeeds"
     As the KMIP profiles require, every part returns its plaintext at once. With an AEAD cipher the

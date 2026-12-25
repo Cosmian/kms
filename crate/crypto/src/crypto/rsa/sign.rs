@@ -1,7 +1,7 @@
 use base64::{Engine, engine::general_purpose};
 use cosmian_kmip::{
     kmip_0::kmip_types::HashingAlgorithm as KmipHash,
-    kmip_2_1::{kmip_operations::Sign, kmip_types::DigitalSignatureAlgorithm},
+    kmip_2_1::{kmip_operations::Sign, kmip_types::CryptographicParameters},
 };
 use openssl::{
     hash::MessageDigest,
@@ -13,9 +13,23 @@ use openssl::{
 };
 
 use crate::{
-    CryptoError, crypto::rsa::default_cryptographic_parameters, error::result::CryptoResult,
+    CryptoError,
+    crypto::signature_scheme::{KeyFamily, SignInput, SignatureScheme, resolve_signature_scheme},
+    error::result::CryptoResult,
     openssl::hashing_algorithm_to_openssl_ref,
 };
+
+/// Whether an RSA signature may use SHA-1: never in a FIPS build (the provider forbids it).
+#[cfg(not(feature = "non-fips"))]
+pub(crate) const fn sha1_signatures_allowed() -> bool {
+    false
+}
+
+/// Whether an RSA signature may use SHA-1 (non-FIPS build: yes).
+#[cfg(feature = "non-fips")]
+pub(crate) const fn sha1_signatures_allowed() -> bool {
+    true
+}
 
 /// Attempt to sign a digest using an RSA private key and the provided algorithm name.
 ///
@@ -32,6 +46,13 @@ pub fn sign_rsa_digest_with_algorithm(
     digest_b64: &str,
     rsa_pss_salt_length: Option<i32>,
 ) -> CryptoResult<Vec<u8>> {
+    // Refuse before loading the key: SHA-1 signatures are forbidden in FIPS builds.
+    if !sha1_signatures_allowed() && matches!(algorithm, "SHA1withRSA" | "SHA1withRSA/PSS") {
+        return Err(CryptoError::NotSupported(
+            "SHA-1 RSA signatures are not allowed in FIPS mode".to_owned(),
+        ));
+    }
+
     // Validate the DER is a loadable private key (accept PKCS#8). If it fails, try PKCS#1.
     let private_key = match PKey::private_key_from_der(raw_private_key) {
         Ok(key) => key,
@@ -87,148 +108,59 @@ pub fn sign_rsa_digest_with_algorithm(
     Ok(signature)
 }
 
-/// Sign using RSA with KMIP `Sign` request semantics (PKCS#1 v1.5 and RSASSA-PSS).
-/// - Honors `cryptographic_parameters.hashing_algorithm` when provided
-/// - For RSASSA-PSS, aligns MGF1 digest and optional salt length
-/// - Supports pre-digested data via `digested_data` and correlation buffer via `correlation_value`
-pub fn sign_rsa_with_pkey(request: &Sign, private_key: &PKey<Private>) -> CryptoResult<Vec<u8>> {
-    let (_algorithm, _padding, default_hash, digital_signature_algorithm) =
-        default_cryptographic_parameters(request.cryptographic_parameters.as_ref());
+/// RSASSA-PSS MGF1 hash and salt length (`None`: the digest length).
+pub(crate) type PssParameters = (KmipHash, Option<i32>);
 
-    // Determine effective hashing algorithm (KMIP) first, then map to OpenSSL.
-    let mut effective_hash: KmipHash = if let Some(cp) = request.cryptographic_parameters.as_ref() {
-        if let Some(h) = cp.hashing_algorithm {
-            h
-        } else {
-            match digital_signature_algorithm {
-                // Only rejected in FIPS builds (checked below, once
-                // `effective_hash` is known); non-FIPS builds support
-                // SHA-1 RSA-PKCS1v1.5 signing, matching
-                // `sign_rsa_digest_with_algorithm`'s "SHA1withRSA" support.
-                DigitalSignatureAlgorithm::SHA1WithRSAEncryption => KmipHash::SHA1,
-                DigitalSignatureAlgorithm::RSASSAPSS
-                | DigitalSignatureAlgorithm::SHA256WithRSAEncryption => KmipHash::SHA256,
-                DigitalSignatureAlgorithm::SHA384WithRSAEncryption => KmipHash::SHA384,
-                DigitalSignatureAlgorithm::SHA512WithRSAEncryption => KmipHash::SHA512,
-                DigitalSignatureAlgorithm::SHA3256WithRSAEncryption => KmipHash::SHA3256,
-                DigitalSignatureAlgorithm::SHA3384WithRSAEncryption => KmipHash::SHA3384,
-                DigitalSignatureAlgorithm::SHA3512WithRSAEncryption => KmipHash::SHA3512,
-                other => {
-                    return Err(CryptoError::NotSupported(format!(
-                        "sign_rsa_with_pkey: not supported: {other:?}"
-                    )));
-                }
-            }
-        }
-    } else if let Some(digested_data) = &request.digested_data {
-        // When no cryptographic parameters are provided but we have digested data,
-        // infer the digest algorithm from the size of the digest
-        match digested_data.len() {
-            20 => KmipHash::SHA1,
-            32 => KmipHash::SHA256,
-            48 => KmipHash::SHA384,
-            64 => KmipHash::SHA512,
-            _ => default_hash,
-        }
-    } else {
-        default_hash
-    };
-
-    // If the caller provided pre-digested data, prefer inferring the hash from the digest length.
-    // This avoids accidentally selecting SHA-1 (disallowed in FIPS) when the digest is clearly
-    // SHA-256/384/512.
-    if let Some(digested_data) = &request.digested_data {
-        effective_hash = match digested_data.len() {
-            20 => KmipHash::SHA1,
-            32 => KmipHash::SHA256,
-            48 => KmipHash::SHA384,
-            64 => KmipHash::SHA512,
-            _ => effective_hash,
-        };
+/// Split an RSA [`SignatureScheme`] into its hash and, for RSASSA-PSS, its MGF1 hash and salt
+/// length (`None`: the digest length).
+pub(crate) fn rsa_scheme_parts(
+    scheme: SignatureScheme,
+) -> CryptoResult<(KmipHash, Option<PssParameters>)> {
+    match scheme {
+        SignatureScheme::RsaPkcs1v15(hash) => Ok((hash, None)),
+        SignatureScheme::RsaPss {
+            hash,
+            mgf1_hash,
+            salt_len,
+        } => Ok((hash, Some((mgf1_hash, salt_len)))),
+        SignatureScheme::Ecdsa(_) => Err(CryptoError::NotSupported(
+            "ECDSA signature scheme for an RSA key".to_owned(),
+        )),
     }
+}
+
+/// Sign using RSA with KMIP `Sign` request semantics (PKCS#1 v1.5 and RSASSA-PSS).
+/// The scheme follows [`resolve_signature_scheme`]; pre-digested data is signed as is.
+pub fn sign_rsa_with_pkey(request: &Sign, private_key: &PKey<Private>) -> CryptoResult<Vec<u8>> {
+    let no_parameters = CryptographicParameters::default();
+    let params = request
+        .cryptographic_parameters
+        .as_ref()
+        .unwrap_or(&no_parameters);
+    let input = request
+        .digested_data
+        .as_ref()
+        .map_or(SignInput::Raw, |d| SignInput::Digested { len: d.len() });
+    let (hash, pss) = rsa_scheme_parts(resolve_signature_scheme(params, KeyFamily::Rsa, input)?)?;
 
     // OpenSSL FIPS provider forbids SHA-1 for RSA signing.
-    #[cfg(not(feature = "non-fips"))]
-    if effective_hash == KmipHash::SHA1 {
+    if !sha1_signatures_allowed() && hash == KmipHash::SHA1 {
         return Err(CryptoError::Default(
             "RSA signing with SHA-1 is not supported in FIPS mode".to_owned(),
         ));
     }
-
-    let digest = map_kmip_hash_to_openssl(effective_hash);
-
-    // RSASSA-PSS: pre-hash path when digested_data provided
-    if digital_signature_algorithm == DigitalSignatureAlgorithm::RSASSAPSS
-        && request.digested_data.is_some()
-    {
-        let mut buffer = Vec::new();
-        if let Some(corr) = &request.correlation_value {
-            buffer.extend_from_slice(corr);
-        }
-        let mut ctx = PkeyCtx::new(private_key)?;
-        ctx.sign_init()?;
-        let mgf1_hash = request
-            .cryptographic_parameters
-            .as_ref()
-            .and_then(|cp| cp.mask_generator_hashing_algorithm)
-            .unwrap_or(effective_hash);
-
-        #[cfg(not(feature = "non-fips"))]
-        let mgf1_hash = if mgf1_hash == KmipHash::SHA1 {
-            effective_hash
+    // KMIP defaults the MGF1 hash to SHA-1, which the FIPS provider refuses: use the signature
+    // hash instead.
+    let pss = pss.map(|(mgf1_hash, salt_len)| {
+        if !sha1_signatures_allowed() && mgf1_hash == KmipHash::SHA1 {
+            (hash, salt_len)
         } else {
-            mgf1_hash
-        };
+            (mgf1_hash, salt_len)
+        }
+    });
+    let digest = map_kmip_hash_to_openssl(hash)?;
 
-        // OpenSSL FIPS provider forbids SHA-1 for RSA PSS MGF1.
-        // KMIP says the default MGF1 hash is SHA-1 when omitted, so we must
-        // override that default to match the signature hash (typically SHA-256)
-        // for FIPS compatibility.
-        // Set the signature digest first so OpenSSL doesn't initialize RSA-PSS
-        // with SHA-1 defaults (disallowed in FIPS).
-        ctx.set_signature_md(hashing_algorithm_to_openssl_ref(effective_hash)?)?;
-        // Then select PSS padding; the digest is already configured.
-        ctx.set_rsa_padding(Padding::PKCS1_PSS)?;
-        // MGF1 digest is a PSS-only parameter, so set it after PSS is selected.
-        ctx.set_rsa_mgf1_md(hashing_algorithm_to_openssl_ref(mgf1_hash)?)?;
-
-        let salt_len = request
-            .cryptographic_parameters
-            .as_ref()
-            .and_then(|cp| cp.salt_length)
-            .map_or(RsaPssSaltlen::DIGEST_LENGTH, RsaPssSaltlen::custom);
-        ctx.set_rsa_pss_saltlen(salt_len)?;
-
-        let digested_data = request.digested_data.as_ref().ok_or_else(|| {
-            CryptoError::ObjectNotFound("Missing digested data for PSS operation".to_owned())
-        })?;
-        buffer.extend_from_slice(digested_data);
-        // First call: Pass None to get the required buffer size
-        let required_len = ctx.sign(&buffer, None).map_err(|e| {
-            CryptoError::Default(format!(
-                "rsa pss prehash sign init failed (hash={effective_hash:?}, mgf1={mgf1_hash:?}, payload_len={}): {e}",
-                buffer.len()
-            ))
-        })?;
-        // Second call: Pass a buffer of the correct size
-        let mut signature = vec![0_u8; required_len];
-        ctx.sign(&buffer, Some(&mut signature)).map_err(|e| {
-            CryptoError::Default(format!(
-                "rsa pss prehash sign failed (hash={effective_hash:?}, mgf1={mgf1_hash:?}, payload_len={}): {e}",
-                buffer.len()
-            ))
-        })?;
-        return Ok(signature);
-    }
-
-    // PKCS#1 v1.5: pre-hash path when digested_data provided
-    // Use PkeyCtx for FIPS compatibility with pre-digested data
-    if request.digested_data.is_some() {
-        let digested_data = request
-            .digested_data
-            .as_ref()
-            .ok_or_else(|| CryptoError::ObjectNotFound("Missing digested data".to_owned()))?;
-
+    if let Some(digested_data) = &request.digested_data {
         let mut buffer = Vec::new();
         if let Some(corr) = &request.correlation_value {
             buffer.extend_from_slice(corr);
@@ -237,85 +169,67 @@ pub fn sign_rsa_with_pkey(request: &Sign, private_key: &PKey<Private>) -> Crypto
 
         let mut ctx = PkeyCtx::new(private_key)?;
         ctx.sign_init()?;
-        ctx.set_signature_md(hashing_algorithm_to_openssl_ref(effective_hash)?)?;
-        // Tell OpenSSL what the hash type is for the pre-digested data.
-        // Set it before padding so OpenSSL doesn't use SHA-1 defaults.
-        ctx.set_rsa_padding(Padding::PKCS1)?;
-
-        // First call: Pass None to get the required buffer size
-        let required_len = ctx.sign(&buffer, None).map_err(|e| {
+        // Set the signature digest before the padding so OpenSSL doesn't initialise RSA-PSS
+        // with the SHA-1 defaults the FIPS provider refuses.
+        ctx.set_signature_md(hashing_algorithm_to_openssl_ref(hash)?)?;
+        if let Some((mgf1_hash, salt_len)) = pss {
+            ctx.set_rsa_padding(Padding::PKCS1_PSS)?;
+            // MGF1 digest is a PSS-only parameter, so set it after PSS is selected.
+            ctx.set_rsa_mgf1_md(hashing_algorithm_to_openssl_ref(mgf1_hash)?)?;
+            ctx.set_rsa_pss_saltlen(pss_saltlen(salt_len))?;
+        } else {
+            ctx.set_rsa_padding(Padding::PKCS1)?;
+        }
+        let mut signature = Vec::new();
+        ctx.sign_to_vec(&buffer, &mut signature).map_err(|e| {
             CryptoError::Default(format!(
-                "rsa pkcs1 prehash sign init failed (hash={effective_hash:?}, payload_len={}): {e}",
-                buffer.len()
-            ))
-        })?;
-        // Second call: Pass a buffer of the correct size
-        let mut signature = vec![0_u8; required_len];
-        ctx.sign(&buffer, Some(&mut signature)).map_err(|e| {
-            CryptoError::Default(format!(
-                "rsa pkcs1 prehash sign failed (hash={effective_hash:?}, payload_len={}): {e}",
+                "rsa prehash sign failed (hash={hash:?}, pss={}, payload_len={}): {e}",
+                pss.is_some(),
                 buffer.len()
             ))
         })?;
         return Ok(signature);
     }
 
-    // Standard path for non-digested data
     let mut signer = Signer::new(digest, private_key)?;
-    if DigitalSignatureAlgorithm::RSASSAPSS == digital_signature_algorithm {
+    if let Some((mgf1_hash, salt_len)) = pss {
         signer.set_rsa_padding(Padding::PKCS1_PSS)?;
-        if let Some(cp) = request.cryptographic_parameters.as_ref() {
-            if let Some(h) = cp.mask_generator_hashing_algorithm {
-                let mgf1_hash = h;
-
-                #[cfg(not(feature = "non-fips"))]
-                let mgf1_hash = if mgf1_hash == KmipHash::SHA1 {
-                    effective_hash
-                } else {
-                    mgf1_hash
-                };
-                let mgf1 = map_kmip_hash_to_openssl(mgf1_hash);
-                signer.set_rsa_mgf1_md(mgf1)?;
-            } else {
-                signer.set_rsa_mgf1_md(digest)?;
-            }
-            if let Some(salt_len) = cp.salt_length {
-                signer.set_rsa_pss_saltlen(RsaPssSaltlen::custom(salt_len))?;
-            } else {
-                signer.set_rsa_pss_saltlen(RsaPssSaltlen::DIGEST_LENGTH)?;
-            }
-        } else {
-            signer.set_rsa_mgf1_md(digest)?;
-            signer.set_rsa_pss_saltlen(RsaPssSaltlen::DIGEST_LENGTH)?;
-        }
+        signer.set_rsa_mgf1_md(map_kmip_hash_to_openssl(mgf1_hash)?)?;
+        signer.set_rsa_pss_saltlen(pss_saltlen(salt_len))?;
     }
-    if let Some(corr) = request.correlation_value.clone() {
-        signer.update(&corr)?;
+    if let Some(corr) = &request.correlation_value {
+        signer.update(corr)?;
     }
-    let signature = if let Some(digested_data) = &request.digested_data {
-        signer.sign_oneshot_to_vec(digested_data)
-    } else {
-        let data_to_sign = request.data.clone().unwrap_or_default();
-        signer.sign_oneshot_to_vec(&data_to_sign)
-    }?;
-    Ok(signature)
+    Ok(signer.sign_oneshot_to_vec(request.data.as_deref().map_or(&[][..], |d| d.as_slice()))?)
 }
 
-fn map_kmip_hash_to_openssl(kmip_hash: KmipHash) -> MessageDigest {
-    match kmip_hash {
+/// OpenSSL RSA-PSS salt length: the digest length when unset.
+pub(crate) fn pss_saltlen(salt_len: Option<i32>) -> RsaPssSaltlen {
+    salt_len.map_or(RsaPssSaltlen::DIGEST_LENGTH, RsaPssSaltlen::custom)
+}
+
+/// OpenSSL digest of an RSA signature hash.
+pub(crate) fn map_kmip_hash_to_openssl(kmip_hash: KmipHash) -> CryptoResult<MessageDigest> {
+    Ok(match kmip_hash {
         KmipHash::SHA1 => MessageDigest::sha1(),
+        KmipHash::SHA224 => MessageDigest::sha224(),
+        KmipHash::SHA256 => MessageDigest::sha256(),
         KmipHash::SHA384 => MessageDigest::sha384(),
         KmipHash::SHA512 => MessageDigest::sha512(),
         KmipHash::SHA3256 => MessageDigest::sha3_256(),
         KmipHash::SHA3384 => MessageDigest::sha3_384(),
         KmipHash::SHA3512 => MessageDigest::sha3_512(),
-        _ => MessageDigest::sha256(),
-    }
+        h => {
+            return Err(CryptoError::NotSupported(format!(
+                "unsupported hashing algorithm {h:?} for RSA signature"
+            )));
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use cosmian_kmip::kmip_2_1::kmip_types::CryptographicParameters;
+    use cosmian_kmip::kmip_2_1::kmip_types::DigitalSignatureAlgorithm;
 
     use super::*;
     use crate::crypto::rsa::verify::rsa_verify;
@@ -528,5 +442,117 @@ mod tests {
             cosmian_kmip::kmip_2_1::kmip_types::ValidityIndicator::Valid,
             "Signature raw, digest data verify for prehashed RSASSA-PSS"
         );
+    }
+
+    /// `{PaddingMethod: PKCS1v15, HashingAlgorithm: h}` (no Digital Signature Algorithm) signs
+    /// RSASSA-PKCS1-v1_5 with `h` (KMIP 2.1 §4.16): the deterministic signature equals
+    /// OpenSSL's and verifies with PKCS#1 padding.
+    fn assert_pkcs1v15_matches_openssl(hash: KmipHash, md: MessageDigest) {
+        let pkey = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let message = b"the message both ends sign";
+        let request = Sign {
+            data: Some(message.to_vec().into()),
+            cryptographic_parameters: Some(CryptographicParameters {
+                padding_method: Some(cosmian_kmip::kmip_0::kmip_types::PaddingMethod::PKCS1v15),
+                hashing_algorithm: Some(hash),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let signature = sign_rsa_with_pkey(&request, &pkey).unwrap();
+
+        let mut signer = Signer::new(md, &pkey).unwrap();
+        signer.set_rsa_padding(Padding::PKCS1).unwrap();
+        assert_eq!(
+            signature,
+            signer.sign_oneshot_to_vec(message).unwrap(),
+            "{hash:?}"
+        );
+        let mut verifier = openssl::sign::Verifier::new(md, &pkey).unwrap();
+        verifier.set_rsa_padding(Padding::PKCS1).unwrap();
+        assert!(
+            verifier.verify_oneshot(&signature, message).unwrap(),
+            "{hash:?}"
+        );
+    }
+
+    #[test]
+    fn rsa_padding_method_pkcs1v15_selects_pkcs1v15() {
+        assert_pkcs1v15_matches_openssl(KmipHash::SHA256, MessageDigest::sha256());
+        assert_pkcs1v15_matches_openssl(KmipHash::SHA384, MessageDigest::sha384());
+        assert_pkcs1v15_matches_openssl(KmipHash::SHA512, MessageDigest::sha512());
+    }
+
+    #[test]
+    #[cfg(feature = "non-fips")]
+    fn rsa_padding_method_pkcs1v15_selects_pkcs1v15_sha1() {
+        assert_pkcs1v15_matches_openssl(KmipHash::SHA1, MessageDigest::sha1());
+    }
+
+    /// RSA PKCS#1 v1.5 signing against NIST CAVP `SigGen15_186-3` known answers.
+    #[test]
+    fn test_rsa_pkcs1_sign_official_vectors() {
+        #[cfg(not(feature = "non-fips"))]
+        openssl::provider::Provider::load(None, "fips").unwrap();
+
+        for v in crate::kat_vectors::rsa_pkcs1_sign_vectors().unwrap() {
+            let pk = PKey::from_rsa(
+                openssl::rsa::RsaPrivateKeyBuilder::new(
+                    openssl::bn::BigNum::from_slice(&v.n).unwrap(),
+                    openssl::bn::BigNum::from_slice(&v.e).unwrap(),
+                    openssl::bn::BigNum::from_slice(&v.d).unwrap(),
+                )
+                .unwrap()
+                .build(),
+            )
+            .unwrap();
+            // `sign_rsa_with_pkey` selects PKCS#1 v1.5 vs PSS from the signature algorithm
+            // (default RSASSA-PSS), not from `padding_method`.
+            let algorithm = match v.hash {
+                KmipHash::SHA224 => DigitalSignatureAlgorithm::SHA224WithRSAEncryption,
+                KmipHash::SHA256 => DigitalSignatureAlgorithm::SHA256WithRSAEncryption,
+                KmipHash::SHA384 => DigitalSignatureAlgorithm::SHA384WithRSAEncryption,
+                KmipHash::SHA512 => DigitalSignatureAlgorithm::SHA512WithRSAEncryption,
+                other => panic!("{}: unexpected CAVP hash {other:?}", v.id),
+            };
+            let request = Sign {
+                data: Some(v.msg.clone().into()),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    hashing_algorithm: Some(v.hash),
+                    digital_signature_algorithm: Some(algorithm),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            assert_eq!(
+                sign_rsa_with_pkey(&request, &pk).unwrap(),
+                v.sig,
+                "{} ({})",
+                v.id,
+                v.source
+            );
+        }
+    }
+}
+
+#[cfg(all(test, not(feature = "non-fips")))]
+mod fips_tests {
+    use base64::{Engine, engine::general_purpose};
+    use openssl::rsa::Rsa;
+
+    use super::sign_rsa_digest_with_algorithm;
+    use crate::CryptoError;
+
+    #[test]
+    fn sign_rsa_digest_sha1_rejected_in_fips() {
+        let der = Rsa::generate(2048).unwrap().private_key_to_der().unwrap();
+        let digest = general_purpose::STANDARD.encode([0_u8; 20]);
+        for algorithm in ["SHA1withRSA", "SHA1withRSA/PSS"] {
+            let err = sign_rsa_digest_with_algorithm(&der, algorithm, &digest, None).unwrap_err();
+            assert!(
+                matches!(&err, CryptoError::NotSupported(m) if m.contains("SHA-1")),
+                "{algorithm}: {err:?}"
+            );
+        }
     }
 }

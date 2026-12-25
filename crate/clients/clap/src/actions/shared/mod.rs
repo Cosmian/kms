@@ -18,6 +18,7 @@ macro_rules! dispatch_run {
 pub(crate) use dispatch_run;
 
 mod activate;
+mod disable_key;
 pub(crate) mod export_key;
 mod get_key_uid;
 mod get_rotation_policy;
@@ -32,12 +33,15 @@ mod set_rotation_policy;
 pub(crate) mod sign;
 pub(crate) mod signature_verify;
 pub mod utils;
+mod validity_date_args;
+mod vendor_attribute_args;
 
 mod wrap_key;
 
 mod unwrap_key;
 
 pub use activate::ActivateKeyAction;
+pub use disable_key::{DisableKeyAction, EnableKeyAction};
 pub use export_key::ExportSecretDataOrKeyAction;
 pub(crate) use get_key_uid::get_key_uid;
 pub use get_rotation_policy::GetRotationPolicyAction;
@@ -49,6 +53,8 @@ pub use revoke_reason_args::RevokeReasonArgs;
 pub use rotation_policy_args::RotationPolicyArgs;
 pub use set_rotation_policy::SetRotationPolicyAction;
 pub use unwrap_key::UnwrapSecretDataOrKeyAction;
+pub use validity_date_args::ValidityDateArgs;
+pub use vendor_attribute_args::VendorAttributeArgs;
 pub use wrap_key::WrapSecretDataOrKeyAction;
 
 /// The size of a symmetric wrapping key in bytes derived from a password

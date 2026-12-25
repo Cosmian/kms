@@ -1,7 +1,7 @@
 ---
 name: 'Docker and Kubernetes'
 description: 'Docker image build/test conventions and Kubernetes deployment patterns for the Eviden KMS project'
-applyTo: 'nix/docker.nix, nix/k8s-images.nix, .mise/scripts/docker-compose.yml, .mise/scripts/test/test_docker_image.sh, .mise/lib/k8s.sh, .mise/tasks/build/docker, .mise/tasks/test/pkg/docker, .mise/tasks/test/k8s/**, charts/cosmian-kms/**/*, .github/workflows/packaging-docker.yml'
+applyTo: 'nix/docker.nix, nix/k8s-images.nix, docker-compose.yml, .mise/scripts/docker-compose.yml, .mise/scripts/test/pkg/test_docker_image.sh, .mise/lib/k8s.sh, .mise/tasks/build/docker, .mise/tasks/test/pkg/docker, .mise/tasks/test/k8s/**, charts/cosmian-kms/**/*, .github/workflows/packaging-docker.yml'
 ---
 
 # Docker and Kubernetes conventions
@@ -151,7 +151,7 @@ test runs execute concurrently on the same machine.
 
 ```bash
 # The DOCKER_IMAGE_NAME variable selects the image under test
-DOCKER_IMAGE_NAME=cosmian-kms:5.26.0-fips mise run test:pkg:docker --variant fips
+DOCKER_IMAGE_NAME=cosmian-kms:<VERSION>-fips mise run test:pkg:docker --variant fips
 
 # CI sets it to the GHCR arch-specific tag, e.g.:
 # DOCKER_IMAGE_NAME=ghcr.io/cosmian/kms-fips:fix-branch-amd64
@@ -168,8 +168,25 @@ DOCKER_IMAGE_NAME=cosmian-kms:5.26.0-fips mise run test:pkg:docker --variant fip
 5. **CA bundle test** — `grep -c "BEGIN CERTIFICATE" /etc/ssl/certs/ca-bundle.crt` must
    return ≥ 50 inside the container (validates `grep` binary + CA bundle correctness).
 6. **Config-file compose test** — `docker compose logs kms-with-conf`.
-7. **Load balancer shutdown test** — `.mise/scripts/test/test_lb_kms_shutdown.sh`.
+7. **Load balancer shutdown test** — `.mise/scripts/test/pkg/test_lb_kms_shutdown.sh`.
 8. **Oracle TDE HSM test** — PKCS#11 TDE migration `software → HSM → software`.
+
+### Third-party image catalog — root `docker-compose.yml`
+
+The root `docker-compose.yml` is the **single place** where third-party test images and their versions are
+defined (databases, OpenBao/Vault, SIEM/observability stacks, Keycloak, nginx, busybox, curl, …).
+
+- A service that compose actually starts keeps its own `image:` there. Services used by test scripts that only talk to each other or expose published ports to the host belong in the root `docker-compose.yml` under a dedicated profile with healthchecks and ephemeral loopback ports (`127.0.0.1::<port>`): `monitoring-test` (`otel-collector`, `victoria-metrics`, `grafana`), `siem-rsyslog` (`rsyslog`), `audit-opensearch` (`opensearch`), `audit-splunk` (`splunk`), and `secret-vault` (`vault`). Start them from scripts with an isolated `COMPOSE_PROJECT_NAME=kms-<test>-$$`, `docker compose --profile <name> up -d --wait <service...>` (naming the services so unprofiled DB services are not started), `docker compose port`, `docker compose logs` on failure, and `docker compose down -v --remove-orphans` in the cleanup trap.
+- Keep `docker compose --profile '*' config -q` valid with no test environment variables set (never use `${VAR:?}` in the root file, because `compose_image` parses the full config).
+- An image only started through `docker run`/`docker pull` (for example containers that must call back into a loopback-bound KMS on the host, or one-shot tools), or referenced from another compose file or a Kubernetes manifest, is declared as an image-only service in the `images` profile at the end of the file (`image:` and `profiles: [images]`, nothing else; compose never starts it).
+- Scripts read an image with `compose_image <service>` (`.mise/lib/common.sh`). Never write a literal
+  `repo/name:tag` in a script, a task, a heredoc manifest or another compose file. Bump a version in the root
+  file only.
+- `.mise/scripts/docker-compose.yml` is the exception: its third-party images are written literally
+  (`image: postgres:18`), not variabilized. When you bump one in the root file, bump it there too.
+  `saml_sso/docker-compose.yml` takes its images from variables that its driving script sets from `compose_image`.
+- Out of scope: the KMS's own images (`DOCKER_IMAGE_NAME`, `${IMAGE_REF}`, `local/*:e2e`), Dockerfile `FROM`
+  lines, and images in GitHub workflows (they cannot read the compose file).
 
 ---
 
@@ -236,18 +253,7 @@ Never leave namespaces with `pvc-protection` finalizers — use `emptyDir` for S
 
 ## 5. CI coverage matrix
 
-The `packaging-docker.yml` workflow tests the following combinations:
-
-| Job | fips | non-fips | amd64 | arm64 |
-|-----|------|----------|-------|-------|
-| `nix-docker-image` (build + `test:pkg:docker` + `test:pkg:docker-scan`, Syft + Grype, fails on fixable High/Critical) | ✅ | ✅ | ✅ | ✅ |
-| `test-k8s-kms-pod` (`test:k8s:kms-image`) | ✅ | ✅ | ✅ | ✅ |
-| `k8s-operator-image` (build + `test:k8s:operator-image`) | n/a | n/a | ✅ | ✅ |
-| `k8s-csi-provider-image` (build + `test:k8s:csi-provider-image`) | n/a | n/a | ✅ | ✅ |
-| `nix-docker-manifest` (multi-arch manifest) | ✅ | ✅ | n/a | n/a |
-
-**All four combinations of `{fips, non-fips} × {amd64, arm64}` must remain covered.**
-If you add a new image or new runner, update this table.
+Read the job matrices and conditions in [packaging-docker.yml](../workflows/packaging-docker.yml). Preserve image build and smoke-test coverage for all four combinations of `{fips, non-fips} × {amd64, arm64}`.
 
 ### Triggering the workflow manually
 
@@ -278,7 +284,8 @@ After modifying any of the covered files, run `/kms-sync-rules` and check these 
 
 - `nix/docker.nix` → rebuild both variants locally, run `test:pkg:docker` for both
 - `.mise/scripts/docker-compose.yml` → run `test:pkg:docker` for both variants
-- `.mise/scripts/test/test_docker_image.sh` → run `test:pkg:docker --variant fips` locally
+- `docker-compose.yml` (root) → run `docker compose --profile '*' config -q`, and the scripts that read the changed image through `compose_image` (`grep -rn 'compose_image <service>' .mise`)
+- `.mise/scripts/test/pkg/test_docker_image.sh` → run `test:pkg:docker --variant fips` locally
 - `.mise/lib/k8s.sh` or `.mise/tasks/test/k8s/**` → run `test:k8s:kms-image` locally
 - `charts/cosmian-kms/**` → run `test:k8s:kms-image` and `helm lint charts/cosmian-kms`
 - `.github/workflows/packaging-docker.yml` → verify the CI matrix table in section 5 is still accurate

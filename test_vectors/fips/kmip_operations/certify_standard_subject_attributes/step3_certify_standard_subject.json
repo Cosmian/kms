@@ -1,0 +1,30 @@
+{
+  "tag": "Certify",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{public_key_id}}"
+    },
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "CertificateSubjectCN",
+          "type": "TextString",
+          "value": "kmipkit"
+        },
+        {
+          "tag": "CertificateSubjectO",
+          "type": "TextString",
+          "value": "Cosmian"
+        },
+        {
+          "tag": "CertificateSubjectC",
+          "type": "TextString",
+          "value": "FR"
+        }
+      ]
+    }
+  ]
+}

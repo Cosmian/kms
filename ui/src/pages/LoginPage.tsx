@@ -1,5 +1,5 @@
 import { DownOutlined } from "@ant-design/icons";
-import { Alert, Button, Dropdown, Input, Select } from "antd";
+import { Alert, Button, Dropdown, Form, Input, Select } from "antd";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -30,9 +30,7 @@ const LoginPage: React.FC<LoginProps> = ({ auth, error, authMethods, authVerifie
     const [selectedMethod, setSelectedMethod] = useState<AuthMethod | undefined>(methods[0]);
     const [isLoading, setIsLoading] = useState(false);
     const [certError, setCertError] = useState<string | null>(null);
-    const [authVerifierUsername, setAuthVerifierUsername] = useState("");
-    const [authVerifierPassword, setAuthVerifierPassword] = useState("");
-    const [authVerifierTotpCode, setAuthVerifierTotpCode] = useState("");
+    const [authForm] = Form.useForm<{ username?: string; password?: string; totp?: string }>();
     const [authVerifierTotpRequired, setAuthVerifierTotpRequired] = useState(false);
     const [authVerifierError, setAuthVerifierError] = useState<string | null>(null);
     // Realm selector: only relevant when multiple realms are configured.
@@ -121,9 +119,9 @@ const LoginPage: React.FC<LoginProps> = ({ auth, error, authMethods, authVerifie
             setAuthVerifierError(null);
             const nextStep = await loginAuthVerifier(
                 serverUrl,
-                authVerifierUsername,
-                authVerifierPassword,
-                authVerifierTotpRequired ? authVerifierTotpCode : undefined,
+                authForm.getFieldValue("username") ?? "",
+                authForm.getFieldValue("password") ?? "",
+                authVerifierTotpRequired ? (authForm.getFieldValue("totp") ?? "") : undefined,
                 // Send realm only when multiple realms are configured; omit to use server default.
                 authVerifierRealms.length > 1 ? selectedRealm : undefined,
             );
@@ -172,7 +170,12 @@ const LoginPage: React.FC<LoginProps> = ({ auth, error, authMethods, authVerifie
                             className="text-left"
                         />
                     ) : selectedMethod === "AUTH_VERIFIER" ? (
-                        <div className="space-y-4 text-left" data-testid="auth-verifier-login-form">
+                        <Form
+                            form={authForm}
+                            onFinish={handleAuthVerifierLogin}
+                            className="space-y-4 text-left"
+                            data-testid="auth-verifier-login-form"
+                        >
                             {authVerifierError && (
                                 <Alert
                                     type="error"
@@ -184,14 +187,9 @@ const LoginPage: React.FC<LoginProps> = ({ auth, error, authMethods, authVerifie
                                 />
                             )}
                             {authVerifierTotpRequired ? (
-                                <Input
-                                    autoFocus
-                                    placeholder={t("login.totpPlaceholder")}
-                                    value={authVerifierTotpCode}
-                                    onChange={(e) => setAuthVerifierTotpCode(e.target.value)}
-                                    onPressEnter={handleAuthVerifierLogin}
-                                    data-testid="auth-verifier-totp-input"
-                                />
+                                <Form.Item name="totp" noStyle>
+                                    <Input autoFocus placeholder={t("login.totpPlaceholder")} data-testid="auth-verifier-totp-input" />
+                                </Form.Item>
                             ) : (
                                 <>
                                     {authVerifierRealms.length > 1 && (
@@ -204,35 +202,27 @@ const LoginPage: React.FC<LoginProps> = ({ auth, error, authMethods, authVerifie
                                             data-testid="auth-verifier-realm-select"
                                         />
                                     )}
-                                    <Input
-                                        autoFocus
-                                        placeholder={t("login.usernamePlaceholder")}
-                                        autoComplete="username"
-                                        value={authVerifierUsername}
-                                        onChange={(e) => setAuthVerifierUsername(e.target.value)}
-                                        onPressEnter={handleAuthVerifierLogin}
-                                        data-testid="auth-verifier-username-input"
-                                    />
-                                    <Input.Password
-                                        placeholder={t("login.passwordPlaceholder")}
-                                        autoComplete="current-password"
-                                        value={authVerifierPassword}
-                                        onChange={(e) => setAuthVerifierPassword(e.target.value)}
-                                        onPressEnter={handleAuthVerifierLogin}
-                                        data-testid="auth-verifier-password-input"
-                                    />
+                                    <Form.Item name="username" noStyle>
+                                        <Input
+                                            autoFocus
+                                            placeholder={t("login.usernamePlaceholder")}
+                                            autoComplete="username"
+                                            data-testid="auth-verifier-username-input"
+                                        />
+                                    </Form.Item>
+                                    <Form.Item name="password" noStyle>
+                                        <Input.Password
+                                            placeholder={t("login.passwordPlaceholder")}
+                                            autoComplete="current-password"
+                                            data-testid="auth-verifier-password-input"
+                                        />
+                                    </Form.Item>
                                 </>
                             )}
-                            <Button
-                                type="primary"
-                                block
-                                onClick={handleAuthVerifierLogin}
-                                loading={isLoading}
-                                data-testid="auth-verifier-login-submit"
-                            >
+                            <Button type="primary" block htmlType="submit" loading={isLoading} data-testid="auth-verifier-login-submit">
                                 {authVerifierTotpRequired ? t("login.verifyCode") : t("login.login")}
                             </Button>
-                        </div>
+                        </Form>
                     ) : selectedMethod === "JWT" ? (
                         <Button type="primary" block onClick={handleLogin} loading={isLoading} data-testid="oidc-login-btn">
                             {t("login.oidc")}

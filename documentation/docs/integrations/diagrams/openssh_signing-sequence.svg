@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="492" viewBox="0 0 820 492" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">OpenSSH authentication with a signature produced by the KMS</title>
+  <desc id="d">OpenSSH calls C_Sign in the PKCS#11 library, which sends a KMIP Sign request to the KMS. The signature returns to ssh, which authenticates to sshd with it; the private key never leaves the KMS.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="25" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="209" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="465" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="665" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="90" y1="68" x2="90" y2="476"/>
+    <line class="life" x1="300" y1="68" x2="300" y2="476"/>
+    <line class="life" x1="530" y1="68" x2="530" y2="476"/>
+    <line class="life" x1="730" y1="68" x2="730" y2="476"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M90 112H295" marker-end="url(#ah)"/>
+    <path class="edge" d="M300 172H525" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M525 216H305" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M295 260H95" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M90 320H725" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="500" y="344" width="260" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="270" y="412" width="290" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="25" y="16" width="130" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="25" y="16" width="130" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="65" y="31" width="20" height="20"/>
+    <text class="t" x="91" y="47">ssh</text>
+    <rect x="209" y="16" width="183" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="209" y="16" width="183" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-key" x="222" y="31" width="20" height="20"/>
+    <text class="t" x="248" y="47">libcosmian_pkcs11</text>
+    <rect x="465" y="16" width="130" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="465" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="479" y="31" width="20" height="20"/>
+    <text class="t" x="505" y="47">Eviden KMS</text>
+    <rect x="665" y="16" width="130" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="665" y="16" width="130" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <use href="#i-server" x="701" y="31" width="20" height="20"/>
+    <text class="t" x="727" y="47">sshd</text>
+    <rect x="295" y="104" width="10" height="164" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="525" y="164" width="10" height="60" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="195" y="104" text-anchor="middle">C_Sign</text>
+    <circle cx="68" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="68" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="415" y="148" text-anchor="middle">KMIP Sign</text>
+    <text class="lbl" x="415" y="164" text-anchor="middle">(private key)</text>
+    <circle cx="278" cy="172" r="10" fill="#f14611"/>
+    <text class="num" x="278" y="176" text-anchor="middle">2</text>
+    <text class="lbl" x="415" y="208" text-anchor="middle">signature</text>
+    <circle cx="547" cy="216" r="10" fill="#f14611"/>
+    <text class="num" x="547" y="220" text-anchor="middle">3</text>
+    <text class="lbl" x="195" y="252" text-anchor="middle">signature</text>
+    <circle cx="317" cy="260" r="10" fill="#f14611"/>
+    <text class="num" x="317" y="264" text-anchor="middle">4</text>
+    <text class="lbl" x="410" y="296" text-anchor="middle">public-key authentication</text>
+    <text class="lbl" x="410" y="312" text-anchor="middle">with the signature</text>
+    <circle cx="68" cy="320" r="10" fill="#f14611"/>
+    <text class="num" x="68" y="324" text-anchor="middle">5</text>
+    <text class="s" x="630" y="366" text-anchor="middle">sshd checks it against the public key</text>
+    <text class="s" x="630" y="382" text-anchor="middle">in ~/.ssh/authorized_keys</text>
+    <text class="s" x="415" y="434" text-anchor="middle">Sign: accepted only on an</text>
+    <text class="s" x="415" y="450" text-anchor="middle">Active private key</text>
+  </g>
+</svg>

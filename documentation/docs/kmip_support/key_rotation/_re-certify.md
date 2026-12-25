@@ -1,5 +1,7 @@
 # Re-Certify
 
+![Re-Certify: a replacement certificate issued from an existing certificate](diagrams/re-certify_overview.svg)
+
 ## Specification
 
 This request is used to generate a **replacement certificate** for an existing
@@ -9,6 +11,8 @@ source is an already-issued certificate rather than a public key or CSR.
 The server creates a new certificate with a **fresh Unique Identifier**, copies
 the subject public key and the requested validity period from the existing
 certificate, and re-signs it using the specified (or inherited) issuer key.
+
+![Re-Certify: the KMS issues the replacement certificate and links both](diagrams/re-certify_recertify-flow.svg)
 
 > **\[KMIP 2.1], §6.1.6, "Certify"** — "This request supports the certification
 > of a new public key, as well as the certification of a public key that has
@@ -160,11 +164,7 @@ switchover by pre-staging the replacement before the old one expires.
 
 ## KMIP link chain after re-certification
 
-```mermaid
-flowchart LR
-    C0["Cert₀ (old)<br/>Deactivated"] -->|ReplacementObjectLink| C1["Cert₁ (new)<br/>Active"]
-    C1 -->|ReplacedObjectLink| C0
-```
+![Re-certified certificate: old Deactivated, new Active, linked both ways](diagrams/re-certify_link-chain.svg)
 
 An Active old certificate becomes Deactivated (Deactivation Date = now); a
 Deactivated one is unchanged. To complete the rotation, destroy the old

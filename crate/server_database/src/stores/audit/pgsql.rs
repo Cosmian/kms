@@ -10,7 +10,9 @@
 //! resumes normally, a corrupted one is left untouched and a fresh generation is started
 //! with a row-0 `audit:reanchor` event recording the failure and a digest of the sealed
 //! generation — see [`PgAuditSink::seal_and_roll`]. This mirrors the file backend's
-//! always-start policy (ADR-0006) for content corruption; connectivity, schema, and lock
+//! always-start policy (ADR-0006) for content corruption, unless fail-closed audit is enabled
+//! ([`PgAuditSink::set_fail_closed`]): then a corrupted generation aborts startup and is left
+//! untouched. Connectivity, schema, and lock
 //! failures still abort startup.
 //!
 //! Multi-writer safety
@@ -53,18 +55,14 @@ use super::{audit_queries, row::event_from_row};
 use crate::{
     db_error,
     error::{DbError, DbResult},
-    stores::sql::{
-        is_pg_retryable_error, pg_retry_backoff_ms, pg_url_verifies_server_cert,
-        prepare_pg_connection,
-    },
+    stores::sql::{pg_retry_backoff_ms, pg_url_verifies_server_cert, prepare_pg_connection},
 };
 
-macro_rules! get_audit_query {
-    ($name:literal) => {
-        audit_queries()?
-            .get($name)
-            .ok_or_else(|| db_error!("{} SQL query can't be found", $name))?
-    };
+/// The SQL text of the named audit query.
+fn audit_query(name: &str) -> DbResult<&'static String> {
+    audit_queries()?
+        .get(name)
+        .ok_or_else(|| db_error!("{name} SQL query can't be found"))
 }
 
 /// `tokio_postgres::Error`'s `Display` only prints a generic "db error" for a server-side
@@ -115,8 +113,7 @@ fn build_pool(url: &str, max_size: usize, recycling_method: RecyclingMethod) -> 
         ..Default::default()
     });
 
-    cfg.create_pool(None, tls)
-        .map_err(|e| DbError::DatabaseError(e.to_string()))
+    cfg.create_pool(None, tls).map_err(|e| db_error!(e))
 }
 
 /// Opens a single, unpooled `PostgreSQL` session for holding the instance's advisory
@@ -148,9 +145,17 @@ pub struct PgAuditSink {
     /// The generation currently accepting writes. Set by [`Self::resume`] (never before);
     /// `write_event_atomic` always writes into this generation.
     active_generation: i64,
+    /// Refuse to start on a corrupt generation instead of sealing it and rolling.
+    fail_closed: bool,
 }
 
 impl PgAuditSink {
+    /// With `fail_closed`, [`Self::resume`] refuses a corrupt generation instead of
+    /// sealing it and rolling to a fresh one (see `--audit-fail-closed`).
+    pub const fn set_fail_closed(&mut self, fail_closed: bool) {
+        self.fail_closed = fail_closed;
+    }
+
     /// Connects to `url`, acquires `instance_id`'s advisory lock, and ensures the schema
     /// exists and is current.
     ///
@@ -202,6 +207,7 @@ impl PgAuditSink {
             instance_id: instance_id.to_owned(),
             lock_session,
             active_generation: 0,
+            fail_closed: false,
         })
     }
 
@@ -216,10 +222,7 @@ impl PgAuditSink {
         let mut contention_logged = false;
         loop {
             let acquired: bool = lock_session
-                .query_one(
-                    get_audit_query!("select-audit-advisory-lock"),
-                    &[&instance_id],
-                )
+                .query_one(audit_query("select-audit-advisory-lock")?, &[&instance_id])
                 .await
                 .map_err(DbError::from)?
                 .get(0);
@@ -332,7 +335,7 @@ impl PgAuditSink {
     /// of silently accepted.
     async fn verify_provisioned_schema(client: &deadpool_postgres::Object) -> DbResult<()> {
         client
-            .query(get_audit_query!("select-audit-schema-columns"), &[])
+            .query(audit_query("select-audit-schema-columns")?, &[])
             .await
             .map_err(|e| {
                 DbError::DatabaseError(format!(
@@ -342,7 +345,7 @@ impl PgAuditSink {
                 ))
             })?;
         let enabled = client
-            .query(get_audit_query!("select-audit-enabled-guard-triggers"), &[])
+            .query(audit_query("select-audit-enabled-guard-triggers")?, &[])
             .await
             .map_err(DbError::from)?
             .iter()
@@ -374,7 +377,7 @@ impl PgAuditSink {
         let client = pool.get().await.map_err(DbError::from)?;
         let row = client
             .query_opt(
-                get_audit_query!("select-audit-event-chain-fields"),
+                audit_query("select-audit-event-chain-fields")?,
                 &[&instance_id, &generation, &id],
             )
             .await
@@ -455,7 +458,7 @@ impl PgAuditSink {
         event: &AuditEvent,
     ) -> DbResult<WriteOutcome> {
         let client = pool.get().await.map_err(DbError::from)?;
-        let query = get_audit_query!("insert-audit-event");
+        let query = audit_query("insert-audit-event")?;
         // Deref past the pool wrapper (`Object<Manager>` -> `ClientWrapper` -> `Client`):
         // `insert_event_row` is generic over `tokio_postgres::GenericClient`, which the
         // pool wrapper itself does not implement, only the plain client does.
@@ -514,7 +517,7 @@ impl PgAuditSink {
         let client = self.pool.get().await.map_err(DbError::from)?;
         if let Some(row) = client
             .query_opt(
-                get_audit_query!("select-audit-control-generation"),
+                audit_query("select-audit-control-generation")?,
                 &[&self.instance_id],
             )
             .await
@@ -525,7 +528,7 @@ impl PgAuditSink {
 
         let max_generation: Option<i64> = client
             .query_one(
-                get_audit_query!("select-audit-latest-generation"),
+                audit_query("select-audit-latest-generation")?,
                 &[&self.instance_id],
             )
             .await
@@ -534,7 +537,7 @@ impl PgAuditSink {
         if let Some(generation) = max_generation {
             client
                 .execute(
-                    get_audit_query!("upsert-audit-control-generation"),
+                    audit_query("upsert-audit-control-generation")?,
                     &[&self.instance_id, &generation],
                 )
                 .await
@@ -552,7 +555,7 @@ impl PgAuditSink {
         let client = self.pool.get().await.map_err(DbError::from)?;
         client
             .execute(
-                get_audit_query!("upsert-audit-control-generation"),
+                audit_query("upsert-audit-control-generation")?,
                 &[&self.instance_id, &generation],
             )
             .await
@@ -575,7 +578,7 @@ impl PgAuditSink {
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let rows = client
                 .query(
-                    get_audit_query!("select-audit-events-page"),
+                    audit_query("select-audit-events-page")?,
                     &[&self.instance_id, &generation, &after_id, &AUDIT_PAGE_SIZE],
                 )
                 .await
@@ -642,7 +645,7 @@ impl PgAuditSink {
             let client = self.pool.get().await.map_err(DbError::from)?;
             let rows = client
                 .query(
-                    get_audit_query!("select-audit-generation-evidence"),
+                    audit_query("select-audit-generation-evidence")?,
                     &[&self.instance_id, &generation, &after_id, &AUDIT_PAGE_SIZE],
                 )
                 .await
@@ -738,7 +741,7 @@ impl PgAuditSink {
         })?;
 
         tx.execute(
-            get_audit_query!("upsert-audit-control-generation"),
+            audit_query("upsert-audit-control-generation")?,
             &[&self.instance_id, &new_generation],
         )
         .await
@@ -751,7 +754,7 @@ impl PgAuditSink {
 
         Self::insert_event_row(
             &tx,
-            get_audit_query!("insert-audit-event"),
+            audit_query("insert-audit-event")?,
             &self.instance_id,
             new_generation,
             &reanchor,
@@ -827,6 +830,16 @@ impl AuditSink for PgAuditSink {
                 self.active_generation = generation;
                 Ok(head)
             }
+            GenerationOutcome::Corrupt(failure) if self.fail_closed => {
+                Err(InterfaceError::Default(format!(
+                    "audit: instance_id={} generation={generation} failed verification \
+                     (reason={}, first_failure_id={}) — refusing to start because \
+                     fail-closed audit is enabled; inspect it with `ckms audit verify`",
+                    self.instance_id,
+                    failure.reason.as_str(),
+                    failure.first_failure_id
+                )))
+            }
             GenerationOutcome::Corrupt(failure) => self.seal_and_roll(generation, failure).await,
         }
     }
@@ -843,10 +856,7 @@ impl AuditSink for PgAuditSink {
             .await
             {
                 Ok(outcome) => return Ok(outcome),
-                Err(e)
-                    if is_pg_retryable_error(&e.to_string())
-                        && attempt + 1 < crate::stores::sql::PG_MAX_RETRIES =>
-                {
+                Err(e) if e.is_transient() && attempt + 1 < crate::stores::sql::PG_MAX_RETRIES => {
                     let delay = pg_retry_backoff_ms(attempt);
                     tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                     last_err = Some(e);
@@ -891,7 +901,7 @@ impl PgAuditReader {
     pub async fn list_instances(&self) -> DbResult<Vec<String>> {
         let client = self.pool.get().await.map_err(DbError::from)?;
         let rows = client
-            .query(get_audit_query!("select-audit-instances"), &[])
+            .query(audit_query("select-audit-instances")?, &[])
             .await
             .map_err(DbError::from)?;
         Ok(rows.iter().map(|r| r.get(0)).collect())
@@ -906,10 +916,7 @@ impl PgAuditReader {
     pub async fn list_generations(&self, instance_id: &str) -> DbResult<Vec<i64>> {
         let client = self.pool.get().await.map_err(DbError::from)?;
         let rows = client
-            .query(
-                get_audit_query!("select-audit-generations"),
-                &[&instance_id],
-            )
+            .query(audit_query("select-audit-generations")?, &[&instance_id])
             .await
             .map_err(DbError::from)?;
         Ok(rows.iter().map(|r| r.get(0)).collect())
@@ -937,7 +944,7 @@ impl PgAuditReader {
         let client = self.pool.get().await.map_err(DbError::from)?;
         let rows = client
             .query(
-                get_audit_query!("select-audit-events-page"),
+                audit_query("select-audit-events-page")?,
                 &[&instance_id, &generation, &after_id, &AUDIT_PAGE_SIZE],
             )
             .await
@@ -1200,6 +1207,40 @@ mod live_tests {
 
         assert_recovers_into_generation_1(&url, &instance_id, 2, "hash_mismatch", &sealed_before)
             .await;
+    }
+
+    /// With fail-closed audit, a corrupt generation aborts `resume()` and is left in place
+    /// (not sealed, no generation 1).
+    #[tokio::test]
+    #[ignore = "Requires a running PostgreSQL instance (KMS_AUDIT_POSTGRES_URL)"]
+    async fn pg_audit_fail_closed_refuses_corrupt_generation() {
+        let instance_id = unique_instance_id("fail-closed");
+        let url = audit_url();
+
+        let sink = seed_generation_zero(&url, &instance_id).await;
+        drop(sink);
+
+        tamper_row(
+            &url,
+            "UPDATE kms_audit_events SET row_hash = $2 WHERE instance_id = $1 AND \
+             chain_generation = 0 AND id = 2",
+            &[&instance_id, &vec![0_u8; 32]],
+        )
+        .await;
+
+        let mut sink = PgAuditSink::connect(&url, &instance_id).await.unwrap();
+        sink.set_fail_closed(true);
+        let err = sink
+            .resume()
+            .await
+            .expect_err("a corrupt generation must abort startup");
+        assert!(err.to_string().contains("refusing to start"), "{err}");
+
+        let reader = PgAuditReader::connect(&url).await.unwrap();
+        assert_eq!(
+            reader.list_generations(&instance_id).await.unwrap().len(),
+            1
+        );
     }
 
     /// T1b: a row whose own hash is internally consistent but doesn't chain to its

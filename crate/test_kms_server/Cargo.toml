@@ -42,9 +42,12 @@ tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util"] }
 toml = { workspace = true }
 x509-parser = { workspace = true }
 
+[build-dependencies]
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }
+
 [dev-dependencies]
 criterion = { workspace = true }
 futures = { workspace = true }
 reqwest = { workspace = true, features = ["rustls-tls", "json", "cookies"] }
 tempfile = { workspace = true }
-zeroize = { workspace = true }

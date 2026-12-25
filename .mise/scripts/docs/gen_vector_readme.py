@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Regenerate crate/test_kms_server/README.md from all test_data/vectors/ manifest.toml files.
+"""Regenerate crate/test_kms_server/README.md from all test_vectors/ manifest.toml files.
 
 Usage:
     python3 .mise/scripts/docs/gen_vector_readme.py
@@ -16,7 +16,7 @@ from pathlib import Path
 
 # Resolve repo root (script lives at .mise/scripts/docs/)
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-BASE = REPO_ROOT / 'test_data' / 'vectors'
+BASE = REPO_ROOT / 'test_vectors'
 OUTPUT = REPO_ROOT / 'crate' / 'test_kms_server' / 'README.md'
 
 if not BASE.exists():
@@ -278,6 +278,12 @@ def kat_reference(basename):
         return 'RFC 6979 §A.2.5'
     if 'covercrypt' in basename:
         return 'Self-generated USK'
+    if 'aes128_cmac' in basename:
+        return 'NIST SP 800-38B D.1'
+    if 'aes256_cmac' in basename:
+        return 'NIST SP 800-38B D.3'
+    if 'aes128_gmac' in basename:
+        return 'NIST CAVP GCM (PTlen=0)'
     if 'hmac_sha1' in basename:
         return 'RFC 2202 §3'
     if 'hmac_sha3_' in basename:
@@ -328,7 +334,7 @@ utilities for starting isolated KMS server instances in tests.
 cargo test -p test_kms_server --features non-fips --lib vector_runner
 
 # Single vector
-cargo test -p test_kms_server --features non-fips --lib -- test_vec_aes_create_get
+cargo test -p test_kms_server --features non-fips --lib -- test_vec_fips_symmetric_aes_create_get
 
 # Record responses (writes step*_response.json files)
 RECORD_VECTORS=1 cargo test -p test_kms_server --features non-fips --lib vector_runner
@@ -379,15 +385,13 @@ CI scripts set `KMS_TEST_DB` to select a single backend:
 ## Regression Test Vectors (TTLV-JSON)
 
 All regression vectors use a uniform **TTLV-JSON** format. Each vector is a directory
-under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
+under `test_vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 """
 )
 
 # ─── Main table ─────────────────────────────────────────────────────────────
-cat_count = sum(1 for v in categories.values() if v)
-out.append(f"**{total} vectors** across {cat_count + 1} categories (including KAT):\n")
 out.append('| Category | Vector Directory Name | KMIP Operations | Steps |')
 out.append('|----------|-----------------------|-----------------|-------|')
 
@@ -501,7 +505,7 @@ out.append('')
 
 # ─── KAT Section ────────────────────────────────────────────────────────────
 out.append(
-    """## Known-Answer Test (KAT) Vectors (`test_data/vectors/kat/`)
+    """## Known-Answer Test (KAT) Vectors (`test_vectors/kat/`)
 
 KAT vectors use **published reference values** from NIST FIPS and RFC specifications to
 verify bit-exact outputs. Each vector imports a known key and asserts exact ciphertext,
@@ -522,7 +526,10 @@ for v in kat_vectors:
 
 kat_headers = {
     'hash': ('**Hash**', 'NIST FIPS 180-4 / FIPS 202'),
-    'mac': ('**MAC**', 'RFC 4231 / RFC 2202 / NIST HMAC-SHA3'),
+    'mac': (
+        '**MAC**',
+        'RFC 4231 / RFC 2202 / NIST HMAC-SHA3 / NIST SP 800-38B / NIST CAVP GCM',
+    ),
     'symmetric': (
         '**Symmetric**',
         'NIST SP 800-38A / SP 800-38D / RFC 8439 / RFC 7539 / RFC 3394 / RFC 5649',
@@ -568,7 +575,7 @@ description = "Creates an AES-256 symmetric key and retrieves it via Get"
 # Optional: override default server config (defaults to auth_plain.toml)
 # Vectors with server_config start a dedicated server instance instead of
 # using the shared singleton.
-# server_config = "test_data/configs/server/cert_auth.toml"
+# server_config = "test_configs/server/cert_auth.toml"
 
 # Optional: wire format — "json" (default) or "binary"
 # "json" sends TTLV-JSON to /kmip/2_1

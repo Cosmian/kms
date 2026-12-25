@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="592" viewBox="0 0 820 592" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Google CMEK: import a symmetric key wrapped by Eviden KMS into Google Cloud KMS</title>
+  <desc id="d">The operator creates an imported key with an import job in Google Cloud KMS and downloads the wrapping key. Eviden KMS creates a 256-bit symmetric key, imports the wrapping key and exports the key wrapped with rsa-aes-key-wrap; the operator imports the wrapped key in Google Cloud KMS.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="16" width="176" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="362" y="16" width="136" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="672" y="16" width="136" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="100" y1="68" x2="100" y2="576"/>
+    <line class="life" x1="430" y1="68" x2="430" y2="576"/>
+    <line class="life" x1="740" y1="68" x2="740" y2="576"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M430 108H101" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M100 168H429" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M430 212H739" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M740 256H431" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M430 300H739" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M740 344H431" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M430 404H739" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M740 464H431" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M430 508H101" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M100 552H429" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="16" width="176" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="16" width="176" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-cloud" x="26.2" y="33" width="20" height="20"/>
+    <text class="t" x="52.2" y="47">Google Cloud KMS</text>
+    <rect x="362" y="16" width="136" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="362" y="16" width="136" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-terminal" x="386.6" y="33" width="20" height="20"/>
+    <text class="t" x="412.6" y="47">Operator</text>
+    <rect x="672" y="16" width="136" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="672" y="16" width="136" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="689" y="33" width="20" height="20"/>
+    <text class="t" x="715" y="47">Eviden KMS</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="265" y="84" text-anchor="middle">create imported key</text>
+    <text class="lbl" x="265" y="100" text-anchor="middle">and import job</text>
+    <circle cx="452" cy="108" r="10" fill="#f14611"/>
+    <text class="num" x="452" y="112" text-anchor="middle">1</text>
+    <text class="lbl" x="265" y="144" text-anchor="middle">wrapping key</text>
+    <text class="lbl" x="265" y="160" text-anchor="middle">(PKCS#8 PEM)</text>
+    <circle cx="78" cy="168" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="172" text-anchor="middle">2</text>
+    <text class="lbl" x="585" y="204" text-anchor="middle">sym keys create (256 bits)</text>
+    <circle cx="408" cy="212" r="10" fill="#f14611"/>
+    <text class="num" x="408" y="216" text-anchor="middle">3</text>
+    <text class="lbl" x="585" y="248" text-anchor="middle">CMEK_Sym_Key</text>
+    <circle cx="762" cy="256" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="260" text-anchor="middle">4</text>
+    <text class="lbl" x="585" y="292" text-anchor="middle">rsa keys import (wrapping key)</text>
+    <circle cx="408" cy="300" r="10" fill="#f14611"/>
+    <text class="num" x="408" y="304" text-anchor="middle">5</text>
+    <text class="lbl" x="585" y="336" text-anchor="middle">CMEK_Wrapping_Key</text>
+    <circle cx="762" cy="344" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="348" text-anchor="middle">6</text>
+    <text class="lbl" x="585" y="380" text-anchor="middle">sym keys export</text>
+    <text class="lbl" x="585" y="396" text-anchor="middle">rsa-aes-key-wrap</text>
+    <circle cx="408" cy="404" r="10" fill="#f14611"/>
+    <text class="num" x="408" y="408" text-anchor="middle">7</text>
+    <text class="lbl" x="585" y="440" text-anchor="middle">wrapped_key.bin</text>
+    <text class="lbl" x="585" y="456" text-anchor="middle">(552 bytes)</text>
+    <circle cx="762" cy="464" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="468" text-anchor="middle">8</text>
+    <text class="lbl" x="265" y="500" text-anchor="middle">import wrapped key</text>
+    <circle cx="452" cy="508" r="10" fill="#f14611"/>
+    <text class="num" x="452" y="512" text-anchor="middle">9</text>
+    <text class="lbl" x="265" y="544" text-anchor="middle">key available</text>
+    <circle cx="78" cy="552" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="556" text-anchor="middle">10</text>
+  </g>
+</svg>

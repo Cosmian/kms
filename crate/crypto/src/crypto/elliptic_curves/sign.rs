@@ -1,7 +1,10 @@
 #[cfg(feature = "non-fips")]
 use std::ffi::c_uint;
 
-use cosmian_kmip::kmip_2_1::{kmip_operations::Sign, kmip_types::DigitalSignatureAlgorithm};
+use cosmian_kmip::{
+    kmip_0::kmip_types::HashingAlgorithm as KmipHash,
+    kmip_2_1::{kmip_operations::Sign, kmip_types::CryptographicParameters},
+};
 #[cfg(feature = "non-fips")]
 use foreign_types::ForeignTypeRef as _;
 #[cfg(feature = "non-fips")]
@@ -23,31 +26,43 @@ use openssl::{
 
 #[cfg(feature = "non-fips")]
 use crate::crypto::elliptic_curves::ECDSA_256_D_PRIVATE_KEY_LENGTH;
-use crate::error::CryptoError;
+use crate::{
+    crypto::signature_scheme::{KeyFamily, SignInput, SignatureScheme, resolve_signature_scheme},
+    error::CryptoError,
+};
+
+/// The ECDSA digest of `params` for this `input` (see [`resolve_signature_scheme`]).
+pub(crate) fn ecdsa_digest(
+    params: &CryptographicParameters,
+    input: SignInput,
+) -> Result<MessageDigest, CryptoError> {
+    match resolve_signature_scheme(params, KeyFamily::Ec, input)? {
+        SignatureScheme::Ecdsa(KmipHash::SHA256) => Ok(MessageDigest::sha256()),
+        SignatureScheme::Ecdsa(KmipHash::SHA384) => Ok(MessageDigest::sha384()),
+        SignatureScheme::Ecdsa(KmipHash::SHA512) => Ok(MessageDigest::sha512()),
+        other => Err(CryptoError::NotSupported(format!(
+            "ECDSA unsupported scheme: {other:?}"
+        ))),
+    }
+}
 
 /// ECDSA signature helper: in non-fips builds P-256 and secp256k1 are signed deterministically
 /// (RFC 6979) — P-256 via OpenSSL's deterministic nonce mode (when the digest has the hash
 /// length), secp256k1 via k256 with low-S, which is ~3x faster than OpenSSL on that curve.
 /// Everything else uses OpenSSL's randomised signer.
 pub fn ecdsa_sign(request: &Sign, private_key: &PKey<Private>) -> Result<Vec<u8>, CryptoError> {
-    let digital_signature_algorithm = request.cryptographic_parameters.as_ref().map_or(
-        DigitalSignatureAlgorithm::ECDSAWithSHA256,
-        |cp| {
-            cp.digital_signature_algorithm
-                .unwrap_or(DigitalSignatureAlgorithm::ECDSAWithSHA256)
-        },
-    );
-
-    let digest = match digital_signature_algorithm {
-        DigitalSignatureAlgorithm::ECDSAWithSHA256 => MessageDigest::sha256(),
-        DigitalSignatureAlgorithm::ECDSAWithSHA384 => MessageDigest::sha384(),
-        DigitalSignatureAlgorithm::ECDSAWithSHA512 => MessageDigest::sha512(),
-        _ => {
-            return Err(CryptoError::NotSupported(format!(
-                "ecdsa_sign: not supported: {digital_signature_algorithm:?}"
-            )));
-        }
-    };
+    let no_parameters = CryptographicParameters::default();
+    let input = request
+        .digested_data
+        .as_ref()
+        .map_or(SignInput::Raw, |d| SignInput::Digested { len: d.len() });
+    let digest = ecdsa_digest(
+        request
+            .cryptographic_parameters
+            .as_ref()
+            .unwrap_or(&no_parameters),
+        input,
+    )?;
 
     // RFC6979 deterministic ECDSA for P-256 (OpenSSL) and secp256k1 (k256) in non-fips builds
     #[cfg(feature = "non-fips")]
@@ -61,7 +76,10 @@ pub fn ecdsa_sign(request: &Sign, private_key: &PKey<Private>) -> Result<Vec<u8>
                 if let Some(signature) = ecdsa_sign_rfc6979_openssl(request, private_key, digest)? {
                     return Ok(signature);
                 }
-            } else if curve_nid == Some(openssl::nid::Nid::SECP256K1) {
+            } else if curve_nid == Some(openssl::nid::Nid::SECP256K1)
+                // k256 `Signer` hashes with SHA-256: other hashes go through OpenSSL.
+                && (request.digested_data.is_some() || digest == MessageDigest::sha256())
+            {
                 let mut msg_bytes = Vec::new();
                 if let Some(corr) = request.correlation_value.clone() {
                     msg_bytes.extend_from_slice(&corr);
@@ -241,10 +259,7 @@ pub fn eddsa_sign(request: &Sign, private_key: &PKey<Private>) -> Result<Vec<u8>
 
 #[cfg(test)]
 mod tests {
-    use cosmian_kmip::{
-        kmip_0::kmip_types::HashingAlgorithm as KmipHash,
-        kmip_2_1::kmip_types::CryptographicParameters,
-    };
+    use cosmian_kmip::kmip_2_1::kmip_types::DigitalSignatureAlgorithm;
     use openssl::pkey::PKey;
 
     use super::*;
@@ -274,7 +289,52 @@ mod tests {
         assert_eq!(sig1, sig2, "Ed25519 signatures must be deterministic");
     }
 
+    /// `{HashingAlgorithm: h}` alone selects ECDSA with `h` (KMIP 2.1 §4.16): the signature
+    /// verifies with OpenSSL over the same digest.
+    fn assert_ecdsa_hash_honoured(curve: openssl::nid::Nid, hash: KmipHash, md: MessageDigest) {
+        let group = openssl::ec::EcGroup::from_curve_name(curve).unwrap();
+        let pkey = PKey::from_ec_key(openssl::ec::EcKey::generate(&group).unwrap()).unwrap();
+        let message = b"the message both ends sign";
+        let request = Sign {
+            data: Some(message.to_vec().into()),
+            cryptographic_parameters: Some(CryptographicParameters {
+                hashing_algorithm: Some(hash),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let signature = ecdsa_sign(&request, &pkey).unwrap();
+        let mut verifier = openssl::sign::Verifier::new(md, &pkey).unwrap();
+        assert!(
+            verifier.verify_oneshot(&signature, message).unwrap(),
+            "{curve:?} {hash:?}"
+        );
+    }
+
+    #[test]
+    fn ecdsa_hashing_algorithm_selects_digest() {
+        assert_ecdsa_hash_honoured(
+            openssl::nid::Nid::SECP384R1,
+            KmipHash::SHA384,
+            MessageDigest::sha384(),
+        );
+        assert_ecdsa_hash_honoured(
+            openssl::nid::Nid::SECP521R1,
+            KmipHash::SHA512,
+            MessageDigest::sha512(),
+        );
+    }
+
     #[cfg(feature = "non-fips")]
+    #[test]
+    fn ecdsa_secp256k1_hashing_algorithm_selects_digest() {
+        assert_ecdsa_hash_honoured(
+            openssl::nid::Nid::SECP256K1,
+            KmipHash::SHA384,
+            MessageDigest::sha384(),
+        );
+    }
+
     #[test]
     fn ed448_deterministic() {
         // Generate Ed448 key
@@ -540,5 +600,84 @@ mod tests {
             ecdsa_verify(&public_key, &sha1, &sig1, &cp_verify, true).unwrap(),
             cosmian_kmip::kmip_2_1::kmip_types::ValidityIndicator::Valid
         );
+    }
+}
+
+#[cfg(test)]
+mod official_vectors {
+    use cosmian_kmip::kmip_2_1::{kmip_operations::Sign, kmip_types::CryptographicParameters};
+    use openssl::pkey::{Id, PKey};
+
+    use super::eddsa_sign;
+    use crate::kat_vectors::EddsaGroup;
+
+    fn check_eddsa_sign(groups: &[EddsaGroup], id: Id) {
+        let mut checked = 0;
+        for g in groups.iter().filter(|g| !g.private.is_empty()) {
+            let pk = PKey::private_key_from_raw_bytes(&g.private, id).unwrap();
+            for t in g.tests.iter().filter(|t| t.valid) {
+                let request = Sign {
+                    data: Some(t.msg.clone().into()),
+                    cryptographic_parameters: Some(CryptographicParameters::default()),
+                    ..Default::default()
+                };
+                assert_eq!(
+                    eddsa_sign(&request, &pk).unwrap(),
+                    t.sig,
+                    "{} ({})",
+                    t.id,
+                    g.source
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "no signing vector checked");
+    }
+
+    #[test]
+    fn test_ed25519_sign_official_vectors() {
+        #[cfg(not(feature = "non-fips"))]
+        openssl::provider::Provider::load(None, "fips").unwrap();
+
+        check_eddsa_sign(&crate::kat_vectors::ed25519_groups().unwrap(), Id::ED25519);
+    }
+
+    /// ACVP `DetECDSA` (RFC 6979) P-256 / SHA-256 signing through `ecdsa_sign`.
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn test_ecdsa_p256_rfc6979_sign_official_vectors() {
+        use cosmian_kmip::kmip_2_1::kmip_types::DigitalSignatureAlgorithm;
+        use openssl::{
+            bn::{BigNum, BigNumContext},
+            ec::{EcGroup, EcKey, EcPoint},
+            nid::Nid,
+        };
+
+        use super::ecdsa_sign;
+
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let mut ctx = BigNumContext::new().unwrap();
+        for v in crate::kat_vectors::ecdsa_p256_rfc6979_sign_vectors().unwrap() {
+            let d = BigNum::from_slice(&v.private).unwrap();
+            let mut public = EcPoint::new(&group).unwrap();
+            public.mul_generator2(&group, &d, &mut ctx).unwrap();
+            let ec_key = EcKey::from_private_components(&group, &d, &public).unwrap();
+            let pk = PKey::from_ec_key(ec_key).unwrap();
+            let request = Sign {
+                data: Some(v.msg.clone().into()),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            assert_eq!(
+                ecdsa_sign(&request, &pk).unwrap(),
+                v.sig,
+                "{} ({})",
+                v.id,
+                v.source
+            );
+        }
     }
 }

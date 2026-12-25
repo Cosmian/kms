@@ -13,15 +13,14 @@ pub fn get_default_ui_dist_path() -> String {
     if let Some(path) = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|p| p.join("ui")))
+        && path.join("index.html").exists()
     {
-        if path.join("index.html").exists() {
-            return path.to_string_lossy().into_owned();
-        }
+        return path.to_string_lossy().into_owned();
     }
-    std::env::var("LOCALAPPDATA").map_or_else(
-        |_| String::from("C:\\ProgramData\\cosmian\\ui"),
-        |localappdata| format!("{localappdata}\\Cosmian KMS Server\\ui"),
-    )
+    super::clap_config::windows_install_dir()
+        .join("ui")
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[cfg(target_os = "linux")]
@@ -57,6 +56,8 @@ pub struct UiConfig {
     pub index_html_folder: Option<String>,
 
     /// A secret salt used to derive the session cookie encryption key.
+    /// It must be random: at least 32 bytes encoded as hex or base64
+    /// (generate one with `openssl rand -hex 32`); passphrases are rejected at startup.
     /// This MUST be identical across all KMS instances behind the same load balancer.
     /// This should only be provided when `ui_index_html_folder` is explicitly defined.
     #[clap(
@@ -171,6 +172,9 @@ pub struct OidcRuntimeConfig {
     pub config: OidcConfig,
     /// Populated when `ui_oidc_issuer_url` is configured; `None` otherwise.
     pub discovered: Option<OidcDiscoveredEndpoints>,
+    /// Issuer of the first JWT identity provider; UI identities from any other issuer are
+    /// namespaced `email#issuer`. `None` when no JWT provider is configured.
+    pub primary_jwt_issuer: Option<String>,
 }
 
 /// Runtime configuration for the Web UI's Auth Verifier server (BFF) login.
@@ -198,9 +202,11 @@ impl fmt::Debug for OidcConfig {
         if let Some(ui_oidc_client_id) = &self.client_id {
             debug_struct.field("ui_oidc_client_id", ui_oidc_client_id);
         }
+
         if self.client_secret.is_some() {
             debug_struct.field("ui_oidc_client_secret", &"****");
         }
+
         if let Some(ui_oidc_issuer_url) = &self.issuer_url {
             debug_struct.field("ui_oidc_issuer_url", ui_oidc_issuer_url);
         }
@@ -213,5 +219,38 @@ impl fmt::Debug for OidcConfig {
         );
 
         debug_struct.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct TestArgs {
+        #[command(flatten)]
+        oidc: OidcConfig,
+    }
+
+    #[test]
+    fn oidc_claim_trust_is_explicitly_opt_in() {
+        let default: OidcConfig = serde_json::from_value(serde_json::json!({})).expect("config");
+        assert!(!default.trust_authorization_claims);
+        let enabled: OidcConfig =
+            serde_json::from_value(serde_json::json!({"ui_oidc_trust_authorization_claims": true}))
+                .expect("config");
+        assert!(enabled.trust_authorization_claims);
+        assert!(
+            !TestArgs::parse_from(["kms"])
+                .oidc
+                .trust_authorization_claims
+        );
+        assert!(
+            TestArgs::parse_from(["kms", "--ui-oidc-trust-authorization-claims"])
+                .oidc
+                .trust_authorization_claims
+        );
     }
 }

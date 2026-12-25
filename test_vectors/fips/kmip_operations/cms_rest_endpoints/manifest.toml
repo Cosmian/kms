@@ -1,0 +1,87 @@
+name = "CMS REST endpoints: sign, verify, envelope and open (RFC 5652)"
+description = "Imports an RSA-2048 key and its self-signed certificate (digitalSignature, keyEncipherment), then drives /v1/cms: a SignedData round trip, an EnvelopedData round trip, an EnvelopedData made by openssl cms (RSAES-OAEP SHA-256, AES-256-CBC) opened by the KMS, and the refusals of malformed messages (400) and of SHA-1 and DES-EDE3-CBC (422)."
+
+# Positive: the certificate, then the private key linked to it
+[[steps]]
+operation = "Import"
+request = "step01_import_certificate.json"
+assert_success = true
+
+[[steps]]
+operation = "Import"
+request = "step02_import_private_key.json"
+assert_success = true
+
+# Positive: SignedData round trip
+[[steps]]
+operation = "RawHttp"
+request = "step03_sign.json"
+assert_success = true
+assert_http_status = 200
+
+[steps.capture]
+signed = "cms"
+
+[[steps]]
+operation = "RawHttp"
+request = "step04_verify.json"
+assert_success = true
+assert_http_status = 200
+
+[steps.assert_fields]
+valid = "true"
+
+# Positive: EnvelopedData round trip
+[[steps]]
+operation = "RawHttp"
+request = "step05_envelope.json"
+assert_success = true
+assert_http_status = 200
+
+[steps.capture]
+enveloped = "cms"
+
+[[steps]]
+operation = "RawHttp"
+request = "step06_open.json"
+assert_success = true
+assert_http_status = 200
+
+[steps.assert_fields]
+data = "Q01TIHZlY3RvciBjb250ZW50"
+
+# Interop: an EnvelopedData made by `openssl cms -encrypt` for the certificate
+[[steps]]
+operation = "RawHttp"
+request = "step07_open_openssl_envelope.json"
+assert_success = true
+assert_http_status = 200
+
+[steps.assert_fields]
+data = "Q01TIHZlY3RvciBjb250ZW50"
+
+# Negative: bytes that are not a SignedData / EnvelopedData
+[[steps]]
+operation = "RawHttp"
+request = "step08_verify_garbage.json"
+assert_success = false
+assert_http_status = 400
+
+[[steps]]
+operation = "RawHttp"
+request = "step09_open_garbage.json"
+assert_success = false
+assert_http_status = 400
+
+# Negative: SHA-1 and DES-EDE3-CBC are not offered
+[[steps]]
+operation = "RawHttp"
+request = "step10_sign_sha1.json"
+assert_success = false
+assert_http_status = 422
+
+[[steps]]
+operation = "RawHttp"
+request = "step11_envelope_3des.json"
+assert_success = false
+assert_http_status = 422

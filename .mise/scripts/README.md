@@ -41,6 +41,9 @@ The most common flags (accepted by most tasks):
 | `test:db:mysql` | fips | MySQL tests |
 | `test:db:percona` | fips | Percona XtraDB tests |
 | `test:db:mariadb` | fips | MariaDB tests |
+| `test:db:pgedge` | fips | pgEdge active-active replication tests (2-node live cluster) |
+| `test:db:galera` | fips | Galera (Percona XtraDB Cluster) active-active replication tests (2-node live cluster) |
+| `test:db:multi-region-guards` | fips | Multi-region deployment-model guard suite (schema, trigger, gating, config detectors); `--variant non-fips` also runs the CO ceremony gating proof |
 | `test:db:redis` | non-fips | Redis-findex tests |
 | `test:hsm:matrix` | all | All HSM × DB backend × variant combinations |
 
@@ -155,14 +158,20 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 | `test:interop:kmip-go` | non-fips | KMIP 1.0–1.4 compliance tests (ovh/kmip-go) |
 | `test:interop:jose` | non-fips | JOSE REST API + jwcrypto interoperability |
 | `test:interop:edb-tde` | non-fips | EDB TDE KMIP compliance |
+| `test:interop:scylladb` | fips | ScyllaDB encryption at rest (table + commitlog) against the KMS over KMIP |
+| `test:interop:percona-pg-tde` | fips | Percona PostgreSQL 17 `pg_tde` against the KMS over KMIP (table encryption, key retrieval after restart) |
 | `test:pkg:docker` | fips | Docker image smoke tests |
 | `test:pkg:docker-scan` | fips | Syft SBOM + Grype scan of a Docker image, `Cargo.lock` and `ui/pnpm-lock.yaml` (fails on fixable High/Critical) |
 | `test:pkg:docker-oracle` | — | Oracle TDE remote upgrade smoke test (non-fips, amd64 only) |
 | `test:k8s:helm` | fips | Helm chart lint, template validation, and optional E2E deployment |
 | `test:pkg:load-balancer` | fips | nginx load-balancer graceful shutdown |
 | `test:interop:iris` | non-fips | IRIS mTLS integration |
+| `test:interop:nfs-ganesha` | non-fips | NFS-Ganesha `kmip_fscrypt` plugin + Ceph in Docker, keys fetched from the KMS over KMIP |
 | `test:spire` | non-fips | SPIRE + Mistral client full integration |
 | `test:spire:pki` | non-fips | KMS PKI capability validation |
+| `test:interop:openbao` | fips | OpenBao `bao kv` CLI against the KMS KV v2-compatible store |
+| `test:interop:ssh-secrets` | fips | KMS-issued SSH certificates accepted then refused by a real `sshd`, then database password rotation (PostgreSQL and MySQL) published to the KV store with recovery |
+| `test:db:openbao` | fips | The OpenBao KV scenario replayed on PostgreSQL and MySQL (`--db psql\|mysql` for one) |
 
 ### PKCS#11 & disk encryption
 
@@ -203,8 +212,6 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 
 | Task | Description |
 |------|-------------|
-| `audit` / `audit:_default` | Run all security audits (OWASP + crypto + multi-framework) |
-| `audit:owasp` | OWASP Top 10 / ASVS security checks |
 | `audit:crypto` | Cryptographic inventory scan |
 | `audit:runtime` | Runtime network security assessment against a live KMS |
 
@@ -243,7 +250,7 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 | `release:version` | Print workspace version from `Cargo.toml` |
 | `release:bump` | Bump version across all `Cargo.toml` and config files |
 | `release:extract-changelog` | Extract a version's changelog entry into a file |
-| `release:nix-update-hashes` | Build all Nix derivations and update vendor hashes |
+| `release:nix-update-hashes` | Build all Nix vendor (fixed-output) derivations and update vendor hashes |
 | `release:update-hashes` | Fetch correct vendor hashes from a CI run |
 | `release:publish-github-release` | Extract changelog notes and create/update the GitHub Release for a tag |
 | `release:notify-discord` | Send a KMS release announcement to the Discord channel |
@@ -293,17 +300,3 @@ Shared helpers sourced by tasks — not called directly.
 | `k8s.sh` | Kubernetes / Minikube helpers |
 
 ---
-
-## Legacy CI entrypoint (`.mise/scripts/nix.sh`)
-
-`nix.sh` is a thin wrapper kept for backward compatibility with existing CI pipelines.
-It delegates to the MISE tasks above via `nix-shell`. Prefer `mise run` for new workflows.
-
-```bash
-bash .mise/scripts/nix.sh [--variant fips|non-fips] [--link static|dynamic] \
-  docker [--load] [--test] [--force]
-  test <type>
-  package
-  sbom
-  update-hashes
-```

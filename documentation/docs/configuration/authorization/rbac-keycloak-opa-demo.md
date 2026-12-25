@@ -4,6 +4,8 @@ This how-to guide runs the Cosmian KMS in [Mode 2 — Exclusive OPA](mode2.md) b
 
 The stack is the Docker Compose project `deploy/rbac_rego` of the repository. This page is the short version: its `README.md` also covers the KMIP requests by hand, the OPA decision log, adding users and groups, editing the policy live and switching to the enforcing mode.
 
+![Keycloak, KMS and OPA in the deploy/rbac_rego Docker Compose stack](diagrams/rbac-keycloak-opa-demo_overview.svg)
+
 !!! warning "Demo only"
     The passwords, the Keycloak realm and the TLS certificates of the stack are public demo values, and the certificates are signed by the test CA of the `test_data` submodule. Run it on a local machine only. All its ports are published on the loopback interface.
 
@@ -28,6 +30,8 @@ docker compose up -d --wait
 ```text
 OK: 53 checks, the KMS, the expected role matrix and OPA agree.
 ```
+
+To use the Web UI, open `https://localhost:9998/ui/login` and sign in with a sample user's e-mail and `DEMO_USER_PASSWORD`. Accept the demo certificate in the browser. The UI client sends role groups and the domain in its ID token; the demo explicitly trusts those claims for OPA decisions. Run `docker compose logs -f opa` to watch decisions.
 
 Delete the stack and the KMS data with `docker compose down -v`.
 
@@ -75,7 +79,7 @@ The KMS validates the Keycloak access token, then sends OPA the identity, the ro
 | `roles` | Names of the groups of the user | `roles` of the OPA input |
 | `as_rid` | Admin-only user attribute `domain` | `user_domain` of the OPA input (`as_domain` is accepted as a legacy alias; a claim named `domain` is not read) |
 
-The matching server configuration is the complete fixture `test_data/configs/server/rbac/keycloak_opa.toml`. Its two relevant sections:
+The matching server configuration is the complete fixture `test_configs/server/rbac/keycloak_opa.toml`. Its two relevant sections:
 
 ```toml
 [idp_auth]
@@ -93,7 +97,7 @@ The second field of `jwt_auth_provider` is the JWKS URI of the realm, `<issuer>/
 ## Known limitations
 
 - **Several operations on someone else's key use the native KMS grants, not OPA.** In the current server, a non-owner calling Encrypt or Revoke is not checked by OPA, even in exclusive mode: a caller that the policy would allow but that has no native grant gets `Item_Not_Found`. The server code applies the same native-only check to Decrypt, Sign, SignatureVerify, MAC, MACVerify, Destroy and Rekey, which the demo does not exercise. Get, GetAttributes and Activate are decided by OPA. `verify.sh` therefore checks Encrypt and Revoke against OPA only. Locate is not decided by OPA either: it returns the objects the caller owns or holds a native grant on, so a role-holder does not list the other objects of its domain (a native Crypto Officer, a role this stack does not configure, lists every matching object).
-- **The Web UI is not part of the stack.** Its plain OIDC login keeps no `roles` or domain in the session. Roles reach the KMS through bearer tokens, as in this stack.
+- **UI authorization claims require a trusted identity provider.** The demo opts in to the administrator-controlled roles and domain in the Keycloak UI ID token. An existing UI session keeps its claims until it expires, no later than the ID token; role changes are not immediate.
 - **A user without a domain is denied on every key it does not own.** Its token carries no `as_rid` claim, so the KMS sends OPA an empty `user_domain`, and `same_domain` in `kms.rego` requires both the user domain and the object domain to be non-empty and equal. Such a user, like an object created without a domain, matches no role rule: only the owner of the key and a `SuperAdmin` are allowed. The realm makes the `domain` attribute mandatory when an administrator creates a user; give a `domain` attribute to every user you add to the realm file as well.
 - **Demo security posture.** The public client `kms-demo` uses the password grant, Keycloak runs with its embedded development database and the certificates come from the public test CA. A production deployment uses the authorization code flow, a production database and its own PKI.
 

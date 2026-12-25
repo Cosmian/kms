@@ -1,6 +1,6 @@
 ---
 name: react-ant-patterns
-description: 'React 19 + Ant Design 5 + Tailwind 4 + Vite 7 patterns for the KMS Web UI: WASM integration, FIPS guards, data-testid placement, Playwright companion. Use as a reference for UI development patterns.'
+description: 'React 19 + Ant Design 5 + Tailwind 4 + Vite 7 patterns for the KMS Web UI: WASM integration, FIPS guards, data-testid placement, Playwright companion. Use when writing or reviewing Web UI code under ui/src/.'
 ---
 
 # React + Ant Design Patterns for the KMS UI
@@ -8,6 +8,8 @@ description: 'React 19 + Ant Design 5 + Tailwind 4 + Vite 7 patterns for the KMS
 > **For authoritative UI coding conventions, see [`.github/instructions/typescript-ui.instructions.md`](../../instructions/typescript-ui.instructions.md)** — stack, FIPS guards, TypeScript strictness, WASM integration, testing attributes, and actions structure.
 
 This page documents KMS-specific UI patterns not covered in the instruction file.
+
+- Before generating code, verify no existing workspace code or open-source library already implements it (AGENTS.md §4 Reuse before writing).
 
 ## Ant Design Select Portal Rendering (Playwright Note)
 
@@ -30,47 +32,7 @@ Use the helpers in `ui/tests/e2e/helpers.ts` to interact with portal-rendered dr
 
 ## Error Handling and User Feedback
 
-```tsx
-import { message, Alert } from 'antd'
-import { useTranslation } from 'react-i18next'
-
-// For transient feedback (toast)
-const { t } = useTranslation('actions')
-const [messageApi, contextHolder] = message.useMessage()
-
-const handleSubmit = async () => {
-  try {
-    const result = await callKmsOperation(/* ... */)
-    messageApi.success(t('<feature>.success'))
-    // Store the UID for display
-    setCreatedKeyUid(result.uniqueIdentifier)
-  } catch (error) {
-    // Show user-friendly error — never expose internal server details
-    const userMessage = parseKmsError(error) ?? t('<feature>.error')
-    messageApi.error(userMessage)
-  }
-}
-
-// For persistent error display
-{error && (
-  <Alert
-    data-testid="operation-error-alert"
-    type="error"
-    message={error}
-    showIcon
-  />
-)}
-
-// For success result display
-{createdKeyUid && (
-  <Alert
-    data-testid="created-key-uid"
-    type="success"
-    message={`Key created: ${createdKeyUid}`}
-    showIcon
-  />
-)}
-```
+Action forms run requests through `execute` from `useActionState()` (`ui/src/hooks/useActionState`) and show the outcome with `<ActionResponse>` (`ui/src/components/common/ActionResponse`); the callback returns a `t(...)` success string and lets errors propagate. Template: `ui/src/actions/Keys/SymKeysCreate.tsx`.
 
 All user-facing strings come from `t()` — see `i18n.instructions.md`.
 
