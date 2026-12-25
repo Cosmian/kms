@@ -115,6 +115,10 @@ pub(crate) async fn certify_for_owner(
         crate::core::operations::attributes::policy::check_attributes_rotate_name_type(
             "Certify", attrs,
         )?;
+        crate::core::operations::attributes::policy::check_generation_attributes(
+            kms.vendor_id(),
+            attrs,
+        )?;
     }
 
     // To generate the certificate, we really want to compose the following functions
