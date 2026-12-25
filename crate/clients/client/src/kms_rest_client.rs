@@ -999,6 +999,17 @@ impl KmsClient {
         self.get_bytes("/support/bundle", None::<&()>).await
     }
 
+    /// Reload the HSM configuration of the server from its configuration sources, as `SIGHUP`
+    /// does. Requires an active Crypto Officer.
+    ///
+    /// Returns what changed: the `added` and `removed` HSM instance prefixes, the `changed`
+    /// instances, and the `pin_not_verified` slots by prefix (never a PIN).
+    pub async fn hsm_reload(&self) -> Result<serde_json::Value, KmsClientError> {
+        // the server requires a JSON body (CSRF protection), even an empty one
+        self.post_no_ttlv("/hsm/reload", Some(&serde_json::json!({})))
+            .await
+    }
+
     /// This operation requests `google_cse` status of the server
     pub async fn google_cse_status(&self) -> Result<StatusResponse, KmsClientError> {
         self.get_no_ttlv("/google_cse/status", None::<&()>).await

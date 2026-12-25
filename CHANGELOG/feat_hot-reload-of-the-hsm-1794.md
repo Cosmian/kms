@@ -8,6 +8,9 @@
 ### API
 - Add `POST /hsm/reload` (active Crypto Officer only, empty JSON body): reloads the HSM configuration and answers the added, removed and changed HSM instances
 
+### CLI
+- Add `ckms server hsm-reload`: reloads the HSM configuration of the server (Crypto Officer) and prints the changes
+
 ## Bug Fixes
 
 ### Config
