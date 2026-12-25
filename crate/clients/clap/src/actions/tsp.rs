@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
-use cosmian_kms_client::KmsClient;
+use cosmian_kms_client::{KmsClient, write_bytes_to_file};
 use cosmian_kms_crypto::{crypto::KmsRng, openssl::tsa};
 use openssl::x509::X509;
 
@@ -71,8 +71,7 @@ impl TimestampAction {
         // Refuse a response that was rejected or does not answer this request (status,
         // imprint, nonce) before saving it.
         tsa::token_from_response(&response, &request)?;
-        std::fs::write(&self.out, &response)
-            .map_err(|e| KmsCliError::Default(format!("{}: {e}", self.out.display())))?;
+        write_bytes_to_file(&response, &self.out)?;
         console::Stdout::new(&format!(
             "Time-stamp response saved to {}. Check it with `ckms tsp verify`.",
             self.out.display()

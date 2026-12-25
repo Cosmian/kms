@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Parser, Subcommand};
-use cosmian_kms_client::KmsClient;
+use cosmian_kms_client::{KmsClient, write_bytes_to_file};
 use serde_json::{Value, json};
 
 use crate::{
@@ -49,8 +49,7 @@ fn read(path: &Path) -> KmsCliResult<Vec<u8>> {
 }
 
 fn write(path: &Path, bytes: &[u8]) -> KmsCliResult<()> {
-    std::fs::write(path, bytes)
-        .map_err(|e| KmsCliError::Default(format!("{}: {e}", path.display())))
+    Ok(write_bytes_to_file(bytes, &path)?)
 }
 
 /// POST `body` to `/v1/cms/<operation>` and return the JSON answer.
