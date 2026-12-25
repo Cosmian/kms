@@ -108,9 +108,11 @@ Possible values:  `"true", "false"`
 
 **`tsp`** [[34]](#34-ckms-tsp)  Time-stamp data with the KMS Timestamping Authority (RFC 3161), or verify a time-stamp
 
-**`markdown`** [[35]](#35-ckms-markdown)  Regenerate the CLI documentation in Markdown format
+**`cms`** [[35]](#35-ckms-cms)  Sign and verify CMS `SignedData`, envelope and open CMS `EnvelopedData` (RFC 5652)
 
-**`configure`** [[36]](#36-ckms-configure)  Configure the KMS CLI (create ckms.toml)
+**`markdown`** [[36]](#36-ckms-markdown)  Regenerate the CLI documentation in Markdown format
+
+**`configure`** [[37]](#37-ckms-configure)  Configure the KMS CLI (create ckms.toml)
 
 ---
 
@@ -6603,7 +6605,103 @@ Verify a time-stamp response against a file and the TSA CA certificate(s)
 
 ---
 
-## 35 ckms markdown
+## 35 ckms cms
+
+Sign and verify CMS `SignedData`, envelope and open CMS `EnvelopedData` (RFC 5652)
+
+### Usage
+`ckms cms <subcommand>`
+
+### Subcommands
+
+**`sign`** [[35.1]](#351-ckms-cms-sign)  Sign a file with a KMS private key and save the DER `SignedData`
+
+**`verify`** [[35.2]](#352-ckms-cms-verify)  Verify a `SignedData` against a trusted CA certificate of the KMS
+
+**`envelope`** [[35.3]](#353-ckms-cms-envelope)  Encrypt a file for certificates of the KMS and save the DER `EnvelopedData`
+
+**`open`** [[35.4]](#354-ckms-cms-open)  Open an `EnvelopedData` with a KMS RSA private key and save the content
+
+---
+
+## 35.1 ckms cms sign
+
+Sign a file with a KMS private key and save the DER `SignedData`
+
+### Usage
+`ckms cms sign [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the signing private key; its certificate is embedded
+
+`--in [-i] <FILE>` The file to sign
+
+`--out [-o] <FILE>` The file to write the DER `SignedData` to (e.g. `document.pdf.p7s`)
+
+`--detached <DETACHED>` Do not embed the content in the `SignedData`: it must then be supplied to verify
+
+Possible values:  `"true", "false"` [default: `"false"`]
+
+`--hash-algorithm <ALGORITHM>` The digest: `SHA-256` (default), `SHA-384` or `SHA-512`
+
+
+
+---
+
+## 35.2 ckms cms verify
+
+Verify a `SignedData` against a trusted CA certificate of the KMS
+
+### Usage
+`ckms cms verify [options]`
+### Arguments
+`--cms <FILE>` The DER `SignedData` to verify
+
+`--in [-i] <FILE>` The signed content; required for a detached signature
+
+`--ca-certificate-id <CERTIFICATE_ID>` The unique identifier of the trusted CA certificate (a root, or an intermediate CA) in the KMS. The signer certificate chain is checked against it; revocation is not checked
+
+
+
+---
+
+## 35.3 ckms cms envelope
+
+Encrypt a file for certificates of the KMS and save the DER `EnvelopedData`
+
+### Usage
+`ckms cms envelope [options]`
+### Arguments
+`--recipient-cert-id <CERTIFICATE_ID>` The unique identifier of a recipient certificate (repeat for several recipients)
+
+`--in [-i] <FILE>` The file to encrypt
+
+`--out [-o] <FILE>` The file to write the DER `EnvelopedData` to (e.g. `secret.p7m`)
+
+`--content-encryption-algorithm <ALGORITHM>` The content encryption algorithm: `AES-256-CBC` (default), `AES-192-CBC` or `AES-128-CBC`
+
+
+
+---
+
+## 35.4 ckms cms open
+
+Open an `EnvelopedData` with a KMS RSA private key and save the content
+
+### Usage
+`ckms cms open [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the recipient RSA private key
+
+`--in [-i] <FILE>` The DER `EnvelopedData` to open
+
+`--out [-o] <FILE>` The file to write the decrypted content to
+
+
+
+
+---
+
+## 36 ckms markdown
 
 Regenerate the CLI documentation in Markdown format
 
@@ -6617,7 +6715,7 @@ Regenerate the CLI documentation in Markdown format
 
 ---
 
-## 36 ckms configure
+## 37 ckms configure
 
 Configure the KMS CLI (create ckms.toml)
 

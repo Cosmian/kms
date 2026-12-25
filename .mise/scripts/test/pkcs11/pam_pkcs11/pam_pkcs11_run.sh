@@ -4,6 +4,8 @@
 # Configures PAM for a smart-card style login (pam_pkcs11 -> libcosmian_pkcs11 -> KMS) and runs
 # `pamtester` against it. pamtester loads pam_pkcs11 and libcosmian_pkcs11 in its own process and
 # never forks: libcosmian_pkcs11 does not survive fork() (#1583).
+# pamtester runs under gdb: a crash prints the backtrace and exits 128+signal (139 for SIGSEGV, #1786);
+# otherwise the exit status is pamtester's.
 #
 # Usage: pam_pkcs11_run.sh setup <user>... | map <common-name> <user> | trust <name> <cert.pem> | auth <user> [faketime-offset]
 # Environment (set by test_pam_pkcs11.sh):
@@ -58,6 +60,22 @@ pam_pkcs11 {
 }
 CONF
     echo "auth required pam_pkcs11.so config_file=${pam_dir}/pam_pkcs11.conf" >"/etc/pam.d/${service}"
+    # Library symbols load only after a crash, so a normal run does not parse the debug build of
+    # libcosmian_pkcs11; ASLR stays on (as without gdb, and Docker's seccomp refuses personality()).
+    cat >"${pam_dir}/backtrace.gdb" <<'GDB'
+set auto-solib-add off
+set disable-randomization off
+set print thread-events off
+set pagination off
+run
+if !$_isvoid($_exitcode)
+  quit $_exitcode
+end
+sharedlibrary
+bt
+thread apply all bt
+quit 128 + $_siginfo.si_signo
+GDB
     ;;
   map)
     echo "/CN=$2/O=Cosmian -> $3" >>"${pam_dir}/subject_mapping"
@@ -68,7 +86,7 @@ CONF
     ;;
   auth)
     user="$2"
-    cmd=(pamtester -v "${service}" "${user}" authenticate)
+    cmd=(gdb -q -nx -batch -x "${pam_dir}/backtrace.gdb" --args pamtester -v "${service}" "${user}" authenticate)
     if [ -n "${3:-}" ]; then cmd=(faketime "$3" "${cmd[@]}"); fi
     # The module exposes the certificates tagged $PAM_TAG (it reads this tag from the variable of the GnuPG smartcard).
     CKMS_CONF="${WORK_DIR}/ckms-pam.toml" COSMIAN_PKCS11_GNUPG_KEY_TAG="${PAM_TAG}" COSMIAN_PKCS11_LOGGING_LEVEL=warn "${cmd[@]}"

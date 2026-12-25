@@ -270,6 +270,23 @@ graph LR
     end
 ```
 
+### certificates-cms
+
+CMS (RFC 5652) round trips through Certificates > CMS:
+
+```mermaid
+graph LR
+    A[Create RSA pair] --> B[Certify pubKey]
+    B --> C[Sign SHA-512 attached]
+    C --> D[Verify against cert]
+    B --> E[Sign detached]
+    E --> F[Verify with content]
+    E --> G[Other content: not valid]
+    B --> H[Envelope AES-128-CBC]
+    H --> I[Open with privKey]
+    H --> J[Open with another key: error]
+```
+
 ### certificates-csr
 
 ```mermaid

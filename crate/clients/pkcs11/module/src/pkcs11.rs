@@ -181,6 +181,22 @@ macro_rules! valid_slot {
     };
 }
 
+/// Borrows the `len` caller input bytes at `ptr`. A NULL pointer with a zero length is the empty
+/// message, so only a non-zero length requires a non-null pointer.
+///
+/// # Safety
+///
+/// When `len` is non-zero and `ptr` is non-null, `ptr` must point to `len` initialized bytes
+/// (at most `isize::MAX`) that stay readable and unmodified for `'a`.
+unsafe fn input_bytes<'a>(ptr: CK_BYTE_PTR, len: CK_ULONG, name: &str) -> ModuleResult<&'a [u8]> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    not_null!(ptr, name);
+    // SAFETY: `ptr` is non-null (checked above) and the caller guarantees `len` readable bytes.
+    Ok(unsafe { slice::from_raw_parts(ptr, usize::try_from(len)?) })
+}
+
 /// The `(iv, aad)` pair carried by an AES mechanism.
 type IvAndAad = (Option<Vec<u8>>, Option<Vec<u8>>);
 
@@ -1536,13 +1552,12 @@ cryptoki_fn!(
         crate::profiling::sign_scope(|| -> ModuleResult<()> {
             initialized!();
             valid_session!(hSession);
-            not_null!(pData, "C_Sign: pData");
             not_null!(pulSignatureLen, "C_Sign: pulSignatureLen");
             sessions::session(hSession, |session| -> ModuleResult<()> {
-                // SAFETY: `pData` is non-null (checked above) and the PKCS#11 caller guarantees
-                // `ulDataLen` readable bytes; `pulSignatureLen` is non-null and `session.sign`
-                // only writes to `pSignature` after checking `*pulSignatureLen` capacity.
-                let data = unsafe { slice::from_raw_parts(pData, usize::try_from(ulDataLen)?) };
+                // SAFETY: the PKCS#11 caller guarantees `ulDataLen` readable bytes at `pData`.
+                let data = unsafe { input_bytes(pData, ulDataLen, "C_Sign: pData") }?;
+                // SAFETY: `pulSignatureLen` is non-null (checked above) and `session.sign` only
+                // writes to `pSignature` after checking `*pulSignatureLen` capacity.
                 unsafe { session.sign(Some(data), pSignature, pulSignatureLen) }?;
                 Ok(())
             })
@@ -1554,11 +1569,10 @@ cryptoki_fn!(
     unsafe fn C_SignUpdate(hSession: CK_SESSION_HANDLE, pPart: CK_BYTE_PTR, ulPartLen: CK_ULONG) {
         initialized!();
         valid_session!(hSession);
-        not_null!(pPart, "C_SignUpdate: pPart");
         sessions::session(hSession, |session| -> ModuleResult<()> {
-            // SAFETY: `pPart` is non-null (checked above) and the caller guarantees
-            // `ulPartLen` readable bytes for the duration of the call.
-            let part = unsafe { slice::from_raw_parts(pPart, usize::try_from(ulPartLen)?) };
+            // SAFETY: the caller guarantees `ulPartLen` readable bytes at `pPart` for the
+            // duration of the call.
+            let part = unsafe { input_bytes(pPart, ulPartLen, "C_SignUpdate: pPart") }?;
             if let Some(mac_ctx) = session.mac_sign_ctx.as_mut() {
                 mac_ctx
                     .payload
@@ -1670,12 +1684,13 @@ cryptoki_fn!(
     ) {
         initialized!();
         valid_session!(hSession);
-        not_null!(pData, "C_Verify: pData");
         not_null!(pSignature, "C_Verify: pSignature");
         sessions::session(hSession, |session| -> ModuleResult<()> {
-            // SAFETY: `pData`/`pSignature` are non-null (checked above) and the caller guarantees
-            // `ulDataLen`/`ulSignatureLen` readable bytes for the duration of the call.
-            let data = unsafe { slice::from_raw_parts(pData, usize::try_from(ulDataLen)?) };
+            // SAFETY: the caller guarantees `ulDataLen` readable bytes at `pData` for the
+            // duration of the call.
+            let data = unsafe { input_bytes(pData, ulDataLen, "C_Verify: pData") }?;
+            // SAFETY: `pSignature` is non-null (checked above) and the caller guarantees
+            // `ulSignatureLen` readable bytes for the duration of the call.
             let signature =
                 unsafe { slice::from_raw_parts(pSignature, usize::try_from(ulSignatureLen)?) };
             session.verify(Some(data), signature)
@@ -1687,8 +1702,10 @@ cryptoki_fn!(
     unsafe fn C_VerifyUpdate(hSession: CK_SESSION_HANDLE, pPart: CK_BYTE_PTR, ulPartLen: CK_ULONG) {
         initialized!();
         valid_session!(hSession);
-        not_null!(pPart, "C_VerifyUpdate: pPart");
         sessions::session(hSession, |session| -> ModuleResult<()> {
+            // SAFETY: the caller guarantees `ulPartLen` readable bytes at `pPart` for the
+            // duration of the call.
+            let part = unsafe { input_bytes(pPart, ulPartLen, "C_VerifyUpdate: pPart") }?;
             let payload = if let Some(mac_ctx) = session.mac_verify_ctx.as_mut() {
                 &mut mac_ctx.payload
             } else if let Some(verify_ctx) = session.verify_ctx.as_mut() {
@@ -1696,13 +1713,7 @@ cryptoki_fn!(
             } else {
                 return Err(ModuleError::OperationNotInitialized(hSession));
             };
-            payload
-                .get_or_insert(vec![])
-                // SAFETY: `pPart` is non-null (checked above) and the caller guarantees
-                // `ulPartLen` readable bytes for the duration of the call.
-                .extend_from_slice(unsafe {
-                    slice::from_raw_parts(pPart, usize::try_from(ulPartLen)?)
-                });
+            payload.get_or_insert(vec![]).extend_from_slice(part);
             Ok(())
         })
     }

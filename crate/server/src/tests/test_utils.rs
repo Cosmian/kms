@@ -76,6 +76,8 @@ pub(crate) async fn test_kms_with_kek(
 
     let first = make_config();
     let sqlite_path = first.db.sqlite_path.clone();
+    // Boxed: the inner futures hold a whole `ClapConfig` and would push this one past
+    // `clippy::large_futures` at every caller.
     let kms = Box::pin(test_kms_with_config(first)).await?;
     let request = symmetric_key_create_request(
         VENDOR_ID_COSMIAN,

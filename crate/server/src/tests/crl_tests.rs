@@ -764,6 +764,58 @@ async fn test_crl_number_increases_across_instances_sharing_database() -> KResul
     Ok(())
 }
 
+/// Two KMS instances sharing one database generate a CRL for the same CA at the same time:
+/// the stored CRL is the one with the higher CRL Number, its number never decreases from one
+/// round to the next, and the CDP cache serves the stored CRL, never a lower one (RFC 5280
+/// §5.2.3, issue #1801).
+#[tokio::test]
+async fn test_concurrent_crl_generations_never_lower_stored_number() -> KResult<()> {
+    let conf_a = https_clap_config();
+    let sqlite_path = conf_a.db.sqlite_path.clone();
+    let kms_a = test_kms_with_config(conf_a).await?;
+    let mut conf_b = https_clap_config();
+    conf_b.db.sqlite_path = sqlite_path;
+    let kms_b = test_kms_with_config(conf_b).await?;
+
+    let owner = UserId::new("crl_owner");
+    let (ca, _) = certify(&kms_a, &owner, "Concurrent CRL CA", None, None, CA_EXT).await?;
+
+    let mut previous = 0;
+    for round in 0..10 {
+        let (der_a, der_b) = tokio::join!(
+            generate_crl_der(&kms_a, &owner, &ca),
+            generate_crl_der(&kms_b, &owner, &ca)
+        );
+        let (n_a, n_b) = (crl_number(&der_a), crl_number(&der_b));
+        let (stored_der, _) = kms_a
+            .database
+            .get_crl(&ca)
+            .await?
+            .expect("a CRL must be stored");
+        let stored = crl_number(&stored_der);
+        assert_eq!(
+            stored,
+            n_a.max(n_b),
+            "round {round}: the stored CRL Number must be the higher of {n_a} and {n_b}"
+        );
+        assert!(
+            stored >= previous,
+            "round {round}: the stored CRL Number {stored} went below {previous}"
+        );
+        previous = stored;
+        for kms in [&kms_a, &kms_b] {
+            let (cached, _, _) = get_cached_crl(&ca, kms)
+                .await
+                .expect("the CDP must serve a CRL");
+            assert_eq!(
+                cached, stored_der,
+                "round {round}: the CDP must serve the stored CRL (number {stored})"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// All RFC 5280 / KMIP reason code mappings.
 ///
 /// For every KMIP `RevocationReasonCode`, revoke a leaf cert and verify that:
