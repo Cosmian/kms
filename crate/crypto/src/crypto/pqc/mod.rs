@@ -1,4 +1,5 @@
 pub mod hybrid_kem;
+pub mod kem_dem;
 pub mod ml_dsa;
 pub mod ml_kem;
 pub mod slh_dsa;
@@ -50,11 +51,15 @@ pub fn pack_kem_encapsulation(
 }
 
 /// Inverse of [`pack_kem_encapsulation`]: returns `(shared secret, encapsulation)`.
+///
+/// The parse error is dropped: it quotes the input bytes, which may hold a shared secret.
 pub fn unpack_kem_encapsulation(data: &[u8]) -> Result<KemEncapsulation, CryptoError> {
-    KemEncapsulation::deserialize(data).map_err(|e| {
-        CryptoError::ConversionError(format!(
-            "the KEM response data is not a (shared secret, encapsulation) tuple: {e}"
-        ))
+    KemEncapsulation::deserialize(data).ok().ok_or_else(|| {
+        CryptoError::ConversionError(
+            "the KEM response data is not a (shared secret, encapsulation) tuple; is the key an \
+             ML-KEM or hybrid KEM public key?"
+                .to_owned(),
+        )
     })
 }
 
