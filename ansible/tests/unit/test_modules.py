@@ -237,9 +237,7 @@ class KmsModuleTests(unittest.TestCase):
             with self.assertRaises(ModuleExit) as result:
                 KMS_ROTATION_POLICY.run_module()
         self.assertTrue(result.exception.result['changed'])
-        self.assertEqual(
-            result.exception.result['policy']['RotateName'], 'service-key'
-        )
+        self.assertEqual(result.exception.result['policy']['RotateName'], 'service-key')
         self.assertEqual(request.call_count, 2)
         set_request = request.call_args_list[1].args[1]
         self.assertEqual(
