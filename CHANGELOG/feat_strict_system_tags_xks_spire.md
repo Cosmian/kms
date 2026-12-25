@@ -9,7 +9,7 @@
 ### Vault transit (SPIRE, auto-unseal)
 
 - Hardening: transit keys are created with the protected system tags `_vault_transit`, `_vault_transit:<name>` and, for `aes256-gcm96` versions, `_vault_transit_version:<N>`; the `vault_transit:<name>` and `vault_transit_version:<N>` tags are kept as aliases. Lookups prefer the protected tags and fall back to the aliases for keys created by KMS 5.31.0 or earlier, reading names and versions from the tag index ([#1544](https://github.com/Cosmian/kms/issues/1544)).
-- Two keys of the same owner matching one transit name (or one version) at the same trust level are refused with `500` (ambiguous) instead of selecting the lowest UID, and `POST /keys/{name}` refuses an empty name or a name longer than 240 bytes with `400` ([#1544](https://github.com/Cosmian/kms/issues/1544)).
+- Two keys of the same owner matching one transit name (or one version) at the same trust level are refused with `500` (ambiguous) instead of selecting the lowest UID, and `POST /keys/{name}` refuses a name longer than 240 bytes with `400` ([#1544](https://github.com/Cosmian/kms/issues/1544)).
 
 ## Documentation
 
