@@ -86,6 +86,11 @@ async fn test_list_expiring_filters_by_window_and_subject() -> CosmianResult<()>
 async fn test_list_expiring_rejects_invalid_paging() {
     let ctx = start_default_test_kms_server().await;
     let conf = owner_config(ctx);
-    list_expiring(&conf, &["--page-size", "0"]).unwrap_err();
-    list_expiring(&conf, &["--page", "0"]).unwrap_err();
+    for args in [["--page-size", "0"], ["--page", "0"]] {
+        let err = list_expiring(&conf, &args).unwrap_err();
+        assert!(
+            err.contains("page starts at 1 and page_size is between 1 and"),
+            "{args:?}: {err}"
+        );
+    }
 }
