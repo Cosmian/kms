@@ -903,6 +903,7 @@ Crate path: `crate/server`
 | `warn` | `CMC: cannot delete the public key {key_uid}: {e}` | `src/core/operations/cmc.rs` | `key_uid`, `e` | - |
 | `error` | `certify audit: the profile refusal event could not be queued` | `src/core/operations/certify/build_certificate.rs` | - | - |
 | `warn` | `` certify audit: `{user}` refused by the issuance profile `{}` of issuer {}: {reason} `` | `src/core/operations/certify/build_certificate.rs` | `user`, `reason` | - |
+| `info` | `CRL {crl_number} for issuer '{issuer_certificate_id}' not stored: the database holds a CRL with a CRL Number greater than or equal to it` | `src/core/operations/generate_crl.rs` | `crl_number`, `issuer_certificate_id` | - |
 
 ### `cosmian_kms_server_database`
 
