@@ -25,7 +25,7 @@
 //!   - `ed25519`     — Ed25519 (non-FIPS only)
 //!   - `ml-dsa-65`   — ML-DSA 65 (non-FIPS only)
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use actix_web::{
     HttpRequest, HttpResponse, delete, get, post, put,
@@ -364,8 +364,9 @@ fn transit_key_filter_for_tag(
 ///
 /// Ownership is required (`user_must_be_owner = true`): a key another user tagged and shared
 /// with `*` (or with this identity) must never be selected. Protected `_vault_transit:<name>`
-/// matches take precedence over legacy `vault_transit:<name>` keys. Multiple owned matches at
-/// the selected tier are rejected as ambiguous instead of silently picking one key.
+/// matches take precedence over legacy `vault_transit:<name>` keys. Several protected matches
+/// (concurrent creates of one name) resolve to the lowest UID, as KMS 5.31.0 did; several legacy
+/// matches are refused as ambiguous because the legacy tag is user-editable.
 pub(crate) async fn find_owned_transit_key(
     kms: &KMS,
     user: &UserId,
@@ -379,13 +380,7 @@ pub(crate) async fn find_owned_transit_key(
         .find(Some(&system_filter), None, user, true, kms.vendor_id())
         .await
         .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
-    if system_results.len() > 1 {
-        return Err(SpireApiError::InternalError(format!(
-            "ambiguous transit key '{name}': {} owned private keys match `{system_tag}`",
-            system_results.len()
-        )));
-    }
-    if let Some((uid, _state, attrs)) = system_results.into_iter().next() {
+    if let Some((uid, _state, attrs)) = system_results.into_iter().min_by(|a, b| a.0.cmp(&b.0)) {
         return Ok(Some((uid, attrs)));
     }
 
@@ -815,6 +810,10 @@ pub(crate) async fn list_transit_keys(
 }
 
 /// `DELETE /keys/{name}` — delete a transit key.
+///
+/// Destroys every private or symmetric key **owned by** the caller and tagged
+/// `_vault_transit:<name>` or `vault_transit:<name>` (public keys go by cascade), so no
+/// duplicate or legacy-only key resurfaces under the deleted name.
 #[delete("/keys/{name}")]
 pub(crate) async fn delete_transit_key(
     req: HttpRequest,
@@ -824,25 +823,24 @@ pub(crate) async fn delete_transit_key(
     let user = kms.get_user(&req);
     let name = name.into_inner();
 
-    // Owned keys only, failing closed on any ambiguous duplicate rather than bulk-deleting.
-    let asymmetric = find_owned_transit_key(&kms, &user, &name).await?;
-    let symmetric = find_owned_symmetric_versions(&kms, &user, &name).await?;
-
-    if asymmetric.is_some() && !symmetric.is_empty() {
-        return Err(SpireApiError::InternalError(format!(
-            "ambiguous transit key '{name}': matches both asymmetric and symmetric keys"
-        )));
+    let mut uids = BTreeSet::new();
+    for tag in [transit_system_tag_name(&name), transit_tag_name(&name)] {
+        for object_type in [ObjectType::PrivateKey, ObjectType::SymmetricKey] {
+            let filter =
+                transit_key_filter_for_tag(&kms, &tag, object_type).map_err(SpireApiError::from)?;
+            let found = kms
+                .database
+                .find(Some(&filter), None, &user, true, kms.vendor_id())
+                .await
+                .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+            uids.extend(found.into_iter().map(|(uid, _state, _attrs)| uid));
+        }
     }
-
-    let uids: Vec<String> = if let Some((uid, _attrs)) = asymmetric {
-        vec![uid]
-    } else if !symmetric.is_empty() {
-        symmetric.into_iter().map(|v| v.uid).collect()
-    } else {
+    if uids.is_empty() {
         return Err(SpireApiError::NotFound(format!(
             "transit key '{name}' not found"
         )));
-    };
+    }
 
     for uid in uids {
         let revoke_req = Revoke {
@@ -1569,7 +1567,7 @@ mod tests {
             "signature from legacy transit key must verify against its returned public key"
         );
 
-        // 3. Duplicate owned keys under the same name fail closed on lookup and DELETE.
+        // 3. Duplicate legacy-only keys fail closed on lookup; DELETE destroys both.
         let dup1 = kms
             .create_key_pair(transit_create_req_for("dup-ca")?, &user)
             .await?;
@@ -1580,7 +1578,7 @@ mod tests {
             super::find_owned_transit_key(&kms, &user, "dup-ca")
                 .await
                 .is_err(),
-            "duplicate owned keys must not silently select one"
+            "duplicate legacy keys must not silently select one"
         );
         let del_resp = actix_test::call_service(
             &app,
@@ -1589,25 +1587,64 @@ mod tests {
                 .to_request(),
         )
         .await;
-        assert_eq!(
-            del_resp.status().as_u16(),
-            500,
-            "DELETE on ambiguous name must refuse bulk deletion"
-        );
-        assert!(
-            kms.database
-                .retrieve_object(&dup1.private_key_unique_identifier.to_string())
-                .await?
-                .is_some(),
-            "first duplicate must survive refused DELETE"
-        );
-        assert!(
-            kms.database
-                .retrieve_object(&dup2.private_key_unique_identifier.to_string())
-                .await?
-                .is_some(),
-            "second duplicate must survive refused DELETE"
-        );
+        assert_eq!(del_resp.status().as_u16(), 204);
+        for dup in [&dup1, &dup2] {
+            assert!(
+                kms.database
+                    .retrieve_object(&dup.private_key_unique_identifier.to_string())
+                    .await?
+                    .is_none(),
+                "DELETE must destroy every legacy duplicate"
+            );
+        }
+
+        // 4. Duplicate protected keys resolve to the lowest UID; DELETE also removes a
+        //    legacy-only key of the same name so it cannot resurface.
+        let protected_tag = super::transit_system_tag_name("dup-protected");
+        let system_tags = [super::TRANSIT_SYSTEM_TAG, protected_tag.as_str()];
+        let mut protected_uids = Vec::new();
+        for _ in 0..2 {
+            let resp = kms
+                .create_key_pair_with_system_tags(
+                    transit_create_req_for("dup-protected")?,
+                    &user,
+                    &system_tags,
+                )
+                .await?;
+            protected_uids.push(resp.private_key_unique_identifier.to_string());
+        }
+        let legacy_only = kms
+            .create_key_pair(transit_create_req_for("dup-protected")?, &user)
+            .await?
+            .private_key_unique_identifier
+            .to_string();
+        let (resolved, _) = super::find_owned_transit_key(&kms, &user, "dup-protected")
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?
+            .expect("protected duplicates resolve to one key");
+        assert_eq!(Some(&resolved), protected_uids.iter().min());
+        let del_resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/dup-protected")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(del_resp.status().as_u16(), 204);
+        for uid in protected_uids.iter().chain([&legacy_only]) {
+            assert!(
+                kms.database.retrieve_object(uid).await?.is_none(),
+                "DELETE must destroy every key tagged with the name: {uid}"
+            );
+        }
+        let gone = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/dup-protected")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(gone.status().as_u16(), 404);
         Ok(())
     }
 }

@@ -238,7 +238,8 @@ pub async fn handle_google_cse_rsa_keypair(
 
 /// Idempotent startup reconciliation for AWS XKS keys.
 ///
-/// 1. For every AES-256 symmetric key that already carries a direct, non-empty grant to
+/// 1. For every AES-256 symmetric key owned by `default_username` (as `CreateKey` requires)
+///    that already carries a direct, non-empty grant to
 ///    [`AWS_XKS_SERVICE_USER`], ensures the protected [`AWS_XKS_SYSTEM_TAG`] (`_aws_xks`) is
 ///    present without modifying or broadening its existing grants (preserving any operator
 ///    revocations on restricted keys).
@@ -261,8 +262,8 @@ pub(crate) async fn migrate_aws_xks_key_access(kms_server: &Arc<KMS>) -> KResult
 
     let xks_service_user = UserId::from(AWS_XKS_SERVICE_USER);
 
-    // 1. Backfill `_aws_xks` on AES-256 symmetric keys that already hold a direct
-    //    `[aws-xks-service]` grant. Never alter ACLs or broaden partial grants.
+    // 1. Backfill `_aws_xks` on AES-256 symmetric keys owned by `default_username` that already
+    //    hold a direct `[aws-xks-service]` grant. Never alter ACLs or broaden partial grants.
     let granted_objects = kms_server
         .database
         .list_user_operations_granted(&xks_service_user)
@@ -293,7 +294,7 @@ pub(crate) async fn migrate_aws_xks_key_access(kms_server: &Arc<KMS>) -> KResult
                 continue;
             }
         };
-        if !is_aes_256_symmetric_key(&owm) {
+        if owm.owner() != default_username || !is_aes_256_symmetric_key(&owm) {
             continue;
         }
         match stamp_aws_xks_tag(kms_server, &uid).await {

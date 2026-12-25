@@ -229,8 +229,9 @@ fn aes_gcm_parameters() -> CryptographicParameters {
 /// and legacy (KMS 5.31.0 or earlier) `vault_transit:<name>` keys are discovered so every
 /// pre-existing version stays pinned to its original UID across rotations. Version numbers
 /// are read from the authoritative DB tag index (never `attributes.vendor_attributes`). Protected
-/// version tags take precedence over legacy-only collisions, and duplicate UIDs claiming
-/// the same version at the same trust tier fail closed as ambiguous.
+/// version tags take precedence over legacy-only collisions. Several protected keys claiming one
+/// version (concurrent rotations) resolve to the lowest UID; several legacy-only keys claiming
+/// one version fail closed as ambiguous because the legacy tags are user-editable.
 pub(crate) async fn find_owned_symmetric_versions(
     kms: &KMS,
     user: &UserId,
@@ -261,7 +262,7 @@ pub(crate) async fn find_owned_symmetric_versions(
     }
 
     // Track `(is_protected, SymmetricKeyVersion)` per version number so protected
-    // versions win over legacy-only collisions while same-tier duplicates fail closed.
+    // versions win over legacy-only collisions while legacy duplicates fail closed.
     let mut by_version: HashMap<u32, (bool, SymmetricKeyVersion)> = HashMap::new();
     for (uid, attributes) in candidates {
         let tags = kms
@@ -300,10 +301,15 @@ pub(crate) async fn find_owned_symmetric_versions(
                 by_version.insert(version, (true, entry));
             }
             Some((existing_protected, _)) if !is_protected && *existing_protected => {}
+            Some((_, existing)) if is_protected => {
+                if entry.uid < existing.uid {
+                    by_version.insert(version, (true, entry));
+                }
+            }
             Some(_) => {
                 return Err(SpireApiError::InternalError(format!(
-                    "ambiguous transit key '{name}': multiple owned symmetric keys match version \
-                     {version}"
+                    "ambiguous transit key '{name}': multiple owned legacy symmetric keys match \
+                     version {version}"
                 )));
             }
         }
@@ -1270,6 +1276,24 @@ mod tests {
             .await
             .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
         assert_eq!(after_collision[2].uid, versions[2].uid);
+
+        // A second protected v3 (concurrent rotations) resolves to the lowest UID.
+        super::create_symmetric_version(&kms, &user, "unseal", 3)
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+        let v3_uids = kms
+            .database
+            .list_uids_for_tags(&std::collections::HashSet::from([
+                "_vault_transit:unseal".to_owned(),
+                "_vault_transit_version:3".to_owned(),
+            ]))
+            .await?;
+        assert_eq!(v3_uids.len(), 2);
+        let after_dup = find_owned_symmetric_versions(&kms, &user, "unseal")
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+        assert_eq!(after_dup.len(), 3);
+        assert_eq!(Some(&after_dup[2].uid), v3_uids.iter().min());
 
         // Two legacy-only keys claiming version 1 fail closed as ambiguous.
         kms.create(seed_legacy(1)?, &user).await?;

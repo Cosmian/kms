@@ -32,8 +32,9 @@ Two consequences follow from the grant-based model:
 Keys created by `CreateKey` receive both the protected `_aws_xks` system tag and the
 unprivileged `aws-xks` discovery alias (kept for compatibility with existing `Locate`
 scripts). On startup, `migrate_aws_xks_key_access` (in `start_kms_server.rs`) backfills
-`_aws_xks` onto AES-256 symmetric keys that already hold a direct `[aws-xks-service]` grant
-without modifying or broadening their grants, and logs any un-granted `aws-xks`-tagged
+`_aws_xks` onto AES-256 symmetric keys owned by `default_username` that already hold a direct
+`[aws-xks-service]` grant without modifying or broadening their grants, and logs any
+un-granted `aws-xks`-tagged
 objects for explicit operator confirmation rather than modifying ACLs from a mutable user
 tag.
 

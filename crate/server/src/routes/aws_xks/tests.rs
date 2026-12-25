@@ -538,6 +538,7 @@ async fn startup_reconcile_backfills_system_tag_without_auto_granting_mutable_ta
     let kms = test_kms().await?;
     let xks_service_user = UserId::from(AWS_XKS_SERVICE_USER);
     let previous_default_user = UserId::from("legacy-admin@acme.com");
+    let owner = UserId::from(kms.params.default_username.as_str());
 
     let unconfirmed_id = "legacy-xks-unconfirmed";
     let mut attributes = Attributes {
@@ -564,7 +565,7 @@ async fn startup_reconcile_backfills_system_tag_without_auto_granting_mutable_ta
     .await?;
 
     // 2. An already-granted legacy key (direct restricted grant: Encrypt + GetAttributes only,
-    //    no Decrypt, owned by a previous default user, lacking `_aws_xks`) keeps its exact
+    //    no Decrypt, owned by `default_username`, lacking `_aws_xks`) keeps its exact
     //    restricted grant and receives `_aws_xks` on reconcile without broadening its ACL.
     let granted_id = "legacy-xks-granted-restricted";
     let mut granted_attrs = Attributes {
@@ -586,7 +587,7 @@ async fn startup_reconcile_backfills_system_tag_without_auto_granting_mutable_ta
             attributes: granted_attrs,
             protection_storage_masks: None,
         },
-        &previous_default_user,
+        &owner,
     )
     .await?;
     kms.grant_access(
@@ -595,9 +596,14 @@ async fn startup_reconcile_backfills_system_tag_without_auto_granting_mutable_ta
             user_id: AWS_XKS_SERVICE_USER.to_owned(),
             operation_types: vec![KmipOperation::Encrypt, KmipOperation::GetAttributes],
         },
-        &previous_default_user,
+        &owner,
     )
     .await?;
+
+    // 3. A granted AES-256 key owned by another user (here a previous default user) is not
+    //    an XKS key `CreateKey` would accept, so it never receives the protected tag.
+    let foreign_id = "granted-foreign-owner";
+    create_granted_aes_key(&kms, foreign_id, 256, &previous_default_user).await?;
 
     // Encrypt before reconcile to verify same UID + ciphertext continuity after reconcile.
     let enc = encrypt_inner(
@@ -622,6 +628,13 @@ async fn startup_reconcile_backfills_system_tag_without_auto_granting_mutable_ta
     assert!(
         !kms.database
             .retrieve_tags(unconfirmed_id)
+            .await?
+            .contains("_aws_xks")
+    );
+
+    assert!(
+        !kms.database
+            .retrieve_tags(foreign_id)
             .await?
             .contains("_aws_xks")
     );
@@ -658,7 +671,7 @@ async fn startup_reconcile_backfills_system_tag_without_auto_granting_mutable_ta
             user_id: AWS_XKS_SERVICE_USER.to_owned(),
             operation_types: vec![KmipOperation::Decrypt],
         },
-        &previous_default_user,
+        &owner,
     )
     .await?;
     let dec = decrypt_inner(

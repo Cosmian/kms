@@ -81,8 +81,13 @@ The HSM is responsible for storing the Master keys and securing the Eviden KMS k
    The `awsPrincipalArn` sent by AWS KMS is recorded in the KMS logs for auditing only and
    is never used as an authorization gate.
 
-   Keys created by an earlier KMS version are updated automatically when the server starts,
-   so no manual action is required when upgrading.
+   At every start, the server adds `_aws_xks` to the keys created by an earlier KMS version
+   that are AES-256 keys owned by `default_username` and already granted to
+   `[aws-xks-service]`; their grants are not changed. It never grants access from the
+   user-editable `aws-xks` tag: when upgrading from KMS 5.27.0 or earlier, read the startup
+   warning `AWS XKS: found N object(s) with mutable legacy tag` and grant each genuine XKS key
+   as its owner with
+   `ckms access-rights grant '[aws-xks-service]' -i <uid> encrypt decrypt get_attributes`.
 
 ## Monitoring and lifecycle management
 
