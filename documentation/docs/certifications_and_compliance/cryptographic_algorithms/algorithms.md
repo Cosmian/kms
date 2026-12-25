@@ -315,7 +315,8 @@ candidate from the NIST PQC competition.
 | ML-KEM-768  | NIST L3        | ~192 bits            |
 | ML-KEM-1024 | NIST L5        | ~256 bits            |
 
-Key generation, encapsulation, and decapsulation are exposed via the KMS CLI under `ckms pqc ml-kem`.
+Key generation, encapsulation, and decapsulation are exposed via the KMS CLI under `ckms pqc keys create`,
+`ckms pqc encapsulate` and `ckms pqc decapsulate`.
 
 #### OpenSSL Hybrid KEM
 
@@ -328,8 +329,26 @@ exchange with ML-KEM, following the
 | X25519MLKEM768 | X25519              | ML-KEM-768             | ~192 bits            |
 | X448MLKEM1024  | X448                | ML-KEM-1024            | ~256 bits            |
 
-Key generation, encapsulation, and decapsulation for these hybrid variants are also exposed via
-`ckms pqc ml-kem`.
+Key generation, encapsulation, and decapsulation for these hybrid variants use the same commands.
+
+#### PQC KEM-DEM file encryption (`ckms pqc encrypt`)
+
+`ckms pqc encrypt` / `ckms pqc decrypt` and the Web UI pages **PQC → Encrypt / Decrypt** encrypt data
+under any KEM key above (ML-KEM, `X25519MLKEM768`; `X448MLKEM1024` and ConfigurableKEM in non-FIPS builds
+only). The KMS performs the KEM encapsulation (FIPS 203 for ML-KEM) or decapsulation; the client then:
+
+- derives a 256-bit key with HKDF-SHA256 ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869),
+  [NIST SP 800-56C Rev. 2](https://csrc.nist.gov/pubs/sp/800/56/c/r2/final) two-step derivation) from the
+  shared secret, without salt, with info `Cosmian KMS PQC KEM-DEM v1`;
+- encrypts with AES-256-GCM ([NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final)), 96-bit
+  nonce, 128-bit tag, the header below as additional authenticated data.
+
+File layout (version 1):
+`0x01 ‖ LEB128(len(encapsulation)) ‖ encapsulation ‖ nonce (12 bytes) ‖ ciphertext ‖ tag (16 bytes)`.
+
+`ckms` runs HKDF and AES-GCM in OpenSSL, which also generates the nonce (a caller-chosen nonce is refused in
+FIPS builds). The Web UI runs them in the browser's WebCrypto API, outside the KMS FIPS module. Both produce
+the same format.
 
 #### ML-DSA — Lattice-Based Digital Signature (NIST FIPS 204)
 
@@ -344,7 +363,8 @@ candidate.
 | ML-DSA-65 | NIST L3        | ~192 bits            |
 | ML-DSA-87 | NIST L5        | ~256 bits            |
 
-Key generation, signing, and verification are exposed via the KMS CLI under `ckms pqc ml-dsa`.
+Key generation, signing, and verification are exposed via the KMS CLI under `ckms pqc keys create`,
+`ckms pqc sign` and `ckms pqc sign-verify`.
 
 #### SLH-DSA — Hash-Based Digital Signature (NIST FIPS 205)
 
@@ -374,7 +394,8 @@ Variants follow the naming convention `SLH-DSA-<hash>-<level><speed>` where:
 | SLH-DSA-SHAKE-256s | SHAKE | ~256 bit | Small          | Slow          |
 | SLH-DSA-SHAKE-256f | SHAKE | ~256 bit | Large          | Fast          |
 
-Key generation, signing, and verification are exposed via the KMS CLI under `ckms pqc slh-dsa`.
+Key generation, signing, and verification are exposed via the KMS CLI under `ckms pqc keys create`,
+`ckms pqc sign` and `ckms pqc sign-verify`.
 
 ## Signature schemes
 

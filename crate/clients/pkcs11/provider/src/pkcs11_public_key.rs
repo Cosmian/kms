@@ -7,12 +7,12 @@ use cosmian_pkcs11_module::{
 };
 use openssl::{
     bn::BigNumContext,
-    ec::{EcGroup, EcKey, EcPoint},
+    ec::{EcGroup, EcPoint, PointConversionForm},
     hash::{MessageDigest, hash},
-    nid::Nid,
     pkey::Public,
     rsa::Rsa,
 };
+use pkcs11_sys::CKK_EC;
 use x509_cert::{
     der::Decode,
     spki::{ObjectIdentifier, SubjectPublicKeyInfoOwned},
@@ -151,26 +151,31 @@ impl PublicKey for Pkcs11PublicKey {
         }
     }
 
-    fn ec_p256_public_key(&self) -> ModuleResult<EcKey<Public>> {
-        if self.algorithm == KeyAlgorithm::EccP256 {
-            // der_bytes stores the raw SEC1 point bytes (04 || x || y) from SPKI's BIT STRING;
-            // OpenSSL rejects points that are not on the curve.
-            let parse = || -> Result<EcKey<Public>, openssl::error::ErrorStack> {
-                let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
-                let mut ctx = BigNumContext::new()?;
-                let point = EcPoint::from_bytes(&group, &self.der_bytes, &mut ctx)?;
-                EcKey::from_public_key(&group, &point)
-            };
-            parse().map_err(|e| {
-                error!("Failed to parse EC P256 public key: {:?}", e);
-                ModuleError::Cryptography(format!("Failed to parse EC P256 public key: {e}"))
-            })
-        } else {
-            error!("Public key is not an EC P256 key");
-            Err(ModuleError::Cryptography(
-                "Public key is not an EC P256 key".to_owned(),
-            ))
+    fn ec_point(&self) -> ModuleResult<Vec<u8>> {
+        if self.algorithm.to_ck_key_type() != CKK_EC {
+            return Err(ModuleError::Cryptography(format!(
+                "{:?} public key has no EC point",
+                self.algorithm
+            )));
         }
+        // der_bytes stores the raw SEC1 point bytes from SPKI's BIT STRING; OpenSSL rejects
+        // points that are not on the curve, and re-encodes a compressed point uncompressed.
+        let parse = || -> Result<Vec<u8>, openssl::error::ErrorStack> {
+            let group = EcGroup::from_curve_name(self.algorithm.nid())?;
+            let mut ctx = BigNumContext::new()?;
+            EcPoint::from_bytes(&group, &self.der_bytes, &mut ctx)?.to_bytes(
+                &group,
+                PointConversionForm::UNCOMPRESSED,
+                &mut ctx,
+            )
+        };
+        parse().map_err(|e| {
+            error!("Failed to parse {:?} public key: {:?}", self.algorithm, e);
+            ModuleError::Cryptography(format!(
+                "Failed to parse {:?} public key: {e}",
+                self.algorithm
+            ))
+        })
     }
 }
 
@@ -179,7 +184,7 @@ mod tests {
     use cosmian_pkcs11_module::traits::PublicKey;
     use openssl::{
         bn::BigNumContext,
-        ec::{EcGroup, EcKey, PointConversionForm},
+        ec::{EcGroup, EcKey, EcPoint, PointConversionForm},
         nid::Nid,
         pkey::PKey,
         rsa::Rsa,
@@ -191,6 +196,18 @@ mod tests {
     fn spki_of<T: openssl::pkey::HasPublic>(pkey: &PKey<T>) -> SubjectPublicKeyInfoOwned {
         SubjectPublicKeyInfoOwned::from_der(&pkey.public_key_to_der().expect("spki der"))
             .expect("parse spki")
+    }
+
+    /// A fresh key on `curve`: its SPKI and its uncompressed point.
+    fn ec_spki(curve: Nid) -> (SubjectPublicKeyInfoOwned, Vec<u8>) {
+        let group = EcGroup::from_curve_name(curve).expect("group");
+        let ec = EcKey::generate(&group).expect("ec key");
+        let mut ctx = BigNumContext::new().expect("bn ctx");
+        let uncompressed = ec
+            .public_key()
+            .to_bytes(&group, PointConversionForm::UNCOMPRESSED, &mut ctx)
+            .expect("source point");
+        (spki_of(&PKey::from_ec_key(ec).expect("pkey")), uncompressed)
     }
 
     #[test]
@@ -205,28 +222,55 @@ mod tests {
             rsa.e().to_vec()
         );
         assert_eq!(key.fingerprint().len(), 32);
-        key.ec_p256_public_key().unwrap_err();
+        key.ec_point().unwrap_err();
     }
 
     #[test]
-    fn p256_point_matches_source_key() {
+    fn ec_point_matches_source_key_on_every_weierstrass_curve() {
+        for (curve, len) in [
+            (Nid::X9_62_PRIME256V1, 65),
+            (Nid::SECP384R1, 97),
+            (Nid::SECP521R1, 133),
+            (Nid::SECP256K1, 65),
+        ] {
+            let (spki, expected) = ec_spki(curve);
+            let key = Pkcs11PublicKey::try_from_spki(&spki).expect("public key");
+            assert_eq!(key.ec_point().expect("point"), expected, "{curve:?}");
+            assert_eq!(expected.len(), len, "{curve:?}");
+            assert_eq!(key.fingerprint().len(), 32);
+            key.rsa_public_key().unwrap_err();
+        }
+    }
+
+    #[test]
+    fn compressed_ec_point_is_served_uncompressed() {
         let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).expect("group");
-        let ec = EcKey::generate(&group).expect("ec key");
-        let key =
-            Pkcs11PublicKey::try_from_spki(&spki_of(&PKey::from_ec_key(ec.clone()).expect("pkey")))
-                .expect("public key");
+        let (spki, expected) = ec_spki(Nid::X9_62_PRIME256V1);
+        let mut key = Pkcs11PublicKey::try_from_spki(&spki).expect("public key");
         let mut ctx = BigNumContext::new().expect("bn ctx");
-        let expected = ec
-            .public_key()
-            .to_bytes(&group, PointConversionForm::UNCOMPRESSED, &mut ctx)
-            .expect("source point");
-        let parsed = key.ec_p256_public_key().expect("p256 key");
-        let got = parsed
-            .public_key()
-            .to_bytes(&group, PointConversionForm::UNCOMPRESSED, &mut ctx)
-            .expect("parsed point");
-        assert_eq!(got, expected);
-        assert_eq!(key.fingerprint().len(), 32);
-        key.rsa_public_key().unwrap_err();
+        let compressed = EcPoint::from_bytes(&group, &expected, &mut ctx)
+            .and_then(|p| p.to_bytes(&group, PointConversionForm::COMPRESSED, &mut ctx))
+            .expect("compressed point");
+        assert_eq!(compressed.len(), 33);
+        key.der_bytes = zeroize::Zeroizing::new(compressed);
+        assert_eq!(key.ec_point().expect("point"), expected);
+    }
+
+    #[test]
+    fn ec_point_rejects_off_curve_point_and_non_weierstrass_keys() {
+        let (spki, mut point) = ec_spki(Nid::X9_62_PRIME256V1);
+        let mut key = Pkcs11PublicKey::try_from_spki(&spki).expect("public key");
+        // Flip the last bit of y: (x, y') is not on P-256.
+        if let Some(last) = point.last_mut() {
+            *last ^= 1;
+        }
+        key.der_bytes = zeroize::Zeroizing::new(point);
+        key.ec_point().unwrap_err();
+
+        let ed25519 = PKey::generate_ed25519().expect("ed25519");
+        Pkcs11PublicKey::try_from_spki(&spki_of(&ed25519))
+            .expect("public key")
+            .ec_point()
+            .unwrap_err();
     }
 }

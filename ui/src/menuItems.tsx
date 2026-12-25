@@ -182,6 +182,8 @@ const baseMenu: MenuItem[] = [
                     { key: "rotation-policy/pqc/get", label: "Get Policy" },
                 ],
             },
+            { key: "pqc/encrypt", label: "Encrypt" },
+            { key: "pqc/decrypt", label: "Decrypt" },
             { key: "pqc/encapsulate", label: "Encapsulate" },
             { key: "pqc/decapsulate", label: "Decapsulate" },
             { key: "pqc/sign", label: "Sign" },

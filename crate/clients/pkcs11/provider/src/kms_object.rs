@@ -1544,6 +1544,8 @@ pub(crate) async fn get_kms_object_attributes_async(
                 AttributeReference::Standard(Tag::ObjectType),
                 AttributeReference::Standard(Tag::CryptographicDomainParameters),
                 AttributeReference::Standard(Tag::CryptographicUsageMask),
+                // `PublicKeyLink` of a private key: the source of its `CKA_EC_POINT`.
+                AttributeReference::Standard(Tag::Link),
             ]),
         })
         .await?;
