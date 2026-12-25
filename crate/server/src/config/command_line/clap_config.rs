@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     config::{AzureEkmConfig, ProxyConfig, SocketServerConfig, TlsConfig},
-    core::operations::certify::template::CertTemplate,
+    core::{opa::redact_url_credentials, operations::certify::template::CertTemplate},
     error::KmsError,
     result::KResult,
     routes::aws_xks::AwsXksConfig,
@@ -834,11 +834,7 @@ impl fmt::Debug for ClapConfig {
         let x = x.field("keyset_warn_depth", &self.keyset_warn_depth);
         let x = x.field(
             "opa_url",
-            &self
-                .opa
-                .opa_url
-                .as_deref()
-                .map(crate::core::opa::redact_url_credentials),
+            &self.opa.opa_url.as_deref().map(redact_url_credentials),
         );
         let x = x.field("opa_mode", &self.opa.opa_mode);
         let x = if self.auth_verifier.is_enabled() {
@@ -1219,6 +1215,20 @@ mod tests {
         let conf = ClapConfig::default();
         let conf_str = toml::to_string_pretty(&conf).unwrap();
         debug!("Configuration TOML: {conf_str}");
+    }
+
+    /// The startup log prints `ClapConfig` with `{:?}`: credentials embedded in `--opa-url`
+    /// must not appear in it.
+    #[test]
+    fn test_debug_redacts_opa_url_credentials() {
+        let mut conf = ClapConfig::default();
+        conf.opa.opa_url = Some("https://kms:hunter2@opa.example.org:8181".to_owned());
+        let debug = format!("{conf:?}");
+        assert!(!debug.contains("hunter2"), "{debug}");
+        assert!(
+            debug.contains("https://***@opa.example.org:8181/"),
+            "{debug}"
+        );
     }
 
     #[test]

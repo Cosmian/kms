@@ -26,7 +26,7 @@ use crate::{
         },
     },
     core::{
-        opa::{OpaMode, OpaParams},
+        opa::{OpaMode, OpaParams, redact_url_credentials},
         operations::certify::template::CertTemplate,
     },
     error::KmsError,
@@ -1657,10 +1657,7 @@ impl fmt::Debug for ServerParams {
 
         if let Some(ref opa) = self.opa_params {
             debug_struct
-                .field(
-                    "opa_url",
-                    &crate::core::opa::redact_url_credentials(&opa.url),
-                )
+                .field("opa_url", &redact_url_credentials(&opa.url))
                 .field("opa_mode", &opa.mode);
         } else {
             debug_struct.field("opa_mode", &"disabled");
