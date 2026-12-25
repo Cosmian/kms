@@ -1,7 +1,10 @@
-use std::{fs::File, io::Write, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::Parser;
-use cosmian_kms_client::{KmsClient, create_private_file, kmip_2_1::requests::encrypt_request};
+use cosmian_kms_client::{
+    KmsClient, kmip_2_1::requests::encrypt_request, write_bytes_to_file,
+    write_private_bytes_to_file,
+};
 use cosmian_kms_crypto::crypto::pqc::unpack_kem_encapsulation;
 
 use crate::{
@@ -54,17 +57,10 @@ impl EncapsulateAction {
             .clone()
             .unwrap_or_else(|| PathBuf::from("output.enc"));
 
-        let mut buffer =
-            File::create(&output_file).with_context(|| "failed to write the encapsulation file")?;
-        buffer
-            .write_all(&ciphertext)
-            .with_context(|| "failed to write the encapsulation file")?;
+        write_bytes_to_file(&ciphertext, &output_file)?;
 
         let session_key_file = output_file.with_extension("key");
-        let mut key_buffer = create_private_file(&session_key_file)?;
-        key_buffer
-            .write_all(&shared_secret)
-            .with_context(|| "failed to write the shared secret file")?;
+        write_private_bytes_to_file(&shared_secret, &session_key_file)?;
 
         let stdout = format!(
             "The encapsulation is available at {}\nThe shared secret is available at {}",

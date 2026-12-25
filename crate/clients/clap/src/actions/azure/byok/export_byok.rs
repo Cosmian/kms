@@ -1,4 +1,4 @@
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 use base64::Engine;
 use clap::Parser;
@@ -9,7 +9,7 @@ use cosmian_kmip::{
         kmip_types::{CryptographicAlgorithm, CryptographicParameters, KeyFormatType, Tag},
     },
 };
-use cosmian_kms_client::{ExportObjectParams, KmsClient, export_object};
+use cosmian_kms_client::{ExportObjectParams, KmsClient, export_object, write_bytes_to_file};
 use serde_json::json;
 
 use crate::{
@@ -130,7 +130,7 @@ impl ExportByokAction {
             .byok_file
             .clone()
             .unwrap_or_else(|| PathBuf::from(format!("{}.byok", self.wrapped_key_id)));
-        fs::write(&byok_file, byok_value.to_string())?;
+        write_bytes_to_file(byok_value.to_string().as_bytes(), &byok_file)?;
 
         let stdout = console::Stdout::new(&format!(
             "The byok file was written to {} for key {}.",

@@ -6,7 +6,7 @@ use std::{
 
 use clap::Parser;
 use cosmian_kms_client::{
-    ExportObjectParams, KmsClient, create_private_file, export_object,
+    ExportObjectParams, KmsClient, OutputFile, export_object,
     kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_data_structures::{KeyValue, KeyWrappingData},
@@ -141,7 +141,7 @@ impl DecryptAction {
             .clone()
             .unwrap_or_else(|| self.input_file.clone().with_extension("plain"));
 
-        let mut output_file = create_private_file(&output_file_name)?;
+        let mut output_file = OutputFile::create_private(&output_file_name)?;
 
         if let Some(key_encryption_algorithm) = self.key_encryption_algorithm {
             self.client_side_decrypt_with_file(
@@ -181,6 +181,8 @@ impl DecryptAction {
                 .write_all(&plaintext)
                 .context("failed to write the plaintext  file")?;
         }
+        // Only now, after the tag check, does the plaintext replace a regular destination file.
+        output_file.commit()?;
 
         // Print the output file name to the console and return
         let stdout = format!(
@@ -239,7 +241,7 @@ impl DecryptAction {
         kms_rest_client: KmsClient,
         params: ClientSideDecryptParams<'_>,
         input_file_name: &Path,
-        output_file: &mut File,
+        output_file: &mut impl Write,
     ) -> KmsCliResult<()> {
         let ClientSideDecryptParams {
             key_id,
