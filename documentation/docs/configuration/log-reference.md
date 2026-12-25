@@ -906,17 +906,17 @@ Crate path: `crate/server`
 | `warn` | `` AWS XKS: found {} object(s) with mutable legacy tag `{AWS_XKS_LEGACY_TAG}` and no direct `{AWS_XKS_SERVICE_USER}` grant ({}); no ACLs were changed automatically. Verify provenance and grant `{AWS_XKS_SERVICE_USER}` explicitly if any UID is a genuine legacy XKS key. `` | `src/start_kms_server.rs` | `AWS_XKS_LEGACY_TAG`, `AWS_XKS_SERVICE_USER` | - |
 | `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (grant check failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
 | `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (object lookup failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
-| `warn` | `cannot listen to SIGHUP, the HSM configuration can only be reloaded with POST /hsm/reload: {e}` | `src/core/kms/hsm_reload.rs` | `e` | - |
-| `warn` | `HSM configuration reload refused ({}), the previous configuration is kept: {e}` | `src/core/kms/hsm_reload.rs` | `e` | - |
-| `warn` | `HSM configuration reload refused: its audit intent cannot be recorded` | `src/core/kms/hsm_reload.rs` | - | - |
-| `warn` | `HSM configuration reload: cannot load the configuration: {e}` | `src/core/kms/hsm_reload.rs` | `e` | - |
-| `warn` | `HSM configuration reload: failed to write its audit event` | `src/core/kms/hsm_reload.rs` | - | - |
-| `warn` | `HSM configuration reload: restoring HSM slots failed: {undo_error}` | `src/core/kms/hsm_reload.rs` | `undo_error` | - |
-| `warn` | `HSM configuration reload: restoring the previous configuration failed: {restore_error}` | `src/core/kms/hsm_reload.rs` | `restore_error` | - |
-| `warn` | `HSM instance '{}': the PIN of slot(s) {:?} could not be checked: another session keeps the token logged in` | `src/core/kms/hsm_reload.rs` | - | - |
+| `warn` | `cannot listen to SIGHUP, the HSM configuration can only be reloaded with POST /hsm/reload: {e}` | `src/core/kms/hsm_reload.rs` | `e`: signal registration error | Startup; `SIGHUP` then keeps its default action (terminate) |
+| `warn` | `HSM configuration reload refused ({}), the previous configuration is kept: {e}` | `src/core/kms/hsm_reload.rs` | `{}`: trigger (`sighup` or `api`); `e`: refusal reason | Never contains a PIN; nothing changed |
+| `warn` | `HSM configuration reload refused: its audit intent cannot be recorded` | `src/core/kms/hsm_reload.rs` | - | Fail-closed audit: the `SIGHUP` reload is not applied |
+| `warn` | `HSM configuration reload: cannot load the configuration: {e}` | `src/core/kms/hsm_reload.rs` | `e`: load or parse error, with its line, values redacted | The API answer only says the configuration cannot be loaded |
+| `warn` | `HSM configuration reload: failed to write its audit event` | `src/core/kms/hsm_reload.rs` | - | The reload result stands; check the audit backend |
+| `warn` | `HSM configuration reload: restoring HSM slots failed: {undo_error}` | `src/core/kms/hsm_reload.rs` | `undo_error`: HSM error while restoring the previous slots | Security: an HSM instance may run with a partial configuration; restart the KMS |
+| `warn` | `HSM configuration reload: restoring the previous configuration failed: {restore_error}` | `src/core/kms/hsm_reload.rs` | `restore_error`: error of the rollback after failed wrapping checks | Security: restart the KMS |
+| `warn` | `HSM instance '{}': the PIN of slot(s) {:?} could not be checked: another session keeps the token logged in` | `src/core/kms/hsm_reload.rs` | `{}`: HSM instance prefix; `{:?}`: slot ids | The reload is applied; check the PIN with an operation on the slot |
 | `info` | `` AWS XKS: backfilled `{AWS_XKS_SYSTEM_TAG}` on {stamped} existing key(s) already granted to `{AWS_XKS_SERVICE_USER}` `` | `src/start_kms_server.rs` | `AWS_XKS_SYSTEM_TAG`, `stamped`, `AWS_XKS_SERVICE_USER` | - |
-| `info` | `HSM configuration reloaded ({}): added {:?}, removed {:?}, changed {:?}; every other setting keeps its startup value` | `src/core/kms/hsm_reload.rs` | - | - |
-| `info` | `POST /hsm/reload {user}` | `src/routes/mod.rs` | `user` | - |
+| `info` | `HSM configuration reloaded ({}): added {:?}, removed {:?}, changed {:?}; every other setting keeps its startup value` | `src/core/kms/hsm_reload.rs` | `{}`: trigger; then the added, removed and changed HSM instance prefixes | Never contains a PIN |
+| `info` | `POST /hsm/reload {user}` | `src/routes/mod.rs` | `user`: authenticated caller | - |
 | `info` | `SIGHUP received: reloading the HSM configuration` | `src/core/kms/hsm_reload.rs` | - | - |
 
 ### `cosmian_kms_server_database`
