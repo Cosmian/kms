@@ -818,7 +818,8 @@ pub(crate) const fn is_destroyed(state: State) -> bool {
 }
 
 /// Rank of a transit key among duplicates, lowest first: an Active key serves every operation,
-/// a revoked (or pre-active) key still decrypts and verifies, a tombstone serves nothing.
+/// a revoked key still decrypts and verifies, a pre-active one ranks with it, a tombstone
+/// serves nothing.
 pub(crate) const fn state_rank(state: State) -> u8 {
     match state {
         State::Active => 0,
@@ -1783,9 +1784,65 @@ pub(crate) mod tests {
                 .await?
                 .is_none()
         );
+        let recreate = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::post()
+                .uri("/keys/dead")
+                .set_json(json!({"type": "ecdsa-p256"}))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(recreate.status().as_u16(), 200);
+        let (recreated, _) = super::find_owned_transit_key(&kms, &user, "dead")
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?
+            .expect("the name is created again");
+        assert_ne!(recreated, dead.private_key_unique_identifier.to_string());
 
-        // 6. DELETE never touches another owner's key, even one shared with `*` for Destroy.
+        // 5c. Same for a symmetric name whose only version is a tombstone.
+        super::super::transit_encryption::create_symmetric_version(&kms, &user, "dead-sym", 1)
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+        let dead_sym = super::super::transit_encryption::find_owned_symmetric_versions(
+            &kms, &user, "dead-sym",
+        )
+        .await
+        .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+        tombstone(
+            &kms,
+            &user,
+            super::UniqueIdentifier::TextString(dead_sym[0].uid.clone()),
+        )
+        .await?;
+        let resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/dead-sym")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status().as_u16(), 204);
+        assert!(
+            super::super::transit_encryption::find_owned_symmetric_versions(
+                &kms, &user, "dead-sym"
+            )
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?
+            .is_empty()
+        );
+
+        // 6. DELETE never touches another owner's key or tombstone, even one shared with `*`
+        //    for Destroy.
         let attacker = UserId::from("attacker");
+        let foreign_tomb = kms
+            .create_key_pair(transit_create_req_for("shared-del")?, &attacker)
+            .await?;
+        tombstone(
+            &kms,
+            &attacker,
+            foreign_tomb.private_key_unique_identifier.clone(),
+        )
+        .await?;
         let foreign = kms
             .create_key_pair(transit_create_req_for("shared-del")?, &attacker)
             .await?
@@ -1810,12 +1867,19 @@ pub(crate) mod tests {
         )
         .await;
         assert_eq!(resp.status().as_u16(), 404);
-        assert!(
-            kms.database
-                .retrieve_object(&foreign.to_string())
-                .await?
-                .is_some()
-        );
+        for uid in [
+            foreign,
+            foreign_tomb.private_key_unique_identifier,
+            foreign_tomb.public_key_unique_identifier,
+        ] {
+            assert!(
+                kms.database
+                    .retrieve_object(&uid.to_string())
+                    .await?
+                    .is_some(),
+                "DELETE must not touch another owner's {uid}"
+            );
+        }
 
         // 7. Among protected duplicates an Active key wins over a lower-UID revoked key, which
         //    wins over a lower-UID tombstone.

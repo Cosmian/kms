@@ -798,6 +798,39 @@ mod tests {
         call(kms, user, "PUT", &format!("/encrypt/{key}"), Some(body)).await
     }
 
+    /// Encrypt with one specific key UID and format the result as a `vault:v{version}:`
+    /// ciphertext, bypassing the version selection of the route.
+    async fn encrypt_with_uid(
+        kms: &KMS,
+        user: &UserId,
+        uid: &str,
+        version: u32,
+        plaintext: &[u8],
+    ) -> KResult<String> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_operations::Encrypt, kmip_types::UniqueIdentifier,
+        };
+        let enc = kms
+            .encrypt(
+                Encrypt {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+                    cryptographic_parameters: Some(super::aes_gcm_parameters()),
+                    data: Some(plaintext.to_vec().into()),
+                    ..Default::default()
+                },
+                user,
+            )
+            .await?;
+        let missing = |field: &str| crate::error::KmsError::ServerError(format!("no {field}"));
+        Ok(format_ciphertext(
+            version,
+            &enc.i_v_counter_nonce.ok_or_else(|| missing("nonce"))?,
+            &enc.data.ok_or_else(|| missing("ciphertext"))?,
+            &enc.authenticated_encryption_tag
+                .ok_or_else(|| missing("tag"))?,
+        ))
+    }
+
     async fn decrypt(kms: &Arc<KMS>, user: &str, key: &str, body: Value) -> (u16, Value) {
         call(kms, user, "PUT", &format!("/decrypt/{key}"), Some(body)).await
     }
@@ -1340,25 +1373,7 @@ mod tests {
         let mut v3_sorted: Vec<&String> = v3_uids.iter().collect();
         v3_sorted.sort();
         let (lowest_v3, highest_v3) = (v3_sorted[0].clone(), v3_sorted[1].clone());
-        let enc = kms
-            .encrypt(
-                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::Encrypt {
-                    unique_identifier: Some(
-                        cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier::TextString(highest_v3.clone()),
-                    ),
-                    cryptographic_parameters: Some(super::aes_gcm_parameters()),
-                    data: Some(b"seal-v3-loser".to_vec().into()),
-                    ..Default::default()
-                },
-                &user,
-            )
-            .await?;
-        let ct_loser = format_ciphertext(
-            3,
-            &enc.i_v_counter_nonce.expect("nonce"),
-            &enc.data.expect("ciphertext"),
-            &enc.authenticated_encryption_tag.expect("tag"),
-        );
+        let ct_loser = encrypt_with_uid(&kms, &user, &highest_v3, 3, b"seal-v3-loser").await?;
         let (dl, decl) = decrypt(
             &kms,
             "vault-unseal",
@@ -1420,6 +1435,7 @@ mod tests {
         } else {
             (highest_v3.clone(), third_v3)
         };
+        let ct_revoked = encrypt_with_uid(&kms, &user, &revoked_v3, 3, b"seal-v3-revoked").await?;
         super::super::transit::tests::revoke_key(
             &kms,
             &user,
@@ -1437,11 +1453,11 @@ mod tests {
             &kms,
             "vault-unseal",
             "unseal",
-            json!({"ciphertext": ct_loser}),
+            json!({"ciphertext": ct_revoked}),
         )
         .await;
         assert_eq!(dr, 200, "{decr}");
-        assert_eq!(decr["data"]["plaintext"], b64(b"seal-v3-loser"));
+        assert_eq!(decr["data"]["plaintext"], b64(b"seal-v3-revoked"));
         let (sl, enc_live) = encrypt(
             &kms,
             "vault-unseal",
