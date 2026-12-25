@@ -1,0 +1,51 @@
+name = "RSA-2048 RSASSA-PSS message verify honours Salt Length"
+description = "Signs data with RSASSA-PSS (SHA-256, salt length 32); SignatureVerify of Data is Valid with Salt Length 32 or none, Invalid with 20 or 0 (issue #1834)"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Sign"
+request = "step2_sign.json"
+assert_success = true
+
+[steps.capture]
+signature = "SignatureData"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step3_verify_salt_32.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Valid"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step4_verify_salt_20.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Invalid"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step5_verify_no_salt.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Valid"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step6_verify_salt_0.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Invalid"

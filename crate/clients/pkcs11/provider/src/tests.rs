@@ -37,7 +37,7 @@ use cosmian_pkcs11_module::{
     pkcs11::{
         C_CloseSession, C_Finalize, C_FindObjects, C_FindObjectsFinal, C_FindObjectsInit,
         C_GetAttributeValue, C_Initialize, C_Login, C_LoginUser, C_OpenSession,
-        C_SetAttributeValue, SLOT_ID,
+        C_SetAttributeValue, C_Sign, C_SignFinal, C_SignInit, C_VerifyFinal, C_VerifyInit, SLOT_ID,
     },
     test_decrypt, test_encrypt,
     traits::{
@@ -47,13 +47,14 @@ use cosmian_pkcs11_module::{
     },
 };
 use pkcs11_sys::{
-    CK_ATTRIBUTE, CK_FUNCTION_LIST, CK_INTERFACE, CK_INVALID_HANDLE, CK_OBJECT_CLASS,
-    CK_PROFILE_ID, CK_ULONG, CK_USER_TYPE, CK_UTF8CHAR, CK_VERSION, CKA_CLASS, CKA_LABEL,
-    CKA_PRIVATE, CKA_PROFILE_ID, CKA_UNIQUE_ID, CKF_SERIAL_SESSION, CKO_DATA, CKO_PROFILE,
-    CKP_AUTHENTICATION_TOKEN, CKP_BASELINE_PROVIDER, CKP_EXTENDED_PROVIDER,
-    CKP_PUBLIC_CERTIFICATES_TOKEN, CKR_ARGUMENTS_BAD, CKR_ATTRIBUTE_READ_ONLY,
-    CKR_BUFFER_TOO_SMALL, CKR_OK, CKR_OPERATION_NOT_INITIALIZED, CKR_USER_TYPE_INVALID,
-    CKU_CONTEXT_SPECIFIC, CKU_SO, CKU_USER, CRYPTOKI_VERSION_MAJOR, CRYPTOKI_VERSION_MINOR,
+    CK_ATTRIBUTE, CK_FUNCTION_LIST, CK_INTERFACE, CK_INVALID_HANDLE, CK_MECHANISM, CK_OBJECT_CLASS,
+    CK_PROFILE_ID, CK_ULONG, CK_USER_TYPE, CK_UTF8CHAR, CK_VERSION, CKA_CLASS, CKA_ID, CKA_LABEL,
+    CKA_PRIVATE, CKA_PROFILE_ID, CKA_UNIQUE_ID, CKF_SERIAL_SESSION, CKM_SHA256_RSA_PKCS, CKO_DATA,
+    CKO_PRIVATE_KEY, CKO_PROFILE, CKO_PUBLIC_KEY, CKP_AUTHENTICATION_TOKEN, CKP_BASELINE_PROVIDER,
+    CKP_EXTENDED_PROVIDER, CKP_PUBLIC_CERTIFICATES_TOKEN, CKR_ARGUMENTS_BAD,
+    CKR_ATTRIBUTE_READ_ONLY, CKR_BUFFER_TOO_SMALL, CKR_OK, CKR_OPERATION_NOT_INITIALIZED,
+    CKR_SIGNATURE_INVALID, CKR_USER_TYPE_INVALID, CKU_CONTEXT_SPECIFIC, CKU_SO, CKU_USER,
+    CRYPTOKI_VERSION_MAJOR, CRYPTOKI_VERSION_MINOR,
 };
 use serial_test::serial;
 use test_kms_server::start_default_test_kms_server;
@@ -1843,5 +1844,124 @@ fn test_aes_gmac_known_answer_with_caller_iv() -> Pkcs11Result<()> {
             "{id}"
         );
     }
+    Ok(())
+}
+
+/// Finds the object of `class` whose `CKA_ID` is `id` through the C ABI.
+#[expect(unsafe_code, reason = "PKCS#11 provider C ABI")]
+fn find_handle_by_class_and_id(
+    session: pkcs11_sys::CK_SESSION_HANDLE,
+    class: CK_OBJECT_CLASS,
+    id: &str,
+) -> Pkcs11Result<pkcs11_sys::CK_OBJECT_HANDLE> {
+    let mut class = class;
+    let mut id = id.as_bytes().to_vec();
+    let mut template = [
+        CK_ATTRIBUTE {
+            type_: CKA_CLASS,
+            pValue: (&raw mut class).cast::<std::ffi::c_void>(),
+            ulValueLen: std::mem::size_of::<CK_OBJECT_CLASS>().try_into()?,
+        },
+        CK_ATTRIBUTE {
+            type_: CKA_ID,
+            pValue: id.as_mut_ptr().cast::<std::ffi::c_void>(),
+            ulValueLen: id.len().try_into()?,
+        },
+    ];
+    let template_len = template.len().try_into()?;
+    // SAFETY: `session` is open and the template references values alive for the call.
+    assert_eq!(
+        unsafe { C_FindObjectsInit(session, template.as_mut_ptr(), template_len) },
+        CKR_OK
+    );
+    let mut handles = [CK_INVALID_HANDLE; 4];
+    let mut count = 0;
+    let max_count = handles.len().try_into()?;
+    // SAFETY: output buffers are valid for the supplied lengths.
+    assert_eq!(
+        unsafe { C_FindObjects(session, handles.as_mut_ptr(), max_count, &raw mut count) },
+        CKR_OK
+    );
+    assert_eq!(C_FindObjectsFinal(session), CKR_OK);
+    assert_eq!(count, 1, "expected one object with CKA_ID {id:?}");
+    Ok(handles[0])
+}
+
+/// Issue #1835 against a live KMS: `C_SignInit` + `C_SignFinal` (no `C_SignUpdate`) signs the
+/// empty message, with the same deterministic `CKM_SHA256_RSA_PKCS` signature as a one-shot
+/// `C_Sign` of the empty message; `C_VerifyInit` + `C_VerifyFinal` verifies it and rejects a
+/// tampered signature.
+#[test]
+#[serial]
+#[expect(unsafe_code, reason = "PKCS#11 provider C ABI")]
+fn test_empty_message_multi_part_sign_verify_against_the_kms() -> Pkcs11Result<()> {
+    let (sk_id, pk_id) = tokio::runtime::Runtime::new()?.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        create_rsa_ssh_keypair(&ctx.get_owner_client(), 2048).await
+    });
+    test_init();
+    assert_eq!(C_Initialize(std::ptr::null_mut()), CKR_OK);
+    let mut session = CK_INVALID_HANDLE;
+    // SAFETY: `SLOT_ID` is the only valid slot; `session` is a valid stack out-parameter.
+    assert_eq!(
+        unsafe {
+            C_OpenSession(
+                SLOT_ID,
+                CKF_SERIAL_SESSION,
+                std::ptr::null_mut(),
+                None,
+                &raw mut session,
+            )
+        },
+        CKR_OK
+    );
+    let private_key = find_handle_by_class_and_id(session, CKO_PRIVATE_KEY, &sk_id)?;
+    let public_key = find_handle_by_class_and_id(session, CKO_PUBLIC_KEY, &pk_id)?;
+    let mut mechanism = CK_MECHANISM {
+        mechanism: CKM_SHA256_RSA_PKCS,
+        pParameter: std::ptr::null_mut(),
+        ulParameterLen: 0,
+    };
+    let mut multi_part = vec![0_u8; 256];
+    let mut one_shot = vec![0_u8; 256];
+    let mut empty = Vec::<u8>::new();
+    let mut len: CK_ULONG = 256;
+    // SAFETY: the mechanism and buffers outlive every call and match the lengths passed.
+    unsafe {
+        assert_eq!(C_SignInit(session, &raw mut mechanism, private_key), CKR_OK);
+        assert_eq!(
+            C_SignFinal(session, multi_part.as_mut_ptr(), &raw mut len),
+            CKR_OK
+        );
+        assert_eq!(C_SignInit(session, &raw mut mechanism, private_key), CKR_OK);
+        assert_eq!(
+            C_Sign(
+                session,
+                empty.as_mut_ptr(),
+                0,
+                one_shot.as_mut_ptr(),
+                &raw mut len
+            ),
+            CKR_OK
+        );
+        assert_eq!(multi_part, one_shot);
+
+        assert_eq!(
+            C_VerifyInit(session, &raw mut mechanism, public_key),
+            CKR_OK
+        );
+        assert_eq!(C_VerifyFinal(session, multi_part.as_mut_ptr(), len), CKR_OK);
+        multi_part[0] ^= 0xFF;
+        assert_eq!(
+            C_VerifyInit(session, &raw mut mechanism, public_key),
+            CKR_OK
+        );
+        assert_eq!(
+            C_VerifyFinal(session, multi_part.as_mut_ptr(), len),
+            CKR_SIGNATURE_INVALID
+        );
+    }
+    assert_eq!(C_CloseSession(session), CKR_OK);
+    assert_eq!(C_Finalize(std::ptr::null_mut()), CKR_OK);
     Ok(())
 }

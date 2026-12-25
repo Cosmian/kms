@@ -138,7 +138,8 @@ Then enable the protocol: [EST](pki-enrollment-est.md#configuration) or
 ## Certificate templates
 
 A template is a set of rules applied to every CSR that arrives through an enrollment endpoint. It is
-a TOML section `[templates.<name>]`, selected by `est_template` or `scep_template`.
+a TOML section `[templates.<name>]`, selected by `est_template`, `scep_template` or `cmc_template`
+([CMC](pki-cmc.md#configuration), for authenticated KMS users).
 
 **Start from the examples on the EST and SCEP pages**, then tighten them: the most useful setting is
 `subject_cn_regex`, which limits the names a device can obtain. Regular expressions are

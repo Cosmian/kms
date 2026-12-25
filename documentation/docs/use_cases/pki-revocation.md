@@ -73,8 +73,16 @@ The generated CRL includes:
   generation it is `max(node counter, highest CRL Number stored in the database + 1)`.
   The node counter is seeded at startup from `max(unix_timestamp, db_max_crl_number + 1)`.
   The number therefore increases across server restarts, across cluster nodes sharing
-  a database, and across leader changes. Two CRLs generated at the same instant on
-  different nodes can still receive the same number: generate CRLs from one node, and
+  a database, and across leader changes. The stored CRL, which the CDP endpoint
+  publishes, is replaced only by a CRL with a higher CRL Number, so the stored number
+  never decreases, even when several nodes generate CRLs at the same time. Another node
+  can still serve its previous CRL until its in-memory copy expires (see the CDP
+  endpoint below).
+  Two concurrent `generate-crl` calls can still return CRLs with the same number to
+  their callers; only one of them is published, and the server logs
+  `CRL <number> for issuer '<id>' not stored` at `info` level for the other. Generate
+  CRLs from one node when every returned CRL must carry a unique number, run
+  `generate-crl` again to publish at once a revocation whose CRL was not stored, and
   after a leader change let the `crls` table replicate first.
 - Per-entry **CRL Reason Code** — mapped from the KMIP revocation reason stored at
   revocation time (RFC 5280 §5.3.1).

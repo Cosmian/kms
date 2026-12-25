@@ -22,9 +22,9 @@ use pkcs11_sys::{
     CKM_EDDSA, CKM_RSA_PKCS_PSS, CKO_PRIVATE_KEY, CKO_PUBLIC_KEY, CKR_ARGUMENTS_BAD,
     CKR_ATTRIBUTE_SENSITIVE, CKR_BUFFER_TOO_SMALL, CKR_CRYPTOKI_ALREADY_INITIALIZED,
     CKR_CRYPTOKI_NOT_INITIALIZED, CKR_FUNCTION_NOT_PARALLEL, CKR_FUNCTION_NOT_SUPPORTED,
-    CKR_MECHANISM_INVALID, CKR_OBJECT_HANDLE_INVALID, CKR_OK, CKR_SESSION_HANDLE_INVALID,
-    CKR_SESSION_PARALLEL_NOT_SUPPORTED, CKR_SIGNATURE_INVALID, CKR_SIGNATURE_LEN_RANGE,
-    CKR_SLOT_ID_INVALID,
+    CKR_MECHANISM_INVALID, CKR_OBJECT_HANDLE_INVALID, CKR_OK, CKR_OPERATION_ACTIVE,
+    CKR_OPERATION_NOT_INITIALIZED, CKR_SESSION_HANDLE_INVALID, CKR_SESSION_PARALLEL_NOT_SUPPORTED,
+    CKR_SIGNATURE_INVALID, CKR_SIGNATURE_LEN_RANGE, CKR_SLOT_ID_INVALID,
 };
 use serial_test::serial;
 use zeroize::{Zeroize, Zeroizing};
@@ -2303,4 +2303,323 @@ fn get_attribute_value_protects_sensitive_secret_key() {
 
     assert_eq!(C_CloseSession(session_h), CKR_OK);
     assert_eq!(C_Finalize(ptr::null_mut()), CKR_OK);
+}
+
+// ── Regression tests for issue #1835 ──────────────────────────────────────
+// `C_SignInit`/`C_VerifyInit` immediately followed by `C_SignFinal`/`C_VerifyFinal` (no `Update`)
+// is the empty message, and any final call other than a length query or `CKR_BUFFER_TOO_SMALL`
+// ends the operation (PKCS#11 v3.1 §5.13.4, §5.15.4).
+
+/// Private key whose "signature" is SHA-512 of the data: deterministic, data-dependent and
+/// 64 bytes long like Ed25519. `fail` makes every signature fail.
+struct DigestTestPrivateKey {
+    remote_id: String,
+    algorithm: KeyAlgorithm,
+    fail: bool,
+}
+
+impl PrivateKey for DigestTestPrivateKey {
+    fn remote_id(&self) -> &str {
+        &self.remote_id
+    }
+
+    fn sign(&self, _algorithm: &SignatureAlgorithm, data: &[u8]) -> ModuleResult<Vec<u8>> {
+        if self.fail {
+            return Err(ModuleError::FunctionNotSupported);
+        }
+        Ok(openssl::sha::sha512(data).to_vec())
+    }
+
+    fn algorithm(&self) -> KeyAlgorithm {
+        self.algorithm
+    }
+
+    fn key_size(&self) -> usize {
+        256
+    }
+
+    fn pkcs8_der_bytes(&self) -> ModuleResult<Zeroizing<Vec<u8>>> {
+        Ok(Zeroizing::new(vec![]))
+    }
+
+    fn rsa_public_exponent(&self) -> ModuleResult<Vec<u8>> {
+        Err(ModuleError::FunctionNotSupported)
+    }
+}
+
+/// Public key accepting exactly the signatures of [`DigestTestPrivateKey`].
+struct DigestTestPublicKey {
+    remote_id: String,
+}
+
+impl PublicKey for DigestTestPublicKey {
+    fn remote_id(&self) -> &str {
+        &self.remote_id
+    }
+
+    fn fingerprint(&self) -> &[u8] {
+        &[]
+    }
+
+    fn verify(
+        &self,
+        _algorithm: &SignatureAlgorithm,
+        data: &[u8],
+        signature: &[u8],
+    ) -> ModuleResult<()> {
+        if signature == openssl::sha::sha512(data) {
+            Ok(())
+        } else {
+            Err(ModuleError::SignatureInvalid)
+        }
+    }
+
+    fn delete(self: Arc<Self>) {}
+
+    fn algorithm(&self) -> KeyAlgorithm {
+        KeyAlgorithm::Ed25519
+    }
+
+    fn rsa_public_key(&self) -> ModuleResult<openssl::rsa::Rsa<openssl::pkey::Public>> {
+        Err(ModuleError::FunctionNotSupported)
+    }
+
+    fn ec_p256_public_key(&self) -> ModuleResult<openssl::ec::EcKey<openssl::pkey::Public>> {
+        Err(ModuleError::FunctionNotSupported)
+    }
+}
+
+/// Initializes the module, opens a session and stores a [`DigestTestPrivateKey`] /
+/// [`DigestTestPublicKey`] pair; returns `(session, private key, public key)` handles.
+fn digest_key_session(
+    base: &str,
+    algorithm: KeyAlgorithm,
+    fail: bool,
+) -> (CK_SESSION_HANDLE, CK_OBJECT_HANDLE, CK_OBJECT_HANDLE) {
+    test_init();
+    assert_eq!(C_Initialize(ptr::null_mut()), CKR_OK);
+    let session = open_test_session();
+    let mut store = OBJECTS_STORE.write().unwrap();
+    let private_key = store.upsert(Arc::new(Object::PrivateKey(Arc::new(
+        DigestTestPrivateKey {
+            remote_id: base.to_owned(),
+            algorithm,
+            fail,
+        },
+    ))));
+    let public_key = store.upsert(Arc::new(Object::PublicKey(Arc::new(DigestTestPublicKey {
+        remote_id: format!("{base}_pk"),
+    }))));
+    (session, private_key, public_key)
+}
+
+fn no_parameter_mechanism(mechanism: CK_MECHANISM_TYPE) -> CK_MECHANISM {
+    CK_MECHANISM {
+        mechanism,
+        pParameter: ptr::null_mut(),
+        ulParameterLen: 0,
+    }
+}
+
+fn close_test_session(session: CK_SESSION_HANDLE) {
+    assert_eq!(C_CloseSession(session), CKR_OK);
+    assert_eq!(C_Finalize(ptr::null_mut()), CKR_OK);
+}
+
+/// `C_SignInit` + `C_SignFinal` signs the empty message (it used to return
+/// `CKR_OPERATION_NOT_INITIALIZED` and leave the operation active), for the fixed-length
+/// (`EdDSA`) and the variable-length (`ECDSA`, cached signature) paths. An empty or NULL
+/// `C_SignUpdate` and a one-shot `C_Sign` of the empty message (non-null or NULL `pData`) agree.
+#[test]
+#[serial]
+fn sign_final_without_update_signs_empty_message() {
+    let expected = openssl::sha::sha512(b"").to_vec();
+    for (mechanism_type, algorithm) in [
+        (CKM_EDDSA, KeyAlgorithm::Ed25519),
+        (CKM_ECDSA, KeyAlgorithm::EccP256),
+    ] {
+        let (session, key, _) =
+            digest_key_session(&format!("empty_sign_{mechanism_type}"), algorithm, false);
+        let mut mechanism = no_parameter_mechanism(mechanism_type);
+        let mut empty = Vec::<u8>::new();
+        let mut signature = vec![0_u8; expected.len()];
+        // SAFETY: the mechanism, data and output buffers outlive every call and match the
+        // lengths passed alongside them.
+        unsafe {
+            assert_eq!(C_SignInit(session, &raw mut mechanism, key), CKR_OK);
+            let mut len = 0;
+            assert_eq!(C_SignFinal(session, ptr::null_mut(), &raw mut len), CKR_OK);
+            assert_eq!(ck_to_usize(len), expected.len());
+            assert_eq!(
+                C_SignFinal(session, signature.as_mut_ptr(), &raw mut len),
+                CKR_OK
+            );
+            assert_eq!(signature, expected, "mechanism {mechanism_type:#x}");
+
+            // The operation ended: a new one starts.
+            assert_eq!(C_SignInit(session, &raw mut mechanism, key), CKR_OK);
+            assert_eq!(C_SignUpdate(session, empty.as_mut_ptr(), 0), CKR_OK);
+            assert_eq!(C_SignUpdate(session, ptr::null_mut(), 0), CKR_OK);
+            signature.fill(0);
+            assert_eq!(
+                C_SignFinal(session, signature.as_mut_ptr(), &raw mut len),
+                CKR_OK
+            );
+            assert_eq!(signature, expected, "mechanism {mechanism_type:#x}");
+
+            for data in [empty.as_mut_ptr(), ptr::null_mut()] {
+                assert_eq!(C_SignInit(session, &raw mut mechanism, key), CKR_OK);
+                signature.fill(0);
+                assert_eq!(
+                    C_Sign(session, data, 0, signature.as_mut_ptr(), &raw mut len),
+                    CKR_OK
+                );
+                assert_eq!(signature, expected, "mechanism {mechanism_type:#x}");
+            }
+        }
+        close_test_session(session);
+    }
+}
+
+/// A too-small buffer on `C_SignFinal` of the empty message reports the length and keeps the
+/// operation active; the retry signs and ends it.
+#[test]
+#[serial]
+fn sign_final_empty_message_buffer_too_small_keeps_operation() {
+    let (session, key, _) = digest_key_session("empty_sign_small", KeyAlgorithm::Ed25519, false);
+    let mut mechanism = no_parameter_mechanism(CKM_EDDSA);
+    let mut signature = vec![0_u8; 64];
+    // SAFETY: the mechanism and output buffer outlive every call; `len` never exceeds the buffer.
+    unsafe {
+        assert_eq!(C_SignInit(session, &raw mut mechanism, key), CKR_OK);
+        let mut len = 63;
+        assert_eq!(
+            C_SignFinal(session, signature.as_mut_ptr(), &raw mut len),
+            CKR_BUFFER_TOO_SMALL
+        );
+        assert_eq!(len, 64);
+        assert_eq!(
+            C_SignInit(session, &raw mut mechanism, key),
+            CKR_OPERATION_ACTIVE
+        );
+        assert_eq!(
+            C_SignFinal(session, signature.as_mut_ptr(), &raw mut len),
+            CKR_OK
+        );
+        assert_eq!(signature, openssl::sha::sha512(b""));
+        assert_eq!(C_SignInit(session, &raw mut mechanism, key), CKR_OK);
+    }
+    close_test_session(session);
+}
+
+/// A failing `C_SignFinal` ends the operation: the next `C_SignInit` succeeds instead of
+/// returning `CKR_OPERATION_ACTIVE`.
+#[test]
+#[serial]
+fn sign_final_failure_terminates_operation() {
+    let (session, key, _) = digest_key_session("empty_sign_fail", KeyAlgorithm::Ed25519, true);
+    let mut mechanism = no_parameter_mechanism(CKM_EDDSA);
+    let mut signature = vec![0_u8; 64];
+    let mut len = ck_len(signature.len());
+    // SAFETY: the mechanism and output buffer outlive every call and match `len`.
+    unsafe {
+        assert_eq!(C_SignInit(session, &raw mut mechanism, key), CKR_OK);
+        assert_eq!(
+            C_SignFinal(session, signature.as_mut_ptr(), &raw mut len),
+            CKR_ARGUMENTS_BAD
+        );
+        assert_eq!(C_SignInit(session, &raw mut mechanism, key), CKR_OK);
+    }
+    close_test_session(session);
+}
+
+/// `C_VerifyInit` + `C_VerifyFinal` verifies the empty message; a signature of another message
+/// is `CKR_SIGNATURE_INVALID`; both end the operation. An empty or NULL `C_VerifyUpdate` and a
+/// one-shot `C_Verify` with a NULL `pData` also verify the empty message.
+#[test]
+#[serial]
+fn verify_final_without_update_verifies_empty_message() {
+    let (session, _, key) = digest_key_session("empty_verify", KeyAlgorithm::Ed25519, false);
+    let mut mechanism = no_parameter_mechanism(CKM_EDDSA);
+    let mut valid = openssl::sha::sha512(b"").to_vec();
+    let mut other = openssl::sha::sha512(b"x").to_vec();
+    let mut empty = Vec::<u8>::new();
+    let len = ck_len(valid.len());
+    // SAFETY: the mechanism and signature buffers outlive every call and match `len`.
+    unsafe {
+        for (signature, expected) in [
+            (valid.as_mut_ptr(), CKR_OK),
+            (other.as_mut_ptr(), CKR_SIGNATURE_INVALID),
+        ] {
+            assert_eq!(C_VerifyInit(session, &raw mut mechanism, key), CKR_OK);
+            assert_eq!(C_VerifyFinal(session, signature, len), expected);
+            assert_eq!(
+                C_VerifyFinal(session, signature, len),
+                CKR_OPERATION_NOT_INITIALIZED
+            );
+        }
+
+        assert_eq!(C_VerifyInit(session, &raw mut mechanism, key), CKR_OK);
+        assert_eq!(C_VerifyUpdate(session, empty.as_mut_ptr(), 0), CKR_OK);
+        assert_eq!(C_VerifyUpdate(session, ptr::null_mut(), 0), CKR_OK);
+        assert_eq!(C_VerifyFinal(session, valid.as_mut_ptr(), len), CKR_OK);
+
+        assert_eq!(C_VerifyInit(session, &raw mut mechanism, key), CKR_OK);
+        assert_eq!(
+            C_Verify(session, ptr::null_mut(), 0, valid.as_mut_ptr(), len),
+            CKR_OK
+        );
+    }
+    close_test_session(session);
+}
+
+/// Without an `*Init` call, `C_SignFinal` / `C_VerifyFinal` stay `CKR_OPERATION_NOT_INITIALIZED`:
+/// the empty-message default never applies without an operation. A NULL `pData`/`pPart` with a
+/// non-zero length stays `CKR_ARGUMENTS_BAD`.
+#[test]
+#[serial]
+fn final_without_init_and_null_data_with_length_are_rejected() {
+    let (session, private_key, public_key) =
+        digest_key_session("empty_reject", KeyAlgorithm::Ed25519, false);
+    let mut mechanism = no_parameter_mechanism(CKM_EDDSA);
+    let mut signature = vec![0_u8; 64];
+    let mut len = ck_len(signature.len());
+    // SAFETY: the mechanism and signature buffer outlive every call and match `len`; the NULL
+    // data pointers are rejected before any read.
+    unsafe {
+        assert_eq!(
+            C_SignFinal(session, signature.as_mut_ptr(), &raw mut len),
+            CKR_OPERATION_NOT_INITIALIZED
+        );
+        assert_eq!(
+            C_VerifyFinal(session, signature.as_mut_ptr(), len),
+            CKR_OPERATION_NOT_INITIALIZED
+        );
+
+        assert_eq!(C_SignInit(session, &raw mut mechanism, private_key), CKR_OK);
+        assert_eq!(C_SignUpdate(session, ptr::null_mut(), 4), CKR_ARGUMENTS_BAD);
+        assert_eq!(
+            C_Sign(
+                session,
+                ptr::null_mut(),
+                4,
+                signature.as_mut_ptr(),
+                &raw mut len
+            ),
+            CKR_ARGUMENTS_BAD
+        );
+        assert_eq!(
+            C_VerifyInit(session, &raw mut mechanism, public_key),
+            CKR_OK
+        );
+        assert_eq!(
+            C_VerifyUpdate(session, ptr::null_mut(), 4),
+            CKR_ARGUMENTS_BAD
+        );
+        assert_eq!(
+            C_Verify(session, ptr::null_mut(), 4, signature.as_mut_ptr(), len),
+            CKR_ARGUMENTS_BAD
+        );
+    }
+    close_test_session(session);
 }
