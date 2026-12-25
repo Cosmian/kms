@@ -136,7 +136,10 @@ async fn run() -> KResult<()> {
     }
 
     // Parse the Server Config from the command line arguments
-    let server_params = Arc::new(ServerParams::try_from(clap_config)?);
+    let mut server_params = ServerParams::try_from(clap_config)?;
+    // an HSM configuration reload (SIGHUP, POST /hsm/reload) reads the same sources again
+    server_params.config_loader = Some(Arc::new(ClapConfig::load_configuration));
+    let server_params = Arc::new(server_params);
 
     #[cfg(test)]
     info!("Feature Test enabled");

@@ -918,7 +918,7 @@ pub(crate) async fn get_ui_config(req: HttpRequest, kms: web::Data<KMS>) -> KRes
         .insert_header((header::CACHE_CONTROL, "private, no-store"))
         .json(UiConfigResponse {
             kv: params.kv.enabled,
-            hsm: !params.hsm_instances.is_empty(),
+            hsm: !kms.hsm_runtime().instances.is_empty(),
             google_cse: params.google_cse_routes_enabled(),
             crypto_officer: params
                 .crypto_officer

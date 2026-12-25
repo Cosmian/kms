@@ -425,7 +425,7 @@ pub(crate) async fn user_has_permission(
 
     // HSM keys: admins have full access to all keys of their own HSM instance(s) only.
     if let Some(prefix) = ObjectHandle::from(id).hsm_prefix()
-        && is_hsm_admin_of(&kms.params.hsm_instances, prefix, user)
+        && is_hsm_admin_of(&kms.hsm_runtime().instances, prefix, user)
     {
         return Ok(true);
     }

@@ -39,6 +39,23 @@ pub(crate) fn https_clap_config() -> ClapConfig {
     https_clap_config_opts(None)
 }
 
+/// `https_clap_config` without the settings that the startup checks (`check_startup_params`)
+/// refuse: an HSM configuration reload runs these checks on the new configuration.
+pub(crate) fn startup_checked_clap_config() -> ClapConfig {
+    let mut config = https_clap_config();
+    config.google_cse_config.enable = false;
+    config.http.hostname = "127.0.0.1".to_owned();
+    config
+}
+
+/// Enable the file audit backend of `config`, writing to `path`.
+pub(crate) fn enable_file_audit(config: &mut ClapConfig, path: &std::path::Path) {
+    config.audit.audit_enable = true;
+    config.audit.audit_channel_capacity = 128;
+    config.audit.audit_max_backlog = 64;
+    config.audit.file.audit_file_path = Some(path.to_path_buf());
+}
+
 /// Create an in-process test KMS from `clap_config` (start from `https_clap_config()` and patch fields).
 pub(crate) async fn test_kms_with_config(clap_config: ClapConfig) -> KResult<Arc<KMS>> {
     crate::openssl_providers::init_openssl_providers_for_tests();
@@ -53,6 +70,17 @@ pub(crate) async fn test_kms_follower(clap_config: ClapConfig) -> KResult<Arc<KM
     crate::openssl_providers::init_openssl_providers_for_tests();
     let mut params = ServerParams::try_from(clap_config)?;
     params.region_role = crate::config::RegionRole::Follower;
+    Ok(Arc::new(KMS::instantiate(Arc::new(params)).await?))
+}
+
+/// Like `test_kms_with_config`, but a reload of the HSM configuration reads `config_loader`.
+pub(crate) async fn test_kms_with_config_loader(
+    clap_config: ClapConfig,
+    config_loader: crate::config::ConfigLoader,
+) -> KResult<Arc<KMS>> {
+    crate::openssl_providers::init_openssl_providers_for_tests();
+    let mut params = ServerParams::try_from(clap_config)?;
+    params.config_loader = Some(config_loader);
     Ok(Arc::new(KMS::instantiate(Arc::new(params)).await?))
 }
 

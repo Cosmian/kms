@@ -16,6 +16,7 @@ use cosmian_kms_server_database::reexport::{
 use cosmian_logger::{trace, warn};
 
 use crate::{
+    config::HsmInstanceParams,
     core::{
         KMS,
         retrieve_object_utils::{is_hsm_admin_of, lifecycle_transition},
@@ -49,9 +50,11 @@ pub(crate) async fn hsm_visibility(
     kms: &KMS,
     user: &UserId,
 ) -> KResult<(Arc<BTreeSet<String>>, Option<Arc<BTreeSet<String>>>)> {
-    let hsm_admin_prefixes = hsm_admin_prefixes(kms, user);
+    // one snapshot: a reload in between must not make a partial admin look like a full one
+    let instances = &kms.hsm_runtime().instances;
+    let hsm_admin_prefixes = hsm_admin_prefixes(instances, user);
     // Every instance administered (vacuously so without HSM): no restriction.
-    if hsm_admin_prefixes.len() == kms.params.hsm_instances.len() {
+    if hsm_admin_prefixes.len() == instances.len() {
         return Ok((Arc::new(hsm_admin_prefixes), None));
     }
     let granted = kms
@@ -66,11 +69,13 @@ pub(crate) async fn hsm_visibility(
 }
 
 /// Routing prefixes of the HSM instances `user` administers.
-pub(crate) fn hsm_admin_prefixes(kms: &KMS, user: &UserId) -> BTreeSet<String> {
-    kms.params
-        .hsm_instances
+pub(crate) fn hsm_admin_prefixes(
+    instances: &[HsmInstanceParams],
+    user: &UserId,
+) -> BTreeSet<String> {
+    instances
         .iter()
-        .filter(|inst| is_hsm_admin_of(&kms.params.hsm_instances, &inst.prefix, user))
+        .filter(|inst| is_hsm_admin_of(instances, &inst.prefix, user))
         .map(|inst| inst.prefix.clone())
         .collect()
 }
@@ -398,11 +403,9 @@ mod tests {
 
     use super::locate;
     use crate::{
-        config::{HsmInstanceParams, ServerParams},
-        error::KmsError,
-        middlewares::UserId,
-        result::KResult,
-        tests::test_utils::{https_clap_config, test_kms},
+        config::HsmInstanceParams, core::kms::hsm_reload::HsmRuntime, error::KmsError,
+        middlewares::UserId, result::KResult, routes::health::HsmProbes,
+        tests::test_utils::test_kms,
     };
 
     fn unused<T>() -> InterfaceResult<T> {
@@ -544,16 +547,18 @@ mod tests {
 
     /// A test KMS with the `hsm::fake` instance (administered by someone else) and its store.
     async fn kms_with_fake_hsm() -> KResult<(crate::core::KMS, Arc<FakeHsmStore>)> {
-        let mut kms = Arc::into_inner(test_kms().await?)
+        let kms = Arc::into_inner(test_kms().await?)
             .ok_or_else(|| KmsError::Default("test KMS is shared".to_owned()))?;
-        let mut params = ServerParams::try_from(https_clap_config())?;
-        params.hsm_instances.push(HsmInstanceParams {
-            model: "fake".to_owned(),
-            admin: vec!["hsm-admin@example.com".to_owned()],
-            slot_passwords: HashMap::new(),
-            prefix: "hsm::fake".to_owned(),
+        kms.set_hsm_runtime(HsmRuntime {
+            instances: vec![HsmInstanceParams {
+                model: "fake".to_owned(),
+                admin: vec!["hsm-admin@example.com".to_owned()],
+                slot_passwords: HashMap::new(),
+                prefix: "hsm::fake".to_owned(),
+            }],
+            hsms: Vec::new(),
+            probes: HsmProbes::default(),
         });
-        kms.params = Arc::new(params);
         let store = Arc::new(FakeHsmStore(Mutex::default()));
         kms.database
             .register_objects_store("hsm::fake", store.clone())

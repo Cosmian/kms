@@ -82,7 +82,7 @@ use crate::{
         google_cse::{self, GoogleCseConfig},
         health, inventory, jose, jwks, key_disable,
         kmip::{self, handle_ttlv_bytes},
-        kv, ms_dke, ocsp, root_redirect, scep,
+        kv, ms_dke, ocsp, reload_hsm_config, root_redirect, scep,
         spire::{
             auth_proxy::proxy_auth_request,
             pki::sign_intermediate,
@@ -548,6 +548,9 @@ pub async fn start_kms_server(
     // For an explanation of OpenSSL providers, see
     //  https://docs.openssl.org/3.1/man7/crypto/#openssl-providers
 
+    // First: a `SIGHUP` (HSM configuration reload) sent while the server starts must not kill it.
+    let hangups = crate::core::kms::hsm_reload::listen_for_sighup();
+
     // Load the appropriate OpenSSL provider based on FIPS mode and OpenSSL version
     crate::openssl_providers::init_openssl_providers()
         .context("OpenSSL: unable to load the required provider")?;
@@ -654,12 +657,17 @@ pub async fn start_kms_server(
 
     // Log the server configuration
     info!("KMS Server configuration: {server_params:#?}");
-    let res = start_http_kms_server(
-        kms_server.clone(),
-        kms_server_handle_tx,
-        pre_bound_http_listener,
-    )
-    .await;
+    // SIGHUP (Unix) reloads the HSM configuration while the HTTP server runs. The reload runs in
+    // this task, next to the server, not in a spawned one: its database and HSM futures are not
+    // `Send`.
+    let res = tokio::select! {
+        res = start_http_kms_server(
+            kms_server.clone(),
+            kms_server_handle_tx,
+            pre_bound_http_listener,
+        ) => res,
+        () = crate::core::kms::hsm_reload::reload_hsm_config_on_sighup(&kms_server, hangups) => Ok(()),
+    };
     let _ = cluster_heartbeat_shutdown_tx.send(());
     // Signal the metrics cron thread to stop
     if let Some(tx) = metrics_shutdown_tx {
@@ -2152,6 +2160,7 @@ pub async fn prepare_kms_server(
             .service(kmip::kmip)
             .service(get_server_info)
             .service(get_hsm_status)
+            .service(reload_hsm_config)
             .service(cluster::get_cluster_status)
             .service(support_bundle::get_support_bundle)
             .service(access::get_current_user)
@@ -2317,7 +2326,7 @@ fn any_auth_configured(params: &ServerParams) -> bool {
 /// Startup refusals introduced in 5.30 that read only `params`. They run before
 /// `KMS::instantiate`, so a refused configuration leaves the database untouched (no migration,
 /// no KEK row binding) and the previous release still opens it.
-fn check_startup_params(params: &ServerParams) -> KResult<()> {
+pub(crate) fn check_startup_params(params: &ServerParams) -> KResult<()> {
     if params.ui.enable
         && let Some(salt) = &params.ui.session_salt
     {

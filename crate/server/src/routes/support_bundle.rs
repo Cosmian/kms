@@ -119,7 +119,7 @@ pub(crate) async fn build_support_bundle(
         Ok(status) => pretty(&status)?,
         Err(e) => pretty(&serde_json::json!({ "error": e.to_string() }))?,
     };
-    let input = bundle_input(
+    let mut input = bundle_input(
         &kms.params,
         &kms.rng,
         requester.as_str(),
@@ -128,6 +128,8 @@ pub(crate) async fn build_support_bundle(
         cluster,
         "GET /support/bundle",
     )?;
+    // the HSM instances in force, which a reload may have changed since startup
+    input.hsm = pretty(&hsm_instance_statuses(&kms.hsm_runtime().instances))?;
     tokio::task::spawn_blocking(move || assemble_bundle(input))
         .await
         .map_err(|e| server_error("the build task failed", e))?
@@ -163,7 +165,7 @@ fn bundle_input(
         config: format!("{params:#?}"),
         health,
         cluster,
-        hsm: pretty(&hsm_instance_statuses(params))?,
+        hsm: pretty(&hsm_instance_statuses(&params.hsm_instances))?,
         generated_by,
     })
 }

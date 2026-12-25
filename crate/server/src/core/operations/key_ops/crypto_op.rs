@@ -688,8 +688,8 @@ impl KMS {
             Op::execute_oracle_with_object(self, request, owm, prefix).await
         };
         if let Some(metrics) = &self.metrics {
-            let model =
-                crate::core::uid_utils::hsm_model_from_prefix(&self.params.hsm_instances, prefix);
+            let runtime = self.hsm_runtime();
+            let model = crate::core::uid_utils::hsm_model_from_prefix(&runtime.instances, prefix);
             metrics.record_hsm_operation(Op::OP_NAME, model, outcome_label(&result));
         }
         result

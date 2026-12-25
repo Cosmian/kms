@@ -596,7 +596,8 @@ impl KMS {
         let span = tracing::span!(tracing::Level::ERROR, "query");
 
         // PKCS11 is only served with an HSM and a configured Crypto Officer (see dispatch.rs).
-        let pkcs11_available = self.hsm.is_some() && self.params.crypto_officer.is_configured();
+        let pkcs11_available =
+            !self.hsm_runtime().hsms.is_empty() && self.params.crypto_officer.is_configured();
         operations::query(request, self.vendor_id(), pkcs11_available)
             .instrument(span)
             .await

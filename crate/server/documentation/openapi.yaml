@@ -2860,6 +2860,86 @@ paths:
                 items:
                   type: object
 
+  /hsm/reload:
+    post:
+      tags: [Server]
+      summary: Reload the HSM configuration
+      description: |
+        Reads the server configuration sources again (same arguments, environment and configuration
+        file as at startup) and applies their HSM part (`[hsm]` keys and `[[hsm_instances]]`): PIN
+        changes, slots and HSM instances added or removed, HSM admins. Every other setting keeps
+        its startup value. The whole configuration is validated as at startup; on any failure the
+        previous HSM configuration stays in force. Sending `SIGHUP` to the server process does the
+        same. Each attempt writes one `hsm:config-reload` audit event. Requires an active Crypto
+        Officer.
+      operationId: reloadHsmConfig
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        description: An empty JSON object. A request without an `application/json` body is refused.
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: The HSM configuration in force; the body says what changed (no PIN)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [added, removed, changed]
+                properties:
+                  added:
+                    type: array
+                    description: Prefixes of the added HSM instances
+                    items:
+                      type: string
+                  removed:
+                    type: array
+                    description: Prefixes of the removed HSM instances
+                    items:
+                      type: string
+                  changed:
+                    type: array
+                    items:
+                      type: object
+                      required: [prefix, slots_added, slots_removed, pin_changed_slots, admins_changed]
+                      properties:
+                        prefix:
+                          type: string
+                        slots_added:
+                          type: array
+                          items:
+                            type: integer
+                        slots_removed:
+                          type: array
+                          items:
+                            type: integer
+                        pin_changed_slots:
+                          type: array
+                          items:
+                            type: integer
+                        admins_changed:
+                          type: boolean
+                  pin_not_verified:
+                    type: object
+                    description: |
+                      Slots, by prefix, whose new PIN the token could not check because another
+                      session of the server kept it logged in
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: integer
+        '400':
+          description: The body is missing or is not JSON
+        '401':
+          description: The caller is not an active Crypto Officer
+        '422':
+          description: The reload was refused; the previous HSM configuration stays in force
+
   /cluster/status:
     get:
       tags: [Server]
