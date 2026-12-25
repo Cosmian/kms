@@ -67,6 +67,8 @@ Also covers Activate of a Pre-Active key, from the Activate page and from the Lo
 
 Also creates a key with a future Activation Date picked in the create form (it is stored Pre-Active, so Activate then succeeds).
 
+Also covers Disable then Enable of a key (reversible kill-switch).
+
 ### symmetric-encrypt-decrypt
 
 ```mermaid
@@ -120,6 +122,8 @@ graph LR
     A[Create RSA pair] --> B[Export PKCS1/PKCS8/JWK]
     B --> C[Export wrapped RFC5649/SHA1/SHA256]
     C --> D[Verify formats]
+    D --> E[Revoked key: export without box]
+    E --> F[Destroyed key: refused without Allow destroyed objects, exported with it]
 ```
 
 ## Elliptic Curve Keys
@@ -277,6 +281,23 @@ graph LR
     subgraph "Optional cert ID"
         E1[Provide custom UUID] --> E2[Returned ID matches]
     end
+```
+
+### certificates-cms
+
+CMS (RFC 5652) round trips through Certificates > CMS:
+
+```mermaid
+graph LR
+    A[Create RSA pair] --> B[Certify pubKey]
+    B --> C[Sign SHA-512 attached]
+    C --> D[Verify against cert]
+    B --> E[Sign detached]
+    E --> F[Verify with content]
+    E --> G[Other content: not valid]
+    B --> H[Envelope AES-128-CBC]
+    H --> I[Open with privKey]
+    H --> J[Open with another key: error]
 ```
 
 ### certificates-csr
@@ -708,7 +729,7 @@ Run with:
 ```bash
 pnpm -C ui build
 cargo run -p cosmian_kms_server --features non-fips -- \
-  -c test_data/configs/server/rbac/crypto_officers.toml &
+  -c test_configs/server/rbac/crypto_officers.toml &
 
 cd ui
 PLAYWRIGHT_BASE_URL=https://127.0.0.1:9998 \
@@ -742,11 +763,7 @@ Run with:
 
 ```bash
 pnpm -C ui build:vite
-# Complete config: the no-ceremony RBAC fixture + the Crypto Officer + [events]
-sed 's#^crypto_officer_require_ceremony = false#&\ncrypto_officer_users = ["owner.client@acme.com"]#' \
-  test_data/configs/server/rbac/crypto_officer_users.toml > /tmp/events-e2e.toml
-printf '\n[events]\nenabled = true\nsigning_secret = "%s"\n' "$(openssl rand -hex 32)" >> /tmp/events-e2e.toml
-cargo run -p cosmian_kms_server --features non-fips -- -c /tmp/events-e2e.toml &
+cargo run -p cosmian_kms_server --features non-fips -- -c test_configs/server/rbac/events.toml &
 
 cd ui
 CI=true PLAYWRIGHT_BASE_URL=https://127.0.0.1:10005 PLAYWRIGHT_KMS_URL=https://127.0.0.1:10005 \
@@ -835,6 +852,20 @@ graph LR
     K["Proxy 503, own body"] --> L["Red marker<br/>Layout still renders"]
 ```
 
+### inventory-flow
+
+Tests the Cryptographic Inventory page (`/ui/inventory`, `GET /v1/inventory/cbom`). The first test
+reads the real server; the
+others mock the endpoint to reach states a plain test server cannot produce (several pages, a
+quantum-vulnerable mix, a refusal).
+
+```mermaid
+graph LR
+    A[Real server] --> B["Counters shown<br/>No error alert"]
+    C["Mocked two pages"] --> D["Pages merged<br/>Verdict counts per asset"]
+    E["Mocked 401"] --> F["Error alert shown<br/>Layout still renders"]
+```
+
 ### support-bundle
 
 Tests the Support Bundle page (`/ui/support-bundle`, Crypto Officers only). `/ui/config` and
@@ -844,6 +875,21 @@ Tests the Support Bundle page (`/ui/support-bundle`, Crypto Officers only). `/ui
 graph LR
     A[Click download] --> B["Browser download<br/>kms-support-bundle-DATE.tar.gz"]
     C[Server answers 401] --> D["Error alert shows<br/>the server refusal"]
+```
+
+### locale-switch
+
+Tests the Japanese (`ja`) locale. Expected menu labels are read from the locale bundles.
+
+```mermaid
+graph LR
+    A["en-US browser"] --> B["Locate menu in English,<br/>html lang=en"]
+    B --> C["Pick 日本語 in the<br/>language switcher"]
+    C --> D["Menu in Japanese,<br/>html lang=ja"]
+    D --> E["Empty search: antd<br/>empty state in Japanese"]
+    E --> F["Reload keeps Japanese"]
+    G["ja-JP browser"] --> H["Opens in Japanese"]
+    I["ja-JP browser,<br/>stored locale=en"] --> J["Stays in English"]
 ```
 
 ### sitemap

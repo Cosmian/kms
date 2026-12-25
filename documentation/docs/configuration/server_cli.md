@@ -45,6 +45,23 @@ Options:
           [env: KMS_REGION_ROLE=]
           [default: leader]
 
+      --region-id <REGION_ID>
+          Identifier of this node's region in a multi-region active-active deployment (letters,
+          digits, `.`, `_` and `-`, at most 64 characters). When set on a `leader` region, the
+          leader writes a claim to the replicated `parameters` table and refuses to start while
+          another region holds a claim younger than `region_leader_claim_ttl_minutes`: this
+          detects a second leader. Unset disables the check.
+
+          [env: KMS_REGION_ID=]
+
+      --region-leader-claim-ttl-minutes <REGION_LEADER_CLAIM_TTL_MINUTES>
+          How long, in minutes, the leader claim of another region blocks the start of a leader
+          in this region. The running leader refreshes its claim, so after a leader is lost the
+          claim expires this long after its last refresh. Only used when `region_id` is set.
+
+          [env: KMS_REGION_LEADER_CLAIM_TTL_MINUTES=]
+          [default: 5]
+
       --ms-dke-service-url <MS_DKE_SERVICE_URL>
           This setting enables the Microsoft Double Key Encryption service feature of this server.
 
@@ -779,6 +796,16 @@ Options:
 
           [env: KMS_POLICY_ID=]
 
+      --kmip-json-spec-names
+          Name tags and enumerations in `POST /kmip` JSON responses with the KMIP Profiles 2.1
+          §5.5.1.1 normalized names (e.g. `PKCS_12FriendlyName`, `PKCS1V1_5`, `SHA_256`) and send
+          extension values (0x80000000-0x8FFFFFFF) as hex (e.g. `0x80000001`).
+          Off by default for one release: Rust clients up to 5.31 (e.g. the PKCS#11 provider)
+          post JSON to `/kmip` and cannot decode these names. The default flips in a later release.
+          `/kmip/2_1` and binary TTLV responses are not affected.
+
+          [env: KMS_KMIP_JSON_SPEC_NAMES=]
+
       --auto-rotation-check-interval-secs <AUTO_ROTATION_CHECK_INTERVAL_SECS>
           Interval in seconds between background auto-rotation checks.
           Set to 0 (default) to disable the auto-rotation background task.
@@ -1149,8 +1176,9 @@ Options:
 
       --events-webhook-url <EVENTS_WEBHOOK_URLS>
           Webhook URLs that receive every event, in addition to the subscriptions created
-          through the API. The `n`-th URL (from 0) is signed with
-          `HMAC-SHA256(signing secret, "cosmian-kms-events-v1:config:<n>")`.
+          through the API. The `n`-th URL (from 0) is signed with the key derived from the signing
+          secret by NIST SP 800-108r1 counter mode (HMAC-SHA256, label `cosmian-kms-events-v1`,
+          context `config:<n>`, 256 bits).
 
           [env: KMS_EVENTS_WEBHOOK_URL=]
 
@@ -1425,6 +1453,58 @@ Options:
           Required when `scep_enabled = true`. The template must set `subject_cn_regex` (or
           `allow_any_identity = true`): the enrollment secret authenticates a class of devices,
           not the name a device asks for.
+
+      --tsp-enabled
+          Enable the Timestamping Authority endpoint at `POST /tsp`.
+
+          When `false` (default) the `/tsp` route returns 404.
+
+      --tsp-signing-key-uid <TSP_SIGNING_KEY_UID>
+          UID of the TSA certificate in the KMS, or of its private key (an RSA or elliptic-curve
+          key held by the KMS, not in an HSM). Must be set when `tsp_enabled = true`.
+
+          The certificate must have an extended key usage whose only purpose is `timeStamping`,
+          marked critical (RFC 3161 §2.3), for example one issued with
+          `extendedKeyUsage = critical, timeStamping`, and be linked to the private key. The
+          `sign` right on the private key is required of every caller; grant it to the users of
+          the TSA. The certificate must not be a CA certificate: `cA`, `keyCertSign` and
+          `cRLSign` are refused.
+
+      --tsp-policy-oid <TSP_POLICY_OID>
+          TSA policy OID, in dotted form, put in every token (RFC 3161 §2.4.2).
+
+          A request that names another policy is refused. Use an OID of an arc you own.
+          Must be set when `tsp_enabled = true`.
+
+      --tsp-accuracy-seconds <TSP_ACCURACY_SECONDS>
+          `accuracy.seconds` put in every token: how far the TSA clock may differ from UTC
+          (RFC 3161 §2.4.2). `0` leaves the field out.
+
+          [default: 1]
+
+      --tsp-include-tsa-name <TSP_INCLUDE_TSA_NAME>
+          Put the subject of the TSA certificate in the token (`TSTInfo.tsa`, RFC 3161 §2.4.2).
+
+          [default: true]
+          [possible values: true, false]
+
+      --cmc-enabled
+          Enable the CMC endpoint at `POST /cmc`.
+
+          When `false` (default) the `/cmc` route returns 404.
+
+      --cmc-ca-uid <CMC_CA_UID>
+          UID of the CA certificate object in the KMS that signs the certificates issued through
+          CMC and the CMC responses. Its private key must be linked to the certificate and held by
+          the KMS (not a non-extractable HSM key). Must be set when `cmc_enabled = true`.
+
+      --cmc-template <CMC_TEMPLATE>
+          Name of the `[templates.<name>]` section whose issuance policy (key type and size,
+          EKU, Subject/SAN patterns, validity) is enforced on every CMC certification request.
+
+          Required when `cmc_enabled = true`. A PKCS#10 request may only ask for the extensions
+          the template allows (no CA certificate), and every issued certificate carries the
+          enrolled-certificate policy: it is never accepted as a KMS user.
 
   -h, --help
           Print help (see a summary with '-h')

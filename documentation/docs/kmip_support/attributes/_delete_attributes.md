@@ -19,7 +19,8 @@ The following attributes are **read-only** for `DeleteAttribute` (KMIP 2.1 §6.1
 - `CryptographicAlgorithm`, `CryptographicDomainParameters`, `CryptographicLength`, `DigitalSignatureAlgorithm`,
   `NISTKeyType`, `Digest`, `RandomNumberGenerator`, `ProtectionStorageMasks`
 - `CertificateType`, `CertificateLength`, `CertificateAttributes`, `X509CertificateIdentifier`,
-  `X509CertificateSubject`, `X509CertificateIssuer`
+  `X509CertificateSubject`, `X509CertificateIssuer`, and the 24 `Certificate Subject *` / `Certificate Issuer *`
+  attributes (`CertificateSubjectCN` ... `CertificateIssuerDNQualifier`)
 - `InitialDate`, `LastChangeDate`, `OriginalCreationDate`, `ArchiveDate`, `DestroyDate`, `CompromiseDate`,
   `CompromiseOccurrenceDate`, `Fresh`
 - `State`
@@ -27,6 +28,10 @@ The following attributes are **read-only** for `DeleteAttribute` (KMIP 2.1 §6.1
 - `CryptographicUsageMask`, `ActivationDate`, `DeactivationDate`
 - `RotateAutomatic`, `RotateGeneration`, `RotateDate`, `RotateLatest`
 - server-owned KMIP 1.x vendor attributes (names starting with `y-`)
+
+`NISTKeyType` is set at Create/Register only (KMIP 2.1 §4.34); it is never added, modified or deleted afterwards.
+`RotateAutomatic` cannot be added or deleted; it is changed with `SetAttribute` or `ModifyAttribute` (a deviation
+from KMIP 2.1 §4.48).
 
 ### Other rules
 

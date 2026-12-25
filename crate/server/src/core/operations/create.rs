@@ -7,7 +7,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_types::UniqueIdentifier,
     },
 };
-use cosmian_logger::{info, trace};
+use cosmian_logger::{debug, trace};
 use uuid::Uuid;
 
 use super::{
@@ -52,12 +52,11 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     trace!("Create request");
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
     kms.enforce_create_permission(owner).await?;
-    super::attributes::policy::reject_server_vendor_attributes(&request.attributes)?;
-    check_attributes_rotate_name_type("Create", &request.attributes)?;
-    reject_inapplicable_attributes("Create", request.object_type, &request.attributes)?;
     // System tags (`_` prefix) are the server's: a user-supplied one could forge the KV store's
     // `_kv::` tags (see the Import path, which strips them).
-    Attributes::check_user_tags(&request.attributes.get_tags(kms.vendor_id()))?;
+    super::attributes::policy::check_generation_attributes(kms.vendor_id(), &request.attributes)?;
+    check_attributes_rotate_name_type("Create", &request.attributes)?;
+    reject_inapplicable_attributes("Create", request.object_type, &request.attributes)?;
 
     let (unique_identifier, mut object, tags) = match &request.object_type {
         ObjectType::SymmetricKey => kms.create_symmetric_key_and_tags(&request)?,
@@ -116,6 +115,7 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     let attributes =
         object.setup_with_lifecycle(request.object_type, request.attributes.activation_date)?;
     let mut attributes = attributes;
+    super::attributes::policy::check_chacha20_iv_length_valid(&object, &attributes)?;
 
     // The server SHALL create the AlwaysSensitive attribute at creation time
     // (KMIP 2.1 §4.3): it is True iff the object is created Sensitive.
@@ -181,7 +181,7 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
             &tags,
         )
         .await?;
-    info!(
+    debug!(
         uid = uid,
         user = owner.as_str(),
         "Created Object of type {:?}",

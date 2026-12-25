@@ -3,7 +3,7 @@
  *
  * Covers the integrated split-key workflow on the `/ui/access-rights/crypto-officer` page
  * when the server is running with ceremony mode configured
- * (test_data/configs/server/rbac/crypto_officers.toml — 3 CO candidates).
+ * (test_configs/server/rbac/crypto_officers.toml — 3 CO candidates).
  *
  * ## Prerequisites
  *
@@ -13,7 +13,7 @@
  * # Build UI and start server
  * pnpm -C ui build
  * cargo run -p cosmian_kms_server --features non-fips -- \
- *   -c test_data/configs/server/rbac/crypto_officers.toml
+ *   -c test_configs/server/rbac/crypto_officers.toml
  *
  * # Run tests
  * cd ui

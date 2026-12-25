@@ -92,11 +92,15 @@ nav:
           - Revocation & CRL Distribution: use_cases/pki-revocation.md
           - Delegated sub-CA with an HSM key: use_cases/pki-sub-ca-csr.md
           - OCSP Responder: use_cases/pki-ocsp.md
+          - Timestamping Authority (RFC 3161): use_cases/pki-tsa.md
+          - CMS signatures and envelopes (RFC 5652): use_cases/pki-cms.md
+          - Certificate Management over CMS (RFC 5272): use_cases/pki-cmc.md
           - Device enrollment:
               - Overview: use_cases/pki-enrollment.md
               - EST (RFC 7030): use_cases/pki-enrollment-est.md
               - SCEP (RFC 8894): use_cases/pki-enrollment-scep.md
       - Integrations:
+          - Overview: integrations/index.md
           - API Overview & Security:
               - API Endpoints: integrations/api.md
               - OpenAPI Specification and Swagger UI: integrations/openapi.md
@@ -193,6 +197,8 @@ nav:
           - KMIP clients and conformance:
               - PyKMIP: integrations/pykmip.md
               - KMIP compliance tests (ovh/kmip-go): integrations/kmip_go.md
+          - Client libraries:
+              - Python client (cosmian-kms): integrations/python_client.md
   - Quick start: quick_start.md
   - Installation:
       - Getting started: installation/installation_getting_started.md
@@ -201,6 +207,7 @@ nav:
           - High availability and deployment profiles: installation/high_availability_mode.md
           - HAProxy and Keepalived: installation/haproxy_keepalived.md
           - Cluster coordination: installation/cluster_coordination.md
+          - Back up and restore: installation/backup_restore.md
       - Upgrading:
           - Overview: installation/upgrading/index.md
           - Upgrading with cosmian_kms upgrade: installation/upgrading/automatic_upgrade.md
@@ -235,6 +242,7 @@ nav:
           - Authorizing users with access rights:
               - Ownership and access rights: configuration/authorization.md
               - Role Management and Key Ceremony: configuration/authorization/key_ceremony.md
+              - Disabling a key (kill-switch): configuration/authorization/key_disable.md
           - Enabling TLS: configuration/tls.md
           - Obtaining TLS Certificates: configuration/certificates.md
       - Web UI:
@@ -277,6 +285,7 @@ nav:
       - Audit:
           - SBOM: certifications_and_compliance/audit/sbom.md
           - CBOM: certifications_and_compliance/audit/cbom.md
+          - Cryptographic inventory: certifications_and_compliance/audit/cryptographic_inventory.md
   - Benchmarks:
       - Software (no HSM):
           - Software Baseline: benchmarks/ckms_bench/report.md

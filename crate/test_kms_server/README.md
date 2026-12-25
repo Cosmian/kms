@@ -10,7 +10,7 @@ utilities for starting isolated KMS server instances in tests.
 cargo test -p test_kms_server --features non-fips --lib vector_runner
 
 # Single vector
-cargo test -p test_kms_server --features non-fips --lib -- test_vec_aes_create_get
+cargo test -p test_kms_server --features non-fips --lib -- test_vec_fips_symmetric_aes_create_get
 
 # Record responses (writes step*_response.json files)
 RECORD_VECTORS=1 cargo test -p test_kms_server --features non-fips --lib vector_runner
@@ -61,11 +61,9 @@ CI scripts set `KMS_TEST_DB` to select a single backend:
 ## Regression Test Vectors (TTLV-JSON)
 
 All regression vectors use a uniform **TTLV-JSON** format. Each vector is a directory
-under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
+under `test_vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
-
-**762 vectors** across 16 categories (including KAT):
 
 | Category | Vector Directory Name | KMIP Operations | Steps |
 |----------|-----------------------|-----------------|-------|
@@ -92,6 +90,7 @@ replays the steps sequentially.
 | Asymmetric | `ec_k256_sign_verify` | Creates a secp256k1 ECDSA key pair (non-FIPS), signs data with SHA-256, verifies the signature | 3 |
 | Asymmetric | `ec_p256_ecies_encrypt_decrypt` | Creates an ECDH P-256 key pair (non-FIPS), encrypts with ECIES using the public key, decrypts with the private key | 3 |
 | Asymmetric | `ec_p256_sign_verify` | Creates a NIST P-256 key pair, signs data, verifies the signature | 3 |
+| Asymmetric | `ec_p384_hashing_algorithm_only_sign` | Creates a NIST P-384 key pair, signs with only HashingAlgorithm SHA-384 (KMIP 2.1 §4.16), and verifies the signature as ECDSAWithSHA384 | 3 |
 | Asymmetric | `ec_p384_sign_verify` | Creates a NIST P-384 key pair, signs data, verifies the signature | 3 |
 | Asymmetric | `ec_p521_sign_verify` | Creates a NIST P-521 key pair, signs data with ECDSA, verifies the signature | 3 |
 | Asymmetric | `eddsa_ed25519_sign` | Creates an Ed25519 key pair, signs data with EdDSA, verifies the signature | 3 |
@@ -102,11 +101,13 @@ replays the steps sequentially.
 | Asymmetric | `rsa2048_oaep_sha384_encrypt_decrypt` | Creates an RSA-2048 key pair, encrypts data with OAEP/SHA-384, decrypts with the private key and verifies | 3 |
 | Asymmetric | `rsa2048_oaep_sha512_encrypt_decrypt` | Creates an RSA-2048 key pair, encrypts data with OAEP/SHA-512, decrypts with the private key and verifies | 3 |
 | Asymmetric | `rsa2048_pkcs1v15_encrypt_decrypt` | Creates an RSA-2048 key pair, encrypts data with PKCS#1 v1.5 padding (non-FIPS), decrypts with the private key and verifies | 3 |
+| Asymmetric | `rsa2048_pkcs1v15_padding_only_sign` | Registers a fixed RSA-2048 key and signs with only PaddingMethod PKCS1v15 (KMIP 2.1 §4.16): the signature is the deterministic RSASSA-PKCS1-v1_5 SHA-256 signature, not RSASSA-PSS | 2 |
 | Asymmetric | `rsa2048_pkcs1v15_sha256_sign` | Creates an RSA-2048 key pair, signs data with PKCS#1 v1.5 (SHA-256WithRSAEncryption), verifies the signature | 3 |
 | Asymmetric | `rsa2048_pss_sha1_sign` | Creates an RSA-2048 key pair, signs data with PSS-SHA1 (non-FIPS: SHA-1 signing disallowed in FIPS mode), verifies the signature | 3 |
 | Asymmetric | `rsa2048_pss_sha256_sign` | Creates an RSA-2048 key pair, signs data with RSASSA-PSS (SHA-256), verifies the signature | 3 |
 | Asymmetric | `rsa2048_pss_sha384_sign` | Creates an RSA-2048 key pair, signs data with RSASSA-PSS (SHA-384), verifies the signature | 3 |
 | Asymmetric | `rsa2048_pss_sha512_sign` | Creates an RSA-2048 key pair, signs data with RSASSA-PSS (SHA-512), verifies the signature | 3 |
+| Asymmetric | `rsa2048_pss_verify_salt_length` | Signs data with RSASSA-PSS (SHA-256, salt length 32); SignatureVerify of Data is Valid with Salt Length 32 or none, Invalid with 20 or 0 (issue #1834) | 6 |
 | Asymmetric | `rsa4096_encrypt_decrypt` | Creates an RSA-4096 key pair, encrypts data with the public key, decrypts with the private key | 3 |
 | Asymmetric | `rsa4096_pss_sha256_sign` | Creates an RSA-4096 key pair, signs data with PSS-SHA256, verifies the signature | 3 |
 | Asymmetric | `rsa_create_encrypt_decrypt` | Creates an RSA-2048 key pair, encrypts data with the public key, decrypts with the private key | 3 |
@@ -135,9 +136,14 @@ replays the steps sequentially.
 | KMIP Operations | `batch_create_get` | Sends a single JSON RequestMessage with BatchCount=2: first BatchItem creates an AES-256 key, second BatchItem gets it back. Both items must succeed. Exercises the JSON batch endpoint. | 2 |
 | KMIP Operations | `batch_hash_query` | Sends a single binary KMIP RequestMessage with BatchCount=3: Hash(SHA-256), Hash(SHA-384), and Query in one binary request. All three BatchItems must succeed. Exercises the binary batch endpoint with BatchOrderOption=true and stateless independent operations. | 1 |
 | KMIP Operations | `certify_chain` | Creates a 3-level X.509 chain: | 26 |
+| KMIP Operations | `certify_issuer_profile` | The server binds the tag `vector-profiled-ca` to the `web` issuance profile | 8 |
 | KMIP Operations | `certify_revoke_validate` | Creates a self-signed certificate, validates it (valid), revokes it, then re-validates (invalid) | 10 |
+| KMIP Operations | `certify_standard_subject_attributes` | Certify with the standard Certificate Subject CN/O/C attributes, then Get Attributes and a conflict. | 5 |
 | KMIP Operations | `certify_validate` | Creates an EC key pair, self-signs a certificate, validates it, then cleans up | 9 |
 | KMIP Operations | `check` | Creates a key, checks its usage mask, activates it, checks again | 4 |
+| KMIP Operations | `cms_policy_aes_key_size` | Under a CUSTOM KMIP policy allowing only 256-bit AES keys, /v1/cms refuses an AES-128-CBC EnvelopedData, both requested by envelope and declared by an openssl cms message being opened (422), and still envelopes and opens with AES-256-CBC. | 6 |
+| KMIP Operations | `cms_rest_endpoints` | Imports an RSA-2048 key and its self-signed certificate (digitalSignature, keyEncipherment), then drives /v1/cms: a SignedData round trip, an EnvelopedData round trip, an EnvelopedData made by openssl cms (RSAES-OAEP SHA-256, AES-256-CBC) opened by the KMS, and the refusals of malformed messages (400) and of SHA-1 and DES-EDE3-CBC (422). | 11 |
+| KMIP Operations | `create_key_pair_ec_length_256_no_curve` | CreateKeyPair EC with CryptographicLength 256, Sign/Verify usage and no RecommendedCurve creates a P-256 key pair that signs and verifies (#1685, KMIPKit item 19) | 4 |
 | KMIP Operations | `create_split_key_sensitive` | A share created with Sensitive=false reports Sensitive=false; with Sensitive omitted the share stays Sensitive=true (KMIP 2.1 section 4.55: initially set by Client or Server). | 6 |
 | KMIP Operations | `create_split_key_sss` | Creates an AES-256 symmetric key, splits it into 2 shares using XOR-based split knowledge | 14 |
 | KMIP Operations | `create_split_key_xor` | Creates an AES-256 symmetric key, splits it into 2 shares using XOR splitting (both shares | 12 |
@@ -148,9 +154,13 @@ replays the steps sequentially.
 | KMIP Operations | `derive_key_pbkdf2` | Creates a base symmetric key, derives a new AES-128 key using PBKDF2-SHA256, retrieves the derived key | 3 |
 | KMIP Operations | `derive_key_pbkdf2_sha512` | Creates a base symmetric key, derives a new AES-128 key using PBKDF2-SHA512 | 3 |
 | KMIP Operations | `destroy` | Creates a symmetric key, destroys it, then verifies Get fails | 4 |
+| KMIP Operations | `destroy_key_pair_by_tags` | Revokes then destroys both keys of a key pair through their shared tag (the cascade from the private key already destroys the public key), checks both are Destroyed, then checks a second destroy by the same tags fails | 7 |
 | KMIP Operations | `discover_versions` | Queries supported KMIP protocol versions from the server | 1 |
 | KMIP Operations | `get_attribute_list` | Creates a key and retrieves the list of its attribute names | 4 |
 | KMIP Operations | `get_attributes` | Creates a symmetric key, retrieves its attributes, then cleans up | 4 |
+| KMIP Operations | `get_attributes_certificate_json_endpoints` | The JSON endpoints /kmip/2_1 and /kmip leave out the X.509 Certificate Issuer and Subject Structures. | 3 |
+| KMIP Operations | `get_attributes_certificate_server_set` | Get Attributes of a registered certificate and opaque object returns the server-set metadata. | 4 |
+| KMIP Operations | `get_deactivated_key` | KMIP 2.1 §6.1.19: Get does not forbid a Deactivated object (§4.57 only forbids applying protection with it). An active AES key revoked with reason Unspecified (Deactivated) is still returned by Get, with its key material and its current State. | 4 |
 | KMIP Operations | `get_x509_public_key` | Non-regression for #1702: Get of a public key with Key Format Type X509 returns the SubjectPublicKeyInfo DER instead of failing. | 4 |
 | KMIP Operations | `hash_sha256` | Computes a SHA-256 hash of data | 1 |
 | KMIP Operations | `hash_sha384` | Computes a SHA-384 hash of data | 1 |
@@ -159,15 +169,21 @@ replays the steps sequentially.
 | KMIP Operations | `hash_sha3_512` | Computes a SHA3_512 hash of data | 1 |
 | KMIP Operations | `hash_sha512` | Computes a SHA512 hash of data | 1 |
 | KMIP Operations | `import_key` | Imports an AES-256 key with explicit UID, gets it, revokes, and destroys | 4 |
+| KMIP Operations | `interval_wire_types` | Protection Period, Rotate Interval and Rotate Offset are KMIP Intervals (KMIP 2.1 §4.43, | 6 |
+| KMIP Operations | `join_split_key_ceremony_uid_taken` | Regression for issue #1785. A Crypto Officer stamps a key with the ceremony attribute and | 16 |
 | KMIP Operations | `locate` | Creates two AES keys with distinct names, then locates them by ObjectType and Name | 3 |
+| KMIP Operations | `locate_by_deactivation_date` | Regression for #1680: Locate by a Deactivation Date (equality, then a two-instance range) returns the matching key only. | 6 |
+| KMIP Operations | `locate_by_sensitive` | Regression for #1680: Locate by Sensitive = true returns the sensitive key only. | 5 |
 | KMIP Operations | `locate_by_state` | Creates two keys (one activated, one pre-active), locates only the active one by state filter | 4 |
 | KMIP Operations | `locate_by_tag` | Creates a key with a Cosmian vendor tag, then locates it using the tag filter | 3 |
 | KMIP Operations | `locate_by_usage_mask` | Creates keys with different usage masks (encrypt-only vs sign-only), locates by CryptographicUsageMask | 3 |
+| KMIP Operations | `locate_by_vendor_attribute` | Regression for #1680: Locate by a non-tag Vendor Attribute returns the matching key only; the PKCS#11-style tag filter is unchanged, and a filter tag that is no attribute is refused. | 8 |
 | KMIP Operations | `locate_custom_attributes_date_range` | Non-regression for Locate on Vendor Attributes (KMIP 2.1 §6.1.28: every requested attribute must match; the value type is part of the match) and on an inclusive Date range given as two instances of OriginalCreationDate, which the server sets at Create (KMIP 1.4 §3.43). A third instance is rejected. | 10 |
 | KMIP Operations | `mac_and_verify` | Creates an HMAC key, computes a MAC, verifies it, then verifies an invalid MAC fails | 6 |
 | KMIP Operations | `mac_hmac_sha384` | Creates an HMACSHA384 HMAC key, computes a MAC over data | 2 |
 | KMIP Operations | `mac_hmac_sha3_256` | Imports an HMACSHA3256 HMAC key, computes a MAC over data | 2 |
 | KMIP Operations | `mac_hmac_sha512` | Creates an HMACSHA512 HMAC key, computes a MAC over data | 2 |
+| KMIP Operations | `nist_key_type_creation_only` | KMIP 2.1 §4.34: NIST Key Type is set by the client at Create or Register; Add Attribute and Set Attribute return Read_Only_Attribute with a read-only (not server-managed) message (#1686) | 4 |
 | KMIP Operations | `opaque_data` | Imports opaque data, retrieves it, then destroys | 4 |
 | KMIP Operations | `process_window_encrypt_expired_fails` | Creates an Active symmetric key, then sets its ProtectStopDate to a date in the past via SetAttribute.  An Encrypt attempt must be rejected with Wrong_Key_Lifecycle_State even though the key state is still Active. | 5 |
 | KMIP Operations | `process_window_encrypt_not_yet_active_fails` | Creates an Active symmetric key, then sets its ProcessStartDate to a date far in the future via SetAttribute.  An Encrypt attempt must be rejected with Wrong_Key_Lifecycle_State even though the key state is still Active. | 5 |
@@ -177,12 +193,14 @@ replays the steps sequentially.
 | KMIP Operations | `recertify_self_signed` | Creates a self-signed certificate, performs ReCertify to rotate it, and verifies the new certificate has a fresh UID and Active state. | 11 |
 | KMIP Operations | `recertify_with_links` | Verifies that ReCertify properly sets ReplacementObjectLink on the old certificate and ReplacedObjectLink on the new certificate, forming a bidirectional chain. Also verifies that the new certificate is in Active state. | 12 |
 | KMIP Operations | `recertify_with_offset` | Verifies that ReCertify with Offset=0 produces an Active certificate, and ReCertify with Offset=86400 (24h future) produces a PreActive certificate. | 21 |
+| KMIP Operations | `register_certificate_derives_metadata` | Register with a supplied CertificateSubjectCN stores the CN of the certificate, not the supplied one. | 4 |
 | KMIP Operations | `register_export` | Registers a pre-existing AES key, retrieves it with Get, exports it, then destroys | 5 |
 | KMIP Operations | `rekey` | Creates an AES key, re-keys it, and verifies the new key works for encryption | 5 |
 | KMIP Operations | `rekey_compromised_succeeds` | Verifies that ReKey on a Compromised key succeeds. Per the spec, Active, Deactivated, and Compromised keys can be rotated. Only PreActive and Destroyed states are rejected. | 8 |
 | KMIP Operations | `rekey_deactivated_fails` | Verifies that ReKey on a Destroyed symmetric key fails: a Destroyed key behaves as not found. | 4 |
 | KMIP Operations | `rekey_deactivated_succeeds` | Verifies that ReKey on a Deactivated key succeeds. Per KMIP §6.1.46, Wrong_Key_Lifecycle_State is NOT listed in the Re-Key error table, meaning Deactivated keys are eligible for rotation. | 9 |
 | KMIP Operations | `rekey_double_chain` | Verifies that re-keying twice creates a proper chain: K1→K2→K3. K1.ReplacementObjectLink=K2, K2.ReplacedObjectLink=K1, K2.ReplacementObjectLink=K3, K3.ReplacedObjectLink=K2. | 12 |
+| KMIP Operations | `rekey_keeps_user_tags` | Non-regression for #1632: the user tags of a key move to the key produced by ReKey, so a Locate by tag finds the replacement and no longer the replaced key. | 5 |
 | KMIP Operations | `rekey_keypair_change_algo_fails` | Verifies that ReKeyKeyPair rejects a request that tries to change the cryptographic algorithm (from EC to RSA). | 4 |
 | KMIP Operations | `rekey_keypair_deactivated_fails` | Verifies that ReKeyKeyPair on a Destroyed private key fails. | 6 |
 | KMIP Operations | `rekey_keypair_deactivated_succeeds` | Verifies that ReKeyKeyPair on a revoked/deactivated private key succeeds. Per KMIP §6.1.47, Wrong_Key_Lifecycle_State is NOT listed in the Re-Key Key Pair error table, meaning Deactivated keys are eligible for rotation. | 10 |
@@ -191,6 +209,7 @@ replays the steps sequentially.
 | KMIP Operations | `rekey_keypair_ec_locate_by_name` | Verifies that after ReKeyKeyPair, the replacement private key inherits the Name attribute and can be found via Locate by name. | 8 |
 | KMIP Operations | `rekey_keypair_ec_sign_verify` | Verifies that after ReKeyKeyPair, the new private key can sign and the new public key can verify the signature. | 8 |
 | KMIP Operations | `rekey_keypair_ec_with_links` | Verifies that ReKeyKeyPair on an EC P-256 key pair properly sets ReplacementObjectLink on both old keys and ReplacedObjectLink on both new keys. | 10 |
+| KMIP Operations | `rekey_keypair_ed25519` | Verifies that ReKeyKeyPair succeeds for ed25519. | 6 |
 | KMIP Operations | `rekey_keypair_kmip14` | Exercises the ReKeyKeyPair operation through the KMIP 1.4 protocol path, verifying that the V14→V21 request conversion (PrivateKeyUniqueIdentifier as required String, CommonTemplateAttribute→CommonAttributes) and V21→V14 response conversion (UniqueIdentifier→String) work correctly. This test was previously impossible because the ReKeyKeyPair V14↔V21 conversion was not implemented. | 6 |
 | KMIP Operations | `rekey_keypair_kmip14_binary` | Exercises ReKeyKeyPair through the binary TTLV wire format with KMIP 1.4 protocol version. This mimics how real clients (VAST Data, Synology, FortiGate, etc.) communicate with the KMS — sending binary TTLV over HTTP. Verifies the full path: JSON→TTLV binary serialization→server parse→V14→V21 conversion→operation→V21→V14 response conversion→binary serialization→JSON assertion. | 6 |
 | KMIP Operations | `rekey_keypair_ml_dsa_44` | Verifies that ReKeyKeyPair succeeds for ML-DSA-44, completing the ML-DSA trilogy (44/65/87). | 10 |
@@ -233,9 +252,11 @@ replays the steps sequentially.
 | KMIP Operations | `rng_retrieve` | Retrieves 32 random bytes from the server RNG | 1 |
 | KMIP Operations | `rng_seed` | Seeds the server RNG with entropy and verifies the response | 1 |
 | KMIP Operations | `secret_data` | Registers a password as SecretData, retrieves it with Get, then destroys | 5 |
+| KMIP Operations | `short_unique_identifier_bytes` | KMIP 2.1 §4.56: the Short Unique Identifier SHALL be a 32 byte Byte String. The server | 3 |
+| KMIP Operations | `signature_verify_with_certificate` | KMIP 2.1 §2.1 / §6.1.56: a Certificate is a Managed Cryptographic Object; Signature Verify with a self-signed certificate's UID verifies a signature of its key pair (Valid) and rejects tampered data (Invalid) (#1686, KMIPKit item 21f) | 5 |
 | KMIP Operations | `validate_norevavail_with_crldp` | RFC 9608 section 3: a certificate carrying id-ce-noRevAvail MUST NOT carry CRL Distribution Points; the relying party MUST consider it invalid. The imported self-signed certificate has both extensions, so Validate must report it Invalid (not skip the CRL check). | 3 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_covercrypt` | Verifies that ReKeyKeyPair on a Covercrypt master secret key with a RekeyAccessPolicy action performs an in-place attribute-level rekey, returning the same UIDs (no new key pair is created). | 6 |
-| KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_ed25519` | Verifies that ReKeyKeyPair succeeds for ed25519. | 6 |
+| KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_covercrypt_deactivated_fails` | Verifies that ReKeyKeyPair on a revoked (Deactivated) Covercrypt master secret key fails with Wrong_Key_Lifecycle_State: the in-place attribute rekey would keep a retired master key pair in use (#1686). | 6 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_secp256k1` | Verifies that ReKeyKeyPair succeeds for secp256k1. | 6 |
 | KMIP Operations (non-FIPS) | `non-fips/rekey_keypair_x25519` | Verifies that ReKeyKeyPair succeeds for x25519. | 6 |
 | **Serialization** | | | |
@@ -268,6 +289,7 @@ replays the steps sequentially.
 | HSM / KEK Create | `hsm/kek_ec_p256_create_sign` | Creates an EC P-256 keypair on a KMS server with SoftHSM2 KEK enabled. | 2 |
 | HSM / KEK Create | `hsm/kek_ed25519_create_sign` | Creates an Ed25519 keypair on a KMS server with SoftHSM2 KEK enabled. | 2 |
 | HSM / KEK | `hsm/kek_encrypt_decrypt` | Imports an AES-256 key into a KMS server backed by a SoftHSM2 KEK. | 3 |
+| HSM / KEK | `hsm/kek_get_deactivated_key` | An AES-256 key created on a KMS server with the SoftHSM2 KEK enabled is stored wrapped at rest, so Revoke cannot update the attributes inside its key block. KMIP 2.1 §6.1.19: Get still returns the key with its current State (Deactivated), not the State it was wrapped with (Active). The same holds when the server unwraps the key and wraps it again for the client with TTLVEncoding (KMIP 2.1 §3.3), which seals the whole Key Value, attributes included: the deterministic AES key wrap (RFC 5649) of the same request then differs before and after Revoke. | 6 |
 | HSM / KEK | `hsm/kek_import_ed25519` | Imports an Ed25519 private key into a KMS server backed by a SoftHSM2 KEK. | 1 |
 | HSM / KEK ReKey | `hsm/kek_rekey_kek` | Creates a dedicated HSM KEK ('hsm::<slot>::vec_kek_rekey') and a DB AES DEK that is explicitly wrapped at rest by that KEK. Re-keys the KEK itself — the HSM rotation generates new key material and a new UID, then automatically re-wraps all dependent DB keys (rewrap_dependants). Verifies via GetAttributes that the DEK's WrappingKeyLink now points to the new KEK UID, and confirms encrypt still works after the rotation. Fully cleans up (DEK + both KEK generations) for idempotent reruns. | 12 |
 | HSM / KEK ReKey | `hsm/kek_rekey_wrapped` | Creates an AES-256 key in a KMS server backed by a SoftHSM2 KEK. The key is auto-wrapped by the HSM-resident KEK at rest. Re-keys the wrapped key (unwrap from KEK, generate new material, re-wrap). Verifies the new key works for encryption. | 9 |
@@ -393,6 +415,8 @@ replays the steps sequentially.
 | Negative / Certify | `negative/certify/invalid_object_type` | Tests that Certify expects Invalid_Object_Type | 2 |
 | Negative / Certify | `negative/certify/item_not_found` | Tests that Certify expects Item_Not_Found | 1 |
 | Negative / Certify | `negative/certify/policy_oid_two_arcs` | A certificatePolicies extension whose policy OID has fewer than 3 arcs is refused instead of | 3 |
+| Negative / Protocol | `negative/chacha20_invalid_iv_length_at_creation` | Create, Register, Import and ReKey refuse a ChaCha20 key whose IV Length is not 64 or 96 bits with Invalid_Attribute_Value (every Encrypt would fail and the IV Length is fixed at creation); a key with IV Length 96 is accepted | 5 |
+| Negative / Protocol | `negative/chacha20_nonce_mode_mismatch` | A 12-byte ChaCha20 nonce whose first 4 bytes are zero is refused on a key without IV Length 96 (it would replay the 8-byte-nonce keystream), and a 12-byte nonce is refused on a key pinned to IV Length 64; both with Invalid_Field; changing the IV Length of a ChaCha20 key with SetAttribute is refused with Invalid_Attribute_Value | 5 |
 | Negative / Check | `negative/check/item_not_found` | Tests that Check expects Object_Not_Found | 1 |
 | Negative / Create | `negative/create/feature_not_supported` | Tests that Create rejects an unsupported algorithm (Blowfish) with Feature_Not_Supported, listed in the KMIP 2.1 Create error table | 1 |
 | Negative / Create | `negative/create/invalid_attribute` | Tests that Create rejects an attribute that does not apply to the requested object type (Cryptographic Domain Parameters on a Symmetric Key, KMIP 2.1 §4.14) with Invalid_Attribute | 1 |
@@ -406,7 +430,9 @@ replays the steps sequentially.
 | Negative / Protocol | `negative/create_split_key_object_type_mismatch` | A CreateSplitKey request whose Object Type is neither Split Key nor the type of the key to split fails with Invalid_Object_Type (KMIP 2.1 Table 195) | 2 |
 | Negative / Protocol | `negative/create_split_key_parts_less_than_threshold` | A CreateSplitKey request where split_key_parts < split_key_threshold must be rejected. | 3 |
 | Negative / Protocol | `negative/create_split_key_threshold_too_low` | A CreateSplitKey request with split_key_threshold = 1 must be rejected by the server. | 3 |
+| Negative / CryptoParams | `negative/crypto_params/create_chacha20_fips` | A FIPS build refuses to create ChaCha20-Poly1305 and pure ChaCha20 symmetric keys (not FIPS-approved) instead of creating keys that could never be used | 2 |
 | Negative / CryptoParams | `negative/crypto_params/decrypt_wrong_mode` | Tests that decryption fails when using CBC mode to decrypt data that was encrypted with GCM | 3 |
+| Negative / CryptoParams | `negative/crypto_params/encrypt_chacha20_with_aes_key` | Encrypt and Decrypt naming pure ChaCha20 in their CryptographicParameters are refused on an AES-256 key: pure ChaCha20 runs only under a ChaCha20 key (key-usage separation, and the IV Length lock only covers ChaCha20 keys) | 3 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_chacha20_with_gcm_mode` | Documents that ChaCha20Poly1305 key with BlockCipherMode GCM succeeds — server routes to AES-256-GCM since GCM mode overrides the key's algorithm | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_caller_iv_fips` | A FIPS build generates every AES-GCM IV inside the FIPS module (SP 800-38D 9.1, FIPS 140-3 IG C.H) and refuses an IV supplied by the caller | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_invalid_tag_length` | Tests that AES-GCM encryption fails with an invalid authentication tag length | 2 |
@@ -416,7 +442,7 @@ replays the steps sequentially.
 | Negative / CryptoParams | `negative/crypto_params/encrypt_unsupported_padding` | Documents that AES-GCM encryption ignores unsupported PaddingMethod (GCM handles padding internally) | 2 |
 | Negative / CryptoParams | `negative/crypto_params/hash_unsupported_algo` | Tests that hashing fails when using an unsupported algorithm (MD5) | 1 |
 | Negative / CryptoParams | `negative/crypto_params/mac_unsupported_algo` | Tests that MAC computation fails when using an unsupported hashing algorithm (MD5) | 2 |
-| Negative / CryptoParams | `negative/crypto_params/sign_invalid_hash` | Documents that RSA-PSS signing with MD5 succeeds in non-FIPS mode (OpenSSL allows MD5 in legacy mode) | 2 |
+| Negative / CryptoParams | `negative/crypto_params/sign_invalid_hash` | Tests that RSA-PSS signing with MD5 is refused with Unsupported_Cryptographic_Parameters instead of silently signing with SHA-256 | 2 |
 | Negative / CryptoParams | `negative/crypto_params/sign_rsa_with_ecdsa_algo` | Tests that signing an RSA key with ECDSA digital signature algorithm fails | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_corrupted_ciphertext` | Tests that AES-GCM decryption fails when ciphertext and tag are fabricated | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_empty_tag_gcm` | Tests that AES-GCM decryption fails when AuthenticatedEncryptionTag is missing | 3 |
@@ -446,12 +472,15 @@ replays the steps sequentially.
 | Negative / Encrypt | `negative/encrypt/invalid_object_type` | Tests that Encrypt expects Invalid_Object_Type | 3 |
 | Negative / Encrypt | `negative/encrypt/unsupported_cryptographic_parameters` | Tests that Encrypt expects Unsupported_Cryptographic_Parameters | 3 |
 | Negative / Encrypt | `negative/encrypt/wrong_key_lifecycle_state` | Tests that Encrypt expects Wrong_Key_Lifecycle_State | 2 |
+| Negative / Protocol | `negative/encrypt_rsa_with_aes_params` | KMIP 2.1 §6.1.17: RSA Encrypt with CryptographicAlgorithm AES is Unsupported_Cryptographic_Parameters, not General_Failure (#1686, KMIPKit item 18) | 2 |
 | Negative / Export | `negative/export/item_not_found` | Tests that Export expects Object_Not_Found | 1 |
 | Negative / Export | `negative/export/key_format_type_not_supported` | Tests that Export expects Key_Format_Type_Not_Supported | 2 |
+| Negative / Export | `negative/export/tsa_private_key_reserved` | With tsp_enabled, the private key named by tsp_signing_key_uid never leaves the KMS: Export, Get and Sign are refused. Its public key and other private keys stay exportable. | 7 |
 | Negative / Get | `negative/get/item_not_found` | Tests that Get expects Object_Not_Found | 1 |
 | Negative / Get | `negative/get/key_format_type_not_supported` | Tests that Get expects Key_Format_Type_Not_Supported | 2 |
 | Negative / GetAttributeList | `negative/get_attribute_list/item_not_found` | Tests that Get Attribute List expects Object_Not_Found | 1 |
 | Negative / GetAttributes | `negative/get_attributes/item_not_found` | Tests that Get Attributes expects Object_Not_Found | 1 |
+| Negative / Protocol | `negative/get_wrap_mac_sign` | KMIP 2.1 §11.62: only the Encrypt Wrapping Method is supported; MAC/sign is refused with Feature_Not_Supported (not Key_Wrap_Type_Not_Supported, which is about Key Wrap Type), while Encrypt with the same KEK succeeds (#1686, KMIPKit item 21g) | 4 |
 | Negative / Hash | `negative/hash/hash_missing_algorithm` | Tests that Hash operation fails when CryptographicParameters has no HashingAlgorithm | 1 |
 | Negative / Hash | `negative/hash/hash_unknown_correlation_value` | KMIP 2.1 §6.1.24.1: a Correlation Value the server never issued returns Invalid_Correlation_Value | 1 |
 | Negative / Import | `negative/import/invalid_field` | Tests that Import rejects a request whose Object Type differs from the type of the supplied object with Invalid_Field (KMIP 2.1 Table 240) | 1 |
@@ -467,6 +496,8 @@ replays the steps sequentially.
 | Negative / Lifecycle | `negative/lifecycle/double_activate` | Tests that activating an already-active key fails | 3 |
 | Negative / Lifecycle | `negative/lifecycle/encrypt_pre_active_key` | Tests that encryption fails when using a key that has not been activated (no ActivationDate) | 2 |
 | Negative / Lifecycle | `negative/lifecycle/reactivate_deactivated` | Tests that activating a deactivated (revoked) key fails | 4 |
+| Negative / Locate | `negative/locate/unknown_attribute` | Regression for #1680: a Locate filter on an attribute name that is not a KMIP attribute is refused with Invalid_Attribute. | 5 |
+| Negative / Locate | `negative/locate/x509_name_structure` | Locate by an X.509 Certificate Issuer Structure returns Feature_Not_Supported. | 2 |
 | Negative / MAC | `negative/mac/item_not_found` | Tests that MAC expects Item_Not_Found | 1 |
 | Negative / MAC | `negative/mac/mac_verify_wrong_data` | Tests that MAC verification returns Invalid when data does not match the MAC | 3 |
 | Negative / MAC | `negative/mac/mac_with_non_hmac_key` | Tests that MAC operation fails when using an AES key without proper HMAC algorithm parameters | 2 |
@@ -553,10 +584,12 @@ replays the steps sequentially.
 | Negative / Sign | `negative/sign/invalid_message` | Tests that Sign expects Invalid_Message | 1 |
 | Negative / Sign | `negative/sign/item_not_found` | Tests that Sign expects Item_Not_Found | 1 |
 | Negative / Sign | `negative/sign/wrong_key_lifecycle_state` | Tests that Sign expects Wrong_Key_Lifecycle_State | 2 |
+| Negative / Protocol | `negative/sign_contradictory_parameters` | Sign refuses with Bad_Cryptographic_Parameters a Padding Method that contradicts the Digital Signature Algorithm, and a Hashing Algorithm whose output length differs from the Digested Data length | 3 |
 | Negative / Sign | `negative/sign_verify/sign_with_public_key` | Tests that signing fails when attempting to use a public key instead of private key | 2 |
 | Negative / Sign | `negative/sign_verify/verify_corrupted_signature` | Tests that signature verification returns Invalid when the signature is fabricated | 3 |
 | Negative / Sign | `negative/sign_verify/verify_wrong_key` | Tests that signature verification returns Invalid when verifying with a different key pair | 4 |
 | Negative / Protocol | `negative/sign_with_encrypt_key` | Tests that signing fails when the private key only has Decrypt usage mask (no Sign permission) | 2 |
+| Negative / SignatureVerify | `negative/signature_verify/certificate_without_verify_usage` | KMIP 2.1 §6.1.56: a Certificate is a Signature Verify object type, so one whose Cryptographic Usage Mask lacks Verify is refused with Incompatible_Cryptographic_Usage_Mask, not Invalid_Object_Type (#1686) | 5 |
 | Negative / SignatureVerify | `negative/signature_verify/item_not_found` | Tests that Signature Verify expects Item_Not_Found | 1 |
 | Negative / SignatureVerify | `negative/signature_verify/wrong_key_lifecycle_state` | Tests that Signature Verify expects Wrong_Key_Lifecycle_State | 2 |
 | Negative / TypeMismatch | `negative/type_mismatch/encrypt_with_secret_data` | Tests that encryption fails when attempting to use a Secret Data object instead of a cryptographic key | 2 |
@@ -569,11 +602,14 @@ replays the steps sequentially.
 | non-FIPS / GCM-SIV | `non-fips/aes128_gcm_siv_with_explicit_nonce` | Creates an AES-128 key, encrypts with a client-provided 12-byte nonce using AES-GCM-SIV, then decrypts and verifies the plaintext | 3 |
 | non-FIPS / GCM-SIV | `non-fips/aes256_gcm_siv_with_aad` | Creates an AES-256 key, encrypts with additional authenticated data (AAD) using AES-GCM-SIV (server-generated nonce), then decrypts with the same AAD and verifies the plaintext | 3 |
 | non-FIPS / GCM-SIV | `non-fips/aes256_gcm_siv_with_explicit_nonce` | Creates an AES-256 key, encrypts with a client-provided 12-byte nonce using AES-GCM-SIV, then decrypts and verifies the plaintext | 3 |
+| non-FIPS / ChaCha20 | `non-fips/chacha20_12_byte_nonce` | Imports the RFC 8439 §2.4.2 key pinned to IV Length 96, encrypts 64 zero bytes then the RFC plaintext with nonce 000000000000004a00000000 (block 1 onward equals the RFC ciphertext) and decrypts it; then encrypts and decrypts with a 12-byte non-zero-prefix nonce on an unpinned ChaCha20 key | 6 |
 | non-FIPS / Poly1305 | `non-fips/chacha20_poly1305_with_aad` | Creates a ChaCha20-Poly1305 key, encrypts with additional authenticated data (AAD) using AEAD mode (server-generated nonce), then decrypts with the same AAD and verifies the plaintext | 3 |
 | non-FIPS / Poly1305 | `non-fips/chacha20_poly1305_with_explicit_nonce` | Creates a ChaCha20-Poly1305 key, encrypts with a client-provided 12-byte nonce using AEAD mode, then decrypts and verifies the plaintext | 3 |
 | non-FIPS / ChaCha20 | `non-fips/chacha20_server_generated_nonce` | Creates a ChaCha20 key, encrypts without specifying a nonce (server generates an 8-byte nonce), captures the nonce from the response, then decrypts and verifies the plaintext | 3 |
 | non-FIPS / ChaCha20 | `non-fips/chacha20_with_explicit_cryptographic_params` | Creates a ChaCha20 key, encrypts with an explicit CryptographicParameters block specifying the ChaCha20 algorithm and a client-provided 8-byte nonce, then decrypts and verifies the plaintext | 3 |
+| non-FIPS | `non-fips/covercrypt_bulk_encrypt_decrypt` | A Covercrypt Encrypt whose plaintext is a serialized BulkData (0x8787 prefix) returns a BulkData of ciphertexts sharing one encapsulation; Decrypt of that BulkData returns the BulkData of plaintexts, including an empty item. A BulkData item too short to hold an encapsulation is rejected. A single plaintext that only starts with a valid BulkData prefix, or with an overlong LEB128 count, round-trips whole. | 9 |
 | non-FIPS | `non-fips/derive_key_x25519` | Creates two X25519 key pairs, derives a non-exportable shared secret with DeriveKey, and verifies the stored SecretData attributes | 14 |
+| non-FIPS | `non-fips/rsa2048_pss_verify_explicit_mgf1` | Signs data with RSASSA-PSS (SHA-256, MGF1 SHA-1); SignatureVerify naming MGF1 SHA-256 is Invalid (no SHA-1 retry), naming none or SHA-1 is Valid (issue #1834) | 5 |
 | **Keyset Resolution** | | | |
 | Keyset | `keyset_chain_skips_expired_window` | Creates a symmetric key (gen-0), sets a rotate_name, encrypts with the gen-0 UID, then performs a ReKey to create gen-1.  Sets ProtectStopDate in the past on gen-1 (the newest key in the chain).  Decrypts with the bare keyset name. | 9 |
 | Keyset / Decrypt | `keyset_decrypt_at_first` | Creates a symmetric key, assigns a rotate_name, encrypts with the original key UID, performs a ReKey, then decrypts using name@first. Verifies that @first resolves to gen-0 for decryption. | 8 |
@@ -604,7 +640,7 @@ replays the steps sequentially.
 
 ---
 
-## Known-Answer Test (KAT) Vectors (`test_data/vectors/kat/`)
+## Known-Answer Test (KAT) Vectors (`test_vectors/kat/`)
 
 KAT vectors use **published reference values** from NIST FIPS and RFC specifications to
 verify bit-exact outputs. Each vector imports a known key and asserts exact ciphertext,
@@ -715,7 +751,7 @@ description = "Creates an AES-256 symmetric key and retrieves it via Get"
 # Optional: override default server config (defaults to auth_plain.toml)
 # Vectors with server_config start a dedicated server instance instead of
 # using the shared singleton.
-# server_config = "test_data/configs/server/cert_auth.toml"
+# server_config = "test_configs/server/cert_auth.toml"
 
 # Optional: wire format — "json" (default) or "binary"
 # "json" sends TTLV-JSON to /kmip/2_1

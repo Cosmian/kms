@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Generate ReKey and ReKeyKeyPair test vectors into test_data/"
+#MISE description="Generate ReKey and ReKeyKeyPair test vectors into test_vectors/"
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 

@@ -8,10 +8,19 @@ use crate::error::KmipError;
 /// Servers map such errors to the `Unknown Tag` result reason.
 pub const UNKNOWN_TAG: &str = "Unknown tag value";
 
+/// Text carried by the decoding error of a Locate filter on a tag that is not an `Attributes`
+/// field: it would be dropped and the Locate would return every object. Servers map such errors
+/// to the `Invalid Attribute` result reason.
+pub const UNKNOWN_LOCATE_ATTRIBUTE: &str = "Locate cannot filter on unknown attribute";
+
 /// Text carried by the decoding error of an enumeration value the KMIP enumeration does not
 /// define (emitted by `kmip_derive::KmipEnumDeserialize`). Servers map such errors to the
 /// `Unknown Enumeration` result reason.
 pub const UNKNOWN_ENUMERATION: &str = "Unknown enumeration value";
+
+/// Text carried by the decoding error of a Locate filter the server cannot evaluate.
+/// Servers map such errors to the `Feature Not Supported` result reason (KMIP 2.1 §6.1.28).
+pub const LOCATE_UNSUPPORTED_FILTER: &str = "Locate cannot filter on";
 
 #[derive(Debug, thiserror::Error)]
 #[error("{error}")]

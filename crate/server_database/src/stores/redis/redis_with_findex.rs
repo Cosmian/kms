@@ -106,6 +106,23 @@ return 1
 static RESERVE_DERIVATION_SCRIPT: LazyLock<Script> =
     LazyLock::new(|| Script::new(RESERVE_DERIVATION_LUA));
 
+/// Store the CRL record `ARGV[1]` at `KEYS[1]` unless the stored record has a CRL Number ≥
+/// `ARGV[2]` (decimal), atomically. Returns 1 when stored, 0 when the stored CRL was kept.
+/// The numbers are compared as digit strings (length, then lexical order): Lua numbers are
+/// doubles, inexact above 2^53. `serde_json` writes `crl_number` without leading zeros, and a
+/// record without a number (written before the field existed) is replaced.
+const UPSERT_CRL_LUA: &str = r#"
+local cur = redis.call('GET', KEYS[1])
+if cur then
+  local n = string.match(cur, '"crl_number":(%d+)')
+  if n and (#n > #ARGV[2] or (#n == #ARGV[2] and n >= ARGV[2])) then return 0 end
+end
+redis.call('SET', KEYS[1], ARGV[1])
+return 1
+"#;
+
+static UPSERT_CRL_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(UPSERT_CRL_LUA));
+
 /// `derivation_reservations::<length>::<counter>::<label digest>::<master uid>`: the fixed-shape
 /// parts first, so the free-form UID (which holds `::`) cannot make two keys collide.
 fn derivation_reservation_key(
@@ -142,11 +159,11 @@ fn event_aad(key: &str, field: &str) -> String {
     format!("\0{key}\0{field}")
 }
 
-/// Sets field ARGV[1] of hash KEYS[1] to ARGV[3] only if it still holds ARGV[2] (empty: absent).
-/// Returns 1 when set, 0 when another writer changed the field first.
+/// Sets field ARGV[1] of hash KEYS[1] to ARGV[3] (empty: deletes it) only if it still holds
+/// ARGV[2] (empty: absent). Returns 1 when done, 0 when another writer changed the field first.
 const HASH_FIELD_CAS_LUA: &str = "
 if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[2] then return 0 end
-redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+if ARGV[3] == '' then redis.call('HDEL', KEYS[1], ARGV[1]) else redis.call('HSET', KEYS[1], ARGV[1], ARGV[3]) end
 return 1
 ";
 
@@ -501,6 +518,32 @@ impl RedisWithFindex {
             .collect())
     }
 
+    /// Deletes the expiry warnings of `scanned` (a raw `HGETALL` snapshot) recorded before
+    /// `purge_before`. Compare-and-delete: an entry rewritten since the snapshot (a fresh claim
+    /// by another instance) stays. Housekeeping only: failures are logged, never returned.
+    async fn purge_expiry_warnings(&self, scanned: HashMap<String, Vec<u8>>, purge_before: i64) {
+        const KEY: &str = EVENT_EXPIRY_WARNINGS_KEY;
+        for (field, raw) in scanned {
+            let stale = self.open_event(KEY, &field, &raw).is_some_and(|v| {
+                v.get("warned_at")
+                    .and_then(serde_json::Value::as_i64)
+                    .is_none_or(|t| t < purge_before)
+            });
+            if stale {
+                let deleted: Result<u8, _> = HASH_FIELD_CAS_SCRIPT
+                    .key(KEY)
+                    .arg(&field)
+                    .arg(raw)
+                    .arg("")
+                    .invoke_async(&mut self.mgr.clone())
+                    .await;
+                if let Err(e) = deleted {
+                    warn!("Failed to purge an old expiry warning: {e}");
+                }
+            }
+        }
+    }
+
     /// `HDEL key field`; whether the field existed.
     async fn hdel(&self, key: &str, field: &str) -> InterfaceResult<bool> {
         let removed: u64 = redis::cmd("HDEL")
@@ -675,11 +718,20 @@ impl RedisWithFindex {
                 continue;
             }
             if !tags.is_empty() {
-                let obj_tags = obj
-                    .object
-                    .attributes()
-                    .map(|a| a.get_tags(vendor_id))
-                    .unwrap_or_default();
+                // The stored tag set is the reference (see `retrieve_tags`); the JSON copy in
+                // the attributes can be stale. Only objects written before the tag set was
+                // stored fall back to the copy.
+                let obj_tags = obj.tags.as_ref().map_or_else(
+                    || {
+                        std::borrow::Cow::Owned(
+                            obj.object
+                                .attributes()
+                                .map(|a| a.get_tags(vendor_id))
+                                .unwrap_or_default(),
+                        )
+                    },
+                    std::borrow::Cow::Borrowed,
+                );
                 if !tags.iter().all(|t| obj_tags.contains(t)) {
                     continue;
                 }
@@ -692,15 +744,14 @@ impl RedisWithFindex {
         Ok(rows)
     }
 
+    /// The stored metadata attributes, like the SQL stores return; the key block ones are only a
+    /// fallback for records written without them.
     fn found_row(uid: String, object: &RedisDbObject) -> (String, State, Attributes) {
-        let attributes = object
-            .object
-            .attributes()
-            .cloned()
-            .unwrap_or_else(|_| Attributes {
-                object_type: Some(object.object.object_type()),
-                ..Default::default()
-            });
+        let mut attributes = object.attributes.as_ref().map_or_else(
+            || object.object.attributes().cloned().unwrap_or_default(),
+            Clone::clone,
+        );
+        attributes.object_type.get_or_insert(object.object_type);
         (uid, object.state, attributes)
     }
 
@@ -1375,27 +1426,42 @@ impl RedisWithFindex {
         old_keywords: &HashSet<Keyword>,
         new_keywords: &HashSet<Keyword>,
     ) -> DbResult<()> {
-        let indexed_uid = IndexedValue::from(uid.as_bytes());
-        for keyword in new_keywords {
-            self.findex
-                .insert(keyword.clone(), [indexed_uid.clone()])
-                .await?;
-        }
-        for keyword in old_keywords.difference(new_keywords) {
-            self.findex
-                .delete(keyword.clone(), [indexed_uid.clone()])
-                .await?;
-        }
-        Ok(())
+        self.push_keywords(
+            uid,
+            new_keywords.iter().cloned(),
+            old_keywords.difference(new_keywords).cloned(),
+        )
+        .await
     }
 
     /// Delete all Findex index entries for the given object.
     async fn delete_findex_keywords(&self, uid: &str, keywords: &HashSet<Keyword>) -> DbResult<()> {
-        let indexed_uid = IndexedValue::from(uid.as_bytes());
-        for keyword in keywords {
-            self.findex
-                .delete(keyword.clone(), [indexed_uid.clone()])
-                .await?;
+        self.push_keywords(uid, std::iter::empty(), keywords.iter().cloned())
+            .await
+    }
+
+    /// Insert `uid` under `insert` and remove it from `delete`, all pushes in flight together:
+    /// each keyword is its own Findex vector, so the pushes are independent and cost about one
+    /// round trip instead of one each. The first error is returned; the remaining pushes are
+    /// aborted (index writes are idempotent and `after_commit` retries the whole diff).
+    async fn push_keywords(
+        &self,
+        uid: &str,
+        insert: impl IntoIterator<Item = Keyword>,
+        delete: impl IntoIterator<Item = Keyword>,
+    ) -> DbResult<()> {
+        let value = IndexedValue::from(uid.as_bytes());
+        let mut tasks = tokio::task::JoinSet::new();
+        for keyword in insert {
+            let (findex, value) = (Arc::clone(&self.findex), value.clone());
+            tasks.spawn(async move { findex.insert(keyword, [value]).await });
+        }
+        for keyword in delete {
+            let (findex, value) = (Arc::clone(&self.findex), value.clone());
+            tasks.spawn(async move { findex.delete(keyword, [value]).await });
+        }
+        while let Some(joined) = tasks.join_next().await {
+            joined.map_err(|e| db_error!(format!("Findex push task failed: {e}")))??;
         }
         Ok(())
     }
@@ -1406,11 +1472,8 @@ impl RedisWithFindex {
         let Some(current) = self.objects_db.object_get(uid).await? else {
             return Ok(());
         };
-        let indexed_uid = IndexedValue::from(uid.as_bytes());
-        for keyword in current.keywords() {
-            self.findex.insert(keyword, [indexed_uid.clone()]).await?;
-        }
-        Ok(())
+        self.push_keywords(uid, current.keywords(), std::iter::empty())
+            .await
     }
 
     // ── Ceremony helpers ────────────────────────────────────────────────────
@@ -2167,7 +2230,7 @@ impl PermissionsStore for RedisWithFindex {
         crl_number: u64,
         generated_at: &str,
         next_update: &str,
-    ) -> InterfaceResult<()> {
+    ) -> InterfaceResult<bool> {
         // Store as a JSON blob keyed by "crl:<issuer_id>".
         let key = format!("crl:{issuer_id}");
         let value = serde_json::to_string(&CrlRecord {
@@ -2177,13 +2240,14 @@ impl PermissionsStore for RedisWithFindex {
             next_update: Some(next_update.to_owned()),
         })
         .map_err(|e| InterfaceError::Default(format!("Failed to serialize CRL for Redis: {e}")))?;
-        redis::cmd("SET")
-            .arg(&key)
+        let stored: i64 = UPSERT_CRL_SCRIPT
+            .key(key)
             .arg(value)
-            .query_async::<()>(&mut self.mgr.clone())
+            .arg(crl_number)
+            .invoke_async(&mut self.mgr.clone())
             .await
             .map_err(|e| InterfaceError::Default(format!("Failed to store CRL in Redis: {e}")))?;
-        Ok(())
+        Ok(stored == 1)
     }
 
     async fn get_crl(&self, issuer_id: &str) -> InterfaceResult<Option<(Vec<u8>, String)>> {
@@ -2395,17 +2459,12 @@ impl PermissionsStore for RedisWithFindex {
         purge_before: i64,
     ) -> InterfaceResult<bool> {
         const KEY: &str = EVENT_EXPIRY_WARNINGS_KEY;
-        for (field, v) in self.hgetall_sealed(KEY).await? {
-            if v.get("warned_at")
-                .and_then(serde_json::Value::as_i64)
-                .is_none_or(|t| t < purge_before)
-            {
-                // Housekeeping only: a failed purge must not prevent the claim.
-                if let Err(e) = self.hdel(KEY, &field).await {
-                    warn!("Failed to purge an old expiry warning: {e}");
-                }
-            }
-        }
+        let scanned: HashMap<String, Vec<u8>> = redis::cmd("HGETALL")
+            .arg(KEY)
+            .query_async(&mut self.mgr.clone())
+            .await
+            .map_err(|e| InterfaceError::Default(format!("Redis HGETALL {KEY} failed: {e}")))?;
+        self.purge_expiry_warnings(scanned, purge_before).await;
         let sealed = self.seal_event(
             KEY,
             uid,
@@ -2723,6 +2782,46 @@ pub(crate) mod tests {
         );
         assert!(!store.claim_expiry_warning(&id, 30, i64::MAX, 0).await?);
         assert!(store.delete_event_subscription(&id).await?);
+        Ok(())
+    }
+
+    /// Two instances purge the same stale warning: the slower purge must not delete the fresh
+    /// claim the faster instance wrote since, so exactly one claim wins.
+    pub(crate) async fn test_db_redis_stale_expiry_warning_claimed_once()
+    -> crate::error::DbResult<()> {
+        use std::collections::HashMap;
+
+        use super::EVENT_EXPIRY_WARNINGS_KEY;
+
+        let mut rng = KmsRng::new().seeded_csrng()?;
+        let master_key = Secret::<REDIS_WITH_FINDEX_MASTER_KEY_LENGTH>::random(&mut rng);
+        let store = RedisWithFindex::instantiate(&get_redis_url(), master_key, false).await?;
+        let snapshot = || async {
+            redis::cmd("HGETALL")
+                .arg(EVENT_EXPIRY_WARNINGS_KEY)
+                .query_async::<HashMap<String, Vec<u8>>>(&mut store.mgr.clone())
+                .await
+        };
+
+        // Deterministic interleaving: B scans while the 30-day warning recorded at time 1 is
+        // stale, A purges it and claims the 7-day warning, then B purges from its old scan.
+        let uid = Uuid::new_v4().to_string();
+        assert!(store.claim_expiry_warning(&uid, 30, 1, 0).await?);
+        let scanned_by_b = snapshot().await?;
+        assert!(store.claim_expiry_warning(&uid, 7, 100, 50).await?);
+        store.purge_expiry_warnings(scanned_by_b, 50).await;
+        assert!(!store.claim_expiry_warning(&uid, 7, 100, 50).await?);
+
+        // Concurrent claims of a stale entry: exactly one wins.
+        for _ in 0..20 {
+            let uid = Uuid::new_v4().to_string();
+            assert!(store.claim_expiry_warning(&uid, 30, 1, 0).await?);
+            let (a, b) = tokio::join!(
+                store.claim_expiry_warning(&uid, 7, 100, 50),
+                store.claim_expiry_warning(&uid, 7, 100, 50)
+            );
+            assert!(a? ^ b?, "{uid}: both or neither claim won");
+        }
         Ok(())
     }
 

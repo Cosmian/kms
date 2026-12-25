@@ -49,7 +49,7 @@ use self::{
         MAX_KV_GENERATIONS, MAX_KV_LIST_CANDIDATES, MAX_KV_VERSIONS, PathLookup, PathMetadata,
         VersionEntry, authorize, create_object_operation, create_version_operation,
         destroy_version_operations, find_metadata, lookup_path, meta_tag, metadata_tags,
-        metadata_update_operation, now, save_metadata, secret_bytes, ttl_active_tag,
+        metadata_update_operation, now, save_metadata, secret_bytes, stored_tags, ttl_active_tag,
         validate_path_length, version_tag,
     },
     types::{
@@ -385,9 +385,8 @@ async fn find_version_object(
         return Ok(None);
     };
     if version_owm.owner() != metadata_owm.owner()
-        || !version_owm
-            .attributes()
-            .get_tags(kms.vendor_id())
+        || !stored_tags(kms, version_owm.id(), version_owm.attributes())
+            .await?
             .contains(&version_tag(path, version))
     {
         return Err(KvApiError::InternalError(format!(
@@ -449,6 +448,11 @@ async fn get_secret(
         return Err(KvApiError::NotFound(format!(
             "version {version} is not available"
         )));
+    }
+    // A disabled secret is never returned (it is stored as a separate object per version).
+    // The caller is authorized at this point, so a 403 reveals nothing.
+    if version_owm.is_disabled() {
+        return Err(KvApiError::Forbidden);
     }
     // The serde message could quote the secret: only its category is kept.
     let secret_object = kms
@@ -597,7 +601,8 @@ async fn list_child_keys(kms: &KMS, user: &UserId, prefix: &str) -> KvResult<Vec
         if !visible {
             continue;
         }
-        let tags = attributes.get_tags(kms.vendor_id());
+        // shortcut: one tag-index query per visible path, batch it if listings grow slow.
+        let tags = stored_tags(kms, &uid, &attributes).await?;
         if let Some(entry) = tags
             .iter()
             .find_map(|tag| tag.strip_prefix(meta_tag_prefix.as_str()))

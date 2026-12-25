@@ -432,10 +432,9 @@ const VALIDITY_14: &str = "KMIP 1.4 Table 236 (Signature Verify) and Table 240 (
                            the Validity Indicator REQUIRED; the 1.4 draft omits it from the \
                            intermediate multi-part responses (only 2.x makes it 'No for \
                            multi-part'), so the 1.4 response cannot be parsed";
-const RSA_DIGEST_16: &str = "Sign of 16-byte Digested Data with no Cryptographic Parameters: the \
-                             server signs RSA-PSS/SHA-256 and OpenSSL rejects the 16-byte digest, \
-                             Cryptographic Failure \"invalid digest length\" (as \
-                             TC-RSA-SIGN-DIGESTEDDATA-1-21)";
+const RSA_DIGEST_16: &str = "Sign of 16-byte Digested Data with no Cryptographic Parameters: no \
+                             signature hash has a 16-byte output, so the server cannot infer one, \
+                             Bad Cryptographic Parameters \"cannot infer the hashing algorithm\"";
 const ECDSA_DIGEST_16: &str = "Sign of 16-byte Digested Data on a P-256 key: Sign accepts it, but \
                               Signature Verify of that digest is refused, Cryptographic Failure \
                               \"SHA-256 digest for verify must be exactly 32 bytes\" (a shorter \
@@ -460,11 +459,17 @@ const X509_NAME_STRUCT: &str = "the library models X.509 Certificate Issuer/Subj
                                 Strings, whereas KMIP 1.4 Tables 76/78 (2.1 Tables 153/155) \
                                 define Structures (Issuer/Subject Distinguished Name ...): the \
                                 vector's structured values cannot be parsed";
-const PKCS12_PASSWORD_LINK: &str = "DEVIATION: Register of a PKCS#12 private key resolves the linked \
-                                    Password Secret Data (KMIP 2.0/2.1 Link Type) but reports a \
-                                    PreActive password as Bad_Password (\"not Active\") instead of \
-                                    Wrong_Key_Lifecycle_State; the later certificate attributes \
-                                    are also expected flat (as TC-IMPEXP-5-20)";
+const PKCS12_LOCATE_NORMALIZED_TAG: &str = "the vector Locates by the normalized tag \
+                                            X_509CertificateIdentifier, which the decoder does \
+                                            not map to an attribute yet (#1767): Locate refuses \
+                                            the unknown name instead of ignoring it and \
+                                            returning every object (#1680). Behind it, \
+                                            DEVIATION: Register of a PKCS#12 private key \
+                                            resolves the linked Password Secret Data but reports \
+                                            a PreActive password as Bad_Password (\"not Active\") \
+                                            instead of Wrong_Key_Lifecycle_State; the later \
+                                            certificate attributes are also expected flat (as \
+                                            TC-IMPEXP-5-20)";
 const PGP_ALT_NAMES: &str = "registers a PGP Key with four Alternative Name instances (KMIP 2.1 \
                              Table 32: multiple instances permitted); the library Attributes hold \
                              one (2.x: \"duplicate field `AlternativeName`\")";
@@ -679,9 +684,8 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     ),
     (
         "TC-RSA-SIGN-DIGESTEDDATA-1-21",
-        "invalid digest length",
-        "Sign of 16-byte Digested Data with no Cryptographic Parameters: the server signs \
-         RSA-PSS/SHA-256 and OpenSSL rejects it, Cryptographic Failure \"invalid digest length\"",
+        "cannot infer the hashing algorithm",
+        RSA_DIGEST_16,
     ),
     ("CS-RNG-O-2-13", "RNGSeedResponse", RNG_PARTIAL),
     ("CS-RNG-O-2-14", "RNGSeedResponse", RNG_PARTIAL),
@@ -960,12 +964,12 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     ),
     (
         "TC-RSA-SIGN-DIGESTEDDATA-1-14",
-        "invalid digest length",
+        "cannot infer the hashing algorithm",
         RSA_DIGEST_16,
     ),
     (
         "TC-RSA-SIGN-DIGESTEDDATA-1-20",
-        "invalid digest length",
+        "cannot infer the hashing algorithm",
         RSA_DIGEST_16,
     ),
     (
@@ -1010,7 +1014,11 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
         "tag='AttributeValue' actual=Structure",
         X509_NAME_STRUCT,
     ),
-    ("TC-PKCS12-2-20", "password object", PKCS12_PASSWORD_LINK),
+    (
+        "TC-PKCS12-2-20",
+        "Locate cannot filter on unknown attribute X_509CertificateIdentifier",
+        PKCS12_LOCATE_NORMALIZED_TAG,
+    ),
     (
         "TC-PGP-1-14",
         "Key Format Type: OpenPgpSecretKey, is not supported in KMIP 1.4",

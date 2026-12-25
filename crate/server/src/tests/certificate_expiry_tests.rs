@@ -55,9 +55,9 @@ pub(crate) async fn certify_valid_days(
         cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
         cryptographic_length: Some(2048),
         activation_date: Some(OffsetDateTime::now_utc()),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(&format!(
-            "C=FR, O=KMS Test, CN={cn}"
-        ))?),
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+            &format!("C=FR, O=KMS Test, CN={cn}"),
+        )?)),
         vendor_attributes: Some(vec![VendorAttribute {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             attribute_name: VENDOR_ATTR_X509_EXTENSION.to_owned(),

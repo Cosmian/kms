@@ -21,7 +21,7 @@ Nightly run set (UTC, all on `develop`): `Nightly Packaging` (`nightly.yml`, 00:
 SINCE=$(GH_PAGER=cat gh run list --repo Cosmian/kms --workflow nightly.yml --branch develop --event schedule --limit 1 --json createdAt --jq '.[0].createdAt')
 BRANCH="fix/nightly-ci-${SINCE%%T*}"
 git fetch origin
-git switch "$BRANCH" 2>/dev/null || git switch -c --no-track "$BRANCH" origin/develop
+git switch "$BRANCH" 2>/dev/null || git switch --no-track -c "$BRANCH" origin/develop
 ```
 
 **Step 1 (nightly)** — Select the latest nightly set only, never older nights:

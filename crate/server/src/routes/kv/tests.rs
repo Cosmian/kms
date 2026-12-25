@@ -201,6 +201,143 @@ async fn arbitrary_json_round_trips_through_put_and_get() {
     assert_eq!(metadata.generation, 0);
 }
 
+/// A version record with no indexed tags (a Redis record written before the index held tags)
+/// is still read through the tag copy in its attributes, as before the index became the source.
+///
+/// Guards: Cosmian/kms#1632
+#[tokio::test]
+async fn version_without_indexed_tags_falls_back_to_the_attribute_copy() {
+    let kms = test_kms_instance().await;
+    let app = kv_app(kms.clone()).await;
+    let secret = json!({"k": "v"});
+    let (status, body) = send(
+        &app,
+        put_request("legacy/path", &secret, &json!({})),
+        "alice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (_, metadata) = path_metadata(&kms, "legacy/path").await;
+    let version_uid = metadata.versions[&1].object_uid.clone();
+    let stored = kms
+        .database
+        .retrieve_object(&version_uid)
+        .await
+        .expect("version lookup")
+        .expect("version exists");
+    kms.database
+        .update_object(
+            &version_uid,
+            stored.object(),
+            stored.attributes(),
+            Some(&HashSet::new()),
+        )
+        .await
+        .expect("clear indexed tags");
+    assert!(
+        kms.database
+            .retrieve_tags(&version_uid)
+            .await
+            .expect("tags")
+            .is_empty()
+    );
+
+    let (status, body) = send(&app, get_request("legacy/path"), "alice").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["data"], secret);
+}
+
+/// The tag index, not a stale tag copy in the attributes, proves that a version object belongs
+/// to its path.
+///
+/// Guards: Cosmian/kms#1632
+#[tokio::test]
+async fn version_with_stale_attribute_tags_is_read_from_the_index() {
+    let kms = test_kms_instance().await;
+    let app = kv_app(kms.clone()).await;
+    let secret = json!({"k": "v"});
+    let (status, body) = send(
+        &app,
+        put_request("stale/path", &secret, &json!({})),
+        "alice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (_, metadata) = path_metadata(&kms, "stale/path").await;
+    let version_uid = metadata.versions[&1].object_uid.clone();
+    let stored = kms
+        .database
+        .retrieve_object(&version_uid)
+        .await
+        .expect("version lookup")
+        .expect("version exists");
+    let indexed = kms
+        .database
+        .retrieve_tags(&version_uid)
+        .await
+        .expect("tags");
+    let mut stale = stored.attributes().clone();
+    stale
+        .set_tags(kms.vendor_id(), Vec::<String>::new())
+        .expect("clear the tag copy");
+    kms.database
+        .update_object(&version_uid, stored.object(), &stale, Some(&indexed))
+        .await
+        .expect("write a stale copy");
+
+    let (status, body) = send(&app, get_request("stale/path"), "alice").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["data"], secret);
+}
+
+/// A path listing reads the path of each metadata object from the tag index, not from a stale
+/// tag copy in its attributes.
+///
+/// Guards: Cosmian/kms#1632
+#[tokio::test]
+async fn list_reads_metadata_paths_from_the_index() {
+    let kms = test_kms_instance().await;
+    let app = kv_app(kms.clone()).await;
+    let (status, body) = send(
+        &app,
+        put_request("stalelist/a", &json!({"k": "v"}), &json!({})),
+        "alice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (metadata_owm, _) = path_metadata(&kms, "stalelist/a").await;
+    let indexed = kms
+        .database
+        .retrieve_tags(metadata_owm.id())
+        .await
+        .expect("tags");
+    let mut stale = metadata_owm.attributes().clone();
+    stale
+        .set_tags(kms.vendor_id(), Vec::<String>::new())
+        .expect("clear the tag copy");
+    kms.database
+        .update_object(
+            metadata_owm.id(),
+            metadata_owm.object(),
+            &stale,
+            Some(&indexed),
+        )
+        .await
+        .expect("write a stale copy");
+
+    let (status, body) = send(
+        &app,
+        TestRequest::get().uri("/kv/metadata/stalelist?list=true"),
+        "alice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["keys"], json!(["a"]));
+}
+
 #[tokio::test]
 async fn versions_are_kept_and_version_zero_is_the_latest() {
     let app = kv_app(test_kms_instance().await).await;
@@ -1338,4 +1475,49 @@ async fn secret_versions_are_wrapped_by_the_server_kek() {
     let (status, body) = send(&app, get_request("kek/db"), "alice").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["data"], secret);
+}
+
+/// Kill-switch (#1363): a disabled secret version is refused with 403 (the caller is already
+/// authorized, so nothing leaks), never a 500, and is readable again once enabled.
+#[tokio::test]
+async fn disabled_version_is_forbidden_until_enabled() {
+    use crate::core::operations::disable_key::{KeyDisableRequest, set_keys_disabled};
+
+    let kms = test_kms_instance().await;
+    let app = kv_app(kms.clone()).await;
+    let (status, _) = send(
+        &app,
+        put_request("myapp/frozen", &json!({"v": 1}), &json!({})),
+        "alice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, metadata) = path_metadata(&kms, "myapp/frozen").await;
+    let version_uid = metadata
+        .versions
+        .values()
+        .next()
+        .expect("one version")
+        .object_uid
+        .clone();
+    for disabled in [true, false] {
+        set_keys_disabled(
+            &kms,
+            KeyDisableRequest {
+                unique_identifier: Some(version_uid.clone()),
+                tags: None,
+            },
+            disabled,
+            &UserId::from("alice"),
+        )
+        .await
+        .expect("the owner toggles the flag");
+        let (status, body) = send_raw(&app, get_request("myapp/frozen"), "alice").await;
+        if disabled {
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+            assert_eq!(body, DENIED);
+        } else {
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    }
 }

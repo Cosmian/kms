@@ -242,6 +242,24 @@ fn test_export_public_key_spki() {
     cleanup_key_pair(&client, &priv_id, &pub_id);
 }
 
+/// KMIP Get returns a revoked (Deactivated) key, but the KSP must refuse to export it, like the
+/// PKCS#11 provider.
+#[test]
+#[serial]
+fn test_export_public_key_spki_refuses_revoked_key() {
+    let client = test_client();
+    let (priv_id, pub_id) =
+        backend::create_rsa_key_pair(&client, TEST_VENDOR_ID, "test-export-revoked", 2048)
+            .expect("create_rsa_key_pair failed");
+    backend::revoke_key(&client, &pub_id).expect("revoke_key failed");
+
+    let err = backend::export_public_key_spki(&client, &pub_id)
+        .expect_err("a revoked public key must not be exported");
+    assert!(err.to_string().contains("is revoked"), "{err}");
+
+    cleanup_key_pair(&client, &priv_id, &pub_id);
+}
+
 // ─── EC P-384 and P-521 key pairs ────────────────────────────────────────────
 
 #[test]

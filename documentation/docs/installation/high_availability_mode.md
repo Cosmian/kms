@@ -230,8 +230,10 @@ What differs from profiles 2 to 5:
   default `region_role = "leader"`. The replication setup of the new region is in
   [Multi-region active-active deployment](../configuration/database/multi_region.md).
 - **If the leader region is lost**, the followers keep serving reads and writes, but CRL generation, Crypto Officer
-  ceremonies and auto-rotation stop. There is no automatic election: set `region_role = "leader"` on one surviving
-  region and restart its nodes, and make sure the lost region cannot come back as a leader (never two leaders).
+  ceremonies and auto-rotation stop. There is no automatic election: an operator fences the lost region, then promotes
+  one surviving region with `promote_region.sh`. Set `region_id` on every leader so that a second leader is refused
+  at startup. The steps, the expected recovery time and the drill are in
+  [Leader region failover](../configuration/database/multi_region.md#leader-region-failover).
 - **Objects in an HSM do not replicate**: each region needs the same HSM keys.
 
 The full list of operating notes and limits is in
@@ -253,5 +255,8 @@ database highly available with the tools of your database:
 
 Point `database_url` of all the nodes to the address that follows the primary (a VIP or the endpoint of the managed
 service). The details and the constraints of each engine are in
-[Database configuration](../configuration/database/configuration.md). Back up the database regularly and test the
-restores: it is the source of truth of the whole cluster.
+[Database configuration](../configuration/database/configuration.md).
+
+High availability is not a backup: a deletion by mistake is replicated at once. The database is the source of truth of
+the whole cluster, so back it up and test the restores with [Back up and restore](./backup_restore.md), which covers
+every profile, point-in-time recovery and the recovery point and time to expect.

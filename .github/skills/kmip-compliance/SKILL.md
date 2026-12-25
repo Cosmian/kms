@@ -89,7 +89,7 @@ In `crate/server/src/core/operations/<operation>.rs`:
 ## Step 6 — Test Coverage
 
 - [ ] A unit test exists in a `#[cfg(test)]` block within the operation file, or a test vector exists
-- [ ] Test vector registered in `crate/test_kms_server/src/vector_runner.rs` (run `/kms-test-vector` if missing)
+- [ ] Test vector added under `test_vectors/` (run `/kms-test-vector` if missing)
 - [ ] Both success and error paths are tested
 
 ## Report Format

@@ -143,18 +143,15 @@ async fn test_revoke_secret_data() -> CosmianResult<()> {
 
     revoke_secret_data(&owner_client_conf_path, &secret_id, "revocation test")?;
 
-    // after revocation, export should fail without --allow-revoked
+    // KMIP 2.1 §6.1.19: Get returns a Deactivated object, so export works without --allow-revoked
     let tmp_dir = TempDir::new()?;
     let export_file = tmp_dir.path().join("output.export");
-    assert!(
-        export_secret_data(
-            &owner_client_conf_path,
-            &secret_id,
-            export_file.to_str().unwrap(),
-            None,
-        )
-        .is_err()
-    );
+    export_secret_data(
+        &owner_client_conf_path,
+        &secret_id,
+        export_file.to_str().unwrap(),
+        None,
+    )?;
 
     Ok(())
 }

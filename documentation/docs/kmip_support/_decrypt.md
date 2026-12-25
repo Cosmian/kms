@@ -27,6 +27,10 @@ a shorter or mismatching tag fails with `Invalid Field`, and an invalid declared
 `Bad Cryptographic Parameters`. A mode that needs an IV fails with `Missing Initialization Vector` when none is sent;
 an empty IV means an all-zero IV, and an IV of the wrong length fails with `Invalid Field`.
 
+Pure ChaCha20 (non-FIPS) follows the nonce rules of [`Encrypt`](./_encrypt.md): it needs a ChaCha20 key
+(`Bad Cryptographic Parameters` otherwise), the key's stored `IV Length` pins the nonce to 8 or 12 bytes, and a
+12-byte nonce (an empty IV included) whose first 4 bytes are zero fails with `Invalid Field` on a key not pinned to 96.
+
 A key in the wrong state fails with `Wrong Key Lifecycle State`, a usable object of the wrong type with
 `Invalid Object Type`, and a key whose Cryptographic Usage Mask lacks `Decrypt` with
 `Incompatible Cryptographic Usage Mask`.

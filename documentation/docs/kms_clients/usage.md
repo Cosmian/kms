@@ -34,6 +34,7 @@ Commands:
   login          Login to the KMS server identity provider.
   logout         Logout from the Identity Provider
   hash           Hash arbitrary data.
+  inventory      Export the inventory of the keys and certificates managed by the KMS
   mac            MAC utilities: compute or verify a MAC value.
   rng            RNG utilities: retrieve random bytes or seed RNG
   server         Server-related commands
@@ -43,6 +44,8 @@ Commands:
   secret-data    Create, import, export and destroy secret data
   sym            Manage symmetric keys. Encrypt and decrypt data
   vault          Vault-compatible `AppRole` identity management
+  tsp            Time-stamp data with the KMS Timestamping Authority (RFC 3161), or verify a time-stamp
+  cms            Sign and verify CMS `SignedData`, envelope and open CMS `EnvelopedData` (RFC 5652)
   markdown       Regenerate the CLI documentation in Markdown format
   configure      Configure the KMS CLI (create ckms.toml)
   help           Print this message or the help of the given subcommand(s)

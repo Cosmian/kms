@@ -64,6 +64,13 @@ const ExportAzureBYOKForm: React.FC = () => {
 
             const kid = kidTag.substring(4); // Remove "kid:" prefix
 
+            // Same as the CLI: only an Active key may be exported to protect new data.
+            const keyAttrsStr = await sendKmipRequest(get_attributes_ttlv_request_with_options(values.wrappedKeyId, false), serverUrl);
+            const keyState = (await parse_get_attributes_ttlv_response(keyAttrsStr, ["state"])).get("state");
+            if (keyState !== "Active") {
+                return t("azureExportByok.keyNotActive", { id: values.wrappedKeyId, state: keyState ?? "unknown" });
+            }
+
             // Step 2: Export the wrapped key using the KEK
             // Note: The WASM interface has limited wrapping algorithm support.
             // For Azure BYOK, we need RSA wrapping with specific parameters.
@@ -74,6 +81,7 @@ const ExportAzureBYOKForm: React.FC = () => {
                 "raw", // key_format - raw bytes
                 values.kekId, // wrap_key_id - the KEK to wrap with
                 "rsa-aes-key-wrap-sha1", // wrapping_algorithm
+                false, // allow_revoked
             );
 
             const exportResultStr = await sendKmipRequest(exportRequest, serverUrl);

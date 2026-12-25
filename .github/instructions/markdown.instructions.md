@@ -11,9 +11,8 @@ applyTo: '**/*.md'
 
 ## README.md (root and crate-level)
 
-- **Root `README.md`**: brief summary, badges, quick-start, links only. No full duplication of docs.
-- **Crate-level `README.md`**: purpose, public API overview, usage example. Keep under 100 lines.
-- Update the README when adding features or changing public interfaces.
+- **Root `README.md`**: landing page that links to the mdBook; its rules are in `docs.instructions.md` (applies to `README.md`).
+- **Crate-level `README.md`**: purpose, public API overview, usage example. Keep under 100 lines. Update it when the crate's public interface changes.
 
 ## CHANGELOG files
 
@@ -27,6 +26,7 @@ applyTo: '**/*.md'
 - Instruction files must have valid YAML frontmatter with `name`, `description`, and `applyTo`.
 - Use fenced code blocks with language identifiers for all code examples.
 - Link to the code or configuration instead of copying inventories into agent instructions or `SKILL.md`. Use an on-demand skill reference only when it adds guidance the source cannot provide.
+- Sync rule 4.23: after changing `AGENTS.md`, `CONTRIBUTING.md`, `.github/copilot-instructions.md`, `.github/instructions/` or `.github/skills/`, run `mise run docs:check-ai`, then `/ai-docs-audit` on the changed files, and fix its confirmed findings.
 
 ## General formatting
 

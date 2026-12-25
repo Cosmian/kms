@@ -1,11 +1,12 @@
-# Linux environment of test_pam_pkcs11.sh (issue #848): pam_pkcs11, pamtester and faketime, plus
-# the toolchain that builds libcosmian_pkcs11 for Linux. The KMS itself runs on the host.
+# Linux environment of test_pam_pkcs11.sh (issue #848): pam_pkcs11, pamtester, faketime and gdb
+# (backtrace of a pamtester crash, #1786), plus the toolchain that builds libcosmian_pkcs11 for
+# Linux. The KMS itself runs on the host.
 # The base image ships the Rust toolchain pinned by rust-toolchain.toml.
-FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85
+FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      libpam-pkcs11 pamtester faketime cmake \
+      libpam-pkcs11 pamtester faketime gdb cmake \
  && rm -rf /var/lib/apt/lists/*
 
 # The toolchain is the one of the image: do not let rustup fetch the components of rust-toolchain.toml.

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier;
 use openssl::{
     asn1::Asn1TimeRef,
@@ -5,6 +7,7 @@ use openssl::{
     x509::{X509, X509NameRef, X509Ref},
 };
 
+use super::template::CertTemplate;
 use crate::core::certificate::oracle_signing::OracleSigningKey;
 
 /// Key used to sign issued certificates.
@@ -18,6 +21,8 @@ pub(crate) enum IssuerKey {
 /// A certificate Issuer is constructed from a unique identifier and
 ///  - either a signing key and a certificate.
 ///  - or a signing key, a subject name and a certificate.
+///
+/// The last field is the issuance profile bound to the issuer key or certificate, if any.
 pub(crate) enum Issuer<'a> {
     PrivateKeyAndCertificate(
         UniqueIdentifier,
@@ -25,6 +30,7 @@ pub(crate) enum Issuer<'a> {
         IssuerKey,
         /// Certificate
         X509,
+        Option<Arc<CertTemplate>>,
     ),
     PrivateKeyAndSubjectName(
         UniqueIdentifier,
@@ -32,42 +38,51 @@ pub(crate) enum Issuer<'a> {
         IssuerKey,
         /// Subject name
         &'a X509NameRef,
+        Option<Arc<CertTemplate>>,
     ),
 }
 
 impl Issuer<'_> {
     pub(crate) const fn unique_identifier(&self) -> &UniqueIdentifier {
         match self {
-            Issuer::PrivateKeyAndCertificate(unique_identifier, _, _)
-            | Issuer::PrivateKeyAndSubjectName(unique_identifier, _, _) => unique_identifier,
+            Issuer::PrivateKeyAndCertificate(unique_identifier, ..)
+            | Issuer::PrivateKeyAndSubjectName(unique_identifier, ..) => unique_identifier,
         }
     }
 
     pub(crate) const fn key(&self) -> &IssuerKey {
         match self {
-            Issuer::PrivateKeyAndCertificate(_, key, _)
-            | Issuer::PrivateKeyAndSubjectName(_, key, _) => key,
+            Issuer::PrivateKeyAndCertificate(_, key, ..)
+            | Issuer::PrivateKeyAndSubjectName(_, key, ..) => key,
+        }
+    }
+
+    /// The issuance profile every certificate signed by this issuer must comply with.
+    pub(crate) fn profile(&self) -> Option<&CertTemplate> {
+        match self {
+            Issuer::PrivateKeyAndCertificate(.., profile)
+            | Issuer::PrivateKeyAndSubjectName(.., profile) => profile.as_deref(),
         }
     }
 
     pub(crate) fn subject_name(&self) -> &X509NameRef {
         match self {
-            Issuer::PrivateKeyAndCertificate(_, _, certificate) => certificate.subject_name(),
-            Issuer::PrivateKeyAndSubjectName(_, _, subject_name) => subject_name,
+            Issuer::PrivateKeyAndCertificate(_, _, certificate, _) => certificate.subject_name(),
+            Issuer::PrivateKeyAndSubjectName(_, _, subject_name, _) => subject_name,
         }
     }
 
     pub(crate) fn certificate(&self) -> Option<&X509Ref> {
         match self {
-            Issuer::PrivateKeyAndCertificate(_, _, certificate) => Some(certificate.as_ref()),
-            Issuer::PrivateKeyAndSubjectName(_, _, _) => None,
+            Issuer::PrivateKeyAndCertificate(_, _, certificate, _) => Some(certificate.as_ref()),
+            Issuer::PrivateKeyAndSubjectName(..) => None,
         }
     }
 
     pub(crate) fn not_after(&self) -> Option<&Asn1TimeRef> {
         match self {
-            Issuer::PrivateKeyAndCertificate(_, _, certificate) => Some(certificate.not_after()),
-            Issuer::PrivateKeyAndSubjectName(_, _, _) => None,
+            Issuer::PrivateKeyAndCertificate(_, _, certificate, _) => Some(certificate.not_after()),
+            Issuer::PrivateKeyAndSubjectName(..) => None,
         }
     }
 }

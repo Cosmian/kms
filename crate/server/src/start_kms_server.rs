@@ -79,10 +79,10 @@ use crate::{
     routes::{
         access,
         aws_xks::{self, AWS_XKS_SERVICE_USER},
-        azure_ekm, certificates, cli_archive_download, cli_archive_exists, cluster, crl, csr, est,
-        events, get_hsm_status, get_server_info, get_version,
+        azure_ekm, certificates, cli_archive_download, cli_archive_exists, cluster, cmc, cms, crl,
+        csr, est, events, get_hsm_status, get_server_info, get_version,
         google_cse::{self, GoogleCseConfig},
-        health, jose, jwks,
+        health, inventory, jose, jwks, key_disable,
         kmip::{self, handle_ttlv_bytes},
         kv, ms_dke, ocsp, root_redirect, scep,
         spire::{
@@ -98,7 +98,7 @@ use crate::{
                 encrypt_with_transit_key_put, rotate_transit_key, rotate_transit_key_put,
             },
         },
-        ssh, support_bundle, swagger,
+        ssh, support_bundle, swagger, tsp,
         ui_auth::{configure_auth_routes, get_ui_config},
     },
     socket_server::{SocketServer, SocketServerParams},
@@ -1810,18 +1810,24 @@ pub async fn prepare_kms_server(
                     .service(rotate_transit_key_put);
                 app = app.service(transit_scope);
 
-                let pki_mount = kms_server_for_http.params.vault.pki_mount.clone();
-                let pki_scope_path = format!("/v1/{pki_mount}");
-                let pki_scope = web::scope(&pki_scope_path)
-                    .wrap(spire_token_middleware(
-                        spire_cache.clone(),
-                        spire_auth_verifier_url.clone(),
-                        vault_http_client.clone(),
-                        spire_default_username.clone(),
-                    ))
-                    .wrap(Cors::default())
-                    .service(sign_intermediate);
-                app = app.service(pki_scope);
+                // One scope per PKI mount: the scope's `PkiMountPolicy` selects the CA key and
+                // the issuance policy; a path under no configured mount is a 404.
+                let mut pki_scope_paths = Vec::new();
+                for pki_mount in &kms_server_for_http.params.vault.pki_mounts {
+                    let pki_scope_path = format!("/v1/{}", pki_mount.name);
+                    let pki_scope = web::scope(&pki_scope_path)
+                        .app_data(web::Data::new(pki_mount.clone()))
+                        .wrap(spire_token_middleware(
+                            spire_cache.clone(),
+                            spire_auth_verifier_url.clone(),
+                            vault_http_client.clone(),
+                            spire_default_username.clone(),
+                        ))
+                        .wrap(Cors::default())
+                        .service(sign_intermediate);
+                    app = app.service(pki_scope);
+                    pki_scope_paths.push(pki_scope_path);
+                }
 
                 // Auth proxy scope: forward /v1/auth/* to the auth-verifier.
                 // SPIRE authenticates via AppRole login at vault_addr/v1/auth/approle/login,
@@ -1844,7 +1850,8 @@ pub async fn prepare_kms_server(
                 app = app.service(auth_scope);
 
                 info!(
-                    "Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {pki_scope_path}, auth proxy at /v1/auth"
+                    "Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {}, auth proxy at /v1/auth",
+                    pki_scope_paths.join(", ")
                 );
             } else {
                 warn!(
@@ -1964,6 +1971,7 @@ pub async fn prepare_kms_server(
                 "/kv-secrets{_:.*}",
                 "/hsm-status{_:.*}",
                 "/server-health{_:.*}",
+                "/inventory{_:.*}",
                 "/support-bundle{_:.*}",
                 "/ssh{_:.*}",
                 "/generate-password{_:.*}",
@@ -2110,6 +2118,28 @@ pub async fn prepare_kms_server(
             .service(jose::list_tags_handler);
         app = app.service(crypto_scope);
 
+        // REST CMS API (RFC 5652) — /v1/cms/*: same authentication, audit and CORS as /v1/crypto
+        let cms_scope = wrap_native_auth(
+            web::scope("/v1/cms").app_data(cms::json_config()),
+            ensure_auth_middleware(
+                kms_server_for_http.clone(),
+                use_any_auth,
+            ),
+            &native_auth,
+        )
+            .wrap(AuditMiddleware::new(
+                kms_server_for_http.audit_store.clone(),
+                kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
+                kms_server_for_http.params.audit_failure_mode.clone(),
+                kms_server_for_http.params.audit_fail_closed(),
+            ))
+            .wrap(allowed_origins_cors(&kms_server_for_http.params.cors_allowed_origins))
+            .service(cms::sign)
+            .service(cms::verify)
+            .service(cms::envelope)
+            .service(cms::open);
+        app = app.service(cms_scope);
+
         // The default scope serves from the root / the KMIP, permissions, and TEE endpoints
         let default_scope = wrap_native_auth(
             web::scope(""),
@@ -2145,12 +2175,17 @@ pub async fn prepare_kms_server(
             .service(access::revoke_access)
             .service(access::get_create_access)
             .service(access::get_privileged_access)
+            .service(inventory::get_cbom)
             .service(ssh::configure_ca)
             .service(ssh::put_role)
             .service(ssh::sign)
             .service(ssh::generate_password)
             .service(crl::get_crl)
             .service(csr::post_csr)
+            .service(key_disable::disable_keys)
+            .service(key_disable::enable_keys)
+            .service(tsp::tsp_post)
+            .service(cmc::cmc_post)
             .service(access::get_crypto_officer_status)
             .service(access::disable_crypto_officer)
             .service(access::activate_crypto_officer_ceremony)

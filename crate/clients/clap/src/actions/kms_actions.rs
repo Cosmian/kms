@@ -23,6 +23,7 @@ use crate::{
         azure::AzureCommands,
         bench::BenchAction,
         certificates::CertificatesCommands,
+        cms::CmsCommands,
         cng::CngCommands,
         console::Stdout,
         derive_key::DeriveKeyAction,
@@ -30,6 +31,7 @@ use crate::{
         events::EventsCommands,
         google::GoogleCommands,
         hash::HashAction,
+        inventory::InventoryCommands,
         kv::KvCommands,
         login::{LoginAction, LoginCredential},
         mac::MacCommands,
@@ -42,6 +44,7 @@ use crate::{
         ssh::{PasswordAction, SshCommands},
         support_bundle::SupportBundleAction,
         symmetric::SymmetricCommands,
+        tsp::TspCommands,
         vault::VaultCommands,
         version::ServerVersionAction,
     },
@@ -153,6 +156,9 @@ pub enum KmsActions {
     /// The access token will be removed from the ckms configuration file.
     Logout,
     Hash(HashAction),
+    /// Export the inventory of the keys and certificates managed by the KMS.
+    #[command(subcommand)]
+    Inventory(InventoryCommands),
     Mac(MacCommands),
     /// RNG utilities: retrieve random bytes or seed RNG
     Rng(RngAction),
@@ -175,6 +181,12 @@ pub enum KmsActions {
     /// Vault-compatible `AppRole` identity management.
     #[command(subcommand)]
     Vault(VaultCommands),
+    /// Time-stamp data with the KMS Timestamping Authority (RFC 3161), or verify a time-stamp.
+    #[command(subcommand)]
+    Tsp(TspCommands),
+    /// Sign and verify CMS `SignedData`, envelope and open CMS `EnvelopedData` (RFC 5652).
+    #[command(subcommand)]
+    Cms(CmsCommands),
 }
 
 impl KmsActions {
@@ -245,6 +257,7 @@ impl KmsActions {
                 new_config.http_config.vault_token = None;
             }
             Self::Hash(action) => Box::pin(action.run(kms_rest_client)).await?,
+            Self::Inventory(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::Mac(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::Rng(action) => Box::pin(action.run(kms_rest_client)).await?,
             Self::Server(server_action) => match server_action {
@@ -372,6 +385,8 @@ impl KmsActions {
             Self::Sym(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::SecretData(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::Vault(action) => Box::pin(action.process(kms_rest_client)).await?,
+            Self::Tsp(action) => Box::pin(action.process(kms_rest_client)).await?,
+            Self::Cms(action) => Box::pin(action.process(kms_rest_client)).await?,
         }
 
         Ok(new_config)

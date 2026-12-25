@@ -27,6 +27,8 @@ const SYM_KEY_ROUTES: Route[] = [
     { name: "import", path: "/ui/sym/keys/import" },
     { name: "rekey", path: "/ui/sym/keys/rekey" },
     { name: "activate", path: "/ui/sym/keys/activate" },
+    { name: "disable", path: "/ui/sym/keys/disable" },
+    { name: "enable", path: "/ui/sym/keys/enable" },
     { name: "revoke", path: "/ui/sym/keys/revoke" },
     { name: "destroy", path: "/ui/sym/keys/destroy" },
     { name: "encrypt", path: "/ui/sym/encrypt" },
@@ -40,6 +42,8 @@ const RSA_KEY_ROUTES: Route[] = [
     { name: "import", path: "/ui/rsa/keys/import" },
     { name: "rekey", path: "/ui/rsa/keys/rekey" },
     { name: "activate", path: "/ui/rsa/keys/activate" },
+    { name: "disable", path: "/ui/rsa/keys/disable" },
+    { name: "enable", path: "/ui/rsa/keys/enable" },
     { name: "revoke", path: "/ui/rsa/keys/revoke" },
     { name: "destroy", path: "/ui/rsa/keys/destroy" },
     { name: "encrypt", path: "/ui/rsa/encrypt" },
@@ -55,6 +59,8 @@ const EC_KEY_ROUTES: Route[] = [
     { name: "import", path: "/ui/ec/keys/import" },
     { name: "rekey", path: "/ui/ec/keys/rekey" },
     { name: "activate", path: "/ui/ec/keys/activate" },
+    { name: "disable", path: "/ui/ec/keys/disable" },
+    { name: "enable", path: "/ui/ec/keys/enable" },
     { name: "revoke", path: "/ui/ec/keys/revoke" },
     { name: "destroy", path: "/ui/ec/keys/destroy" },
     { name: "encrypt", path: "/ui/ec/encrypt" },
@@ -70,6 +76,8 @@ const PQC_KEY_ROUTES: Route[] = [
     { name: "import", path: "/ui/pqc/keys/import" },
     { name: "rekey", path: "/ui/pqc/keys/rekey" },
     { name: "activate", path: "/ui/pqc/keys/activate" },
+    { name: "disable", path: "/ui/pqc/keys/disable" },
+    { name: "enable", path: "/ui/pqc/keys/enable" },
     { name: "revoke", path: "/ui/pqc/keys/revoke" },
     { name: "destroy", path: "/ui/pqc/keys/destroy" },
     { name: "encapsulate", path: "/ui/pqc/encapsulate" },
@@ -98,6 +106,8 @@ const CC_KEY_ROUTES: Route[] = [
     { name: "export", path: "/ui/cc/keys/export" },
     { name: "import", path: "/ui/cc/keys/import" },
     { name: "activate", path: "/ui/cc/keys/activate" },
+    { name: "disable", path: "/ui/cc/keys/disable" },
+    { name: "enable", path: "/ui/cc/keys/enable" },
     { name: "revoke", path: "/ui/cc/keys/revoke" },
     { name: "destroy", path: "/ui/cc/keys/destroy" },
     { name: "encrypt", path: "/ui/cc/encrypt" },
@@ -113,6 +123,8 @@ export const CERT_ROUTES: Route[] = [
     { name: "activate", path: "/ui/certificates/certs/activate" },
     { name: "revoke", path: "/ui/certificates/certs/revoke" },
     { name: "destroy", path: "/ui/certificates/certs/destroy" },
+    { name: "timestamp", path: "/ui/certificates/certs/timestamp" },
+    { name: "cms", path: "/ui/certificates/certs/cms" },
     { name: "validate", path: "/ui/certificates/certs/validate" },
     { name: "expiry", path: "/ui/certificates/certs/expiry" },
     { name: "encrypt", path: "/ui/certificates/encrypt" },
@@ -173,6 +185,9 @@ const KV_ROUTES: Route[] = [{ name: "Secrets (KV)", path: "/ui/kv-secrets" }];
 // ── Server Health ────────────────────────────────────────────────────────────
 const SERVER_HEALTH_ROUTES: Route[] = [{ name: "Server Health", path: "/ui/server-health" }];
 
+// ── Cryptographic Inventory ──────────────────────────────────────────────────
+const INVENTORY_ROUTES: Route[] = [{ name: "Inventory", path: "/ui/inventory" }];
+
 // ── HSM Status ───────────────────────────────────────────────────────────────
 const HSM_STATUS_ROUTES: Route[] = [{ name: "HSM Status", path: "/ui/hsm-status" }];
 
@@ -230,6 +245,7 @@ export const ALL_ROUTES: { section: string; routes: Route[] }[] = [
     { section: "Locate", routes: LOCATE_ROUTES },
     { section: "Secrets (KV)", routes: KV_ROUTES },
     { section: "Server Health", routes: SERVER_HEALTH_ROUTES },
+    { section: "Inventory", routes: INVENTORY_ROUTES },
     { section: "HSM Status", routes: HSM_STATUS_ROUTES },
     { section: "MAC", routes: MAC_ROUTES },
     { section: "FPE", routes: FPE_ROUTES },

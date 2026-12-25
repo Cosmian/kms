@@ -75,7 +75,7 @@ pub(crate) async fn get_key_metadata_handler(
         .ok_or_else(|| KmsError::ServerError("Empty key lineage".to_owned()))?;
     let head_uid = head.id().to_owned();
     // KMIP `Get` refuses sensitive and non-extractable keys, which EKM never exports, so the
-    // stored key is read instead. It also refused Deactivated and Destroyed keys: keep that.
+    // stored key is read instead. EKM refuses Deactivated and Destroyed keys itself.
     if let Err(reply) = ensure_key_enabled(
         &key_name,
         head.effective_state(),
@@ -242,6 +242,11 @@ async fn resolve_key_lineage(
         }
         lineage.push(next);
     }
+    // Kill-switch (#1363): the stored keys are read directly, bypassing the KMIP retrieval that
+    // refuses disabled objects, so refuse here. Fail closed on any disabled generation.
+    if lineage.iter().any(|k| k.is_disabled()) {
+        return Err(AzureEkmErrorReply::key_disabled(key_name));
+    }
     if let Some(head) = lineage.last().filter(|h| h.id() != key_name) {
         cosmian_logger::debug!(
             "Azure EKM: key '{key_name}' resolved to '{}' for user {user}",
@@ -261,7 +266,7 @@ fn validate_kek_algorithm(
     request_alg: &WrapAlgorithm,
     accepted_states: &[State],
 ) -> Result<CryptographicAlgorithm, AzureEkmErrorReply> {
-    // KMIP Get refuses a stored `Deactivated` key (export_get.rs); keep that refusal.
+    // EKM refuses Deactivated keys itself (KMIP Get returns them).
     if head.state() == State::Deactivated {
         return Err(AzureEkmErrorReply::key_disabled(key_name));
     }

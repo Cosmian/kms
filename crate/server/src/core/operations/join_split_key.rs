@@ -33,7 +33,8 @@ use super::create_split_key::{
 };
 use crate::{
     core::{
-        KMS, retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
+        KMS, operations::disable_key::ensure_enabled,
+        retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
         wrapping::wrap_and_cache,
     },
     error::KmsError,
@@ -59,6 +60,8 @@ pub(crate) struct ReconstructedShares {
     pub cryptographic_algorithm: Option<CryptographicAlgorithm>,
     pub cryptographic_length: Option<i32>,
     pub split_key_method: SplitKeyMethod,
+    /// Source key UID when no object holds it (ceremony joins reuse it).
+    pub free_source_uid: Option<String>,
 }
 
 /// Retrieve all share objects, validate consistency, and XOR-reconstruct the secret.
@@ -162,7 +165,7 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
     }
 
     // Reject cross-key mixing: all shares must originate from the same source key.
-    {
+    let free_source_uid = {
         let sources: Vec<Option<String>> = owms
             .iter()
             .map(|owm| {
@@ -178,13 +181,23 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
             })
             .collect();
         let first_source = sources.first().and_then(Option::as_ref);
-        if first_source.is_none() || !sources.iter().all(|s| s.as_ref() == first_source) {
+        let Some(source) =
+            first_source.filter(|_| sources.iter().all(|s| s.as_ref() == first_source))
+        else {
             kms_bail!(KmsError::InvalidRequest(format!(
                 "shares do not all belong to the same original key. \
                  Cross-key mixing is not allowed. Sources found: {sources:?}"
             )));
+        };
+        // Rebuilding a disabled key from its shares would bypass the kill-switch.
+        match kms.database.retrieve_object_arc(source).await? {
+            Some(source_owm) => {
+                ensure_enabled(&source_owm)?;
+                None
+            }
+            None => Some(source.clone()),
         }
-    }
+    };
 
     // Extract raw share bytes and XOR-reconstruct the secret.
     // If a share carries the `x-cosmian-share-wrapping-key` vendor attribute,
@@ -221,6 +234,7 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
                                  wrapped shares."
                             ))
                         })?;
+                    ensure_enabled(&wrap_owm)?;
                     let wrap_object = kms
                         .get_unwrapped(wrap_owm.id(), wrap_owm.object(), user)
                         .await?;
@@ -275,6 +289,7 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
         cryptographic_algorithm,
         cryptographic_length,
         split_key_method: method,
+        free_source_uid,
     })
 }
 
@@ -282,6 +297,9 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
 ///
 /// Reconstructs a key from all n split-key share objects (XOR n-of-n) and **always**
 /// stores the result as a new Managed Cryptographic Object owned by the requesting user.
+/// A ceremony join stores it under the source key UID when no object holds that UID
+/// (the first join after the split), and under a fresh UUID otherwise; generic joins
+/// always use a fresh UUID.
 ///
 /// When all shares carry the `x-cosmian-crypto-officer-ceremony` vendor attribute
 /// **and** `crypto_officer_require_ceremony = true`, the operation additionally
@@ -362,19 +380,13 @@ pub(crate) async fn join_split_key(
         crate::core::require_leader_region(kms, "JoinSplitKey ceremony reconstruction")?;
     }
 
-    // Build the reconstructed key object.
-    // For ceremony splits, the source key was destroyed after splitting — so we can
-    // safely reuse its UID by stripping the `#<part>` suffix from the first share UID
-    // (e.g. "ceremony-key#1" → "ceremony-key").
-    // For generic splits the source key is still alive; using the same UID would cause
-    // a "key already exists" error. In that case a fresh UUID is generated.
-    let reconstructed_uid = if reconstructed.all_ceremony_tagged {
-        share_uids
-            .first()
-            .and_then(|first| first.rfind('#').map(|pos| first[..pos].to_owned()))
-            .unwrap_or_else(|| Uuid::new_v4().to_string())
-    } else {
-        Uuid::new_v4().to_string()
+    // Ceremony splits purge the source key, but an earlier join (live or destroyed, possibly
+    // replicated) can hold its UID: reuse it only when free. Generic splits get a fresh UUID.
+    // shortcut: lookup-then-insert race returns Object_Already_Exists; retry succeeds, add
+    // insert-retry if seen in practice.
+    let reconstructed_uid = match reconstructed.free_source_uid {
+        Some(uid) if reconstructed.all_ceremony_tagged => uid,
+        _ => Uuid::new_v4().to_string(),
     };
     let now = time::OffsetDateTime::now_utc();
 

@@ -1,0 +1,31 @@
+# Test KMS server — HTTPS and KMIP socket server, both with mutual client-certificate authentication.
+# Uses PEM cert + key (works in both FIPS and non-FIPS mode). Paths are relative to the repository root.
+# Bound to HTTPS port 12150 and KMIP socket port 12151 (all interfaces, so a Docker container can reach it).
+# Loaded by .mise/scripts/test/interop/test_nfs_ganesha.sh, which overrides the ports and the data paths.
+# Paired client fixture: client/cert_owner.toml (owner client certificate).
+
+default_username = "tech@cosmian.com"
+
+[http]
+insecure_allow_unauthenticated = true
+port = 12150
+hostname = "0.0.0.0"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms_test_mtls_kmip_socket"
+clear_database = true
+
+[workspace]
+root_data_path = "/tmp/kms_test_workspace_mtls_kmip_socket"
+tmp_path = "/tmp"
+
+[tls]
+tls_cert_file = "test_data/certificates/client_server/server/kmserver.acme.com.crt"
+tls_key_file = "test_data/certificates/client_server/server/kmserver.acme.com.key"
+clients_ca_cert_file = "test_data/certificates/client_server/ca/ca.crt"
+
+[socket_server]
+socket_server_start = true
+socket_server_port = 12151
+socket_server_hostname = "0.0.0.0"

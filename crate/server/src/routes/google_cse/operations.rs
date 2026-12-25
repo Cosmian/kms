@@ -11,11 +11,11 @@ use base64::{
 use clap::crate_version;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{BlockCipherMode, KeyWrapType},
+        kmip_0::kmip_types::{BlockCipherMode, ErrorReason, KeyWrapType},
         kmip_2_1::{
             kmip_data_structures::{KeyMaterial, KeyValue},
             kmip_objects::ObjectType,
-            kmip_operations::{Decrypt, Encrypt, Get},
+            kmip_operations::{Decrypt, Encrypt, Get, GetResponse},
             kmip_types::{CryptographicParameters, KeyFormatType, UniqueIdentifier},
         },
     },
@@ -50,12 +50,15 @@ use crate::{
     kms_ensure,
     middlewares::{AuthMethod, AuthenticatedUser, UserId},
     result::KResult,
-    routes::google_cse::{
-        build_google_cse_url,
-        jwt::{
-            PrivilegedCaller, privileged_denied, validate_cse_authorization_token,
-            validate_cse_privileged_token, validate_tokens,
+    routes::{
+        google_cse::{
+            build_google_cse_url,
+            jwt::{
+                PrivilegedCaller, privileged_denied, validate_cse_authorization_token,
+                validate_cse_privileged_token, validate_tokens,
+            },
         },
+        utils::ensure_not_deactivated,
     },
 };
 
@@ -1110,6 +1113,32 @@ pub async fn rewrap(
     rewrap_with_client(req_http, request, kacls_url, cse_config, kms, kacls_client).await
 }
 
+/// The CSE RSA private key that signs the migration JWT for the original KACLS. A Deactivated key
+/// is refused, as Sign refuses it (KMIP Get alone returns it).
+async fn migration_signing_key(kms: &KMS) -> KResult<GetResponse> {
+    debug!("retrieving RSA private key from KMS");
+    let get_request = Get {
+        unique_identifier: Some(UniqueIdentifier::TextString(format!("{GOOGLE_CSE_ID}_rsa"))),
+        key_format_type: Some(KeyFormatType::PKCS1),
+        key_wrap_type: Some(KeyWrapType::NotWrapped),
+        key_compression_type: None,
+        key_wrapping_specification: None,
+    };
+    let response = kms
+        .get(
+            get_request,
+            &UserId::from(kms.params.default_username.as_str()),
+        )
+        .await?;
+    ensure_not_deactivated(
+        kms,
+        &response.unique_identifier.to_string(),
+        &format!("{GOOGLE_CSE_ID}_rsa"),
+    )
+    .await?;
+    Ok(response)
+}
+
 /// [`rewrap`], with the client used to reach the original KACLS produced by `connect`
 /// (production: `kacls_client`, which enforces the SSRF guard).
 ///
@@ -1146,23 +1175,59 @@ where
     })?;
     record_cse_user(req_http, &user, kms);
 
-    // Fetch RSA private key from current KMS
-    debug!("retrieving RSA private key from KMS");
-    let get_request = Get {
-        unique_identifier: Some(UniqueIdentifier::TextString(format!("{GOOGLE_CSE_ID}_rsa"))),
-        key_format_type: Some(KeyFormatType::PKCS1),
-        key_wrap_type: Some(KeyWrapType::NotWrapped),
-        key_compression_type: None,
-        key_wrapping_specification: None,
+    // Google may name this KACLS as the original one: unwrap locally, as `privileged_unwrap`
+    // would, instead of calling ourselves with a migration token we do not whitelist.
+    let unwrapped_key = if request.original_kacls_url.trim_end_matches('/') == google_cse_kacls_url
+    {
+        debug!("original KACLS is this KACLS: unwrapping locally");
+        general_purpose::STANDARD.encode(
+            cse_wrapped_key_decrypt(
+                request.wrapped_key,
+                UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned()),
+                kms.params.default_username.clone(),
+                Some(resource_name.as_bytes().to_vec()),
+                kms,
+            )
+            .await?,
+        )
+    } else {
+        unwrap_on_original_kacls(request, kacls_url, &resource_name, kms, connect).await?
     };
 
-    let response = kms
-        .get(
-            get_request,
-            &UserId::from(kms.params.default_username.as_str()),
-        )
-        .await?;
+    // Wrap with current KMS (KACLS2)
+    debug!("re-wrapping key with current KMS");
+    let resource_name_bytes = resource_name.as_bytes().to_vec();
+    let re_wrapped_key =
+        cse_key_encrypt(unwrapped_key.clone(), user, Some(resource_name_bytes), kms).await?;
 
+    // Compute resource key hash
+    debug!("computing resource_key_hash");
+    let resource_key_hash = compute_resource_key_hash(
+        &resource_name,
+        &perimeter_id,
+        &general_purpose::STANDARD.decode(&unwrapped_key)?.into(),
+    )?;
+
+    debug!("success");
+    Ok(RewrapResponse {
+        resource_key_hash,
+        wrapped_key: re_wrapped_key,
+    })
+}
+
+/// Ask the original KACLS to `privilegedunwrap` the DEK with a migration token signed by this
+/// KACLS, and return the base64 DEK.
+async fn unwrap_on_original_kacls<F>(
+    request: RewrapRequest,
+    kacls_url: &str,
+    resource_name: &str,
+    kms: &KMS,
+    connect: F,
+) -> KResult<String>
+where
+    F: AsyncFnOnce(&str) -> KResult<Client>,
+{
+    let response = migration_signing_key(kms).await?;
     let private_key_bytes = match response.object_type {
         ObjectType::PrivateKey => match &response.object.key_block()?.key_value {
             Some(KeyValue::Structure {
@@ -1187,7 +1252,7 @@ where
         private_key_bytes,
         kacls_url,
         &request.original_kacls_url,
-        &resource_name,
+        resource_name,
     )?;
     debug!("Generated JWT for original KACLS");
 
@@ -1197,12 +1262,12 @@ where
     let client = connect(&request.original_kacls_url).await?;
     let unwrap_request = PrivilegedUnwrapRequest {
         authentication: jwt,
-        wrapped_key: request.wrapped_key.clone(),
-        reason: request.reason.clone(),
-        resource_name: resource_name.clone(),
+        wrapped_key: request.wrapped_key,
+        reason: request.reason,
+        resource_name: resource_name.to_owned(),
     };
 
-    let unwrapped_key = client
+    Ok(client
         .post(format!("{}/privilegedunwrap", request.original_kacls_url))
         .json(&unwrap_request)
         .send()
@@ -1210,27 +1275,7 @@ where
         .error_for_status()?
         .json::<PrivilegedUnwrapResponse>()
         .await?
-        .key;
-
-    // Wrap with current KMS (KACLS2)
-    debug!("re-wrapping key with current KMS");
-    let resource_name_bytes = resource_name.as_bytes().to_vec();
-    let re_wrapped_key =
-        cse_key_encrypt(unwrapped_key.clone(), user, Some(resource_name_bytes), kms).await?;
-
-    // Compute resource key hash
-    debug!("computing resource_key_hash");
-    let resource_key_hash = compute_resource_key_hash(
-        &resource_name,
-        &perimeter_id,
-        &general_purpose::STANDARD.decode(&unwrapped_key)?.into(),
-    )?;
-
-    debug!("success");
-    Ok(RewrapResponse {
-        resource_key_hash,
-        wrapped_key: re_wrapped_key,
-    })
+        .key)
 }
 /// Decrypts a wrapped key
 /// Tries to decrypt it, using the `resource_name` if present. If it fails, key might be wrapped without it,
@@ -1298,7 +1343,21 @@ async fn cse_wrapped_key_decrypt(
         authenticated_encryption_tag: Some(authenticated_tag.into()),
         ..Default::default()
     };
-    let key = decrypt(kms, decryption_request, &UserId::from(user.as_str())).await?;
+    let key = decrypt(kms, decryption_request, &UserId::from(user.as_str()))
+        .await
+        .map_err(|e| match e {
+            // An AES-GCM tag mismatch only says "OpenSSL error. ErrorStack([])"
+            KmsError::Kmip21Error(ErrorReason::Cryptographic_Failure, details) => {
+                KmsError::Kmip21Error(
+                    ErrorReason::Cryptographic_Failure,
+                    format!(
+                        "Invalid wrapped key - authentication failed: it was not wrapped by this \
+                         KACLS key for this resource_name ({details})"
+                    ),
+                )
+            }
+            other => other,
+        })?;
 
     let data = key.data.ok_or_else(|| {
         KmsError::InvalidRequest("Invalid decrypted key - missing data.".to_owned())
@@ -1397,7 +1456,64 @@ pub fn compute_resource_key_hash(
 
 #[cfg(test)]
 mod tests {
-    use super::{Role, get_hash_algorithm, kacls_client};
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::{ErrorReason, RevocationReason, RevocationReasonCode},
+        kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_operations::Revoke,
+            kmip_types::UniqueIdentifier,
+            requests::create_rsa_key_pair_request,
+        },
+    };
+
+    use super::{GOOGLE_CSE_ID, Role, get_hash_algorithm, kacls_client, migration_signing_key};
+    use crate::{
+        error::KmsError, middlewares::UserId, result::KResult, tests::test_utils::test_kms,
+    };
+
+    /// The migration JWT is signed with the CSE RSA key: once revoked (Deactivated) it is
+    /// refused, as Sign refuses it, even though KMIP Get returns it.
+    #[tokio::test]
+    async fn migration_signing_key_refuses_deactivated_key() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(kms.params.default_username.as_str());
+        let uid = UniqueIdentifier::TextString(format!("{GOOGLE_CSE_ID}_rsa"));
+        kms.create_key_pair(
+            create_rsa_key_pair_request(
+                VENDOR_ID_COSMIAN,
+                Some(uid.clone()),
+                EMPTY_TAGS,
+                2048,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?;
+        migration_signing_key(&kms).await?;
+        kms.revoke(
+            Revoke {
+                unique_identifier: Some(uid),
+                revocation_reason: RevocationReason {
+                    revocation_reason_code: RevocationReasonCode::Unspecified,
+                    revocation_message: None,
+                },
+                compromise_occurrence_date: None,
+                cascade: true,
+            },
+            &owner,
+        )
+        .await?;
+        match migration_signing_key(&kms).await {
+            Err(KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)) => Ok(()),
+            other => Err(KmsError::Default(format!(
+                "a Deactivated CSE key must not sign the migration JWT: {}",
+                other
+                    .err()
+                    .map_or_else(|| "Ok".to_owned(), |e| e.to_string())
+            ))),
+        }
+    }
 
     #[test]
     fn get_hash_algorithm_all_names() {

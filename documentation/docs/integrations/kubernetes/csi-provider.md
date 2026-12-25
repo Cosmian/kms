@@ -255,6 +255,9 @@ To rotate a secret:
   to the node's disk.
 - Keep `allowed_uids_by_namespace` minimal: it is what stops a pod in one namespace from
   mounting another namespace's secrets through a crafted `SecretProviderClass`.
+- A revoked (Deactivated or Compromised) KMS object is not mounted: the mount fails with
+  `Wrong_Key_Lifecycle_State`. Revoking stops new mounts; it does not remove files
+  already mounted in running pods.
 - Use mutual TLS (`tls_cert`, `tls_key`, `ca_cert`) in production to authenticate the
   provider to the KMS server.
 

@@ -689,8 +689,7 @@ impl KMS {
         let response = Box::pin(operations::rekey_keypair(self, request, user))
             .instrument(span)
             .await?;
-        self.publish_keypair_rotated(&response, replaces.as_deref(), user, &[])
-            .await;
+        Box::pin(self.publish_keypair_rotated(&response, replaces.as_deref(), user, &[])).await;
         Ok(response)
     }
 

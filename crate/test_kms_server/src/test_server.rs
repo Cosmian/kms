@@ -68,7 +68,7 @@ pub(crate) static ONCE_SERVER_WITH_MULTI_CRYPTO_OFFICER_USERS: OnceCell<TestsCon
 /// Dedicated cell for the key lifecycle event notification tests.
 pub(crate) static ONCE_SERVER_WITH_EVENTS: OnceCell<TestsContext> = OnceCell::const_new();
 /// Dedicated cell for ceremony-mode tests (`require_ceremony = true`).
-/// Loaded from `test_data/configs/server/rbac/crypto_officers.toml`.
+/// Loaded from `test_configs/server/rbac/crypto_officers.toml`.
 pub(crate) static ONCE_SERVER_CEREMONY: OnceCell<TestsContext> = OnceCell::const_new();
 #[cfg(feature = "non-fips")]
 pub(crate) static ONCE_PQC_TLS: OnceCell<TestsContext> = OnceCell::const_new();
@@ -153,7 +153,7 @@ fn root_dir() -> PathBuf {
 #[must_use]
 pub fn test_config_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test_data/configs/server")
+        .join("../../test_configs/server")
         .join(name)
 }
 
@@ -390,7 +390,7 @@ fn acquire_shared_test_db_clear_lock(config: &mut ClapConfig) -> Option<DbClearL
 /// Start a test KMS server in a thread with the default options:
 /// No TLS, no certificate authentication.
 ///
-/// Configuration is loaded from `test_data/configs/server/auth/plain.toml` by default.
+/// Configuration is loaded from `test_configs/server/auth/plain.toml` by default.
 /// Set `KMS_TEST_DB` to `postgresql`, `mysql`, or `redis-findex` (non-FIPS only) to run
 /// the full test suite against a different database backend transparently.
 /// Set `KMS_HSM_KEK` (any value) to run against the `SoftHSM2` + KEK server instead (requires
@@ -446,7 +446,7 @@ pub async fn start_isolated_test_kms_server(owner: &str) -> Result<TestsContext,
 
 /// TLS + certificate authentication.
 ///
-/// Configuration is loaded from `test_data/configs/server/auth/cert.toml`.
+/// Configuration is loaded from `test_configs/server/auth/cert.toml`.
 pub async fn start_default_test_kms_server_with_cert_auth() -> &'static TestsContext {
     crate::init_openssl_providers_for_tests();
     trace!("Starting test server with cert auth");
@@ -461,7 +461,7 @@ pub async fn start_default_test_kms_server_with_cert_auth() -> &'static TestsCon
 
 /// Plain-HTTP server with JWT authentication enabled (Auth0 `IdP`).
 ///
-/// Configuration is loaded from `test_data/configs/server/auth/plain_jwt.toml`.
+/// Configuration is loaded from `test_configs/server/auth/plain_jwt.toml`.
 pub async fn start_default_test_kms_server_with_jwt_auth() -> &'static TestsContext {
     crate::init_openssl_providers_for_tests();
     trace!("Starting test server with JWT auth");
@@ -476,7 +476,7 @@ pub async fn start_default_test_kms_server_with_jwt_auth() -> &'static TestsCont
 
 /// Non-revocable key IDs.
 ///
-/// Base configuration is loaded from `test_data/configs/server/test/non_revocable.toml`;
+/// Base configuration is loaded from `test_configs/server/test/non_revocable.toml`;
 /// the `non_revocable_key_id` field is injected from the argument.
 pub async fn start_default_test_kms_server_with_non_revocable_key_ids(
     non_revocable_key_id: Option<Vec<String>>,
@@ -1073,7 +1073,7 @@ pub async fn start_default_test_kms_server_with_three_softhsm2() -> &'static Tes
 
 /// Privileged users — two distinct identities in the list.
 ///
-/// Base configuration is loaded from `test_data/configs/server/rbac/crypto_officer_users.toml`;
+/// Base configuration is loaded from `test_configs/server/rbac/crypto_officer_users.toml`;
 /// the `crypto_officer_users` field is hardcoded to `["owner.client@acme.com", "user.privileged@acme.com"]`.
 ///
 /// Uses a dedicated [`ONCE_SERVER_WITH_MULTI_CRYPTO_OFFICER_USERS`] cell so that
@@ -1098,7 +1098,7 @@ pub async fn start_default_test_kms_server_with_multi_crypto_officer_users() -> 
 
 /// Privileged users.
 ///
-/// Base configuration is loaded from `test_data/configs/server/rbac/crypto_officer_users.toml`;
+/// Base configuration is loaded from `test_configs/server/rbac/crypto_officer_users.toml`;
 /// the `crypto_officer_users` field is injected from the argument.
 pub async fn start_default_test_kms_server_with_crypto_officer_users(
     crypto_officer_users: Vec<String>,
@@ -1117,17 +1117,13 @@ pub async fn start_default_test_kms_server_with_crypto_officer_users(
 /// Crypto Officer). Webhooks must be HTTPS and public: nothing is ever delivered to them in
 /// the CLI tests, which only manage the subscriptions.
 ///
-/// Base configuration is loaded from `test_data/configs/server/rbac/crypto_officer_users.toml`.
+/// Configuration: `test_configs/server/rbac/events.toml`.
 pub async fn start_default_test_kms_server_with_events() -> &'static TestsContext {
     trace!("Starting test server with event notifications");
     start_singleton_from_toml(
         &ONCE_SERVER_WITH_EVENTS,
-        test_config_path("rbac/crypto_officer_users.toml"),
-        |config| {
-            config.roles.crypto_officer_users = Some(vec!["owner.client@acme.com".to_owned()]);
-            config.events.events_enable = true;
-            config.events.events_signing_secret = Some("ab".repeat(32));
-        },
+        test_config_path("rbac/events.toml"),
+        |_| {},
         "events",
     )
     .await
@@ -1135,7 +1131,7 @@ pub async fn start_default_test_kms_server_with_events() -> &'static TestsContex
 
 /// Ceremony-mode test server.
 ///
-/// Loads configuration from `test_data/configs/server/rbac/crypto_officers.toml`
+/// Loads configuration from `test_configs/server/rbac/crypto_officers.toml`
 /// (`require_ceremony = true`, CO users: `owner.client@acme.com` and
 /// `user.client@acme.com`).  The ceremony secret is embedded in the config file.
 ///
@@ -1153,7 +1149,7 @@ pub async fn start_ceremony_test_kms_server() -> &'static TestsContext {
 
 /// PQC TLS server — uses an ML-DSA-44 certificate for its HTTPS endpoint.
 ///
-/// Configuration is loaded from `test_data/configs/server/tls/pqc_tls.toml`.
+/// Configuration is loaded from `test_configs/server/tls/pqc_tls.toml`.
 /// The test that uses this is `#[ignore]` because most TLS clients (native-tls
 /// on macOS, etc.) do not yet support PQC signature schemes in the TLS handshake.
 ///
@@ -1571,7 +1567,7 @@ async fn start_singleton_from_toml(
 ///
 /// # Arguments
 /// * `config_path` — Path to a TOML file that can be deserialized into `ClapConfig`
-///   (e.g. `test_data/configs/server/auth/plain.toml`).
+///   (e.g. `test_configs/server/auth/plain.toml`).
 ///
 /// # Errors
 /// Returns an error if the file cannot be read/parsed, or if the server fails to start.
@@ -1830,7 +1826,7 @@ async fn test_start_server() -> Result<(), KmsClientError> {
 )]
 #[tokio::test]
 async fn test_start_server_from_toml() -> Result<(), KmsClientError> {
-    let config_path = Path::new("../../test_data/configs/server/auth/plain.toml");
+    let config_path = Path::new("../../test_configs/server/auth/plain.toml");
     let context = start_test_server_from_toml(config_path).await?;
     assert!(context.server_port > 0, "Server should be assigned a port");
     // Verify the server is responding
