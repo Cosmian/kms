@@ -40,7 +40,8 @@ WORK_DIR="$(mktemp -d -t kms-db-backup-restore-XXXXXX)"
 VOLUMES=()
 REPORT=""
 BACKUP_SECONDS=0 DISASTER_AT=0 BACKUP_DONE_AT=0
-PG_ARCHIVE_COMMAND='test ! -f /wal/%f && cp %p /wal/%f'
+# Copy then rename: a server killed mid-copy must not leave a truncated segment under its final name.
+PG_ARCHIVE_COMMAND='test ! -f /wal/%f && cp %p /wal/%f.tmp && mv /wal/%f.tmp /wal/%f'
 # The data directory of the PostgreSQL image under test (the pgEdge image of the Spock backend differs).
 PG_DATA_DIR=/var/lib/postgresql/data
 

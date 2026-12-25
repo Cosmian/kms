@@ -78,6 +78,7 @@
 
 ## Bug Fixes
 
+- PostgreSQL backup documentation: the WAL `archive_command` now copies each segment to a temporary name and renames it, so a server crash during the copy no longer leaves a truncated segment that stops point-in-time recovery with `archive file ... has wrong size` (the `test:db:backup-restore` task uses the same command)
 - Automatic CRL regeneration (after `Revoke` and the refresh cron) signs as the issuer certificate's owner and bypasses the Crypto Officer gate of `GenerateCRL`, so published CRLs keep refreshing when `crypto_officer.users` is configured; the caller-driven `GenerateCRL` keeps the gate
 - Web UI SPIFFE JWT-SVID session login (`POST /ui/login_svid`) now keeps the SVID's `roles` and `domain` claims in the session, like the Auth Verifier login, so OPA evaluates the same context as for bearer tokens
 - `UserClaim` JWT deserialization: add `#[serde(default)]` to the `aud` field so a JWT without an `aud` claim no longer fails with "missing field `aud`"; the audience is still enforced when the provider declares one (third field of `--jwt-auth-provider`), in which case a token without `aud` is rejected
