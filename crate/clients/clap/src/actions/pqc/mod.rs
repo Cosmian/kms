@@ -1,23 +1,43 @@
+use std::path::Path;
+
 use clap::Parser;
 use cosmian_kms_client::KmsClient;
 
-use crate::error::result::KmsCliResult;
+use crate::{cli_bail, error::result::KmsCliResult};
 
 pub(crate) mod decapsulate;
+pub(crate) mod decrypt;
 pub(crate) mod encapsulate;
+pub(crate) mod encrypt;
 pub(crate) mod keys;
 pub(crate) mod sign;
 pub(crate) mod signature_verify;
 
-/// Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encapsulate, decapsulate, sign, and verify.
+/// Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify.
 #[derive(Parser)]
 pub enum PqcCommands {
     #[command(subcommand)]
     Keys(keys::KeysCommands),
-    Encrypt(encapsulate::EncapsulateAction),
-    Decrypt(decapsulate::DecapsulateAction),
+    Encrypt(encrypt::EncryptAction),
+    Decrypt(decrypt::DecryptAction),
+    Encapsulate(encapsulate::EncapsulateAction),
+    Decapsulate(decapsulate::DecapsulateAction),
     Sign(sign::SignAction),
     SignVerify(signature_verify::SignatureVerifyAction),
+}
+
+/// Refuse an output path that is the input file: the output is not written atomically, so a
+/// failed write would destroy the input.
+fn ensure_output_is_not_input(input: &Path, output: &Path) -> KmsCliResult<()> {
+    if let (Ok(input), Ok(output)) = (input.canonicalize(), output.canonicalize())
+        && input == output
+    {
+        cli_bail!(
+            "the output file {} is the input file; choose another one with -o",
+            output.display()
+        );
+    }
+    Ok(())
 }
 
 impl PqcCommands {
@@ -26,6 +46,8 @@ impl PqcCommands {
             Self::Keys(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::Encrypt(action) => action.run(kms_rest_client).await?,
             Self::Decrypt(action) => action.run(kms_rest_client).await?,
+            Self::Encapsulate(action) => action.run(kms_rest_client).await?,
+            Self::Decapsulate(action) => action.run(kms_rest_client).await?,
             Self::Sign(action) => action.run(kms_rest_client).await?,
             Self::SignVerify(action) => {
                 action.run(kms_rest_client).await?;

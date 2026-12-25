@@ -156,7 +156,7 @@ Three rules shape everything else:
 
 | Data | Written by | Convergence |
 | ---- | ---------- | ----------- |
-| Object payload, attributes, tags | any region | Whole-row last-update-wins (Spock `last_update_wins`) |
+| Object payload, attributes, tags | any region | Whole-row last-update-wins (Spock `last_update_wins`), including one UID created in two regions (see [Operating notes](#operating-notes)) |
 | Disabled flag (`x-cosmian-disabled`, `_disabled` tag) | any region | Part of the object row: whole-row last-update-wins; a disable and an enable of one key racing across regions keeps the later commit |
 | Object lifecycle `State` | any region | Deterministic join over an insert-only event log (see below) |
 | Grants (`read_access`) | any region | Whole-row last-update-wins; a concurrent grant and revoke on the same object and user can drop one side |
@@ -477,6 +477,25 @@ run `ALTER ROLE <kms_user> SET work_mem = '256MB'` on every node (role settings 
   that reaches a node before its insert is discarded together with its whole transaction
   (Spock `transdiscard`), which can drop that transaction's lifecycle events on that node.
 - Lifecycle events are never compacted; compaction would need cross-region coordination.
+- **Client-chosen unique identifiers.** When two regions create an object with the same client-chosen
+  identifier before either creation has replicated (for example a client that retries a `Create` whose
+  response was lost, on the other region), the object of the later commit wins in every region once
+  replication settles. During the replication lag, the two regions serve different key material for that
+  identifier. Make client-chosen identifiers unique per region (or let the server generate them), retry an
+  ambiguous `Create` only on the region that received it, and do not modify that identifier in either region
+  until replication has settled. A lifecycle change (for example `Destroy`) made in either region before then
+  leaves the two `objects` rows different until the next write to that object, or until the `UPDATE` below is run.
+  Deleting the identifier in one region while both creations are in flight can leave the object present in only
+  one region for good: this is a Spock delete/insert crossing that no release repairs, so avoid it by the same
+  rules.
+  Releases from 5.30.0 before 5.32.0 can instead keep the two objects diverged permanently
+  (COSMIAN-2026-090, listed in `SECURITY.md`). Upgrade every region; to repair an
+  affected identifier, run
+  `UPDATE objects SET object = object || '', attributes = attributes || '{}'::jsonb WHERE id = ANY(ARRAY['<uid>', ...]);`
+  on the node that holds the object to keep: its row then replaces the other regions' row
+  (seconds, depending on the replication lag). The statement rewrites `object` and `attributes` on purpose:
+  replication does not resend an unchanged large (TOAST) value, so an `UPDATE` that leaves them untouched
+  would not repair a large key or certificate.
 - SQLite and Redis-with-Findex are not multi-region targets: a `region_role = "follower"` on them is rejected
   at startup.
 - Objects stored in an HSM do not replicate, including HSM-backed sub-CA keys: a region that signs CRLs or OCSP

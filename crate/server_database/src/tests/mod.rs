@@ -1080,6 +1080,22 @@ async fn state_on(
     Ok(db.retrieve_state(uid).await?.map(|(state, _)| state))
 }
 
+/// The whole `objects` row of `uid`, as JSON text.
+async fn objects_row(pg: &PgPool, uid: &str) -> DbResult<Option<String>> {
+    Ok(pg
+        .raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .query_opt(
+            "SELECT row_to_json(o)::text FROM objects o WHERE id = $1;",
+            &[&uid],
+        )
+        .await
+        .map_err(DbError::from)?
+        .map(|row| row.get(0)))
+}
+
 #[ignore = "Orchestrated by `mise run test:db:pgedge` (requires the pgedge Docker Compose profile)."]
 #[tokio::test]
 pub(crate) async fn test_db_pgedge_active_active() -> DbResult<()> {
@@ -1528,6 +1544,39 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         {
             return Err(DbError::ServerError(format!(
                 "S11 {name}: concurrent objects with one custom attribute value were not both found"
+            )));
+        }
+    }
+
+    // S13: one UID created in both regions while partitioned (a client retrying a `Create` on
+    // the other region) must end with one identical `objects` row on both nodes, whichever
+    // region commits last.
+    let other_key = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &[1_u8; 32],
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+    for (first, second) in [(&pg1, &pg2), (&pg2, &pg1)] {
+        let uid = Uuid::new_v4().to_string();
+        set_replication(&pg1, &pg2, false).await?;
+        for (pg, object) in [(first, &key_obj), (second, &other_key)] {
+            pg.create(Some(uid.clone()), &owner, object, &attrs, &HashSet::new())
+                .await?;
+        }
+        set_replication(&pg1, &pg2, true).await?;
+        sync_both(&pg1, &pg2).await?;
+        let (row1, row2) = (
+            objects_row(&pg1, &uid).await?,
+            objects_row(&pg2, &uid).await?,
+        );
+        // The rows hold key material: report only which check failed.
+        if row1.is_none() || row1 != row2 {
+            return Err(DbError::ServerError(format!(
+                "S13: objects row of {uid} is missing or differs between pg1 and pg2"
             )));
         }
     }

@@ -68,6 +68,8 @@
     "rotation-policy/pqc": "ローテーションポリシー",
     "rotation-policy/pqc/set": "ポリシー設定",
     "rotation-policy/pqc/get": "ポリシー取得",
+    "pqc/encrypt": "暗号化",
+    "pqc/decrypt": "復号",
     "pqc/encapsulate": "カプセル化",
     "pqc/decapsulate": "脱カプセル化",
     "pqc/sign": "署名",
