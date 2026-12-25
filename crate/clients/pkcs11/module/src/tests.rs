@@ -2384,7 +2384,7 @@ impl PublicKey for DigestTestPublicKey {
         Err(ModuleError::FunctionNotSupported)
     }
 
-    fn ec_p256_public_key(&self) -> ModuleResult<openssl::ec::EcKey<openssl::pkey::Public>> {
+    fn ec_point(&self) -> ModuleResult<Vec<u8>> {
         Err(ModuleError::FunctionNotSupported)
     }
 }
