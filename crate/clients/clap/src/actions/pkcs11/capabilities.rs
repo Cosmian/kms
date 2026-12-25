@@ -54,16 +54,17 @@ use pkcs11_sys::{
     CK_OBJECT_CLASS, CK_OBJECT_HANDLE, CK_RSA_PKCS_PSS_PARAMS, CK_RV, CK_SESSION_HANDLE,
     CK_SESSION_INFO, CK_SLOT_ID, CK_SLOT_INFO, CK_TOKEN_INFO, CK_TRUE, CK_ULONG, CK_VOID_PTR,
     CKA_CLASS, CKA_EXTRACTABLE, CKA_ID, CKA_KEY_TYPE, CKA_LABEL, CKA_SENSITIVE, CKA_VALUE_LEN,
-    CKF_DONT_BLOCK, CKG_GENERATE_RANDOM, CKG_MGF1_SHA256, CKG_NO_GENERATE, CKK_AES, CKM_ACTI,
-    CKM_ACTI_KEY_GEN, CKM_AES_CBC, CKM_AES_CBC_ENCRYPT_DATA, CKM_AES_CBC_PAD, CKM_AES_CCM,
-    CKM_AES_CFB1, CKM_AES_CFB8, CKM_AES_CFB64, CKM_AES_CFB128, CKM_AES_CMAC, CKM_AES_CMAC_GENERAL,
-    CKM_AES_CTR, CKM_AES_CTS, CKM_AES_ECB, CKM_AES_ECB_ENCRYPT_DATA, CKM_AES_GCM, CKM_AES_GMAC,
-    CKM_AES_KEY_GEN, CKM_AES_KEY_WRAP, CKM_AES_KEY_WRAP_KWP, CKM_AES_KEY_WRAP_PAD,
-    CKM_AES_KEY_WRAP_PKCS7, CKM_AES_MAC, CKM_AES_MAC_GENERAL, CKM_AES_OFB, CKM_AES_XCBC_MAC,
-    CKM_AES_XCBC_MAC_96, CKM_AES_XTS, CKM_AES_XTS_KEY_GEN, CKM_ARIA_CBC, CKM_ARIA_CBC_ENCRYPT_DATA,
-    CKM_ARIA_CBC_PAD, CKM_ARIA_ECB, CKM_ARIA_ECB_ENCRYPT_DATA, CKM_ARIA_KEY_GEN, CKM_ARIA_MAC,
-    CKM_ARIA_MAC_GENERAL, CKM_BATON_CBC128, CKM_BATON_COUNTER, CKM_BATON_ECB96, CKM_BATON_ECB128,
-    CKM_BATON_KEY_GEN, CKM_BATON_SHUFFLE, CKM_BATON_WRAP, CKM_BLAKE2B_160, CKM_BLAKE2B_160_HMAC,
+    CKF_DONT_BLOCK, CKG_GENERATE_RANDOM, CKG_MGF1_SHA256, CKG_MGF1_SHA384, CKG_MGF1_SHA512,
+    CKG_NO_GENERATE, CKK_AES, CKM_ACTI, CKM_ACTI_KEY_GEN, CKM_AES_CBC, CKM_AES_CBC_ENCRYPT_DATA,
+    CKM_AES_CBC_PAD, CKM_AES_CCM, CKM_AES_CFB1, CKM_AES_CFB8, CKM_AES_CFB64, CKM_AES_CFB128,
+    CKM_AES_CMAC, CKM_AES_CMAC_GENERAL, CKM_AES_CTR, CKM_AES_CTS, CKM_AES_ECB,
+    CKM_AES_ECB_ENCRYPT_DATA, CKM_AES_GCM, CKM_AES_GMAC, CKM_AES_KEY_GEN, CKM_AES_KEY_WRAP,
+    CKM_AES_KEY_WRAP_KWP, CKM_AES_KEY_WRAP_PAD, CKM_AES_KEY_WRAP_PKCS7, CKM_AES_MAC,
+    CKM_AES_MAC_GENERAL, CKM_AES_OFB, CKM_AES_XCBC_MAC, CKM_AES_XCBC_MAC_96, CKM_AES_XTS,
+    CKM_AES_XTS_KEY_GEN, CKM_ARIA_CBC, CKM_ARIA_CBC_ENCRYPT_DATA, CKM_ARIA_CBC_PAD, CKM_ARIA_ECB,
+    CKM_ARIA_ECB_ENCRYPT_DATA, CKM_ARIA_KEY_GEN, CKM_ARIA_MAC, CKM_ARIA_MAC_GENERAL,
+    CKM_BATON_CBC128, CKM_BATON_COUNTER, CKM_BATON_ECB96, CKM_BATON_ECB128, CKM_BATON_KEY_GEN,
+    CKM_BATON_SHUFFLE, CKM_BATON_WRAP, CKM_BLAKE2B_160, CKM_BLAKE2B_160_HMAC,
     CKM_BLAKE2B_160_HMAC_GENERAL, CKM_BLAKE2B_160_KEY_DERIVE, CKM_BLAKE2B_160_KEY_GEN,
     CKM_BLAKE2B_256, CKM_BLAKE2B_256_HMAC, CKM_BLAKE2B_256_HMAC_GENERAL,
     CKM_BLAKE2B_256_KEY_DERIVE, CKM_BLAKE2B_256_KEY_GEN, CKM_BLAKE2B_384, CKM_BLAKE2B_384_HMAC,
@@ -1705,7 +1706,8 @@ fn aes_mac_round_trip(
     Ok(())
 }
 
-/// `CKM_RSA_PKCS`, `CKM_SHA{1,256,384,512}_RSA_PKCS`, `CKM_RSA_PKCS_PSS` sign/verify.
+/// `CKM_RSA_PKCS`, `CKM_SHA{1,256,384,512}_RSA_PKCS`, `CKM_RSA_PKCS_PSS` and
+/// `CKM_SHA{256,384,512}_RSA_PKCS_PSS` sign/verify.
 fn run_rsa_checks(
     func_list: &CK_FUNCTION_LIST,
     slot_id: CK_SLOT_ID,
@@ -1720,6 +1722,9 @@ fn run_rsa_checks(
             "CKM_SHA384_RSA_PKCS",
             "CKM_SHA512_RSA_PKCS",
             "CKM_RSA_PKCS_PSS",
+            "CKM_SHA256_RSA_PKCS_PSS",
+            "CKM_SHA384_RSA_PKCS_PSS",
+            "CKM_SHA512_RSA_PKCS_PSS",
         ] {
             results.push(CheckResult {
                 name,
@@ -1780,35 +1785,71 @@ fn run_rsa_checks(
     }
 
     // CKM_RSA_PKCS_PSS is a "bare" PSS mechanism: it expects a pre-computed digest,
-    // not the raw message (PKCS#11 v3.1 §6.4.7).
-    let mut pss_params = CK_RSA_PKCS_PSS_PARAMS {
-        hashAlg: CKM_SHA256,
-        mgf: CKG_MGF1_SHA256,
-        sLen: 32,
-    };
-    let outcome = match ck_ulong(size_of::<CK_RSA_PKCS_PSS_PARAMS>()) {
-        Ok(pss_params_len) => {
-            let pss_parameter = Some(((&raw mut pss_params).cast::<c_void>(), pss_params_len));
-            match sign_verify(
-                func_list,
-                slot_id,
-                sk,
-                pk,
-                CKM_RSA_PKCS_PSS,
-                pss_parameter,
-                &digest,
-            ) {
-                Ok(()) => Outcome::Pass,
-                Err(e) => Outcome::Fail(e),
+    // not the raw message (PKCS#11 v3.1 §6.1.10). The CKM_SHA*_RSA_PKCS_PSS
+    // mechanisms (§6.1.17) hash the message themselves; `hashAlg` must match.
+    for (name, ck_mechanism, hash_alg, mgf, salt_length, data) in [
+        (
+            "CKM_RSA_PKCS_PSS",
+            CKM_RSA_PKCS_PSS,
+            CKM_SHA256,
+            CKG_MGF1_SHA256,
+            32,
+            &digest[..],
+        ),
+        (
+            "CKM_SHA256_RSA_PKCS_PSS",
+            CKM_SHA256_RSA_PKCS_PSS,
+            CKM_SHA256,
+            CKG_MGF1_SHA256,
+            32,
+            raw_message.as_slice(),
+        ),
+        (
+            "CKM_SHA384_RSA_PKCS_PSS",
+            CKM_SHA384_RSA_PKCS_PSS,
+            CKM_SHA384,
+            CKG_MGF1_SHA384,
+            48,
+            raw_message.as_slice(),
+        ),
+        (
+            "CKM_SHA512_RSA_PKCS_PSS",
+            CKM_SHA512_RSA_PKCS_PSS,
+            CKM_SHA512,
+            CKG_MGF1_SHA512,
+            64,
+            raw_message.as_slice(),
+        ),
+    ] {
+        let mut pss_params = CK_RSA_PKCS_PSS_PARAMS {
+            hashAlg: hash_alg,
+            mgf,
+            sLen: salt_length,
+        };
+        let outcome = match ck_ulong(size_of::<CK_RSA_PKCS_PSS_PARAMS>()) {
+            Ok(pss_params_len) => {
+                let pss_parameter = Some(((&raw mut pss_params).cast::<c_void>(), pss_params_len));
+                match sign_verify(
+                    func_list,
+                    slot_id,
+                    sk,
+                    pk,
+                    ck_mechanism,
+                    pss_parameter,
+                    data,
+                ) {
+                    Ok(()) => Outcome::Pass,
+                    Err(e) => Outcome::Fail(e),
+                }
             }
-        }
-        Err(e) => Outcome::Fail(e),
-    };
-    results.push(CheckResult {
-        name: "CKM_RSA_PKCS_PSS",
-        detail: "sign/verify".to_owned(),
-        outcome,
-    });
+            Err(e) => Outcome::Fail(e),
+        };
+        results.push(CheckResult {
+            name,
+            detail: "sign/verify".to_owned(),
+            outcome,
+        });
+    }
 }
 
 /// `CKM_ECDSA` sign/verify over every provisioned EC key pair (P-256, P-384,

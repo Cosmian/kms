@@ -22,7 +22,7 @@
 # Constraints of the current provider stack:
 #   - pamtester loads pam_pkcs11 and libcosmian_pkcs11 in its own process and never forks:
 #     libcosmian_pkcs11 does not survive fork() (#1583).
-#   - pam_pkcs11 signs the challenge with CKM_SHA1_RSA_PKCS; RSA-PSS is not advertised (#1584).
+#   - pam_pkcs11 signs the challenge with CKM_SHA1_RSA_PKCS.
 #
 # Needs Docker; runs non-fips only.
 #

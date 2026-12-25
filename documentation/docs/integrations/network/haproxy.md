@@ -10,7 +10,6 @@
 
 Read these before deploying: they describe what the current provider stack supports.
 
-- **TLS 1.2 with RSA PKCS#1 v1.5 signatures only.** `libcosmian_pkcs11` does not advertise `CKM_SHA256_RSA_PKCS_PSS`, and `pkcs11-provider` 0.5 fails its RSA-PSS fallback, so the TLS 1.3 handshake (RSA-PSS only) does not complete with an RSA key ([#1584](https://github.com/Cosmian/kms/issues/1584)). Use `ssl-min-ver TLSv1.2`, `ssl-max-ver TLSv1.2` and `sigalgs RSA+SHA256` on the `bind` line.
 - **Single-process HAProxy.** `libcosmian_pkcs11` does not survive `fork()`: in a forked process the first PKCS#11 call hangs ([#1583](https://github.com/Cosmian/kms/issues/1583)). Start HAProxy in the foreground **without `-W`** (master-worker mode forks a worker) and **without `-D`** (daemon mode forks), and do not put `master-worker` or `daemon` in the `global` section. HAProxy then runs as one process and serves connections from its threads (`nbthread`). Master-worker mode, seamless reloads (`-sf`) and daemon mode are expected to hang the same way [INFERENCE: not tested]; restart the process instead of reloading it.
 
 ---
@@ -118,7 +117,7 @@ defaults
     timeout server  30s
 
 frontend https
-    bind 127.0.0.1:8443 ssl crt /etc/haproxy/tls/haproxy-tls.pem ssl-min-ver TLSv1.2 ssl-max-ver TLSv1.2 sigalgs RSA+SHA256
+    bind 127.0.0.1:8443 ssl crt /etc/haproxy/tls/haproxy-tls.pem ssl-min-ver TLSv1.2
     default_backend app
 
 backend app
@@ -131,7 +130,7 @@ OPENSSL_CONF=/etc/haproxy/tls/openssl-pkcs11.cnf haproxy -f /etc/haproxy/haproxy
 curl --cacert haproxy-tls.crt https://localhost:8443/
 ```
 
-Under systemd, use `Type=simple` with `ExecStart=/usr/sbin/haproxy -f /etc/haproxy/haproxy.cfg` (the unit shipped by distributions uses `-Ws`: change it) and set `OPENSSL_CONF` and `CKMS_CONF` with `Environment=`. Each new handshake adds a `[Sign]` operation to the KMS log.
+Under systemd, use `Type=simple` with `ExecStart=/usr/sbin/haproxy -f /etc/haproxy/haproxy.cfg` (the unit shipped by distributions uses `-Ws`: change it) and set `OPENSSL_CONF` and `CKMS_CONF` with `Environment=`. Each new handshake adds a `[Sign]` operation to the KMS log. TLS 1.2 and TLS 1.3 both work; in TLS 1.3 the RSA key signs with RSA-PSS through `CKM_SHA256_RSA_PKCS_PSS`.
 
 ---
 
@@ -141,4 +140,4 @@ Under systemd, use `Type=simple` with `ExecStart=/usr/sbin/haproxy -f /etc/hapro
 mise run test:pkcs11:haproxy --variant non-fips
 ```
 
-The task runs inside the nix shell (`WITH_HAPROXY=1` adds HAProxy (built with OpenSSL, not quictls), curl and `pkcs11-provider`). It starts a KMS from the `test_data` fixtures and a local HTTP backend, runs the steps above with the helper functions of `.mise/lib/pkcs11_tls.sh`, and asserts that no `PRIVATE KEY` is written to disk, that HAProxy has no child process, that `curl` completes a verified handshake through HAProxy, that the KMS logged a new `Sign` operation, and that a new handshake fails once the KMS is stopped. See the [test task reference](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).
+The task runs inside the nix shell (`WITH_HAPROXY=1` adds HAProxy (built with OpenSSL, not quictls), curl and `pkcs11-provider`). It starts a KMS from the `test_data` fixtures and a local HTTP backend, runs the steps above with the helper functions of `.mise/lib/pkcs11_tls.sh`, and asserts that no `PRIVATE KEY` is written to disk, that HAProxy has no child process, that `curl` and `openssl s_client` complete verified TLS 1.2 and TLS 1.3 (RSA-PSS) handshakes through HAProxy (`openssl s_client` in TLS 1.2 restricted to RSA PKCS#1 v1.5), that the KMS logged new `Sign` operations, and that new TLS 1.2 and TLS 1.3 handshakes fail once the KMS is stopped. See the [test task reference](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).

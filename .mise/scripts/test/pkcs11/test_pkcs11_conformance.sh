@@ -13,7 +13,7 @@
 # Ground truth for exactly what is/isn't implemented was taken from the module
 # source itself:
 #   - crate/clients/pkcs11/module/src/traits/encryption_algorithms.rs
-#     (SUPPORTED_SIGNATURE_MECHANISMS — the 12 mechanisms this module implements)
+#     (SUPPORTED_SIGNATURE_MECHANISMS — the mechanisms this module implements)
 #   - crate/clients/pkcs11/module/src/pkcs11.rs (cryptoki_fn!/cryptoki_fn_not_supported!)
 #   - crate/clients/pkcs11/module/src/tests_v3.rs (the "not supported" regression table)
 #
@@ -235,7 +235,8 @@ fi
 run_pkcs11 "${WORK_DIR}/list-mechanisms.log" -M || true
 EXPECTED_MECHANISMS=(
   RSA-PKCS SHA1-RSA-PKCS SHA256-RSA-PKCS SHA384-RSA-PKCS SHA512-RSA-PKCS
-  ECDSA EDDSA RSA-PKCS-PSS AES-KEY-GEN AES-CBC AES-CBC-PAD AES-GCM
+  ECDSA EDDSA RSA-PKCS-PSS SHA256-RSA-PKCS-PSS SHA384-RSA-PKCS-PSS SHA512-RSA-PKCS-PSS
+  AES-KEY-GEN AES-CBC AES-CBC-PAD AES-GCM
 )
 MECHANISM_LIST_OK=true
 for mech in "${EXPECTED_MECHANISMS[@]}"; do
@@ -245,9 +246,9 @@ for mech in "${EXPECTED_MECHANISMS[@]}"; do
   fi
 done
 if [ "${MECHANISM_LIST_OK}" = "true" ]; then
-  check_pass "C_GetMechanismList/C_GetMechanismInfo via -M (all 12 supported mechanisms present)"
+  check_pass "C_GetMechanismList/C_GetMechanismInfo via -M (all ${#EXPECTED_MECHANISMS[@]} supported mechanisms present)"
 else
-  check_fail "C_GetMechanismList/C_GetMechanismInfo via -M (all 12 supported mechanisms present)" "see ${WORK_DIR}/list-mechanisms.log"
+  check_fail "C_GetMechanismList/C_GetMechanismInfo via -M (all ${#EXPECTED_MECHANISMS[@]} supported mechanisms present)" "see ${WORK_DIR}/list-mechanisms.log"
 fi
 UNEXPECTED_MECHANISMS=(RSA-PKCS-OAEP AES-ECB DES3-CBC SHA-1 SHA256 CKM_ECDH1)
 MECHANISM_ABSENCE_OK=true
@@ -369,27 +370,34 @@ sign_function_matrix() {
   # C_Verify call.
   head -c 65536 /dev/urandom >"${big_file}"
 
-  local sign_input="${data_file}" big_sign_input="${big_file}"
+  # RSA-PKCS-PSS enforces that the input handed to a "digested" C_Sign call
+  # is exactly as long as the declared --hash-algorithm's output (pkcs11-tool
+  # rejects a mismatched length outright), so the digest algorithm used here
+  # must track the mechanism's --hash-algorithm, not always default to
+  # SHA-256 (which only matches the SHA-256 PSS/ECDSA/EDDSA variants).
+  local digest_algo="sha256" hash_and_sign=false
+  local i
+  for ((i = 0; i < ${#extra_args[@]}; i++)); do
+    if [ "${extra_args[i]}" = "--hash-algorithm" ]; then
+      case "${extra_args[i+1]}" in
+        SHA384) digest_algo="sha384" ;;
+        SHA512) digest_algo="sha512" ;;
+        *) digest_algo="sha256" ;;
+      esac
+    fi
+  done
+  # Hash-and-sign PSS: pkcs11-tool takes the hash from the mechanism (no --hash-algorithm).
+  case "${pkcs11_mech}" in
+    SHA*-RSA-PKCS-PSS)
+      hash_and_sign=true
+      digest_algo="sha${pkcs11_mech:3:3}"
+      ;;
+  esac
+  local sign_input="${data_file}" big_sign_input="${big_file}" digest_file="${WORK_DIR}/${tag}-digest.bin"
+  openssl dgst "-${digest_algo}" -binary -out "${digest_file}" "${data_file}"
   if [ "${digested}" = "true" ]; then
-    # RSA-PKCS-PSS enforces that the input handed to a "digested" C_Sign call
-    # is exactly as long as the declared --hash-algorithm's output (pkcs11-tool
-    # rejects a mismatched length outright), so the digest algorithm used here
-    # must track the mechanism's --hash-algorithm, not always default to
-    # SHA-256 (which only matches the SHA-256 PSS/ECDSA/EDDSA variants).
-    local digest_algo="sha256"
-    local i
-    for ((i = 0; i < ${#extra_args[@]}; i++)); do
-      if [ "${extra_args[i]}" = "--hash-algorithm" ]; then
-        case "${extra_args[i + 1]}" in
-          SHA384) digest_algo="sha384" ;;
-          SHA512) digest_algo="sha512" ;;
-          *) digest_algo="sha256" ;;
-        esac
-      fi
-    done
-    sign_input="${WORK_DIR}/${tag}-digest.bin"
+    sign_input="${digest_file}"
     big_sign_input="${WORK_DIR}/${tag}-big-digest.bin"
-    openssl dgst "-${digest_algo}" -binary -out "${sign_input}" "${data_file}"
     openssl dgst "-${digest_algo}" -binary -out "${big_sign_input}" "${big_file}"
   fi
 
@@ -452,9 +460,11 @@ sign_function_matrix() {
   fi
 
   # Cross-verify via ckms (independent, KMIP-side verifier) + tampered-signature rejection.
+  # A hash-and-sign PSS signature (CKM_SHA*_RSA_PKCS_PSS over the message) is the bare RSASSA-PSS
+  # signature of the message digest: ckms verifies it as such, whatever the hash.
   local verify_input="${data_file}" verify_flag=()
-  if [ "${digested}" = "true" ]; then
-    verify_input="${sign_input}"
+  if [ "${digested}" = "true" ] || [ "${hash_and_sign}" = "true" ]; then
+    verify_input="${digest_file}"
     verify_flag=(--digested)
   fi
   if [ -s "${sig_file}" ] && "${CKMS_BIN}" "${keytype}" sign-verify "${verify_input}" "${sig_file}" \
@@ -493,6 +503,13 @@ sign_function_matrix "CKM_SHA384_RSA_PKCS" "${rsa2048_ids[0]}" "${rsa2048_ids[1]
 sign_function_matrix "CKM_SHA512_RSA_PKCS" "${rsa2048_ids[0]}" "${rsa2048_ids[1]}" rsa SHA512-RSA-PKCS false
 sign_function_matrix "CKM_RSA_PKCS_PSS(SHA-256)" "${rsa2048_ids[0]}" "${rsa2048_ids[1]}" rsa RSA-PKCS-PSS true \
   --hash-algorithm SHA256 --mgf MGF1-SHA256
+# Hash-and-sign PSS (#1584): the input is the message, the module sends it to the KMS unhashed.
+sign_function_matrix "CKM_SHA256_RSA_PKCS_PSS" "${rsa2048_ids[0]}" "${rsa2048_ids[1]}" rsa SHA256-RSA-PKCS-PSS false \
+  --mgf MGF1-SHA256
+sign_function_matrix "CKM_SHA384_RSA_PKCS_PSS" "${rsa2048_ids[0]}" "${rsa2048_ids[1]}" rsa SHA384-RSA-PKCS-PSS false \
+  --mgf MGF1-SHA384
+sign_function_matrix "CKM_SHA512_RSA_PKCS_PSS" "${rsa2048_ids[0]}" "${rsa2048_ids[1]}" rsa SHA512-RSA-PKCS-PSS false \
+  --mgf MGF1-SHA512
 sign_function_matrix "CKM_ECDSA(P-256)" "${p256_ids[0]}" "${p256_ids[1]}" ec ECDSA true
 sign_function_matrix "CKM_EDDSA(Ed25519)" "${ed25519_ids[0]}" "${ed25519_ids[1]}" ec EDDSA false
 
