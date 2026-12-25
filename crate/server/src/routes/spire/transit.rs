@@ -365,9 +365,8 @@ fn transit_key_filter_for_tag(
 /// Ownership is required (`user_must_be_owner = true`): a key another user tagged and shared
 /// with `*` (or with this identity) must never be selected. Protected `_vault_transit:<name>`
 /// matches take precedence over legacy `vault_transit:<name>` keys. Several protected matches
-/// (concurrent creates of one name) resolve to a live key before a destroyed one, then to the
-/// lowest UID; several legacy matches are refused as ambiguous because the legacy tag is
-/// user-editable.
+/// (concurrent creates of one name) resolve by [`state_rank`], then to the lowest UID; several
+/// legacy matches are refused as ambiguous because the legacy tag is user-editable.
 pub(crate) async fn find_owned_transit_key(
     kms: &KMS,
     user: &UserId,
@@ -383,7 +382,7 @@ pub(crate) async fn find_owned_transit_key(
         .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
     if let Some((uid, _state, attrs)) = system_results
         .into_iter()
-        .min_by(|a, b| (is_destroyed(a.1), &a.0).cmp(&(is_destroyed(b.1), &b.0)))
+        .min_by(|a, b| (state_rank(a.1), &a.0).cmp(&(state_rank(b.1), &b.0)))
     {
         return Ok(Some((uid, attrs)));
     }
@@ -813,17 +812,28 @@ pub(crate) async fn list_transit_keys(
     }))
 }
 
-/// `true` for a key destroyed without `remove` (a tombstone): it can no longer be used, so
-/// transit lookups rank it after every live duplicate.
+/// `true` for a key destroyed without `remove` (a tombstone): it can no longer be used.
 pub(crate) const fn is_destroyed(state: State) -> bool {
     matches!(state, State::Destroyed | State::Destroyed_Compromised)
+}
+
+/// Rank of a transit key among duplicates, lowest first: an Active key serves every operation,
+/// a revoked (or pre-active) key still decrypts and verifies, a tombstone serves nothing.
+pub(crate) const fn state_rank(state: State) -> u8 {
+    match state {
+        State::Active => 0,
+        State::PreActive | State::Deactivated | State::Compromised => 1,
+        State::Destroyed | State::Destroyed_Compromised => 2,
+    }
 }
 
 /// `DELETE /keys/{name}` — delete a transit key.
 ///
 /// Destroys every private or symmetric key **owned by** the caller and tagged
 /// `_vault_transit:<name>` or `vault_transit:<name>` (public keys go by cascade), so no
-/// duplicate or legacy-only key resurfaces under the deleted name.
+/// duplicate or legacy-only key resurfaces under the deleted name. Owned keys under the name
+/// already destroyed without `remove` (tombstones, public keys included) are removed from the
+/// database, as `Destroy` with `remove` does, so the name can be created again.
 #[delete("/keys/{name}")]
 pub(crate) async fn delete_transit_key(
     req: HttpRequest,
@@ -834,8 +844,13 @@ pub(crate) async fn delete_transit_key(
     let name = name.into_inner();
 
     let mut uids = BTreeSet::new();
+    let mut tombstones = BTreeSet::new();
     for tag in [transit_system_tag_name(&name), transit_tag_name(&name)] {
-        for object_type in [ObjectType::PrivateKey, ObjectType::SymmetricKey] {
+        for object_type in [
+            ObjectType::PrivateKey,
+            ObjectType::PublicKey,
+            ObjectType::SymmetricKey,
+        ] {
             let filter =
                 transit_key_filter_for_tag(&kms, &tag, object_type).map_err(SpireApiError::from)?;
             let found = kms
@@ -843,15 +858,17 @@ pub(crate) async fn delete_transit_key(
                 .find(Some(&filter), None, &user, true, kms.vendor_id())
                 .await
                 .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
-            // A tombstone (Destroy without `remove`) cannot be destroyed again.
-            uids.extend(
-                found
-                    .into_iter()
-                    .filter_map(|(uid, state, _attrs)| (!is_destroyed(state)).then_some(uid)),
-            );
+            for (uid, state, _attrs) in found {
+                // A tombstone cannot be destroyed again; live public keys go by cascade.
+                if is_destroyed(state) {
+                    tombstones.insert(uid);
+                } else if object_type != ObjectType::PublicKey {
+                    uids.insert(uid);
+                }
+            }
         }
     }
-    if uids.is_empty() {
+    if uids.is_empty() && tombstones.is_empty() {
         return Err(SpireApiError::NotFound(format!(
             "transit key '{name}' not found"
         )));
@@ -878,6 +895,13 @@ pub(crate) async fn delete_transit_key(
         kms.destroy(destroy_req, &user)
             .await
             .map_err(SpireApiError::from)?;
+    }
+    // Ownership was enforced by `find(.., user_must_be_owner = true)` above.
+    for uid in tombstones {
+        kms.database
+            .delete(&uid)
+            .await
+            .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
     }
 
     debug!("vault transit: deleted key '{name}'");
@@ -1421,27 +1445,35 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// Revoke (cascade) a key: it leaves the Active state but keeps its tags.
+    pub(crate) async fn revoke_key(
+        kms: &KMS,
+        user: &UserId,
+        uid: super::UniqueIdentifier,
+    ) -> KResult<()> {
+        kms.revoke(
+            super::Revoke {
+                unique_identifier: Some(uid),
+                revocation_reason: super::RevocationReason {
+                    revocation_reason_code: super::RevocationReasonCode::CessationOfOperation,
+                    revocation_message: None,
+                },
+                compromise_occurrence_date: None,
+                cascade: true,
+            },
+            user,
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Revoke then destroy without `remove`, leaving a tombstone that keeps its tags.
     pub(crate) async fn tombstone(
         kms: &KMS,
         user: &UserId,
         uid: super::UniqueIdentifier,
     ) -> KResult<()> {
-        drop(
-            kms.revoke(
-                super::Revoke {
-                    unique_identifier: Some(uid.clone()),
-                    revocation_reason: super::RevocationReason {
-                        revocation_reason_code: super::RevocationReasonCode::CessationOfOperation,
-                        revocation_message: None,
-                    },
-                    compromise_occurrence_date: None,
-                    cascade: true,
-                },
-                user,
-            )
-            .await,
-        );
+        drop(revoke_key(kms, user, uid.clone()).await);
         kms.destroy(
             super::Destroy {
                 unique_identifier: Some(uid),
@@ -1695,12 +1727,12 @@ pub(crate) mod tests {
         .await;
         assert_eq!(gone.status().as_u16(), 404);
 
-        // 5. A tombstone (destroyed without `remove`) under the name does not block DELETE.
+        // 5. A tombstone (destroyed without `remove`) under the name does not block DELETE,
+        //    which removes it with its public key.
         let tomb = kms
             .create_key_pair(transit_create_req_for("tomb")?, &user)
-            .await?
-            .private_key_unique_identifier;
-        tombstone(&kms, &user, tomb).await?;
+            .await?;
+        tombstone(&kms, &user, tomb.private_key_unique_identifier.clone()).await?;
         let live = kms
             .create_key_pair(transit_create_req_for("tomb")?, &user)
             .await?
@@ -1714,7 +1746,43 @@ pub(crate) mod tests {
         )
         .await;
         assert_eq!(resp.status().as_u16(), 204);
-        assert!(kms.database.retrieve_object(&live).await?.is_none());
+        for uid in [
+            live,
+            tomb.private_key_unique_identifier.to_string(),
+            tomb.public_key_unique_identifier.to_string(),
+        ] {
+            assert!(
+                kms.database.retrieve_object(&uid).await?.is_none(),
+                "DELETE must remove {uid}"
+            );
+        }
+
+        // 5b. A name whose only key is a tombstone is freed by DELETE and can be created again.
+        let dead = kms
+            .create_key_pair(transit_create_req_for("dead")?, &user)
+            .await?;
+        tombstone(&kms, &user, dead.private_key_unique_identifier.clone()).await?;
+        let resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/dead")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status().as_u16(), 204);
+        assert!(
+            super::find_owned_transit_key(&kms, &user, "dead")
+                .await
+                .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?
+                .is_none(),
+            "the name must be free after DELETE"
+        );
+        assert!(
+            kms.database
+                .retrieve_object(&dead.public_key_unique_identifier.to_string())
+                .await?
+                .is_none()
+        );
 
         // 6. DELETE never touches another owner's key, even one shared with `*` for Destroy.
         let attacker = UserId::from("attacker");
@@ -1749,9 +1817,10 @@ pub(crate) mod tests {
                 .is_some()
         );
 
-        // 7. Among protected duplicates a live key wins over a lower-UID tombstone.
+        // 7. Among protected duplicates an Active key wins over a lower-UID revoked key, which
+        //    wins over a lower-UID tombstone.
         let mut ranked = Vec::new();
-        for _ in 0..2 {
+        for _ in 0..3 {
             ranked.push(
                 kms.create_key_pair_with_system_tags(
                     transit_create_req_for("ranked")?,
@@ -1766,14 +1835,19 @@ pub(crate) mod tests {
             );
         }
         ranked.sort_by_key(ToString::to_string);
-        let [lowest, highest] = <[_; 2]>::try_from(ranked)
-            .map_err(|_e| crate::error::KmsError::ServerError("two keys".to_owned()))?;
+        let [lowest, middle, highest] = <[_; 3]>::try_from(ranked)
+            .map_err(|_e| crate::error::KmsError::ServerError("three keys".to_owned()))?;
         tombstone(&kms, &user, lowest).await?;
-        let (resolved, _) = super::find_owned_transit_key(&kms, &user, "ranked")
-            .await
-            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?
-            .expect("the live duplicate resolves");
-        assert_eq!(resolved, highest.to_string());
+        revoke_key(&kms, &user, middle.clone()).await?;
+        let resolve = || async {
+            super::find_owned_transit_key(&kms, &user, "ranked")
+                .await
+                .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))
+                .map(|found| found.map(|(uid, _)| uid))
+        };
+        assert_eq!(resolve().await?, Some(highest.to_string()));
+        revoke_key(&kms, &user, highest).await?;
+        assert_eq!(resolve().await?, Some(middle.to_string()));
         Ok(())
     }
 }

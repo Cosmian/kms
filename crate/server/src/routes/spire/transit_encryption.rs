@@ -45,7 +45,7 @@ use super::{
     error::{SpireApiError, SpireResult},
     transit::{
         TRANSIT_SYSTEM_TAG, TransitKeyInfo, TransitKeyInfoWrapper, TransitKeyVersionEntry,
-        is_destroyed, transit_system_tag_name, transit_tag_name,
+        is_destroyed, state_rank, transit_system_tag_name, transit_tag_name,
     },
 };
 use crate::{core::KMS, error::KmsError};
@@ -233,9 +233,9 @@ fn aes_gcm_parameters() -> CryptographicParameters {
 /// pre-existing version stays pinned to its original UID across rotations. Version numbers
 /// are read from the authoritative DB tag index (never `attributes.vendor_attributes`). Protected
 /// version tags take precedence over legacy-only collisions. Several protected keys claiming one
-/// version (concurrent rotations) resolve to a live key before a destroyed one, then to the lowest
-/// UID, the other live ones becoming `alternates`; several legacy-only keys claiming one version
-/// fail closed as ambiguous because the legacy tags are user-editable.
+/// version (concurrent rotations) resolve by [`state_rank`] (Active, then revoked, then destroyed),
+/// then to the lowest UID, the other non-destroyed ones becoming `alternates`; several legacy-only
+/// keys claiming one version fail closed as ambiguous because the legacy tags are user-editable.
 pub(crate) async fn find_owned_symmetric_versions(
     kms: &KMS,
     user: &UserId,
@@ -265,9 +265,9 @@ pub(crate) async fn find_owned_symmetric_versions(
         }
     }
 
-    // Track `(is_protected, is_destroyed, SymmetricKeyVersion)` per version number so protected
+    // Track `(is_protected, state, SymmetricKeyVersion)` per version number so protected
     // versions win over legacy-only collisions while legacy duplicates fail closed.
-    let mut by_version: HashMap<u32, (bool, bool, SymmetricKeyVersion)> = HashMap::new();
+    let mut by_version: HashMap<u32, (bool, State, SymmetricKeyVersion)> = HashMap::new();
     let mut legacy_collisions: Vec<u32> = Vec::new();
     for (uid, (state, attributes)) in candidates {
         let tags = kms
@@ -293,7 +293,6 @@ pub(crate) async fn find_owned_symmetric_versions(
             continue;
         };
 
-        let destroyed = is_destroyed(state);
         let entry = SymmetricKeyVersion {
             version,
             uid,
@@ -302,19 +301,19 @@ pub(crate) async fn find_owned_symmetric_versions(
         };
         match by_version.get_mut(&version) {
             None => {
-                by_version.insert(version, (is_protected, destroyed, entry));
+                by_version.insert(version, (is_protected, state, entry));
             }
-            Some(slot) if is_protected && !slot.0 => *slot = (true, destroyed, entry),
+            Some(slot) if is_protected && !slot.0 => *slot = (true, state, entry),
             Some(slot) if !is_protected && slot.0 => {}
             Some(slot) if is_protected => {
-                if (destroyed, &entry.uid) < (slot.1, &slot.2.uid) {
-                    let (_, previous_destroyed, previous) =
-                        std::mem::replace(slot, (true, destroyed, entry));
+                if (state_rank(state), &entry.uid) < (state_rank(slot.1), &slot.2.uid) {
+                    let (_, previous_state, previous) =
+                        std::mem::replace(slot, (true, state, entry));
                     slot.2.alternates = previous.alternates;
-                    if !previous_destroyed {
+                    if !is_destroyed(previous_state) {
                         slot.2.alternates.push(previous.uid);
                     }
-                } else if !destroyed {
+                } else if !is_destroyed(state) {
                     slot.2.alternates.push(entry.uid);
                 }
             }
@@ -1400,6 +1399,49 @@ mod tests {
             assert_eq!(ranked[2].uid, highest_v3);
             assert_eq!(ranked[2].alternates, Vec::<String>::new());
         }
+
+        // A third protected v3 appears; the lower-UID one of the two live v3 is revoked: the
+        // Active one wins, the revoked one stays a decryption alternate.
+        super::create_symmetric_version(&kms, &user, "unseal", 3)
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+        let third_v3 = kms
+            .database
+            .list_uids_for_tags(&std::collections::HashSet::from([
+                "_vault_transit:unseal".to_owned(),
+                "_vault_transit_version:3".to_owned(),
+            ]))
+            .await?
+            .into_iter()
+            .find(|uid| !v3_uids.contains(uid))
+            .expect("third v3");
+        let (revoked_v3, active_v3) = if third_v3 < highest_v3 {
+            (third_v3, highest_v3.clone())
+        } else {
+            (highest_v3.clone(), third_v3)
+        };
+        super::super::transit::tests::revoke_key(
+            &kms,
+            &user,
+            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier::TextString(revoked_v3.clone()),
+        )
+        .await?;
+        for _ in 0..32 {
+            let ranked = find_owned_symmetric_versions(&kms, &user, "unseal")
+                .await
+                .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+            assert_eq!(ranked[2].uid, active_v3);
+            assert_eq!(ranked[2].alternates, vec![revoked_v3.clone()]);
+        }
+        let (dr, decr) = decrypt(
+            &kms,
+            "vault-unseal",
+            "unseal",
+            json!({"ciphertext": ct_loser}),
+        )
+        .await;
+        assert_eq!(dr, 200, "{decr}");
+        assert_eq!(decr["data"]["plaintext"], b64(b"seal-v3-loser"));
         let (sl, enc_live) = encrypt(
             &kms,
             "vault-unseal",
