@@ -2498,17 +2498,15 @@ ObjectType = "SymmetricKey"
     // "denied"  variants require KMS_OPA_URL only (mTLS two-cert scenario).
     // All four external-service tests skip gracefully when the env vars are absent.
     //
-    // auth_verifier variants exercise the `AuthVerifier` bearer-token middleware path
-    // (handle_auth_verifier → roles + domain extracted from JWT) as opposed to the
-    // OIDC jwt_auth_provider path tested by the standard "allowed" variants.
+    // The "allowed" variants send Auth Verifier bearer tokens through the `[auth_verifier]`
+    // middleware (handle_auth_verifier → roles + domain extracted from the JWT). These
+    // tokens carry no `email` claim, so the OIDC `jwt_auth_provider` path refuses them;
+    // Phase 2 of `test_opa_rbac.sh` covers that path with crafted tokens.
 
-    /// Singleton OPA-enabled KMS servers (one per mode × `test_type`).
-    static ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED: OnceCell<TestsContext> = OnceCell::const_new();
     /// Shared cert-auth OPA server for both exclusive and enforcing "denied" variants.
     /// Both modes exercise the same scenario (non-owner, no roles → deny), so a single
     /// server avoids concurrent macOS Keychain PKCS#12 loading conflicts.
     static ONCE_VECTOR_OPA_DENIED: OnceCell<TestsContext> = OnceCell::const_new();
-    static ONCE_VECTOR_OPA_ENFORCING_ALLOWED: OnceCell<TestsContext> = OnceCell::const_new();
     /// Auth Verifier path: exclusive mode — exercises `handle_auth_verifier` (not `handle_jwt`).
     static ONCE_VECTOR_OPA_AUTH_VERIFIER_EXCLUSIVE: OnceCell<TestsContext> = OnceCell::const_new();
     /// Auth Verifier path: enforcing mode.
@@ -2527,100 +2525,6 @@ ObjectType = "SymmetricKey"
     /// in enforcing mode (not exclusive mode).
     static ONCE_VECTOR_OPA_ENFORCING_NATIVE_CO_ALLOWED: OnceCell<TestsContext> =
         OnceCell::const_new();
-
-    /// Start (or reuse) an OPA-enabled KMS server for "allowed" vectors.
-    ///
-    /// Reads the `CryptoOfficer` JWT from `KMS_TEST_OPA_OFFICER_JWT`, which must be
-    /// set by the `mise test:opa_rbac` bash script before invoking this test.
-    /// The script starts the auth server, provisions test users via
-    /// `provision_opa_users.sh`, and exports all required JWT env vars.
-    ///
-    /// Returns `None` when `KMS_OPA_URL`, `KMS_AUTH_SERVER_URL`, or
-    /// `KMS_TEST_OPA_OFFICER_JWT` is not set (graceful skip instead of failure).
-    ///
-    /// Required env vars (set by the bash script):
-    ///   `KMS_OPA_URL`                       — OPA REST API base URL
-    ///   `KMS_AUTH_SERVER_URL`               — auth server JWKS base URL
-    ///   `KMS_TEST_OPA_OFFICER_JWT`          — `CryptoOfficer` JWT (kms-opa-test)
-    ///   `KMS_TEST_OPA_USER_ROLE_JWT`        — User role JWT (kms-opa-test)
-    ///   `KMS_TEST_OPA_AUDITOR_JWT`          — Auditor JWT (kms-opa-test)
-    ///   `KMS_TEST_OPA_DOMAIN_ADMIN_OTHER_JWT` — `DomainAdmin` JWT (kms-opa-other)
-    ///   `KMS_TEST_OPA_OTHER_DOMAIN_JWT`     — `CryptoOfficer` JWT (kms-opa-other)
-    /// Start (or reuse) an OPA-enabled KMS server for "allowed" vectors.
-    ///
-    /// Patches `auth/plain.toml` with OPA URL, mode, and a `IdP` pointing to the
-    /// auth server's JWKS endpoint. The owner client sends the `CryptoOfficer` JWT
-    /// as a Bearer token; since KMS test mode uses `insecure_decode`, no real
-    /// JWKS fetch occurs and the JWT is accepted as-is.
-    ///
-    /// This only emulates a generic OIDC provider. A real Auth Verifier token has no `kid`
-    /// header and no `iss` claim, so a validating server refuses it on this path: a
-    /// production Auth Verifier is configured through `[auth_verifier]`, which
-    /// `get_or_init_opa_auth_verifier_server` covers.
-    ///
-    /// Returns `None` when `KMS_OPA_URL`, `KMS_AUTH_SERVER_URL`, or
-    /// `KMS_TEST_OPA_OFFICER_JWT` is not set.
-    async fn get_or_init_opa_allowed_server(
-        cell: &'static OnceCell<TestsContext>,
-        opa_mode: &'static str,
-    ) -> Result<Option<&'static TestsContext>, KmsClientError> {
-        let Ok(opa_url) = std::env::var("KMS_OPA_URL") else {
-            return Ok(None);
-        };
-        let Ok(auth_server_url) = std::env::var("KMS_AUTH_SERVER_URL") else {
-            return Ok(None);
-        };
-
-        // Read the pre-provisioned CryptoOfficer JWT set by the bash script
-        // (test_opa_rbac.sh Phase 3 / provision_opa_users.sh).
-        let Ok(officer_jwt) = std::env::var("KMS_TEST_OPA_OFFICER_JWT") else {
-            eprintln!(
-                "SKIP: KMS_TEST_OPA_OFFICER_JWT not set — \
-                 run `mise test:opa_rbac` to provision users and export JWT env vars"
-            );
-            return Ok(None);
-        };
-
-        let config_path = crate::test_config_path("auth/plain.toml");
-        let ctx = cell
-            .get_or_try_init(|| {
-                let opa_url_c = opa_url.clone();
-                let auth_url_c = auth_server_url.clone();
-                let jwt_c = officer_jwt.clone();
-                async move {
-                    crate::start_test_server_with_patch(
-                        &config_path,
-                        move |cfg| {
-                            cfg.opa.opa_url = Some(opa_url_c);
-                            cfg.opa.opa_mode = opa_mode.to_owned();
-                            cfg.idp_auth.jwt_auth_provider = Some(vec![format!(
-                                "cosmian-auth-test,{auth_url_c}/.well-known/jwks.json"
-                            )]);
-                            // The OPA roles and domain come from this issuer's tokens.
-                            cfg.idp_auth.trust_authorization_claims =
-                                Some(vec!["cosmian-auth-test".to_owned()]);
-                            // Disable Google CSE: auth/plain.toml enables it, but server
-                            // startup tries to create the CSE RSA key as the default user
-                            // who has no OPA roles → denied in enforcing/exclusive mode.
-                            cfg.google_cse_config.enable = false;
-                        },
-                        crate::TestClientOptions {
-                            http: cosmian_kms_client::reexport::cosmian_http_client::HttpClientConfig {
-                                access_token: Some(jwt_c),
-                                ..Default::default()
-                            },
-                            send_jwt: false,
-                            send_client_cert: false,
-                            send_api_token: true,
-                        },
-                    )
-                    .await
-                }
-            })
-            .await?;
-
-        Ok(Some(ctx))
-    }
 
     /// Start (or reuse) an OPA-enabled KMS server for "denied" vectors.
     ///
@@ -2688,21 +2592,6 @@ ObjectType = "SymmetricKey"
 
     #[tokio::test]
     #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
-    async fn test_vec_opa_mode_exclusive_allowed() -> Result<(), KmsClientError> {
-        crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED, "exclusive").await?
-        else {
-            return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
-                    .to_owned(),
-            ));
-        };
-        run_test_vector_with_context("test_vectors/opa/mode_exclusive_allowed", ctx).await
-    }
-
-    #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
     async fn test_vec_opa_mode_exclusive_denied() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_denied_server(&ONCE_VECTOR_OPA_DENIED, "exclusive").await?
@@ -2713,21 +2602,6 @@ ObjectType = "SymmetricKey"
             ));
         };
         run_test_vector_with_context("test_vectors/opa/mode_exclusive_denied", ctx).await
-    }
-
-    #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
-    async fn test_vec_opa_mode_enforcing_allowed() -> Result<(), KmsClientError> {
-        crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_ENFORCING_ALLOWED, "enforcing").await?
-        else {
-            return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
-                    .to_owned(),
-            ));
-        };
-        run_test_vector_with_context("test_vectors/opa/mode_enforcing_allowed", ctx).await
     }
 
     #[tokio::test]
@@ -2747,29 +2621,6 @@ ObjectType = "SymmetricKey"
         run_test_vector_with_context("test_vectors/opa/mode_enforcing_denied", ctx).await
     }
 
-    /// OPA negative: `User` role cannot `Get` (export key material) on a non-owned key.
-    ///
-    /// The `user_ops` set in `kms.rego` deliberately excludes `Get` (which exposes raw key
-    /// bytes).  Even though the user has a valid JWT and a recognised role, OPA returns
-    /// `allow = false` because `Get ∉ user_ops`.
-    ///
-    /// Requires `KMS_OPA_URL` + `KMS_AUTH_SERVER_URL`; JWT env vars are provisioned by
-    /// `mise test:opa_rbac` / `provision_opa_users.sh`.
-    #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
-    async fn test_vec_opa_mode_exclusive_user_role_denied() -> Result<(), KmsClientError> {
-        crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED, "exclusive").await?
-        else {
-            return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
-                    .to_owned(),
-            ));
-        };
-        run_test_vector_with_context("test_vectors/opa/mode_exclusive_user_role_denied", ctx).await
-    }
-
     /// OPA positive: a `User`-role JWT encrypts with a same-domain key it neither owns nor
     /// holds a grant on. Cryptographic operations are decided by OPA (`encrypt` ∈ `user_ops`),
     /// not by the native ownership and grants.
@@ -2780,8 +2631,12 @@ ObjectType = "SymmetricKey"
     #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
     async fn test_vec_opa_mode_exclusive_user_encrypt_allowed() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED, "exclusive").await?
+        let Some(ctx) = get_or_init_opa_auth_verifier_server(
+            &ONCE_VECTOR_OPA_AUTH_VERIFIER_EXCLUSIVE,
+            "exclusive",
+            "KMS_TEST_OPA_OFFICER_JWT",
+        )
+        .await?
         else {
             return Err(KmsClientError::Default(
                 "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
@@ -2805,8 +2660,12 @@ ObjectType = "SymmetricKey"
     #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
     async fn test_vec_opa_mode_exclusive_wrong_domain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED, "exclusive").await?
+        let Some(ctx) = get_or_init_opa_auth_verifier_server(
+            &ONCE_VECTOR_OPA_AUTH_VERIFIER_EXCLUSIVE,
+            "exclusive",
+            "KMS_TEST_OPA_OFFICER_JWT",
+        )
+        .await?
         else {
             return Err(KmsClientError::Default(
                 "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
@@ -2814,34 +2673,6 @@ ObjectType = "SymmetricKey"
             ));
         };
         run_test_vector_with_context("test_vectors/opa/mode_exclusive_wrong_domain", ctx).await
-    }
-
-    /// OPA negative: `Auditor` role denied `Destroy` — not in `auditor_ops`.
-    ///
-    /// The `auditor_ops` set in `kms.rego` grants read-only metadata access
-    /// (`Locate`, `Get`, `GetAttributes`, …). `Destroy` is a key-lifecycle
-    /// operation reserved for `CryptoOfficer`/`DomainAdmin`. Even with a valid
-    /// JWT and the `Auditor` role, OPA returns `allow = false`.
-    ///
-    /// Ref: kms.rego `auditor_ops` set (NIST SP 800-53 AU-9 separation-of-duties;
-    ///      PCI-DSS v4.0 Req 10 — auditor must not be able to erase evidence).
-    #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
-    async fn test_vec_opa_mode_exclusive_auditor_destroy_denied() -> Result<(), KmsClientError> {
-        crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED, "exclusive").await?
-        else {
-            return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
-                    .to_owned(),
-            ));
-        };
-        run_test_vector_with_context(
-            "test_vectors/opa/mode_exclusive_auditor_destroy_denied",
-            ctx,
-        )
-        .await
     }
 
     /// OPA positive: `Auditor` role allowed `GetAttributes` on a non-owned key.
@@ -2857,8 +2688,12 @@ ObjectType = "SymmetricKey"
     async fn test_vec_opa_mode_exclusive_auditor_get_attributes_allowed()
     -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED, "exclusive").await?
+        let Some(ctx) = get_or_init_opa_auth_verifier_server(
+            &ONCE_VECTOR_OPA_AUTH_VERIFIER_EXCLUSIVE,
+            "exclusive",
+            "KMS_TEST_OPA_OFFICER_JWT",
+        )
+        .await?
         else {
             return Err(KmsClientError::Default(
                 "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
@@ -2885,8 +2720,12 @@ ObjectType = "SymmetricKey"
     #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
     async fn test_vec_opa_mode_exclusive_domain_admin_wrong_domain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED, "exclusive").await?
+        let Some(ctx) = get_or_init_opa_auth_verifier_server(
+            &ONCE_VECTOR_OPA_AUTH_VERIFIER_EXCLUSIVE,
+            "exclusive",
+            "KMS_TEST_OPA_OFFICER_JWT",
+        )
+        .await?
         else {
             return Err(KmsClientError::Default(
                 "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
@@ -2914,8 +2753,12 @@ ObjectType = "SymmetricKey"
     #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
     async fn test_vec_opa_mode_exclusive_other_domain_allowed() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED, "exclusive").await?
+        let Some(ctx) = get_or_init_opa_auth_verifier_server(
+            &ONCE_VECTOR_OPA_AUTH_VERIFIER_EXCLUSIVE,
+            "exclusive",
+            "KMS_TEST_OPA_OFFICER_JWT",
+        )
+        .await?
         else {
             return Err(KmsClientError::Default(
                 "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
@@ -2958,8 +2801,12 @@ ObjectType = "SymmetricKey"
     #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
     async fn test_vec_opa_mode_exclusive_auditor_wrong_domain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED, "exclusive").await?
+        let Some(ctx) = get_or_init_opa_auth_verifier_server(
+            &ONCE_VECTOR_OPA_AUTH_VERIFIER_EXCLUSIVE,
+            "exclusive",
+            "KMS_TEST_OPA_OFFICER_JWT",
+        )
+        .await?
         else {
             return Err(KmsClientError::Default(
                 "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
@@ -2983,8 +2830,12 @@ ObjectType = "SymmetricKey"
     #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
     async fn test_vec_opa_mode_exclusive_user_wrong_domain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED, "exclusive").await?
+        let Some(ctx) = get_or_init_opa_auth_verifier_server(
+            &ONCE_VECTOR_OPA_AUTH_VERIFIER_EXCLUSIVE,
+            "exclusive",
+            "KMS_TEST_OPA_OFFICER_JWT",
+        )
+        .await?
         else {
             return Err(KmsClientError::Default(
                 "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
@@ -3007,8 +2858,12 @@ ObjectType = "SymmetricKey"
     #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
     async fn test_vec_opa_mode_enforcing_wrong_domain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_ENFORCING_ALLOWED, "enforcing").await?
+        let Some(ctx) = get_or_init_opa_auth_verifier_server(
+            &ONCE_VECTOR_OPA_AUTH_VERIFIER_ENFORCING,
+            "enforcing",
+            "KMS_TEST_OPA_OFFICER_JWT",
+        )
+        .await?
         else {
             return Err(KmsClientError::Default(
                 "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
@@ -3037,8 +2892,12 @@ ObjectType = "SymmetricKey"
     #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
     async fn test_vec_opa_mode_exclusive_super_admin_cross_domain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        let Some(ctx) =
-            get_or_init_opa_allowed_server(&ONCE_VECTOR_OPA_EXCLUSIVE_ALLOWED, "exclusive").await?
+        let Some(ctx) = get_or_init_opa_auth_verifier_server(
+            &ONCE_VECTOR_OPA_AUTH_VERIFIER_EXCLUSIVE,
+            "exclusive",
+            "KMS_TEST_OPA_OFFICER_JWT",
+        )
+        .await?
         else {
             return Err(KmsClientError::Default(
                 "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
@@ -3054,18 +2913,19 @@ ObjectType = "SymmetricKey"
 
     // ── Auth Verifier bearer-token path (exercises `handle_auth_verifier`) ──────
     //
-    // The tests above all use `jwt_auth_provider` → `handle_jwt` to extract roles
-    // and domain.  The tests below use the `AuthVerifier` middleware path (as
-    // configured by `[auth_verifier]` in the server TOML), which formerly lost
-    // `roles` and `domain` because `AuthVerifierClaims` only carried `sub`.
+    // The `AuthVerifier` middleware path (as configured by `[auth_verifier]` in the
+    // server TOML) formerly lost `roles` and `domain` because `AuthVerifierClaims`
+    // only carried `sub`.
     //
-    // Required env vars (same as the "allowed" variants above, plus SuperAdmin JWT):
-    //   `KMS_OPA_URL`                  — OPA REST API base URL
-    //   `KMS_AUTH_SERVER_URL`          — Cosmian auth server HTTPS URL
-    //   `KMS_TEST_OPA_SUPER_ADMIN_JWT` — SuperAdmin JWT (kms-opa-test realm)
-    //   `KMS_TEST_OPA_OFFICER_JWT`     — CryptoOfficer JWT (kms-opa-test realm)
-    //   `KMS_TEST_OPA_AUDITOR_JWT`     — Auditor JWT (kms-opa-test realm)
-    //   `KMS_TEST_OPA_USER_ROLE_JWT`   — User role JWT (kms-opa-test realm)
+    // Required env vars (set by `mise test:opa_rbac` / `provision_opa_users.sh`):
+    //   `KMS_OPA_URL`                         — OPA REST API base URL
+    //   `KMS_AUTH_SERVER_URL`                 — Cosmian auth server HTTPS URL
+    //   `KMS_TEST_OPA_SUPER_ADMIN_JWT`        — SuperAdmin JWT (kms-opa-test realm)
+    //   `KMS_TEST_OPA_OFFICER_JWT`            — CryptoOfficer JWT (kms-opa-test realm)
+    //   `KMS_TEST_OPA_AUDITOR_JWT`            — Auditor JWT (kms-opa-test realm)
+    //   `KMS_TEST_OPA_USER_ROLE_JWT`          — User role JWT (kms-opa-test realm)
+    //   `KMS_TEST_OPA_DOMAIN_ADMIN_OTHER_JWT` — DomainAdmin JWT (kms-opa-other realm)
+    //   `KMS_TEST_OPA_OTHER_DOMAIN_JWT`       — CryptoOfficer JWT (kms-opa-other realm)
 
     /// Start (or reuse) an OPA-enabled KMS server configured with the `AuthVerifier`
     /// bearer-token middleware (not `jwt_auth_provider`).
@@ -3112,8 +2972,12 @@ ObjectType = "SymmetricKey"
                             // `{auth_verifier_url}/.well-known/jwks.json`, the endpoint a real
                             // Auth Verifier serves (`/public/jwks` returns 404).
                             cfg.auth_verifier.auth_verifier_url = Some(auth_url_c);
-                            cfg.auth_verifier.auth_verifier_realm =
-                                Some(vec!["kms-opa-test".to_owned()]);
+                            // Both provisioned realms: the cross-domain vectors send tokens
+                            // from `kms-opa-other`.
+                            cfg.auth_verifier.auth_verifier_realm = Some(vec![
+                                "kms-opa-test".to_owned(),
+                                "kms-opa-other".to_owned(),
+                            ]);
                             // Accept the self-signed test TLS certificate.
                             cfg.auth_verifier.auth_verifier_accept_invalid_certs = true;
                             // Disable the OIDC jwt_auth_provider — we want only the
