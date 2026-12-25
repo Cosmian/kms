@@ -165,9 +165,10 @@ flowchart TB
   payload therefore cannot bring key material back.
 - **Tombstones are observed-remove.** A tombstone names events, so UNDO removes only the events this node has seen;
   an event created concurrently in another region and not yet received still counts.
-- **Versions advance.** The apply triggers bump `objects.version`, so a conditional write planned on a snapshot taken
-  before a transition fails instead of overwriting it.
-- **All the triggers are `ENABLE ALWAYS`**, so they also fire on rows applied by replication.
+- **Versions advance.** On local writes the apply triggers bump `objects.version`, and the bump replicates with the
+  `objects` row, so a conditional write planned on a snapshot taken before a transition fails instead of overwriting it.
+- **All the triggers are `ENABLE ALWAYS`**, so they also fire on rows applied by replication (the version bump only on
+  local writes, the `_rederive` triggers in apply sessions).
 
 Concurrent changes in two regions:
 

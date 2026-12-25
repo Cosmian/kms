@@ -18,7 +18,7 @@ Commands:
   bench          Run benchmarks using criterion for statistical analysis.
   cc             Manage Covercrypt keys and policies. Rotate attributes. Encrypt and decrypt data
   fpe            Manage FPE keys and perform FPE encryption/decryption through KMIP Encrypt/Decrypt
-  pqc            Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encapsulate, decapsulate, sign, and verify (also HSS/LMS signatures)
+  pqc            Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify (also HSS/LMS signatures)
   pgp            Create, import, export and use `OpenPGP` keys (non-FIPS builds only)
   tokenize       Anonymization utilities: hash, noise, word masking, pattern masking, aggregation, and scaling
   certificates   Manage certificates. Create, import, destroy and revoke. Encrypt and decrypt data

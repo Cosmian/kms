@@ -56,7 +56,7 @@ Possible values:  `"true", "false"`
 
 **`fpe`** [[8]](#8-ckms-fpe)  Manage FPE keys and perform FPE encryption/decryption through KMIP Encrypt/Decrypt
 
-**`pqc`** [[9]](#9-ckms-pqc)  Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encapsulate, decapsulate, sign, and verify (also HSS/LMS signatures)
+**`pqc`** [[9]](#9-ckms-pqc)  Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify (also HSS/LMS signatures)
 
 **`pgp`** [[10]](#10-ckms-pgp)  Create, import, export and use `OpenPGP` keys (non-FIPS builds only)
 
@@ -1768,7 +1768,7 @@ Possible values:  `"text", "integer", "float"` [default: `"text"`]
 
 ## 9 ckms pqc
 
-Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encapsulate, decapsulate, sign, and verify (also HSS/LMS signatures)
+Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify (also HSS/LMS signatures)
 
 ### Usage
 `ckms pqc <subcommand>`
@@ -1777,13 +1777,17 @@ Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encapsulate, dec
 
 **`keys`** [[9.1]](#91-ckms-pqc-keys)  Manage post-quantum keys (ML-KEM, ML-DSA)
 
-**`encrypt`** [[9.2]](#92-ckms-pqc-encrypt)  Encapsulate using a PQC public key (ML-KEM-512/768/1024, X25519MLKEM768, X448MLKEM1024)
+**`encrypt`** [[9.2]](#92-ckms-pqc-encrypt)  Encrypt a file with a PQC KEM public key (ML-KEM-512/768/1024, X25519MLKEM768, X448MLKEM1024, `ConfigurableKEM`): KEM encapsulation on the KMS, then AES-256-GCM locally
 
-**`decrypt`** [[9.3]](#93-ckms-pqc-decrypt)  Decapsulate a KEM ciphertext using a private key (ML-KEM or Hybrid KEM)
+**`decrypt`** [[9.3]](#93-ckms-pqc-decrypt)  Decrypt a file produced by `ckms pqc encrypt` (or the Web UI) with the PQC KEM private key
 
-**`sign`** [[9.4]](#94-ckms-pqc-sign)  Sign data using a PQC private key (ML-DSA-44/65/87 or SLH-DSA).
+**`encapsulate`** [[9.4]](#94-ckms-pqc-encapsulate)  Encapsulate using a PQC public key (ML-KEM-512/768/1024, X25519MLKEM768, X448MLKEM1024)
 
-**`sign-verify`** [[9.5]](#95-ckms-pqc-sign-verify)  Verify a PQC signature (ML-DSA, SLH-DSA or HSS/LMS) for a given data file.
+**`decapsulate`** [[9.5]](#95-ckms-pqc-decapsulate)  Decapsulate a KEM ciphertext using a private key (ML-KEM or Hybrid KEM)
+
+**`sign`** [[9.6]](#96-ckms-pqc-sign)  Sign data using a PQC private key (ML-DSA-44/65/87 or SLH-DSA).
+
+**`sign-verify`** [[9.7]](#97-ckms-pqc-sign-verify)  Verify a PQC signature (ML-DSA, SLH-DSA or HSS/LMS) for a given data file.
 
 ---
 
@@ -2157,10 +2161,50 @@ Get the automatic rotation policy for a key or key pair.
 
 ## 9.2 ckms pqc encrypt
 
+Encrypt a file with a PQC KEM public key (ML-KEM-512/768/1024, X25519MLKEM768, X448MLKEM1024, `ConfigurableKEM`): KEM encapsulation on the KMS, then AES-256-GCM locally
+
+### Usage
+`ckms pqc encrypt [options] <FILE>
+`
+### Arguments
+` <FILE>` The file to encrypt
+
+`--key-id [-k] <KEY_ID>` The public key unique identifier. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
+
+`--output-file [-o] <OUTPUT_FILE>` The encrypted output file path (default: the input file with the `enc` extension)
+
+
+
+---
+
+## 9.3 ckms pqc decrypt
+
+Decrypt a file produced by `ckms pqc encrypt` (or the Web UI) with the PQC KEM private key
+
+### Usage
+`ckms pqc decrypt [options] <FILE>
+`
+### Arguments
+` <FILE>` The file to decrypt
+
+`--key-id [-k] <KEY_ID>` The private key unique identifier. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
+
+`--output-file [-o] <OUTPUT_FILE>` The decrypted output file path (default: the input file with the `plain` extension)
+
+
+
+---
+
+## 9.4 ckms pqc encapsulate
+
 Encapsulate using a PQC public key (ML-KEM-512/768/1024, X25519MLKEM768, X448MLKEM1024)
 
 ### Usage
-`ckms pqc encrypt [options]`
+`ckms pqc encapsulate [options]`
 ### Arguments
 `--key-id [-k] <KEY_ID>` The public key unique identifier
 
@@ -2172,12 +2216,12 @@ Encapsulate using a PQC public key (ML-KEM-512/768/1024, X25519MLKEM768, X448MLK
 
 ---
 
-## 9.3 ckms pqc decrypt
+## 9.5 ckms pqc decapsulate
 
 Decapsulate a KEM ciphertext using a private key (ML-KEM or Hybrid KEM)
 
 ### Usage
-`ckms pqc decrypt [options] <FILE>
+`ckms pqc decapsulate [options] <FILE>
 `
 ### Arguments
 ` <FILE>` The encapsulation file to decapsulate
@@ -2192,7 +2236,7 @@ Decapsulate a KEM ciphertext using a private key (ML-KEM or Hybrid KEM)
 
 ---
 
-## 9.4 ckms pqc sign
+## 9.6 ckms pqc sign
 
 Sign data using a PQC private key (ML-DSA-44/65/87 or SLH-DSA).
 
@@ -2212,7 +2256,7 @@ Sign data using a PQC private key (ML-DSA-44/65/87 or SLH-DSA).
 
 ---
 
-## 9.5 ckms pqc sign-verify
+## 9.7 ckms pqc sign-verify
 
 Verify a PQC signature (ML-DSA, SLH-DSA or HSS/LMS) for a given data file.
 

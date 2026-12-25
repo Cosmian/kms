@@ -17,12 +17,36 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use openssl::{bn::BigNumContext, ec::PointConversionForm, pkey::PKey};
 use zeroize::Zeroizing;
 
 use crate::{
-    ModuleResult,
+    ModuleError, ModuleResult,
     traits::{KeyAlgorithm, KeyProtection, SignatureAlgorithm},
 };
+
+/// Uncompressed SEC1 point (`04 ‖ x ‖ y`) of the public half of an EC private key given as
+/// PKCS#8 (or SEC1) DER. OpenSSL recomputes the point when the DER omits it.
+///
+/// # Errors
+/// The DER is not an EC private key, or its curve is not the curve of `algorithm`.
+pub fn ec_point_from_pkcs8(der: &[u8], algorithm: KeyAlgorithm) -> ModuleResult<Vec<u8>> {
+    let ec_key = PKey::private_key_from_der(der)
+        .and_then(|pkey| pkey.ec_key())
+        .map_err(|e| ModuleError::Cryptography(format!("not an EC private key: {e}")))?;
+    let group = ec_key.group();
+    if group.curve_name() != Some(algorithm.nid()) {
+        return Err(ModuleError::Cryptography(format!(
+            "EC private key curve {:?} does not match the key algorithm {algorithm:?}",
+            group.curve_name()
+        )));
+    }
+    let mut ctx = BigNumContext::new().map_err(|e| ModuleError::Cryptography(e.to_string()))?;
+    ec_key
+        .public_key()
+        .to_bytes(group, PointConversionForm::UNCOMPRESSED, &mut ctx)
+        .map_err(|e| ModuleError::Cryptography(e.to_string()))
+}
 
 pub trait PrivateKey: Send + Sync {
     /// The unique identifier of the key (in the KMS)
@@ -49,4 +73,12 @@ pub trait PrivateKey: Send + Sync {
     /// Return the RSA public exponent if the key is an RSA key
     /// In big endian
     fn rsa_public_exponent(&self) -> ModuleResult<Vec<u8>>;
+
+    /// Uncompressed SEC1 point of the matching public key, served as `CKA_EC_POINT` on
+    /// `CKK_EC` private keys: out of the PKCS#11 spec, but OpenSSL's `pkcs11-provider` reads
+    /// it to load the key. The default derives it from the private key material; override it
+    /// when the public key is reachable, so that no private key export is needed.
+    fn ec_point(&self) -> ModuleResult<Vec<u8>> {
+        ec_point_from_pkcs8(&self.pkcs8_der_bytes()?, self.algorithm())
+    }
 }
