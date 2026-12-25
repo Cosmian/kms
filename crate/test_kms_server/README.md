@@ -412,6 +412,7 @@ replays the steps sequentially.
 | Negative / Activate | `negative/activate/wrong_key_lifecycle_state` | Tests that Activate expects Wrong_Key_Lifecycle_State | 3 |
 | Negative / AddAttribute | `negative/add_attribute/item_not_found` | Tests that Add Attribute expects Object_Not_Found | 1 |
 | Negative / AddAttribute | `negative/add_attribute/read_only_attribute` | Tests that Add Attribute expects Read_Only_Attribute | 2 |
+| Negative / Certify | `negative/certify/client_attribute_validation` | Non-regression for #1784: Certify validates the client attributes with the same check as Create, | 6 |
 | Negative / Certify | `negative/certify/invalid_object_type` | Tests that Certify expects Invalid_Object_Type | 2 |
 | Negative / Certify | `negative/certify/item_not_found` | Tests that Certify expects Item_Not_Found | 1 |
 | Negative / Certify | `negative/certify/policy_oid_two_arcs` | A certificatePolicies extension whose policy OID has fewer than 3 arcs is refused instead of | 3 |

@@ -52,6 +52,24 @@ Export the Symmetric key (tag `_kk`) with user tag `myTag`:
 }
 ```
 
+## User tags and system tags
+
+A tag starting with `_` is a system tag: only the server sets it. What happens to a `_`-prefixed tag supplied by a client depends on the operation:
+
+|Operation|`_`-prefixed tag supplied by the client|
+|---|---|
+|`Create`, `Create Key Pair`, `Derive Key`, `Certify`|The request is refused (an empty tag too)|
+|`Add Attribute`, `Set Attribute`, `Modify Attribute`|The request is refused (an empty tag too)|
+|`Import`, `Register`, `Create Split Key`|The tag is dropped, the other tags are kept|
+
+`Import` and `Register` drop system tags instead of refusing them so that an exported object, which carries its system tags, can be imported again. The server then recomputes the system tags of the imported object.
+
+## Where tags are stored
+
+The database keeps the tags of each object in a tag index (the `tags` table on the SQL backends). The index is authoritative: `Locate`, `Get Attributes`, `Export` and the server's own lookups read it.
+
+The stored attributes of an object also hold a copy of its tags, in the `(vendor identification, "tag")` vendor attribute, so that a KMS of the previous version can still read them after a downgrade. Every tag change rewrites this copy from the index. A copy written by an older KMS can be stale or missing; the server does not use it, except for Redis-Findex records written before the index held tags.
+
 ## Certificate serial number tag: `_serial=<HEX>`
 
 In addition to `_cert`, every X.509 certificate carries a system tag `_serial=<SERIAL_IN_UPPERCASE_HEX>`,

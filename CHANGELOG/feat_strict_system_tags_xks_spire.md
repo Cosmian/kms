@@ -11,10 +11,18 @@
 - Hardening: transit keys are created with the protected system tags `_vault_transit`, `_vault_transit:<name>` and, for `aes256-gcm96` versions, `_vault_transit_version:<N>`; the `vault_transit:<name>` and `vault_transit_version:<N>` tags are kept as aliases. Lookups prefer the protected tags and fall back to the aliases for keys created by KMS 5.31.0 or earlier, reading names and versions from the tag index ([#1544](https://github.com/Cosmian/kms/issues/1544)).
 - Several keys of the same owner carrying the protected tag of one transit name (or version) resolve to a live key before a destroyed one, then to the lowest UID; decrypting a `vault:vN:` ciphertext tries every live protected key of version N, so data encrypted during two concurrent rotations stays readable. Several keys carrying only the `vault_transit:` aliases are refused with `500` (ambiguous). `DELETE /keys/{name}` destroys every owned key tagged `_vault_transit:<name>` or `vault_transit:<name>`, so no duplicate or legacy key comes back under the deleted name. `POST /keys/{name}` refuses a name longer than 240 bytes with `400` ([#1544](https://github.com/Cosmian/kms/issues/1544)).
 
+### Tags
+
+- `Certify` validates the client attributes with the same check as `Create`, `Create Key Pair` and `Derive Key`: besides `_`-prefixed and empty tags (already refused), it now refuses server-owned custom attributes such as `x-cosmian-split-key-source` ([#1784](https://github.com/Cosmian/kms/issues/1784)).
+- The CBOM inventory reports the tags of the database tag index instead of the tag copy in the stored attributes, which can be stale on objects written by older KMS versions ([#1784](https://github.com/Cosmian/kms/issues/1784)).
+- Certificates issued by `Certify` (EST/SCEP included), disabling or enabling a key, the Azure EKM `_azure_ekm` marker, the EST/SCEP serial index and the batch undo now write the tag copy in the stored attributes from the tag index, as the other tag changes already did ([#1784](https://github.com/Cosmian/kms/issues/1784)).
+
 ## Documentation
 
 - AWS XKS: `ReKey` is not refused on XKS keys; the guide now tells operators not to rotate external-key-ID-addressed XKS keys in place.
+- Tagging: which operations refuse and which drop `_`-prefixed tags, and how the tag index and the tag copy in the attributes relate ([#1784](https://github.com/Cosmian/kms/issues/1784)).
 
 ---
 
 Refs #1544
+Fixes #1784

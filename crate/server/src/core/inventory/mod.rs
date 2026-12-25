@@ -277,11 +277,17 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
     let mut algorithms: BTreeMap<String, AlgorithmClass> = BTreeMap::new();
     let mut assets = Vec::new();
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for (uid, state, attributes) in rows.into_iter().skip(query.offset).take(query.limit) {
+    for (uid, state, mut attributes) in rows.into_iter().skip(query.offset).take(query.limit) {
+        let is_hsm = ObjectHandle::from(uid.as_str()).is_hsm();
+        // The DB tag index is authoritative: the tag copy in the stored attributes can be stale.
+        // HSM keys build their attributes, tags included, from the HSM on every read.
+        if !is_hsm {
+            attributes.set_tags(kms.vendor_id(), kms.database.retrieve_tags(&uid).await?)?;
+        }
         // Report the effective state: KMIP 2.1 §4.57 time-based transitions are applied lazily,
         // so the stored state can lag (the `state` filter stays on the stored one). HSM keys
         // derive their state from their dates on every read.
-        let state = if ObjectHandle::from(uid.as_str()).is_hsm() {
+        let state = if is_hsm {
             state
         } else {
             lifecycle_transition(
@@ -987,6 +993,29 @@ mod tests {
             asset_refs(&cbom(&kms, &user, &destroyed).await?),
             [format!("asset-{tagged}")]
         );
+        Ok(())
+    }
+
+    /// The tags reported are the indexed ones, not a stale tag copy in the stored attributes.
+    #[tokio::test]
+    async fn reports_the_indexed_tags_not_a_stale_copy() -> KResult<()> {
+        let kms = test_kms().await?;
+        let user = UserId::from("cbom-stale-tags@example.com");
+        let uid = create_aes(&kms, &user, 256, &["indexed-tag"]).await?;
+        let owm = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .expect("the key is stored");
+        let mut attributes = owm.attributes().clone();
+        attributes.set_tags(kms.vendor_id(), ["stale-copy"])?;
+        kms.database
+            .update_object(&uid, owm.object(), &attributes, None)
+            .await?;
+
+        let cbom = cbom(&kms, &user, &query()).await?.to_string();
+        assert!(cbom.contains("indexed-tag"), "{cbom}");
+        assert!(!cbom.contains("stale-copy"), "{cbom}");
         Ok(())
     }
 
