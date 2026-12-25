@@ -899,6 +899,9 @@ Crate path: `crate/server`
 | `trace` | `POST /v1/cms/sign` | `src/routes/cms/mod.rs` | - | - |
 | `trace` | `POST /v1/cms/verify` | `src/routes/cms/mod.rs` | - | - |
 | `warn` | `CMC: cannot delete the public key {key_uid}: {e}` | `src/core/operations/cmc.rs` | `key_uid`, `e` | - |
+| `error` | `certify audit: the profile refusal event could not be queued` | `src/core/operations/certify/build_certificate.rs` | - | - |
+| `warn` | `` certify audit: `{user}` refused by the issuance profile `{}` of issuer {}: {reason} `` | `src/core/operations/certify/build_certificate.rs` | `user`, `reason` | - |
+| `info` | `CRL {crl_number} for issuer '{issuer_certificate_id}' not stored: the database holds a CRL with a CRL Number greater than or equal to it` | `src/core/operations/generate_crl.rs` | `crl_number`, `issuer_certificate_id` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1460,6 +1463,7 @@ Crate path: `crate/clients/pkcs11/provider`
 | `error` | `C_Login: Auth Verifier login failed for user '{user}': {e}` | `src/lib.rs` | `user` = user name taken from the `<user>:<password>` PIN; `e` = login error returned by the Auth Verifier | Wrong credentials or Auth Verifier unreachable. The password is never logged. |
 | `error` | `C_Login: Auth Verifier requires TOTP, not supported for PKCS#11 login` | `src/lib.rs` | - | The account has a second factor enabled; use an account without TOTP or log in with a bearer token as PIN. |
 | `error` | `C_Login: PIN has the form <user>:<password> but [http_config.cosmian_conf] is not set in ckms.toml` | `src/lib.rs` | - | Add `[http_config.cosmian_conf]` to `ckms.toml`, or pass a bearer token as PIN. |
+| `debug` | `skipping revoked object {id}` | `src/kms_object.rs` | `id` | - |
 
 ### `cosmian_pkcs11_module`
 
