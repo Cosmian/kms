@@ -77,12 +77,14 @@ b64url() {
 
 # make_jwt <sub> <domain> <roles_json_array>
 # Example: make_jwt "alice@acme.com" "acme.com" '["CryptoOfficer"]'
+# The KMS takes the identity from a verified `email` claim; without `email_verified: true`
+# the JWT middleware rejects the token with HTTP 401 before OPA is consulted.
 make_jwt() {
   local sub="$1" domain="$2" roles="$3"
   local header='{"alg":"RS256","typ":"JWT"}'
   local payload
-  payload=$(printf '{"sub":"%s","iss":"test","iat":1000000,"exp":9999999999,"roles":%s,"as_rid":"%s"}' \
-    "$sub" "$roles" "$domain")
+  payload=$(printf '{"sub":"%s","email":"%s","email_verified":true,"iss":"test","iat":1000000,"exp":9999999999,"roles":%s,"as_rid":"%s"}' \
+    "$sub" "$sub" "$roles" "$domain")
   printf '%s.%s.fakesig' "$(b64url "$header")" "$(b64url "$payload")"
 }
 
