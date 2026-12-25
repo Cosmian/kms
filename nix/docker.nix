@@ -71,10 +71,24 @@ let
     # The 1.3.2 patches (export-variable, CVE-2026-85091) are upstream in 1.4; nixpkgs' 1.4 drops them.
     patches = [ ];
   };
-  curl = pkgs.curl.override {
-    inherit zlib;
-    libssh2 = pkgs.libssh2.override { inherit zlib; };
-  };
+  # curl 8.24.0: Grype flags nixpkgs' 8.23.0 with High CVEs fixed in 8.24.0 (CVE-2026-124334…).
+  # Tarball signed by Daniel Stenberg (27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2); nixpkgs carries no curl patches.
+  # shortcut: drop once pkgsDocker (default.nix) ships curl >= 8.24.0.
+  curl =
+    (pkgs.curl.override {
+      inherit zlib;
+      libssh2 = pkgs.libssh2.override { inherit zlib; };
+    }).overrideAttrs
+      {
+        version = "8.24.0";
+        src = pkgs.fetchurl {
+          urls = [
+            "https://curl.se/download/curl-8.24.0.tar.xz"
+            "https://github.com/curl/curl/releases/download/curl-8_24_0/curl-8.24.0.tar.xz"
+          ];
+          hash = "sha256-/CGGgXo5ZsyZVn2l1yhLzV7QU41lSmNPZm6+7uvksXQ=";
+        };
+      };
   wget = pkgs.wget.override { inherit zlib; };
 
   # Create a minimal runtime environment
