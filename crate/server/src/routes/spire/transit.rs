@@ -995,7 +995,7 @@ async fn sign_with_transit_key_impl(
     clippy::panic_in_result_fn,
     reason = "Result-returning tests assert with assert!/assert_eq!"
 )]
-mod tests {
+pub(crate) mod tests {
     use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_0::kmip_types::HashingAlgorithm,
         kmip_2_1::{
@@ -1422,7 +1422,11 @@ mod tests {
     }
 
     /// Revoke then destroy without `remove`, leaving a tombstone that keeps its tags.
-    async fn tombstone(kms: &KMS, user: &UserId, uid: super::UniqueIdentifier) -> KResult<()> {
+    pub(crate) async fn tombstone(
+        kms: &KMS,
+        user: &UserId,
+        uid: super::UniqueIdentifier,
+    ) -> KResult<()> {
         drop(
             kms.revoke(
                 super::Revoke {

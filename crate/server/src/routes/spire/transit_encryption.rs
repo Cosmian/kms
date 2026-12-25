@@ -1370,47 +1370,36 @@ mod tests {
         assert_eq!(dl, 200, "{decl}");
         assert_eq!(decl["data"]["plaintext"], b64(b"seal-v3-loser"));
 
+        // A ciphertext no v3 key opens still yields the single opaque error.
+        let mut raw = BASE64_STANDARD
+            .decode(ct_loser.trim_start_matches("vault:v3:"))
+            .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?;
+        raw[GCM_NONCE_LEN] ^= 1;
+        let (dt, dect) = decrypt(
+            &kms,
+            "vault-unseal",
+            "unseal",
+            json!({"ciphertext": format!("vault:v3:{}", b64(&raw))}),
+        )
+        .await;
+        assert_eq!(dt, 400, "{dect}");
+        assert_eq!(dect, json!({"errors": [DECRYPT_FAILED]}));
+
         // A destroyed (not removed) lowest v3 ranks after the live one: encrypt and decrypt
         // still work through the live v3.
-        {
-            use cosmian_kms_server_database::reexport::cosmian_kmip::{
-                kmip_0::kmip_types::{RevocationReason, RevocationReasonCode},
-                kmip_2_1::{
-                    kmip_operations::{Destroy, Revoke},
-                    kmip_types::UniqueIdentifier,
-                },
-            };
-            drop(
-                kms.revoke(
-                    Revoke {
-                        unique_identifier: Some(UniqueIdentifier::TextString(lowest_v3.clone())),
-                        revocation_reason: RevocationReason {
-                            revocation_reason_code: RevocationReasonCode::CessationOfOperation,
-                            revocation_message: None,
-                        },
-                        compromise_occurrence_date: None,
-                        cascade: true,
-                    },
-                    &user,
-                )
-                .await,
-            );
-            kms.destroy(
-                Destroy {
-                    unique_identifier: Some(UniqueIdentifier::TextString(lowest_v3)),
-                    remove: false,
-                    cascade: true,
-                    ..Default::default()
-                },
-                &user,
-            )
-            .await?;
+        super::super::transit::tests::tombstone(
+            &kms,
+            &user,
+            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier::TextString(lowest_v3),
+        )
+        .await?;
+        for _ in 0..32 {
+            let ranked = find_owned_symmetric_versions(&kms, &user, "unseal")
+                .await
+                .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+            assert_eq!(ranked[2].uid, highest_v3);
+            assert_eq!(ranked[2].alternates, Vec::<String>::new());
         }
-        let ranked = find_owned_symmetric_versions(&kms, &user, "unseal")
-            .await
-            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
-        assert_eq!(ranked[2].uid, highest_v3);
-        assert_eq!(ranked[2].alternates, Vec::<String>::new());
         let (sl, enc_live) = encrypt(
             &kms,
             "vault-unseal",
