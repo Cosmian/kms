@@ -264,6 +264,7 @@ pub(crate) async fn find_owned_symmetric_versions(
     // Track `(is_protected, SymmetricKeyVersion)` per version number so protected
     // versions win over legacy-only collisions while legacy duplicates fail closed.
     let mut by_version: HashMap<u32, (bool, SymmetricKeyVersion)> = HashMap::new();
+    let mut legacy_collisions: Vec<u32> = Vec::new();
     for (uid, attributes) in candidates {
         let tags = kms
             .database
@@ -306,13 +307,18 @@ pub(crate) async fn find_owned_symmetric_versions(
                     by_version.insert(version, (true, entry));
                 }
             }
-            Some(_) => {
-                return Err(SpireApiError::InternalError(format!(
-                    "ambiguous transit key '{name}': multiple owned legacy symmetric keys match \
-                     version {version}"
-                )));
-            }
+            Some(_) => legacy_collisions.push(version),
         }
+    }
+    // Decided after the scan: a protected key of the version wins whatever the iteration order.
+    if let Some(version) = legacy_collisions
+        .into_iter()
+        .find(|v| by_version.get(v).is_some_and(|(protected, _)| !protected))
+    {
+        return Err(SpireApiError::InternalError(format!(
+            "ambiguous transit key '{name}': multiple owned legacy symmetric keys match version \
+             {version}"
+        )));
     }
 
     let mut versions: Vec<SymmetricKeyVersion> = by_version.into_values().map(|(_, v)| v).collect();
@@ -1294,6 +1300,16 @@ mod tests {
             .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
         assert_eq!(after_dup.len(), 3);
         assert_eq!(Some(&after_dup[2].uid), v3_uids.iter().min());
+
+        // A second planted legacy v3 never makes the protected v3 ambiguous, whatever the
+        // candidate iteration order.
+        kms.create(seed_legacy(3)?, &user).await?;
+        for _ in 0..32 {
+            let resolved = find_owned_symmetric_versions(&kms, &user, "unseal")
+                .await
+                .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+            assert_eq!(Some(&resolved[2].uid), v3_uids.iter().min());
+        }
 
         // Two legacy-only keys claiming version 1 fail closed as ambiguous.
         kms.create(seed_legacy(1)?, &user).await?;

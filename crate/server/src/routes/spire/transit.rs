@@ -35,7 +35,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use cosmian_kms_interfaces::UserId;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{RevocationReason, RevocationReasonCode},
+        kmip_0::kmip_types::{RevocationReason, RevocationReasonCode, State},
         kmip_2_1::{
             kmip_attributes::Attributes,
             kmip_objects::ObjectType,
@@ -833,7 +833,10 @@ pub(crate) async fn delete_transit_key(
                 .find(Some(&filter), None, &user, true, kms.vendor_id())
                 .await
                 .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
-            uids.extend(found.into_iter().map(|(uid, _state, _attrs)| uid));
+            // A tombstone (Destroy without `remove`) cannot be destroyed again.
+            uids.extend(found.into_iter().filter_map(|(uid, state, _attrs)| {
+                (!matches!(state, State::Destroyed | State::Destroyed_Compromised)).then_some(uid)
+            }));
         }
     }
     if uids.is_empty() {
@@ -1645,6 +1648,84 @@ mod tests {
         )
         .await;
         assert_eq!(gone.status().as_u16(), 404);
+
+        // 5. A tombstone (destroyed without `remove`) under the name does not block DELETE.
+        let tomb = kms
+            .create_key_pair(transit_create_req_for("tomb")?, &user)
+            .await?
+            .private_key_unique_identifier;
+        drop(
+            kms.revoke(
+                super::Revoke {
+                    unique_identifier: Some(tomb.clone()),
+                    revocation_reason: super::RevocationReason {
+                        revocation_reason_code: super::RevocationReasonCode::CessationOfOperation,
+                        revocation_message: None,
+                    },
+                    compromise_occurrence_date: None,
+                    cascade: true,
+                },
+                &user,
+            )
+            .await,
+        );
+        kms.destroy(
+            super::Destroy {
+                unique_identifier: Some(tomb),
+                remove: false,
+                cascade: true,
+                ..Default::default()
+            },
+            &user,
+        )
+        .await?;
+        let live = kms
+            .create_key_pair(transit_create_req_for("tomb")?, &user)
+            .await?
+            .private_key_unique_identifier
+            .to_string();
+        let resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/tomb")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status().as_u16(), 204);
+        assert!(kms.database.retrieve_object(&live).await?.is_none());
+
+        // 6. DELETE never touches another owner's key, even one shared with `*` for Destroy.
+        let attacker = UserId::from("attacker");
+        let foreign = kms
+            .create_key_pair(transit_create_req_for("shared-del")?, &attacker)
+            .await?
+            .private_key_unique_identifier;
+        kms.grant_access(
+            &cosmian_kms_access::access::Access {
+                unique_identifier: Some(foreign.clone()),
+                user_id: "*".to_owned(),
+                operation_types: vec![
+                    cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::KmipOperation::Revoke,
+                    cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::KmipOperation::Destroy,
+                ],
+            },
+            &attacker,
+        )
+        .await?;
+        let resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/shared-del")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status().as_u16(), 404);
+        assert!(
+            kms.database
+                .retrieve_object(&foreign.to_string())
+                .await?
+                .is_some()
+        );
         Ok(())
     }
 }
