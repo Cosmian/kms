@@ -186,7 +186,7 @@ echo "========================================="
 echo "==> Starting OPA container on port ${OPA_PORT}..."
 
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
-REGO_FILE="${REPO_ROOT}/test_data/opa/kms.rego"
+REGO_FILE="${REPO_ROOT}/test_configs/opa/kms.rego"
 
 if [ ! -f "${REGO_FILE}" ]; then
   echo "ERROR: OPA policy file not found: ${REGO_FILE}" >&2

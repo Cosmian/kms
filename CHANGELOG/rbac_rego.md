@@ -19,7 +19,7 @@
 - Log every OPA denial at `WARN` on the `audit` log target as `OPA_DENIED` (user, roles, domains, operation, object and mode); the line is only emitted when `RUST_LOG` enables that target, for example `RUST_LOG="cosmian_kms_server=info,audit=warn"`
 - Add the `deploy/rbac_rego` Docker Compose stack that runs the KMS in exclusive OPA mode behind Keycloak, to try the RBAC roles end to end:
     - Keycloak realm `kms` with the five role groups (`SuperAdmin`, `DomainAdmin`, `CryptoOfficer`, `Auditor`, `User`), eight sample users in two domains, token mappers for the `roles`, `as_rid` and audience claims, and a `domain` attribute that is mandatory when an administrator creates a user
-    - OPA with live policy reload (`--watch`) and a console decision log, loading `test_data/opa/kms.rego`
+    - OPA with live policy reload (`--watch`) and a console decision log, loading `test_configs/opa/kms.rego`
     - `verify.sh`: 53 checks that send KMIP requests with the token of each sample user and compare the outcome with the expected role matrix and with OPA
     - Dependabot (`docker-compose` ecosystem) keeps the digest-pinned Keycloak and OPA images up to date
     - Complete KMS fixture `test_configs/server/rbac/keycloak_opa.toml` and `test_data/certificates/client_server/generate_idp_server_cert.sh`, which issues the `keycloak.localhost` certificate with the existing test CA

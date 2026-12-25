@@ -102,7 +102,7 @@ Any configured CO candidate may revoke the active CO's ceremony:
 
 For deployments requiring finer-grained audit roles (`Auditor`, `DomainAdmin`,
 `SuperAdmin`, `User`) or cross-domain isolation, the OPA integration path
-(`--opa-url` with `--opa-mode`) is the recommended mechanism. The `test_data/opa/kms.rego`
+(`--opa-url` with `--opa-mode`) is the recommended mechanism. The `test_configs/opa/kms.rego`
 reference policy fully implements those roles with documented normative references.
 
 ## Consequences
@@ -124,7 +124,7 @@ reference policy fully implements those roles with documented normative referenc
 ### Negative
 
 - **NEG-001**: Deployments using `privileged_users` should migrate: move the key to `crypto_officer_users` (under the new `[roles]` section) and replace the `--privileged-users` CLI flag with `--crypto-officer-users`. The legacy option is kept as a hidden, deprecated option so that old configurations keep starting: when `[roles] crypto_officer_users` is not set, the users listed in `privileged_users` are promoted to the Crypto Officer role at startup and a deprecation warning is logged. They therefore gain every Crypto Officer capability, which is broader than the former `Create`-only privilege.
-- **NEG-002**: There is no built-in Auditor role. Deployments requiring compliance reporting or read-only audit access must use the OPA integration path (`--opa-url` with `--opa-mode`) with the reference policy in `test_data/opa/kms.rego`.
+- **NEG-002**: There is no built-in Auditor role. Deployments requiring compliance reporting or read-only audit access must use the OPA integration path (`--opa-url` with `--opa-mode`) with the reference policy in `test_configs/opa/kms.rego`.
 - **NEG-003**: The OPA path requires an external sidecar; teams without OPA must rely
   on database-level or application-level audit logs for auditor-style access control.
 
@@ -227,6 +227,6 @@ CLI flag described in IMP-002/IMP-003 remain the authoritative configuration sur
 - **REF-004**: ANSI/INCITS 359-2004 §4.2 — Hierarchical and Constrained RBAC models
 - **REF-005**: `crate/access/src/access.rs` — `Role` enum and `RoleConfig` struct
 - **REF-006**: `crate/server/src/config/command_line/roles_config.rs` — CLI flags
-- **REF-007**: `test_data/opa/kms.rego` — Reference OPA policy with full 5-role model
+- **REF-007**: `test_configs/opa/kms.rego` — Reference OPA policy with full 5-role model
   (`SuperAdmin`, `DomainAdmin`, `CryptoOfficer`, `Auditor`, `User`) for advanced deployments
 - **REF-008**: `documentation/docs/configuration/key_ceremony.md` — ceremony walkthrough

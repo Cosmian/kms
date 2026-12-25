@@ -1,6 +1,6 @@
 # Try RBAC with Keycloak and OPA
 
-This how-to guide runs the Cosmian KMS in [Mode 2 — Exclusive OPA](mode2.md) behind a real identity provider, so that you can see each [role](index.md) at work. You manage users and groups in [Keycloak](https://www.keycloak.org/), the KMS asks an [Open Policy Agent](https://www.openpolicyagent.org/) (OPA) server to authorize each KMIP operation, and the Rego policy `test_data/opa/kms.rego` defines what every role may do.
+This how-to guide runs the Cosmian KMS in [Mode 2 — Exclusive OPA](mode2.md) behind a real identity provider, so that you can see each [role](index.md) at work. You manage users and groups in [Keycloak](https://www.keycloak.org/), the KMS asks an [Open Policy Agent](https://www.openpolicyagent.org/) (OPA) server to authorize each KMIP operation, and the Rego policy `test_configs/opa/kms.rego` defines what every role may do.
 
 The stack is the Docker Compose project `deploy/rbac_rego` of the repository. This page is the short version: its `README.md` also covers the KMIP requests by hand, the OPA decision log, adding users and groups, editing the policy live and switching to the enforcing mode.
 

@@ -1,6 +1,6 @@
 # RBAC demo: Keycloak, OPA and Cosmian KMS
 
-A Docker Compose stack that shows the role-based access control (RBAC) of the Cosmian KMS at work. You manage users and groups in an identity provider ([Keycloak](https://www.keycloak.org/)), the KMS asks an [Open Policy Agent](https://www.openpolicyagent.org/) (OPA) server to authorize each KMIP operation, and the Rego file `test_data/opa/kms.rego` defines what every role may do.
+A Docker Compose stack that shows the role-based access control (RBAC) of the Cosmian KMS at work. You manage users and groups in an identity provider ([Keycloak](https://www.keycloak.org/)), the KMS asks an [Open Policy Agent](https://www.openpolicyagent.org/) (OPA) server to authorize each KMIP operation, and the Rego file `test_configs/opa/kms.rego` defines what every role may do.
 
 The KMS runs in `exclusive` OPA mode: OPA, not the native KMS grants, decides the operations it is consulted on (see [Known limitations](#known-limitations) for the exceptions). The role model, the claims and the OPA input document are described in the [authorization documentation](../../documentation/docs/configuration/authorization/index.md); this page is about running them.
 
@@ -31,7 +31,7 @@ sequenceDiagram
 | Service | Image | Published on | Purpose |
 | ------- | ----- | ------------ | ------- |
 | `keycloak` | `quay.io/keycloak/keycloak` | `https://keycloak.localhost:8443` | Identity provider. The realm `kms` is imported from `keycloak/kms-realm.json` |
-| `opa` | `openpolicyagent/opa` (`1.22.0-static-debug`) | `http://127.0.0.1:8181` | Evaluates `test_data/opa/kms.rego`, logs every decision on the console |
+| `opa` | `openpolicyagent/opa` (`1.22.0-static-debug`) | `http://127.0.0.1:8181` | Evaluates `test_configs/opa/kms.rego`, logs every decision on the console |
 | `kms` | `${KMS_IMAGE}` | `https://localhost:9998` | Cosmian KMS configured by `test_configs/server/rbac/keycloak_opa.toml` |
 
 All ports are published on the loopback interface only. The third-party images are pinned by digest in `docker-compose.yml`: a new version is a deliberate edit of the tag and of the digest.
@@ -113,7 +113,7 @@ Encrypt and Revoke on a key owned by someone else are not decided by OPA in the 
 | `User` | allow | deny |
 | no role | deny | deny |
 
-The exact operation lists of each role are in `test_data/opa/kms.rego`.
+The exact operation lists of each role are in `test_configs/opa/kms.rego`.
 
 ## Try it by hand
 
@@ -237,10 +237,10 @@ The effects are observable: a password shorter than 12 characters is refused, th
 
 ## Change the policy
 
-Edit `test_data/opa/kms.rego` and run `./verify.sh` again. OPA runs with `--watch`, so it reloads the policy in about two seconds, without a restart. Check `docker compose logs opa` after an edit.
+Edit `test_configs/opa/kms.rego` and run `./verify.sh` again. OPA runs with `--watch`, so it reloads the policy in about two seconds, without a restart. Check `docker compose logs opa` after an edit.
 
 - The file must stay world-readable (mode 644): OPA runs as a non-root user in its container. With a `600` file OPA exits with `permission denied`; fix the mode and run `docker compose start opa`.
-- The same policy file serves the KMS test vectors. Restore it with `git -C ../../test_data checkout opa/kms.rego` when you are done.
+- The same policy file serves the KMS test vectors. Restore it with `git checkout ../../test_configs/opa/kms.rego` when you are done.
 - The expected matrix of `verify.sh` is the one of the unmodified policy, so it reports the differences your edit creates.
 
 ## Try the enforcing mode
@@ -264,7 +264,7 @@ In `test_configs/server/rbac/keycloak_opa.toml`, change `opa_mode = "exclusive"`
 | `keycloak/kms-realm.json` | Realm `kms`: groups, sample users and the token mappers (`roles`, `as_rid`, audience, e-mail) |
 | `verify.sh` | The end-to-end and policy checks described above |
 | `../../test_configs/server/rbac/keycloak_opa.toml` | Complete KMS configuration: issuer, JWKS URI and audience of Keycloak, OPA URL and mode |
-| `../../test_data/opa/kms.rego` | The RBAC policy |
+| `../../test_configs/opa/kms.rego` | The RBAC policy |
 | `../../test_data/certificates/client_server/` | The test CA, and the `keycloak.localhost` certificate that `generate_idp_server_cert.sh` issues for Keycloak and for the KMS HTTPS listener |
 
 The documentation page [Try RBAC with Keycloak and OPA](../../documentation/docs/configuration/authorization/rbac-keycloak-opa-demo.md) gives the short version of this guide.

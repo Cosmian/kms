@@ -113,7 +113,7 @@ An empty domain means "no domain" and never matches: the `same_domain` rule of `
 
 | File | Change |
 |------|--------|
-| `test_data/opa/kms.rego` | `input.roles[_]` existential; `count(input.roles) == 0` for no-role |
+| `test_configs/opa/kms.rego` | `input.roles[_]` existential; `count(input.roles) == 0` for no-role |
 | `crate/interfaces/src/stores/object_with_metadata.rs` | Add `domain: String` field |
 | `crate/server_database/src/stores/sql/query.sql` | `domain` column on `objects` |
 | `crate/server_database/src/stores/sql/query_mysql.sql` | Same for MySQL |
@@ -395,7 +395,7 @@ roles:
 
 ### Phase 5 — KMS: Rego policy update
 
-**Step 9** — `test_data/opa/kms.rego`
+**Step 9** — `test_configs/opa/kms.rego`
 
 - `input.role` → removed entirely
 - All role checks: `input.role == "X"` → `input.roles[_] == "X"` (Rego existential)

@@ -3045,7 +3045,7 @@ sequenceDiagram
 
 ### `test:opa_rbac`
 
-**Description:** OPA RBAC end-to-end tests (non-FIPS by default; Docker required). `.mise/scripts/test/test_opa_rbac.sh` starts an OPA container loading `test_data/opa/kms.rego`, provisions the Authentication Verifier users and realms with `test_configs/auth_verifier/provision_opa_users.sh`, then runs the `test_vectors/opa/*` vectors (hand-written tests in `crate/test_kms_server/src/vector_runner.rs`, `custom_test = true`) and the policy checks that pin the `kms.rego` rules.
+**Description:** OPA RBAC end-to-end tests (non-FIPS by default; Docker required). `.mise/scripts/test/test_opa_rbac.sh` starts an OPA container loading `test_configs/opa/kms.rego`, provisions the Authentication Verifier users and realms with `test_configs/auth_verifier/provision_opa_users.sh`, then runs the `test_vectors/opa/*` vectors (hand-written tests in `crate/test_kms_server/src/vector_runner.rs`, `custom_test = true`) and the policy checks that pin the `kms.rego` rules.
 
 ---
 

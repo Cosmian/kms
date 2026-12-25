@@ -136,4 +136,4 @@ If the response contains `"denied"`, no rule matched.
 - [Authorization overview](index.md) — role model, JWT claims, OPA input document
 - [Mode 3 — Enforcing](mode3.md) — OPA stays authoritative; HSM-backed objects also use the native KMS check
 - [Try RBAC with Keycloak and OPA](rbac-keycloak-opa-demo.md) — run the roles end to end with a Keycloak, OPA and KMS Docker Compose stack
-- Rego policy source: `test_data/opa/kms.rego`
+- Rego policy source: `test_configs/opa/kms.rego`

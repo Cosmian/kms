@@ -5,7 +5,7 @@
 # Purpose:  complete server config for the `deploy/rbac_rego` Docker Compose
 #           stack. Bearer tokens issued by Keycloak carry the user's `roles`
 #           (Keycloak group names) and `as_rid` (domain) claims; every KMIP
-#           request is authorised by OPA evaluating `test_data/opa/kms.rego`.
+#           request is authorised by OPA evaluating `test_configs/opa/kms.rego`.
 # Port:     9998 (HTTPS, TLS certificate valid for localhost / 127.0.0.1).
 # Loader:   `deploy/rbac_rego/docker-compose.yml` mounts this file at
 #           /etc/cosmian/kms.toml with the working directory set to /repo, so
@@ -13,7 +13,7 @@
 #           On a host, run from the repository root: `cosmian_kms -c <this file>`
 #           after patching `opa_url`, `sqlite_path` and `root_data_path`.
 # Pairing:  Keycloak realm `deploy/rbac_rego/keycloak/kms-realm.json` (issuer,
-#           audience, group names) and the OPA policy `test_data/opa/kms.rego`.
+#           audience, group names) and the OPA policy `test_configs/opa/kms.rego`.
 #
 # Authorization model: exclusive — OPA is the only authority for the
 # operations the server routes through it (Create, Get, attribute changes...);
@@ -48,7 +48,7 @@ jwt_auth_provider = [
   "https://keycloak.localhost:8443/realms/kms,https://keycloak.localhost:8443/realms/kms/protocol/openid-connect/certs,cosmian-kms",
 ]
 
-# OPA evaluates test_data/opa/kms.rego for the operations routed through it.
+# OPA evaluates test_configs/opa/kms.rego for the operations routed through it.
 # `opa` is the Compose service name; patch it to http://127.0.0.1:8181 on a host.
 # The KMS has no OPA-specific authentication (no bearer token, no client
 # certificate) and trusts OPA's answers. Cleartext http:// is acceptable only on

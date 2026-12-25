@@ -10,7 +10,7 @@
 #    KMS sends.
 #
 # In `exclusive` mode OPA is the only authority: an allowed non-owner access can
-# only come from the policy in test_data/opa/kms.rego. Create, Get, GetAttributes
+# only come from the policy in test_configs/opa/kms.rego. Create, Get, GetAttributes
 # and Activate are checked end to end. Encrypt and Revoke on a key owned by someone
 # else are authorized by the native KMS grants, not by OPA, so they are only checked
 # against OPA (section 4).
@@ -59,7 +59,7 @@ declare -A OPA_OPERATION=(
   [Revoke]=revoke
 )
 # Roles allowed to run each operation on a key of their own domain they do not
-# own. Mirrors test_data/opa/kms.rego; SuperAdmin is also allowed across domains.
+# own. Mirrors test_configs/opa/kms.rego; SuperAdmin is also allowed across domains.
 # Auditor is deliberately absent from Get: it is read-only on metadata (GetAttributes,
 # Locate) and must not be able to read key material.
 declare -A ALLOWED_ROLES=(

@@ -6,7 +6,7 @@ use serde::Serialize;
 ///
 /// Evaluated at: `POST {opa_url}/v1/data/kms/allow`
 ///
-/// See `test_data/opa/kms.rego` for the Rego policy that consumes this input.
+/// See `test_configs/opa/kms.rego` for the Rego policy that consumes this input.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct OpaInput {
     /// Authenticated identity: the JWT `email` claim (falling back to `sub` when it is absent

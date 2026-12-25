@@ -60,7 +60,7 @@ services:
       - run
       - --server
       - --addr=0.0.0.0:8181
-      # Reload the policy when test_data/opa/kms.rego changes: edit it and re-run verify.sh.
+      # Reload the policy when test_configs/opa/kms.rego changes: edit it and re-run verify.sh.
       - --watch
       # One JSON line per KMS authorization query: `docker compose logs opa`.
       - --set=decision_logs.console=true
@@ -69,7 +69,7 @@ services:
       - 127.0.0.1:8181:8181
     volumes:
       # A directory (not the single file) so --watch survives editors that replace the inode.
-      - ../../test_data/opa:/policies:ro
+      - ../../test_configs/opa:/policies:ro
 
   kms:
     # Locally built FIPS image: `mise run build:docker --variant fips --load` (see README.md).

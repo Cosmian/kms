@@ -106,7 +106,7 @@
     <use href="#i-server" x="708" y="270.5" width="20" height="20"/>
     <text class="t" x="718" y="310" text-anchor="middle">OPA server</text>
     <text class="s" x="718" y="326" text-anchor="middle">opa:8181</text>
-    <text class="s" x="718" y="342" text-anchor="middle">test_data/opa/kms.rego</text>
+    <text class="s" x="718" y="342" text-anchor="middle">test_configs/opa/kms.rego</text>
     <rect class="note" x="530" y="64" width="266" height="72" rx="6" stroke-width="1.2"/>
   </g>
   <g id="labels">

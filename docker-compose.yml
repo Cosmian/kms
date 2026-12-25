@@ -254,7 +254,7 @@ services:
       # Policy file (package kms)
       # Roles are carried in the JWT `roles` claim (RFC 9068) and the domain in `as_rid`
       # (`as_domain` is accepted as an alias).
-      - ./test_data/opa/kms.rego:/policies/kms.rego:ro
+      - ./test_configs/opa/kms.rego:/policies/kms.rego:ro
     command:
       - run
       - --server
@@ -289,7 +289,7 @@ services:
     volumes:
       # Pre-built binary (build with: cd authentication && cargo build -p auth_verifier)
       - ./authentication/target/debug/auth_verifier:/usr/local/bin/auth_verifier:ro
-      # KMS OPA RBAC configuration with roles matching test_data/opa/kms.rego
+      # KMS OPA RBAC configuration with roles matching test_configs/opa/kms.rego
       - ./test_configs/auth_verifier/kms_opa_rbac.toml:/config/kms_opa_rbac.toml:ro
       # TLS certificates (shared with the authentication submodule test suite)
       - ./authentication/server/src/tests/certificates/ec:/certs:ro

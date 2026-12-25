@@ -136,7 +136,7 @@ services:
       # Loopback only: OPA has no authentication and the KMS has no OPA-specific credentials to offer.
       - "127.0.0.1:8181:8181"
     volumes:
-      - ./test_data/opa/kms.rego:/policies/kms.rego:ro
+      - ./test_configs/opa/kms.rego:/policies/kms.rego:ro
     command:
       - run
       - --server
@@ -155,7 +155,7 @@ docker compose up -d opa
 ```bash
 docker run -d --name opa \
   -p 127.0.0.1:8181:8181 \
-  -v "$(pwd)/test_data/opa/kms.rego:/policies/kms.rego:ro" \
+  -v "$(pwd)/test_configs/opa/kms.rego:/policies/kms.rego:ro" \
   openpolicyagent/opa:1.22.0-static-debug@sha256:b5dde1457f91dd775a72b7865e6b3d0deb537ddf474726dc356ecb01f970ac4d \
   run --server --log-level=info --addr=0.0.0.0:8181 /policies/kms.rego
 ```
@@ -353,4 +353,4 @@ Look for `ensure_auth` (JWT parsing), `retrieve_object_utils` (OPA input), and
 - [Mode 3 — Enforcing (OPA + KMS)](mode3.md)
 - [Authentication methods](../authentication.md)
 - [Authentication Verifier documentation](https://docs.cosmian.com/authentication_verifier/installation.html)
-- Rego policy source: `test_data/opa/kms.rego`
+- Rego policy source: `test_configs/opa/kms.rego`

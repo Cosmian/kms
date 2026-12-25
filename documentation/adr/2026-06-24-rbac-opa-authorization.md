@@ -117,7 +117,7 @@ role strings the JWT carries and lets Rego interpret them.  Adding a new role
 (e.g. `"DataEngineer"`) requires only a Rego change, not a KMS change or
 restart.
 
-### Default Rego policy (`test_data/opa/kms.rego`)
+### Default Rego policy (`test_configs/opa/kms.rego`)
 
 The repository ships a reference policy implementing five standard roles:
 
@@ -254,7 +254,7 @@ logical async task and survives `.await` migration safely.
 
 ## References
 
-- **REF-001**: [`test_data/opa/kms.rego`](../../test_data/opa/kms.rego) — reference Rego policy
+- **REF-001**: [`test_configs/opa/kms.rego`](../../test_configs/opa/kms.rego) — reference Rego policy
 - **REF-002**: [`crate/server/src/core/opa/`](../../crate/server/src/core/opa/) — OPA client, input type, mode enum, task-local context
 - **REF-003**: [`crate/server/src/middlewares/jwt/jwt_token_auth.rs`](../../crate/server/src/middlewares/jwt/jwt_token_auth.rs) — JWT domain/roles extraction into `AuthenticatedUser`
 - **REF-004**: [`crate/server/src/middlewares/auth_verifier/token.rs`](../../crate/server/src/middlewares/auth_verifier/token.rs) — Auth Verifier JWT domain/roles extraction

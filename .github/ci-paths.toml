@@ -366,7 +366,7 @@ variants = ["fips", "non-fips"]
 
 [units.opa_rbac]
 sets = ["server_core"]
-files = '^\.mise/tasks/test/opa_rbac$ | ^\.mise/scripts/test/test_opa_rbac\.sh$'
+files = '^\.mise/tasks/test/opa_rbac$ | ^\.mise/scripts/test/test_opa_rbac\.sh$ | ^test_configs/opa/'
 variants = ["non-fips"]
 
 [units.pki-macos]
