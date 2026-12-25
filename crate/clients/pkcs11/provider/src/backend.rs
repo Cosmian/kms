@@ -35,7 +35,7 @@ use crate::{
     pkcs11_certificate::Pkcs11Certificate,
     pkcs11_data_object::Pkcs11DataObject,
     pkcs11_error,
-    pkcs11_private_key::Pkcs11PrivateKey,
+    pkcs11_private_key::{Pkcs11PrivateKey, public_key_link},
     pkcs11_public_key::Pkcs11PublicKey,
     pkcs11_symmetric_key::Pkcs11SymmetricKey,
 };
@@ -109,6 +109,7 @@ impl CliBackend {
             algorithm,
             key_size,
             key_protection_from_attributes(&attributes),
+            public_key_link(&attributes),
         )))
     }
 
@@ -220,6 +221,7 @@ impl CliBackend {
             key_algorithm,
             key_size,
             key_protection_from_attributes(attributes),
+            public_key_link(attributes),
         ))))
     }
 

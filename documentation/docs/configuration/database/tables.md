@@ -324,9 +324,13 @@ PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived
 
 `object_state_event_tombstones` holds only `event_id UUID PRIMARY KEY`: an event listed there no longer counts (used by backward transitions such as batch UNDO).
 
-Applying a lifecycle event or a tombstone also advances `objects.version`. Conditional writes using a snapshot from before that transition fail with a conflict, including when the event arrived through replication.
+Applying a lifecycle event or a tombstone locally also advances `objects.version`: conditional writes using a snapshot from before that transition fail with a conflict.
+
+**Replication.** Both tables are insert-only and replicated. The apply triggers advance `objects.version` on local writes; in replication apply sessions the `_rederive` constraint triggers re-derive `objects.state` without changing the version. An object created with the same UID in two regions before either creation replicated converges on the later commit in every region (see [Multi-region active-active deployment](./multi_region.md#operating-notes)).
 
 **Downgrade.** DEGRADED. Release 5.29.0 predates the migration runner's newer-version check: it starts on this database. A binary with that check refuses startup only when the recorded database version exceeds its own version.
+
+Releases 5.30.0 and 5.31.0 reinstall their own apply triggers at startup and leave the two `_rederive` triggers in place, which then only re-derive the state in replication apply sessions. A region running such a release can again keep two different objects created concurrently with the same UID in two regions: upgrade every region before relying on convergence.
 
 With the lifecycle triggers installed, older nodes' direct state writes are replaced by the event-derived state. Activate, Revoke and Destroy therefore cannot change the state of objects with events. Destroy can still zeroize their payload.
 
@@ -348,6 +352,8 @@ This procedure addresses the lifecycle triggers only; it does not establish comp
     DROP TRIGGER IF EXISTS trg_objects_state_derive ON objects;
     DROP TRIGGER IF EXISTS trg_object_state_events_apply ON object_state_events;
     DROP TRIGGER IF EXISTS trg_object_state_event_tombstones_apply ON object_state_event_tombstones;
+    DROP TRIGGER IF EXISTS trg_object_state_events_rederive ON object_state_events;
+    DROP TRIGGER IF EXISTS trg_object_state_event_tombstones_rederive ON object_state_event_tombstones;
     COMMIT;
     ```
 

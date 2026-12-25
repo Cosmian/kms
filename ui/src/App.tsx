@@ -65,7 +65,9 @@ import RevokeForm from "./actions/Objects/ObjectsRevoke";
 import OpaqueObjectForm from "./actions/Objects/OpaqueObject";
 import SecretDataCreateForm from "./actions/Objects/SecretDataCreate";
 import PqcDecapsulateForm from "./actions/PQC/PqcDecapsulate";
+import PqcDecryptForm from "./actions/PQC/PqcDecrypt";
 import PqcEncapsulateForm from "./actions/PQC/PqcEncapsulate";
+import PqcEncryptForm from "./actions/PQC/PqcEncrypt";
 import PqcKeysCreateForm from "./actions/PQC/PqcKeysCreate";
 import PqcSignForm from "./actions/PQC/PqcSign";
 import PqcVerifyForm from "./actions/PQC/PqcVerify";
@@ -392,6 +394,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/enable" element={<DisableForm action="enable" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="pqc" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="pqc" />} />
+                            <Route path="encrypt" element={<PqcEncryptForm />} />
+                            <Route path="decrypt" element={<PqcDecryptForm />} />
                             <Route path="encapsulate" element={<PqcEncapsulateForm />} />
                             <Route path="decapsulate" element={<PqcDecapsulateForm />} />
                             <Route path="sign" element={<PqcSignForm />} />
