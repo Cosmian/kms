@@ -1317,16 +1317,15 @@ pub async fn prepare_kms_server(
     let enable_aws_xks = kms_server.params.aws_xks_params.is_some();
     if enable_aws_xks {
         validate_aws_xks_reserved_identity_config(&kms_server.params)?;
-        // Grant the reserved XKS service identity usage on XKS keys created by earlier
-        // versions. Run on a dedicated background thread with its own current-thread
-        // runtime instead of blocking HTTP server startup: the migration scans every tagged
-        // key serially on its first run (it is then recorded as done), so an installation with
-        // many XKS keys would otherwise incur an unbounded startup delay on that run. A
-        // dedicated thread is required because the store traits are `?Send`
-        // (see `PermissionsStore`/`ObjectsStore`), so the migration future cannot be
-        // spawned onto the main multi-threaded runtime. The migration is additive and
-        // idempotent (see `migrate_aws_xks_key_access`), so running it concurrently with
-        // request serving is safe.
+        // Reconcile AWS XKS keys: backfill the protected `_aws_xks` tag on keys already
+        // granted to the reserved XKS service identity, and log `aws-xks`-tagged objects
+        // that have no grant (no ACL is changed). Run on a dedicated background thread with
+        // its own current-thread runtime instead of blocking HTTP server startup: the
+        // reconciliation scans the granted and legacy-tagged keys serially at every start.
+        // A dedicated thread is required because the store traits are `?Send` (see
+        // `PermissionsStore`/`ObjectsStore`), so the future cannot be spawned onto the main
+        // multi-threaded runtime. It only adds `_aws_xks` through version-checked tag
+        // writes, so running it concurrently with request serving is safe.
         let migration_kms_server = kms_server.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("aws-xks-key-migration".to_owned())

@@ -74,7 +74,8 @@ pub(crate) const TRANSIT_SYSTEM_TAG: &str = "_vault_transit";
 pub(crate) const TRANSIT_SYSTEM_TAG_PREFIX: &str = "_vault_transit:";
 
 /// Legacy mutable tag prefix kept alongside [`TRANSIT_SYSTEM_TAG_PREFIX`] for compatibility
-/// with pre-5.30 SPIRE keys and existing metadata queries: `vault_transit:{name}`.
+/// with SPIRE keys created by KMS 5.31.0 or earlier and existing metadata queries:
+/// `vault_transit:{name}`.
 pub(crate) const TRANSIT_TAG_PREFIX: &str = "vault_transit:";
 
 /// Maximum SQL `tags.tag` column width (`VARCHAR(255)`).
@@ -388,7 +389,7 @@ pub(crate) async fn find_owned_transit_key(
         return Ok(Some((uid, attrs)));
     }
 
-    // Legacy compatibility fallback for pre-5.30 asymmetric SPIRE keys carrying `vault_transit:<name>`.
+    // Legacy compatibility fallback for asymmetric SPIRE keys created by KMS 5.31.0 or earlier.
     let legacy_tag = transit_tag_name(name);
     let legacy_filter = transit_key_filter_for_tag(kms, &legacy_tag, ObjectType::PrivateKey)
         .map_err(SpireApiError::from)?;
@@ -1000,6 +1001,23 @@ mod tests {
     };
 
     #[test]
+    fn transit_key_name_must_be_non_empty_and_fit_the_tag_column() {
+        let max = super::MAX_TRANSIT_TAG_LEN - super::TRANSIT_SYSTEM_TAG_PREFIX.len();
+        super::validate_transit_key_name(&"a".repeat(max))
+            .expect("a name of exactly the maximum length is accepted");
+        assert!(matches!(
+            super::validate_transit_key_name(&"a".repeat(max + 1)),
+            Err(super::SpireApiError::BadRequest(m)) if m.contains("too long")
+        ));
+        assert!(matches!(
+            super::validate_transit_key_name(""),
+            Err(super::SpireApiError::BadRequest(m)) if m.contains("must not be empty")
+        ));
+        // The bound is in bytes: `max / 2 + 1` two-byte characters exceed it.
+        assert!(super::validate_transit_key_name(&"é".repeat(max / 2 + 1)).is_err());
+    }
+
+    #[test]
     fn auto_rotate_disabled_accepts_zero_forms() {
         use serde_json::json;
         assert!(auto_rotate_disabled(None));
@@ -1392,7 +1410,8 @@ mod tests {
 
     /// Step 2 (#1544): asymmetric transit creation dual-writes `_vault_transit*` + legacy
     /// `vault_transit:<name>`, handlers keep working when the mutable legacy tag is removed,
-    /// and pre-5.30 legacy asymmetric keys preserve UID/public key and verify signatures.
+    /// and legacy asymmetric keys (KMS 5.31.0 or earlier) preserve UID/public key and verify
+    /// signatures.
     #[tokio::test]
     async fn test_transit_asymmetric_protected_tags_and_legacy_continuity() -> KResult<()> {
         use actix_web::{

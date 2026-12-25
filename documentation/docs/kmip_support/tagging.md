@@ -14,6 +14,8 @@ In addition, the KMS server will automatically add a system tag to objects based
 - `_oo`: for an opaque object
 - `_pgp`: for an OpenPGP key
 - `_azure_ekm`: for a key bound to [Azure Managed HSM EKM](#azure-ekm-tag-_azure_ekm)
+- `_aws_xks`: for a key created by the [AWS XKS proxy](../integrations/cloud_providers/aws/xks.md) (the `aws-xks` tag is kept as a discovery alias)
+- `_vault_transit`, `_vault_transit:<name>`, `_vault_transit_version:<N>`: for keys of the Vault-compatible transit API (SPIRE, Vault auto-unseal); the `vault_transit:<name>` and `vault_transit_version:<N>` tags are kept as aliases
 - `_kv`, `_kv::…`: for objects managed by the [Vault-compatible KV secret store](../configuration/secret_backends.md#vault-compatible-kv-secret-store) (see [KV store tags](#kv-store-tags))
 
 Since there is no provision in the KMIP 2.1 specification for tagging (see [Vendor Attributes](vendor_attributes.md)). The Eviden KMS server implements tagging using the following KMIP 2.1 extensions:

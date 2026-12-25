@@ -57,7 +57,7 @@ pub(crate) const AES256_GCM96: &str = "aes256-gcm96";
 const TRANSIT_VERSION_SYSTEM_TAG_PREFIX: &str = "_vault_transit_version:";
 
 /// Legacy mutable tag prefix kept alongside [`TRANSIT_VERSION_SYSTEM_TAG_PREFIX`] for
-/// compatibility with nightly symmetric transit keys.
+/// compatibility with symmetric transit keys created by KMS 5.30.0 and 5.31.0.
 pub(crate) const TRANSIT_VERSION_TAG_PREFIX: &str = "vault_transit_version:";
 
 /// AES-GCM nonce length used by Vault (96 bits).
@@ -226,9 +226,9 @@ fn aes_gcm_parameters() -> CryptographicParameters {
 ///
 /// Ownership is required for the same key-substitution reason as
 /// [`super::transit`]'s asymmetric lookup. Both protected `_vault_transit:<name>` keys
-/// and legacy/nightly `vault_transit:<name>` keys are discovered so every pre-existing
-/// version stays pinned to its original UID across rotations. Version numbers are read
-/// from the authoritative DB tag index (never `attributes.vendor_attributes`). Protected
+/// and legacy (KMS 5.31.0 or earlier) `vault_transit:<name>` keys are discovered so every
+/// pre-existing version stays pinned to its original UID across rotations. Version numbers
+/// are read from the authoritative DB tag index (never `attributes.vendor_attributes`). Protected
 /// version tags take precedence over legacy-only collisions, and duplicate UIDs claiming
 /// the same version at the same trust tier fail closed as ambiguous.
 pub(crate) async fn find_owned_symmetric_versions(

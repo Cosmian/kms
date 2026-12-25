@@ -755,7 +755,7 @@ async fn create_key_retry_preserves_restricted_grants_and_ignores_legacy_only_ta
     .await?;
     let err = create_key(
         http_req(),
-        metadata_request("CreateKey", "arn:aws:iam::1:role/Creator"),
+        metadata_request("arn:aws:iam::1:role/Creator", "CreateKey"),
         planted_id.to_owned(),
         &kms,
     )
@@ -767,6 +767,90 @@ async fn create_key_retry_preserves_restricted_grants_and_ignores_legacy_only_ta
             .unwrap_or_default()
             .contains("not an AWS XKS key"),
         "unexpected error: {err:?}"
+    );
+    Ok(())
+}
+
+/// Create an AES key of `length` bits owned by `owner` and grant `[aws-xks-service]` `Encrypt`
+/// on it, as a user (not `CreateKey`) can do on any key they own.
+async fn create_granted_aes_key(
+    kms: &Arc<KMS>,
+    key_id: &str,
+    length: i32,
+    owner: &UserId,
+) -> KResult<()> {
+    let attributes = Attributes {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+        cryptographic_length: Some(length),
+        cryptographic_usage_mask: Some(
+            CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+        ),
+        key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+        object_type: Some(ObjectType::SymmetricKey),
+        unique_identifier: Some(UniqueIdentifier::TextString(key_id.to_owned())),
+        ..Attributes::default()
+    };
+    kms.create(
+        Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes,
+            protection_storage_masks: None,
+        },
+        owner,
+    )
+    .await?;
+    kms.grant_access(
+        &Access {
+            unique_identifier: Some(UniqueIdentifier::TextString(key_id.to_owned())),
+            user_id: AWS_XKS_SERVICE_USER.to_owned(),
+            operation_types: vec![KmipOperation::Encrypt],
+        },
+        owner,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn create_key_refuses_existing_key_owned_by_another_user_even_if_granted() -> KResult<()> {
+    let kms = test_kms().await?;
+    let key_id = "xks-collision-foreign-owner";
+    create_granted_aes_key(&kms, key_id, 256, &UserId::from("someone-else@acme.com")).await?;
+    let err = create_key(
+        http_req(),
+        metadata_request("arn:aws:iam::1:role/Creator", "CreateKey"),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await
+    .expect_err("CreateKey must refuse an existing key not owned by default_username");
+    assert!(
+        err.errorMessage
+            .as_deref()
+            .unwrap_or_default()
+            .contains("not an AWS XKS key"),
+        "unexpected error: {err:?}"
+    );
+    assert!(
+        !kms.database
+            .retrieve_tags(key_id)
+            .await?
+            .contains("_aws_xks")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_reconcile_does_not_stamp_granted_non_aes_256_key() -> KResult<()> {
+    let kms = test_kms().await?;
+    let key_id = "granted-aes-128";
+    let owner = UserId::from(kms.params.default_username.as_str());
+    create_granted_aes_key(&kms, key_id, 128, &owner).await?;
+    migrate_aws_xks_key_access(&kms).await?;
+    assert!(
+        !kms.database
+            .retrieve_tags(key_id)
+            .await?
+            .contains("_aws_xks")
     );
     Ok(())
 }
