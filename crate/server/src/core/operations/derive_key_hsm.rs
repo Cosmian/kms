@@ -175,10 +175,8 @@ pub(crate) async fn derive_key_nist800_108c(
     .await?;
     // Keep the requested names and tags next to the system `_derived_from` tag.
     derived.attributes.name = attributes.name.take();
-    // `_`-prefixed tags are system tags: a user-supplied `_derived_from` would pollute a family.
-    let user_tags = attributes.get_tags(kms.vendor_id());
-    Attributes::check_user_tags(&user_tags)?;
-    derived.tags.extend(user_tags);
+    // `derive_key` refused `_`-prefixed tags: a user-supplied `_derived_from` cannot pollute a family.
+    derived.tags.extend(attributes.get_tags(kms.vendor_id()));
     derived
         .attributes
         .set_tags(kms.vendor_id(), &derived.tags)?;

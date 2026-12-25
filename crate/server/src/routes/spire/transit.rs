@@ -25,7 +25,7 @@
 //!   - `ed25519`     — Ed25519 (non-FIPS only)
 //!   - `ml-dsa-65`   — ML-DSA 65 (non-FIPS only)
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use actix_web::{
     HttpRequest, HttpResponse, delete, get, post, put,
@@ -35,7 +35,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use cosmian_kms_interfaces::UserId;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{RevocationReason, RevocationReasonCode},
+        kmip_0::kmip_types::{RevocationReason, RevocationReasonCode, State},
         kmip_2_1::{
             kmip_attributes::Attributes,
             kmip_objects::ObjectType,
@@ -67,13 +67,45 @@ use crate::{
     },
 };
 
-/// Tag prefix used to identify transit keys in the KMS object store.
-/// Tag value stored in KMIP: `vault_transit:{name}` (no brackets).
+/// Protected server-managed marker tag stamped on every Vault/SPIRE transit key.
+pub(crate) const TRANSIT_SYSTEM_TAG: &str = "_vault_transit";
+
+/// Protected server-managed tag prefix identifying a transit key by name: `_vault_transit:{name}`.
+pub(crate) const TRANSIT_SYSTEM_TAG_PREFIX: &str = "_vault_transit:";
+
+/// Legacy mutable tag prefix kept alongside [`TRANSIT_SYSTEM_TAG_PREFIX`] for compatibility
+/// with SPIRE keys created by KMS 5.31.0 or earlier and existing metadata queries:
+/// `vault_transit:{name}`.
 pub(crate) const TRANSIT_TAG_PREFIX: &str = "vault_transit:";
 
-/// Build the KMIP tag string for a transit key name.
+/// Maximum SQL `tags.tag` column width (`VARCHAR(255)`).
+const MAX_TRANSIT_TAG_LEN: usize = 255;
+
+/// Build the protected system tag string for a transit key name (`_vault_transit:{name}`).
+pub(crate) fn transit_system_tag_name(name: &str) -> String {
+    format!("{TRANSIT_SYSTEM_TAG_PREFIX}{name}")
+}
+
+/// Build the legacy compatibility tag string for a transit key name (`vault_transit:{name}`).
 pub(crate) fn transit_tag_name(name: &str) -> String {
     format!("{TRANSIT_TAG_PREFIX}{name}")
+}
+
+/// Validate a transit key name before creating keys so the resulting system tag fits in
+/// `VARCHAR(255)` and is non-empty.
+fn validate_transit_key_name(name: &str) -> SpireResult<()> {
+    if name.is_empty() {
+        return Err(SpireApiError::BadRequest(
+            "transit key name must not be empty".to_owned(),
+        ));
+    }
+    if TRANSIT_SYSTEM_TAG_PREFIX.len() + name.len() > MAX_TRANSIT_TAG_LEN {
+        return Err(SpireApiError::BadRequest(format!(
+            "transit key name '{name}' is too long (maximum {} bytes)",
+            MAX_TRANSIT_TAG_LEN - TRANSIT_SYSTEM_TAG_PREFIX.len()
+        )));
+    }
+    Ok(())
 }
 
 // ── Request / Response types ──────────────────────────────────────────────────
@@ -312,41 +344,65 @@ fn rsa_digital_signature_algorithm(
     }
 }
 
-/// Build an `Attributes` filter for finding objects of `object_type` with a given transit tag.
-fn transit_key_filter(kms: &KMS, name: &str, object_type: ObjectType) -> KResult<Attributes> {
+/// Build an `Attributes` filter for finding objects of `object_type` carrying `tag`.
+fn transit_key_filter_for_tag(
+    kms: &KMS,
+    tag: &str,
+    object_type: ObjectType,
+) -> KResult<Attributes> {
     let mut filter = Attributes {
         object_type: Some(object_type),
         ..Default::default()
     };
-    filter
-        .set_tags(kms.vendor_id(), [transit_tag_name(name)])
-        .map_err(|e| {
-            KmsError::ServerError(format!("failed to build transit key tag filter: {e}"))
-        })?;
+    filter.set_tags(kms.vendor_id(), [tag]).map_err(|e| {
+        KmsError::ServerError(format!("failed to build transit key tag filter: {e}"))
+    })?;
     Ok(filter)
 }
 
-/// Find the transit key named `name` **owned by** `user`.
+/// Find the transit signing key named `name` **owned by** `user`.
 ///
-/// Ownership is required (`user_must_be_owner = true`): a key another user tagged
-/// `vault_transit:<name>` and shared with `*` (or with this identity) must never
-/// be selected, otherwise that user could make this tenant sign with a key they
-/// control. If legacy duplicates exist, the lowest UID is chosen so that `sign`
-/// and `GET /keys/{name}` always resolve to the same key.
+/// Ownership is required (`user_must_be_owner = true`): a key another user tagged and shared
+/// with `*` (or with this identity) must never be selected. Protected `_vault_transit:<name>`
+/// matches take precedence over legacy `vault_transit:<name>` keys. Several protected matches
+/// (concurrent creates of one name) resolve by [`state_rank`], then to the lowest UID; several
+/// legacy matches are refused as ambiguous because the legacy tag is user-editable.
 pub(crate) async fn find_owned_transit_key(
     kms: &KMS,
     user: &UserId,
     name: &str,
 ) -> SpireResult<Option<(String, Attributes)>> {
-    let filter =
-        transit_key_filter(kms, name, ObjectType::PrivateKey).map_err(SpireApiError::from)?;
-    let mut results = kms
+    let system_tag = transit_system_tag_name(name);
+    let system_filter = transit_key_filter_for_tag(kms, &system_tag, ObjectType::PrivateKey)
+        .map_err(SpireApiError::from)?;
+    let system_results = kms
         .database
-        .find(Some(&filter), None, user, true, kms.vendor_id())
+        .find(Some(&system_filter), None, user, true, kms.vendor_id())
         .await
         .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
-    results.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(results
+    if let Some((uid, _state, attrs)) = system_results
+        .into_iter()
+        .min_by(|a, b| (state_rank(a.1), &a.0).cmp(&(state_rank(b.1), &b.0)))
+    {
+        return Ok(Some((uid, attrs)));
+    }
+
+    // Legacy compatibility fallback for asymmetric SPIRE keys created by KMS 5.31.0 or earlier.
+    let legacy_tag = transit_tag_name(name);
+    let legacy_filter = transit_key_filter_for_tag(kms, &legacy_tag, ObjectType::PrivateKey)
+        .map_err(SpireApiError::from)?;
+    let legacy_results = kms
+        .database
+        .find(Some(&legacy_filter), None, user, true, kms.vendor_id())
+        .await
+        .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+    if legacy_results.len() > 1 {
+        return Err(SpireApiError::InternalError(format!(
+            "ambiguous legacy transit key '{name}': {} owned private keys match `{legacy_tag}`",
+            legacy_results.len()
+        )));
+    }
+    Ok(legacy_results
         .into_iter()
         .next()
         .map(|(uid, _state, attrs)| (uid, attrs)))
@@ -378,7 +434,8 @@ async fn create_pqc_transit_key(
     user: &UserId,
     name: &str,
     body: &CreateTransitKeyRequest,
-    tags: [&str; 1],
+    legacy_tags: [&str; 1],
+    system_tags: [&str; 2],
 ) -> SpireResult<Option<Json<TransitKeyInfoWrapper>>> {
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::create_pqc_key_pair_request;
 
@@ -388,7 +445,7 @@ async fn create_pqc_transit_key(
 
     let create_req = create_pqc_key_pair_request(
         kms.vendor_id(),
-        tags,
+        legacy_tags,
         CryptographicAlgorithm::MLDSA_65,
         // sensitive = true → non-exportable at KMIP level (see EC branch).
         true,
@@ -400,7 +457,7 @@ async fn create_pqc_transit_key(
         &Operation::CreateKeyPair(Box::new(create_req.clone())),
     )
     .map_err(|e| SpireApiError::BadRequest(e.to_string()))?;
-    kms.create_key_pair(create_req, user)
+    kms.create_key_pair_with_system_tags(create_req, user, &system_tags)
         .await
         .map_err(SpireApiError::from)?;
 
@@ -463,6 +520,7 @@ async fn create_transit_key_impl(
     let user = kms.get_user(&req);
     let name = name.into_inner();
     let body = body.into_inner();
+    validate_transit_key_name(&name)?;
 
     trace!(
         user = %user,
@@ -510,8 +568,10 @@ async fn create_transit_key_impl(
         return Ok(key_created_response(name, body.key_type));
     }
 
-    let tag = transit_tag_name(&name);
-    let tags = [tag.as_str()];
+    let legacy_tag = transit_tag_name(&name);
+    let legacy_tags = [legacy_tag.as_str()];
+    let system_tag = transit_system_tag_name(&name);
+    let system_tags = [TRANSIT_SYSTEM_TAG, system_tag.as_str()];
 
     // EC key types (also handles ed25519 in non-FIPS via curve matching)
     if let Some(curve) = transit_curve_from_key_type(&body.key_type) {
@@ -524,7 +584,7 @@ async fn create_transit_key_impl(
         let create_req = create_ec_key_pair_request(
             kms.vendor_id(),
             None,
-            tags,
+            legacy_tags,
             curve,
             EcKeyUsage::Sign,
             true,
@@ -537,7 +597,7 @@ async fn create_transit_key_impl(
             &Operation::CreateKeyPair(Box::new(create_req.clone())),
         )
         .map_err(|e| SpireApiError::BadRequest(e.to_string()))?;
-        kms.create_key_pair(create_req, &user)
+        kms.create_key_pair_with_system_tags(create_req, &user, &system_tags)
             .await
             .map_err(SpireApiError::from)?;
 
@@ -549,22 +609,25 @@ async fn create_transit_key_impl(
     }
 
     // ML-DSA-65 transit keys use the PQC key-pair request.
-    if let Some(resp) = create_pqc_transit_key(&kms, &user, &name, &body, tags).await? {
+    if let Some(resp) =
+        create_pqc_transit_key(&kms, &user, &name, &body, legacy_tags, system_tags).await?
+    {
         return Ok(resp);
     }
 
     // RSA key types
     if let Some(bits) = transit_rsa_bits_from_key_type(&body.key_type) {
         // sensitive = true → non-exportable at KMIP level (see EC branch).
-        let create_req = create_rsa_key_pair_request(kms.vendor_id(), None, tags, bits, true, None)
-            .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+        let create_req =
+            create_rsa_key_pair_request(kms.vendor_id(), None, legacy_tags, bits, true, None)
+                .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
 
         enforce_kmip_algorithm_policy_for_request(
             &kms.params,
             &Operation::CreateKeyPair(Box::new(create_req.clone())),
         )
         .map_err(|e| SpireApiError::BadRequest(e.to_string()))?;
-        kms.create_key_pair(create_req, &user)
+        kms.create_key_pair_with_system_tags(create_req, &user, &system_tags)
             .await
             .map_err(SpireApiError::from)?;
 
@@ -710,18 +773,33 @@ pub(crate) async fn list_transit_keys(
             ..Default::default()
         };
 
-        // Owned keys only, consistent with get/sign/delete.
+        // Owned keys only, consistent with get/sign/delete. Read authoritative DB tags
+        // rather than `attributes.vendor_attributes` so REST tag edits and KEK-wrapped
+        // Redis objects stay consistent.
         let results = kms
             .database
             .find(Some(&filter), None, &user, true, kms.vendor_id())
             .await
             .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
 
-        for (_uid, _state, attrs) in results {
-            let tags = attrs.get_tags(kms.vendor_id());
+        for (uid, _state, _attrs) in results {
+            let tags = kms
+                .database
+                .retrieve_tags(&uid)
+                .await
+                .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+            let mut found_system = false;
             for tag in &tags {
-                if let Some(key_name) = tag.strip_prefix(TRANSIT_TAG_PREFIX) {
+                if let Some(key_name) = tag.strip_prefix(TRANSIT_SYSTEM_TAG_PREFIX) {
                     names.push(key_name.to_owned());
+                    found_system = true;
+                }
+            }
+            if !found_system {
+                for tag in &tags {
+                    if let Some(key_name) = tag.strip_prefix(TRANSIT_TAG_PREFIX) {
+                        names.push(key_name.to_owned());
+                    }
                 }
             }
         }
@@ -734,7 +812,29 @@ pub(crate) async fn list_transit_keys(
     }))
 }
 
+/// `true` for a key destroyed without `remove` (a tombstone): it can no longer be used.
+pub(crate) const fn is_destroyed(state: State) -> bool {
+    matches!(state, State::Destroyed | State::Destroyed_Compromised)
+}
+
+/// Rank of a transit key among duplicates, lowest first: an Active key serves every operation,
+/// a revoked key still decrypts and verifies, a pre-active one ranks with it, a tombstone
+/// serves nothing.
+pub(crate) const fn state_rank(state: State) -> u8 {
+    match state {
+        State::Active => 0,
+        State::PreActive | State::Deactivated | State::Compromised => 1,
+        State::Destroyed | State::Destroyed_Compromised => 2,
+    }
+}
+
 /// `DELETE /keys/{name}` — delete a transit key.
+///
+/// Destroys every private or symmetric key **owned by** the caller and tagged
+/// `_vault_transit:<name>` or `vault_transit:<name>` (public keys go by cascade), so no
+/// duplicate or legacy-only key resurfaces under the deleted name. Owned keys under the name
+/// already destroyed without `remove` (tombstones, public keys included) are removed from the
+/// database, as `Destroy` with `remove` does, so the name can be created again.
 #[delete("/keys/{name}")]
 pub(crate) async fn delete_transit_key(
     req: HttpRequest,
@@ -744,26 +844,38 @@ pub(crate) async fn delete_transit_key(
     let user = kms.get_user(&req);
     let name = name.into_inner();
 
-    // Owned keys only: never revoke/destroy another user's key that merely shares
-    // the tag. All owned duplicates (and every version of a symmetric key) are removed.
-    let mut results = Vec::new();
-    for object_type in [ObjectType::PrivateKey, ObjectType::SymmetricKey] {
-        let filter = transit_key_filter(&kms, &name, object_type).map_err(SpireApiError::from)?;
-        results.extend(
-            kms.database
+    let mut uids = BTreeSet::new();
+    let mut tombstones = BTreeSet::new();
+    for tag in [transit_system_tag_name(&name), transit_tag_name(&name)] {
+        for object_type in [
+            ObjectType::PrivateKey,
+            ObjectType::PublicKey,
+            ObjectType::SymmetricKey,
+        ] {
+            let filter =
+                transit_key_filter_for_tag(&kms, &tag, object_type).map_err(SpireApiError::from)?;
+            let found = kms
+                .database
                 .find(Some(&filter), None, &user, true, kms.vendor_id())
                 .await
-                .map_err(|e| SpireApiError::InternalError(e.to_string()))?,
-        );
+                .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+            for (uid, state, _attrs) in found {
+                // A tombstone cannot be destroyed again; live public keys go by cascade.
+                if is_destroyed(state) {
+                    tombstones.insert(uid);
+                } else if object_type != ObjectType::PublicKey {
+                    uids.insert(uid);
+                }
+            }
+        }
     }
-
-    if results.is_empty() {
+    if uids.is_empty() && tombstones.is_empty() {
         return Err(SpireApiError::NotFound(format!(
             "transit key '{name}' not found"
         )));
     }
 
-    for (uid, _state, _attrs) in results {
+    for uid in uids {
         let revoke_req = Revoke {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
             revocation_reason: RevocationReason {
@@ -784,6 +896,13 @@ pub(crate) async fn delete_transit_key(
         kms.destroy(destroy_req, &user)
             .await
             .map_err(SpireApiError::from)?;
+    }
+    // Ownership was enforced by `find(.., user_must_be_owner = true)` above.
+    for uid in tombstones {
+        kms.database
+            .delete(&uid)
+            .await
+            .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
     }
 
     debug!("vault transit: deleted key '{name}'");
@@ -901,7 +1020,7 @@ async fn sign_with_transit_key_impl(
     clippy::panic_in_result_fn,
     reason = "Result-returning tests assert with assert!/assert_eq!"
 )]
-mod tests {
+pub(crate) mod tests {
     use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_0::kmip_types::HashingAlgorithm,
         kmip_2_1::{
@@ -918,6 +1037,23 @@ mod tests {
         transit_curve_from_key_type, transit_hash_alg_to_kmip, transit_key_type_from_attrs,
         transit_rsa_bits_from_key_type, transit_tag_name,
     };
+
+    #[test]
+    fn transit_key_name_must_be_non_empty_and_fit_the_tag_column() {
+        let max = super::MAX_TRANSIT_TAG_LEN - super::TRANSIT_SYSTEM_TAG_PREFIX.len();
+        super::validate_transit_key_name(&"a".repeat(max))
+            .expect("a name of exactly the maximum length is accepted");
+        assert!(matches!(
+            super::validate_transit_key_name(&"a".repeat(max + 1)),
+            Err(super::SpireApiError::BadRequest(m)) if m.contains("too long")
+        ));
+        assert!(matches!(
+            super::validate_transit_key_name(""),
+            Err(super::SpireApiError::BadRequest(m)) if m.contains("must not be empty")
+        ));
+        // The bound is in bytes: `max / 2 + 1` two-byte characters exceed it.
+        assert!(super::validate_transit_key_name(&"é".repeat(max / 2 + 1)).is_err());
+    }
 
     #[test]
     fn auto_rotate_disabled_accepts_zero_forms() {
@@ -1307,6 +1443,477 @@ mod tests {
             UniqueIdentifier::TextString(resolved),
             own_key.private_key_unique_identifier
         );
+        Ok(())
+    }
+
+    /// Revoke (cascade) a key: it leaves the Active state but keeps its tags.
+    pub(crate) async fn revoke_key(
+        kms: &KMS,
+        user: &UserId,
+        uid: super::UniqueIdentifier,
+    ) -> KResult<()> {
+        kms.revoke(
+            super::Revoke {
+                unique_identifier: Some(uid),
+                revocation_reason: super::RevocationReason {
+                    revocation_reason_code: super::RevocationReasonCode::CessationOfOperation,
+                    revocation_message: None,
+                },
+                compromise_occurrence_date: None,
+                cascade: true,
+            },
+            user,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Revoke then destroy without `remove`, leaving a tombstone that keeps its tags.
+    pub(crate) async fn tombstone(
+        kms: &KMS,
+        user: &UserId,
+        uid: super::UniqueIdentifier,
+    ) -> KResult<()> {
+        drop(revoke_key(kms, user, uid.clone()).await);
+        kms.destroy(
+            super::Destroy {
+                unique_identifier: Some(uid),
+                remove: false,
+                cascade: true,
+                ..Default::default()
+            },
+            user,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Step 2 (#1544): asymmetric transit creation dual-writes `_vault_transit*` + legacy
+    /// `vault_transit:<name>`, handlers keep working when the mutable legacy tag is removed,
+    /// and legacy asymmetric keys (KMS 5.31.0 or earlier) preserve UID/public key and verify
+    /// signatures.
+    #[tokio::test]
+    async fn test_transit_asymmetric_protected_tags_and_legacy_continuity() -> KResult<()> {
+        use actix_web::{
+            App, HttpMessage,
+            dev::Service,
+            test as actix_test,
+            web::{Data, JsonConfig},
+        };
+        use base64::{Engine, engine::general_purpose::STANDARD as B64};
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::LinkType;
+        use openssl::{ecdsa::EcdsaSig, pkey::PKey, sha::sha256};
+        use serde_json::{Value, json};
+
+        use crate::middlewares::{AuthMethod, AuthenticatedUser};
+
+        let kms = isolation_test_kms().await?;
+        let user = UserId::from("spire-server");
+
+        let app = actix_test::init_service(
+            App::new()
+                .app_data(Data::from(kms.clone()))
+                .app_data(JsonConfig::default().content_type_required(false))
+                .wrap_fn({
+                    let u = user.clone();
+                    move |req, srv| {
+                        req.extensions_mut().insert(AuthenticatedUser {
+                            username: u.clone(),
+                            auth_method: AuthMethod::SpireToken,
+                            roles: Vec::new(),
+                            domain: None,
+                        });
+                        srv.call(req)
+                    }
+                })
+                .service(super::create_transit_key)
+                .service(super::get_transit_key)
+                .service(super::list_transit_keys)
+                .service(super::delete_transit_key)
+                .service(super::sign_with_transit_key),
+        )
+        .await;
+
+        // 1. New asymmetric key receives protected + legacy tags on both private and public keys.
+        let create_resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::post()
+                .uri("/keys/new-ca")
+                .set_json(json!({"type": "ecdsa-p256"}))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(create_resp.status().as_u16(), 200);
+
+        let (priv_uid, attrs) = super::find_owned_transit_key(&kms, &user, "new-ca")
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?
+            .expect("created transit key");
+        let priv_tags = kms.database.retrieve_tags(&priv_uid).await?;
+        assert!(priv_tags.contains(super::TRANSIT_SYSTEM_TAG));
+        assert!(priv_tags.contains("_vault_transit:new-ca"));
+        assert!(priv_tags.contains("vault_transit:new-ca"));
+
+        let pub_uid = attrs
+            .get_link(LinkType::PublicKeyLink)
+            .expect("linked public key")
+            .to_string();
+        let pub_tags = kms.database.retrieve_tags(&pub_uid).await?;
+        assert!(pub_tags.contains(super::TRANSIT_SYSTEM_TAG));
+        assert!(pub_tags.contains("_vault_transit:new-ca"));
+        assert!(pub_tags.contains("vault_transit:new-ca"));
+
+        // Removing the mutable legacy tag from DB must NOT break GET, LIST, SIGN, or DELETE.
+        let priv_owm = kms
+            .database
+            .retrieve_object(&priv_uid)
+            .await?
+            .expect("private key exists");
+        let mut stripped = priv_tags.clone();
+        stripped.remove("vault_transit:new-ca");
+        kms.database
+            .update_object(
+                &priv_uid,
+                priv_owm.object(),
+                priv_owm.attributes(),
+                Some(&stripped),
+            )
+            .await?;
+
+        let list_resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::get().uri("/keys").to_request(),
+        )
+        .await;
+        assert_eq!(list_resp.status().as_u16(), 200);
+        let list_body: Value = actix_test::read_body_json(list_resp).await;
+        assert_eq!(list_body["data"]["keys"], json!(["new-ca"]));
+
+        let digest = sha256(b"spire-x509-tbs");
+        let sign_resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::post()
+                .uri("/sign/new-ca/sha2-256")
+                .set_json(json!({"input": B64.encode(digest), "prehashed": true}))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(sign_resp.status().as_u16(), 200);
+
+        // 2. Pre-5.30 legacy key (only `vault_transit:legacy-ca`) keeps UID + public key + valid sig.
+        let legacy_pair = kms
+            .create_key_pair(transit_create_req_for("legacy-ca")?, &user)
+            .await?;
+        let legacy_priv_uid = legacy_pair.private_key_unique_identifier.to_string();
+
+        let (resolved_uid, _) = super::find_owned_transit_key(&kms, &user, "legacy-ca")
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?
+            .expect("legacy key resolves");
+        assert_eq!(resolved_uid, legacy_priv_uid);
+
+        let get_resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::get()
+                .uri("/keys/legacy-ca")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(get_resp.status().as_u16(), 200);
+        let get_body: Value = actix_test::read_body_json(get_resp).await;
+        let pub_pem = get_body["data"]["keys"]["1"]["public_key"]
+            .as_str()
+            .expect("public_key PEM");
+
+        let legacy_sign_resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::post()
+                .uri("/sign/legacy-ca/sha2-256")
+                .set_json(json!({"input": B64.encode(digest), "prehashed": true}))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(legacy_sign_resp.status().as_u16(), 200);
+        let sig_body: Value = actix_test::read_body_json(legacy_sign_resp).await;
+        let sig_str = sig_body["data"]["signature"]
+            .as_str()
+            .expect("signature")
+            .strip_prefix("vault:v1:")
+            .expect("vault:v1: prefix");
+        let sig_der = B64.decode(sig_str).expect("base64 sig");
+        let pkey = PKey::public_key_from_pem(pub_pem.as_bytes()).expect("valid SPKI PEM");
+        let ec_key = pkey.ec_key().expect("EC public key");
+        let ecdsa_sig = EcdsaSig::from_der(&sig_der).expect("DER signature");
+        assert!(
+            ecdsa_sig
+                .verify(&digest, &ec_key)
+                .expect("verify signature"),
+            "signature from legacy transit key must verify against its returned public key"
+        );
+
+        // 3. Duplicate legacy-only keys fail closed on lookup; DELETE destroys both.
+        let dup1 = kms
+            .create_key_pair(transit_create_req_for("dup-ca")?, &user)
+            .await?;
+        let dup2 = kms
+            .create_key_pair(transit_create_req_for("dup-ca")?, &user)
+            .await?;
+        assert!(
+            super::find_owned_transit_key(&kms, &user, "dup-ca")
+                .await
+                .is_err(),
+            "duplicate legacy keys must not silently select one"
+        );
+        let del_resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/dup-ca")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(del_resp.status().as_u16(), 204);
+        for dup in [&dup1, &dup2] {
+            assert!(
+                kms.database
+                    .retrieve_object(&dup.private_key_unique_identifier.to_string())
+                    .await?
+                    .is_none(),
+                "DELETE must destroy every legacy duplicate"
+            );
+        }
+
+        // 4. Duplicate protected keys resolve to the lowest UID; DELETE also removes a
+        //    legacy-only key of the same name so it cannot resurface.
+        let protected_tag = super::transit_system_tag_name("dup-protected");
+        let system_tags = [super::TRANSIT_SYSTEM_TAG, protected_tag.as_str()];
+        let mut protected_uids = Vec::new();
+        for _ in 0..2 {
+            let resp = kms
+                .create_key_pair_with_system_tags(
+                    transit_create_req_for("dup-protected")?,
+                    &user,
+                    &system_tags,
+                )
+                .await?;
+            protected_uids.push(resp.private_key_unique_identifier.to_string());
+        }
+        let legacy_only = kms
+            .create_key_pair(transit_create_req_for("dup-protected")?, &user)
+            .await?
+            .private_key_unique_identifier
+            .to_string();
+        let (resolved, _) = super::find_owned_transit_key(&kms, &user, "dup-protected")
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?
+            .expect("protected duplicates resolve to one key");
+        assert_eq!(Some(&resolved), protected_uids.iter().min());
+        let del_resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/dup-protected")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(del_resp.status().as_u16(), 204);
+        for uid in protected_uids.iter().chain([&legacy_only]) {
+            assert!(
+                kms.database.retrieve_object(uid).await?.is_none(),
+                "DELETE must destroy every key tagged with the name: {uid}"
+            );
+        }
+        let gone = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/dup-protected")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(gone.status().as_u16(), 404);
+
+        // 5. A tombstone (destroyed without `remove`) under the name does not block DELETE,
+        //    which removes it with its public key.
+        let tomb = kms
+            .create_key_pair(transit_create_req_for("tomb")?, &user)
+            .await?;
+        tombstone(&kms, &user, tomb.private_key_unique_identifier.clone()).await?;
+        let live = kms
+            .create_key_pair(transit_create_req_for("tomb")?, &user)
+            .await?
+            .private_key_unique_identifier
+            .to_string();
+        let resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/tomb")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status().as_u16(), 204);
+        for uid in [
+            live,
+            tomb.private_key_unique_identifier.to_string(),
+            tomb.public_key_unique_identifier.to_string(),
+        ] {
+            assert!(
+                kms.database.retrieve_object(&uid).await?.is_none(),
+                "DELETE must remove {uid}"
+            );
+        }
+
+        // 5b. A name whose only key is a tombstone is freed by DELETE and can be created again.
+        let dead = kms
+            .create_key_pair(transit_create_req_for("dead")?, &user)
+            .await?;
+        tombstone(&kms, &user, dead.private_key_unique_identifier.clone()).await?;
+        let resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/dead")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status().as_u16(), 204);
+        assert!(
+            super::find_owned_transit_key(&kms, &user, "dead")
+                .await
+                .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?
+                .is_none(),
+            "the name must be free after DELETE"
+        );
+        assert!(
+            kms.database
+                .retrieve_object(&dead.public_key_unique_identifier.to_string())
+                .await?
+                .is_none()
+        );
+        let recreate = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::post()
+                .uri("/keys/dead")
+                .set_json(json!({"type": "ecdsa-p256"}))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(recreate.status().as_u16(), 200);
+        let (recreated, _) = super::find_owned_transit_key(&kms, &user, "dead")
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?
+            .expect("the name is created again");
+        assert_ne!(recreated, dead.private_key_unique_identifier.to_string());
+
+        // 5c. Same for a symmetric name whose only version is a tombstone.
+        super::super::transit_encryption::create_symmetric_version(&kms, &user, "dead-sym", 1)
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+        let dead_sym = super::super::transit_encryption::find_owned_symmetric_versions(
+            &kms, &user, "dead-sym",
+        )
+        .await
+        .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+        tombstone(
+            &kms,
+            &user,
+            super::UniqueIdentifier::TextString(dead_sym[0].uid.clone()),
+        )
+        .await?;
+        let resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/dead-sym")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status().as_u16(), 204);
+        assert!(
+            super::super::transit_encryption::find_owned_symmetric_versions(
+                &kms, &user, "dead-sym"
+            )
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?
+            .is_empty()
+        );
+
+        // 6. DELETE never touches another owner's key or tombstone, even one shared with `*`
+        //    for Destroy.
+        let attacker = UserId::from("attacker");
+        let foreign_tomb = kms
+            .create_key_pair(transit_create_req_for("shared-del")?, &attacker)
+            .await?;
+        tombstone(
+            &kms,
+            &attacker,
+            foreign_tomb.private_key_unique_identifier.clone(),
+        )
+        .await?;
+        let foreign = kms
+            .create_key_pair(transit_create_req_for("shared-del")?, &attacker)
+            .await?
+            .private_key_unique_identifier;
+        kms.grant_access(
+            &cosmian_kms_access::access::Access {
+                unique_identifier: Some(foreign.clone()),
+                user_id: "*".to_owned(),
+                operation_types: vec![
+                    cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::KmipOperation::Revoke,
+                    cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::KmipOperation::Destroy,
+                ],
+            },
+            &attacker,
+        )
+        .await?;
+        let resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::delete()
+                .uri("/keys/shared-del")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status().as_u16(), 404);
+        for uid in [
+            foreign,
+            foreign_tomb.private_key_unique_identifier,
+            foreign_tomb.public_key_unique_identifier,
+        ] {
+            assert!(
+                kms.database
+                    .retrieve_object(&uid.to_string())
+                    .await?
+                    .is_some(),
+                "DELETE must not touch another owner's {uid}"
+            );
+        }
+
+        // 7. Among protected duplicates an Active key wins over a lower-UID revoked key, which
+        //    wins over a lower-UID tombstone.
+        let mut ranked = Vec::new();
+        for _ in 0..3 {
+            ranked.push(
+                kms.create_key_pair_with_system_tags(
+                    transit_create_req_for("ranked")?,
+                    &user,
+                    &[
+                        super::TRANSIT_SYSTEM_TAG,
+                        super::transit_system_tag_name("ranked").as_str(),
+                    ],
+                )
+                .await?
+                .private_key_unique_identifier,
+            );
+        }
+        ranked.sort_by_key(ToString::to_string);
+        let [lowest, middle, highest] = <[_; 3]>::try_from(ranked)
+            .map_err(|_e| crate::error::KmsError::ServerError("three keys".to_owned()))?;
+        tombstone(&kms, &user, lowest).await?;
+        revoke_key(&kms, &user, middle.clone()).await?;
+        let resolve = || async {
+            super::find_owned_transit_key(&kms, &user, "ranked")
+                .await
+                .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))
+                .map(|found| found.map(|(uid, _)| uid))
+        };
+        assert_eq!(resolve().await?, Some(highest.to_string()));
+        revoke_key(&kms, &user, highest).await?;
+        assert_eq!(resolve().await?, Some(middle.to_string()));
         Ok(())
     }
 }

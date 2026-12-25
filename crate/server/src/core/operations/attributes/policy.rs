@@ -298,12 +298,16 @@ pub(crate) fn reject_server_vendor_attributes(attributes: &Attributes) -> KResul
 }
 
 /// Validate the attributes a client supplies to an operation that generates an object
-/// (`Create`, `CreateKeyPair`, `DeriveKey`): server-owned custom attributes and invalid user tags
-/// (empty, or starting with `_`, the prefix reserved to system tags) are refused.
+/// (`Create`, `CreateKeyPair`, `DeriveKey`, `Certify`): server-owned custom attributes and invalid
+/// user tags (empty, or starting with `_`, the prefix reserved to system tags) are refused.
 ///
-/// `Import` and `Register` call only [`reject_server_vendor_attributes`]: they drop `_` tags
-/// instead of refusing them, a behaviour existing clients rely on (an exported key carries its
-/// system tags).
+/// This is the one place these operations validate client tags. It runs in the operations, not
+/// in the KMIP dispatcher, because the REST routes call the operations without the dispatcher.
+/// Server code that must stamp `_` tags passes them outside the request attributes (for example
+/// [`crate::core::KMS::create_with_system_tags`]).
+///
+/// `Import`, `Register` and `CreateSplitKey` do not call it: they drop `_` tags instead of
+/// refusing them, a behaviour existing clients rely on (an exported key carries its system tags).
 pub(crate) fn check_generation_attributes(vendor_id: &str, attributes: &Attributes) -> KResult<()> {
     reject_server_vendor_attributes(attributes)?;
     Attributes::check_user_tags(&attributes.get_tags(vendor_id))?;

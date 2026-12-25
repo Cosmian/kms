@@ -83,20 +83,21 @@ async fn write_flag(
         } else {
             tags.remove(SYSTEM_TAG_DISABLED);
         }
+        // Keep the tag copy in the attributes in step with the index.
+        attributes.set_tags(kms.vendor_id(), &tags)?;
+        let mut object = owm.object().clone();
+        if let Ok(object_attributes) = object.attributes_mut() {
+            object_attributes.set_tags(kms.vendor_id(), &tags)?;
+        }
         let operation = match owm.version() {
             Some(version) => AtomicOperation::UpdateObjectIfVersion((
                 id.clone(),
-                owm.object().clone(),
+                object,
                 attributes,
                 Some(tags),
                 version,
             )),
-            None => AtomicOperation::UpdateObject((
-                id.clone(),
-                owm.object().clone(),
-                attributes,
-                Some(tags),
-            )),
+            None => AtomicOperation::UpdateObject((id.clone(), object, attributes, Some(tags))),
         };
         match kms.database.atomic(user, &[operation]).await {
             Ok(_) => return Ok(()),
