@@ -54,7 +54,7 @@ require_cmd openssl
 require_cmd python3
 
 # A fork-model stunnel would hang in libcosmian_pkcs11 (#1583): fail early with the reason.
-if stunnel -version 2>&1 | grep -qi "FORK"; then
+if grep -qi "FORK" <<<"$(stunnel -version 2>&1)"; then
   echo "ERROR: this stunnel is built with the fork threading model; a pthread build is required (#1583)" >&2
   exit 1
 fi
@@ -84,7 +84,7 @@ if grep -rq "PRIVATE KEY" "${PKI_DIR}"; then
   echo "ERROR: a private key was written to ${PKI_DIR}" >&2
   exit 1
 fi
-openssl asn1parse -in "${PKI_DIR}/stunnel-tls.key.pem" | grep -q "pkcs11:id=${PKCS11_TLS_KEY_ID};type=private"
+grep -q "pkcs11:id=${PKCS11_TLS_KEY_ID};type=private" <<<"$(openssl asn1parse -in "${PKI_DIR}/stunnel-tls.key.pem")"
 
 # ── Plain-HTTP backend that stunnel protects ─────────────────────────────────
 mkdir -p "${STUNNEL_DIR}/www"
