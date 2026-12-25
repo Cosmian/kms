@@ -6134,10 +6134,13 @@ ObjectType = "SymmetricKey"
                             // Disable the socket server to avoid conflicting on the
                             // fixed socket port across concurrent test processes.
                             cfg.socket_server.start = false;
-                            cfg.db.sqlite_path =
-                                PathBuf::from(format!("/tmp/kms_test_opa_{opa_mode}_denied"));
-                            cfg.workspace.root_data_path =
-                                PathBuf::from(format!("/tmp/kms_test_opa_{opa_mode}_denied_ws"));
+                            // Per-process paths: concurrent test processes on one host must not
+                            // share the SQLite database.
+                            let pid = std::process::id();
+                            cfg.db.sqlite_path = std::env::temp_dir()
+                                .join(format!("kms_test_opa_{opa_mode}_denied_{pid}"));
+                            cfg.workspace.root_data_path = std::env::temp_dir()
+                                .join(format!("kms_test_opa_{opa_mode}_denied_ws_{pid}"));
                         },
                         crate::TestClientOptions::default(),
                     )
@@ -6806,10 +6809,11 @@ ObjectType = "SymmetricKey"
                             }
                             cfg.google_cse_config.enable = false;
                             cfg.socket_server.start = false;
+                            let pid = std::process::id();
                             cfg.db.sqlite_path =
-                                PathBuf::from(format!("/tmp/kms_test_opa_{db_tag}"));
-                            cfg.workspace.root_data_path =
-                                PathBuf::from(format!("/tmp/kms_test_opa_{db_tag}_ws"));
+                                std::env::temp_dir().join(format!("kms_test_opa_{db_tag}_{pid}"));
+                            cfg.workspace.root_data_path = std::env::temp_dir()
+                                .join(format!("kms_test_opa_{db_tag}_ws_{pid}"));
                         },
                         crate::TestClientOptions::default(),
                     )
