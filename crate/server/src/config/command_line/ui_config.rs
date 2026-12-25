@@ -207,6 +207,10 @@ impl fmt::Debug for OidcConfig {
         if let Some(ui_oidc_logout_url) = &self.logout_url {
             debug_struct.field("ui_oidc_logout_url", ui_oidc_logout_url);
         }
+        debug_struct.field(
+            "ui_oidc_trust_authorization_claims",
+            &self.trust_authorization_claims,
+        );
 
         debug_struct.finish()
     }

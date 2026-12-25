@@ -357,11 +357,8 @@ mod rbac_claims_tests {
         }
     }
 
-    /// Build a [`ServiceRequest`] with an `Authorization: Bearer <token>` header.
-    ///
-    /// `handle_jwt` reads the identity from `actix_identity::Identity` first; in
-    /// tests that fails and it falls back to this header, which is the path we
-    /// want to exercise.
+    /// Build a [`ServiceRequest`] with an `Authorization: Bearer <token>` header, the only
+    /// source `handle_jwt` reads the token from.
     fn srv_req_with_bearer(token: &str) -> ServiceRequest {
         actix_web::test::TestRequest::get()
             .insert_header(("Authorization", format!("Bearer {token}")))

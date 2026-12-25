@@ -10,7 +10,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct OpaInput {
     /// Authenticated identity: the JWT `email` claim (falling back to `sub` when it is absent
-    /// or blank), the TLS client-certificate CN, or the API-token id.
+    /// or blank), the TLS client-certificate CN, or `default_username` for API-token callers.
     pub user: String,
     /// Domain from the JWT `as_rid` claim (`as_domain` is accepted as a legacy alias); `""`
     /// when the claim is absent and for non-JWT auth. An empty domain is "no domain": the

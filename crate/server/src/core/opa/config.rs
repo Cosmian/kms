@@ -55,9 +55,40 @@ pub(crate) struct OpaParams {
     pub mode: OpaMode,
 }
 
+/// Render an OPA URL for logs and `Debug` output without the credentials it may embed
+/// (`reqwest` sends URL userinfo as HTTP Basic, so `--opa-url` can carry a password).
+pub(crate) fn redact_url_credentials(raw: &str) -> String {
+    url::Url::parse(raw).map_or_else(
+        |_e| "<unparsable URL>".to_owned(),
+        |mut url| {
+            if !url.username().is_empty() || url.password().is_some() {
+                // Both setters only fail for cannot-be-a-base URLs, which carry no userinfo.
+                let _ignored_user = url.set_username("***");
+                let _ignored_password = url.set_password(None);
+            }
+            url.to_string()
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Credentials embedded in the OPA URL never reach the `Debug` output of the server
+    /// parameters, which is logged at startup.
+    #[test]
+    fn test_redact_url_credentials_hides_userinfo() {
+        let redacted = redact_url_credentials("https://kms:hunter2@opa.example.org:8181/base");
+        assert!(!redacted.contains("hunter2"), "{redacted}");
+        assert!(!redacted.contains("kms:"), "{redacted}");
+        assert_eq!(redacted, "https://***@opa.example.org:8181/base");
+        assert_eq!(
+            redact_url_credentials("http://127.0.0.1:8181"),
+            "http://127.0.0.1:8181/"
+        );
+        assert_eq!(redact_url_credentials("not a url"), "<unparsable URL>");
+    }
 
     // ── OpaMode::from_str ────────────────────────────────────────────────────
 

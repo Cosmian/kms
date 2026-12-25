@@ -424,6 +424,8 @@ ansi_colors = false
 # ui_oidc_issuer_url = "<issuer-url>"
 # The logout URI of the configured OIDC tenant for UI Auth
 # ui_oidc_logout_url = "<logout-url>"
+# Trust administrator-controlled roles and realm claims in this issuer's ID tokens
+# ui_oidc_trust_authorization_claims = false
 
 [google_cse_config]
 # This setting turns on endpoints handling Google CSE feature

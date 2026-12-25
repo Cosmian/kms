@@ -832,7 +832,15 @@ impl fmt::Debug for ClapConfig {
             &self.metrics_count_interval_secs,
         );
         let x = x.field("keyset_warn_depth", &self.keyset_warn_depth);
-        let x = x.field("opa", &self.opa);
+        let x = x.field(
+            "opa_url",
+            &self
+                .opa
+                .opa_url
+                .as_deref()
+                .map(crate::core::opa::redact_url_credentials),
+        );
+        let x = x.field("opa_mode", &self.opa.opa_mode);
         let x = if self.auth_verifier.is_enabled() {
             x.field("auth_verifier_url", &self.auth_verifier.auth_verifier_url)
         } else {

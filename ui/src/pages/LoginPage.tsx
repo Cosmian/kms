@@ -167,11 +167,8 @@ const LoginPage: React.FC<LoginProps> = ({ auth, error, authMethods, authVerifie
                             type="info"
                             showIcon
                             data-testid="no-browser-auth-notice"
-                            message={t("login.noBrowserAuth", "Authentication required")}
-                            description={t(
-                                "login.noBrowserAuthDescription",
-                                "This KMS server requires an API token or client certificate configured outside the browser. Please refer to the server documentation.",
-                            )}
+                            message={t("login.noBrowserAuth")}
+                            description={t("login.noBrowserAuthDescription")}
                             className="text-left"
                         />
                     ) : selectedMethod === "AUTH_VERIFIER" ? (
@@ -203,7 +200,7 @@ const LoginPage: React.FC<LoginProps> = ({ auth, error, authMethods, authVerifie
                                             value={selectedRealm}
                                             onChange={setSelectedRealm}
                                             options={authVerifierRealms.map((r) => ({ value: r, label: r }))}
-                                            placeholder={t("login.realmPlaceholder", "Select realm")}
+                                            placeholder={t("login.realmPlaceholder")}
                                             data-testid="auth-verifier-realm-select"
                                         />
                                     )}

@@ -432,6 +432,11 @@ Options:
 
           [env: UI_OIDC_LOGOUT_URL=]
 
+      --ui-oidc-trust-authorization-claims
+          Trust administrator-controlled roles and realm claims in this issuer's ID tokens
+
+          [env: UI_OIDC_TRUST_AUTHORIZATION_CLAIMS=]
+
       --google-cse-enable
           This setting turns on endpoints handling Google CSE feature
 

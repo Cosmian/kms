@@ -9,6 +9,6 @@ mod context;
 mod input;
 
 pub(crate) use client::OpaClient;
-pub(crate) use config::{OpaMode, OpaParams};
+pub(crate) use config::{OpaMode, OpaParams, redact_url_credentials};
 pub(crate) use context::{OPA_USER_CONTEXT, OpaUserContext, get_opa_user_context};
 pub(crate) use input::OpaInput;

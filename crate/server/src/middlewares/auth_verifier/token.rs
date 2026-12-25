@@ -285,10 +285,9 @@ pub(crate) async fn verify_auth_verifier_jwt(
     validate_auth_verifier_jwt_signature(jwks_manager, token).await
 }
 
-/// Validate a bearer token, ensure its Auth Verifier session is still live, and return `sub`.
-///
-/// The UI BFF uses this helper when it needs only the subject; the Auth Verifier middleware
-/// validates the same claims directly so it can also retain roles and domain for OPA.
+/// Test helper: validate a bearer token, ensure its Auth Verifier session is still live, and
+/// return `sub`. Production callers use [`verify_auth_verifier_jwt`] directly so they keep
+/// the roles and domain for OPA.
 #[cfg(test)]
 async fn verify_auth_verifier_jwt_subject(
     auth_verifier: &AuthVerifierValidator,
