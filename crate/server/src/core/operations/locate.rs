@@ -31,7 +31,7 @@ use crate::{
 ///
 /// Prevents unbounded database queries and oversized response payloads when a client omits
 /// `MaximumItems` or requests more objects than this threshold.
-const MAX_LOCATE_ITEMS: i32 = 1000;
+pub(super) const MAX_LOCATE_ITEMS: i32 = 1000;
 
 /// Largest `OffsetItems` accepted: the stores fetch `offset + maximum` rows per query, so an
 /// unbounded offset would make every Locate scan and discard that many rows.

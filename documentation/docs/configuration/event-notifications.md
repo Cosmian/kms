@@ -145,8 +145,8 @@ the only state is the time of the previous scan, stored in the database, so the 
 not repeated after a restart and are published once per cluster (one node scans at a time, in
 the leader region of a multi-region deployment). A certificate that skips a window while the
 server is stopped gets one warning, for the most urgent window it reached. A certificate issued
-already inside a window (a short-lived certificate) is announced only when it enters a later
-window, so that short-lived certificates do not flood the subscribers; the very first scan of a
+or imported since the previous scan is announced at the next scan for the window it is already
+in, so even one issued with less than a day left is warned about once; the very first scan of a
 server announces every certificate in a window. Already expired certificates are not announced:
 list them with the discovery endpoint.
 

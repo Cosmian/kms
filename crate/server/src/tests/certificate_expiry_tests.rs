@@ -26,6 +26,7 @@ use crate::{
             ExpiryWarning, list_certificates, scan_certificate_expiry,
         },
     },
+    error::KmsError,
     middlewares::UserId,
     result::KResult,
     tests::{
@@ -51,10 +52,22 @@ pub(crate) async fn certify_valid_days(
     cn: &str,
     days: i32,
 ) -> KResult<String> {
+    certify_deactivated_at(kms, owner, cn, days, None).await
+}
+
+/// A self-signed certificate valid `days` days, with a Deactivation Date.
+async fn certify_deactivated_at(
+    kms: &Arc<KMS>,
+    owner: &UserId,
+    cn: &str,
+    days: i32,
+    deactivation_date: Option<OffsetDateTime>,
+) -> KResult<String> {
     let mut attributes = Attributes {
         cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
         cryptographic_length: Some(2048),
         activation_date: Some(OffsetDateTime::now_utc()),
+        deactivation_date,
         certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
             &format!("C=FR, O=KMS Test, CN={cn}"),
         )?)),
@@ -162,6 +175,44 @@ async fn revoked_certificates_and_disabled_events_give_no_warning() -> KResult<(
     assert_eq!(
         thresholds(&scan_certificate_expiry(&kms, OffsetDateTime::now_utc()).await?),
         Vec::<u32>::new()
+    );
+    Ok(())
+}
+
+/// A certificate past its Deactivation Date gives no warning, though its stored state still
+/// says Active because nothing has read it since (lazy transition, as in Locate).
+#[tokio::test]
+async fn a_certificate_past_its_deactivation_date_gives_no_warning() -> KResult<()> {
+    let kms = test_kms_with_config(events_enabled_config()).await?;
+    let owner = UserId::from("expiry_owner");
+    let soon = OffsetDateTime::now_utc() + Duration::seconds(2);
+    certify_deactivated_at(&kms, &owner, "deactivating", 10, Some(soon)).await?;
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert_eq!(
+        thresholds(&scan_certificate_expiry(&kms, OffsetDateTime::now_utc()).await?),
+        Vec::<u32>::new()
+    );
+    Ok(())
+}
+
+/// A certificate created since the previous scan is warned about at the next scan, even when the
+/// previous scan time was already inside its window: with no later window it would otherwise
+/// expire without any warning.
+#[tokio::test]
+async fn a_certificate_created_since_the_previous_scan_is_warned_about() -> KResult<()> {
+    let mut conf = events_enabled_config();
+    conf.events.events_certificate_expiry_warning_days = vec![30];
+    let kms = test_kms_with_config(conf).await?;
+    let now = OffsetDateTime::now_utc();
+    // the previous scan, an hour ago, before the certificate existed
+    assert_eq!(
+        thresholds(&scan_certificate_expiry(&kms, now - Duration::hours(1)).await?),
+        Vec::<u32>::new()
+    );
+    certify_valid_days(&kms, &UserId::from("expiry_owner"), "late-comer", 10).await?;
+    assert_eq!(
+        thresholds(&scan_certificate_expiry(&kms, now).await?),
+        vec![30]
     );
     Ok(())
 }
@@ -274,9 +325,14 @@ async fn discovery_filters_and_pages() -> KResult<()> {
     for bad in [
         query(&|q| q.expiring_before = Some("tomorrow".to_owned())),
         query(&|q| q.page = Some(0)),
+        query(&|q| q.page_size = Some(0)),
         query(&|q| q.page_size = Some(1001)),
     ] {
-        list(&kms, &owner, &bad).await.unwrap_err();
+        let err = list(&kms, &owner, &bad).await.unwrap_err();
+        assert!(
+            matches!(err, KmsError::InvalidRequest(_)),
+            "{bad:?}: {err:?}"
+        );
     }
     Ok(())
 }

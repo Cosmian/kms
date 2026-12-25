@@ -29,7 +29,11 @@ use openssl::{
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
-    core::{KMS, operations::locate},
+    core::{
+        KMS,
+        operations::{locate, locate::MAX_LOCATE_ITEMS},
+        retrieve_object_utils::lifecycle_transition,
+    },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -37,9 +41,6 @@ use crate::{
 
 /// Server parameter holding the time (RFC 3339) of the last expiry scan.
 const LAST_SCAN_PARAM: &str = "certificate_expiry_last_scan";
-
-/// Certificates fetched per `Locate` page during a discovery.
-const LOCATE_PAGE: i32 = 1000;
 
 /// A warning to publish: `uid` entered the `threshold_days` window.
 #[derive(Debug, PartialEq, Eq)]
@@ -126,14 +127,18 @@ fn window(not_after: OffsetDateTime, at: OffsetDateTime, thresholds: &[u32]) -> 
 
 /// The threshold to warn about at `now`, or `None` when the certificate is not in a window or
 /// was already in the same window at `previous` (the time of the previous scan; `None` on the
-/// first scan, which warns about every certificate already in a window).
+/// first scan, which warns about every certificate already in a window). A certificate
+/// `created` since the previous scan was in no window then, so it is warned about at once:
+/// otherwise one created inside the smallest window would expire without any warning.
 fn threshold_to_warn(
     not_after: OffsetDateTime,
     now: OffsetDateTime,
     previous: Option<OffsetDateTime>,
+    created: Option<OffsetDateTime>,
     thresholds: &[u32],
 ) -> Option<u32> {
     let current = window(not_after, now, thresholds)?;
+    let previous = previous.filter(|p| created.is_none_or(|c| c <= *p));
     (previous.and_then(|p| window(not_after, p, thresholds)) != Some(current)).then_some(current)
 }
 
@@ -165,7 +170,14 @@ pub(crate) async fn scan_certificate_expiry(
         .find_all(Some(&search), None, kms.vendor_id())
         .await?;
     let mut warnings = Vec::new();
-    for (uid, state, _) in candidates {
+    for (uid, state, attributes) in candidates {
+        // Like Locate: the stored state lags behind a passed Activation / Deactivation Date.
+        let state = lifecycle_transition(
+            state,
+            attributes.activation_date,
+            attributes.deactivation_date,
+        )?
+        .unwrap_or(state);
         if !matches!(state, State::Active | State::PreActive) {
             continue;
         }
@@ -173,9 +185,13 @@ pub(crate) async fn scan_certificate_expiry(
             debug!("[certificate-expiry] skipping '{uid}': not a parsable X.509 certificate");
             continue;
         };
-        if let Some(threshold_days) =
-            threshold_to_warn(described.not_after, now, previous, thresholds)
-        {
+        if let Some(threshold_days) = threshold_to_warn(
+            described.not_after,
+            now,
+            previous,
+            attributes.initial_date,
+            thresholds,
+        ) {
             warnings.push(ExpiryWarning {
                 certificate: described.entry,
                 threshold_days,
@@ -271,7 +287,7 @@ pub(crate) async fn list_certificates(
                     object_type: Some(ObjectType::Certificate),
                     ..Attributes::default()
                 },
-                maximum_items: Some(LOCATE_PAGE),
+                maximum_items: Some(MAX_LOCATE_ITEMS),
                 offset_items: Some(offset),
                 ..Locate::default()
             },
@@ -299,10 +315,11 @@ pub(crate) async fn list_certificates(
             }
             found.push(described);
         }
-        if fetched < usize::try_from(LOCATE_PAGE)? {
+        // Locate never returns more than its cap: a shorter page is the last one
+        if fetched < usize::try_from(MAX_LOCATE_ITEMS)? {
             break;
         }
-        offset = offset.saturating_add(LOCATE_PAGE);
+        offset = offset.saturating_add(MAX_LOCATE_ITEMS);
     }
     found.sort_by(|a, b| {
         a.not_after
@@ -359,7 +376,8 @@ mod tests {
         // a daily scan from 40 days before expiry until expiry
         for day in 0..=40 {
             let now = not_after - time::Duration::days(40 - day);
-            if let Some(threshold) = threshold_to_warn(not_after, now, previous, &THRESHOLDS) {
+            if let Some(threshold) = threshold_to_warn(not_after, now, previous, None, &THRESHOLDS)
+            {
                 fired.push(threshold);
             }
             previous = Some(now);
@@ -377,6 +395,7 @@ mod tests {
                 not_after,
                 datetime!(2030-01-29 00:00 UTC),
                 Some(datetime!(2029-12-22 00:00 UTC)),
+                None,
                 &THRESHOLDS
             ),
             Some(7)
@@ -386,6 +405,7 @@ mod tests {
             threshold_to_warn(
                 not_after,
                 datetime!(2030-01-29 00:00 UTC),
+                None,
                 None,
                 &THRESHOLDS
             ),
@@ -397,6 +417,7 @@ mod tests {
                 not_after,
                 datetime!(2030-01-29 12:00 UTC),
                 Some(datetime!(2030-01-29 00:00 UTC)),
+                Some(datetime!(2030-01-28 00:00 UTC)),
                 &THRESHOLDS
             ),
             None
@@ -406,8 +427,31 @@ mod tests {
                 not_after,
                 datetime!(2029-06-01 00:00 UTC),
                 None,
+                None,
                 &THRESHOLDS
             ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_certificate_created_since_the_previous_scan_is_warned_at_once() {
+        let not_after = datetime!(2030-01-31 00:00 UTC);
+        let (previous, now) = (
+            datetime!(2030-01-30 04:00 UTC),
+            datetime!(2030-01-30 10:00 UTC),
+        );
+        // created at 06:00 with 18 hours left: the previous scan time is in the same (and
+        // smallest) window, yet the certificate did not exist then
+        let created = Some(datetime!(2030-01-30 06:00 UTC));
+        assert_eq!(
+            threshold_to_warn(not_after, now, Some(previous), created, &THRESHOLDS),
+            Some(1)
+        );
+        // created before the previous scan: already warned about then
+        let created = Some(datetime!(2030-01-30 03:00 UTC));
+        assert_eq!(
+            threshold_to_warn(not_after, now, Some(previous), created, &THRESHOLDS),
             None
         );
     }
