@@ -37,23 +37,30 @@ const CertificateExpiryForm: React.FC = () => {
     const [page, setPage] = useState<CertificatePage>({ total: 0, certificates: [] });
     const [current, setCurrent] = useState(1);
     const [pageSize, setPageSize] = useState(50);
+    // filters of the last search: paging must not pick up edited, unsubmitted form fields
+    const [filters, setFilters] = useState(new URLSearchParams());
     const { t } = useTranslation("actions");
 
-    const load = async (requested: number, size: number) => {
-        const values = form.getFieldsValue();
-        const query = new URLSearchParams({
-            expiring_before: new Date(Date.now() + (values.days ?? 30) * DAY_MS).toISOString(),
-            page: String(requested),
-            page_size: String(size),
-        });
-        if (values.issuer) query.set("issuer", values.issuer);
-        if (values.subject_contains) query.set("subject_contains", values.subject_contains);
+    const load = async (searched: URLSearchParams, requested: number, size: number) => {
+        const query = new URLSearchParams(searched);
+        query.set("page", String(requested));
+        query.set("page_size", String(size));
         await execute(async () => {
             setPage(await getNoTTLVRequest(`/certificates?${query.toString()}`, serverUrl));
+            setFilters(searched);
             setCurrent(requested);
             setPageSize(size);
             return undefined;
         });
+    };
+
+    const search = (values: FormData) => {
+        const searched = new URLSearchParams({
+            expiring_before: new Date(Date.now() + (values.days ?? 30) * DAY_MS).toISOString(),
+        });
+        if (values.issuer) searched.set("issuer", values.issuer);
+        if (values.subject_contains) searched.set("subject_contains", values.subject_contains);
+        return load(searched, 1, pageSize);
     };
 
     return (
@@ -64,7 +71,7 @@ const CertificateExpiryForm: React.FC = () => {
             </div>
 
             <Card title={t("certificateExpiry.filters")} className="mb-4">
-                <Form form={form} layout="vertical" initialValues={{ days: 30 }} onFinish={() => load(1, pageSize)}>
+                <Form form={form} layout="vertical" initialValues={{ days: 30 }} onFinish={search}>
                     <Form.Item name="days" label={t("certificateExpiry.days")} help={t("certificateExpiry.daysHelp")}>
                         <InputNumber min={1} max={3650} data-testid="expiry-days" />
                     </Form.Item>
@@ -92,7 +99,7 @@ const CertificateExpiryForm: React.FC = () => {
                         current,
                         pageSize,
                         showSizeChanger: true,
-                        onChange: (current, size) => load(current, size),
+                        onChange: (current, size) => load(filters, current, size),
                     }}
                     columns={[
                         { title: t("certificateExpiry.colUid"), dataIndex: "uid" },
