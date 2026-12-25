@@ -452,6 +452,8 @@ rustPlatform.buildRustPackage rec {
           export OPENSSL_INCLUDE_DIR="${ossl}/include"
           export OPENSSL_CONF="${ossl}/ssl/openssl.cnf"
           export OPENSSL_MODULES="${ossl}/lib/ossl-modules"
+          # The CMC, CMS and TSA tests run the `openssl` command.
+          export PATH="${ossl}/bin:$PATH"
         ''
       )
       + ''

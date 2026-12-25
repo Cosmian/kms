@@ -16,6 +16,8 @@
 # export a wrapped private key in a requested format, so those Get/Export operations are recorded as SKIP.
 # --legacy-nested-wrap (verify) skips the decrypt check of keys wrapped by a user key on a server configured with a
 # key encryption key: releases before 5.29.0 cannot unwrap them after a restart (Incompatible_Cryptographic_Usage_Mask).
+# --migrated-state (populate) re-keys old keys; their user tags move to the replacement, so their UIDs are listed in
+# the old state's rekeyed.txt and verify accepts that they left the Locate result once they lost the tag.
 set -euo pipefail
 
 MISE_CONFIG_ROOT="${MISE_CONFIG_ROOT:-$(git rev-parse --show-toplevel)}"
@@ -428,11 +430,15 @@ migrated_usage() {
   na() { printf '%s\tN/A\n' "$1" >>"${STATE}/ops.tsv"; }
   if has_old upg_aes; then
     op "Migrated:ReKey:sym" owner_ckms sym keys re-key --key-id "${old_p}_upg_aes" &&
+      echo "${old_p}_upg_aes" >>"${MIGRATED}/rekeyed.txt" &&
       local nk && nk="$(jf unique_identifier)" &&
       op "Migrated:Encrypt" owner_ckms sym encrypt --key-id "${nk}" --output-file "${STATE}/mig.enc" "${STATE}/plain.txt" &&
       op "Migrated:Decrypt" owner_ckms sym decrypt --key-id "${nk}" --output-file "${STATE}/mig.dec" "${STATE}/mig.enc" || true
   else na "Migrated:ReKey:sym"; fi
-  if has_old upg_rsa; then op "Migrated:ReKey:rsa" owner_ckms rsa keys re-key --key-id "${old_p}_upg_rsa" || true; else na "Migrated:ReKey:rsa"; fi
+  if has_old upg_rsa; then
+    op "Migrated:ReKey:rsa" owner_ckms rsa keys re-key --key-id "${old_p}_upg_rsa" &&
+      printf '%s\n' "${old_p}_upg_rsa" "$(sed -n 's/^upg_rsa_PUB=//p' "${MIGRATED}/ids.env")" >>"${MIGRATED}/rekeyed.txt" || true
+  else na "Migrated:ReKey:rsa"; fi
   local pre
   pre="$(sed -n 's/^PREACTIVE_UID=//p' "${MIGRATED}/ids.env" | head -n1)"
   if [ -n "${pre}" ]; then op "Migrated:Activate" owner_ckms secret-data activate --key-id "${pre}" || true; else na "Migrated:Activate"; fi
@@ -506,6 +512,8 @@ verify() {
         for m in $(comm -23 <(comm -23 <(sort "${STATE}/${b}") <(printf '%s\n' "${absent}")) <(printf '%s\n' "${cur}")); do
           [ "$(state_of "${m}" 2>/dev/null || true)" = Destroyed ] && continue
           { [ "${LEGACY_STATE}" = 1 ] || [ "${LEGACY_LOCATE}" = 1 ]; } && ! has_tag "${m}" "${a}" && continue
+          # ReKey moves the user tags to the replacement key (#1749)
+          grep -qx "${m}" "${STATE}/rekeyed.txt" 2>/dev/null && ! has_tag "${m}" "${a}" && continue
           actual+="${m} "
         done
         [ -z "${actual}" ] || fail locate "${a}" "all located objects" "missing ${actual}"
