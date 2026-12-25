@@ -28,7 +28,7 @@ use actix_web::{
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use cosmian_kms_interfaces::UserId;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::BlockCipherMode,
+    kmip_0::kmip_types::{BlockCipherMode, State},
     kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_objects::ObjectType,
@@ -45,7 +45,7 @@ use super::{
     error::{SpireApiError, SpireResult},
     transit::{
         TRANSIT_SYSTEM_TAG, TransitKeyInfo, TransitKeyInfoWrapper, TransitKeyVersionEntry,
-        transit_system_tag_name, transit_tag_name,
+        is_destroyed, transit_system_tag_name, transit_tag_name,
     },
 };
 use crate::{core::KMS, error::KmsError};
@@ -70,6 +70,9 @@ pub(crate) struct SymmetricKeyVersion {
     pub version: u32,
     pub uid: String,
     pub attributes: Attributes,
+    /// Other live protected keys claiming this version (concurrent rotations); decryption
+    /// tries them after `uid` so data encrypted with any of them stays readable.
+    pub alternates: Vec<String>,
 }
 
 // ── Request / Response types ──────────────────────────────────────────────────
@@ -230,8 +233,9 @@ fn aes_gcm_parameters() -> CryptographicParameters {
 /// pre-existing version stays pinned to its original UID across rotations. Version numbers
 /// are read from the authoritative DB tag index (never `attributes.vendor_attributes`). Protected
 /// version tags take precedence over legacy-only collisions. Several protected keys claiming one
-/// version (concurrent rotations) resolve to the lowest UID; several legacy-only keys claiming
-/// one version fail closed as ambiguous because the legacy tags are user-editable.
+/// version (concurrent rotations) resolve to a live key before a destroyed one, then to the lowest
+/// UID, the other live ones becoming `alternates`; several legacy-only keys claiming one version
+/// fail closed as ambiguous because the legacy tags are user-editable.
 pub(crate) async fn find_owned_symmetric_versions(
     kms: &KMS,
     user: &UserId,
@@ -240,7 +244,7 @@ pub(crate) async fn find_owned_symmetric_versions(
     let system_name_tag = transit_system_tag_name(name);
     let legacy_name_tag = transit_tag_name(name);
 
-    let mut candidates: HashMap<String, Attributes> = HashMap::new();
+    let mut candidates: HashMap<String, (State, Attributes)> = HashMap::new();
     for tag in [&system_name_tag, &legacy_name_tag] {
         let mut filter = Attributes {
             object_type: Some(ObjectType::SymmetricKey),
@@ -256,16 +260,16 @@ pub(crate) async fn find_owned_symmetric_versions(
             .find(Some(&filter), None, user, true, kms.vendor_id())
             .await
             .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
-        for (uid, _state, attributes) in results {
-            candidates.entry(uid).or_insert(attributes);
+        for (uid, state, attributes) in results {
+            candidates.entry(uid).or_insert((state, attributes));
         }
     }
 
-    // Track `(is_protected, SymmetricKeyVersion)` per version number so protected
+    // Track `(is_protected, is_destroyed, SymmetricKeyVersion)` per version number so protected
     // versions win over legacy-only collisions while legacy duplicates fail closed.
-    let mut by_version: HashMap<u32, (bool, SymmetricKeyVersion)> = HashMap::new();
+    let mut by_version: HashMap<u32, (bool, bool, SymmetricKeyVersion)> = HashMap::new();
     let mut legacy_collisions: Vec<u32> = Vec::new();
-    for (uid, attributes) in candidates {
+    for (uid, (state, attributes)) in candidates {
         let tags = kms
             .database
             .retrieve_tags(&uid)
@@ -289,39 +293,48 @@ pub(crate) async fn find_owned_symmetric_versions(
             continue;
         };
 
+        let destroyed = is_destroyed(state);
         let entry = SymmetricKeyVersion {
             version,
             uid,
             attributes,
+            alternates: Vec::new(),
         };
-        match by_version.get(&version) {
+        match by_version.get_mut(&version) {
             None => {
-                by_version.insert(version, (is_protected, entry));
+                by_version.insert(version, (is_protected, destroyed, entry));
             }
-            Some((existing_protected, _)) if is_protected && !existing_protected => {
-                by_version.insert(version, (true, entry));
-            }
-            Some((existing_protected, _)) if !is_protected && *existing_protected => {}
-            Some((_, existing)) if is_protected => {
-                if entry.uid < existing.uid {
-                    by_version.insert(version, (true, entry));
+            Some(slot) if is_protected && !slot.0 => *slot = (true, destroyed, entry),
+            Some(slot) if !is_protected && slot.0 => {}
+            Some(slot) if is_protected => {
+                if (destroyed, &entry.uid) < (slot.1, &slot.2.uid) {
+                    let (_, previous_destroyed, previous) =
+                        std::mem::replace(slot, (true, destroyed, entry));
+                    slot.2.alternates = previous.alternates;
+                    if !previous_destroyed {
+                        slot.2.alternates.push(previous.uid);
+                    }
+                } else if !destroyed {
+                    slot.2.alternates.push(entry.uid);
                 }
             }
             Some(_) => legacy_collisions.push(version),
         }
     }
     // Decided after the scan: a protected key of the version wins whatever the iteration order.
-    if let Some(version) = legacy_collisions
-        .into_iter()
-        .find(|v| by_version.get(v).is_some_and(|(protected, _)| !protected))
-    {
+    if let Some(version) = legacy_collisions.into_iter().find(|v| {
+        by_version
+            .get(v)
+            .is_some_and(|(protected, _, _)| !protected)
+    }) {
         return Err(SpireApiError::InternalError(format!(
             "ambiguous transit key '{name}': multiple owned legacy symmetric keys match version \
              {version}"
         )));
     }
 
-    let mut versions: Vec<SymmetricKeyVersion> = by_version.into_values().map(|(_, v)| v).collect();
+    let mut versions: Vec<SymmetricKeyVersion> =
+        by_version.into_values().map(|(_, _, v)| v).collect();
     versions.sort_by_key(|v| v.version);
     Ok(versions)
 }
@@ -560,21 +573,34 @@ async fn decrypt_impl(
         .find(|v| v.version == parsed.version)
         .ok_or_else(|| decrypt_failed(&format!("unknown key version {}", parsed.version)))?;
 
-    let resp = kms
-        .decrypt(
-            Decrypt {
-                unique_identifier: Some(UniqueIdentifier::TextString(key.uid.clone())),
-                cryptographic_parameters: Some(aes_gcm_parameters()),
-                data: Some(parsed.ciphertext),
-                i_v_counter_nonce: Some(parsed.nonce.into()),
-                authenticated_encryption_additional_data: associated_data.map(Into::into),
-                authenticated_encryption_tag: Some(parsed.tag.into()),
-                ..Default::default()
-            },
-            &user,
-        )
-        .await
-        .map_err(decrypt_error)?;
+    let request = Decrypt {
+        unique_identifier: Some(UniqueIdentifier::TextString(key.uid.clone())),
+        cryptographic_parameters: Some(aes_gcm_parameters()),
+        data: Some(parsed.ciphertext),
+        i_v_counter_nonce: Some(parsed.nonce.into()),
+        authenticated_encryption_additional_data: associated_data.map(Into::into),
+        authenticated_encryption_tag: Some(parsed.tag.into()),
+        ..Default::default()
+    };
+    // Copy the request only when a concurrent rotation left alternate keys for this version.
+    let retry = (!key.alternates.is_empty()).then(|| request.clone());
+    let mut result = kms.decrypt(request, &user).await;
+    if let Some(retry) = retry {
+        for uid in &key.alternates {
+            if result.is_ok() {
+                break;
+            }
+            let attempt = Decrypt {
+                unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                ..retry.clone()
+            };
+            // Keep the first key's error: every alternate failing is the same AEAD failure.
+            if let Ok(resp) = kms.decrypt(attempt, &user).await {
+                result = Ok(resp);
+            }
+        }
+    }
+    let resp = result.map_err(decrypt_error)?;
 
     let plaintext = require_kms_response_data(resp.data, "Decrypt")?;
     Ok(Json(DecryptTransitResponse {
@@ -1310,6 +1336,98 @@ mod tests {
                 .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
             assert_eq!(Some(&resolved[2].uid), v3_uids.iter().min());
         }
+
+        // Data encrypted with the protected v3 that lost the tie-break still decrypts.
+        let mut v3_sorted: Vec<&String> = v3_uids.iter().collect();
+        v3_sorted.sort();
+        let (lowest_v3, highest_v3) = (v3_sorted[0].clone(), v3_sorted[1].clone());
+        let enc = kms
+            .encrypt(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::Encrypt {
+                    unique_identifier: Some(
+                        cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier::TextString(highest_v3.clone()),
+                    ),
+                    cryptographic_parameters: Some(super::aes_gcm_parameters()),
+                    data: Some(b"seal-v3-loser".to_vec().into()),
+                    ..Default::default()
+                },
+                &user,
+            )
+            .await?;
+        let ct_loser = format_ciphertext(
+            3,
+            &enc.i_v_counter_nonce.expect("nonce"),
+            &enc.data.expect("ciphertext"),
+            &enc.authenticated_encryption_tag.expect("tag"),
+        );
+        let (dl, decl) = decrypt(
+            &kms,
+            "vault-unseal",
+            "unseal",
+            json!({"ciphertext": ct_loser}),
+        )
+        .await;
+        assert_eq!(dl, 200, "{decl}");
+        assert_eq!(decl["data"]["plaintext"], b64(b"seal-v3-loser"));
+
+        // A destroyed (not removed) lowest v3 ranks after the live one: encrypt and decrypt
+        // still work through the live v3.
+        {
+            use cosmian_kms_server_database::reexport::cosmian_kmip::{
+                kmip_0::kmip_types::{RevocationReason, RevocationReasonCode},
+                kmip_2_1::{
+                    kmip_operations::{Destroy, Revoke},
+                    kmip_types::UniqueIdentifier,
+                },
+            };
+            drop(
+                kms.revoke(
+                    Revoke {
+                        unique_identifier: Some(UniqueIdentifier::TextString(lowest_v3.clone())),
+                        revocation_reason: RevocationReason {
+                            revocation_reason_code: RevocationReasonCode::CessationOfOperation,
+                            revocation_message: None,
+                        },
+                        compromise_occurrence_date: None,
+                        cascade: true,
+                    },
+                    &user,
+                )
+                .await,
+            );
+            kms.destroy(
+                Destroy {
+                    unique_identifier: Some(UniqueIdentifier::TextString(lowest_v3)),
+                    remove: false,
+                    cascade: true,
+                    ..Default::default()
+                },
+                &user,
+            )
+            .await?;
+        }
+        let ranked = find_owned_symmetric_versions(&kms, &user, "unseal")
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+        assert_eq!(ranked[2].uid, highest_v3);
+        assert_eq!(ranked[2].alternates, Vec::<String>::new());
+        let (sl, enc_live) = encrypt(
+            &kms,
+            "vault-unseal",
+            "unseal",
+            json!({"plaintext": b64(b"seal-v3-live")}),
+        )
+        .await;
+        assert_eq!(sl, 200, "{enc_live}");
+        let (dlive, dec_live) = decrypt(
+            &kms,
+            "vault-unseal",
+            "unseal",
+            json!({"ciphertext": ciphertext(&enc_live)}),
+        )
+        .await;
+        assert_eq!(dlive, 200, "{dec_live}");
+        assert_eq!(dec_live["data"]["plaintext"], b64(b"seal-v3-live"));
 
         // Two legacy-only keys claiming version 1 fail closed as ambiguous.
         kms.create(seed_legacy(1)?, &user).await?;

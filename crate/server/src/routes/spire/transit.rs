@@ -365,8 +365,9 @@ fn transit_key_filter_for_tag(
 /// Ownership is required (`user_must_be_owner = true`): a key another user tagged and shared
 /// with `*` (or with this identity) must never be selected. Protected `_vault_transit:<name>`
 /// matches take precedence over legacy `vault_transit:<name>` keys. Several protected matches
-/// (concurrent creates of one name) resolve to the lowest UID, as KMS 5.31.0 did; several legacy
-/// matches are refused as ambiguous because the legacy tag is user-editable.
+/// (concurrent creates of one name) resolve to a live key before a destroyed one, then to the
+/// lowest UID; several legacy matches are refused as ambiguous because the legacy tag is
+/// user-editable.
 pub(crate) async fn find_owned_transit_key(
     kms: &KMS,
     user: &UserId,
@@ -380,7 +381,10 @@ pub(crate) async fn find_owned_transit_key(
         .find(Some(&system_filter), None, user, true, kms.vendor_id())
         .await
         .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
-    if let Some((uid, _state, attrs)) = system_results.into_iter().min_by(|a, b| a.0.cmp(&b.0)) {
+    if let Some((uid, _state, attrs)) = system_results
+        .into_iter()
+        .min_by(|a, b| (is_destroyed(a.1), &a.0).cmp(&(is_destroyed(b.1), &b.0)))
+    {
         return Ok(Some((uid, attrs)));
     }
 
@@ -809,6 +813,12 @@ pub(crate) async fn list_transit_keys(
     }))
 }
 
+/// `true` for a key destroyed without `remove` (a tombstone): it can no longer be used, so
+/// transit lookups rank it after every live duplicate.
+pub(crate) const fn is_destroyed(state: State) -> bool {
+    matches!(state, State::Destroyed | State::Destroyed_Compromised)
+}
+
 /// `DELETE /keys/{name}` — delete a transit key.
 ///
 /// Destroys every private or symmetric key **owned by** the caller and tagged
@@ -834,9 +844,11 @@ pub(crate) async fn delete_transit_key(
                 .await
                 .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
             // A tombstone (Destroy without `remove`) cannot be destroyed again.
-            uids.extend(found.into_iter().filter_map(|(uid, state, _attrs)| {
-                (!matches!(state, State::Destroyed | State::Destroyed_Compromised)).then_some(uid)
-            }));
+            uids.extend(
+                found
+                    .into_iter()
+                    .filter_map(|(uid, state, _attrs)| (!is_destroyed(state)).then_some(uid)),
+            );
         }
     }
     if uids.is_empty() {
@@ -1409,6 +1421,36 @@ mod tests {
         Ok(())
     }
 
+    /// Revoke then destroy without `remove`, leaving a tombstone that keeps its tags.
+    async fn tombstone(kms: &KMS, user: &UserId, uid: super::UniqueIdentifier) -> KResult<()> {
+        drop(
+            kms.revoke(
+                super::Revoke {
+                    unique_identifier: Some(uid.clone()),
+                    revocation_reason: super::RevocationReason {
+                        revocation_reason_code: super::RevocationReasonCode::CessationOfOperation,
+                        revocation_message: None,
+                    },
+                    compromise_occurrence_date: None,
+                    cascade: true,
+                },
+                user,
+            )
+            .await,
+        );
+        kms.destroy(
+            super::Destroy {
+                unique_identifier: Some(uid),
+                remove: false,
+                cascade: true,
+                ..Default::default()
+            },
+            user,
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Step 2 (#1544): asymmetric transit creation dual-writes `_vault_transit*` + legacy
     /// `vault_transit:<name>`, handlers keep working when the mutable legacy tag is removed,
     /// and legacy asymmetric keys (KMS 5.31.0 or earlier) preserve UID/public key and verify
@@ -1654,31 +1696,7 @@ mod tests {
             .create_key_pair(transit_create_req_for("tomb")?, &user)
             .await?
             .private_key_unique_identifier;
-        drop(
-            kms.revoke(
-                super::Revoke {
-                    unique_identifier: Some(tomb.clone()),
-                    revocation_reason: super::RevocationReason {
-                        revocation_reason_code: super::RevocationReasonCode::CessationOfOperation,
-                        revocation_message: None,
-                    },
-                    compromise_occurrence_date: None,
-                    cascade: true,
-                },
-                &user,
-            )
-            .await,
-        );
-        kms.destroy(
-            super::Destroy {
-                unique_identifier: Some(tomb),
-                remove: false,
-                cascade: true,
-                ..Default::default()
-            },
-            &user,
-        )
-        .await?;
+        tombstone(&kms, &user, tomb).await?;
         let live = kms
             .create_key_pair(transit_create_req_for("tomb")?, &user)
             .await?
@@ -1726,6 +1744,32 @@ mod tests {
                 .await?
                 .is_some()
         );
+
+        // 7. Among protected duplicates a live key wins over a lower-UID tombstone.
+        let mut ranked = Vec::new();
+        for _ in 0..2 {
+            ranked.push(
+                kms.create_key_pair_with_system_tags(
+                    transit_create_req_for("ranked")?,
+                    &user,
+                    &[
+                        super::TRANSIT_SYSTEM_TAG,
+                        super::transit_system_tag_name("ranked").as_str(),
+                    ],
+                )
+                .await?
+                .private_key_unique_identifier,
+            );
+        }
+        ranked.sort_by_key(ToString::to_string);
+        let [lowest, highest] = <[_; 2]>::try_from(ranked)
+            .map_err(|_e| crate::error::KmsError::ServerError("two keys".to_owned()))?;
+        tombstone(&kms, &user, lowest).await?;
+        let (resolved, _) = super::find_owned_transit_key(&kms, &user, "ranked")
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?
+            .expect("the live duplicate resolves");
+        assert_eq!(resolved, highest.to_string());
         Ok(())
     }
 }
