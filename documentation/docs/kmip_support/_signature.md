@@ -39,7 +39,11 @@ or 64 bytes: SHA-1, SHA-224, SHA-256, SHA-384, SHA-512), else SHA-256. A `Hashin
 differs from the `Digested Data` length returns `Bad_Cryptographic_Parameters`. A hash the server cannot sign with
 returns `Unsupported_Cryptographic_Parameters` (ECDSA accepts SHA-256, SHA-384 and SHA-512; FIPS builds refuse SHA-1
 RSA signatures). RSASSA-PSS uses the `Mask Generator Hashing Algorithm` (default: the signature hash) and the
-`Salt Length` (default: the digest length).
+`Salt Length`. Sign, and Signature Verify of `Digested Data`, default the `Salt Length` to the digest length.
+Signature Verify of `Data` checks exactly the `Salt Length` set by the request (else stored on the key); without
+one, it accepts any salt length (recovered from the signature). In non-FIPS builds, an RSASSA-PSS signature that
+fails verification is checked again with MGF1 over SHA-1 (the KMIP default) only when neither the request nor the
+key sets a `Mask Generator Hashing Algorithm`.
 
 When the request sets none of `Digital Signature Algorithm`, `Padding Method` and `Hashing Algorithm`, the key's
 stored Cryptographic Parameters supply them; when the request sets any of them, none of the three stored values is

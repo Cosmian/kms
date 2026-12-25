@@ -159,13 +159,13 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 | Affected   | from 5.27.0 before 5.32.0 |
 | Fixed in   | 5.32.0 |
 | Found by   | Multi-region field test, December 2026 |
-| References | [#1760](https://github.com/Cosmian/kms/issues/1760), [Branch changelog](CHANGELOG/fix_crl-number-decrease-multi-node-1760.md) |
+| References | [#1760](https://github.com/Cosmian/kms/issues/1760), [#1801](https://github.com/Cosmian/kms/issues/1801), [Branch changelog](CHANGELOG/fix_crl-number-decrease-multi-node-1760.md), [Branch changelog](CHANGELOG/fix_make-upsert-crl-conditional-1801.md) |
 
-**Summary:** Each KMS node numbered its CRLs from a counter seeded once at startup and never re-read the highest CRL Number stored in the database. When several KMS instances shared a database (a cluster since 5.27.0, or the old and new leader region of a multi-region deployment since 5.30.0), a node started earlier issued CRL Numbers lower than the ones another node had already published for the same issuer, contrary to RFC 5280 §5.2.3.
+**Summary:** Each KMS node numbered its CRLs from a counter seeded once at startup and never re-read the highest CRL Number stored in the database. When several KMS instances shared a database (a cluster since 5.27.0, or the old and new leader region of a multi-region deployment since 5.30.0), a node started earlier issued CRL Numbers lower than the ones another node had already published for the same issuer, contrary to RFC 5280 §5.2.3. In addition, every CRL generation replaced the stored CRL unconditionally, so of two concurrent generations the one with the lower CRL Number could overwrite the higher one.
 
 **Impact:** Relying parties use the CRL Number to decide which CRL supersedes another. A newer CRL carrying a lower number could be treated as older and ignored, so the revocations it added could be missed until the higher-numbered CRL expired.
 
-**Mitigation:** Upgrade to 5.32.0: each CRL Number is now at least the highest CRL Number stored in the database plus one. Until then, generate CRLs from a single node, and after a leader change restart the KMS of the new leader once the `crls` table has replicated, before it generates CRLs.
+**Mitigation:** Upgrade to 5.32.0: each CRL Number is now at least the highest CRL Number stored in the database plus one, and the stored CRL is replaced only by one with a higher CRL Number. Until then, generate CRLs from a single node, and after a leader change restart the KMS of the new leader once the `crls` table has replicated, before it generates CRLs.
 
 ---
 
