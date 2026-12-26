@@ -187,9 +187,11 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
         Some(readable_grants(kms, user).await?)
     };
     let (hsm_admin_prefixes, hsm_granted_uids) = if let Some(readable) = &readable {
-        let prefixes = hsm_admin_prefixes(kms, user);
+        // one snapshot: a reload in between must not make a partial admin look like a full one
+        let instances = &kms.hsm_runtime().instances;
+        let prefixes = hsm_admin_prefixes(instances, user);
         // Every instance administered (vacuously so without HSM): no restriction.
-        let granted = (prefixes.len() != kms.params.hsm_instances.len()).then(|| {
+        let granted = (prefixes.len() != instances.len()).then(|| {
             Arc::new(
                 readable
                     .iter()
@@ -242,7 +244,7 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
         rows.retain(|(uid, _, _)| !ObjectHandle::from(uid.as_str()).is_hsm());
         // An HSM store answers an ownership query from a non-admin with nothing: ask without
         // ownership, `hsm_granted_uids` and `hsm_admin_prefixes` restrict its keys.
-        if !kms.params.hsm_instances.is_empty() {
+        if !kms.hsm_runtime().instances.is_empty() {
             rows.extend(
                 kms.database
                     .find_in_hsm_stores_with_options(

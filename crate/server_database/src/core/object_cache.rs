@@ -170,6 +170,11 @@ impl ObjectCache {
     pub async fn invalidate(&self, uid: &str) {
         self.inner.invalidate(uid).await;
     }
+
+    /// Drop every entry.
+    pub fn clear_all(&self) {
+        self.inner.invalidate_all();
+    }
 }
 
 #[cfg(test)]

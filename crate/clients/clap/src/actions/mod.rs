@@ -15,6 +15,7 @@ pub mod elliptic_curves;
 pub mod fpe;
 pub mod google;
 pub mod hash;
+pub mod hsm_reload;
 pub mod inventory;
 pub mod kms_actions;
 pub mod kv;

@@ -31,14 +31,14 @@
 //! - Support for sensitive key material handling
 //! - Secure session management
 //! - Zero-copy cleanup for sensitive data using `Zeroizing`
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EcdhRewrap, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
     HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, InterfaceError, InterfaceResult, KeyMetadata,
     KeyType, KeyUsageFlags, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule,
-    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, Sp800108Derivation,
+    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, SlotReconfiguration, Sp800108Derivation,
 };
 use cosmian_logger::debug;
 use pkcs11_sys::{
@@ -181,6 +181,18 @@ impl<P: HsmProvider> BaseHsm<P> {
     {
         let slot = self.get_slot(slot_id)?;
         let permit = slot.acquire_session_permit().await?;
+        let (slot, permit) = if let Some(permit) = permit {
+            (slot, permit)
+        } else {
+            // a reconfiguration replaced the slot while this request waited
+            let slot = self.get_slot(slot_id)?;
+            let permit = slot.acquire_session_permit().await?.ok_or_else(|| {
+                InterfaceError::Default(format!(
+                    "slot {slot_id} was reconfigured twice during the request: retry it"
+                ))
+            })?;
+            (slot, permit)
+        };
         tokio::task::spawn_blocking(move || {
             let checked_out = if for_signature {
                 slot.checkout_session_for_signature()?
@@ -219,6 +231,15 @@ fn cached_signing_metadata(
 impl<P: HsmProvider> HSM for BaseHsm<P> {
     async fn get_available_slot_list(&self) -> InterfaceResult<Vec<usize>> {
         Ok(self.get_available_slot_list()?)
+    }
+
+    async fn reconfigure_slots(
+        &self,
+        slot_passwords: &HashMap<usize, Option<String>>,
+    ) -> InterfaceResult<SlotReconfiguration> {
+        Ok(SlotReconfiguration {
+            pin_not_verified: self.reconfigure_slots(slot_passwords).await?,
+        })
     }
 
     async fn check_slot(&self, slot_id: usize) -> InterfaceResult<()> {

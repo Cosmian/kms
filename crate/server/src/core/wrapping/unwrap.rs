@@ -495,8 +495,8 @@ async fn unwrap_using_crypto_oracle(
         }
     };
     if let Some(metrics) = &kms.metrics {
-        let model =
-            crate::core::uid_utils::hsm_model_from_prefix(&kms.params.hsm_instances, prefix);
+        let runtime = kms.hsm_runtime();
+        let model = crate::core::uid_utils::hsm_model_from_prefix(&runtime.instances, prefix);
         metrics.record_hsm_operation("Unwrap", model, outcome_label(&plaintext));
     }
     let plaintext = plaintext?;

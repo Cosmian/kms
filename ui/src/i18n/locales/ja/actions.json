@@ -1034,7 +1034,13 @@
         "accessibleNo": "いいえ（パスワードなし）",
         "noSlots": "スロットが設定されていません",
         "errorFetching": "HSM ステータスの取得中にエラーが発生しました: {{error}}",
-        "errorCard": "エラー"
+        "errorCard": "エラー",
+        "reload": "設定を再読み込み",
+        "reloadIntro": "設定の再読み込みは、サーバー設定ファイルの HSM 設定（PIN、スロット、HSM インスタンス、HSM 管理者）を再起動なしで適用します。その他の設定には再起動が必要です。",
+        "reloadUnchanged": "HSM 設定に変更はありません。",
+        "reloadDone": "HSM 設定を再読み込みしました。追加: {{added}}。削除: {{removed}}。変更: {{changed}}。",
+        "reloadPinNotVerified": "別のセッションがトークンにログインしたままのため、次のスロットの新しい PIN を確認できませんでした: {{slots}}。",
+        "reloadError": "HSM 設定は再読み込みされませんでした。以前の設定が引き続き有効です: {{error}}"
     },
     "serverHealth": {
         "title": "サーバーヘルス",

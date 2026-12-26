@@ -117,6 +117,29 @@ impl Database {
         map.insert(prefix.to_owned(), objects_store);
     }
 
+    /// Replace every HSM objects store (prefix `hsm` or `hsm::…`) by `stores`, under one write
+    /// lock: a request is routed either to the previous HSM stores or to the new ones.
+    ///
+    /// The object and unwrapped-key caches are emptied too, so that no object read from, or key
+    /// unwrapped by, a removed HSM keeps being served from memory.
+    pub async fn replace_hsm_object_stores(
+        &self,
+        stores: HashMap<String, Arc<dyn ObjectsStore + Sync + Send>>,
+    ) {
+        {
+            let mut map = self.objects.write().await;
+            map.retain(|prefix, _| prefix != "hsm" && !prefix.starts_with("hsm::"));
+            map.extend(stores);
+        }
+        self.clear_object_caches();
+    }
+
+    /// Empty the object and unwrapped-key caches (each unwrapped key is zeroized when dropped).
+    pub fn clear_object_caches(&self) {
+        self.object_cache.clear_all();
+        self.unwrapped_cache.clear_all();
+    }
+
     /// Unregister the default objects store or a store for the given prefix
     pub async fn unregister_object_store(&self, prefix: Option<&str>) {
         let mut map = self.objects.write().await;

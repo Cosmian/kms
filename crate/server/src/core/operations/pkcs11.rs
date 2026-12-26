@@ -62,7 +62,7 @@ pub(crate) async fn pkcs11(kms: &KMS, request: PKCS11, _user: &UserId) -> KResul
         .unwrap_or_else(|| b"PKCS11CV".to_vec());
 
     // Require HSM for all PKCS#11 operations
-    let hsm = kms.hsm.as_ref().ok_or_else(|| {
+    let hsm = kms.hsm_runtime().hsms.first().cloned().ok_or_else(|| {
         KmsError::Kmip21Error(
             ErrorReason::Feature_Not_Supported,
             "PKCS#11 operations require HSM to be configured".to_owned(),

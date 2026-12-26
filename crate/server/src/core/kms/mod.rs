@@ -1,5 +1,6 @@
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::{Resource, metrics::PeriodicReader};
+pub(crate) mod hsm_reload;
 mod kmip;
 mod other_kms_methods;
 pub(crate) mod permissions;
@@ -7,7 +8,7 @@ pub(crate) mod permissions;
 use std::{
     collections::HashMap,
     num::NonZeroUsize,
-    sync::{Arc, OnceLock, atomic::AtomicU64},
+    sync::{Arc, OnceLock, PoisonError, atomic::AtomicU64},
 };
 
 // AWS CloudHSM's PKCS#11 client (Client SDK 5) supports Linux x86_64 and arm64, but not macOS.
@@ -21,7 +22,7 @@ use cosmian_kms_server_database::{
     reexport::{
         cosmian_kmip::kmip_2_1::kmip_objects::Object,
         cosmian_kms_crypto::crypto::KmsRng,
-        cosmian_kms_interfaces::{CryptoOracle, HSM, HsmStore, ObjectsStore},
+        cosmian_kms_interfaces::{CryptoOracle, HSM, ObjectsStore},
     },
 };
 use cosmian_logger::trace;
@@ -73,6 +74,7 @@ const OTHER_HSM_PKCS11_LIB: &str = "libkmshsm.dll";
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 static GLOBAL_HSMS: OnceCell<Vec<Arc<dyn HSM + Send + Sync>>> = OnceCell::const_new();
 
+use self::hsm_reload::HsmRuntime;
 use crate::{
     config::{AuditBackendParams, OpenTelemetryConfig, RegionRole, ServerParams},
     core::{
@@ -120,8 +122,13 @@ pub struct KMS {
     /// Process-specific identifier used by the cluster heartbeat.
     pub(crate) node_id: String,
 
-    /// Probe state of the HSM slots checked by `GET /health`.
-    pub(crate) hsm_probes: HsmProbes,
+    /// The HSM configuration in force: instances, their HSM handles and `/health` probes.
+    /// A reload of the HSM configuration swaps it as a whole; read it with [`KMS::hsm_runtime`],
+    /// never from `params.hsm_instances` (the startup value).
+    pub(crate) hsm_runtime: std::sync::RwLock<Arc<HsmRuntime>>,
+
+    /// Serializes the reloads of the HSM configuration (see `hsm_reload`).
+    pub(crate) hsm_reload_lock: tokio::sync::Mutex<()>,
 
     /// Task running the KMIP socket server, set once it started (only when it is enabled).
     /// `GET /health` reports the node `DEGRADED` when this task has ended.
@@ -152,13 +159,6 @@ pub struct KMS {
 
     /// Audit file store (if audit logging is enabled)
     pub(crate) audit_store: Option<AuditStore>,
-
-    /// Optional HSM instance for PKCS#11 operations.
-    /// This is used for KMIP PKCS#11 operations like `C_Initialize`, `C_GetInfo`, `C_Finalize`.
-    pub(crate) hsm: Option<Arc<dyn HSM + Send + Sync>>,
-
-    /// All configured HSM instances, in the same order as `params.hsm_instances`.
-    pub(crate) hsm_instances: Vec<Arc<dyn HSM + Send + Sync>>,
 
     /// Per-node floor of the CRL Number (RFC 5280 §5.2.3).
     ///
@@ -197,6 +197,22 @@ impl KMS {
     /// Returns the vendor identification string used for KMIP `VendorAttribute` operations.
     pub(crate) fn vendor_id(&self) -> &str {
         &self.params.vendor_identification
+    }
+
+    /// The HSM configuration in force (it changes on an HSM configuration reload).
+    pub(crate) fn hsm_runtime(&self) -> Arc<HsmRuntime> {
+        self.hsm_runtime
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Install `runtime` as the HSM configuration in force.
+    pub(crate) fn set_hsm_runtime(&self, runtime: HsmRuntime) {
+        *self
+            .hsm_runtime
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Arc::new(runtime);
     }
 
     /// The server-wide secret key from which internal records derive their UIDs (HMAC key).
@@ -267,19 +283,8 @@ impl KMS {
                     server_params.hsm_instances.len()
                 ))
             })?;
-            if inst.admin.iter().any(|a| a == "*") {
-                cosmian_logger::warn!(
-                    "HSM instance '{}': hsm_admin \"*\" grants HSM administration to every \
-                     authenticated user",
-                    inst.prefix
-                );
-            }
-            let hsm_store = HsmStore::new(
-                hsm_arc.clone(),
-                &inst.admin,
-                &server_params.vendor_identification,
-                &inst.prefix,
-            );
+            let hsm_store =
+                hsm_reload::hsm_store(inst, hsm_arc.clone(), &server_params.vendor_identification);
             object_stores.insert(inst.prefix.clone(), Arc::new(hsm_store.clone()));
             crypto_oracles.insert(inst.prefix.clone(), Box::new(hsm_store));
         }
@@ -429,15 +434,17 @@ impl KMS {
 
         let kms = Self {
             node_id: uuid::Uuid::new_v4().to_string(),
-            hsm_probes: HsmProbes::default(),
+            hsm_runtime: std::sync::RwLock::new(Arc::new(HsmRuntime {
+                instances: server_params.hsm_instances.clone(),
+                hsms: hsm_instances,
+                probes: HsmProbes::default(),
+            })),
+            hsm_reload_lock: tokio::sync::Mutex::new(()),
             socket_server_task: OnceLock::new(),
             previous_kek: OnceLock::new(),
             params: server_params.clone(),
             database,
             crypto_oracles: RwLock::new(crypto_oracles),
-            // Keep a reference to the first HSM for PKCS#11 C_Initialize / C_GetInfo operations.
-            hsm: hsm_instances.first().cloned(),
-            hsm_instances,
             metrics,
             crl_counter,
             audit_store: Self::create_audit_store(&server_params).await?,
@@ -633,6 +640,15 @@ impl KMS {
             GLOBAL_HSMS.set(hsm_arcs.clone()).ok();
             Ok(hsm_arcs)
         }
+    }
+
+    /// HSMs are not supported on this platform.
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    fn instantiate_one_hsm(
+        model: &str,
+        _slot_passwords: HashMap<usize, Option<String>>,
+    ) -> Result<Arc<dyn HSM + Send + Sync>, KmsError> {
+        kms_bail!("HSM model {model}: HSMs are not supported on this platform")
     }
 
     /// Instantiate a single HSM by model name.

@@ -29,6 +29,8 @@ mod fpe;
 mod google_cmd;
 mod hash;
 mod hsm;
+#[cfg(feature = "non-fips")]
+mod hsm_reload;
 mod inventory;
 mod kv;
 mod login_tests;

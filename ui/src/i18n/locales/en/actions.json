@@ -1034,7 +1034,13 @@
         "accessibleNo": "No (no password)",
         "noSlots": "No slots configured",
         "errorFetching": "Error fetching HSM status: {{error}}",
-        "errorCard": "Error"
+        "errorCard": "Error",
+        "reload": "Reload configuration",
+        "reloadIntro": "Reload configuration applies the HSM settings of the server configuration file (PINs, slots, HSM instances, HSM admins) without a restart. Other settings need a restart.",
+        "reloadUnchanged": "The HSM configuration is unchanged.",
+        "reloadDone": "HSM configuration reloaded. Added: {{added}}. Removed: {{removed}}. Changed: {{changed}}.",
+        "reloadPinNotVerified": "The new PIN of these slots could not be checked, another session keeps the token logged in: {{slots}}.",
+        "reloadError": "The HSM configuration was not reloaded; the previous one stays in force: {{error}}"
     },
     "serverHealth": {
         "title": "Server Health",

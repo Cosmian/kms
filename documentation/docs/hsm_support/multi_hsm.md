@@ -84,6 +84,8 @@ ckms sym keys create --algorithm aes --number-of-bits 256 hsm::softhsm2::0::key-
 ckms sym keys create --algorithm aes --number-of-bits 256 hsm::utimaco::0::another-key
 ```
 
+To change these settings (PINs, slots, HSM instances, HSM admins) without restarting the server, see [Reloading the HSM configuration without a restart](hsm_config_reload.md).
+
 ---
 
 ## Checking HSM status at runtime

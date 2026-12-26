@@ -1201,8 +1201,8 @@ pub(crate) async fn wrap_sensitive_hsm_key(
         .wrap_key(hsm_uid, &wrapping_key_id, algorithm)
         .await;
     if let Some(metrics) = &kms.metrics {
-        let model =
-            crate::core::uid_utils::hsm_model_from_prefix(&kms.params.hsm_instances, prefix);
+        let runtime = kms.hsm_runtime();
+        let model = crate::core::uid_utils::hsm_model_from_prefix(&runtime.instances, prefix);
         metrics.record_hsm_operation("Wrap", model, outcome_label(&wrapped));
     }
     let wrapped = wrapped?;
@@ -1476,8 +1476,8 @@ async fn wrap_using_crypto_oracle(
         )
         .await;
     if let Some(metrics) = &kms.metrics {
-        let model =
-            crate::core::uid_utils::hsm_model_from_prefix(&kms.params.hsm_instances, prefix);
+        let runtime = kms.hsm_runtime();
+        let model = crate::core::uid_utils::hsm_model_from_prefix(&runtime.instances, prefix);
         metrics.record_hsm_operation("Wrap", model, outcome_label(&encrypted_content));
     }
     let encrypted_content = encrypted_content.map_err(explain_missing_kek)?;

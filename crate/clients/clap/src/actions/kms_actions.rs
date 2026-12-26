@@ -30,6 +30,7 @@ use crate::{
         elliptic_curves::EllipticCurveCommands,
         google::GoogleCommands,
         hash::HashAction,
+        hsm_reload::HsmReloadAction,
         inventory::InventoryCommands,
         kv::KvCommands,
         login::{LoginAction, LoginCredential},
@@ -94,6 +95,8 @@ pub enum ServerCommands {
     Query,
     /// Download a redacted diagnostic archive for Eviden support.
     SupportBundle(SupportBundleAction),
+    /// Reload the HSM configuration without restarting the server.
+    HsmReload(HsmReloadAction),
 }
 
 #[derive(Subcommand)]
@@ -259,6 +262,9 @@ impl KmsActions {
                     Box::pin(action.process(kms_rest_client)).await?;
                 }
                 ServerCommands::SupportBundle(action) => {
+                    Box::pin(action.process(kms_rest_client)).await?;
+                }
+                ServerCommands::HsmReload(action) => {
                     Box::pin(action.process(kms_rest_client)).await?;
                 }
                 ServerCommands::DiscoverVersions => {

@@ -4642,6 +4642,8 @@ Server-related commands
 
 **`support-bundle`** [[27.4]](#274-ckms-server-support-bundle)  Download a redacted diagnostic archive for Eviden support
 
+**`hsm-reload`** [[27.5]](#275-ckms-server-hsm-reload)  Reload the HSM configuration without restarting the server
+
 ---
 
 ## 27.1 ckms server version
@@ -4683,6 +4685,16 @@ Download a redacted diagnostic archive for Eviden support
 ### Arguments
 `--output [-o] <OUTPUT>` Path of the `.tar.gz` archive to write, readable by its owner only
 
+
+
+---
+
+## 27.5 ckms server hsm-reload
+
+Reload the HSM configuration without restarting the server
+
+### Usage
+`ckms server hsm-reload`
 
 
 
