@@ -213,56 +213,37 @@ impl DeferredIndex {
     }
 }
 
-/// Writes every queued index row, `INDEX_FLUSH_CHUNK` objects per transaction so that creates
-/// committing in between wait for one chunk, not for the whole queue. On failure the rows not
-/// written yet are queued again. The writes run in a task of their own, which holds `flushing`
-/// to the end: a caller dropped meanwhile neither loses rows nor lets a Locate read early.
+/// Writes every queued index row in one transaction; on failure the rows are queued again.
 async fn flush_deferred_index(writer: &Connection, deferred: &Arc<DeferredIndex>) -> DbResult<()> {
     let index_sql = AttributeIndexSql::load()?;
     let stored_sql = sqlite_query("select-object-attributes-json")?;
     let flushing = Arc::clone(&deferred.flushing).lock_owned().await;
-    let mut rest = std::mem::take(
+    let batch = std::mem::take(
         &mut *deferred
             .pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner),
     );
-    if rest.is_empty() {
+    if batch.is_empty() {
         return Ok(());
     }
-    let writer = writer.clone();
     let deferred = Arc::clone(deferred);
-    tokio::spawn(async move {
-        let _flushing = flushing;
-        while !rest.is_empty() {
-            let chunk: Vec<PendingIndex> =
-                rest.drain(..rest.len().min(INDEX_FLUSH_CHUNK)).collect();
-            let written = writer
-                .call(move |c: &mut rusqlite::Connection| -> DbResult<_> {
-                    Ok(write_index_batch(c, index_sql, stored_sql, &chunk).map_err(|e| (e, chunk)))
-                })
-                .await;
-            let failed = match written {
-                Ok(Ok(())) => continue,
-                Ok(Err((e, mut chunk))) => {
-                    chunk.append(&mut rest);
-                    rest = chunk;
-                    DbError::from(e)
+    writer
+        .call(
+            move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                let _flushing = flushing;
+                let written = write_index_batch(c, index_sql, stored_sql, &batch);
+                if written.is_err() {
+                    deferred
+                        .pending
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend(batch);
                 }
-                // the connection is unusable: the chunk is rebuilt by the next startup
-                Err(e) => e,
-            };
-            deferred
-                .pending
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .extend(rest);
-            return Err(failed);
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|e| DbError::DatabaseError(format!("attribute index flush task failed: {e}")))?
+                written
+            },
+        )
+        .await
 }
 
 fn write_index_batch(
@@ -2406,10 +2387,6 @@ const WAL_WRITER_CHECKPOINT_FRAMES: std::ffi::c_int = 4 * WAL_CHECKPOINT_FRAMES;
 
 /// Queued objects that wake the background flusher before `INDEX_FLUSH_INTERVAL`.
 const INDEX_FLUSH_OBJECTS: usize = 512;
-
-/// Objects whose index rows one flush transaction writes: bounds how long a flush holds the
-/// writer while each index insertion point is still rewritten once for many objects.
-const INDEX_FLUSH_CHUNK: usize = 32;
 
 /// Pause between two background flushes: about how long another KMS process sharing the
 /// database file waits before Locate finds a new object.
