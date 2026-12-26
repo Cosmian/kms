@@ -2,7 +2,8 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{DRBGAlgorithm, ErrorReason, RNGAlgorithm},
     kmip_2_1::{
         kmip_data_structures::{
-            ExtensionInformation, RNGParameters, ServerInformation, SupportedProtectionStorageMasks,
+            CapabilityInformation, ExtensionInformation, RNGParameters, ServerInformation,
+            SupportedProtectionStorageMasks,
         },
         kmip_objects::ObjectType,
         kmip_operations::{Query, QueryResponse},
@@ -165,17 +166,39 @@ pub(crate) async fn query(
                         ),
                     }]);
                 }
+                QueryFunction::QueryCapabilities => {
+                    response.capability_information = Some(vec![capability_information()]);
+                }
                 QueryFunction::QueryApplicationNamespaces
                 | QueryFunction::QueryAttestationTypes
                 | QueryFunction::QueryValidations
                 | QueryFunction::QueryProfiles
-                | QueryFunction::QueryCapabilities
                 | QueryFunction::QueryClientRegistrationMethods
                 | QueryFunction::QueryDefaultsInformation => {}
             }
         }
     }
     Ok(response)
+}
+
+/// KMIP 2.1 §7.5: only what the server implements is claimed. Streaming: multi-part Hash, MAC,
+/// Encrypt, Decrypt, Sign and Signature Verify (`key_ops/multi_part`); Batch Undo and Continue:
+/// `message.rs` batch error continuation; no asynchronous operations (#1701) and no attestation.
+/// Fields the code does not prove (unwrap mode, destroy action, shredding, RNG mode, quantum
+/// safety) stay unset.
+const fn capability_information() -> CapabilityInformation {
+    CapabilityInformation {
+        streaming_capability: Some(true),
+        asynchronous_capability: Some(false),
+        attestation_capability: Some(false),
+        batch_undo_capability: Some(true),
+        batch_continue_capability: Some(true),
+        unwrap_mode: None,
+        destroy_action: None,
+        shredding_algorithm: None,
+        rng_mode: None,
+        quantum_safe_capability: None,
+    }
 }
 
 #[cfg(test)]
@@ -211,6 +234,29 @@ mod tests {
         assert_eq!(rng.rng_algorithm, RNGAlgorithm::DRBG);
         assert_eq!(rng.drbg_algorithm, Some(DRBGAlgorithm::CTR));
         assert_eq!(rng.cryptographic_length, Some(256));
+    }
+
+    #[tokio::test]
+    async fn query_capabilities_returns_capability_information() {
+        let response = query(request(QueryFunction::QueryCapabilities), "Cosmian", false)
+            .await
+            .expect("query");
+        let capabilities = response
+            .capability_information
+            .expect("capability_information");
+        let [capability] = capabilities.as_slice() else {
+            panic!("expected one Capability Information, got {capabilities:?}");
+        };
+        assert_eq!(capability.streaming_capability, Some(true));
+        assert_eq!(capability.batch_undo_capability, Some(true));
+        assert_eq!(capability.batch_continue_capability, Some(true));
+        assert_eq!(capability.asynchronous_capability, Some(false));
+        assert_eq!(capability.attestation_capability, Some(false));
+        // not returned unless requested
+        let response = query(request(QueryFunction::QueryObjects), "Cosmian", false)
+            .await
+            .expect("query");
+        assert!(response.capability_information.is_none());
     }
 
     #[tokio::test]
