@@ -31,7 +31,7 @@ pub use key_protection::KeyProtection;
 pub use mac_algorithm::{
     AES_CMAC_TAG_SIZE, AES_GMAC_IV_SIZE, AES_GMAC_TAG_SIZE, MacAlgorithm, MacUsage,
 };
-pub use private_key::PrivateKey;
+pub use private_key::{PrivateKey, ec_point_from_pkcs8};
 pub use public_key::PublicKey;
 pub use signature_algorithm::SignatureAlgorithm;
 pub use symmetric_key::SymmetricKey;

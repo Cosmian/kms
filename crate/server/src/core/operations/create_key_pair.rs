@@ -35,12 +35,14 @@ use cosmian_logger::{debug, trace};
 use uuid::Uuid;
 use crate::middlewares::UserId;
 use crate::{
+    config::ServerParams,
     core::{KMS, uid_utils::ObjectHandle, wrapping::wrap_and_cache},
     error::KmsError,
     kms_bail,
     result::KResult,
 };
 use super::{
+    algorithm_policy::validate_ec_curve,
     attributes::policy::{
         check_attributes_rotate_name_type, check_hsm_creation_dates, reject_hsm_rotation_attributes,
     },
@@ -52,6 +54,17 @@ pub(crate) async fn create_key_pair(
     kms: &KMS,
     request: CreateKeyPair,
     owner: &UserId,
+) -> KResult<CreateKeyPairResponse> {
+    Box::pin(create_key_pair_with_system_tags(kms, request, owner, &[])).await
+}
+
+/// Internal `CreateKeyPair` entry point that atomically attaches server-owned system tags to
+/// both generated keys in the same database transaction while still validating client tags.
+pub(crate) async fn create_key_pair_with_system_tags(
+    kms: &KMS,
+    request: CreateKeyPair,
+    owner: &UserId,
+    system_tags: &[&str],
 ) -> KResult<CreateKeyPairResponse> {
     debug!("CreateKeyPair request");
 
@@ -69,9 +82,8 @@ pub(crate) async fn create_key_pair(
     .into_iter()
     .flatten()
     {
-        super::attributes::policy::reject_server_vendor_attributes(attrs)?;
+        super::attributes::policy::check_generation_attributes(kms.vendor_id(), attrs)?;
         check_attributes_rotate_name_type("CreateKeyPair", attrs)?;
-        Attributes::check_user_tags(&attrs.get_tags(kms.vendor_id()))?;
     }
 
     // generate uids and create the key pair and tags
@@ -193,7 +205,14 @@ pub(crate) async fn create_key_pair(
         private_key_attributes.rotate_latest = Some(true);
     }
     trace!("Private key lifecycle attributes initialized");
-    let private_key_tags = private_key_attributes.get_tags(kms.vendor_id());
+    let mut private_key_tags = private_key_attributes.get_tags(kms.vendor_id());
+    if !system_tags.is_empty() {
+        private_key_tags.extend(system_tags.iter().map(|t| (*t).to_owned()));
+        private_key_attributes.set_tags(kms.vendor_id(), &private_key_tags)?;
+        if let Ok(object_attributes) = private_key.attributes_mut() {
+            object_attributes.set_tags(kms.vendor_id(), &private_key_tags)?;
+        }
+    }
     let cryptographic_algorithm = private_key_attributes.cryptographic_algorithm;
 
     Box::pin(wrap_and_cache(
@@ -220,7 +239,14 @@ pub(crate) async fn create_key_pair(
             .clone_from(&public_key_attributes.usage_limits);
     }
     trace!("Public key lifecycle attributes initialized");
-    let public_key_tags = public_key_attributes.get_tags(kms.vendor_id());
+    let mut public_key_tags = public_key_attributes.get_tags(kms.vendor_id());
+    if !system_tags.is_empty() {
+        public_key_tags.extend(system_tags.iter().map(|t| (*t).to_owned()));
+        public_key_attributes.set_tags(kms.vendor_id(), &public_key_tags)?;
+        if let Ok(object_attributes) = public_key.attributes_mut() {
+            object_attributes.set_tags(kms.vendor_id(), &public_key_tags)?;
+        }
+    }
     Box::pin(wrap_and_cache(
         kms,
         owner,
@@ -296,6 +322,21 @@ fn resolve_shared_attribute<T: Clone + PartialEq>(
     }
 }
 
+/// Curve of an `EC`, `ECDH` or `ECDSA` key pair (#1685): the requested Recommended Curve, else
+/// the NIST curve of the Cryptographic Length, else the default `P384`.
+const fn resolve_ec_curve(
+    curve: Option<RecommendedCurve>,
+    length: Option<i32>,
+) -> RecommendedCurve {
+    match (curve, length) {
+        (Some(curve), _) => curve,
+        (None, Some(224)) => RecommendedCurve::P224,
+        (None, Some(256)) => RecommendedCurve::P256,
+        (None, Some(521)) => RecommendedCurve::P521,
+        (None, _) => RecommendedCurve::P384,
+    }
+}
+
 /// Generate a key pair and the corresponding system tags.
 /// Generate FIPS-140-3 compliant Key Pair for key agreement and digital signature.
 ///
@@ -310,6 +351,7 @@ fn resolve_shared_attribute<T: Clone + PartialEq>(
 ///
 /// Only Covercrypt master keys can be created using this function
 fn generate_key_pair(
+    params: &ServerParams,
     vendor_id: &str,
     request: CreateKeyPair,
     private_key_uid: &str,
@@ -371,10 +413,13 @@ fn generate_key_pair(
         CryptographicAlgorithm::EC
         | CryptographicAlgorithm::ECDH
         | CryptographicAlgorithm::ECDSA => {
-            let domain_parameters = common_attributes
-                .cryptographic_domain_parameters
-                .unwrap_or_default();
-            let curve = domain_parameters.recommended_curve.unwrap_or_default();
+            let curve = resolve_ec_curve(
+                common_attributes
+                    .cryptographic_domain_parameters
+                    .and_then(|d| d.recommended_curve),
+                common_attributes.cryptographic_length,
+            );
+            validate_ec_curve(params, curve)?;
             trace!("curve: {curve}");
             match curve {
                 #[cfg(feature = "non-fips")]
@@ -649,9 +694,17 @@ pub(super) async fn spawn_generate_key_pair(
 ) -> KResult<KeyPair> {
     let vendor_id = kms.vendor_id().to_owned();
     let rng = kms.rng.clone();
+    let params = kms.params.clone();
     let cost = key_pair_cost(&request);
     Box::pin(run_cpu_heavy("key pair generation", cost, move || {
-        generate_key_pair(&vendor_id, request, &private_key_uid, &public_key_uid, &rng)
+        generate_key_pair(
+            &params,
+            &vendor_id,
+            request,
+            &private_key_uid,
+            &public_key_uid,
+            &rng,
+        )
     }))
     .await
 }
@@ -663,7 +716,7 @@ mod tests {
         kmip_2_1::{
             extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
             kmip_attributes::Attributes,
-            kmip_operations::GetAttributes,
+            kmip_operations::{CreateKeyPair, GetAttributes},
             kmip_types::{
                 CryptographicAlgorithm, CryptographicDomainParameters, RecommendedCurve,
                 UniqueIdentifier, UsageLimits, UsageLimitsUnit,
@@ -672,9 +725,12 @@ mod tests {
         },
     };
 
-    use super::{resolve_shared_attribute, spawn_generate_key_pair};
+    use super::{resolve_ec_curve, resolve_shared_attribute, spawn_generate_key_pair};
     use crate::{
-        error::KmsError, middlewares::UserId, result::KResult, tests::test_utils::test_kms,
+        error::KmsError,
+        middlewares::UserId,
+        result::KResult,
+        tests::test_utils::{https_clap_config, test_kms, test_kms_with_config},
     };
 
     fn curve(recommended_curve: RecommendedCurve) -> Attributes {
@@ -824,5 +880,100 @@ mod tests {
             )));
         }
         Ok(())
+    }
+
+    /// #1685: same curve resolution in FIPS and non-FIPS builds.
+    #[test]
+    fn resolve_ec_curve_uses_requested_then_nist_length_then_p384() {
+        use RecommendedCurve::{CURVE25519, P224, P256, P384, P521};
+        for (curve, length, expected) in [
+            (None, None, P384),
+            (None, Some(224), P224),
+            (None, Some(256), P256),
+            (None, Some(384), P384),
+            (None, Some(521), P521),
+            (None, Some(255), P384),
+            (Some(CURVE25519), None, CURVE25519),
+            (Some(P256), Some(521), P256),
+        ] {
+            assert_eq!(
+                resolve_ec_curve(curve, length),
+                expected,
+                "{curve:?} {length:?}"
+            );
+        }
+    }
+
+    /// An EC `CreateKeyPair` request for `usage` with no Recommended Curve.
+    fn ec_request_without_curve(usage: EcKeyUsage, length: Option<i32>) -> KResult<CreateKeyPair> {
+        let mut request = create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            EMPTY_TAGS,
+            RecommendedCurve::P521,
+            usage,
+            false,
+            None,
+        )?;
+        for attributes in [
+            request.common_attributes.as_mut(),
+            request.private_key_attributes.as_mut(),
+            request.public_key_attributes.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            attributes.cryptographic_domain_parameters = None;
+            attributes.cryptographic_length = length;
+        }
+        Ok(request)
+    }
+
+    /// #1685: without a curve, the NIST curve of the length is used, else P-384.
+    #[tokio::test]
+    async fn create_key_pair_without_curve_uses_nist_curves() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("ec_no_curve_owner");
+        for (usage, length, expected) in [
+            (EcKeyUsage::KeyAgreement, None, RecommendedCurve::P384),
+            (EcKeyUsage::Sign, Some(256), RecommendedCurve::P256),
+            (EcKeyUsage::Sign, None, RecommendedCurve::P384),
+        ] {
+            let request = ec_request_without_curve(usage, length)?;
+            let uid = kms
+                .create_key_pair(request, &owner)
+                .await?
+                .private_key_unique_identifier;
+            let curve = kms
+                .get_attributes(GetAttributes::from(uid.to_string()), &owner)
+                .await?
+                .attributes
+                .cryptographic_domain_parameters
+                .and_then(|d| d.recommended_curve);
+            if curve != Some(expected) {
+                return Err(KmsError::Default(format!(
+                    "{usage:?}: expected {expected}, got {curve:?}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// #1685: a curve inferred from the length is checked against the KMIP curve policy.
+    #[tokio::test]
+    async fn create_key_pair_inferred_curve_is_policy_checked() -> KResult<()> {
+        let mut conf = https_clap_config();
+        conf.kmip_policy.policy_id = Some("DEFAULT".to_owned());
+        let kms = test_kms_with_config(conf).await?;
+        let request = ec_request_without_curve(EcKeyUsage::Sign, Some(224))?;
+        match kms
+            .create_key_pair(request, &UserId::from("ec_policy_owner"))
+            .await
+        {
+            Err(KmsError::Kmip21Error(ErrorReason::Constraint_Violation, _)) => Ok(()),
+            other => Err(KmsError::Default(format!(
+                "P-224 must be denied by the DEFAULT policy, got {other:?}"
+            ))),
+        }
     }
 }

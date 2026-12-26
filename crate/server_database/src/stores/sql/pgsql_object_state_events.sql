@@ -4,6 +4,14 @@
 DROP TRIGGER IF EXISTS trg_objects_state_monotonic ON objects;
 DROP FUNCTION IF EXISTS objects_state_monotonic_guard();
 
+-- Lifecycle phase of a state: the join keeps the highest one (0 for an unknown state).
+CREATE OR REPLACE FUNCTION kms_state_phase(s text) RETURNS int
+LANGUAGE sql IMMUTABLE AS $f$
+  SELECT CASE s WHEN 'PreActive' THEN 1 WHEN 'Active' THEN 2 WHEN 'Deactivated' THEN 3
+    WHEN 'Compromised' THEN 3 WHEN 'Destroyed' THEN 4 WHEN 'Destroyed_Compromised' THEN 4
+    ELSE 0 END
+$f$;
+
 CREATE OR REPLACE FUNCTION kms_state_join(a text, b text) RETURNS text
 LANGUAGE plpgsql IMMUTABLE AS $f$
 DECLARE
@@ -12,13 +20,7 @@ DECLARE
 BEGIN
   IF a IS NULL THEN RETURN b; END IF;
   IF b IS NULL THEN RETURN a; END IF;
-  phase := GREATEST(
-    CASE a WHEN 'PreActive' THEN 1 WHEN 'Active' THEN 2 WHEN 'Deactivated' THEN 3
-      WHEN 'Compromised' THEN 3 WHEN 'Destroyed' THEN 4 WHEN 'Destroyed_Compromised' THEN 4
-      ELSE 0 END,
-    CASE b WHEN 'PreActive' THEN 1 WHEN 'Active' THEN 2 WHEN 'Deactivated' THEN 3
-      WHEN 'Compromised' THEN 3 WHEN 'Destroyed' THEN 4 WHEN 'Destroyed_Compromised' THEN 4
-      ELSE 0 END);
+  phase := GREATEST(kms_state_phase(a), kms_state_phase(b));
   compromised := a IN ('Compromised', 'Destroyed_Compromised')
               OR b IN ('Compromised', 'Destroyed_Compromised');
   RETURN CASE
@@ -49,12 +51,37 @@ BEGIN
 END;
 $f$;
 
+-- `written_at` is the time of the last local write of the row and replicates with it. A replicated
+-- update carries its origin's clock; it is applied without last-update-wins when the local row was
+-- last written by that origin, which a `_rederive` rewrite does to a newer local row (#1799). Keep
+-- the newer row then. Only such rewrites are compared (a `written_at` later than the row's own
+-- commit time, from the remote origin, or an earlier update of this apply transaction): Spock
+-- already picked the other rows, and a remote node whose clock stepped back keeps replicating.
+-- shortcut: assumes the validated two-region mesh (an apply-written row comes from the applying
+-- origin) and compares write times, not commit times; compare origins for larger meshes.
 CREATE OR REPLACE FUNCTION objects_state_derive() RETURNS trigger
 LANGUAGE plpgsql AS $f$
 DECLARE
   eff text;
   destroyed record;
+  old_xmin xid;
+  rewritten boolean;
 BEGIN
+  IF current_setting('session_replication_role') <> 'replica' THEN
+    NEW.written_at := clock_timestamp();
+  ELSIF TG_OP = 'UPDATE' AND NEW.written_at < OLD.written_at THEN
+    SELECT o.xmin INTO old_xmin FROM objects o WHERE o.id = OLD.id;
+    IF old_xmin = pg_current_xact_id()::xid THEN
+      NEW := OLD;
+    -- Commit timestamps: Spock requires them, plain PostgreSQL may lack them.
+    ELSIF current_setting('track_commit_timestamp') = 'on' THEN
+      SELECT c.roident <> 0 AND OLD.written_at > c.timestamp INTO rewritten
+      FROM pg_xact_commit_timestamp_origin(old_xmin) c;
+      IF rewritten THEN
+        NEW := OLD;
+      END IF;
+    END IF;
+  END IF;
   eff := kms_effective_state(NEW.id);
   IF eff IS NULL THEN
     RETURN NEW;
@@ -82,9 +109,14 @@ CREATE TRIGGER trg_objects_state_derive
   FOR EACH ROW EXECUTE FUNCTION objects_state_derive();
 ALTER TABLE objects ENABLE ALWAYS TRIGGER trg_objects_state_derive;
 
+-- Local writes: bump the version in the writing transaction; the `objects` update replicates
+-- with it. Replication apply sessions are left to the deferred re-derive triggers below.
 CREATE OR REPLACE FUNCTION object_state_events_apply() RETURNS trigger
 LANGUAGE plpgsql AS $f$
 BEGIN
+  IF current_setting('session_replication_role') = 'replica' THEN
+    RETURN NULL;
+  END IF;
   UPDATE objects SET state = state, version = version + 1 WHERE id = NEW.object_id;
   RETURN NULL;
 END;
@@ -96,9 +128,45 @@ CREATE TRIGGER trg_object_state_events_apply
   FOR EACH ROW EXECUTE FUNCTION object_state_events_apply();
 ALTER TABLE object_state_events ENABLE ALWAYS TRIGGER trg_object_state_events_apply;
 
+-- Replication apply: re-derive at commit, after every replicated `objects` write of the
+-- transaction, so last-update-wins alone picks the row (an earlier local write in the apply
+-- transaction would make the replicated one win unconditionally). No version bump: the row
+-- stays identical to the other regions' one. Only a change is written: the rewrite takes the
+-- remote origin, so that origin's later writes would skip last-update-wins (#1799). Destroyed
+-- always rewrites, to re-pick the earliest Destroyed payload.
+CREATE OR REPLACE FUNCTION kms_rederive_object(p_object_id varchar) RETURNS void
+LANGUAGE plpgsql AS $f$
+DECLARE
+  eff text := kms_effective_state(p_object_id);
+BEGIN
+  UPDATE objects SET state = state
+  WHERE id = p_object_id AND eff IS NOT NULL
+    AND (state IS DISTINCT FROM eff OR eff IN ('Destroyed', 'Destroyed_Compromised'));
+END;
+$f$;
+
+CREATE OR REPLACE FUNCTION object_state_events_rederive() RETURNS trigger
+LANGUAGE plpgsql AS $f$
+BEGIN
+  PERFORM kms_rederive_object(NEW.object_id);
+  RETURN NULL;
+END;
+$f$;
+
+DROP TRIGGER IF EXISTS trg_object_state_events_rederive ON object_state_events;
+CREATE CONSTRAINT TRIGGER trg_object_state_events_rederive
+  AFTER INSERT ON object_state_events
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (current_setting('session_replication_role') = 'replica')
+  EXECUTE FUNCTION object_state_events_rederive();
+ALTER TABLE object_state_events ENABLE ALWAYS TRIGGER trg_object_state_events_rederive;
+
 CREATE OR REPLACE FUNCTION object_state_event_tombstones_apply() RETURNS trigger
 LANGUAGE plpgsql AS $f$
 BEGIN
+  IF current_setting('session_replication_role') = 'replica' THEN
+    RETURN NULL;
+  END IF;
   UPDATE objects SET state = state, version = version + 1
   WHERE id = (SELECT object_id FROM object_state_events WHERE event_id = NEW.event_id);
   RETURN NULL;
@@ -111,3 +179,29 @@ CREATE TRIGGER trg_object_state_event_tombstones_apply
   FOR EACH ROW EXECUTE FUNCTION object_state_event_tombstones_apply();
 ALTER TABLE object_state_event_tombstones
   ENABLE ALWAYS TRIGGER trg_object_state_event_tombstones_apply;
+
+CREATE OR REPLACE FUNCTION object_state_event_tombstones_rederive() RETURNS trigger
+LANGUAGE plpgsql AS $f$
+BEGIN
+  PERFORM kms_rederive_object(
+    (SELECT object_id FROM object_state_events WHERE event_id = NEW.event_id));
+  RETURN NULL;
+END;
+$f$;
+
+DROP TRIGGER IF EXISTS trg_object_state_event_tombstones_rederive ON object_state_event_tombstones;
+CREATE CONSTRAINT TRIGGER trg_object_state_event_tombstones_rederive
+  AFTER INSERT ON object_state_event_tombstones
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (current_setting('session_replication_role') = 'replica')
+  EXECUTE FUNCTION object_state_event_tombstones_rederive();
+ALTER TABLE object_state_event_tombstones
+  ENABLE ALWAYS TRIGGER trg_object_state_event_tombstones_rederive;
+
+-- Records the fingerprint of this batch once it is installed (COMMENT takes no bind parameter).
+CREATE OR REPLACE FUNCTION kms_object_state_log_mark(fingerprint text) RETURNS void
+LANGUAGE plpgsql AS $f$
+BEGIN
+  EXECUTE format('COMMENT ON TRIGGER trg_objects_state_derive ON objects IS %L', fingerprint);
+END;
+$f$;

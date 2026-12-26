@@ -75,6 +75,8 @@ let
 
   filteredSrc = mkFilteredSrc [
     "test_data"
+    "test_vectors"
+    "test_configs"
     "documentation"
   ];
 

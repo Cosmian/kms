@@ -49,17 +49,27 @@ pub(super) fn reject_inapplicable_attributes(
 }
 
 pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResult<CreateResponse> {
+    Box::pin(create_with_system_tags(kms, request, owner, &[])).await
+}
+
+/// Internal `Create` entry point that atomically attaches server-owned system tags alongside
+/// validated user tags in the same database creation transaction.
+pub(crate) async fn create_with_system_tags(
+    kms: &KMS,
+    request: Create,
+    owner: &UserId,
+    system_tags: &[&str],
+) -> KResult<CreateResponse> {
     trace!("Create request");
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
     kms.enforce_create_permission(owner).await?;
-    super::attributes::policy::reject_server_vendor_attributes(&request.attributes)?;
-    check_attributes_rotate_name_type("Create", &request.attributes)?;
-    reject_inapplicable_attributes("Create", request.object_type, &request.attributes)?;
     // System tags (`_` prefix) are the server's: a user-supplied one could forge the KV store's
     // `_kv::` tags (see the Import path, which strips them).
-    Attributes::check_user_tags(&request.attributes.get_tags(kms.vendor_id()))?;
+    super::attributes::policy::check_generation_attributes(kms.vendor_id(), &request.attributes)?;
+    check_attributes_rotate_name_type("Create", &request.attributes)?;
+    reject_inapplicable_attributes("Create", request.object_type, &request.attributes)?;
 
-    let (unique_identifier, mut object, tags) = match &request.object_type {
+    let (unique_identifier, mut object, mut tags) = match &request.object_type {
         ObjectType::SymmetricKey => kms.create_symmetric_key_and_tags(&request)?,
         ObjectType::PrivateKey => kms.create_private_key_and_tags(&request, owner).await?,
         ObjectType::SecretData => kms.create_secret_data_and_tags(&request)?,
@@ -116,6 +126,7 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     let attributes =
         object.setup_with_lifecycle(request.object_type, request.attributes.activation_date)?;
     let mut attributes = attributes;
+    super::attributes::policy::check_chacha20_iv_length_valid(&object, &attributes)?;
 
     // The server SHALL create the AlwaysSensitive attribute at creation time
     // (KMIP 2.1 §4.3): it is True iff the object is created Sensitive.
@@ -156,6 +167,14 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
         // Initialise keyset metadata: generation 0, the current (only) member.
         attributes.rotate_generation = Some(0);
         attributes.rotate_latest = Some(true);
+    }
+
+    if !system_tags.is_empty() {
+        tags.extend(system_tags.iter().map(|t| (*t).to_owned()));
+        attributes.set_tags(kms.vendor_id(), &tags)?;
+        if let Ok(object_attributes) = object.attributes_mut() {
+            object_attributes.set_tags(kms.vendor_id(), &tags)?;
+        }
     }
 
     let object_type = object.object_type();

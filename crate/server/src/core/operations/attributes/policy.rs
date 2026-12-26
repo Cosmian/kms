@@ -14,6 +14,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             tagging::{VENDOR_ATTR_TAG, VENDOR_ID_COSMIAN},
         },
         kmip_attributes::{Attribute, Attributes},
+        kmip_objects::Object,
         kmip_types::{RotateName, RotateNameType, Tag, VendorAttributeValue},
     },
 };
@@ -39,8 +40,82 @@ pub(crate) fn read_only_error(operation: KmipOperation) -> KmsError {
     };
     KmsError::Kmip21Error(
         reason,
-        format!("DENIED: this attribute is server-managed and cannot be {verb} by the user"),
+        format!("DENIED: this attribute is read-only and cannot be {verb} by a client"),
     )
+}
+
+/// Algorithm of a key's material: its key block's, else its attributes'. The key block is
+/// authoritative: a Register that names the algorithm only in the key block gets AES in its
+/// attributes, while Encrypt and Decrypt use the key block's.
+#[cfg(feature = "non-fips")]
+pub(crate) fn key_material_algorithm(
+    object: &Object,
+    attributes: &Attributes,
+) -> Option<cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm>
+{
+    object
+        .key_block()
+        .ok()
+        .and_then(|key_block| key_block.cryptographic_algorithm().copied())
+        .or(attributes.cryptographic_algorithm)
+}
+
+/// Nonce mode of a key: whether it is a `ChaCha20` key, and its stored `IV Length` in bits.
+#[cfg(feature = "non-fips")]
+pub(crate) fn chacha20_iv_length_pin(
+    object: &Object,
+    attributes: &Attributes,
+) -> (bool, Option<i32>) {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
+
+    (
+        key_material_algorithm(object, attributes) == Some(CryptographicAlgorithm::ChaCha20),
+        attributes
+            .cryptographic_parameters
+            .as_ref()
+            .and_then(|cp| cp.iv_length),
+    )
+}
+
+/// Pure `ChaCha20` keys do not exist in a FIPS build.
+#[cfg(not(feature = "non-fips"))]
+pub(crate) const fn chacha20_iv_length_pin(
+    _object: &Object,
+    _attributes: &Attributes,
+) -> (bool, Option<i32>) {
+    (false, None)
+}
+
+/// The nonce mode of a `ChaCha20` key is fixed at creation: an 8-byte nonce `N8` and the
+/// 12-byte `0⁴ ‖ N8` share one keystream, and only an unchanging `IV Length` keeps them apart.
+/// `before` is [`chacha20_iv_length_pin`] of the attributes before the edit.
+pub(crate) fn check_chacha20_iv_length_unchanged(
+    before: (bool, Option<i32>),
+    object: &Object,
+    after: &Attributes,
+) -> KResult<()> {
+    if before.0 && before != chacha20_iv_length_pin(object, after) {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute_Value,
+            "the IV Length of a ChaCha20 key is fixed at creation".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// A new `ChaCha20` key's `IV Length` must name a nonce mode (64 or 96 bits): any other value
+/// would fail every Encrypt, and [`check_chacha20_iv_length_unchanged`] forbids fixing it later.
+pub(crate) fn check_chacha20_iv_length_valid(
+    object: &Object,
+    attributes: &Attributes,
+) -> KResult<()> {
+    match chacha20_iv_length_pin(object, attributes) {
+        (true, Some(bits)) if bits != 64 && bits != 96 => Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute_Value,
+            format!("the IV Length of a ChaCha20 key must be 64 or 96 bits, got {bits}"),
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Reject rotation attributes in an HSM `Create` / `CreateKeyPair` request.
@@ -222,6 +297,23 @@ pub(crate) fn reject_server_vendor_attributes(attributes: &Attributes) -> KResul
     Ok(())
 }
 
+/// Validate the attributes a client supplies to an operation that generates an object
+/// (`Create`, `CreateKeyPair`, `DeriveKey`, `Certify`): server-owned custom attributes and invalid
+/// user tags (empty, or starting with `_`, the prefix reserved to system tags) are refused.
+///
+/// This is the one place these operations validate client tags. It runs in the operations, not
+/// in the KMIP dispatcher, because the REST routes call the operations without the dispatcher.
+/// Server code that must stamp `_` tags passes them outside the request attributes (for example
+/// [`crate::core::KMS::create_with_system_tags`]).
+///
+/// `Import`, `Register` and `CreateSplitKey` do not call it: they drop `_` tags instead of
+/// refusing them, a behaviour existing clients rely on (an exported key carries its system tags).
+pub(crate) fn check_generation_attributes(vendor_id: &str, attributes: &Attributes) -> KResult<()> {
+    reject_server_vendor_attributes(attributes)?;
+    Attributes::check_user_tags(&attributes.get_tags(vendor_id))?;
+    Ok(())
+}
+
 /// Whether a custom attribute is the KMS tag storage attribute (`(kms_vendor_id, "tag")`).
 pub(crate) fn is_tag_vendor_attribute(
     kms_vendor_id: &str,
@@ -366,14 +458,26 @@ pub(crate) fn check_read_only(tag: Option<Tag>, operation: KmipOperation) -> KRe
 }
 
 /// Rejects, in an `Attributes` set supplied when creating, importing, or registering an object,
-/// a `RotateName` without a value (only valid as a `Locate` filter, KMIP 2.1 §6.1.28) and
-/// unsupported `RotateNameType` values (such as `URI`, tracked in #1650).
+/// a `RotateName` without a value (only valid as a `Locate` filter, KMIP 2.1 §6.1.28),
+/// unsupported `RotateNameType` values (such as `URI`, tracked in #1650), and Interval
+/// attributes (Protection Period, Rotate Interval, Rotate Offset) outside 0..=`u32::MAX`
+/// seconds (see [`check_rotation_attribute`]).
 pub(crate) fn check_attributes_rotate_name_type(
     operation: &str,
     attributes: &Attributes,
 ) -> KResult<()> {
     if let Some(rn) = &attributes.rotate_name {
         check_rotate_name(rn, operation)?;
+    }
+    let intervals = [
+        attributes
+            .protection_period
+            .map(Attribute::ProtectionPeriod),
+        attributes.rotate_interval.map(Attribute::RotateInterval),
+        attributes.rotate_offset.map(Attribute::RotateOffset),
+    ];
+    for attribute in intervals.iter().flatten() {
+        check_rotation_attribute(attribute, operation)?;
     }
     Ok(())
 }
@@ -402,9 +506,9 @@ fn check_rotate_name(rn: &RotateName, operation: &str) -> KResult<()> {
 
 /// Validates client-written rotation attributes: `rotate_name` must use
 /// `RotateNameType::UninterpretedTextString` and must not contain `@` (reserved for keyset
-/// versioning); Rotate Interval / Rotate Offset are KMIP Interval values (unsigned 32-bit
-/// seconds, `ttlv::Interval(u32)`): larger or negative values overflow the auto-rotation
-/// date arithmetic.
+/// versioning); Protection Period / Rotate Interval / Rotate Offset are KMIP Interval values
+/// (unsigned 32-bit seconds, `ttlv::Interval(u32)`, KMIP 2.1 §10.1.2): larger or negative values
+/// do not fit the wire type and overflow the auto-rotation date arithmetic.
 pub(crate) fn check_rotation_attribute(attribute: &Attribute, operation: &str) -> KResult<()> {
     match attribute {
         Attribute::RotateName(name) => {
@@ -417,7 +521,9 @@ pub(crate) fn check_rotation_attribute(attribute: &Attribute, operation: &str) -
                 Ok(())
             }
         }
-        Attribute::RotateInterval(secs) | Attribute::RotateOffset(secs)
+        Attribute::ProtectionPeriod(secs)
+        | Attribute::RotateInterval(secs)
+        | Attribute::RotateOffset(secs)
             if u32::try_from(*secs).is_err() =>
         {
             Err(KmsError::Kmip21Error(
@@ -606,6 +712,7 @@ mod tests {
             Attribute::RotateInterval(-1),
             Attribute::RotateOffset(i64::MIN),
             Attribute::RotateOffset(i64::from(u32::MAX) + 1),
+            Attribute::ProtectionPeriod(-1),
         ] {
             assert!(
                 matches!(
@@ -622,12 +729,25 @@ mod tests {
             Attribute::RotateInterval(0),
             Attribute::RotateInterval(i64::from(u32::MAX)),
             Attribute::RotateOffset(0),
+            Attribute::ProtectionPeriod(i64::from(u32::MAX)),
         ] {
             assert!(
                 check_rotation_attribute(&attribute, "SetAttribute").is_ok(),
                 "{attribute:?}"
             );
         }
+        // Every attribute-bearing operation (Import, DeriveKey, Certify, ...) bounds them too.
+        let attrs = Attributes {
+            protection_period: Some(i64::from(u32::MAX) + 1),
+            ..Attributes::default()
+        };
+        assert!(matches!(
+            check_attributes_rotate_name_type("Import", &attrs),
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Invalid_Attribute_Value,
+                _
+            ))
+        ));
     }
 
     #[test]

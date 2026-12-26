@@ -87,7 +87,7 @@ This extends `AGENTS.md` §5 step 1. Run all lines that apply:
 
 Follow `AGENTS.md` §6.
 
-- New or changed user-visible behavior → run `/docs-writer` for the page under `documentation/docs/` using the outline approved in step 3. Add or update the entry in both `documentation/docs/SUMMARY.md` and `documentation/nav.yml` (same order). Integrations also need a README row.
+- New or changed user-visible behavior → run `/docs-writer` for the page under `documentation/docs/` using the outline approved in step 3. Add or update the entry in both `documentation/docs/SUMMARY.md` and `documentation/nav.yml` (same order). Integrations also need a row in `documentation/docs/integrations/index.md` and an item in the README feature table (`/docs-writer` step 4).
 - CLI flag or server config change: the `generate-docs` pre-commit hook regenerates the CLI and config reference. Commit the regenerated files.
 - Public Rust items: `///` docs per `AGENTS.md` §4.
 - UI strings: update every locale bundle under `ui/src/i18n/` (`i18n.instructions.md`).
@@ -126,8 +126,8 @@ Nothing is committed or pushed until every item below is done. A skill counts as
 - `git push -u origin <branch>`. Never force-push (`AGENTS.md` "Force-push prohibition").
 - Confirm that `CHANGELOG/<branch with / replaced by _>.md` exists and is committed.
 - `gh pr create --repo Cosmian/kms --base develop --head <branch> --title "<conventional subject>" --body-file <file>`. The title uses the step 9 Conventional Commits format.
-- Then run `/kms-pr-description` on the new PR so the body matches the pushed diff; it keeps `Fixes #<N>`.
-- The body (`CONTRIBUTING.md` "Pull Requests") contains: `Fixes #<N>`; **What / How / Why**; **Tests**, listing the step 6 commands and smoke output; and **Docs**, listing the pages changed.
+- Then run `/kms-pr-description` on the new PR so the body matches the pushed diff; it keeps the `Fixes`/`Closes #<N>` line.
+- The body (`CONTRIBUTING.md` "Pull Requests") contains: `Fixes #<N>` (bug) or `Closes #<N>`; **What / How / Why**; **Tests**, listing the step 6 commands and smoke output; and **Docs**, listing the pages changed.
 - It also contains the `/kms-pr-review` verdict from `review-YYYY-MM-DD/final.md` (the file is gitignored, so do not commit it).
 - External contributors: sign the CLA when the CLA Assistant bot asks.
 

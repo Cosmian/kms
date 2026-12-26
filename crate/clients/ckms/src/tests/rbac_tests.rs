@@ -646,7 +646,7 @@ async fn test_co_can_grant_revoke_access() -> CosmianResult<()> {
 //
 // These tests exercise the full key ceremony flow via the ckms binary.
 // Server: ceremony-mode (`require_ceremony = true`) loaded from
-//   `test_data/configs/server/rbac/crypto_officers.toml`.
+//   `test_configs/server/rbac/crypto_officers.toml`.
 // Users:
 //   - `owner.client@acme.com` (cert_owner.toml) — CO candidate 1
 //   - `user.client@acme.com`  (cert_user.toml)  — CO candidate 2

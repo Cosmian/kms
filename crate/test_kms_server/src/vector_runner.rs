@@ -25,6 +25,12 @@ static ONCE_VECTOR_POSTGRESQL: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for the Set Constraints vector (`cert_constraints.toml`): the constraint set
 /// is server-wide, so it must not leak into other vectors.
 static ONCE_VECTOR_CERT_CONSTRAINTS: OnceCell<TestsContext> = OnceCell::const_new();
+/// Singleton server for the issuance profile vector (`issuer_profile.toml`): `[issuer_profiles]`
+/// is server-wide, so it must not constrain other vectors.
+static ONCE_VECTOR_ISSUER_PROFILE: OnceCell<TestsContext> = OnceCell::const_new();
+/// Singleton server for the TSA vector (`test/tsp.toml`): `tsp_enabled` reserves a key UID
+/// server-wide, so it must not leak into other vectors.
+static ONCE_VECTOR_TSP: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `MySQL` backend.
 static ONCE_VECTOR_MYSQL: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `Redis-findex` backend.
@@ -44,6 +50,8 @@ static ONCE_VECTOR_HSM_KEK: OnceCell<TestsContext> = OnceCell::const_new();
 static ONCE_VECTOR_HSM_KEK_UNCREATED: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests requiring `SoftHSM2` **without** a KEK.
 static ONCE_VECTOR_HSM: OnceCell<TestsContext> = OnceCell::const_new();
+/// Plain server with a `CUSTOM` KMIP policy allowing only 256-bit AES keys.
+static ONCE_VECTOR_KMIP_POLICY_AES256: OnceCell<TestsContext> = OnceCell::const_new();
 /// Serialises **all** HSM test vectors that target the same `SoftHSM2` slot
 /// (`hsm_kek`, `hsm_kek_uncreated`, and `hsm` server types all use
 /// `HSM_SLOT_ID`).
@@ -70,7 +78,7 @@ static HSM_CLEANUP_DONE: OnceCell<()> = OnceCell::const_new();
 /// ```toml
 /// name = "AES Create, Encrypt, Decrypt"
 /// description = "Full lifecycle of an AES-256 symmetric key"
-/// server_config = "test_data/configs/server/auth/plain.toml"
+/// server_config = "test_configs/server/auth/plain.toml"
 ///
 /// [[steps]]
 /// operation = "Create"
@@ -98,7 +106,7 @@ pub struct TestManifest {
     /// Optional description
     pub description: Option<String>,
     /// Path to a TOML server config file (relative to the repo root).
-    /// If omitted, defaults to `test_data/configs/server/auth/plain.toml`.
+    /// If omitted, defaults to `test_configs/server/auth/plain.toml`.
     pub server_config: Option<String>,
     /// Server type to use for this vector.
     ///
@@ -133,9 +141,9 @@ pub struct TestManifest {
     ///
     /// Each backend maps to a config TOML override:
     /// - `sqlite` → default (`auth/plain.toml` or `server_config`)
-    /// - `postgresql` → `test_data/configs/server/db/postgres.toml`
-    /// - `mysql` → `test_data/configs/server/db/mysql.toml`
-    /// - `redis-findex` → `test_data/configs/server/db/redis_findex.toml`
+    /// - `postgresql` → `test_configs/server/db/postgres.toml`
+    /// - `mysql` → `test_configs/server/db/mysql.toml`
+    /// - `redis-findex` → `test_configs/server/db/redis_findex.toml`
     #[serde(default = "default_backends")]
     pub backends: Vec<String>,
     /// Wire format: `"json"` (default) or `"binary"`.
@@ -323,7 +331,8 @@ pub struct TestStep {
     /// `assert_success = false`, because a dropped connection may be a server crash.
     #[serde(default)]
     pub expect_transport_error: bool,
-    /// `RawHttp` only: required HTTP status code of the response.
+    /// `RawHttp` only: required HTTP status code of the response. A JSON response that is not
+    /// TTLV (a REST endpoint answer) is searched by member name in `assert_fields` and `capture`.
     pub assert_http_status: Option<u16>,
 }
 
@@ -826,23 +835,34 @@ fn find_all_fields_in_json(value: &serde_json::Value, tag: &str) -> Vec<String> 
     results
 }
 
+/// The text of a leaf value; `None` for an array or object.
+fn leaf_text(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => None,
+        serde_json::Value::Null => Some(v.to_string()),
+    }
+}
+
 fn find_all_fields_impl(value: &serde_json::Value, tag: &str, out: &mut Vec<String>) {
     match value {
+        serde_json::Value::Object(map) if !map.contains_key("tag") => {
+            // A plain JSON body (REST answer of a `RawHttp` step): `tag` names a member.
+            if let Some(s) = map.get(tag).and_then(leaf_text) {
+                out.push(s);
+            }
+            for child in map.values() {
+                find_all_fields_impl(child, tag, out);
+            }
+        }
         serde_json::Value::Object(map) => {
             if let Some(serde_json::Value::String(t)) = map.get("tag")
                 && t == tag
-                && let Some(v) = map.get("value")
+                && let Some(s) = map.get("value").and_then(leaf_text)
             {
-                let s = match v {
-                    serde_json::Value::String(s) => Some(s.clone()),
-                    serde_json::Value::Number(n) => Some(n.to_string()),
-                    serde_json::Value::Bool(b) => Some(b.to_string()),
-                    serde_json::Value::Array(_) => None,
-                    _ => Some(v.to_string()),
-                };
-                if let Some(s) = s {
-                    out.push(s);
-                }
+                out.push(s);
             }
             if let Some(serde_json::Value::Array(children)) = map.get("value") {
                 for child in children {
@@ -856,6 +876,18 @@ fn find_all_fields_impl(value: &serde_json::Value, tag: &str, out: &mut Vec<Stri
             }
         }
         _ => {}
+    }
+}
+
+/// Whether any node of a TTLV JSON tree, leaf or Structure, carries the given tag.
+fn has_tag_in_json(value: &serde_json::Value, tag: &str) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.get("tag").and_then(serde_json::Value::as_str) == Some(tag)
+                || map.get("value").is_some_and(|v| has_tag_in_json(v, tag))
+        }
+        serde_json::Value::Array(items) => items.iter().any(|item| has_tag_in_json(item, tag)),
+        _ => false,
     }
 }
 
@@ -1112,7 +1144,7 @@ async fn get_or_init_vector_server(backend: &str) -> Result<&'static TestsContex
         ),
         _ => (&ONCE_VECTOR_SQLITE, "auth/plain.toml", ""),
     };
-    let p = root.join("test_data/configs/server").join(toml);
+    let p = root.join("test_configs/server").join(toml);
     // Override the database URL from the environment when set (e.g. MariaDB on
     // port 3308 or Percona on port 3307 reuse the "mysql" backend with a
     // different connection URL).
@@ -1166,7 +1198,7 @@ const fn fips_excluded_hsm_model(_excluded: &[String]) -> Option<String> {
 ///
 /// # Arguments
 /// * `vector_dir` — Path to the test vector directory (relative to the repo root),
-///   e.g. `test_data/vectors/fips/symmetric/aes_create_encrypt_decrypt`
+///   e.g. `test_vectors/fips/symmetric/aes_create_encrypt_decrypt`
 ///
 /// # Errors
 /// Returns an error on any failure (assertion, network, parse error).
@@ -1316,18 +1348,33 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
         if let Some(server_config) = &manifest.server_config {
             let config_path = root.join(server_config);
             let context = match server_config.as_str() {
-                "test_data/configs/server/auth/tls.toml" => {
+                "test_configs/server/auth/tls.toml" => {
                     ONCE_VECTOR_AUTH_HTTPS
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }
-                "test_data/configs/server/auth/cert_roles.toml" => {
+                "test_configs/server/auth/cert_roles.toml" => {
                     ONCE_VECTOR_CERT_AUTH_OPERATOR_CRYPTO_OFFICER
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }
-                "test_data/configs/server/auth/cert_constraints.toml" => {
+                "test_configs/server/auth/cert_constraints.toml" => {
                     ONCE_VECTOR_CERT_CONSTRAINTS
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_configs/server/test/issuer_profile.toml" => {
+                    ONCE_VECTOR_ISSUER_PROFILE
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_configs/server/test/tsp.toml" => {
+                    ONCE_VECTOR_TSP
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_configs/server/test/kmip_policy_aes256.toml" => {
+                    ONCE_VECTOR_KMIP_POLICY_AES256
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }
@@ -1940,7 +1987,7 @@ async fn execute_steps(
 
         // Assert that certain fields are absent
         for absent_tag in &step.assert_fields_absent {
-            if find_field_in_json(&response_json, absent_tag).is_some() {
+            if has_tag_in_json(&response_json, absent_tag) {
                 return Err(KmsClientError::UnexpectedError(format!(
                     "Step {i} '{}': field '{absent_tag}' should be absent but was found \
                      in response",
@@ -2040,6 +2087,14 @@ mod tests {
     }
 
     #[test]
+    fn plain_json_members_are_found_like_ttlv_tags() {
+        let body = serde_json::json!({"valid": true, "cms": "AQ", "inner": {"cms": "Ag"}});
+        assert_eq!(find_all_fields_in_json(&body, "valid"), ["true"]);
+        assert_eq!(find_all_fields_in_json(&body, "cms"), ["AQ", "Ag"]);
+        assert!(find_field_in_json(&body, "missing").is_none());
+    }
+
+    #[test]
     fn raw_http_body_concatenates_repeated_segments() {
         let segment = |text: Option<&str>, hex: Option<&str>, repeat| RawSegment {
             text: text.map(str::to_owned),
@@ -2050,6 +2105,30 @@ mod tests {
         assert_eq!(body.unwrap(), b"abab\x00\xff");
         raw_http_body(&[segment(Some("ab"), Some("00"), 1)]).unwrap_err();
         raw_http_body(&[segment(None, Some("zz"), 1)]).unwrap_err();
+    }
+
+    #[test]
+    fn has_tag_in_json_matches_structures_and_leaves() {
+        let json = serde_json::json!({
+            "tag": "GetAttributesResponse",
+            "value": [{
+                "tag": "Attributes",
+                "value": [{
+                    "tag": "X509CertificateSubject",
+                    "value": [{
+                        "tag": "SubjectDistinguishedName",
+                        "type": "ByteString",
+                        "value": "30"
+                    }]
+                }]
+            }]
+        });
+        assert!(has_tag_in_json(&json, "X509CertificateSubject"));
+        assert!(has_tag_in_json(&json, "SubjectDistinguishedName"));
+        assert!(has_tag_in_json(&json, "GetAttributesResponse"));
+        assert!(!has_tag_in_json(&json, "X509CertificateIssuer"));
+        assert!(!has_tag_in_json(&json, ""));
+        assert!(!has_tag_in_json(&serde_json::json!([]), "Attributes"));
     }
 
     #[test]
@@ -2227,7 +2306,7 @@ ObjectType = "SymmetricKey"
         drop(std::fs::remove_dir_all(&dir));
     }
 
-    // one #[tokio::test] per test vector, generated by build.rs from test_data/vectors
+    // one #[tokio::test] per test vector, generated by build.rs from test_vectors
     include!(concat!(env!("OUT_DIR"), "/vector_tests.rs"));
 
     // ── HSM resident RSA vectors picked by HSM model (manifest `custom_test`) ──
@@ -2248,12 +2327,10 @@ ObjectType = "SymmetricKey"
     async fn test_vec_hsm_resident_rsa2048_encrypt_pkcs1v15() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         if idemia_simulator_is_fips() {
-            run_test_vector(
-                "test_data/vectors/hsm/resident_rsa2048_encrypt_pkcs1v15_fips_simulator",
-            )
-            .await
+            run_test_vector("test_vectors/hsm/resident_rsa2048_encrypt_pkcs1v15_fips_simulator")
+                .await
         } else {
-            run_test_vector("test_data/vectors/hsm/resident_rsa2048_encrypt_pkcs1v15").await
+            run_test_vector("test_vectors/hsm/resident_rsa2048_encrypt_pkcs1v15").await
         }
     }
 
@@ -2262,15 +2339,15 @@ ObjectType = "SymmetricKey"
     async fn test_vec_hsm_resident_rsa2048_sign_sha1() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         if idemia_simulator_is_fips() {
-            run_test_vector("test_data/vectors/hsm/resident_rsa2048_sign_sha1_fips_simulator").await
+            run_test_vector("test_vectors/hsm/resident_rsa2048_sign_sha1_fips_simulator").await
         } else {
-            run_test_vector("test_data/vectors/hsm/resident_rsa2048_sign_sha1").await
+            run_test_vector("test_vectors/hsm/resident_rsa2048_sign_sha1").await
         }
     }
 
     // ── Auto-discovered KMIP version-matrix vectors ─────────────────────────
 
-    /// Walks `test_data/vectors/fips/kmip_versions/` and runs every vector
+    /// Walks `test_vectors/fips/kmip_versions/` and runs every vector
     /// directory that contains a `manifest.toml`.
     ///
     /// This avoids manually registering hundreds of version × operation
@@ -2284,7 +2361,7 @@ ObjectType = "SymmetricKey"
         crate::init_test_logging();
 
         let root = super::repo_root()?;
-        let base = root.join("test_data/vectors/fips/kmip_versions");
+        let base = root.join("test_vectors/fips/kmip_versions");
         if !base.exists() {
             eprintln!("Skipping kmip_version_matrix: {base:?} not found");
             return Ok(());

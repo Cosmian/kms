@@ -642,10 +642,17 @@ def mutate_candidate(owner: KmipClient, snapshot: JSON) -> None:
     snapshot['candidate']['name_values'] = names
 
 
+def user_tags_of(owner: KmipClient, uid: str) -> list[str]:
+    tags = extract_all_tags(owner.kmip(build_get_attributes(uid, include_tags=True)))
+    return [tag for tag in tags if not tag.startswith('_')]
+
+
 def check_rewrap(owner: KmipClient, snapshot: JSON) -> None:
     response = owner.kmip(request('ReKey', 'mig_kek'))
     new_uid = required_value(response, 'UniqueIdentifier')
     check('mig_kek', 'ReKey allocates new KEK', True, new_uid != 'mig_kek')
+    # ReKey moves the user tags of the old KEK to its replacement (#1749)
+    snapshot['rekeyed_kek_user_tags'] = user_tags_of(owner, 'mig_kek')
     attributes = extract_normalized_attributes(
         owner.kmip(build_get_attributes('mig_wrapped'))
     )
@@ -703,10 +710,13 @@ def verify_against_snapshot(
         tags = extract_all_tags(
             owner.kmip(build_get_attributes(uid, include_tags=True))
         )
+        expected_tags = baseline['user_tags']
+        if phase == 'compatible-rollback' and uid == 'mig_kek':
+            expected_tags = snapshot['rekeyed_kek_user_tags']
         check(
             uid,
             'user tags',
-            baseline['user_tags'],
+            expected_tags,
             [tag for tag in tags if not tag.startswith('_')],
         )
         if (
@@ -738,11 +748,17 @@ def verify_against_snapshot(
     for signature in snapshot['signatures']:
         verify_signature(owner, signature)
     for tag, expected_uids in snapshot['locate_by_tag'].items():
+        expected = set(expected_uids)
+        if (
+            phase == 'compatible-rollback'
+            and tag not in snapshot['rekeyed_kek_user_tags']
+        ):
+            expected.discard('mig_kek')  # its tag moved to the ReKey replacement
         check(
             tag,
             'Locate preserves objects',
             True,
-            set(expected_uids) <= set(locate(owner, tag)),
+            expected <= set(locate(owner, tag)),
         )
     check_grantee_denials(owner, grantee)
     if mutate:

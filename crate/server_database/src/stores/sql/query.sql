@@ -48,6 +48,9 @@ ALTER TABLE objects ADD COLUMN IF NOT EXISTS wrapping_key_id VARCHAR(128);
 -- name: add-column-version
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
 
+-- name: add-column-written-at
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ;
+
 -- name: has-table-objects
 SELECT to_regclass('objects') IS NOT NULL;
 
@@ -215,18 +218,35 @@ CREATE INDEX IF NOT EXISTS idx_objects_wrapping_key_id ON objects (wrapping_key_
 -- name: create-index-tags-tag-id
 CREATE INDEX IF NOT EXISTS idx_tags_tag_id ON tags (tag, id);
 
+-- PostgreSQL (>= 12) orders B-tree entries with equal keys by heap TID, so a new object appends to
+-- the last leaf of each (name, value) instead of landing at its random UUID; `INCLUDE (id)` keeps
+-- Locate index-only (#1777). SQLite and MySQL override both queries.
 -- name: create-index-object_attributes-lookup
-CREATE INDEX IF NOT EXISTS idx_object_attributes_name_value ON object_attributes (name, value, id);
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_value ON object_attributes (name, value) INCLUDE (id);
 
 -- name: create-index-object_attributes-range
-CREATE INDEX IF NOT EXISTS idx_object_attributes_name_num ON object_attributes (name, num, id);
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_num ON object_attributes (name, num) INCLUDE (id) WHERE num IS NOT NULL;
+
+-- Attribute indexes created by a development build before they used INCLUDE (id).
+-- name: select-object-attributes-indexes-without-include
+SELECT indexname FROM pg_indexes
+WHERE schemaname = current_schema() AND tablename = 'object_attributes'
+  AND indexname IN ('idx_object_attributes_name_value', 'idx_object_attributes_name_num')
+  AND indexdef NOT LIKE '%INCLUDE%';
+
+-- name: drop-index-object_attributes-lookup
+DROP INDEX IF EXISTS idx_object_attributes_name_value;
+
+-- name: drop-index-object_attributes-range
+DROP INDEX IF EXISTS idx_object_attributes_name_num;
 
 -- name: insert-object-attribute
 INSERT INTO object_attributes (id, name, inst, value, num) VALUES ($1, $2, $3, $4, $5);
 
 -- name: insert-object-attributes-unnest
 INSERT INTO object_attributes (id, name, inst, value, num)
-SELECT $1::text, n, i, v, x FROM UNNEST($2::text[], $3::int[], $4::text[], $5::bigint[]) AS t(n, i, v, x);
+SELECT $1::text, n, i, v, x FROM UNNEST($2::text[], $3::int[], $4::text[], $5::bigint[]) AS t(n, i, v, x)
+UNION ALL SELECT id, '_version', 0, '', version FROM objects WHERE id = $1;
 
 -- name: insert-object-attributes-version-marker
 INSERT INTO object_attributes (id, name, inst, value, num)
@@ -299,9 +319,10 @@ CREATE TABLE IF NOT EXISTS crypto_officer_activations (
         revoked_by VARCHAR(255)
 );
 
+-- Random id: every node has its own identity sequence and Spock does not replicate sequences (#1762).
 -- name: insert-crypto-officer-activation
-INSERT INTO crypto_officer_activations (sealed_record, activated_by)
-        VALUES ($1, $2);
+INSERT INTO crypto_officer_activations (id, sealed_record, activated_by)
+        VALUES (('x' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 16))::bit(64)::bigint, $1, $2);
 
 -- name: select-active-crypto-officer-activation-by
 SELECT sealed_record FROM crypto_officer_activations
@@ -341,8 +362,9 @@ AND (attributes ->> 'ObjectType') IN ('SymmetricKey', 'PrivateKey', 'PublicKey',
 AND attributes -> 'DeactivationDate' IS NOT NULL;
 
 -- ── CRL persistence (RFC 5280 §5) ─────────────────────────────────────────────
--- One row per CA issuer. On regeneration the row is replaced in-place so that
--- the public CDP endpoint can resume serving the last signed CRL after restart.
+-- One row per CA issuer, so that the public CDP endpoint can resume serving the
+-- last signed CRL after restart. The row is replaced only by a CRL with a higher
+-- CRL Number (RFC 5280 §5.2.3), even when several nodes generate at once.
 
 -- name: create-table-crls
 CREATE TABLE IF NOT EXISTS crls (
@@ -361,7 +383,8 @@ INSERT INTO crls (issuer_id, crl_der, crl_number, generated_at, next_update)
         crl_der      = EXCLUDED.crl_der,
         crl_number   = EXCLUDED.crl_number,
         generated_at = EXCLUDED.generated_at,
-        next_update  = EXCLUDED.next_update;
+        next_update  = EXCLUDED.next_update
+    WHERE crls.crl_number < EXCLUDED.crl_number;
 
 -- name: select-crl
 SELECT crl_der, generated_at FROM crls WHERE issuer_id = $1;
@@ -426,9 +449,12 @@ CREATE TABLE IF NOT EXISTS gcm_invocations (
 DELETE FROM gcm_invocations;
 
 -- HSM keys (uid hsm::...) have no row in objects: their counters stay.
+-- NOT EXISTS, not NOT IN: PostgreSQL stops hashing the NOT IN subquery beyond work_mem, which
+-- makes the purge quadratic on large databases.
 -- name: purge-orphan-gcm-invocations
 DELETE FROM gcm_invocations
-WHERE object_id NOT LIKE 'hsm::%' AND object_id NOT IN (SELECT id FROM objects);
+WHERE object_id NOT LIKE 'hsm::%'
+  AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.id = gcm_invocations.object_id);
 
 -- name: reserve-gcm-invocations
 INSERT INTO gcm_invocations (object_id, count) VALUES ($1, $2)
@@ -536,17 +562,52 @@ WHERE e.object_id = $1
 
 -- Reconcile state information written by an older KMS without the derive trigger: append missing
 -- phases or compromise status, including a baseline when no live event remains.
+-- Set-based form of `kms_state_join(kms_effective_state(id), state) IS DISTINCT FROM
+-- kms_effective_state(id)`: the join keeps the highest phase and ORs the compromise status.
 -- name: backfill-object-state-events
-WITH observed AS MATERIALIZED (
-    SELECT id, kms_effective_state(id) AS effective_state FROM objects WHERE state IS NOT NULL
+WITH live AS (
+    SELECT e.object_id,
+           max(kms_state_phase(e.state)) AS phase,
+           bool_or(e.state IN ('Compromised', 'Destroyed_Compromised')) AS compromised
+    FROM object_state_events e
+    WHERE NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
+    GROUP BY e.object_id
 )
 INSERT INTO object_state_events (event_id, object_id, state, object, wrapping_key_id)
 SELECT gen_random_uuid(), o.id, o.state,
        CASE WHEN o.state IN ('Destroyed', 'Destroyed_Compromised') THEN o.object END,
        CASE WHEN o.state IN ('Destroyed', 'Destroyed_Compromised') THEN o.wrapping_key_id END
 FROM objects o
-JOIN observed e ON e.id = o.id
-WHERE kms_state_join(e.effective_state, o.state) IS DISTINCT FROM e.effective_state;
+LEFT JOIN live l ON l.object_id = o.id
+WHERE o.state IS NOT NULL
+  AND (l.object_id IS NULL
+       OR kms_state_phase(o.state) > l.phase
+       OR (o.state IN ('Compromised', 'Destroyed_Compromised') AND NOT l.compromised));
+
+-- True when this node already runs the lifecycle triggers and functions installed from the
+-- batch whose text is $1: all three triggers ENABLE ALWAYS, the join functions present, the
+-- legacy guard gone, and the batch fingerprint on `trg_objects_state_derive`. Every release
+-- re-creates that trigger, which erases the comment, so another release's batch never matches.
+-- name: select-object-state-event-log-current
+SELECT coalesce(
+    (SELECT count(*) FROM pg_trigger t
+     WHERE t.tgenabled = 'A'
+       AND ((t.tgrelid = to_regclass('objects') AND t.tgname = 'trg_objects_state_derive')
+         OR (t.tgrelid = to_regclass('object_state_events')
+             AND t.tgname = 'trg_object_state_events_apply')
+         OR (t.tgrelid = to_regclass('object_state_event_tombstones')
+             AND t.tgname = 'trg_object_state_event_tombstones_apply'))) = 3
+    AND to_regprocedure('kms_state_phase(text)') IS NOT NULL
+    AND to_regprocedure('kms_state_join(text,text)') IS NOT NULL
+    AND to_regprocedure('kms_effective_state(varchar)') IS NOT NULL
+    AND to_regprocedure('objects_state_monotonic_guard()') IS NULL
+    AND (SELECT obj_description(t.oid, 'pg_trigger') FROM pg_trigger t
+         WHERE t.tgrelid = to_regclass('objects') AND t.tgname = 'trg_objects_state_derive')
+        = encode(sha256(convert_to($1::text, 'UTF8')), 'hex'),
+    false);
+
+-- name: mark-object-state-event-log
+SELECT kms_object_state_log_mark(encode(sha256(convert_to($1::text, 'UTF8')), 'hex'));
 
 -- Events and tombstones of objects deleted by an older KMS (downgrade or rolling restart).
 -- name: purge-orphan-object-state-event-tombstones

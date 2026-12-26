@@ -35,7 +35,7 @@ use crate::{
     pkcs11_certificate::Pkcs11Certificate,
     pkcs11_data_object::Pkcs11DataObject,
     pkcs11_error,
-    pkcs11_private_key::Pkcs11PrivateKey,
+    pkcs11_private_key::{Pkcs11PrivateKey, public_key_link},
     pkcs11_public_key::Pkcs11PublicKey,
     pkcs11_symmetric_key::Pkcs11SymmetricKey,
 };
@@ -56,7 +56,8 @@ fn require_id(query: SearchOptions, caller: &str) -> ModuleResult<String> {
 }
 
 pub(crate) struct CliBackend {
-    kms_rest_client: KmsClient,
+    /// Shared with each request task, so a request never copies the client's credentials.
+    kms_rest_client: Arc<KmsClient>,
     vendor_id: String,
 }
 
@@ -65,6 +66,7 @@ impl CliBackend {
     pub(crate) fn instantiate(
         kms_rest_client: KmsClient,
     ) -> crate::error::result::Pkcs11Result<Self> {
+        let kms_rest_client = Arc::new(kms_rest_client);
         let vendor_id = crate::kms_object::query_vendor_id(&kms_rest_client)?;
         Ok(Self {
             kms_rest_client,
@@ -107,6 +109,7 @@ impl CliBackend {
             algorithm,
             key_size,
             key_protection_from_attributes(&attributes),
+            public_key_link(&attributes),
         )))
     }
 
@@ -218,6 +221,7 @@ impl CliBackend {
             key_algorithm,
             key_size,
             key_protection_from_attributes(attributes),
+            public_key_link(attributes),
         ))))
     }
 
@@ -747,7 +751,7 @@ mod characterization_tests {
             ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kms_client::KmsClient::new()
                 .unwrap();
         let backend = CliBackend {
-            kms_rest_client,
+            kms_rest_client: std::sync::Arc::new(kms_rest_client),
             vendor_id: "cosmian".to_owned(),
         };
         let sn = backend.token_serial_number();

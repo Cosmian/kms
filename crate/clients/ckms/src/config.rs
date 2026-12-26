@@ -6,7 +6,7 @@ use std::{
 
 use clap::Parser;
 use cosmian_config_utils::{ConfigUtils, location};
-use cosmian_kms_cli_actions::reexport::cosmian_kms_client::{KmsClientConfig, create_private_file};
+use cosmian_kms_cli_actions::reexport::cosmian_kms_client::{KmsClientConfig, restrict_to_owner};
 use cosmian_kms_secret_backends::{
     AwsSsmBackendConfig, AzureKvBackendConfig, CosmianKmsSecretConfig, SecretBackendConfig,
     SecretBackendKind, VaultBackendConfig, resolve_config,
@@ -96,8 +96,19 @@ impl ClientConfig {
         let tmp_str = tmp.to_str().ok_or_else(|| {
             CosmianError::Default("Unable to convert the configuration path to a string".to_owned())
         })?;
-        // `to_toml` truncates in place, so the temporary file keeps this owner-only mode.
-        drop(create_private_file(&tmp)?);
+        // `to_toml` truncates in place, so the temporary file keeps this owner-only mode;
+        // `create_new` refuses a file or symlink planted at the temporary path after the removal
+        // of a leftover of an interrupted save.
+        drop(fs::remove_file(&tmp));
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        restrict_to_owner(&mut options, true);
+        drop(options.open(&tmp).map_err(|e| {
+            CosmianError::Default(format!(
+                "Unable to create the temporary configuration file {}: {e}",
+                tmp.display()
+            ))
+        })?);
         let written = self
             .to_toml(tmp_str)
             .map_err(CosmianError::from)
@@ -262,19 +273,13 @@ mod tests {
         log_init(None);
         // valid conf
         unsafe {
-            env::set_var(
-                CKMS_CONF_ENV,
-                "../../../test_data/configs/client/default.toml",
-            );
+            env::set_var(CKMS_CONF_ENV, "../../../test_configs/client/default.toml");
         }
         ClientConfig::load(None).unwrap();
 
         // another valid conf
         unsafe {
-            env::set_var(
-                CKMS_CONF_ENV,
-                "../../../test_data/configs/client/partial.toml",
-            );
+            env::set_var(CKMS_CONF_ENV, "../../../test_configs/client/partial.toml");
         }
         ClientConfig::load(None).unwrap();
 
@@ -293,7 +298,7 @@ mod tests {
 
         // invalid conf
         unsafe {
-            env::set_var(CKMS_CONF_ENV, "../../../test_data/configs/client/bad.toml");
+            env::set_var(CKMS_CONF_ENV, "../../../test_configs/client/bad.toml");
         }
         let e = ClientConfig::load(None).err().unwrap().to_string();
         assert!(e.contains("missing field `server_url`"));
@@ -303,7 +308,7 @@ mod tests {
             env::remove_var(CKMS_CONF_ENV);
         }
         let conf_path = ClientConfig::location(Some(PathBuf::from(
-            "../../../test_data/configs/client/default.toml",
+            "../../../test_configs/client/default.toml",
         )))
         .unwrap();
 

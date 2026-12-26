@@ -838,7 +838,6 @@ impl KmsClient {
         &self,
         request: RequestMessage,
     ) -> Result<ResponseMessage, KmsClientError> {
-        // This uses the /kmip endpoint, which is the default endpoint for the KMS server
         self.post_message(&request).await
     }
 
@@ -1077,6 +1076,20 @@ impl KmsClient {
         Err(process_error_response(endpoint, response.status, &response))
     }
 
+    /// POST a DER RFC 3161 `TimeStampReq` to the time-stamping authority endpoint (`/tsp`) and
+    /// return the DER `TimeStampResp`.
+    pub async fn timestamp(&self, request_der: Vec<u8>) -> Result<Vec<u8>, KmsClientError> {
+        let server_url = format!("{}/tsp", self.client.server_url);
+        let response = self
+            .client
+            .post_bytes(&server_url, request_der, "application/timestamp-query")
+            .await?;
+        if response.status.is_success() {
+            return Ok(response.bytes().to_vec());
+        }
+        Err(process_error_response("/tsp", response.status, &response))
+    }
+
     /// Send a GET request to `endpoint`, with `data` as query parameters.
     async fn get_response<O>(
         &self,
@@ -1225,11 +1238,15 @@ impl KmsClient {
         self.send_ttlv_request("/kmip/2_1", kmip_request).await
     }
 
+    /// Posts `request_message` as JSON TTLV to `/kmip/2_1`, whose responses keep the server's
+    /// enumeration names on every server since 5.0. `/kmip` JSON responses may use the KMIP
+    /// Profiles 2.1 names instead (`[kmip] json_spec_names`), which this client does not
+    /// decode.
     pub async fn post_message(
         &self,
         request_message: &RequestMessage,
     ) -> Result<ResponseMessage, KmsClientError> {
-        self.send_ttlv_request("/kmip", request_message).await
+        self.send_ttlv_request("/kmip/2_1", request_message).await
     }
 
     /// Sends a KMIP 2.x [`RequestMessage`] as binary TTLV to the `/kmip`

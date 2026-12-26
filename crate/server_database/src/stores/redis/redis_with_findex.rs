@@ -105,6 +105,23 @@ return 1
 static RESERVE_DERIVATION_SCRIPT: LazyLock<Script> =
     LazyLock::new(|| Script::new(RESERVE_DERIVATION_LUA));
 
+/// Store the CRL record `ARGV[1]` at `KEYS[1]` unless the stored record has a CRL Number ≥
+/// `ARGV[2]` (decimal), atomically. Returns 1 when stored, 0 when the stored CRL was kept.
+/// The numbers are compared as digit strings (length, then lexical order): Lua numbers are
+/// doubles, inexact above 2^53. `serde_json` writes `crl_number` without leading zeros, and a
+/// record without a number (written before the field existed) is replaced.
+const UPSERT_CRL_LUA: &str = r#"
+local cur = redis.call('GET', KEYS[1])
+if cur then
+  local n = string.match(cur, '"crl_number":(%d+)')
+  if n and (#n > #ARGV[2] or (#n == #ARGV[2] and n >= ARGV[2])) then return 0 end
+end
+redis.call('SET', KEYS[1], ARGV[1])
+return 1
+"#;
+
+static UPSERT_CRL_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(UPSERT_CRL_LUA));
+
 /// `derivation_reservations::<length>::<counter>::<label digest>::<master uid>`: the fixed-shape
 /// parts first, so the free-form UID (which holds `::`) cannot make two keys collide.
 fn derivation_reservation_key(
@@ -570,11 +587,20 @@ impl RedisWithFindex {
                 continue;
             }
             if !tags.is_empty() {
-                let obj_tags = obj
-                    .object
-                    .attributes()
-                    .map(|a| a.get_tags(vendor_id))
-                    .unwrap_or_default();
+                // The stored tag set is the reference (see `retrieve_tags`); the JSON copy in
+                // the attributes can be stale. Only objects written before the tag set was
+                // stored fall back to the copy.
+                let obj_tags = obj.tags.as_ref().map_or_else(
+                    || {
+                        std::borrow::Cow::Owned(
+                            obj.object
+                                .attributes()
+                                .map(|a| a.get_tags(vendor_id))
+                                .unwrap_or_default(),
+                        )
+                    },
+                    std::borrow::Cow::Borrowed,
+                );
                 if !tags.iter().all(|t| obj_tags.contains(t)) {
                     continue;
                 }
@@ -1269,27 +1295,42 @@ impl RedisWithFindex {
         old_keywords: &HashSet<Keyword>,
         new_keywords: &HashSet<Keyword>,
     ) -> DbResult<()> {
-        let indexed_uid = IndexedValue::from(uid.as_bytes());
-        for keyword in new_keywords {
-            self.findex
-                .insert(keyword.clone(), [indexed_uid.clone()])
-                .await?;
-        }
-        for keyword in old_keywords.difference(new_keywords) {
-            self.findex
-                .delete(keyword.clone(), [indexed_uid.clone()])
-                .await?;
-        }
-        Ok(())
+        self.push_keywords(
+            uid,
+            new_keywords.iter().cloned(),
+            old_keywords.difference(new_keywords).cloned(),
+        )
+        .await
     }
 
     /// Delete all Findex index entries for the given object.
     async fn delete_findex_keywords(&self, uid: &str, keywords: &HashSet<Keyword>) -> DbResult<()> {
-        let indexed_uid = IndexedValue::from(uid.as_bytes());
-        for keyword in keywords {
-            self.findex
-                .delete(keyword.clone(), [indexed_uid.clone()])
-                .await?;
+        self.push_keywords(uid, std::iter::empty(), keywords.iter().cloned())
+            .await
+    }
+
+    /// Insert `uid` under `insert` and remove it from `delete`, all pushes in flight together:
+    /// each keyword is its own Findex vector, so the pushes are independent and cost about one
+    /// round trip instead of one each. The first error is returned; the remaining pushes are
+    /// aborted (index writes are idempotent and `after_commit` retries the whole diff).
+    async fn push_keywords(
+        &self,
+        uid: &str,
+        insert: impl IntoIterator<Item = Keyword>,
+        delete: impl IntoIterator<Item = Keyword>,
+    ) -> DbResult<()> {
+        let value = IndexedValue::from(uid.as_bytes());
+        let mut tasks = tokio::task::JoinSet::new();
+        for keyword in insert {
+            let (findex, value) = (Arc::clone(&self.findex), value.clone());
+            tasks.spawn(async move { findex.insert(keyword, [value]).await });
+        }
+        for keyword in delete {
+            let (findex, value) = (Arc::clone(&self.findex), value.clone());
+            tasks.spawn(async move { findex.delete(keyword, [value]).await });
+        }
+        while let Some(joined) = tasks.join_next().await {
+            joined.map_err(|e| db_error!(format!("Findex push task failed: {e}")))??;
         }
         Ok(())
     }
@@ -1300,11 +1341,8 @@ impl RedisWithFindex {
         let Some(current) = self.objects_db.object_get(uid).await? else {
             return Ok(());
         };
-        let indexed_uid = IndexedValue::from(uid.as_bytes());
-        for keyword in current.keywords() {
-            self.findex.insert(keyword, [indexed_uid.clone()]).await?;
-        }
-        Ok(())
+        self.push_keywords(uid, current.keywords(), std::iter::empty())
+            .await
     }
 
     // ── Ceremony helpers ────────────────────────────────────────────────────
@@ -2061,7 +2099,7 @@ impl PermissionsStore for RedisWithFindex {
         crl_number: u64,
         generated_at: &str,
         next_update: &str,
-    ) -> InterfaceResult<()> {
+    ) -> InterfaceResult<bool> {
         // Store as a JSON blob keyed by "crl:<issuer_id>".
         let key = format!("crl:{issuer_id}");
         let value = serde_json::to_string(&CrlRecord {
@@ -2071,13 +2109,14 @@ impl PermissionsStore for RedisWithFindex {
             next_update: Some(next_update.to_owned()),
         })
         .map_err(|e| InterfaceError::Default(format!("Failed to serialize CRL for Redis: {e}")))?;
-        redis::cmd("SET")
-            .arg(&key)
+        let stored: i64 = UPSERT_CRL_SCRIPT
+            .key(key)
             .arg(value)
-            .query_async::<()>(&mut self.mgr.clone())
+            .arg(crl_number)
+            .invoke_async(&mut self.mgr.clone())
             .await
             .map_err(|e| InterfaceError::Default(format!("Failed to store CRL in Redis: {e}")))?;
-        Ok(())
+        Ok(stored == 1)
     }
 
     async fn get_crl(&self, issuer_id: &str) -> InterfaceResult<Option<(Vec<u8>, String)>> {

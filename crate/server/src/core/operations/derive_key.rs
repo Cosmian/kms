@@ -77,8 +77,7 @@ pub(crate) async fn derive_key(
 ) -> KResult<DeriveKeyResponse> {
     kms.enforce_create_permission(user).await?;
     super::attributes::policy::check_attributes_rotate_name_type("DeriveKey", &request.attributes)?;
-    super::attributes::policy::reject_server_vendor_attributes(&request.attributes)?;
-    Attributes::check_user_tags(&request.attributes.get_tags(kms.vendor_id()))?;
+    super::attributes::policy::check_generation_attributes(kms.vendor_id(), &request.attributes)?;
     debug!("DeriveKey operation starting");
     match request.derivation_method {
         DerivationMethod::PBKDF2 | DerivationMethod::HKDF => {
@@ -427,6 +426,8 @@ async fn derive_key_symmetric(
             "DeriveKey: object type must be SymmetricKey or SecretData".to_owned()
         )),
     };
+
+    super::attributes::policy::check_chacha20_iv_length_valid(&derived_object, &attributes)?;
 
     Box::pin(persist_single_base_derived_object(
         kms,

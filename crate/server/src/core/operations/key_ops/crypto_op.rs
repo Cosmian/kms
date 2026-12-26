@@ -55,6 +55,7 @@ use crate::{
             rekey::versioned_update_op,
         },
         otel_metrics::outcome_label,
+        retrieve_object_utils::ensure_not_reserved_for_tsa,
         uid_utils::{
             KeysetVersion, ObjectHandle, as_keyset_ref, parse_keyset_identifier,
             resolve_keyset_to_single_uid, resolve_uids, walk_keyset_chain,
@@ -281,6 +282,17 @@ pub(crate) trait CryptoOpSpec {
         prefix: &str,
     ) -> impl Future<Output = KResult<Self::Response>> + Send;
 
+    /// Execute the operation via a crypto oracle on the resolved object `owm`, so that its
+    /// stored attributes can complete the request.
+    fn execute_oracle_with_object(
+        kms: &KMS,
+        request: &Self::Request,
+        owm: &ObjectWithMetadata,
+        prefix: &str,
+    ) -> impl Future<Output = KResult<Self::Response>> + Send {
+        Self::execute_oracle(kms, request, owm.id(), prefix)
+    }
+
     /// Execute one oracle member of a keyset walk without unauthenticated default fallbacks.
     fn execute_oracle_for_keyset(
         kms: &KMS,
@@ -288,7 +300,7 @@ pub(crate) trait CryptoOpSpec {
         owm: &ObjectWithMetadata,
         prefix: &str,
     ) -> impl Future<Output = KResult<Self::Response>> + Send {
-        Self::execute_oracle(kms, request, owm.id(), prefix)
+        Self::execute_oracle_with_object(kms, request, owm, prefix)
     }
 }
 
@@ -326,6 +338,7 @@ fn ineligibility_reason(operation: KmipOperation, owm: &ObjectWithMetadata) -> O
         ],
         KmipOperation::Sign => &[ObjectType::PrivateKey, ObjectType::PGPKey],
         KmipOperation::SignatureVerify => &[
+            ObjectType::Certificate,
             ObjectType::PublicKey,
             ObjectType::PrivateKey,
             ObjectType::PGPKey,
@@ -596,6 +609,7 @@ impl KMS {
         // Algorithm policy enforcement only inspects `KeyBlock`/`Attributes` metadata
         // (algorithm, length, curve), which is identical whether the key is wrapped or
         // not, so it can run once on `owm`, before any unwrapping takes place.
+        ensure_not_reserved_for_tsa(self, owm, Op::KMIP_OP).await?;
         enforce_kmip_algorithm_policy_for_retrieved_key(&self.params, Op::OP_NAME, owm.id(), owm)?;
         owm.enforce_usage_limits(data_len)?;
 
@@ -671,7 +685,7 @@ impl KMS {
         let result = if keyset_member {
             Op::execute_oracle_for_keyset(self, request, owm, prefix).await
         } else {
-            Op::execute_oracle(self, request, uid, prefix).await
+            Op::execute_oracle_with_object(self, request, owm, prefix).await
         };
         if let Some(metrics) = &self.metrics {
             let model =
@@ -735,6 +749,7 @@ impl KMS {
                 continue;
             }
 
+            ensure_not_reserved_for_tsa(self, &owm, Op::KMIP_OP).await?;
             Op::check_keyset_walk(&owm, request)?;
 
             let result = if let ObjectHandle::Hsm { prefix, .. } = hsm {

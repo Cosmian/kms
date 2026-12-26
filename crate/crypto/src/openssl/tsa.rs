@@ -11,6 +11,7 @@
 use std::{
     ffi::{c_int, c_long},
     marker::PhantomData,
+    mem::ManuallyDrop,
     ptr,
 };
 
@@ -20,7 +21,6 @@ use openssl::{
     bn::BigNum,
     error::ErrorStack,
     hash::MessageDigest,
-    pkcs7::Pkcs7,
     pkey::{PKeyRef, Private},
     x509::{X509, X509Ref, store::X509StoreBuilder, verify::X509VerifyParam},
 };
@@ -29,14 +29,15 @@ use super::tsa_ffi::{
     PKCS7_to_TS_TST_INFO, TS_MSG_IMPRINT, TS_MSG_IMPRINT_free, TS_MSG_IMPRINT_new,
     TS_MSG_IMPRINT_set_algo, TS_MSG_IMPRINT_set_msg, TS_REQ, TS_REQ_free, TS_REQ_new,
     TS_REQ_set_cert_req, TS_REQ_set_msg_imprint, TS_REQ_set_nonce, TS_REQ_set_version,
-    TS_REQ_to_TS_VERIFY_CTX, TS_RESP, TS_RESP_CTX, TS_RESP_CTX_add_md, TS_RESP_CTX_free,
-    TS_RESP_CTX_new, TS_RESP_CTX_set_def_policy, TS_RESP_CTX_set_ess_cert_id_digest,
+    TS_REQ_to_TS_VERIFY_CTX, TS_RESP, TS_RESP_CTX, TS_RESP_CTX_add_flags, TS_RESP_CTX_add_md,
+    TS_RESP_CTX_add_policy, TS_RESP_CTX_free, TS_RESP_CTX_new, TS_RESP_CTX_set_accuracy,
+    TS_RESP_CTX_set_def_policy, TS_RESP_CTX_set_ess_cert_id_digest, TS_RESP_CTX_set_serial_cb,
     TS_RESP_CTX_set_signer_cert, TS_RESP_CTX_set_signer_digest, TS_RESP_CTX_set_signer_key,
     TS_RESP_create_response, TS_RESP_free, TS_RESP_get_token, TS_RESP_verify_response,
-    TS_RESP_verify_token, TS_TST_INFO, TS_TST_INFO_free, TS_TST_INFO_get_time, TS_VERIFY_CTX,
-    TS_VERIFY_CTX_free, TS_VERIFY_CTX_set_flags, TS_VERIFY_CTX_set_store, TS_VFY_IMPRINT,
-    TS_VFY_NONCE, TS_VFY_SIGNATURE, TS_VFY_SIGNER, TS_VFY_VERSION, X509_ALGOR_free, X509_ALGOR_new,
-    X509_ALGOR_set_md, d2i_TS_REQ, d2i_TS_RESP, i2d_TS_REQ, i2d_TS_RESP,
+    TS_RESP_verify_token, TS_TSA_NAME, TS_TST_INFO, TS_TST_INFO_free, TS_TST_INFO_get_time,
+    TS_VERIFY_CTX, TS_VERIFY_CTX_free, TS_VERIFY_CTX_set_flags, TS_VERIFY_CTX_set_store,
+    TS_VFY_IMPRINT, TS_VFY_NONCE, TS_VFY_SIGNATURE, TS_VFY_SIGNER, TS_VFY_VERSION, X509_ALGOR_free,
+    X509_ALGOR_new, X509_ALGOR_set_md, d2i_TS_REQ, d2i_TS_RESP, i2d_TS_REQ, i2d_TS_RESP,
 };
 use crate::{crypto_bail, error::result::CryptoResult};
 
@@ -201,15 +202,13 @@ pub fn request_der(imprint: &[u8; 32], nonce: &[u8; 8]) -> CryptoResult<Vec<u8>>
 pub fn token_from_response(response_der: &[u8], request_der: &[u8]) -> CryptoResult<Vec<u8>> {
     let resp = from_der(response_der, d2i_TS_RESP, TS_RESP_free)?;
     let req = from_der(request_der, d2i_TS_REQ, TS_REQ_free)?;
-    // SAFETY: `req` is live; a null context makes OpenSSL allocate one.
-    let ctx = Owned::new(
-        unsafe { TS_REQ_to_TS_VERIFY_CTX(req.ptr, ptr::null_mut()) },
-        TS_VERIFY_CTX_free,
-    )?;
-    let flags = c_int::try_from(TS_VFY_VERSION | TS_VFY_IMPRINT | TS_VFY_NONCE)
-        .map_err(|e| crate::crypto_error!("invalid flags: {e}"))?;
+    checked_token(&resp, &req, TS_VFY_VERSION | TS_VFY_IMPRINT | TS_VFY_NONCE)
+}
+
+/// DER `TimeStampToken` of `resp` once it is a granted answer to `req` under `flags`.
+fn checked_token(resp: &Owned<TS_RESP>, req: &Owned<TS_REQ>, flags: u32) -> CryptoResult<Vec<u8>> {
+    let ctx = verify_ctx(req, flags)?;
     // SAFETY: `ctx` and `resp` are live.
-    check(unsafe { TS_VERIFY_CTX_set_flags(ctx.ptr, flags) })?;
     check(unsafe { TS_RESP_verify_response(ctx.ptr, resp.ptr) })?;
     // SAFETY: the token is owned by `resp`, which is still live while it is encoded.
     let token = unsafe { TS_RESP_get_token(resp.ptr) };
@@ -217,6 +216,24 @@ pub fn token_from_response(response_der: &[u8], request_der: &[u8]) -> CryptoRes
         return Err(ErrorStack::get().into());
     }
     der_of(token, openssl_sys::i2d_PKCS7)
+}
+
+/// Verifies a DER `TimeStampResp` over `imprint` (SHA-256), like [`verify_token`] on the token
+/// of a granted response: returns its `genTime` (`YYYYMMDDHHMMSSZ`). The request nonce is not
+/// checked (the request is not at hand): that is the requester's job, see [`token_from_response`].
+///
+/// # Errors
+/// Returns an error if the response is malformed, was refused, does not cover `imprint`, or
+/// fails signature/chain verification against `trusted_cas`.
+pub fn verify_response(
+    response_der: &[u8],
+    imprint: &[u8; 32],
+    trusted_cas: &[X509],
+) -> CryptoResult<String> {
+    let resp = from_der(response_der, d2i_TS_RESP, TS_RESP_free)?;
+    let req = build_request(imprint, None)?;
+    let token = checked_token(&resp, &req, TS_VFY_VERSION | TS_VFY_IMPRINT)?;
+    verify_token(&token, imprint, trusted_cas)
 }
 
 /// Verifies a DER `TimeStampToken` over `imprint` (SHA-256) and returns its `genTime`
@@ -237,7 +254,7 @@ pub fn verify_token(
     imprint: &[u8; 32],
     trusted_cas: &[X509],
 ) -> CryptoResult<String> {
-    let token = Pkcs7::from_der(token_der)?;
+    let token = from_der(token_der, openssl_sys::d2i_PKCS7, openssl_sys::PKCS7_free)?;
     let gen_time = gen_time(&token)?;
     let req = build_request(imprint, None)?;
     let mut flags = TS_VFY_VERSION | TS_VFY_IMPRINT;
@@ -264,17 +281,15 @@ pub fn verify_token(
         check(unsafe { !TS_VERIFY_CTX_set_store(ctx.ptr, store_ptr).is_null() }.into())?;
     }
     // SAFETY: `ctx` and `token` are live.
-    check(unsafe { TS_RESP_verify_token(ctx.ptr, token.as_ptr()) })?;
+    check(unsafe { TS_RESP_verify_token(ctx.ptr, token.ptr) })?;
     Ok(gen_time)
 }
 
 /// The `genTime` of a time-stamp token (`YYYYMMDDHHMMSS[.fff]Z`).
-fn gen_time(token: &Pkcs7) -> CryptoResult<String> {
+fn gen_time(token: &Owned<openssl_sys::PKCS7>) -> CryptoResult<String> {
     // SAFETY: `token` is live.
-    let tst: Owned<TS_TST_INFO> = Owned::new(
-        unsafe { PKCS7_to_TS_TST_INFO(token.as_ptr()) },
-        TS_TST_INFO_free,
-    )?;
+    let tst: Owned<TS_TST_INFO> =
+        Owned::new(unsafe { PKCS7_to_TS_TST_INFO(token.ptr) }, TS_TST_INFO_free)?;
     // SAFETY: `tst` is live; the returned time is owned by it.
     let time = unsafe { TS_TST_INFO_get_time(tst.ptr) };
     if time.is_null() {
@@ -302,9 +317,24 @@ fn unix_time(gen_time: &str) -> CryptoResult<i64> {
     Ok(i64::from(diff.days) * 86_400 + i64::from(diff.secs))
 }
 
+/// What a time-stamp responder issues: the tokens' policy, serial number, accuracy and TSA name.
+pub struct ResponderSettings<'a> {
+    /// Policy OID of the tokens. A request that names another policy is refused
+    /// (RFC 3161 §2.4.2); a request that names none gets this one.
+    pub policy_oid: &'a str,
+    /// Big-endian unsigned serial number of the token, unique within the TSA
+    /// (RFC 3161 §2.4.2), 1 to 20 octets (RFC 5280 §4.1.2.2). `None`: OpenSSL's fixed
+    /// serial `1`, only fit for tests.
+    pub serial: Option<&'a [u8]>,
+    /// `accuracy.seconds` of the tokens; 0 leaves the `accuracy` field out.
+    pub accuracy_seconds: u16,
+    /// Put the TSA certificate subject in `TSTInfo.tsa` (RFC 3161 §2.4.2).
+    pub include_tsa_name: bool,
+}
+
 /// A minimal RFC 3161 time-stamp responder: answers `request_der` with a token signed by
-/// `tsa_cert` / `tsa_key` (SHA-256) under `policy_oid`. For tests and test servers; it does
-/// not implement a TSA policy of its own.
+/// `tsa_cert` / `tsa_key` (SHA-256) under `policy_oid`, with OpenSSL's fixed serial number.
+/// For tests and test servers; production code uses [`respond_with`].
 ///
 /// # Errors
 /// Returns an error if the signer cannot be configured or the response cannot be encoded.
@@ -314,7 +344,45 @@ pub fn respond(
     tsa_key: &PKeyRef<Private>,
     policy_oid: &str,
 ) -> CryptoResult<Vec<u8>> {
-    respond_at(request_der, tsa_cert, tsa_key, policy_oid, None)
+    respond_at(
+        request_der,
+        tsa_cert,
+        tsa_key,
+        &ResponderSettings {
+            policy_oid,
+            serial: None,
+            accuracy_seconds: 0,
+            include_tsa_name: false,
+        },
+        None,
+    )
+}
+
+/// Answers `request_der` like an RFC 3161 TSA. A malformed request, or one asking for an
+/// unaccepted hash algorithm (SHA-256, SHA-384 and SHA-512 are accepted, SHA-1 is not) or
+/// policy, yields a `TimeStampResp` with a `rejection` status and no token; an accepted
+/// request yields a token signed (SHA-256) by `tsa_cert` / `tsa_key` whose `ESSCertIDv2`
+/// uses SHA-256 (RFC 5816), echoing the request nonce, with the system clock as `genTime`.
+/// `tsa_cert` must carry the critical `id-kp-timeStamping` extended key usage
+/// (RFC 3161 §2.3): the caller checks it.
+///
+/// # Errors
+/// Returns an error if the settings are invalid, the signer cannot be configured or the
+/// response cannot be encoded.
+pub fn respond_with(
+    request_der: &[u8],
+    tsa_cert: &X509Ref,
+    tsa_key: &PKeyRef<Private>,
+    settings: &ResponderSettings,
+) -> CryptoResult<Vec<u8>> {
+    // RFC 3161 §2.4.2: at most 160 bits, and a positive INTEGER (a leading 1 bit on a 20-octet
+    // value would need a 21st DER octet)
+    if settings.serial.is_none_or(|s| {
+        s.is_empty() || s.len() > 20 || (s.len() == 20 && s.first().is_some_and(|b| b & 0x80 != 0))
+    }) {
+        crypto_bail!("the time-stamp serial number must be a positive integer of at most 160 bits");
+    }
+    respond_at(request_der, tsa_cert, tsa_key, settings, None)
 }
 
 /// `TS_time_cb` (`long *sec`, as in the vendored `ts.h`) returning the `c_long` Unix time
@@ -334,16 +402,31 @@ unsafe extern "C" fn fixed_time_cb(
     1
 }
 
-/// [`respond`] with an optional fixed `genTime`: Unix seconds as a C `long` (the TSA clock
-/// otherwise).
+/// `TS_serial_cb` returning the big-endian serial number `data` points to (a `&[u8]`); null
+/// (an OpenSSL error, so a `rejection` response) when it cannot be encoded.
+unsafe extern "C" fn serial_cb(
+    _ctx: *mut TS_RESP_CTX,
+    data: *mut std::ffi::c_void,
+) -> *mut openssl_sys::ASN1_INTEGER {
+    // SAFETY: `data` is the `&&[u8]` registered by `respond_at`, live for the whole
+    // `TS_RESP_create_response` call.
+    let serial = unsafe { *data.cast::<&[u8]>() };
+    // OpenSSL takes ownership of the returned integer: it must not be dropped here.
+    BigNum::from_slice(serial)
+        .and_then(|n| n.to_asn1_integer())
+        .map_or(ptr::null_mut(), |n| ManuallyDrop::new(n).as_ptr())
+}
+
+/// [`respond_with`] with an optional fixed `genTime`: Unix seconds as a C `long` (the TSA
+/// clock otherwise).
 fn respond_at(
     request_der: &[u8],
     tsa_cert: &X509Ref,
     tsa_key: &PKeyRef<Private>,
-    policy_oid: &str,
+    settings: &ResponderSettings,
     gen_time: Option<c_long>,
 ) -> CryptoResult<Vec<u8>> {
-    let policy = Asn1Object::from_str(policy_oid)?;
+    let policy = Asn1Object::from_str(settings.policy_oid)?;
     let sha256 = MessageDigest::sha256();
     // SAFETY: `TS_RESP_CTX_new` has no preconditions; the result is null-checked and owned
     // by the guard.
@@ -358,8 +441,26 @@ fn respond_at(
     check(unsafe { TS_RESP_CTX_set_ess_cert_id_digest(ctx.ptr, sha256.as_ptr()) })?;
     // SAFETY: `ctx` and `policy` are live; the context duplicates the policy OID.
     check(unsafe { TS_RESP_CTX_set_def_policy(ctx.ptr, policy.as_ptr()) })?;
-    // SAFETY: as for the digests above.
-    check(unsafe { TS_RESP_CTX_add_md(ctx.ptr, sha256.as_ptr()) })?;
+    // SAFETY: as above; without it a request that names the policy is refused.
+    check(unsafe { TS_RESP_CTX_add_policy(ctx.ptr, policy.as_ptr()) })?;
+    for md in [
+        MessageDigest::sha256(),
+        MessageDigest::sha384(),
+        MessageDigest::sha512(),
+    ] {
+        // SAFETY: `ctx` is live; `md` is a static `EVP_MD`.
+        check(unsafe { TS_RESP_CTX_add_md(ctx.ptr, md.as_ptr()) })?;
+    }
+    if settings.accuracy_seconds > 0 {
+        // SAFETY: `ctx` is live.
+        check(unsafe {
+            TS_RESP_CTX_set_accuracy(ctx.ptr, c_int::from(settings.accuracy_seconds), 0, 0)
+        })?;
+    }
+    if settings.include_tsa_name {
+        // SAFETY: `ctx` is live.
+        unsafe { TS_RESP_CTX_add_flags(ctx.ptr, TS_TSA_NAME) };
+    }
     if let Some(time) = gen_time.as_ref() {
         // SAFETY: `ctx` is live; `time` outlives the `TS_RESP_create_response` call below,
         // the only user of the callback.
@@ -368,6 +469,17 @@ fn respond_at(
                 ctx.ptr,
                 Some(fixed_time_cb),
                 std::ptr::from_ref(time).cast_mut().cast(),
+            );
+        }
+    }
+    if let Some(serial) = settings.serial.as_ref() {
+        // SAFETY: `ctx` is live; `serial` outlives the `TS_RESP_create_response` call below,
+        // the only user of the callback, which only reads it.
+        unsafe {
+            TS_RESP_CTX_set_serial_cb(
+                ctx.ptr,
+                Some(serial_cb),
+                std::ptr::from_ref(serial).cast_mut().cast(),
             );
         }
     }
@@ -492,6 +604,15 @@ mod tests {
     }
 
     #[test]
+    fn token_with_trailing_bytes_is_rejected() {
+        let pki = pki();
+        let (req, resp) = timestamp(&pki, &IMPRINT, NONCE);
+        let mut token = token_from_response(&resp, &req).unwrap();
+        token.push(0);
+        verify_token(&token, &IMPRINT, std::slice::from_ref(&pki.ca)).unwrap_err();
+    }
+
+    #[test]
     fn token_over_another_imprint_is_rejected() {
         let pki = pki();
         let (req, resp) = timestamp(&pki, &IMPRINT, NONCE);
@@ -509,6 +630,17 @@ mod tests {
         let token = token_from_response(&resp, &req).unwrap();
 
         verify_token(&token, &IMPRINT, std::slice::from_ref(&other.ca)).unwrap_err();
+    }
+
+    #[test]
+    fn response_verifies_without_the_request() {
+        let pki = pki();
+        let (_req, resp) = timestamp(&pki, &IMPRINT, NONCE);
+
+        verify_response(&resp, &IMPRINT, std::slice::from_ref(&pki.ca)).unwrap();
+        verify_response(&resp, &[0x43; 32], std::slice::from_ref(&pki.ca)).unwrap_err();
+        verify_response(&resp, &IMPRINT, std::slice::from_ref(&self::pki().ca)).unwrap_err();
+        verify_response(b"not a response", &IMPRINT, &[]).unwrap_err();
     }
 
     #[test]
@@ -556,10 +688,118 @@ mod tests {
         let tsa_key = key();
         let tsa = certificate_from("old TSA", &tsa_key, Some((&ca, &ca_key)), 946_684_800);
         let req = request_der(&IMPRINT, &NONCE).unwrap();
-        let resp = respond_at(&req, &tsa, &tsa_key, POLICY, Some(ISSUED)).unwrap();
+        let settings = ResponderSettings {
+            policy_oid: POLICY,
+            serial: None,
+            accuracy_seconds: 0,
+            include_tsa_name: false,
+        };
+        let resp = respond_at(&req, &tsa, &tsa_key, &settings, Some(ISSUED)).unwrap();
         let token = token_from_response(&resp, &req).unwrap();
 
         let gen_time = verify_token(&token, &IMPRINT, std::slice::from_ref(&ca)).unwrap();
         assert_eq!(gen_time, "20000101010000Z");
+    }
+
+    /// DER `TimeStampReq` (RFC 3161 §2.4.1) with the given hash algorithm and optional policy
+    /// and nonce, for requests [`request_der`] cannot express. Short-form lengths only.
+    fn raw_request(
+        alg_oid: &[u8],
+        digest: &[u8],
+        policy: Option<&[u8]>,
+        nonce: Option<u8>,
+    ) -> Vec<u8> {
+        let tlv = |tag: u8, body: &[u8]| [&[tag, u8::try_from(body.len()).unwrap()], body].concat();
+        let alg = tlv(0x30, &[tlv(0x06, alg_oid), vec![0x05, 0x00]].concat());
+        let mut body = tlv(0x02, &[1]);
+        body.extend(tlv(0x30, &[alg, tlv(0x04, digest)].concat()));
+        if let Some(policy) = policy {
+            body.extend(tlv(0x06, policy));
+        }
+        if let Some(nonce) = nonce {
+            body.extend(tlv(0x02, &[nonce]));
+        }
+        body.extend(tlv(0x01, &[0xFF]));
+        tlv(0x30, &body)
+    }
+
+    const SHA1_OID: [u8; 5] = [0x2B, 0x0E, 0x03, 0x02, 0x1A];
+    const SHA384_OID: [u8; 9] = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02];
+    /// `1.2.3.4.1`, the policy of [`POLICY`].
+    const POLICY_DER: [u8; 4] = [0x2A, 0x03, 0x04, 0x01];
+    /// `1.2.3.4.2`.
+    const OTHER_POLICY_DER: [u8; 4] = [0x2A, 0x03, 0x04, 0x02];
+
+    fn settings(serial: &[u8]) -> ResponderSettings<'_> {
+        ResponderSettings {
+            policy_oid: POLICY,
+            serial: Some(serial),
+            accuracy_seconds: 1,
+            include_tsa_name: true,
+        }
+    }
+
+    #[test]
+    fn responder_issues_the_configured_serial_and_verifies() {
+        let pki = pki();
+        let serial = [0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0x01, 0x02];
+        let req = request_der(&IMPRINT, &NONCE).unwrap();
+        let resp = respond_with(&req, &pki.tsa, &pki.tsa_key, &settings(&serial)).unwrap();
+
+        let token = token_from_response(&resp, &req).unwrap();
+        verify_token(&token, &IMPRINT, std::slice::from_ref(&pki.ca)).unwrap();
+        // The `TSTInfo` is DER inside the signed content: its serial number is visible.
+        assert!(token.windows(serial.len()).any(|w| w == serial));
+        // Two requests, two serial numbers; the settings reject an empty or oversized serial.
+        let resp_2 = respond_with(&req, &pki.tsa, &pki.tsa_key, &settings(&[0x01, 0x24])).unwrap();
+        assert_ne!(resp, resp_2);
+        respond_with(&req, &pki.tsa, &pki.tsa_key, &settings(&[])).unwrap_err();
+        respond_with(&req, &pki.tsa, &pki.tsa_key, &settings(&[7; 21])).unwrap_err();
+        // A 20-octet serial with the high bit set would need 21 DER octets (> 160 bits).
+        respond_with(&req, &pki.tsa, &pki.tsa_key, &settings(&[0x80; 20])).unwrap_err();
+        respond_with(&req, &pki.tsa, &pki.tsa_key, &settings(&[0x7f; 20])).unwrap();
+    }
+
+    #[test]
+    fn responder_accepts_sha384_and_refuses_sha1() {
+        let pki = pki();
+        let accepted = raw_request(&SHA384_OID, &[0x11; 48], None, Some(9));
+        let resp = respond_with(&accepted, &pki.tsa, &pki.tsa_key, &settings(&[1])).unwrap();
+        token_from_response(&resp, &accepted).unwrap();
+
+        let refused = raw_request(&SHA1_OID, &[0x11; 20], None, Some(9));
+        let resp = respond_with(&refused, &pki.tsa, &pki.tsa_key, &settings(&[1])).unwrap();
+        token_from_response(&resp, &refused).unwrap_err();
+    }
+
+    #[test]
+    fn responder_enforces_the_policy() {
+        let pki = pki();
+        let own = raw_request(&SHA384_OID, &[0x11; 48], Some(&POLICY_DER), None);
+        let resp = respond_with(&own, &pki.tsa, &pki.tsa_key, &settings(&[1])).unwrap();
+        let granted = from_der(&resp, d2i_TS_RESP, TS_RESP_free).unwrap();
+        // SAFETY: `granted` is a live `TS_RESP`; the token is owned by it.
+        assert!(!unsafe { TS_RESP_get_token(granted.ptr) }.is_null());
+
+        let other = raw_request(&SHA384_OID, &[0x11; 48], Some(&OTHER_POLICY_DER), None);
+        let resp = respond_with(&other, &pki.tsa, &pki.tsa_key, &settings(&[1])).unwrap();
+        let refused = from_der(&resp, d2i_TS_RESP, TS_RESP_free).unwrap();
+        // SAFETY: as above.
+        assert!(unsafe { TS_RESP_get_token(refused.ptr) }.is_null());
+    }
+
+    #[test]
+    fn responder_answers_a_malformed_request_with_a_refusal() {
+        let pki = pki();
+        let resp = respond_with(
+            b"\x30\x03\x02\x01\x01",
+            &pki.tsa,
+            &pki.tsa_key,
+            &settings(&[1]),
+        )
+        .unwrap();
+        let refused = from_der(&resp, d2i_TS_RESP, TS_RESP_free).unwrap();
+        // SAFETY: `refused` is a live `TS_RESP`.
+        assert!(unsafe { TS_RESP_get_token(refused.ptr) }.is_null());
     }
 }

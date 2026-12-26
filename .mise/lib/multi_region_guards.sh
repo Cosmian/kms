@@ -23,7 +23,7 @@
 #   mr_self_test_config_guards             — prove the config-guard detectors fire correctly
 #   mr_guard_pg_container_ready            — wait until a pgEdge container accepts connections
 #   mr_guard_primary_keys                  — real PRIMARY KEYs / REPLICA IDENTITY on replicated tables
-#   mr_guard_state_event_triggers          — lifecycle event-log triggers installed ENABLE ALWAYS and replicated
+#   mr_guard_state_event_triggers          — lifecycle event-log triggers installed ENABLE ALWAYS and replicated, objects.written_at present
 #   mr_guard_cluster_tables                — cluster_nodes not replicated, gcm_invocations counter uses delta-apply
 #   mr_guard_replication_set_complete      — every public table except cluster_nodes is in a Spock replication set
 #   mr_guard_spock_wiring                  — Spock extension, node, and subscription present
@@ -578,7 +578,8 @@ mr_guard_primary_keys() {
 # Usage: mr_guard_state_event_triggers <container>
 mr_guard_state_event_triggers() {
   local container="$1" trg enabled def want repl
-  for trg in trg_objects_state_derive trg_object_state_events_apply trg_object_state_event_tombstones_apply; do
+  for trg in trg_objects_state_derive trg_object_state_events_apply trg_object_state_event_tombstones_apply \
+    trg_object_state_events_rederive trg_object_state_event_tombstones_rederive; do
     enabled="$(_mr_psql "${container}" "SELECT tgenabled FROM pg_trigger WHERE tgname='${trg}' AND NOT tgisinternal;")"
     if [ "$enabled" != "A" ]; then
       print_warning "state triggers: ${container} ${trg} missing or not ENABLE ALWAYS (tgenabled=${enabled:-<none>}, expected A)"
@@ -587,6 +588,8 @@ mr_guard_state_event_triggers() {
     def="$(_mr_psql "${container}" "SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname='${trg}';")"
     want="AFTER INSERT"
     [ "$trg" = "trg_objects_state_derive" ] && want="BEFORE INSERT OR UPDATE"
+    # Re-derivation must run after every replicated row of the applied transaction.
+    [[ "$trg" == *_rederive ]] && want="DEFERRABLE INITIALLY DEFERRED"
     if ! grep -q "$want" <<<"$def" || ! grep -q "FOR EACH ROW" <<<"$def"; then
       print_warning "state triggers: ${container} ${trg} is not ${want} FOR EACH ROW: ${def:-<none>}"
       return 1
@@ -594,6 +597,11 @@ mr_guard_state_event_triggers() {
   done
   if [ "$(_mr_psql "${container}" "SELECT count(*) FROM pg_trigger WHERE tgname='trg_objects_state_monotonic';" | tr -d '[:space:]')" != "0" ]; then
     print_warning "state triggers: ${container} obsolete trg_objects_state_monotonic still installed"
+    return 1
+  fi
+  # Spock discards a replicated objects row carrying a column the node lacks (#1799).
+  if [ "$(_mr_psql "${container}" "SELECT count(*) FROM pg_attribute WHERE attrelid='objects'::regclass AND attname='written_at' AND NOT attisdropped;" | tr -d '[:space:]')" != "1" ]; then
+    print_warning "state triggers: ${container} objects.written_at missing — run ALTER TABLE objects ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ"
     return 1
   fi
   repl="$(_mr_psql "${container}" "SELECT count(*) FROM spock.replication_set_table WHERE set_reloid::regclass::text IN ('object_state_events','object_state_event_tombstones');")"

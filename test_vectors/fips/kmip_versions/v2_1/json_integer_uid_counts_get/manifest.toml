@@ -1,0 +1,52 @@
+name = "KMIP 2.1 JSON Integer Unique Identifier counts every response identifier"
+description = """
+Non-regression for #1681 item 11: KMIP 2.1 §4.58 Table 145 defines an Integer Unique \
+Identifier as the "zero based nth Unique Identifier in the response". In a \
+Get(A) + Create(B) + Get(Integer 0) batch, the identifier returned by the first Get counts, \
+so Integer 0 designates A, not the created B.
+"""
+
+[[steps]]
+operation = "Create"
+request = "step1_create_a.json"
+assert_success = true
+
+[steps.capture]
+uid_a = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get + Create + Get"
+request = "step2_batch.json"
+raw_request = true
+assert_success = true
+
+# Each Get response carries its Unique Identifier twice (payload and key attributes):
+# [A, A, B, x, x], where x is the object Integer 0 designated.
+[steps.assert_count]
+UniqueIdentifier = 5
+
+[steps.capture_nth.uid_b]
+tag = "UniqueIdentifier"
+index = 2
+
+[steps.capture_nth.uid_integer_0]
+tag = "UniqueIdentifier"
+index = 3
+
+[[steps]]
+operation = "GetAttributes"
+request = "step3_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+UniqueIdentifier = "{{uid_a}}"
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy_a.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy_b.json"
+assert_success = true

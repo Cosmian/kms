@@ -58,7 +58,12 @@ let
 
   filteredSrc = mkFilteredSrc [
     "test_data"
+    "test_vectors"
+    "test_configs"
     "documentation"
+    # Run (with the library it sources) by crate/server/src/tests/pgedge_failover_tests.rs in the static checkPhase.
+    ".mise/scripts/ops/promote_region.sh"
+    ".mise/lib/common.sh"
   ];
 
   installCheckPhase = ''
@@ -447,6 +452,8 @@ rustPlatform.buildRustPackage rec {
           export OPENSSL_INCLUDE_DIR="${ossl}/include"
           export OPENSSL_CONF="${ossl}/ssl/openssl.cnf"
           export OPENSSL_MODULES="${ossl}/lib/ossl-modules"
+          # The CMC, CMS and TSA tests run the `openssl` command.
+          export PATH="${ossl}/bin:$PATH"
         ''
       )
       + ''

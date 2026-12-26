@@ -6,7 +6,7 @@ use std::{
 
 use clap::Parser;
 use cosmian_kms_client::{
-    ExportObjectParams, KmsClient, export_object,
+    ExportObjectParams, KmsClient, OutputFile, export_object,
     kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_data_structures::KeyWrappingSpecification,
@@ -30,6 +30,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     actions::{
+        attributes::ensure_key_active,
         console,
         labels::KEY_ID,
         shared::get_key_uid,
@@ -161,8 +162,7 @@ impl EncryptAction {
             .output_file
             .clone()
             .unwrap_or_else(|| self.input_file.with_extension("enc"));
-        let mut output_file = File::create(&output_file_name)
-            .with_context(|| "failed to write the encrypted file")?;
+        let mut output_file = OutputFile::create(&output_file_name)?;
 
         if let Some(key_encryption_algorithm) = self.key_encryption_algorithm {
             self.client_side_encrypt_with_file(
@@ -206,6 +206,7 @@ impl EncryptAction {
                     .context("failed to write the authentication tag")?;
             }
         }
+        output_file.commit()?;
 
         let stdout = format!(
             "The encrypted file is available at {}",
@@ -276,7 +277,7 @@ impl EncryptAction {
         kms_rest_client: KmsClient,
         params: ClientSideEncryptParams<'_>,
         input_file_name: &Path,
-        output_file: &mut File,
+        output_file: &mut impl Write,
     ) -> KmsCliResult<Zeroizing<Vec<u8>>> {
         let ClientSideEncryptParams {
             kek_id,
@@ -406,6 +407,7 @@ impl EncryptAction {
         trace!("dek (len={})", dek.len());
 
         // First export the KEK locally
+        ensure_key_active(kms_rest_client, kek_id).await?;
         let wrapping_key = export_object(
             kms_rest_client,
             kek_id,

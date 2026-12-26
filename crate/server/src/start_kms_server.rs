@@ -29,10 +29,8 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD},
 };
-use cosmian_kms_access::access::Access;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::kmip_2_1::{
-        KmipOperation,
         kmip_attributes::Attributes,
         kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
         kmip_objects::{Object, ObjectType, PrivateKey, PublicKey},
@@ -79,7 +77,7 @@ use crate::{
     routes::{
         access,
         aws_xks::{self, AWS_XKS_SERVICE_USER},
-        azure_ekm, cli_archive_download, cli_archive_exists, cluster, crl, csr, est,
+        azure_ekm, cli_archive_download, cli_archive_exists, cluster, cmc, cms, crl, csr, est,
         get_hsm_status, get_server_info, get_version,
         google_cse::{self, GoogleCseConfig},
         health, inventory, jose, jwks, key_disable,
@@ -98,7 +96,7 @@ use crate::{
                 encrypt_with_transit_key_put, rotate_transit_key, rotate_transit_key_put,
             },
         },
-        ssh, support_bundle, swagger,
+        ssh, support_bundle, swagger, tsp,
         ui_auth::{configure_auth_routes, get_ui_config},
     },
     socket_server::{SocketServer, SocketServerParams},
@@ -238,112 +236,116 @@ pub async fn handle_google_cse_rsa_keypair(
     Ok(())
 }
 
-/// Server parameter set once [`migrate_aws_xks_key_access`] has completed.
-const AWS_XKS_KEY_ACCESS_MIGRATED_PARAM: &str = "aws_xks_key_access_migrated";
-
-/// One-time, idempotent migration that grants the reserved AWS XKS service identity access
-/// to XKS keys created by earlier KMS versions.
+/// Idempotent startup reconciliation for AWS XKS keys.
 ///
-/// Before the fix for issue #1093, XKS keys were created with `default_username` as owner
-/// and their `Encrypt`/`Decrypt` grant bound to the transient caller ARN — so only the
-/// creating principal could use the key. XKS operations now run under the reserved
-/// [`AWS_XKS_SERVICE_USER`] identity, so already-shipped keys carrying the `aws-xks` tag
-/// must be granted to that identity. The migration now performs that grant on behalf of
-/// each key's actual owner rather than assuming the current `default_username`, which also
-/// fixes the later limitation where rotating `default_username` stranded legacy XKS keys
-/// without the reserved identity grant. Ownership is deliberately left untouched:
-/// operators keep full administrative control of the keys.
-///
-/// The migration runs once per database: its completion is recorded in the server parameter
-/// [`AWS_XKS_KEY_ACCESS_MIGRATED_PARAM`], so that tagging an object `aws-xks` later does not
-/// get it re-granted at every restart. `CreateKey` applies the same grant for new keys, and
-/// re-granting existing permissions is a no-op.
+/// 1. For every AES-256 symmetric key owned by `default_username` (as `CreateKey` requires)
+///    that already carries a direct, non-empty grant to
+///    [`AWS_XKS_SERVICE_USER`], ensures the protected [`AWS_XKS_SYSTEM_TAG`] (`_aws_xks`) is
+///    present without modifying or broadening its existing grants (preserving any operator
+///    revocations on restricted keys).
+/// 2. Inventories objects carrying the mutable legacy [`AWS_XKS_LEGACY_TAG`] (`aws-xks`) that
+///    lack both `_aws_xks` and a direct `[aws-xks-service]` grant, logging them for explicit
+///    operator confirmation rather than granting access automatically from a user-editable tag.
 ///
 /// # Errors
 ///
-/// Returns a [`KmsError`] if listing tagged objects or granting access fails.
+/// Returns a [`KmsError`] if listing grants or legacy-tagged objects fails.
 pub(crate) async fn migrate_aws_xks_key_access(kms_server: &Arc<KMS>) -> KResult<()> {
+    use crate::routes::aws_xks::{
+        AWS_XKS_LEGACY_TAG, AWS_XKS_SYSTEM_TAG, is_aes_256_symmetric_key, stamp_aws_xks_tag,
+    };
+
     let default_username = kms_server.params.default_username.as_str();
-    // Defensive: an operator could have configured `default_username` to the reserved name.
-    // `grant_access` refuses to let an owner grant themselves, and the owner already has
-    // every right, so there is nothing to do.
     if default_username == AWS_XKS_SERVICE_USER {
         return Ok(());
     }
-    if kms_server
+
+    let xks_service_user = UserId::from(AWS_XKS_SERVICE_USER);
+
+    // 1. Backfill `_aws_xks` on AES-256 symmetric keys owned by `default_username` that already
+    //    hold a direct `[aws-xks-service]` grant. Never alter ACLs or broaden partial grants.
+    let granted_objects = kms_server
         .database
-        .get_parameter(AWS_XKS_KEY_ACCESS_MIGRATED_PARAM)
-        .await?
-        .is_some()
-    {
-        return Ok(());
-    }
-
-    let required = [
-        KmipOperation::Encrypt,
-        KmipOperation::Decrypt,
-        KmipOperation::GetAttributes,
-    ];
-    let tags = HashSet::from(["aws-xks".to_owned()]);
-    let uids = kms_server.database.list_uids_for_tags(&tags).await?;
-
-    let mut migrated = 0_usize;
-    for uid in uids {
-        let owner = match kms_server.database.retrieve_object(&uid).await {
-            Ok(Some(owm)) => owm.owner_id().to_owned(),
-            Ok(None) => {
+        .list_user_operations_granted(&xks_service_user)
+        .await?;
+    let mut stamped = 0_usize;
+    for uid in granted_objects.into_keys() {
+        let direct_ops = match kms_server
+            .database
+            .list_user_operations_on_object(&uid, &xks_service_user, true)
+            .await
+        {
+            Ok(ops) => ops,
+            Err(error) => {
+                warn!("AWS XKS: skipping reconcile for key `{uid}` (grant check failed: {error})");
+                continue;
+            }
+        };
+        if direct_ops.is_empty() {
+            continue;
+        }
+        let owm = match kms_server.database.retrieve_object(&uid).await {
+            Ok(Some(owm)) => owm,
+            Ok(None) => continue,
+            Err(error) => {
                 warn!(
-                    "AWS XKS: skipping migration for key `{uid}` because its owner could not be \
-                     determined (object missing)"
+                    "AWS XKS: skipping reconcile for key `{uid}` (object lookup failed: {error})"
                 );
                 continue;
             }
-            Err(error) => return Err(error.into()),
         };
-
-        if owner == *AWS_XKS_SERVICE_USER {
+        if owm.owner() != default_username || !is_aes_256_symmetric_key(&owm) {
             continue;
         }
-        // Skip keys that already carry the grant so that a steady-state restart performs no
-        // writes and logs nothing.
-        let xks_service_user = UserId::from(AWS_XKS_SERVICE_USER);
-        // Query direct (non-inherited) permissions only: a wildcard (`*`) grant covering the
-        // required operations must not be mistaken for the durable service-identity grant, or
-        // this migration would skip granting it — later revoking the wildcard would then break
-        // XKS access for keys that were never actually granted to `AWS_XKS_SERVICE_USER`.
-        let granted = kms_server
-            .database
-            .list_user_operations_on_object(&uid, &xks_service_user, true)
-            .await?;
-        if required.iter().all(|op| granted.contains(op)) {
-            continue;
+        match stamp_aws_xks_tag(kms_server, &uid).await {
+            Ok(true) => stamped += 1,
+            Ok(false) => {}
+            Err(error) => {
+                warn!("AWS XKS: failed to backfill `{AWS_XKS_SYSTEM_TAG}` on key `{uid}`: {error}");
+            }
         }
-        kms_server
-            .grant_access(
-                &Access {
-                    unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-                    user_id: AWS_XKS_SERVICE_USER.to_owned(),
-                    operation_types: required.to_vec(),
-                },
-                &owner,
-            )
-            .await?;
-        migrated += 1;
     }
-
-    if migrated > 0 {
+    if stamped > 0 {
         info!(
-            "AWS XKS: granted usage on {migrated} pre-existing key(s) to the reserved service \
-             identity `{AWS_XKS_SERVICE_USER}`"
+            "AWS XKS: backfilled `{AWS_XKS_SYSTEM_TAG}` on {stamped} existing key(s) already \
+             granted to `{AWS_XKS_SERVICE_USER}`"
         );
     }
 
-    // Recorded only after a complete run: an error above returns first, so a partial run is
-    // retried. Later `aws-xks` tags are never re-granted (a user could tag any object).
-    kms_server
-        .database
-        .get_or_insert_parameter(AWS_XKS_KEY_ACCESS_MIGRATED_PARAM, "true")
-        .await?;
+    // 2. Report un-granted legacy `aws-xks`-tagged objects for operator confirmation without
+    //    automatically modifying ACLs from a mutable user tag.
+    let legacy_tags = HashSet::from([AWS_XKS_LEGACY_TAG.to_owned()]);
+    let legacy_uids = kms_server.database.list_uids_for_tags(&legacy_tags).await?;
+    let mut unconfirmed_uids = Vec::new();
+    for uid in legacy_uids {
+        let Ok(tags) = kms_server.database.retrieve_tags(&uid).await else {
+            continue;
+        };
+        if tags.contains(AWS_XKS_SYSTEM_TAG) {
+            continue;
+        }
+        let Ok(direct_ops) = kms_server
+            .database
+            .list_user_operations_on_object(&uid, &xks_service_user, true)
+            .await
+        else {
+            continue;
+        };
+        if direct_ops.is_empty() {
+            unconfirmed_uids.push(uid);
+        }
+    }
+    if !unconfirmed_uids.is_empty() {
+        unconfirmed_uids.sort();
+        warn!(
+            "AWS XKS: found {} object(s) with mutable legacy tag `{AWS_XKS_LEGACY_TAG}` and no \
+             direct `{AWS_XKS_SERVICE_USER}` grant ({}); no ACLs were changed automatically. \
+             Verify provenance and grant `{AWS_XKS_SERVICE_USER}` explicitly if any UID is a \
+             genuine legacy XKS key.",
+            unconfirmed_uids.len(),
+            unconfirmed_uids.join(", ")
+        );
+    }
 
     Ok(())
 }
@@ -1316,16 +1318,15 @@ pub async fn prepare_kms_server(
     let enable_aws_xks = kms_server.params.aws_xks_params.is_some();
     if enable_aws_xks {
         validate_aws_xks_reserved_identity_config(&kms_server.params)?;
-        // Grant the reserved XKS service identity usage on XKS keys created by earlier
-        // versions. Run on a dedicated background thread with its own current-thread
-        // runtime instead of blocking HTTP server startup: the migration scans every tagged
-        // key serially on its first run (it is then recorded as done), so an installation with
-        // many XKS keys would otherwise incur an unbounded startup delay on that run. A
-        // dedicated thread is required because the store traits are `?Send`
-        // (see `PermissionsStore`/`ObjectsStore`), so the migration future cannot be
-        // spawned onto the main multi-threaded runtime. The migration is additive and
-        // idempotent (see `migrate_aws_xks_key_access`), so running it concurrently with
-        // request serving is safe.
+        // Reconcile AWS XKS keys: backfill the protected `_aws_xks` tag on keys already
+        // granted to the reserved XKS service identity, and log `aws-xks`-tagged objects
+        // that have no grant (no ACL is changed). Run on a dedicated background thread with
+        // its own current-thread runtime instead of blocking HTTP server startup: the
+        // reconciliation scans the granted and legacy-tagged keys serially at every start.
+        // A dedicated thread is required because the store traits are `?Send` (see
+        // `PermissionsStore`/`ObjectsStore`), so the future cannot be spawned onto the main
+        // multi-threaded runtime. It only adds `_aws_xks` through version-checked tag
+        // writes, so running it concurrently with request serving is safe.
         let migration_kms_server = kms_server.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("aws-xks-key-migration".to_owned())
@@ -1797,18 +1798,24 @@ pub async fn prepare_kms_server(
                     .service(rotate_transit_key_put);
                 app = app.service(transit_scope);
 
-                let pki_mount = kms_server_for_http.params.vault.pki_mount.clone();
-                let pki_scope_path = format!("/v1/{pki_mount}");
-                let pki_scope = web::scope(&pki_scope_path)
-                    .wrap(spire_token_middleware(
-                        spire_cache.clone(),
-                        spire_auth_verifier_url.clone(),
-                        vault_http_client.clone(),
-                        spire_default_username.clone(),
-                    ))
-                    .wrap(Cors::default())
-                    .service(sign_intermediate);
-                app = app.service(pki_scope);
+                // One scope per PKI mount: the scope's `PkiMountPolicy` selects the CA key and
+                // the issuance policy; a path under no configured mount is a 404.
+                let mut pki_scope_paths = Vec::new();
+                for pki_mount in &kms_server_for_http.params.vault.pki_mounts {
+                    let pki_scope_path = format!("/v1/{}", pki_mount.name);
+                    let pki_scope = web::scope(&pki_scope_path)
+                        .app_data(web::Data::new(pki_mount.clone()))
+                        .wrap(spire_token_middleware(
+                            spire_cache.clone(),
+                            spire_auth_verifier_url.clone(),
+                            vault_http_client.clone(),
+                            spire_default_username.clone(),
+                        ))
+                        .wrap(Cors::default())
+                        .service(sign_intermediate);
+                    app = app.service(pki_scope);
+                    pki_scope_paths.push(pki_scope_path);
+                }
 
                 // Auth proxy scope: forward /v1/auth/* to the auth-verifier.
                 // SPIRE authenticates via AppRole login at vault_addr/v1/auth/approle/login,
@@ -1831,7 +1838,8 @@ pub async fn prepare_kms_server(
                 app = app.service(auth_scope);
 
                 info!(
-                    "Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {pki_scope_path}, auth proxy at /v1/auth"
+                    "Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {}, auth proxy at /v1/auth",
+                    pki_scope_paths.join(", ")
                 );
             } else {
                 warn!(
@@ -2097,6 +2105,28 @@ pub async fn prepare_kms_server(
             .service(jose::list_tags_handler);
         app = app.service(crypto_scope);
 
+        // REST CMS API (RFC 5652) — /v1/cms/*: same authentication, audit and CORS as /v1/crypto
+        let cms_scope = wrap_native_auth(
+            web::scope("/v1/cms").app_data(cms::json_config()),
+            ensure_auth_middleware(
+                kms_server_for_http.clone(),
+                use_any_auth,
+            ),
+            &native_auth,
+        )
+            .wrap(AuditMiddleware::new(
+                kms_server_for_http.audit_store.clone(),
+                kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
+                kms_server_for_http.params.audit_failure_mode.clone(),
+                kms_server_for_http.params.audit_fail_closed(),
+            ))
+            .wrap(allowed_origins_cors(&kms_server_for_http.params.cors_allowed_origins))
+            .service(cms::sign)
+            .service(cms::verify)
+            .service(cms::envelope)
+            .service(cms::open);
+        app = app.service(cms_scope);
+
         // The default scope serves from the root / the KMIP, permissions, and TEE endpoints
         let default_scope = wrap_native_auth(
             web::scope(""),
@@ -2141,6 +2171,8 @@ pub async fn prepare_kms_server(
             .service(csr::post_csr)
             .service(key_disable::disable_keys)
             .service(key_disable::enable_keys)
+            .service(tsp::tsp_post)
+            .service(cmc::cmc_post)
             .service(access::get_crypto_officer_status)
             .service(access::disable_crypto_officer)
             .service(access::activate_crypto_officer_ceremony)

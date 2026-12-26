@@ -9,6 +9,8 @@ use crate::{
     error::{CosmianError, result::CosmianResult},
     tests::{
         certificates::certify::import_root_and_intermediate,
+        rsa::create_key_pair::{RsaKeyPairOptions, create_rsa_key_pair},
+        shared::revoke,
         symmetric::create_key::create_symmetric_key,
         utils::{ckms_bin, extract_uids::extract_certificate_id, owner_config, recover_cmd_logs},
     },
@@ -148,5 +150,44 @@ async fn cli_create_google_key_pair() -> CosmianResult<()> {
     };
     let _certificate_3 = create_keypairs(&owner_client_conf_path, action).unwrap();
 
+    Ok(())
+}
+
+/// KMIP 2.1 §4.57: `--rsa-private-key-id` uploads the key wrapped to Google CSE, where it
+/// protects new mail: an Active key is used, a revoked one is refused.
+#[tokio::test]
+async fn cli_create_google_key_pair_refuses_a_revoked_rsa_key() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let owner_client_conf_path = owner_config(ctx);
+
+    let cse_key_id = create_symmetric_key(&owner_client_conf_path, &[])?;
+    let (_root_id, _intermediate_id, issuer_private_key_id) =
+        import_root_and_intermediate(&owner_client_conf_path)?;
+    let (rsa_private_key_id, _rsa_public_key_id) = create_rsa_key_pair(
+        &owner_client_conf_path,
+        &RsaKeyPairOptions {
+            number_of_bits: Some(2048),
+            ..Default::default()
+        },
+    )?;
+    let action = CreateKeyPairsAction {
+        user_id: "jane.doe@acme.com".to_owned(),
+        cse_key_id,
+        subject_name: "CN=Jane Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US".to_owned(),
+        number_of_days: 20,
+        dry_run: true,
+        issuer_private_key_id: Some(issuer_private_key_id),
+        leaf_certificate_extensions: Some(PathBuf::from(
+            "../../../test_data/certificates/openssl/ext_leaf.cnf",
+        )),
+        rsa_private_key_id: Some(rsa_private_key_id.clone()),
+        ..Default::default()
+    };
+    create_keypairs(&owner_client_conf_path, action.clone())?;
+
+    revoke(&owner_client_conf_path, "rsa", &rsa_private_key_id, "test")?;
+    let err = create_keypairs(&owner_client_conf_path, action).unwrap_err();
+    assert!(err.to_string().contains("is not Active"), "{err}");
     Ok(())
 }

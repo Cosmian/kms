@@ -47,6 +47,10 @@ unsafe extern "C" {
     /// The returned stack is owned by `cms`; do **not** free.
     pub(crate) fn CMS_get0_SignerInfos(cms: *mut CMS_ContentInfo) -> *mut OPENSSL_STACK;
 
+    /// `CMS_get1_certs` — the certificates of a `SignedData` as a new `STACK_OF(X509)` the caller
+    /// owns (wrap it in `openssl::stack::Stack` to free it), or null when there are none.
+    pub(crate) fn CMS_get1_certs(cms: *mut CMS_ContentInfo) -> *mut OPENSSL_STACK;
+
     /// `CMS_SignerInfo_get0_algs` — retrieve the signer key / certificate / algorithms.
     ///
     /// The signer certificate is only populated after a successful `CMS_verify`.
@@ -92,6 +96,17 @@ unsafe extern "C" {
     /// `CMS_get0_content` — pointer to the encapsulated content (`*ptr` null when detached).
     pub(crate) fn CMS_get0_content(cms: *mut CMS_ContentInfo) -> *mut *mut ASN1_OCTET_STRING;
 
+    /// `CMS_get0_eContentType` — the encapsulated content type of a `SignedData` (owned by
+    /// `cms`, do **not** free).
+    pub(crate) fn CMS_get0_eContentType(cms: *mut CMS_ContentInfo) -> *const ASN1_OBJECT;
+
+    /// `CMS_set1_eContentType` — set the encapsulated content type of a (partial) `SignedData`
+    /// (the object is copied). Returns 1 on success.
+    pub(crate) fn CMS_set1_eContentType(
+        cms: *mut CMS_ContentInfo,
+        oid: *const ASN1_OBJECT,
+    ) -> c_int;
+
     /// `CMS_add1_recipient_cert` — add a recipient to a (partial) `EnvelopedData`.
     ///
     /// Returns the new `CMS_RecipientInfo` (owned by `cms`, do **not** free) or null on error.
@@ -114,7 +129,7 @@ pub(crate) const CMS_BINARY: c_uint = 0x80;
 pub(crate) const CMS_NOSMIMECAP: c_uint = 0x200;
 
 /// Read the first value of an `X509_ATTRIBUTE` that holds a string-like ASN.1 type
-/// (`PrintableString`, `UTF8String`, `IA5String` or `OCTET STRING`).
+/// (`PrintableString`, `UTF8String`, `IA5String`, `OCTET STRING`, `UTCTime` or `GeneralizedTime`).
 ///
 /// Returns the raw string bytes, or `None` when the attribute is absent, multi-valued
 /// or of a different ASN.1 type.
@@ -134,6 +149,8 @@ pub(crate) unsafe fn attribute_string_bytes(attr: *mut X509_ATTRIBUTE) -> Option
         openssl_sys::V_ASN1_UTF8STRING,
         openssl_sys::V_ASN1_IA5STRING,
         openssl_sys::V_ASN1_OCTET_STRING,
+        openssl_sys::V_ASN1_UTCTIME,
+        openssl_sys::V_ASN1_GENERALIZEDTIME,
     ] {
         // SAFETY: `attr` is valid; index 0 exists (count == 1); `data` may be null.
         let p = unsafe { openssl_sys::X509_ATTRIBUTE_get0_data(attr, 0, ty, std::ptr::null_mut()) };

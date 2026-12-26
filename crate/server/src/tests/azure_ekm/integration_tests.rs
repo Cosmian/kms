@@ -560,7 +560,7 @@ async fn test_wrap_unwrap_respects_key_state() -> KResult<()> {
 }
 
 /// A deactivated key is refused with `KeyDisabled` (HTTP 403), not a generic internal
-/// error: the KMIP `Get` that precedes the wrap/unwrap refuses `Deactivated` keys.
+/// error: EKM refuses `Deactivated` keys itself before the wrap/unwrap.
 #[tokio::test]
 async fn test_wrap_unwrap_refuse_deactivated_key_with_key_disabled() -> KResult<()> {
     log_init(option_env!("RUST_LOG"));
@@ -646,7 +646,7 @@ async fn test_wrap_unwrap_refuse_deactivated_key_with_key_disabled() -> KResult<
         },
     )
     .await
-    .expect_err("a Deactivated key is refused by Get, hence by unwrap");
+    .expect_err("EKM refuses a Deactivated key for unwrap");
     assert!(
         unwrap_err.to_string().contains("KeyDisabled"),
         "unexpected error: {unwrap_err}"
@@ -1139,6 +1139,16 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
             .retrieve_tags(aes_keyset)
             .await?
             .contains(AZURE_EKM_SYSTEM_TAG)
+    );
+    assert!(
+        kms.database
+            .retrieve_object_uncached(aes_keyset)
+            .await?
+            .expect("the keyset is stored")
+            .attributes()
+            .get_tags(VENDOR_ID_COSMIAN)
+            .contains(AZURE_EKM_SYSTEM_TAG),
+        "the tag copy in the stored attributes follows the index"
     );
     let mhsm = "contoso.managedhsmclient.azure.net";
     kms.grant_access(

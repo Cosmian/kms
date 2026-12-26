@@ -1,0 +1,25 @@
+{
+  "tag": "Locate",
+  "value": [
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "OriginalCreationDate",
+          "type": "DateTime",
+          "value": "2020-01-01T00:00:00Z"
+        },
+        {
+          "tag": "OriginalCreationDate",
+          "type": "DateTime",
+          "value": "2021-01-01T00:00:00Z"
+        },
+        {
+          "tag": "OriginalCreationDate",
+          "type": "DateTime",
+          "value": "2100-01-01T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

@@ -19,7 +19,7 @@
 #   4. With the KMS stopped, a new IKE SA cannot be established: the peers cannot sign without it.
 #
 # Constraints of the current provider stack, reflected in the configuration of strongswan_peers.sh:
-#   - RSA PKCS#1 v1.5 signatures only (#1584): libcosmian_pkcs11 does not advertise RSA-PSS.
+#   - RSA PKCS#1 v1.5 signatures: the test does not cover strongSwan's rsa/pss-* schemes.
 #   - libcosmian_pkcs11 does not survive fork() (#1583): charon-systemd never forks (the plain
 #     `charon` binary daemonizes), and the namespaces' KMS traffic goes through a socat relay that
 #     does not load the library.

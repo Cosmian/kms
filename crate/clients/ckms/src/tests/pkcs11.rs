@@ -376,11 +376,32 @@ async fn test_pkcs11_capabilities_with_jwt_auth() {
         "CKM_RSA_PKCS",
         "CKM_SHA256_RSA_PKCS",
         "CKM_RSA_PKCS_PSS",
+        "CKM_SHA256_RSA_PKCS_PSS",
+        "CKM_SHA384_RSA_PKCS_PSS",
+        "CKM_SHA512_RSA_PKCS_PSS",
         "CKM_ECDSA",
+        "CKM_ECDSA_SHA256",
+        "CKM_ECDSA_SHA384",
+        "CKM_ECDSA_SHA512",
     ] {
         assert!(
             stdout.contains(mechanism),
             "Expected a report row for {mechanism}.\nstdout: {stdout}"
+        );
+    }
+    // The hash-and-sign PSS (#1584) and ECDSA (#1833) mechanisms must round-trip, not only be
+    // listed.
+    for mechanism in [
+        "CKM_SHA256_RSA_PKCS_PSS",
+        "CKM_SHA384_RSA_PKCS_PSS",
+        "CKM_SHA512_RSA_PKCS_PSS",
+        "CKM_ECDSA_SHA256",
+        "CKM_ECDSA_SHA384",
+        "CKM_ECDSA_SHA512",
+    ] {
+        assert!(
+            stdout.contains(&format!("\u{2705} {mechanism} \u{2014} sign/verify")),
+            "Expected a passing sign/verify row for {mechanism}.\nstdout: {stdout}"
         );
     }
     // `CKM_SHA1_RSA_PKCS` is expected to fail: the KMS server's algorithm policy

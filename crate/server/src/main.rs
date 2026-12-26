@@ -269,6 +269,7 @@ vendor_identification = "cosmian"
 default_username = "[default username]"
 force_default_username = false
 region_role = "leader"
+region_leader_claim_ttl_minutes = 5
 ms_dke_service_url = "[ms dke service url]"
 info = false
 hsm_model = ""
@@ -369,6 +370,9 @@ aws_xks_service = "kms-xks-proxy"
 aws_xks_sigv4_access_key_id = "AKIAIOSFODNN7EXAMPLE"
 aws_xks_sigv4_secret_access_key = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 
+[kmip]
+json_spec_names = true
+
 [kmip.allowlists]
 
 [jwks_endpoint]
@@ -424,6 +428,14 @@ est_require_client_cert = true
 [scep]
 scep_enabled = false
 scep_allow_renewal_without_challenge = false
+
+[tsp]
+tsp_enabled = false
+tsp_accuracy_seconds = 1
+tsp_include_tsa_name = true
+
+[cmc]
+cmc_enabled = false
 "#;
 
         assert_eq!(toml_string.trim(), toml::to_string(&config).unwrap().trim());

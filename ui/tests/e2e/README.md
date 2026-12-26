@@ -153,6 +153,8 @@ graph LR
     A[Create RSA pair] --> B[Export PKCS1/PKCS8/JWK]
     B --> C[Export wrapped RFC5649/SHA1/SHA256]
     C --> D[Verify formats]
+    D --> E[Revoked key: export without box]
+    E --> F[Destroyed key: refused without Allow destroyed objects, exported with it]
 ```
 
 ## Elliptic Curve Keys
@@ -297,6 +299,23 @@ graph LR
     subgraph "Optional cert ID"
         E1[Provide custom UUID] --> E2[Returned ID matches]
     end
+```
+
+### certificates-cms
+
+CMS (RFC 5652) round trips through Certificates > CMS:
+
+```mermaid
+graph LR
+    A[Create RSA pair] --> B[Certify pubKey]
+    B --> C[Sign SHA-512 attached]
+    C --> D[Verify against cert]
+    B --> E[Sign detached]
+    E --> F[Verify with content]
+    E --> G[Other content: not valid]
+    B --> H[Envelope AES-128-CBC]
+    H --> I[Open with privKey]
+    H --> J[Open with another key: error]
 ```
 
 ### certificates-csr
@@ -520,7 +539,7 @@ graph LR
 
 ## Post-Quantum Cryptography (PQC)
 
-_Skipped in FIPS mode._
+_Runs in FIPS mode; only the ConfigurableKEM test of `pqc-encaps-sign` is skipped (table above)._
 
 ### pqc-key-flow
 
@@ -530,11 +549,31 @@ graph LR
     B --> C[Export private key JSON-TTLV]
     C --> D[Revoke ML-KEM-768 key]
     D --> E[Destroy]
-    A --> F[Navigate import/encap/decap/sign/verify pages]
+    A --> F[Navigate import/encrypt/decrypt/encap/decap/sign/verify pages]
 ```
 
 Covers ML-KEM-512, ML-KEM-768 and ML-DSA-65 key-pair creation, export, revoke,
 destroy, and navigation to all PQC operation pages.
+
+### pqc-encrypt
+
+```mermaid
+graph LR
+    A[Create ML-KEM-768 or X25519MLKEM768 pair] --> B[PQC Encrypt file]
+    B --> C[PQC Decrypt .enc]
+    C --> D{Plaintext matches?}
+    B --> E[Decrypt with another private key]
+    E --> F[Error]
+```
+
+Covers the KEM-DEM pages, the Web UI side of `ckms pqc encrypt` / `ckms pqc decrypt`:
+
+- ML-KEM-768 and X25519MLKEM768 encrypt → decrypt roundtrip (downloaded `.enc` starts with format version `0x01`)
+- Decrypt with another key pair's private key → `wrong private key or altered data`
+- Encrypt without key ID → `Missing key identifier`
+- Decrypt of a file that is not a KEM-DEM file → error
+
+Byte compatibility with `ckms` is pinned by the shared vectors of `tests/unit/kem-dem.test.ts`.
 
 ### pqc-encaps-sign
 
@@ -728,7 +767,7 @@ Run with:
 ```bash
 pnpm -C ui build
 cargo run -p cosmian_kms_server --features non-fips -- \
-  -c test_data/configs/server/rbac/crypto_officers.toml &
+  -c test_configs/server/rbac/crypto_officers.toml &
 
 cd ui
 PLAYWRIGHT_BASE_URL=https://127.0.0.1:9998 \
@@ -847,6 +886,21 @@ Tests the Support Bundle page (`/ui/support-bundle`, Crypto Officers only). `/ui
 graph LR
     A[Click download] --> B["Browser download<br/>kms-support-bundle-DATE.tar.gz"]
     C[Server answers 401] --> D["Error alert shows<br/>the server refusal"]
+```
+
+### locale-switch
+
+Tests the Japanese (`ja`) locale. Expected menu labels are read from the locale bundles.
+
+```mermaid
+graph LR
+    A["en-US browser"] --> B["Locate menu in English,<br/>html lang=en"]
+    B --> C["Pick 日本語 in the<br/>language switcher"]
+    C --> D["Menu in Japanese,<br/>html lang=ja"]
+    D --> E["Empty search: antd<br/>empty state in Japanese"]
+    E --> F["Reload keeps Japanese"]
+    G["ja-JP browser"] --> H["Opens in Japanese"]
+    I["ja-JP browser,<br/>stored locale=en"] --> J["Stays in English"]
 ```
 
 ### sitemap

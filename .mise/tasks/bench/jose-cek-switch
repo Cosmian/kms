@@ -79,7 +79,7 @@ URLS=()
 for i in $(seq 1 "${BENCH_SERVERS}"); do
   work="${TMP_DIR}/kms${i}"
   mkdir -p "${work}/kms-data"
-  cp "${MISE_CONFIG_ROOT}/test_data/configs/server/test/bench_jose_cek_switch.toml" "${work}/kms.toml"
+  cp "${MISE_CONFIG_ROOT}/test_configs/server/test/bench_jose_cek_switch.toml" "${work}/kms.toml"
   port="$(kms_pick_free_port)"
   set_toml_value "${work}/kms.toml" port "${port}"
   set_toml_value "${work}/kms.toml" sqlite_path "\"${work}/kms-data\""

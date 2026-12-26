@@ -10,7 +10,6 @@
 
 Read these before deploying: they describe what the current provider stack supports.
 
-- **TLS 1.2 with RSA PKCS#1 v1.5 signatures only.** `libcosmian_pkcs11` does not advertise `CKM_SHA256_RSA_PKCS_PSS`, and `pkcs11-provider` 0.5 fails its RSA-PSS fallback, so the TLS 1.3 handshake (RSA-PSS only) does not complete with an RSA key ([#1584](https://github.com/Cosmian/kms/issues/1584)). Use `ssl_protocols TLSv1.2` and `ssl_conf_command SignatureAlgorithms RSA+SHA256`.
 - **Single-process nginx (`master_process off`).** `libcosmian_pkcs11` does not survive `fork()`: in a forked nginx worker the first PKCS#11 call hangs ([#1583](https://github.com/Cosmian/kms/issues/1583)). The default master/worker model is therefore not usable yet.
 
 ---
@@ -49,6 +48,18 @@ ckms certificates export --certificate-id <certificate-id> --format pem nginx-tl
 ```
 
 Replace `localhost` and the `subjectAltName` entries with the name clients use. Without `--issuer-private-key-id` the KMS self-signs with the private key linked to the public key. For a CA-issued certificate, certify a CSR instead and export the issued certificate the same way.
+
+TLS 1.2 and TLS 1.3 both work. In TLS 1.3, the RSA key signs with RSA-PSS through `CKM_SHA256_RSA_PKCS_PSS`.
+
+### EC P-256 key
+
+An EC P-256 key works the same way. Create it with:
+
+```bash
+ckms ec keys create --curve nist-p256 --tag nginx-tls
+```
+
+and certify its public key with `keyUsage=digitalSignature` in `nginx-tls.ext` (an EC certificate must not allow `keyEncipherment`). TLS 1.2 and TLS 1.3 both work; nginx signs its handshakes with ECDSA (`ecdsa_secp256r1_sha256` in TLS 1.3). The KMS hashes and signs the handshake data (`CKM_ECDSA_SHA256`). It can load the key because `libcosmian_pkcs11` serves `CKA_EC_POINT` on EC private keys (see [EC private key attributes](../pkcs11_provider.md#ec-private-key-attributes)).
 
 ## Step 2 — Wrap the key URI in a PEM file
 
@@ -112,8 +123,7 @@ http {
     listen 127.0.0.1:8443 ssl;
     ssl_certificate     /etc/nginx/tls/nginx-tls.crt;
     ssl_certificate_key /etc/nginx/tls/nginx-tls.key.pem;
-    ssl_protocols       TLSv1.2;
-    ssl_conf_command    SignatureAlgorithms RSA+SHA256;
+    ssl_protocols       TLSv1.2 TLSv1.3;
     location / { return 200 "hello\n"; }
   }
 }
@@ -122,6 +132,9 @@ http {
 ```bash
 OPENSSL_CONF=/etc/nginx/tls/openssl-pkcs11.cnf nginx -c /etc/nginx/nginx.conf
 curl --cacert nginx-tls.crt https://localhost:8443/
+# negotiated version and server signature: TLSv1.3 and RSA-PSS (rsa_pss_rsae_sha256 on OpenSSL 3.5+),
+# or ECDSA (ecdsa_secp256r1_sha256 on OpenSSL 3.5+) for an EC P-256 key
+openssl s_client -connect localhost:8443 -CAfile nginx-tls.crt -tls1_3 </dev/null | grep -E "^New|Peer signature type"
 ```
 
 Each new handshake adds a `[Sign]` operation to the KMS log.
@@ -134,4 +147,4 @@ Each new handshake adds a `[Sign]` operation to the KMS log.
 mise run test:pkcs11:nginx --variant non-fips
 ```
 
-The task runs inside the nix shell (`WITH_NGINX=1` adds nginx, curl and `pkcs11-provider`). It starts a KMS from the `test_data` fixtures, runs the steps above with the helper functions of `.mise/lib/pkcs11_tls.sh`, and asserts that no `PRIVATE KEY` is written to disk, that `curl` completes a verified handshake, that the KMS logged a new `Sign` operation, and that a new handshake fails once the KMS is stopped. See the [test task reference](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).
+The task runs inside the nix shell (`WITH_NGINX=1` adds nginx, curl and `pkcs11-provider`). It starts a KMS from the `test_data` fixtures, runs the steps above with the helper functions of `.mise/lib/pkcs11_tls.sh` for an RSA-2048 key and an EC P-256 key (one nginx port each), and asserts that no `PRIVATE KEY` is written to disk, that `curl` and `openssl s_client` complete verified handshakes (RSA: TLS 1.2, with `openssl s_client` restricted to RSA PKCS#1 v1.5, and TLS 1.3 with RSA-PSS; EC: TLS 1.2 and TLS 1.3 with ECDSA P-256), that `pkcs11-provider` never falls back to its own hashing, that the KMS logged new `Sign` operations, and that new TLS 1.2 and TLS 1.3 handshakes fail on both ports once the KMS is stopped. See the [test task reference](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).

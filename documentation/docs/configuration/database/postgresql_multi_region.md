@@ -23,6 +23,11 @@ region_role = "leader"    # exactly one region per deployment
 
 Or via CLI flag `--region-role <leader|follower>` or environment variable `KMS_REGION_ROLE`.
 
+Give each region its own `region_id` (`--region-id`, `KMS_REGION_ID`): a leader then refuses to start while another
+region holds a fresh leader claim, which catches a second leader. The claim lifetime is
+`region_leader_claim_ttl_minutes` (`--region-leader-claim-ttl-minutes`, default 5). To replace a lost leader, follow
+[Leader region failover](./multi_region.md#leader-region-failover).
+
 ## Leader-only operations
 
 Exactly one region across the entire deployment MUST be designated `leader` (`region_role = "leader"`, which is the default). All other regions MUST be configured as `follower`.
@@ -76,6 +81,11 @@ and an equivalent of Spock delta-apply for `gcm_invocations.count`; it is not va
   ```
 
 See [Multi-region active-active deployment](./multi_region.md#scheduled-jobs-and-cluster-coordination) for why.
+
+## Operating
+
+WAL retention, apply-error behaviour, reconnection after a partition, clock synchronization, region rebuild and the
+health checks are in [Operating Spock](./multi_region.md#operating-spock).
 
 ## See also
 

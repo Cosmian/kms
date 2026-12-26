@@ -11,10 +11,10 @@ description: Acts as the final quality gate for Eviden KMS PRs. Assumes all auto
 
 ```bash
 # non-FIPS (most common — all algorithms enabled)
-pnpm -C ui build && cargo run -p cosmian_kms_server --features non-fips -- -c test_data/configs/server/auth/none.toml
+pnpm -C ui build && cargo run -p cosmian_kms_server --features non-fips -- -c test_configs/server/auth/none.toml
 
 # FIPS only
-pnpm -C ui build && cargo run -p cosmian_kms_server -- -c test_data/configs/server/auth/none.toml
+pnpm -C ui build && cargo run -p cosmian_kms_server -- -c test_configs/server/auth/none.toml
 ```
 
 Adapt config to the PR: TLS → `tls/non_fips.toml`, JWT → `auth/jwt.toml`, PostgreSQL → `db/postgres.toml` (start DB with `docker compose up -d` first). Full config reference: `reference/kmip-ops-and-configs.md`.
@@ -85,7 +85,7 @@ See [UI route, form, and test guidance](reference/ui-routes.md).
 | **TCP socket server** | Changes to socket handling                     | Enable `socket_server_start = true` under `[socket_server]` (port 5696), send raw TTLV bytes  |
 | **Database backends** | Changes to `crate/server_database/`            | `docker compose up -d`, use appropriate config                                                |
 | **OpenSSL/crypto**    | Changes to `crate/crypto/`                     | `cargo test -p cosmian_kms_crypto`                                                            |
-| **HSM integrations**  | Changes to `crate/hsm/`                        | Requires HSM hardware or SoftHSM2 (`test_data/configs/server/hsm/softhsm2.toml`)              |
+| **HSM integrations**  | Changes to `crate/hsm/`                        | Requires HSM hardware or SoftHSM2 (`test_configs/server/hsm/softhsm2.toml`)              |
 | **Middleware/auth**   | Changes to `crate/server/src/middlewares/`     | Test with JWT, mTLS, API token configs                                                        |
 | **Build system**      | Changes to `Cargo.toml`, `build.rs`, Nix files | `cargo build && cargo build --features non-fips`                                              |
 | **Documentation**     | Changes to `documentation/`, `README.md`       | `cd documentation && mdbook build`                                                            |
@@ -383,4 +383,4 @@ PR Review Progress:
 | KMIP 2.1 specification (`kmip/v2.1/kmip-spec-v2.1-os.html`; `git submodule update --init kmip`) | Normative reference for all KMIP operations, object types, attributes                  |
 | FIPS 140-3 / NIST SP 800-175B                                                              | Approved algorithms, key management requirements                                            |
 | Eviden KMS AGENTS.md                                                                       | Canonical project instructions, build commands, CI workflows                                |
-| `test_data/configs/server/`                                                                | All available server configurations for different test scenarios                            |
+| `test_configs/server/`                                                                | All available server configurations for different test scenarios                            |

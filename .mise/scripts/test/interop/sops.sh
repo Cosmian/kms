@@ -83,7 +83,7 @@ ckms_approle() {
 
 CURRENT_TEST_STEP="AppRole client config"
 ADMIN_CKMS_CONF="${WORK_DIR}/ckms-admin.toml"
-cp "${REPO_ROOT}/test_data/configs/client/pem_cert.toml" "${ADMIN_CKMS_CONF}" ||
+cp "${REPO_ROOT}/test_configs/client/pem_cert.toml" "${ADMIN_CKMS_CONF}" ||
   print_error "cannot copy the mTLS client config fixture"
 spire_set_toml_value "${ADMIN_CKMS_CONF}" server_url "\"${KMS_URL}\""
 spire_set_toml_value "${ADMIN_CKMS_CONF}" accept_invalid_certs "true"

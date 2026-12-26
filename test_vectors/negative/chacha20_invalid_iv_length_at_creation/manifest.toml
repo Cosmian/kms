@@ -1,0 +1,38 @@
+name = "Negative: ChaCha20 key with an invalid IV Length"
+description = "Create, Register, Import and ReKey refuse a ChaCha20 key whose IV Length is not 64 or 96 bits with Invalid_Attribute_Value (every Encrypt would fail and the IV Length is fixed at creation); a key with IV Length 96 is accepted"
+non_fips = true
+
+[[steps]]
+operation = "Create"
+request = "step1_create_iv_length_128.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute_Value"
+assert_error_contains = "the IV Length of a ChaCha20 key must be 64 or 96 bits, got 128"
+
+[[steps]]
+operation = "Register"
+request = "step2_register_iv_length_128.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute_Value"
+assert_error_contains = "the IV Length of a ChaCha20 key must be 64 or 96 bits, got 128"
+
+[[steps]]
+operation = "Import"
+request = "step3_import_iv_length_128.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute_Value"
+assert_error_contains = "the IV Length of a ChaCha20 key must be 64 or 96 bits, got 128"
+
+[[steps]]
+operation = "Import"
+request = "step4_import_iv_length_96.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "ReKey"
+request = "step5_rekey_iv_length_128.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute_Value"
+assert_error_contains = "the IV Length of a ChaCha20 key must be 64 or 96 bits, got 128"

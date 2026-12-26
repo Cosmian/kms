@@ -1,0 +1,75 @@
+name = "KMIP 2.1 JSON normalized enumeration names in /kmip responses"
+description = """
+Non-regression for #1687 (item 13): on a server with the default configuration \
+(`[kmip] json_spec_names = true` since 5.32), /kmip JSON \
+responses name tags and enumerations with the KMIP Profiles 2.1 §5.5.1.1 normalized names \
+(PKCS_12FriendlyName, PKCS1V1_5, SHA_256) and send Cosmian extension values \
+(0x80000000-0x8FFFFFFF) as hex (Ed25519 Recommended Curve 0x80000001). /kmip/2_1, used by \
+ckms and the Web UI, keeps the Rust names (PKCS12FriendlyName, PKCS1v15, SHA256, CURVEED25519).
+"""
+
+[[steps]]
+operation = "RawHttp"
+request = "step1_rsa_batch.json"
+raw_request = true
+assert_success = true
+
+[steps.assert_fields]
+PaddingMethod = "PKCS1V1_5"
+HashingAlgorithm = "SHA_256"
+PKCS_12FriendlyName = "rsa"
+
+[steps.capture]
+rsa_sk = "PrivateKeyUniqueIdentifier"
+rsa_pk = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "RawHttp"
+request = "step2_ed25519_batch.json"
+raw_request = true
+assert_success = true
+
+[steps.assert_fields]
+RecommendedCurve = "0x80000001"
+
+[steps.capture]
+ed_sk = "PrivateKeyUniqueIdentifier"
+ed_pk = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step3_rsa_get_attributes_2_1.json"
+assert_success = true
+
+[steps.assert_fields]
+PaddingMethod = "PKCS1v15"
+HashingAlgorithm = "SHA256"
+PKCS12FriendlyName = "rsa"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step4_ed25519_get_attributes_2_1.json"
+assert_success = true
+
+[steps.assert_fields]
+RecommendedCurve = "CURVEED25519"
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy_rsa_sk.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step6_destroy_rsa_pk.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step7_destroy_ed_sk.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step8_destroy_ed_pk.json"
+assert_success = true

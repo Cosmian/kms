@@ -150,7 +150,7 @@ spire_write_api_token_conf() {
     print_error "cannot create the API-token key '${SPIRE_API_TOKEN_ID}'"
   repo_root="$(get_repo_root)"
   token_conf="$(dirname "${admin_conf}")/ckms-api-token.toml"
-  cp "${repo_root}/test_data/configs/client/spire_api_token.toml" "${token_conf}" ||
+  cp "${repo_root}/test_configs/client/spire_api_token.toml" "${token_conf}" ||
     print_error "cannot copy the SPIRE API-token client config fixture"
   spire_set_toml_value "${token_conf}" server_url "\"${url}\""
   spire_set_toml_value "${token_conf}" access_token "\"${token}\""

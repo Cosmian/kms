@@ -10,10 +10,10 @@ This script:
 3. Parses OASIS KMIP specification HTML files to determine exact version support
 4. Determines baseline profile compliance
 5. Generates comprehensive tables showing support across KMIP versions
-6. Updates both documentation/docs/kmip/support.md and README.md
+6. Updates documentation/docs/kmip_support/support.md
 
 Usage:
-  python scripts/update_readme_kmip.py
+  python3 .mise/scripts/docs/update_readme_kmip.py
 
 Requirements:
   pip install --require-hashes -r .mise/scripts/docs/requirements.txt
@@ -44,12 +44,7 @@ ROOT = Path(__file__).resolve().parents[3]
 OPS_DIR = ROOT / 'crate' / 'server' / 'src' / 'core' / 'operations'
 ATTRS_FILE = ROOT / 'crate' / 'kmip' / 'src' / 'kmip_2_1' / 'kmip_attributes.rs'
 SUPPORT_MD = ROOT / 'documentation' / 'docs' / 'kmip_support' / 'support.md'
-README_MD = ROOT / 'README.md'
 KMIP_DIR = ROOT / 'kmip'
-
-
-START_MARKER = '<!-- KMIP_SUPPORT_START -->'
-END_MARKER = '<!-- KMIP_SUPPORT_END -->'
 
 # Map version to HTML file (relative to KMIP_DIR)
 SPEC_FILES = {
@@ -1984,48 +1979,6 @@ def update_support_md(content: str) -> int:
     return 0
 
 
-def update_readme_md(support_content: str) -> int:
-    """Update README.md with the support content between markers."""
-    if not README_MD.exists():
-        print(f'Error: README not found: {README_MD}', file=sys.stderr)
-        return 2
-
-    readme_text = README_MD.read_text(encoding='utf-8')
-
-    start_idx = readme_text.find(START_MARKER)
-    end_idx = readme_text.find(END_MARKER)
-
-    if start_idx == -1 or end_idx == -1:
-        print('Error: KMIP support markers not found in README.md', file=sys.stderr)
-        return 3
-
-    # Shift headings one level deeper for README
-    shifted_content = []
-    for line in support_content.split('\n'):
-        if line.startswith('#'):
-            shifted_content.append('#' + line)
-        else:
-            shifted_content.append(line)
-
-    support_for_readme = '\n'.join(shifted_content)
-
-    # Build replacement block
-    replacement = (
-        f'{START_MARKER}\n'
-        f'<!-- This section is auto-generated from documentation/docs/kmip/support.md by scripts/update_readme_kmip.py. Do not edit manually. -->\n'
-        f'{support_for_readme}\n'
-        f'{END_MARKER}'
-    )
-
-    new_readme = (
-        readme_text[:start_idx] + replacement + readme_text[end_idx + len(END_MARKER) :]
-    )
-
-    README_MD.write_text(new_readme, encoding='utf-8')
-    print(f'✓ Updated {README_MD}')
-    return 0
-
-
 def parse_rust_operation_structs(version: str) -> Dict[str, Set[str]]:
     """
     Parse Rust KMIP operation structs to extract field support.
@@ -2201,10 +2154,6 @@ def main() -> int:
 
     # Update files
     result = update_support_md(support_md)
-    if result != 0:
-        return result
-
-    result = update_readme_md(support_md)
     if result != 0:
         return result
 

@@ -23,6 +23,7 @@ use crate::{
         azure::AzureCommands,
         bench::BenchAction,
         certificates::CertificatesCommands,
+        cms::CmsCommands,
         cng::CngCommands,
         console::Stdout,
         derive_key::DeriveKeyAction,
@@ -42,6 +43,7 @@ use crate::{
         ssh::{PasswordAction, SshCommands},
         support_bundle::SupportBundleAction,
         symmetric::SymmetricCommands,
+        tsp::TspCommands,
         vault::VaultCommands,
         version::ServerVersionAction,
     },
@@ -174,6 +176,12 @@ pub enum KmsActions {
     /// Vault-compatible `AppRole` identity management.
     #[command(subcommand)]
     Vault(VaultCommands),
+    /// Time-stamp data with the KMS Timestamping Authority (RFC 3161), or verify a time-stamp.
+    #[command(subcommand)]
+    Tsp(TspCommands),
+    /// Sign and verify CMS `SignedData`, envelope and open CMS `EnvelopedData` (RFC 5652).
+    #[command(subcommand)]
+    Cms(CmsCommands),
 }
 
 impl KmsActions {
@@ -371,6 +379,8 @@ impl KmsActions {
             Self::Sym(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::SecretData(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::Vault(action) => Box::pin(action.process(kms_rest_client)).await?,
+            Self::Tsp(action) => Box::pin(action.process(kms_rest_client)).await?,
+            Self::Cms(action) => Box::pin(action.process(kms_rest_client)).await?,
         }
 
         Ok(new_config)
