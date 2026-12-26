@@ -320,6 +320,12 @@ pub(super) fn encrypt_bulk(
                 ));
             }
             let (key_bytes, cipher) = get_key_and_cipher(request, owm)?;
+            reject_iv_construction_parameters(
+                EncryptOp::OP_NAME,
+                cipher,
+                request.cryptographic_parameters.as_ref(),
+                owm.attributes().cryptographic_parameters.as_ref(),
+            )?;
             // Key parameters and the nonce prefix length (which bulk decryption reads back) are
             // the same for every item.
             let chacha20 = if cipher.is_chacha20() {
@@ -555,12 +561,42 @@ fn parameter<T>(
     request.and_then(&field).or_else(|| stored.and_then(&field))
 }
 
+/// Rejects deterministic IV construction (`Fixed Field Length`, `Invocation Field Length`) and
+/// counter settings (`Counter Length`, `Initial Counter Value`), from the request or the key's
+/// stored parameters: they are not implemented, and every symmetric Encrypt and Decrypt path
+/// (single, multi-part, bulk) must refuse them alike rather than silently ignore them.
+pub(super) fn reject_iv_construction_parameters(
+    operation: &str,
+    cipher: SymCipher,
+    request: Option<&CryptographicParameters>,
+    stored: Option<&CryptographicParameters>,
+) -> KResult<()> {
+    if cipher.nonce_size() == 0 {
+        return Ok(());
+    }
+    for cp in [request, stored].into_iter().flatten() {
+        if cp.fixed_field_length.is_some()
+            || cp.invocation_field_length.is_some()
+            || cp.counter_length.is_some()
+            || cp.initial_counter_value.is_some()
+        {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Unsupported_Cryptographic_Parameters,
+                format!(
+                    "{operation}: Fixed Field Length, Invocation Field Length, Counter Length \
+                     and Initial Counter Value are not supported"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// IV/Counter/Nonce of a symmetric encryption (KMIP 2.1 §6.1.17): the request's value, or a
 /// server-generated random one (returned in the response, flagged by the returned boolean).
 ///
-/// Honours `IV Length` and `Random IV`; deterministic IV construction (`Fixed Field Length`,
-/// `Invocation Field Length`) and counter settings (`Counter Length`, `Initial Counter Value`)
-/// are not implemented and are rejected as unsupported.
+/// Honours `IV Length` and `Random IV`; the parameters of
+/// [`reject_iv_construction_parameters`] are rejected as unsupported.
 pub(super) fn encryption_nonce<'a>(
     request: &'a Encrypt,
     stored: Option<&CryptographicParameters>,
@@ -571,20 +607,7 @@ pub(super) fn encryption_nonce<'a>(
         return Ok((Cow::Borrowed(EMPTY_SLICE), false));
     }
     let req_cp = request.cryptographic_parameters.as_ref();
-    for cp in [req_cp, stored].into_iter().flatten() {
-        if cp.fixed_field_length.is_some()
-            || cp.invocation_field_length.is_some()
-            || cp.counter_length.is_some()
-            || cp.initial_counter_value.is_some()
-        {
-            return Err(KmsError::Kmip21Error(
-                ErrorReason::Unsupported_Cryptographic_Parameters,
-                "Encrypt: Fixed Field Length, Invocation Field Length, Counter Length and \
-                 Initial Counter Value are not supported"
-                    .to_owned(),
-            ));
-        }
-    }
+    reject_iv_construction_parameters(EncryptOp::OP_NAME, cipher, req_cp, stored)?;
     if cipher.is_chacha20() {
         return chacha20_encryption_nonce(request, stored, rng);
     }

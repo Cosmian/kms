@@ -448,6 +448,7 @@ replays the steps sequentially.
 | Negative / CryptoParams | `negative/crypto_params/sign_invalid_hash` | Tests that RSA-PSS signing with MD5 is refused with Unsupported_Cryptographic_Parameters instead of silently signing with SHA-256 | 2 |
 | Negative / CryptoParams | `negative/crypto_params/sign_rsa_with_ecdsa_algo` | Tests that signing an RSA key with ECDSA digital signature algorithm fails | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_aes_ccm_tampered_tag` | Decrypting the AES-256-CCM KAT (Wycheproof tcId 168) with the last tag bit flipped fails with Cryptographic_Failure; a 12-byte tag fails with Invalid_Field (only 128-bit CCM tags are accepted) | 3 |
+| Negative / Decrypt | `negative/decrypt/decrypt_aes_ctr_counter_length` | Decrypting the AES-256-CTR KAT (NIST SP 800-38A F.5.6) with Counter Length, Initial Counter Value or Fixed Field Length fails with Unsupported_Cryptographic_Parameters, as Encrypt does: the server implements none of them and must not ignore them | 4 |
 | Negative / Decrypt | `negative/decrypt/decrypt_corrupted_ciphertext` | Tests that AES-GCM decryption fails when ciphertext and tag are fabricated | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_empty_tag_gcm` | Tests that AES-GCM decryption fails when AuthenticatedEncryptionTag is missing | 3 |
 | Negative / Decrypt | `negative/decrypt/decrypt_hsm_bound_key` | Tests that a key marked hsm-bound and wrapped under an HSM key is never unwrapped by the KMS: Decrypt is refused (it can only be unwrapped inside an HSM) | 2 |
@@ -616,6 +617,7 @@ replays the steps sequentially.
 | non-FIPS / ChaCha20 | `non-fips/chacha20_with_explicit_cryptographic_params` | Creates a ChaCha20 key, encrypts with an explicit CryptographicParameters block specifying the ChaCha20 algorithm and a client-provided 8-byte nonce, then decrypts and verifies the plaintext | 3 |
 | non-FIPS | `non-fips/covercrypt_bulk_encrypt_decrypt` | A Covercrypt Encrypt whose plaintext is a serialized BulkData (0x8787 prefix) returns a BulkData of ciphertexts sharing one encapsulation; Decrypt of that BulkData returns the BulkData of plaintexts, including an empty item. A BulkData item too short to hold an encapsulation is rejected. A single plaintext that only starts with a valid BulkData prefix, or with an overlong LEB128 count, round-trips whole. | 9 |
 | non-FIPS | `non-fips/derive_key_x25519` | Creates two X25519 key pairs, derives a non-exportable shared secret with DeriveKey, and verifies the stored SecretData attributes | 14 |
+| non-FIPS | `non-fips/kmip_versions/v1_3/aes256_ccm` | Symmetric key lifecycle with AES-256-CCM using KMIP 1.3: the 16-byte CCM tag is appended to the Encrypt Data and split off the Decrypt Data | 6 |
 | non-FIPS | `non-fips/rsa2048_pss_verify_explicit_mgf1` | Signs data with RSASSA-PSS (SHA-256, MGF1 SHA-1); SignatureVerify naming MGF1 SHA-256 is Invalid (no SHA-1 retry), naming none or SHA-1 is Valid (issue #1834) | 5 |
 | **Keyset Resolution** | | | |
 | Keyset | `keyset_chain_skips_expired_window` | Creates a symmetric key (gen-0), sets a rotate_name, encrypts with the gen-0 UID, then performs a ReKey to create gen-1.  Sets ProtectStopDate in the past on gen-1 (the newest key in the chain).  Decrypts with the bare keyset name. | 9 |
@@ -732,14 +734,14 @@ MAC, or derived-key values.
 | Symmetric | `kat/symmetric/aes192_gcm` | SP 800-38D TC7 | Import, Encrypt, Decrypt | `Data`, `AuthenticatedEncryptionTag` |
 | Symmetric | `kat/symmetric/aes192_gcm_decrypt` | SP 800-38D TC7 | Import, Decrypt | `Data` |
 | Symmetric | `kat/symmetric/aes256_cbc` | SP 800-38A | Import, Encrypt, Decrypt | `Data` |
-| Symmetric | `kat/symmetric/aes256_ccm` |  | Import, Encrypt, Decrypt | `Data`, `AuthenticatedEncryptionTag` |
-| Symmetric | `kat/symmetric/aes256_cfb128` |  | Import, Encrypt, Decrypt | `Data` |
-| Symmetric | `kat/symmetric/aes256_ctr` |  | Import, Encrypt, Decrypt | `Data` |
+| Symmetric (non-FIPS) | `kat/symmetric/aes256_ccm` | SP 800-38C (Wycheproof tcId 168) | Import, Encrypt, Decrypt | `Data`, `AuthenticatedEncryptionTag` |
+| Symmetric (non-FIPS) | `kat/symmetric/aes256_cfb128` | SP 800-38A F.3.17 | Import, Encrypt, Decrypt | `Data` |
+| Symmetric (non-FIPS) | `kat/symmetric/aes256_ctr` | SP 800-38A F.5.5 | Import, Encrypt, Decrypt | `Data` |
 | Symmetric | `kat/symmetric/aes256_ecb` | SP 800-38A | Import, Encrypt, Decrypt | `Data` |
 | Symmetric | `kat/symmetric/aes256_gcm` | SP 800-38D TC7 | Import, Encrypt, Decrypt | `Data`, `AuthenticatedEncryptionTag` |
 | Symmetric | `kat/symmetric/aes256_gcm_decrypt` | SP 800-38D TC7 | Import, Decrypt | `Data` |
 | Symmetric (non-FIPS) | `kat/symmetric/aes256_gcm_siv` | RFC 8452 §C.1 | Import, Encrypt, Decrypt | `Data`, `AuthenticatedEncryptionTag` |
-| Symmetric | `kat/symmetric/aes256_ofb` |  | Import, Encrypt, Decrypt | `Data` |
+| Symmetric (non-FIPS) | `kat/symmetric/aes256_ofb` | SP 800-38A F.4.5 | Import, Encrypt, Decrypt | `Data` |
 | Symmetric (non-FIPS) | `kat/symmetric/aes256_xts` | IEEE 1619-2007 | Import, Encrypt, Decrypt | `Data` |
 | Symmetric (non-FIPS) | `kat/symmetric/chacha20_poly1305` | RFC 8439 §2.8 | Import, Encrypt, Decrypt | `Data`, `AuthenticatedEncryptionTag` |
 | Symmetric (non-FIPS) | `kat/symmetric/chacha20_pure` | RFC 7539 §2.1 | Import, Encrypt, Decrypt | `Data` |

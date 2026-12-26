@@ -5,6 +5,7 @@
 //! the total message length before any AAD. `openssl::symm::encrypt_aead` sets the tag length
 //! after the key, hence the `CipherCtx` sequence below.
 
+use cosmian_logger::trace;
 use openssl::{cipher::CipherRef, cipher_ctx::CipherCtx};
 use zeroize::Zeroizing;
 
@@ -109,10 +110,13 @@ pub(super) fn decrypt(
         ctx.cipher_update(aad, None)?;
     }
     let mut plaintext = Zeroizing::new(Vec::with_capacity(ciphertext.len()));
-    // CCM verifies the tag in this single update: a wrong tag fails here, and the OpenSSL error
-    // stack (provider source file and line) is not worth returning to the client.
+    // CCM verifies the tag in this single update: a wrong tag fails here. The OpenSSL error stack
+    // (provider source file and line) is only traced, never returned to the client.
     ctx.cipher_update_vec(ciphertext, &mut plaintext)
-        .map_err(|_error| CryptoError::InvalidTag("AES-CCM authentication failed".to_owned()))?;
+        .map_err(|e| {
+            trace!("AES-CCM decrypt failed: {e}");
+            CryptoError::InvalidTag("AES-CCM authentication failed".to_owned())
+        })?;
     Ok(plaintext)
 }
 

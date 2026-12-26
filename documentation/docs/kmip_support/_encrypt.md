@@ -88,7 +88,7 @@ IV and tag rules:
   and [AES CCM](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#aes-ccm).
 - `Random IV` set to false with no IV in the request fails with `Missing Initialization Vector`.
 - `Fixed Field Length`, `Invocation Field Length`, `Counter Length` and `Initial Counter Value` fail with
-  `Unsupported Cryptographic Parameters`.
+  `Unsupported Cryptographic Parameters`, for single, bulk and multi-part encryption.
 - For GCM and ChaCha20-Poly1305, `Tag Length` must be 12 to 16 bytes, and for CCM exactly 16
   (`Bad Cryptographic Parameters` otherwise); a `Tag Length` on a non-AEAD mode fails with
   `Unsupported Cryptographic Parameters`.

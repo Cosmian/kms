@@ -1801,8 +1801,16 @@ fn perform_request_tweaks(request: &mut DecodedRequestMessage, major: i32, minor
                         .unwrap_or(&BlockCipherMode::GCM);
 
                     let len = match block_cipher_mode {
-                        BlockCipherMode::GCM | BlockCipherMode::GCMSIV => AES_128_GCM_MAC_LENGTH,
-                        BlockCipherMode::CBC | BlockCipherMode::ECB | BlockCipherMode::XTS => 0,
+                        // CCM tags are 16 bytes, like the GCM tags
+                        BlockCipherMode::GCM | BlockCipherMode::GCMSIV | BlockCipherMode::CCM => {
+                            AES_128_GCM_MAC_LENGTH
+                        }
+                        BlockCipherMode::CBC
+                        | BlockCipherMode::ECB
+                        | BlockCipherMode::XTS
+                        | BlockCipherMode::CTR
+                        | BlockCipherMode::CFB
+                        | BlockCipherMode::OFB => 0,
                         x => {
                             warn!(
                                 "Unsupported Block Cipher Mode for AES: {x:?}. The Authenticated \

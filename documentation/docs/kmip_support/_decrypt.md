@@ -28,6 +28,12 @@ a shorter or mismatching tag fails with `Invalid Field`, a missing or empty tag 
 invalid declared `Tag Length` with `Bad Cryptographic Parameters`. A mode that needs an IV fails with
 `Missing Initialization Vector` when none is sent;
 an empty IV means an all-zero IV, and an IV of the wrong length fails with `Invalid Field`.
+As on [`Encrypt`](./_encrypt.md), `Fixed Field Length`, `Invocation Field Length`, `Counter Length` and
+`Initial Counter Value`, in the request or the key's attributes, fail with `Unsupported Cryptographic Parameters`,
+also for bulk and multi-part decryption.
+
+KMIP 1.0 to 1.3 have no `Authenticated Encryption Tag` field: Encrypt appends the GCM or CCM tag to `Data`, and
+Decrypt splits the last 16 bytes of `Data` off as the tag.
 
 Pure ChaCha20 (non-FIPS) follows the nonce rules of [`Encrypt`](./_encrypt.md): it needs a ChaCha20 key
 (`Bad Cryptographic Parameters` otherwise), the key's stored `IV Length` pins the nonce to 8 or 12 bytes, and a

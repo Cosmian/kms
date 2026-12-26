@@ -44,7 +44,7 @@ use zeroize::Zeroizing;
 use super::{
     encrypt::{
         chacha20_key_parameters, chacha20_nonce_length, ensure_multi_part_cipher, openssl_padding,
-        padding_method, tag_length,
+        padding_method, reject_iv_construction_parameters, tag_length,
     },
     pgp_ops,
 };
@@ -373,6 +373,12 @@ fn decrypt_bulk(
 
         KeyFormatType::TransparentSymmetricKey | KeyFormatType::Raw => {
             let (key_bytes, sym_cipher) = get_aead_and_key(owm, request)?;
+            reject_iv_construction_parameters(
+                DecryptOp::OP_NAME,
+                sym_cipher,
+                request.cryptographic_parameters.as_ref(),
+                owm.attributes().cryptographic_parameters.as_ref(),
+            )?;
             let chacha20_pin = if sym_cipher.is_chacha20() {
                 chacha20_key_parameters(owm.object(), owm.attributes())?
             } else {
@@ -645,6 +651,7 @@ fn decrypt_single_with_symmetric_key(
         )
     })?;
     let (key_bytes, aead) = get_aead_and_key(owm, request)?;
+    reject_iv_construction_parameters(DecryptOp::OP_NAME, aead, req_cp, stored_cp)?;
     trace!(
         "got key bytes of length: {}, aead: {:?}. Proceeding to get the nonce...",
         key_bytes.len(),
@@ -836,6 +843,12 @@ fn decrypt_multi_part(
             }
             let (key_bytes, cipher) = get_aead_and_key(owm, request)?;
             ensure_multi_part_cipher(DecryptOp::OP_NAME, cipher)?;
+            reject_iv_construction_parameters(
+                DecryptOp::OP_NAME,
+                cipher,
+                request.cryptographic_parameters.as_ref(),
+                owm.attributes().cryptographic_parameters.as_ref(),
+            )?;
             let nonce = decryption_nonce(
                 request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
                 cipher,
