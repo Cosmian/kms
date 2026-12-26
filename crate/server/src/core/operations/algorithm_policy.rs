@@ -862,7 +862,9 @@ fn validate_signature_verify(req: &SignatureVerify, wl: &KmipWhitelists) -> KRes
 }
 
 fn validate_derive_key(req: &DeriveKey, wl: &KmipWhitelists) -> KResult<()> {
-    validate_attributes(&req.attributes, wl)
+    validate_attributes(&req.attributes, wl)?;
+    // The PRF, hash, block cipher mode and padding of the derivation are whitelisted too.
+    validate_cryptographic_parameters(&req.derivation_parameters.cryptographic_parameters, wl)
 }
 
 fn validate_create(req: &Create, wl: &KmipWhitelists) -> KResult<()> {
@@ -1383,8 +1385,11 @@ mod tests {
         cosmian_kmip::{
             kmip_0::kmip_types::State,
             kmip_2_1::{
-                extra::tagging::VENDOR_ID_COSMIAN, kmip_data_structures::KeyWrappingData,
-                kmip_objects::Object, requests::create_symmetric_key_kmip_object,
+                extra::tagging::VENDOR_ID_COSMIAN,
+                kmip_data_structures::{DerivationParameters, KeyWrappingData},
+                kmip_objects::Object,
+                kmip_types::{DerivationMethod, UniqueIdentifier},
+                requests::create_symmetric_key_kmip_object,
             },
         },
         cosmian_kms_crypto::openssl::openssl_private_key_to_kmip,
@@ -1531,6 +1536,35 @@ mod tests {
             "{result:?}"
         );
         Ok(())
+    }
+
+    /// The Cryptographic Parameters of a `DeriveKey` (PRF, hash, block cipher mode) are
+    /// checked like those of an `Encrypt`: ENCRYPT in ECB is refused when only GCM is allowed.
+    #[test]
+    fn derive_key_derivation_parameters_are_checked() -> KResult<()> {
+        let params = custom_policy(KmipAllowlistsConfig {
+            block_cipher_modes: Some(vec![BlockCipherMode::GCM]),
+            ..KmipAllowlistsConfig::default()
+        })?;
+        let derive = |mode| {
+            Operation::DeriveKey(Box::new(DeriveKey::new_single_base(
+                ObjectType::SymmetricKey,
+                UniqueIdentifier::TextString("base".to_owned()),
+                DerivationMethod::ENCRYPT,
+                DerivationParameters {
+                    cryptographic_parameters: Some(CryptographicParameters {
+                        block_cipher_mode: Some(mode),
+                        ..CryptographicParameters::default()
+                    }),
+                    ..DerivationParameters::default()
+                },
+                Attributes::default(),
+            )))
+        };
+        let result =
+            enforce_kmip_algorithm_policy_for_request(&params, &derive(BlockCipherMode::ECB));
+        assert!(is_denied(&result), "{result:?}");
+        enforce_kmip_algorithm_policy_for_request(&params, &derive(BlockCipherMode::GCM))
     }
 
     /// The strict `PQC` preset is enforced on every use: a stored AES-128 key is refused.

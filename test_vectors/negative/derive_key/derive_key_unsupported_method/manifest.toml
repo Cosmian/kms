@@ -1,5 +1,6 @@
 name = "Negative: DeriveKey with an unsupported derivation method"
-description = "Tests that DeriveKey rejects an unsupported Derivation Method with Feature_Not_Supported (KMIP 2.1 Table 207)"
+description = "Tests that a FIPS build rejects NIST800_108DPI, a Derivation Method it does not support (not a FIPS provider service), with Feature_Not_Supported (KMIP 2.1 Table 207); non-FIPS builds support every Derivation Method"
+fips_only = true
 
 [[steps]]
 operation = "Create"

@@ -14,25 +14,15 @@
     {
       "tag": "DerivationMethod",
       "type": "Enumeration",
-      "value": "NIST800_108F"
+      "value": "NIST800_108DPI"
     },
     {
       "tag": "DerivationParameters",
       "value": [
         {
-          "tag": "HashingAlgorithm",
-          "type": "Enumeration",
-          "value": "SHA256"
-        },
-        {
-          "tag": "Salt",
+          "tag": "DerivationData",
           "type": "ByteString",
-          "value": "DEADBEEF"
-        },
-        {
-          "tag": "IterationCount",
-          "type": "Integer",
-          "value": 10000
+          "value": "6C6162656C"
         }
       ]
     },

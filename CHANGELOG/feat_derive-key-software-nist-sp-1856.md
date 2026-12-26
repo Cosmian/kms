@@ -1,0 +1,15 @@
+## Features
+
+### KMIP / Crypto
+
+- Derive Key supports every KMIP 2.1 Derivation Method ([#1856](https://github.com/Cosmian/kms/issues/1856)):
+  - `NIST800-108-C` (counter mode) on a database base key now derives in software instead of being refused; an HSM base key keeps the HSM derivation and wrapped distribution, and a software request with a `wrapping_key_id` distribution key is refused with `Feature_Not_Supported`.
+  - `NIST800-108-F` (feedback mode), in FIPS and non-FIPS builds; counter and feedback modes run in the OpenSSL provider `KBKDF` (the FIPS provider in FIPS builds, base key of at least 112 bits).
+  - `NIST800-108-DPI` (double-pipeline iteration mode), `ENCRYPT` (AES-CBC/ECB of the Derivation Data) and `AWS Signature Version 4` (the AWS signing key, Derivation Data `Date/Region/Service`), in non-FIPS builds only.
+  - The SP 800-108 PRF is CMAC-AES when the Cryptographic Parameters name AES, else HMAC with the named Hashing Algorithm; the fixed input is `[i]_32 || Derivation Data || [L]_32`.
+  - The 30 KMIPKit `Algorithms: Derive Key` rows for these methods now pass.
+  - The Cryptographic Parameters of a Derive Key request (PRF, hashing algorithm, block cipher mode, padding) are now checked against the configured KMIP algorithm allow-lists, as for Encrypt.
+
+---
+
+Closes #1856

@@ -127,6 +127,10 @@ PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when b
   the message in the server log.
 - **Derive Key** with Derivation Method `Asymmetric Key` is available in non-FIPS builds only;
   FIPS builds refuse it with `Feature Not Supported`.
+- **Derive Key** Derivation Methods: FIPS builds support `PBKDF2`, `HKDF`, `NIST800-108-C` (in the HSM
+  for an HSM base key, else in software) and `NIST800-108-F`; non-FIPS builds also support
+  `NIST800-108-DPI`, `ENCRYPT`, `AWS Signature Version 4`, `HASH`, `HMAC` and `Asymmetric Key`. See
+  [Key derivation](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#key-derivation-kmip-derivekey).
 
 ### Methodology
 

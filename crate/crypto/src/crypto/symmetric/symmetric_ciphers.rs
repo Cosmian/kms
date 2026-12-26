@@ -725,6 +725,13 @@ pub fn encrypt(
             Ok((ciphertext, vec![]))
         }
         SymCipher::Aes128Cbc | SymCipher::Aes192Cbc | SymCipher::Aes256Cbc => {
+            // OpenSSL's `Crypter` asserts on an IV shorter than the cipher's: refuse it instead.
+            if nonce.len() < sym_cipher.to_openssl_cipher()?.iv_len().unwrap_or_default() {
+                return Err(CryptoError::InvalidSize(format!(
+                    "AES-CBC needs a 16-byte IV, got {} bytes",
+                    nonce.len()
+                )));
+            }
             let padding = padding_method.unwrap_or(PaddingMethod::PKCS5);
             let ciphertext = match padding {
                 PaddingMethod::None => {

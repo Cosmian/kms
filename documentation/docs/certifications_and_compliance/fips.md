@@ -42,8 +42,11 @@ Beyond the choice of algorithms, the FIPS build enforces these rules:
   [`gcm_invocations` table](../configuration/database/tables.md#gcm_invocations) and refuses `Encrypt`, `MAC` and
   wrapping with that key once the cap is reached; rekey to continue.
 - **Parameter bounds the FIPS provider does not check.** An HMAC is not generated with a key under 112 bits
-  (SP 800-131A r2); an HKDF `DeriveKey` needs a base key of at least 14 bytes (112 bits); a PBKDF2 `DeriveKey` needs
-  a salt of at least 16 bytes, at least 1,000 iterations and a derived key of at least 14 bytes (SP 800-132).
+  (SP 800-131A r2); an HKDF or software NIST SP 800-108 (`NIST800-108-C`, `NIST800-108-F`, through the FIPS
+  provider's `KBKDF`) `DeriveKey` needs a base key of at least 14 bytes (112 bits); a PBKDF2 `DeriveKey` needs a salt
+  of at least 16 bytes, at least 1,000 iterations and a derived key of at least 14 bytes (SP 800-132).
+- **`DeriveKey` methods outside FIPS mode.** `NIST800-108-DPI` (not a FIPS provider service), `ENCRYPT`,
+  `AWS Signature Version 4`, `HASH`, `HMAC` and `Asymmetric Key` are refused with `Feature_Not_Supported`.
 - **Pedantic provider configuration.** `fipsmodule.cnf` is generated with `openssl fipsinstall -pedantic` (Security
   Policy #5586 approved mode): the module also refuses HMAC/KDF keys under 112 bits on verification, an RSA-PSS salt
   longer than the digest on signing and verification (a signature made with the maximum salt by another
