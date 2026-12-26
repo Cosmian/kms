@@ -70,7 +70,7 @@ const HsmStatus: React.FC = () => {
     const { t } = useTranslation("actions");
     const { serverUrl } = useAuth();
     // Only an active Crypto Officer may reload; the server enforces it, the button is hidden from other users.
-    const canReload = useOutletContext<LayoutOutletContext | undefined>()?.features?.crypto_officer !== false;
+    const canReload = useOutletContext<LayoutOutletContext>().features?.crypto_officer !== false;
 
     const fetchHsmStatus = useCallback(async () => {
         setIsLoading(true);
