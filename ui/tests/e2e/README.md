@@ -43,6 +43,37 @@ graph LR
     A --> D[MAC menu and pages stay reachable]
 ```
 
+### quick-jump
+
+Covers the Ctrl+K quick jump dialog and the responsive header. The FIPS tests override the `fips_mode`
+field of `/server-info`, so they run against any server variant.
+
+```mermaid
+graph LR
+    A[Ctrl+K or header button] --> B[Dialog opens, search field focused within 250 ms]
+    B --> C[Type a tool, algorithm alias or CSR]
+    C --> K[Typed text highlighted in the results]
+    C --> D[Enter or click opens the page]
+    B --> E[Escape or Ctrl+K closes without navigating]
+    C --> F[No match shows the empty state]
+    G[fips_mode=true] --> H[Non-FIPS pages are not offered]
+    I[Viewport width] --> J[Compact KMS title, full name on very wide screens, icon-only search on small windows]
+```
+
+### masthead
+
+Covers the PatternFly-style masthead (brand link to `/ui/locate`, Download CLI icon, Preferences popover for theme and language, Help dropdown with Docs/API Docs/Quick jump, User menu, narrow kebab overflow), the footer HSM status link (`/ui/hsm-status`), and header layout checks across six laptop viewports (`1280x720` to `2560x1440`).
+
+```mermaid
+graph LR
+    A[Brand logo] --> B[Navigates to /ui/locate]
+    C[Preferences popover] --> D[Toggles theme and language]
+    E[Help menu] --> F[Docs, Swagger and Quick jump]
+    G[User menu] --> H[Full identity and auth method]
+    I[HSM in server-info] --> J[Footer HSM link opens /ui/hsm-status]
+    K[6 laptop viewports] --> L[No overlap or horizontal overflow]
+```
+
 ## SSH and password utilities
 
 ### ssh-password-flow
@@ -864,7 +895,7 @@ Tests the Japanese (`ja`) locale. Expected menu labels are read from the locale 
 ```mermaid
 graph LR
     A["en-US browser"] --> B["Locate menu in English,<br/>html lang=en"]
-    B --> C["Pick 日本語 in the<br/>language switcher"]
+    B --> C["Open Preferences,<br/>pick 日本語 in the<br/>language switcher"]
     C --> D["Menu in Japanese,<br/>html lang=ja"]
     D --> E["Empty search: antd<br/>empty state in Japanese"]
     E --> F["Reload keeps Japanese"]

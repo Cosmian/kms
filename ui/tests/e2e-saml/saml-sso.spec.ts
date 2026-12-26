@@ -60,6 +60,7 @@ test.describe("SAML single sign-on — Keycloak, Auth Verifier, KMS", () => {
     test("logs in through the IdP and shows the SAML user with a hardened session cookie", async ({ page, context }) => {
         await ssoLogin(page);
         await expect(page.getByTestId("session-user-tag")).toHaveText(SAML_USER);
+        await page.getByTestId("user-menu-trigger").click();
         await expect(page.getByTestId("logout-btn")).toBeVisible();
 
         const cookie = await sessionCookie(context);
@@ -141,6 +142,7 @@ test.describe("SAML single sign-on — Keycloak, Auth Verifier, KMS", () => {
         });
         expect((await av.get(`${AUTH_VERIFIER_URL}/whoami`)).status(), "live before logout").toBe(200);
 
+        await page.getByTestId("user-menu-trigger").click();
         await page.getByTestId("logout-btn").click();
         await page.waitForURL(/\/ui\/login/);
         expect(await sessionCookie(context)).toBeUndefined();

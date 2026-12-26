@@ -1,14 +1,30 @@
 {
     "footer": {
         "version": "KMS 服务器版本：{{version}}",
-        "apiDocumentation": "API 文档"
+        "apiDocumentation": "API 文档",
+        "hsmSummary_one": "HSM：{{instances}}（{{count}} 个插槽）",
+        "hsmSummary_other": "HSM：{{instances}}（{{count}} 个插槽）"
     },
     "header": {
-        "hsmSlot": "插槽"
+        "hsmSlot": "插槽",
+        "shortTitle": "KMS",
+        "homeLink": "{{name}} — 前往查找对象",
+        "preferences": "偏好设置",
+        "theme": "主题",
+        "themeLight": "浅色",
+        "themeDark": "深色",
+        "language": "语言",
+        "help": "帮助",
+        "documentation": "文档",
+        "userMenu": "用户菜单",
+        "authNone": "未启用身份认证",
+        "moreActions": "更多操作",
+        "switchToLight": "切换到浅色模式",
+        "switchToDark": "切换到深色模式"
     },
     "main": {
         "devUnrestricted": "正在运行 DEV 无限制模式",
-        "devUiConfigUnavailable": "无法获取服务器功能设置，已显示默认菜单。",
+        "devUiConfigUnavailable": "无法获取服务器功能设置 (/ui/config)，已显示默认菜单。服务器版本可能比此界面旧。",
         "downloadCli": "下载 CLI",
         "logout": "退出登录",
         "authDisabledTitle": "此 KMS 服务器已禁用身份认证",
@@ -41,5 +57,17 @@
         "spiffeGatewayNotice": "此服务器使用 SPIFFE JWT-SVID 对浏览器会话进行身份验证。会话由 KMS 前端的入口网关建立，请通过该网关打开 Web 界面。",
         "accessKms": "访问 KMS",
         "certErrorDescription": "未提供客户端证书或证书无效。如果问题持续存在，请关闭浏览器的所有实例，并使用之前加载的正确客户端证书重新启动。"
+    },
+    "quickJump": {
+        "triggerLabel": "快速跳转到任意页面或工具…",
+        "dialogTitle": "快速跳转",
+        "inputLabel": "搜索页面和工具",
+        "inputPlaceholder": "输入操作或工具名称，例如 加密、rekey 或 csr",
+        "resultsLabel": "匹配的页面和工具",
+        "resultsCount_one": "{{count}} 个结果",
+        "resultsCount_other": "{{count}} 个结果",
+        "noResults": "没有匹配的页面或工具。",
+        "truncated": "仅显示前 {{count}} 个结果，请缩小搜索范围以查看更多。",
+        "hint": "↑ ↓ 选择 · Enter 打开 · Esc 关闭"
     }
 }

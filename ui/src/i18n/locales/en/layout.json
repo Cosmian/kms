@@ -1,14 +1,30 @@
 {
     "footer": {
         "version": "KMS Server Version: {{version}}",
-        "apiDocumentation": "API Documentation"
+        "apiDocumentation": "API Documentation",
+        "hsmSummary_one": "HSM: {{instances}} ({{count}} slot)",
+        "hsmSummary_other": "HSM: {{instances}} ({{count}} slots)"
     },
     "header": {
-        "hsmSlot": "slot"
+        "hsmSlot": "slot",
+        "shortTitle": "KMS",
+        "homeLink": "{{name}} — go to Locate",
+        "preferences": "Preferences",
+        "theme": "Theme",
+        "themeLight": "Light",
+        "themeDark": "Dark",
+        "language": "Language",
+        "help": "Help",
+        "documentation": "Documentation",
+        "userMenu": "User menu",
+        "authNone": "No authentication",
+        "moreActions": "More actions",
+        "switchToLight": "Switch to light mode",
+        "switchToDark": "Switch to dark mode"
     },
     "main": {
         "devUnrestricted": "DEV unrestricted mode running",
-        "devUiConfigUnavailable": "Server feature settings unavailable. The default menu is shown.",
+        "devUiConfigUnavailable": "Server feature settings (/ui/config) unavailable: the default menu is shown. The server may be older than this UI.",
         "downloadCli": "Download CLI",
         "logout": "Logout",
         "authDisabledTitle": "Authentication is disabled on this KMS server",
@@ -41,5 +57,17 @@
         "spiffeGatewayNotice": "This server authenticates browser sessions with SPIFFE JWT-SVIDs. The session is established by the ingress gateway in front of the KMS; open the Web UI through that gateway.",
         "accessKms": "ACCESS KMS",
         "certErrorDescription": "No client certificate was provided or it is invalid. If the problem persists, close all instances of your browser and relaunch with the correct client certificate previously loaded."
+    },
+    "quickJump": {
+        "triggerLabel": "Quick jump to any page or tool…",
+        "dialogTitle": "Quick jump",
+        "inputLabel": "Search pages and tools",
+        "inputPlaceholder": "Type an action or a tool, for example encrypt, rekey or csr",
+        "resultsLabel": "Matching pages and tools",
+        "resultsCount_one": "{{count}} result",
+        "resultsCount_other": "{{count}} results",
+        "noResults": "No matching page or tool.",
+        "truncated": "Showing the first {{count}} results. Refine your search to see more.",
+        "hint": "↑ ↓ to navigate · Enter to open · Esc to close"
     }
 }

@@ -11,11 +11,11 @@ const localeOptions: { value: SupportedLocale; label: string }[] = SUPPORTED_LOC
 }));
 
 /**
- * Header language switcher. Persists the selection via i18next-browser-
+ * Preferences popover language switcher. Persists the selection via i18next-browser-
  * languagedetector (localStorage key "locale").
  */
 const LanguageSwitcher: React.FC = () => {
-    const { i18n } = useTranslation();
+    const { t, i18n } = useTranslation("layout");
     const current = SUPPORTED_LOCALES.includes(i18n.language as SupportedLocale) ? (i18n.language as SupportedLocale) : "en";
 
     const handleChange = (value: SupportedLocale) => {
@@ -27,11 +27,14 @@ const LanguageSwitcher: React.FC = () => {
             value={current}
             onChange={handleChange}
             options={localeOptions}
-            size="small"
-            variant="borderless"
+            size="middle"
+            variant="outlined"
+            className="w-full"
             popupMatchSelectWidth={false}
+            // Inside the Preferences popover, so a click in the list does not close the popover.
+            getPopupContainer={(node) => node.parentElement ?? document.body}
             data-testid="language-switcher"
-            aria-label="Language"
+            aria-label={t("header.language")}
         />
     );
 };
