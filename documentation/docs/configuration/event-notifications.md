@@ -8,7 +8,12 @@ JSON document, signed with HMAC-SHA256.
 Notifications are disabled by default. They are published after the operation succeeded and
 never block or fail it: a slow or unreachable receiver only delays its own delivery.
 
-![Delivery of a revoked event to a webhook, with a retry](diagrams/event-notifications_delivery.svg)
+The KMS server produces, queues, signs and delivers the events itself: the operations, the
+scheduled rotation job, the event queue and the dispatcher all run inside the server process,
+with no broker or sidecar. Only the webhook receivers are outside the server. Subscriptions,
+dead letters and expiry warnings are stored in the KMS database.
+
+![Event notifications: what runs inside the KMS server and what sits outside](diagrams/event-notifications_overview.svg)
 
 ## Events
 
@@ -100,6 +105,12 @@ up to `max_attempts` times (default 5), with a delay that starts at `retry_initi
 doubles up to 5 minutes. Any other status, such as a redirect or `4xx`, fails at once. After the
 last failure the event is stored as a **dead letter**, with the number of attempts and the last
 error (never the URL), for `dead_letter_retention_days` days.
+
+In the delivery below, the KMS operation, the event queue and the dispatcher are the parts of the
+KMS server instance that served the `Revoke`; the client has its response before the first
+`POST`.
+
+![Delivery of a revoked event to a webhook, with a retry](diagrams/event-notifications_delivery.svg)
 
 Each webhook has at most 8 deliveries in flight. An event for a webhook that already has 8 (a
 slow or unreachable receiver) is stored as a dead letter at once, with 0 attempts and the error
