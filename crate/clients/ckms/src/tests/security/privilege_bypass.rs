@@ -112,8 +112,8 @@ async fn pb03_revoke_grant_denies_subsequent_access() -> CosmianResult<()> {
     )?;
 
     // Operator export must fail
-    let tmp = tempfile::NamedTempFile::new()?;
-    let path = tmp.path().to_str().unwrap();
+    let tmp = tempfile::NamedTempFile::new()?.into_temp_path();
+    let path = tmp.to_str().unwrap();
     let result = run_ckms_expect_error(&op_conf, &["sym", "keys", "export", path, "-k", key_id]);
     assert!(
         result.is_ok(),
@@ -144,8 +144,8 @@ async fn pb04_privilege_does_not_bleed_into_read() -> CosmianResult<()> {
         extract_uid(&stdout, "Unique identifier").expect("should extract key unique identifier");
 
     // Operator tries to export without any grant → must fail
-    let tmp = tempfile::NamedTempFile::new()?;
-    let path = tmp.path().to_str().unwrap();
+    let tmp = tempfile::NamedTempFile::new()?.into_temp_path();
+    let path = tmp.to_str().unwrap();
     let result = run_ckms_expect_error(&op_conf, &["sym", "keys", "export", path, "-k", key_id]);
     assert!(
         result.is_ok(),

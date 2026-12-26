@@ -82,22 +82,22 @@ fn test_pems(
         imported_bytes = as_string.replace('\n', "\r\n").into_bytes();
     }
     // export the key
-    let export_key_file = tempfile::NamedTempFile::new()?;
+    let export_key_file = tempfile::NamedTempFile::new()?.into_temp_path();
 
     export_key(ExportKeyParams {
         cli_conf_path: owner_client_conf_path.to_owned(),
         sub_command: "ec".to_owned(),
         key_id: key_uid.clone(),
-        key_file: export_key_file.path().to_str().unwrap().to_owned(),
+        key_file: export_key_file.to_str().unwrap().to_owned(),
         key_format: Some(export_format.clone()),
         allow_revoked: true,
         ..Default::default()
     })?;
 
     #[cfg(windows)]
-    let mut export_bytes = read_bytes_from_file(&export_key_file.path())?;
+    let mut export_bytes = read_bytes_from_file(&export_key_file)?;
     #[cfg(not(windows))]
-    let export_bytes = read_bytes_from_file(&export_key_file.path())?;
+    let export_bytes = read_bytes_from_file(&export_key_file)?;
     #[cfg(windows)]
     {
         let as_string = String::from_utf8_lossy(&export_bytes).replace("\r\n", "\n");
@@ -105,19 +105,19 @@ fn test_pems(
     }
     assert_eq!(imported_bytes, export_bytes);
     // Get the key
-    let get_key_file = tempfile::NamedTempFile::new()?;
+    let get_key_file = tempfile::NamedTempFile::new()?.into_temp_path();
     export_key(ExportKeyParams {
         cli_conf_path: owner_client_conf_path.to_owned(),
         sub_command: "ec".to_owned(),
         key_id: key_uid,
-        key_file: get_key_file.path().to_str().unwrap().to_owned(),
+        key_file: get_key_file.to_str().unwrap().to_owned(),
         key_format: Some(export_format),
         ..Default::default()
     })?;
     #[cfg(windows)]
-    let mut get_bytes = read_bytes_from_file(&get_key_file.path())?;
+    let mut get_bytes = read_bytes_from_file(&get_key_file)?;
     #[cfg(not(windows))]
-    let get_bytes = read_bytes_from_file(&get_key_file.path())?;
+    let get_bytes = read_bytes_from_file(&get_key_file)?;
     #[cfg(windows)]
     {
         let as_string = String::from_utf8_lossy(&get_bytes).replace("\r\n", "\n");
