@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:d6e7ad9c-d336-45f1-948f-ec38fe7e3339",
+  "serialNumber": "urn:uuid:957ac7b8-60fb-40a8-851d-66ed0aa617f8",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-26T00:25:33Z",
+    "timestamp": "2026-12-26T19:17:45Z",
     "tools": {
       "components": [
         {
@@ -609,6 +609,438 @@
           "classicalSecurityLevel": 256,
           "nistQuantumSecurityLevel": 0,
           "mode": "gcm",
+          "parameterSetIdentifier": "256"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aes-128-ctr",
+      "name": "AES-128-CTR",
+      "description": "KMIP Encrypt/Decrypt, NIST SP 800-38A counter mode, unauthenticated (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "ctr",
+          "parameterSetIdentifier": "128"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aes-192-ctr",
+      "name": "AES-192-CTR",
+      "description": "KMIP Encrypt/Decrypt, NIST SP 800-38A counter mode, unauthenticated (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 192,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "ctr",
+          "parameterSetIdentifier": "192"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aes-256-ctr",
+      "name": "AES-256-CTR",
+      "description": "KMIP Encrypt/Decrypt, NIST SP 800-38A counter mode, unauthenticated (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "ctr",
+          "parameterSetIdentifier": "256"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aes-128-cfb",
+      "name": "AES-128-CFB",
+      "description": "KMIP Encrypt/Decrypt, NIST SP 800-38A CFB-128, unauthenticated (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "cfb",
+          "parameterSetIdentifier": "128"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aes-192-cfb",
+      "name": "AES-192-CFB",
+      "description": "KMIP Encrypt/Decrypt, NIST SP 800-38A CFB-128, unauthenticated (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 192,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "cfb",
+          "parameterSetIdentifier": "192"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aes-256-cfb",
+      "name": "AES-256-CFB",
+      "description": "KMIP Encrypt/Decrypt, NIST SP 800-38A CFB-128, unauthenticated (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "cfb",
+          "parameterSetIdentifier": "256"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aes-128-ofb",
+      "name": "AES-128-OFB",
+      "description": "KMIP Encrypt/Decrypt, NIST SP 800-38A output feedback mode, unauthenticated (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "ofb",
+          "parameterSetIdentifier": "128"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aes-192-ofb",
+      "name": "AES-192-OFB",
+      "description": "KMIP Encrypt/Decrypt, NIST SP 800-38A output feedback mode, unauthenticated (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 192,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "ofb",
+          "parameterSetIdentifier": "192"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aes-256-ofb",
+      "name": "AES-256-OFB",
+      "description": "KMIP Encrypt/Decrypt, NIST SP 800-38A output feedback mode, unauthenticated (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "ofb",
+          "parameterSetIdentifier": "256"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aes-128-ccm",
+      "name": "AES-128-CCM",
+      "description": "KMIP Encrypt/Decrypt, NIST SP 800-38C, 96-bit nonce and 128-bit tag (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "ccm",
+          "parameterSetIdentifier": "128"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aes-192-ccm",
+      "name": "AES-192-CCM",
+      "description": "KMIP Encrypt/Decrypt, NIST SP 800-38C, 96-bit nonce and 128-bit tag (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 192,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "ccm",
+          "parameterSetIdentifier": "192"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aes-256-ccm",
+      "name": "AES-256-CCM",
+      "description": "KMIP Encrypt/Decrypt, NIST SP 800-38C, 96-bit nonce and 128-bit tag (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "ccm",
           "parameterSetIdentifier": "256"
         }
       },
@@ -2530,7 +2962,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2565,7 +2997,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2601,7 +3033,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2636,7 +3068,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2671,7 +3103,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2707,7 +3139,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2743,7 +3175,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2779,7 +3211,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2815,7 +3247,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2851,7 +3283,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2887,7 +3319,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2923,7 +3355,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2959,7 +3391,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -2995,7 +3427,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -3031,7 +3463,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -3067,7 +3499,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -3103,7 +3535,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -3139,7 +3571,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -3175,7 +3607,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     },
@@ -3211,7 +3643,7 @@
         },
         {
           "name": "cosmian:found-in-source",
-          "value": "false"
+          "value": "true"
         }
       ]
     }
@@ -3246,6 +3678,18 @@
         "algo-aes-256-xts",
         "algo-aes-128-gcm-siv",
         "algo-aes-256-gcm-siv",
+        "algo-aes-128-ctr",
+        "algo-aes-192-ctr",
+        "algo-aes-256-ctr",
+        "algo-aes-128-cfb",
+        "algo-aes-192-cfb",
+        "algo-aes-256-cfb",
+        "algo-aes-128-ofb",
+        "algo-aes-192-ofb",
+        "algo-aes-256-ofb",
+        "algo-aes-128-ccm",
+        "algo-aes-192-ccm",
+        "algo-aes-256-ccm",
         "algo-chacha20-poly1305",
         "algo-aes-kw",
         "algo-aes-kwp",
@@ -3394,6 +3838,78 @@
       "ref": "algo-aes-256-gcm-siv",
       "dependsOn": [
         "lib-aes-gcm-siv"
+      ]
+    },
+    {
+      "ref": "algo-aes-128-ctr",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aes-192-ctr",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aes-256-ctr",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aes-128-cfb",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aes-192-cfb",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aes-256-cfb",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aes-128-ofb",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aes-192-ofb",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aes-256-ofb",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aes-128-ccm",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aes-192-ccm",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aes-256-ccm",
+      "dependsOn": [
+        "lib-openssl"
       ]
     },
     {

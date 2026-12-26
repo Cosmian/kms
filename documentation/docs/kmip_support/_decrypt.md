@@ -22,9 +22,11 @@ response header.
 
 Decryption is supported for symmetric keys, private keys, and OpenPGP secret keys (`PGPKey`, non-FIPS mode). To see the list of supported cryptographic algorithms, please refer to [Supported Algorithms](../certifications_and_compliance/cryptographic_algorithms/algorithms.md).
 
-AEAD tags (GCM, ChaCha20-Poly1305) must be 12 to 16 bytes long, and match the `Tag Length` when the request gives one;
-a shorter or mismatching tag fails with `Invalid Field`, and an invalid declared `Tag Length` with
-`Bad Cryptographic Parameters`. A mode that needs an IV fails with `Missing Initialization Vector` when none is sent;
+AEAD tags (GCM, ChaCha20-Poly1305) must be 12 to 16 bytes long, AES-CCM tags (non-FIPS) exactly 16 bytes, and match
+the `Tag Length` when the request gives one;
+a shorter or mismatching tag fails with `Invalid Field`, a missing or empty tag with `Cryptographic Failure`, and an
+invalid declared `Tag Length` with `Bad Cryptographic Parameters`. A mode that needs an IV fails with
+`Missing Initialization Vector` when none is sent;
 an empty IV means an all-zero IV, and an IV of the wrong length fails with `Invalid Field`.
 
 Pure ChaCha20 (non-FIPS) follows the nonce rules of [`Encrypt`](./_encrypt.md): it needs a ChaCha20 key
@@ -43,7 +45,8 @@ request sets `Init Indicator`, the following ones send back the returned `Correl
 part that changes them fails with `Invalid Field`. `Init Indicator` and `Final Indicator` together without a
 `Correlation Value` make a single-part request. The `Correlation Value` is bound to the user, the operation and the
 key. The AEAD tag may be sent on the first or the final part; a final part with no tag fails with `Invalid Field`.
-Non-symmetric keys, HSM keys, XTS, key wrapping, GCM-SIV and pure ChaCha20 fail with `Feature Not Supported`.
+Non-symmetric keys, HSM keys, XTS, key wrapping, GCM-SIV, CTR, CFB, OFB, CCM and pure ChaCha20 fail with
+`Feature Not Supported`.
 
 ![Multi-part decryption: init, correlation value and final part](diagrams/decrypt_multi-part.svg)
 

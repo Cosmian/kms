@@ -80,11 +80,18 @@ IV and tag rules:
     - With no nonce in the request, the server generates 12 bytes with a non-zero prefix when the request or key
     `IV Length` is `96`, else 8 bytes. Bulk encryption prefixes each item with a nonce of that length (a nonce
     supplied for a single bulk item must have it), and bulk decryption reads a prefix of that length.
+- AES-CTR, AES-CFB (CFB-128) and AES-OFB (non-FIPS builds only, NIST SP 800-38A) take a 16-byte IV, which is the
+  whole initial counter block for CTR; AES-CCM (non-FIPS builds only, NIST SP 800-38C) takes a 12-byte nonce and
+  produces a 16-byte tag. A supplied IV or nonce of another length fails with `Invalid Field`. These four modes are
+  single-part only, ignore `Padding Method`, and CTR, CFB and OFB ignore additional authenticated data. See
+  [AES CTR, CFB and OFB](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#aes-ctr-cfb-and-ofb)
+  and [AES CCM](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#aes-ccm).
 - `Random IV` set to false with no IV in the request fails with `Missing Initialization Vector`.
 - `Fixed Field Length`, `Invocation Field Length`, `Counter Length` and `Initial Counter Value` fail with
   `Unsupported Cryptographic Parameters`.
-- For GCM and ChaCha20-Poly1305, `Tag Length` must be 12 to 16 bytes (`Bad Cryptographic Parameters` otherwise);
-  a `Tag Length` on a non-AEAD mode fails with `Unsupported Cryptographic Parameters`.
+- For GCM and ChaCha20-Poly1305, `Tag Length` must be 12 to 16 bytes, and for CCM exactly 16
+  (`Bad Cryptographic Parameters` otherwise); a `Tag Length` on a non-AEAD mode fails with
+  `Unsupported Cryptographic Parameters`.
 - Unsupported block cipher modes and padding methods fail with `Unsupported Cryptographic Parameters`.
 
 A key in the wrong state fails with `Wrong Key Lifecycle State`, a usable object of the wrong type with

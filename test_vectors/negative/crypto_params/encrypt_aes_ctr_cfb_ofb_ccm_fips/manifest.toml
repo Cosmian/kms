@@ -1,0 +1,67 @@
+name = "Negative: AES-CTR, AES-CFB, AES-OFB and AES-CCM Encrypt and Decrypt in the FIPS build"
+description = "The four modes are non-FIPS only: in a FIPS build each Encrypt and Decrypt fails with Unsupported_Cryptographic_Parameters"
+fips_only = true
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt_ctr.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "AES is not supported with mode: CTR"
+
+[[steps]]
+operation = "Encrypt"
+request = "step3_encrypt_cfb.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "AES is not supported with mode: CFB"
+
+[[steps]]
+operation = "Encrypt"
+request = "step4_encrypt_ofb.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "AES is not supported with mode: OFB"
+
+[[steps]]
+operation = "Encrypt"
+request = "step5_encrypt_ccm.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "AES is not supported with mode: CCM"
+
+[[steps]]
+operation = "Decrypt"
+request = "step6_decrypt_ctr.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "AES is not supported with mode: CTR"
+
+[[steps]]
+operation = "Decrypt"
+request = "step7_decrypt_cfb.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "AES is not supported with mode: CFB"
+
+[[steps]]
+operation = "Decrypt"
+request = "step8_decrypt_ofb.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "AES is not supported with mode: OFB"
+
+[[steps]]
+operation = "Decrypt"
+request = "step9_decrypt_ccm.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "AES is not supported with mode: CCM"

@@ -433,6 +433,8 @@ replays the steps sequentially.
 | Negative / Protocol | `negative/create_split_key_threshold_too_low` | A CreateSplitKey request with split_key_threshold = 1 must be rejected by the server. | 3 |
 | Negative / CryptoParams | `negative/crypto_params/create_chacha20_fips` | A FIPS build refuses to create ChaCha20-Poly1305 and pure ChaCha20 symmetric keys (not FIPS-approved) instead of creating keys that could never be used | 2 |
 | Negative / CryptoParams | `negative/crypto_params/decrypt_wrong_mode` | Tests that decryption fails when using CBC mode to decrypt data that was encrypted with GCM | 3 |
+| Negative / CryptoParams | `negative/crypto_params/encrypt_aes_ccm_invalid_parameters` | AES-CCM only takes a 96-bit nonce and a 128-bit tag, AES-CTR only a 16-byte initial counter block and no tag: Tag Length 12 on CCM, a 13-byte CCM nonce, a 12-byte CTR IV and a Tag Length on CTR are refused | 5 |
+| Negative / CryptoParams | `negative/crypto_params/encrypt_aes_ctr_cfb_ofb_ccm_fips` | The four modes are non-FIPS only: in a FIPS build each Encrypt and Decrypt fails with Unsupported_Cryptographic_Parameters | 9 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_chacha20_with_aes_key` | Encrypt and Decrypt naming pure ChaCha20 in their CryptographicParameters are refused on an AES-256 key: pure ChaCha20 runs only under a ChaCha20 key (key-usage separation, and the IV Length lock only covers ChaCha20 keys) | 3 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_chacha20_with_gcm_mode` | Documents that ChaCha20Poly1305 key with BlockCipherMode GCM succeeds — server routes to AES-256-GCM since GCM mode overrides the key's algorithm | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_caller_iv_fips` | A FIPS build generates every AES-GCM IV inside the FIPS module (SP 800-38D 9.1, FIPS 140-3 IG C.H) and refuses an IV supplied by the caller | 2 |
@@ -445,6 +447,7 @@ replays the steps sequentially.
 | Negative / CryptoParams | `negative/crypto_params/mac_unsupported_algo` | Tests that MAC computation fails when using an unsupported hashing algorithm (MD5) | 2 |
 | Negative / CryptoParams | `negative/crypto_params/sign_invalid_hash` | Tests that RSA-PSS signing with MD5 is refused with Unsupported_Cryptographic_Parameters instead of silently signing with SHA-256 | 2 |
 | Negative / CryptoParams | `negative/crypto_params/sign_rsa_with_ecdsa_algo` | Tests that signing an RSA key with ECDSA digital signature algorithm fails | 2 |
+| Negative / Decrypt | `negative/decrypt/decrypt_aes_ccm_tampered_tag` | Decrypting the AES-256-CCM KAT (Wycheproof tcId 168) with the last tag bit flipped fails with Cryptographic_Failure; a 12-byte tag fails with Invalid_Field (only 128-bit CCM tags are accepted) | 3 |
 | Negative / Decrypt | `negative/decrypt/decrypt_corrupted_ciphertext` | Tests that AES-GCM decryption fails when ciphertext and tag are fabricated | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_empty_tag_gcm` | Tests that AES-GCM decryption fails when AuthenticatedEncryptionTag is missing | 3 |
 | Negative / Decrypt | `negative/decrypt/decrypt_hsm_bound_key` | Tests that a key marked hsm-bound and wrapped under an HSM key is never unwrapped by the KMS: Decrypt is refused (it can only be unwrapped inside an HSM) | 2 |
@@ -468,9 +471,10 @@ replays the steps sequentially.
 | Negative / Protocol | `negative/empty_request` | Tests that the server handles an empty JSON body gracefully | 1 |
 | Negative / Encrypt | `negative/encrypt/bad_cryptographic_parameters` | Tests that Encrypt expects Bad_Cryptographic_Parameters | 3 |
 | Negative / Encrypt | `negative/encrypt/incompatible_cryptographic_usage_mask` | Tests that Encrypt expects Incompatible_Cryptographic_Usage_Mask | 3 |
-| Negative / Encrypt | `negative/encrypt/invalid_field` | Tests that Encrypt rejects an unsupported field value (OFB mode) with Unsupported_Cryptographic_Parameters, listed in the KMIP 2.1 Encrypt error table | 3 |
+| Negative / Encrypt | `negative/encrypt/invalid_field` | Tests that Encrypt rejects an unsupported field value (PCBC mode) with Unsupported_Cryptographic_Parameters, listed in the KMIP 2.1 Encrypt error table | 3 |
 | Negative / Encrypt | `negative/encrypt/invalid_message` | Tests that Encrypt expects Invalid_Message | 1 |
 | Negative / Encrypt | `negative/encrypt/invalid_object_type` | Tests that Encrypt expects Invalid_Object_Type | 3 |
+| Negative / Encrypt | `negative/encrypt/multi_part_aes_ctr_not_supported` | AES-CTR is single-part only: an Encrypt with Init Indicator fails with Feature_Not_Supported | 2 |
 | Negative / Encrypt | `negative/encrypt/unsupported_cryptographic_parameters` | Tests that Encrypt expects Unsupported_Cryptographic_Parameters | 3 |
 | Negative / Encrypt | `negative/encrypt/wrong_key_lifecycle_state` | Tests that Encrypt expects Wrong_Key_Lifecycle_State | 2 |
 | Negative / Protocol | `negative/encrypt_rsa_with_aes_params` | KMIP 2.1 §6.1.17: RSA Encrypt with CryptographicAlgorithm AES is Unsupported_Cryptographic_Parameters, not General_Failure (#1686, KMIPKit item 18) | 2 |
@@ -599,8 +603,10 @@ replays the steps sequentially.
 | Negative / Validate | `negative/validate/item_not_found` | Tests that Validate expects Object_Not_Found | 1 |
 | Negative / Protocol | `negative/wrong_key_type_encrypt` | Tests that encrypt fails when using a private key (wrong key type for encryption) | 2 |
 | **non-FIPS CryptographicParameters** | | | |
+| non-FIPS | `non-fips/aes128_ctr_server_generated_iv` | Creates an AES-128 key, encrypts 45 bytes (not a block multiple) with AES-CTR and no IV: the server returns a 16-byte initial counter block; decrypting with it returns the plaintext | 3 |
 | non-FIPS / GCM-SIV | `non-fips/aes128_gcm_siv_with_aad` | Creates an AES-128 key, encrypts with additional authenticated data (AAD) using AES-GCM-SIV (server-generated nonce), then decrypts with the same AAD and verifies the plaintext | 3 |
 | non-FIPS / GCM-SIV | `non-fips/aes128_gcm_siv_with_explicit_nonce` | Creates an AES-128 key, encrypts with a client-provided 12-byte nonce using AES-GCM-SIV, then decrypts and verifies the plaintext | 3 |
+| non-FIPS | `non-fips/aes256_ccm_server_generated_nonce` | Creates an AES-256 key, encrypts with AAD and no IV using AES-CCM: the server returns a 12-byte nonce and a 16-byte tag; decrypting with them and the AAD returns the plaintext | 3 |
 | non-FIPS / GCM-SIV | `non-fips/aes256_gcm_siv_with_aad` | Creates an AES-256 key, encrypts with additional authenticated data (AAD) using AES-GCM-SIV (server-generated nonce), then decrypts with the same AAD and verifies the plaintext | 3 |
 | non-FIPS / GCM-SIV | `non-fips/aes256_gcm_siv_with_explicit_nonce` | Creates an AES-256 key, encrypts with a client-provided 12-byte nonce using AES-GCM-SIV, then decrypts and verifies the plaintext | 3 |
 | non-FIPS / ChaCha20 | `non-fips/chacha20_12_byte_nonce` | Imports the RFC 8439 §2.4.2 key pinned to IV Length 96, encrypts 64 zero bytes then the RFC plaintext with nonce 000000000000004a00000000 (block 1 onward equals the RFC ciphertext) and decrypts it; then encrypts and decrypts with a 12-byte non-zero-prefix nonce on an unpinned ChaCha20 key | 6 |
@@ -726,10 +732,14 @@ MAC, or derived-key values.
 | Symmetric | `kat/symmetric/aes192_gcm` | SP 800-38D TC7 | Import, Encrypt, Decrypt | `Data`, `AuthenticatedEncryptionTag` |
 | Symmetric | `kat/symmetric/aes192_gcm_decrypt` | SP 800-38D TC7 | Import, Decrypt | `Data` |
 | Symmetric | `kat/symmetric/aes256_cbc` | SP 800-38A | Import, Encrypt, Decrypt | `Data` |
+| Symmetric | `kat/symmetric/aes256_ccm` |  | Import, Encrypt, Decrypt | `Data`, `AuthenticatedEncryptionTag` |
+| Symmetric | `kat/symmetric/aes256_cfb128` |  | Import, Encrypt, Decrypt | `Data` |
+| Symmetric | `kat/symmetric/aes256_ctr` |  | Import, Encrypt, Decrypt | `Data` |
 | Symmetric | `kat/symmetric/aes256_ecb` | SP 800-38A | Import, Encrypt, Decrypt | `Data` |
 | Symmetric | `kat/symmetric/aes256_gcm` | SP 800-38D TC7 | Import, Encrypt, Decrypt | `Data`, `AuthenticatedEncryptionTag` |
 | Symmetric | `kat/symmetric/aes256_gcm_decrypt` | SP 800-38D TC7 | Import, Decrypt | `Data` |
 | Symmetric (non-FIPS) | `kat/symmetric/aes256_gcm_siv` | RFC 8452 §C.1 | Import, Encrypt, Decrypt | `Data`, `AuthenticatedEncryptionTag` |
+| Symmetric | `kat/symmetric/aes256_ofb` |  | Import, Encrypt, Decrypt | `Data` |
 | Symmetric (non-FIPS) | `kat/symmetric/aes256_xts` | IEEE 1619-2007 | Import, Encrypt, Decrypt | `Data` |
 | Symmetric (non-FIPS) | `kat/symmetric/chacha20_poly1305` | RFC 8439 §2.8 | Import, Encrypt, Decrypt | `Data`, `AuthenticatedEncryptionTag` |
 | Symmetric (non-FIPS) | `kat/symmetric/chacha20_pure` | RFC 7539 §2.1 | Import, Encrypt, Decrypt | `Data` |

@@ -48,6 +48,10 @@ The supported encryption algorithms are:
 | AES GCM           | Symmetric authenticated encryption with additional data | NIST FIPS 197       | The NIST standardized symmetric encryption in [FIPS 197](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.197-upd1.pdf). |
 | AES XTS           | Symmetric, not authenticated                            | NIST SP 800-38E     | Used in disk encryption. Requires 2 keys (e.g. a double-sized key)                                                       |
 | AES GCM-SIV       | Symmetric, authenticated, synthetic IV                  | No                  | Used for deterministic encryption and encryption of very large data sets.                                                |
+| AES CCM           | Symmetric authenticated encryption with additional data | No (non-FIPS build only; NIST SP 800-38C) | Counter with CBC-MAC, 96-bit nonce and 128-bit tag. See [AES CCM](#aes-ccm).                      |
+| AES CTR           | Symmetric, not authenticated                            | No (non-FIPS build only; NIST SP 800-38A) | Counter mode. See [AES CTR, CFB and OFB](#aes-ctr-cfb-and-ofb).                                   |
+| AES CFB           | Symmetric, not authenticated                            | No (non-FIPS build only; NIST SP 800-38A) | Cipher feedback mode, 128-bit segments (CFB-128). See [AES CTR, CFB and OFB](#aes-ctr-cfb-and-ofb). |
+| AES OFB           | Symmetric, not authenticated                            | No (non-FIPS build only; NIST SP 800-38A) | Output feedback mode. See [AES CTR, CFB and OFB](#aes-ctr-cfb-and-ofb).                           |
 | FPE FF1           | Symmetric, format-preserving encryption                 | No                  | NIST SP 800-38G FF1 format-preserving encryption for text, integers, and floating-point values through KMIP Encrypt/Decrypt. |
 | ChaCha20-Poly1305 | Symmetric authenticated encryption with additional data | No                  | A popular symmetric encryption algorithm standardized in [RFC-8439](https://www.rfc-editor.org/info/rfc8439/)              |
 | ChaCha20          | Symmetric stream cipher, not authenticated              | No                  | The ChaCha20 stream cipher of [RFC-8439](https://www.rfc-editor.org/info/rfc8439/), with an 8-byte or 12-byte nonce.      |
@@ -71,6 +75,46 @@ AES is described in  [NIST FIPS 197](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST
 Eviden KMS it is used as a data encryption mechanism (DEM) with the Galois Counter Mode of
 operation ([GCM](https://csrc.nist.gov/pubs/sp/800/38/d/final)) with a 96 bits nonce, a 128 bits tag
 with and key sizes of 128, 192 or 256 bits.
+
+### AES CTR, CFB and OFB
+
+Non-FIPS builds only. The KMIP `Encrypt` and `Decrypt` operations accept the `Block Cipher Mode`
+values `CTR` (`0x00000006`), `CFB` (`0x00000004`) and `OFB` (`0x00000005`) of KMIP 2.1 §11.6 with an
+AES key of 128, 192 or 256 bits. The modes are those of
+[NIST SP 800-38A](https://csrc.nist.gov/pubs/sp/800/38/a/final):
+
+- **CTR**: the 16-byte `IV/Counter/Nonce` is the whole initial counter block, incremented over its
+  128 bits (SP 800-38A §B.1). `Counter Length`, `Initial Counter Value`, `Fixed Field Length` and
+  `Invocation Field Length` are not supported.
+- **CFB**: CFB-128 (the segment size is the AES block size); CFB-1 and CFB-8 have no KMIP value.
+- **OFB**: a 16-byte IV.
+
+When the request carries no IV, the server draws a random 16-byte IV and returns it in
+`IV/Counter/Nonce`. The ciphertext has the length of the plaintext: there is no padding, and the
+`Padding Method` and any additional authenticated data are ignored. The modes are single-part only:
+an `Init Indicator` fails with `Feature Not Supported`.
+
+These modes provide confidentiality only. A ciphertext can be modified without detection, and
+reusing an IV under the same key exposes the plaintext (CTR, OFB). CFB also needs an unpredictable
+IV (SP 800-38A Appendix C): let the server generate it. Prefer AES-GCM unless a protocol requires
+one of them.
+
+In CTR and OFB, encryption and decryption are the same operation: a user allowed to `Encrypt` with a
+key can decrypt CTR and OFB ciphertexts made with it.
+
+The request, not the key, chooses the mode: a user allowed to `Encrypt` with a key can use it in any
+mode. Dedicate a key to one mode (SP 800-38C §5.1 requires it for CCM) and restrict the modes with
+the `block_cipher_modes` allowlist of the [KMIP algorithm policy](kmip_policy.md).
+
+### AES CCM
+
+Non-FIPS builds only. `Block Cipher Mode` `CCM` (`0x00000008`) is the counter with CBC-MAC mode of
+[NIST SP 800-38C](https://csrc.nist.gov/pubs/sp/800/38/c/upd1/final), with an AES key of 128, 192 or
+256 bits, a 12-byte (96-bit) nonce and a 16-byte (128-bit) tag. A supplied nonce of another length
+fails with `Invalid Field`; a `Tag Length` other than 16 fails with `Bad Cryptographic Parameters`.
+A 12-byte nonce leaves a 3-byte length field, so one message holds at most 2^24 − 1 bytes (SP 800-38C §A.1);
+a longer message fails with `Cryptographic Failure`. CCM needs the message length before it starts,
+so it is single-part only.
 
 ### FPE FF1
 
@@ -508,6 +552,14 @@ NIST FIPS 202 (SHA-3 family):
     - Recommended curves for specific usage (ECDH, ECDSA, EdDSA, ...) and associated security
       strength. Describes each
       curves parameters in details.
+
+- NIST.SP.800-38A, Recommendation for Block Cipher Modes of Operation: Methods and Techniques,
+  *December 2001*
+    - Description of the CTR, CFB and OFB modes (non-FIPS builds).
+
+- NIST.SP.800-38C, Recommendation for Block Cipher Modes of Operation: the CCM Mode for
+  Authentication and Confidentiality, *May 2004, updated July 20, 2007*
+    - Description of the CCM mode (non-FIPS builds).
 
 - NIST.SP.800-38F, Recommendation for Block Cipher Modes of Operation: Methods for Key Wrapping,
   *December 2012*
