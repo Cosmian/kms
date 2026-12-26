@@ -89,13 +89,44 @@ and ignores values supplied in the request. Import keeps supplied values (§6.1.
 only the missing ones; the CA certificates of an imported PKCS#12 always take theirs from
 themselves.
 
-If no signer is provided, the certificate will be self-signed.
-A CSR is always signed by an existing issuer: the request is rejected if it carries no issuer link.
+If no signer is provided, a public key, key pair or certificate is self-signed.
+A CSR cannot be self-signed by the server: it is signed by the issuer named in the request, or by
+the server default CA described below.
 
 When re-certifying a certificate, if no certificate unique identifier is provided,
 the original certificate id will be used and the original certificate will
 be replaced by the new one. In all other cases, a random certificate id
 will be generated.
+
+### Default issuer for certificate requests
+
+KMIP 2.1 §6.1.6 does not require a Certify request to name its issuer. When a request carries a
+PKCS#10 CSR and its Attributes hold neither a `CertificateLink` nor a `PrivateKeyLink`, the server
+signs it with the CA certificate named by `certify_default_ca_uid`:
+
+```toml
+[kmip]
+certify_default_ca_uid = "default-ca"
+```
+
+The same setting is available as `--kmip-certify-default-ca-uid` and
+`KMS_KMIP_CERTIFY_DEFAULT_CA_UID`. The value is the unique identifier of a certificate; its private
+key is found from the certificate links, as for an explicit `CertificateLink`. The CA may be created
+after the server starts. An empty value, or a value with leading or trailing whitespace, is refused
+at startup.
+
+The default CA goes through the same checks as an explicit `CertificateLink` to it:
+
+- the requester needs the `certify` right on the CA certificate and on its private key. Grant it
+  per user, or to the wildcard user `*` to let every user get certificates from it:
+  `ckms access-rights grant '*' -i <certificate id> certify` and the same for the private key id.
+  Without it, the request fails with `Object_Not_Found`, whether or not the CA exists;
+- the CA private key must be Active (KMIP 2.1 §4.57);
+- the KMIP algorithm policy and the `[issuer_profiles]` issuance profile bound to the CA apply.
+
+An explicit issuer link in the request always wins over the default. Without the setting, a CSR
+without issuer link is refused with `Feature_Not_Supported`. Public keys, key pairs and certificates
+certified without issuer are still self-signed, whether or not the setting is present.
 
 ## Post-quantum (PQC) certificates
 

@@ -809,6 +809,17 @@ Options:
           [default: true]
           [possible values: true, false]
 
+      --kmip-certify-default-ca-uid <CERTIFY_DEFAULT_CA_UID>
+          UID of the CA certificate that signs a PKCS#10 request sent to Certify without issuer
+          (no `CertificateLink` and no `PrivateKeyLink` in the request Attributes, KMIP 2.1 §6.1.6).
+          The requester needs the `certify` right on this certificate and on its private key,
+          as with an explicit issuer link: grant it to `*` to let every user use it.
+          The Active key state, the KMIP algorithm policy and `[issuer_profiles]` still apply.
+          Unset (default): such a request is refused. Public keys, key pairs and certificates
+          certified without issuer are self-signed either way.
+
+          [env: KMS_KMIP_CERTIFY_DEFAULT_CA_UID=]
+
       --auto-rotation-check-interval-secs <AUTO_ROTATION_CHECK_INTERVAL_SECS>
           Interval in seconds between background auto-rotation checks.
           Set to 0 (default) to disable the auto-rotation background task.
