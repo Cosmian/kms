@@ -292,7 +292,7 @@ The OpenBao CLI integration test runs in CI with both FIPS and non-FIPS builds. 
 | Secret lifetime | URIs are resolved **once at startup**, and again by each HSM configuration reload. Resolved values live only in process memory. |
 | Backend credentials | Always inject via environment variables, never in the TOML file. |
 | Network security | Use TLS for all backend communication. For Vault and Eviden KMS, ensure `VAULT_ADDR` uses `https://` in production. |
-| Rotation | Restart the KMS to pick up rotated secrets. There is no hot-reload. |
+| Rotation | Restart the KMS to pick up rotated secrets. Only the HSM settings (PINs included) are resolved again without a restart, by an [HSM configuration reload](../hsm_support/hsm_config_reload.md). |
 
 !!! warning "Do not mix backends"
     Only one `--backend` can be active at a time. All `secret://` URIs

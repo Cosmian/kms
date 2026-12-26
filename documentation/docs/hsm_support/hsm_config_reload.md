@@ -99,7 +99,7 @@ The PKCS#11 libraries are never unloaded (no `C_Finalize`). A removed HSM instan
 After a reload, `GET /hsm/status`, the **HSM Status** page and `/health` show the configuration in force.
 
 !!! warning "Check the result of every reload"
-    Misspelled keys are not detected. A misspelled top-level HSM key (for example `hsm_password` or `hsm_slots`) is ignored, so the reload applies a configuration without that slot or instance. With more `hsm_slot` entries than `hsm_password` entries, the extra slots are dropped. After each reload, check `removed` and `changed` in the answer (or the log line and audit event for `SIGHUP`), or `GET /hsm/status`.
+    Misspelled keys are not detected. A misspelled top-level HSM key (for example `hsm_passwords` or `hsm_slots`) is ignored, so the reload applies a configuration without that slot or instance. With more `hsm_slot` entries than `hsm_password` entries, the extra slots are dropped. After each reload, check `removed` and `changed` in the answer (or the log line and audit event for `SIGHUP`), or `GET /hsm/status`.
 
 ## Rotating a PIN
 
