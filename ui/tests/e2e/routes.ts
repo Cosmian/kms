@@ -80,6 +80,8 @@ const PQC_KEY_ROUTES: Route[] = [
     { name: "enable", path: "/ui/pqc/keys/enable" },
     { name: "revoke", path: "/ui/pqc/keys/revoke" },
     { name: "destroy", path: "/ui/pqc/keys/destroy" },
+    { name: "encrypt", path: "/ui/pqc/encrypt" },
+    { name: "decrypt", path: "/ui/pqc/decrypt" },
     { name: "encapsulate", path: "/ui/pqc/encapsulate" },
     { name: "decapsulate", path: "/ui/pqc/decapsulate" },
     { name: "sign", path: "/ui/pqc/sign" },

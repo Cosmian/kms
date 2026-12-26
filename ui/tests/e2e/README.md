@@ -508,7 +508,7 @@ graph LR
 
 ## Post-Quantum Cryptography (PQC)
 
-_Skipped in FIPS mode._
+_Runs in FIPS mode; only the ConfigurableKEM test of `pqc-encaps-sign` is skipped (table above)._
 
 ### pqc-key-flow
 
@@ -518,11 +518,31 @@ graph LR
     B --> C[Export private key JSON-TTLV]
     C --> D[Revoke ML-KEM-768 key]
     D --> E[Destroy]
-    A --> F[Navigate import/encap/decap/sign/verify pages]
+    A --> F[Navigate import/encrypt/decrypt/encap/decap/sign/verify pages]
 ```
 
 Covers ML-KEM-512, ML-KEM-768 and ML-DSA-65 key-pair creation, export, revoke,
 destroy, and navigation to all PQC operation pages.
+
+### pqc-encrypt
+
+```mermaid
+graph LR
+    A[Create ML-KEM-768 or X25519MLKEM768 pair] --> B[PQC Encrypt file]
+    B --> C[PQC Decrypt .enc]
+    C --> D{Plaintext matches?}
+    B --> E[Decrypt with another private key]
+    E --> F[Error]
+```
+
+Covers the KEM-DEM pages, the Web UI side of `ckms pqc encrypt` / `ckms pqc decrypt`:
+
+- ML-KEM-768 and X25519MLKEM768 encrypt → decrypt roundtrip (downloaded `.enc` starts with format version `0x01`)
+- Decrypt with another key pair's private key → `wrong private key or altered data`
+- Encrypt without key ID → `Missing key identifier`
+- Decrypt of a file that is not a KEM-DEM file → error
+
+Byte compatibility with `ckms` is pinned by the shared vectors of `tests/unit/kem-dem.test.ts`.
 
 ### pqc-encaps-sign
 

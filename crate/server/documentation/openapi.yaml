@@ -2355,8 +2355,8 @@ paths:
         Submit KMIP operations using the binary TTLV wire format (bytes).
         Used by native KMIP clients (PyKMIP, etc.). Prefers `/kmip/2_1` for REST clients.
         A JSON TTLV `RequestMessage` (`application/json`) gets a JSON TTLV `ResponseMessage`.
-        With the server option `[kmip] json_spec_names = true` (off by default), its
-        tags and enumerations use the KMIP Profiles 2.1 §5.5.1.1 normalized names
+        By default (server option `[kmip] json_spec_names`; set it to `false` to keep the
+        server names), its tags and enumerations use the KMIP Profiles 2.1 §5.5.1.1 normalized names
         (`PKCS_12FriendlyName`, `PKCS1V1_5`), and
         extension values (0x80000000-0x8FFFFFFF) the hex form (`0x80000001`).
       operationId: kmipTtlv

@@ -1683,4 +1683,40 @@ mod tests {
         );
         load("hsm_transport_key = [\"a\", \"b\"]\n").expect_err("a list is not a single UID");
     }
+
+    /// `json_spec_names` is on by default (#1687): `false` turns it off from the command line,
+    /// and the bare flag accepted by 5.32 still means `true`. `KMS_KMIP_JSON_SPEC_NAMES` goes
+    /// through the same value parser; it is not set here because tests outside `ENV_MUTEX` also
+    /// parse the environment.
+    #[test]
+    fn kmip_json_spec_names_command_line() {
+        with_clean_env(|| {
+            let parse = |args: &[&str]| {
+                ClapConfig::load_from_args(args.iter().copied())
+                    .expect("load from args")
+                    .kmip_policy
+                    .json_spec_names
+            };
+            assert!(parse(&["kms"]));
+            assert!(parse(&["kms", "--kmip-json-spec-names"]));
+            assert!(parse(&["kms", "--kmip-json-spec-names", "--port", "1"]));
+            assert!(parse(&["kms", "--kmip-json-spec-names", "true"]));
+            assert!(!parse(&["kms", "--kmip-json-spec-names", "false"]));
+            assert!(!parse(&["kms", "--kmip-json-spec-names=false"]));
+            for invalid in ["maybe", "False", ""] {
+                let error = <ClapConfig as clap::Parser>::try_parse_from([
+                    "kms",
+                    "--kmip-json-spec-names",
+                    invalid,
+                ])
+                .map(|_| ())
+                .expect_err(invalid);
+                assert_eq!(
+                    error.kind(),
+                    clap::error::ErrorKind::InvalidValue,
+                    "{invalid}"
+                );
+            }
+        });
+    }
 }

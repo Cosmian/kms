@@ -220,11 +220,8 @@ pub(crate) async fn build_and_sign_certificate(
     };
     let certificate_attributes = openssl_x509_to_certificate_attributes(&x509);
 
-    // Process the tags
+    // Process the tags (`certify_for_owner` validated the requested user tags)
     let mut tags = attributes.remove_tags(vendor_id).unwrap_or_default();
-    if !tags.is_empty() {
-        Attributes::check_user_tags(&tags)?;
-    }
     // add subject tags from the authoritative DB tag index if any
     tags.extend(subject.tags());
     // add the certificate "system" tag
@@ -260,6 +257,8 @@ pub(crate) async fn build_and_sign_certificate(
     // compute the first rotation deadline via `initial_date + interval`
     // without requiring a prior `rotate_date` (which is only set after the first rotation).
     attributes.initial_date = Some(creation_time()?);
+    // The tag copy in the stored attributes mirrors the tags written to the index.
+    attributes.set_tags(vendor_id, &tags)?;
 
     Ok((
         openssl_certificate_to_kmip(&x509).map_err(KmsError::from)?,

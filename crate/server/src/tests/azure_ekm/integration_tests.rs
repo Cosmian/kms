@@ -1140,6 +1140,16 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
             .await?
             .contains(AZURE_EKM_SYSTEM_TAG)
     );
+    assert!(
+        kms.database
+            .retrieve_object_uncached(aes_keyset)
+            .await?
+            .expect("the keyset is stored")
+            .attributes()
+            .get_tags(VENDOR_ID_COSMIAN)
+            .contains(AZURE_EKM_SYSTEM_TAG),
+        "the tag copy in the stored attributes follows the index"
+    );
     let mhsm = "contoso.managedhsmclient.azure.net";
     kms.grant_access(
         &Access {

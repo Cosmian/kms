@@ -10,7 +10,7 @@
 
 Read these before deploying: they describe what the current provider stack supports.
 
-- **RSA PKCS#1 v1.5 signatures only.** `libcosmian_pkcs11` does not advertise RSA-PSS mechanisms ([#1584](https://github.com/Cosmian/kms/issues/1584)), so strongSwan authenticates with `RSA_EMSA_PKCS1_SHA2_256`. Use RSA keys; do not require `rsa/pss-*` in `auth`.
+- **RSA PKCS#1 v1.5 signatures tested.** strongSwan authenticates with `RSA_EMSA_PKCS1_SHA2_256`. `rsa/pss-*` in `auth` is not covered by the test; use RSA keys.
 - **One process per daemon.** `libcosmian_pkcs11` does not survive `fork()`: in a forked process the first PKCS#11 call hangs ([#1583](https://github.com/Cosmian/kms/issues/1583)). Run `charon-systemd` (it never forks; this is the daemon of the `strongswan-swanctl` stack) and not the `charon` daemon of `ipsec start` that daemonizes. The `pkcs11` plugin loads the module once, in that process.
 - **The KMS must be reachable whenever an IKE SA is created or rekeyed.** Each IKE_AUTH exchange (a new IKE SA, a re-authentication) signs; the KMS is not involved in ESP traffic, so an established SA keeps carrying it while the KMS is down.
 

@@ -6,7 +6,7 @@
  *   • export  (private key, json-ttlv download)
  *   • revoke  (private key)
  *   • destroy (private key, after revocation)
- *   • navigate: import, encapsulate, decapsulate, sign, verify pages
+ *   • navigate: import, encrypt, decrypt, encapsulate, decapsulate, sign, verify pages
  */
 import { expect, test } from "@playwright/test";
 import {
@@ -65,6 +65,16 @@ test.describe("PQC key pair", () => {
 
     test("navigate to pqc import page", async ({ page }) => {
         await gotoAndWait(page, "/ui/pqc/keys/import");
+        await expect(page.locator('[data-testid="submit-btn"]')).toBeVisible({ timeout: UI_READY_TIMEOUT });
+    });
+
+    test("navigate to pqc encrypt page", async ({ page }) => {
+        await gotoAndWait(page, "/ui/pqc/encrypt");
+        await expect(page.locator('[data-testid="submit-btn"]')).toBeVisible({ timeout: UI_READY_TIMEOUT });
+    });
+
+    test("navigate to pqc decrypt page", async ({ page }) => {
+        await gotoAndWait(page, "/ui/pqc/decrypt");
         await expect(page.locator('[data-testid="submit-btn"]')).toBeVisible({ timeout: UI_READY_TIMEOUT });
     });
 

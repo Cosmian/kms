@@ -228,6 +228,13 @@ async fn disabled_key_is_refused_by_every_operation_and_works_again_after_enable
         .await?
         .expect("key exists");
     assert!(stored.is_disabled());
+    assert!(
+        stored
+            .attributes()
+            .get_tags(VENDOR_ID_COSMIAN)
+            .contains(SYSTEM_TAG_DISABLED),
+        "the tag copy in the stored attributes follows the index"
+    );
 
     // ── enable ───────────────────────────────────────────────────────────────
     set_disabled(&kms, &key, false, OWNER).await?;

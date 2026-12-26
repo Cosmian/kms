@@ -1,8 +1,16 @@
+use std::sync::OnceLock;
+
+use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kmip::kmip_2_1::{
+    kmip_attributes::Attributes, kmip_types::LinkType,
+};
 use cosmian_logger::error;
 use cosmian_pkcs11_module::{
     ModuleError, ModuleResult,
     profiling::{self, SignPhase},
-    traits::{KeyAlgorithm, KeyProtection, PrivateKey, SearchOptions, SignatureAlgorithm, backend},
+    traits::{
+        KeyAlgorithm, KeyProtection, PrivateKey, SearchOptions, SignatureAlgorithm, backend,
+        ec_point_from_pkcs8,
+    },
 };
 use openssl::pkey::PKey;
 use zeroize::Zeroizing;
@@ -21,6 +29,10 @@ pub(crate) struct Pkcs11PrivateKey {
     /// DER bytes of the private key — lazy-loaded on first use.
     der_bytes: LazyKeyMaterial,
     protection: KeyProtection,
+    /// KMS id of the matching public key (KMIP `PublicKeyLink`), the source of `ec_point`.
+    public_key_link: Option<String>,
+    /// Public data, fetched once: no zeroization needed.
+    ec_point: OnceLock<Vec<u8>>,
 }
 
 impl Pkcs11PrivateKey {
@@ -29,6 +41,7 @@ impl Pkcs11PrivateKey {
         algorithm: KeyAlgorithm,
         key_size: usize,
         protection: KeyProtection,
+        public_key_link: Option<String>,
     ) -> Self {
         Self {
             remote_id,
@@ -36,6 +49,8 @@ impl Pkcs11PrivateKey {
             algorithm,
             key_size,
             protection,
+            public_key_link,
+            ec_point: OnceLock::new(),
         }
     }
 
@@ -60,8 +75,17 @@ impl Pkcs11PrivateKey {
             key_size,
             der_bytes,
             protection: key_protection_from_attributes(&kms_object.attributes),
+            public_key_link: public_key_link(&kms_object.attributes),
+            ec_point: OnceLock::new(),
         })
     }
+}
+
+/// The KMS id of the public key linked to a private key, if any.
+pub(crate) fn public_key_link(attributes: &Attributes) -> Option<String> {
+    attributes
+        .get_link(LinkType::PublicKeyLink)
+        .map(|id| id.to_string())
 }
 
 impl PrivateKey for Pkcs11PrivateKey {
@@ -113,5 +137,30 @@ impl PrivateKey for Pkcs11PrivateKey {
                 ModuleError::Cryptography("Failed to parse RSA private key".to_owned())
             })?;
         Ok(rsa_key.e().to_vec())
+    }
+
+    /// Taken from the linked public key, so that no private key material leaves the KMS (and
+    /// sensitive keys work); derived from the private key only when no public key is linked.
+    fn ec_point(&self) -> ModuleResult<Vec<u8>> {
+        if let Some(point) = self.ec_point.get() {
+            return Ok(point.clone());
+        }
+        let point = match &self.public_key_link {
+            Some(public_key_id) => {
+                let public_key =
+                    backend()?.find_public_key(SearchOptions::Id(public_key_id.clone()))?;
+                if public_key.algorithm() != self.algorithm {
+                    return Err(ModuleError::Cryptography(format!(
+                        "public key {public_key_id} is {:?}, private key {} is {:?}",
+                        public_key.algorithm(),
+                        self.remote_id,
+                        self.algorithm
+                    )));
+                }
+                public_key.ec_point()?
+            }
+            None => ec_point_from_pkcs8(&self.pkcs8_der_bytes()?, self.algorithm)?,
+        };
+        Ok(self.ec_point.get_or_init(|| point).clone())
     }
 }

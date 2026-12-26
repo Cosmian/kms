@@ -1180,6 +1180,21 @@ fn signature_algorithm_to_kmip_params(
             };
             (Some(cp), None, Some(data.to_vec()))
         }
+        SignatureAlgorithm::EcdsaHashed { digest } => {
+            // CKM_ECDSA_SHA{256,384,512} take the message: the KMS hashes it.
+            let digital_signature_algorithm = match digest {
+                DigestType::Sha1 => DigitalSignatureAlgorithm::ECDSAWithSHA1,
+                DigestType::Sha224 => DigitalSignatureAlgorithm::ECDSAWithSHA224,
+                DigestType::Sha256 => DigitalSignatureAlgorithm::ECDSAWithSHA256,
+                DigestType::Sha384 => DigitalSignatureAlgorithm::ECDSAWithSHA384,
+                DigestType::Sha512 => DigitalSignatureAlgorithm::ECDSAWithSHA512,
+            };
+            let cp = CryptographicParameters {
+                digital_signature_algorithm: Some(digital_signature_algorithm),
+                ..Default::default()
+            };
+            (Some(cp), Some(data.to_vec()), None)
+        }
         SignatureAlgorithm::EdDsa => {
             // CKM_EDDSA: raw message, Ed25519/Ed448 handles hashing internally
             (None, Some(data.to_vec()), None)
@@ -1241,14 +1256,20 @@ fn signature_algorithm_to_kmip_params(
             digest,
             mask_generation_function,
             salt_length,
+        }
+        | SignatureAlgorithm::RsaPssHashed {
+            digest,
+            mask_generation_function,
+            salt_length,
         } => {
-            // CKM_RSA_PKCS_PSS is a "bare" PSS mechanism (PKCS#11 v3.1 §6.4.7): per the
+            // CKM_RSA_PKCS_PSS is a "bare" PSS mechanism (PKCS#11 v3.1 §6.1.10): per the
             // spec, it "operate[s] only on the part of PKCS #1 that involves block
             // formatting and RSA, given a hash value; it does not compute a hash value
             // on the message to be signed." The caller (e.g. `pkcs11-tool --sign
             // --mechanism RSA-PKCS-PSS`) therefore always provides a pre-computed
             // digest, not the raw message — send it as `digested_data` (like CKM_ECDSA)
             // so the server does not hash it a second time.
+            // CKM_SHA{256,384,512}_RSA_PKCS_PSS (§6.1.17) take the message: send it as `data`.
             let hashing_algorithm = Some(digest_type_to_hashing_algorithm(digest));
             let mask_generator_hashing_algorithm =
                 Some(digest_type_to_hashing_algorithm(mask_generation_function));
@@ -1260,7 +1281,11 @@ fn signature_algorithm_to_kmip_params(
                 salt_length: Some(i32::try_from(*salt_length)?),
                 ..Default::default()
             };
-            (Some(cp), None, Some(data.to_vec()))
+            if matches!(algorithm, SignatureAlgorithm::RsaPssHashed { .. }) {
+                (Some(cp), Some(data.to_vec()), None)
+            } else {
+                (Some(cp), None, Some(data.to_vec()))
+            }
         }
     })
 }
@@ -1339,7 +1364,10 @@ pub(crate) async fn kms_sign_async(
 
     // ECDSA signatures from the KMS are DER-encoded, but PKCS#11 expects raw r||s format.
     // Convert DER to raw for EC keys.
-    if matches!(algorithm, SignatureAlgorithm::Ecdsa) {
+    if matches!(
+        algorithm,
+        SignatureAlgorithm::Ecdsa | SignatureAlgorithm::EcdsaHashed { .. }
+    ) {
         let curve_byte_size = match key_algorithm {
             KeyAlgorithm::EccP256 | KeyAlgorithm::Secp256k1 => 32,
             KeyAlgorithm::EccP384 => 48,
@@ -1399,7 +1427,10 @@ pub(crate) async fn kms_verify_async(
         signature_algorithm_to_kmip_params(algorithm, data)?;
 
     // For ECDSA, convert raw r||s format to DER before sending to KMS
-    let signature_data = if matches!(algorithm, SignatureAlgorithm::Ecdsa) {
+    let signature_data = if matches!(
+        algorithm,
+        SignatureAlgorithm::Ecdsa | SignatureAlgorithm::EcdsaHashed { .. }
+    ) {
         match key_algorithm {
             KeyAlgorithm::EccP256 | KeyAlgorithm::Secp256k1 => ecdsa_raw_to_der(signature, 32)?,
             KeyAlgorithm::EccP384 => ecdsa_raw_to_der(signature, 48)?,
@@ -1534,6 +1565,8 @@ pub(crate) async fn get_kms_object_attributes_async(
                 AttributeReference::Standard(Tag::ObjectType),
                 AttributeReference::Standard(Tag::CryptographicDomainParameters),
                 AttributeReference::Standard(Tag::CryptographicUsageMask),
+                // `PublicKeyLink` of a private key: the source of its `CKA_EC_POINT`.
+                AttributeReference::Standard(Tag::Link),
             ]),
         })
         .await?;
@@ -1607,6 +1640,75 @@ pub(crate) fn key_algorithm_from_attributes(attributes: &Attributes) -> Pkcs11Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hash-and-sign ECDSA sends the message as `data` with the mechanism's hash; bare ECDSA
+    /// keeps sending a digest.
+    #[test]
+    fn ecdsa_hashed_sends_the_message_and_bare_ecdsa_the_digest() {
+        let input = b"message or digest";
+        for (digest, expected) in [
+            (
+                DigestType::Sha256,
+                DigitalSignatureAlgorithm::ECDSAWithSHA256,
+            ),
+            (
+                DigestType::Sha384,
+                DigitalSignatureAlgorithm::ECDSAWithSHA384,
+            ),
+            (
+                DigestType::Sha512,
+                DigitalSignatureAlgorithm::ECDSAWithSHA512,
+            ),
+        ] {
+            let (cp, data, digested_data) = signature_algorithm_to_kmip_params(
+                &SignatureAlgorithm::EcdsaHashed { digest },
+                input,
+            )
+            .unwrap();
+            assert_eq!(data.as_deref(), Some(&input[..]));
+            assert_eq!(digested_data, None);
+            assert_eq!(cp.unwrap().digital_signature_algorithm, Some(expected));
+        }
+        let (_, data, digested_data) =
+            signature_algorithm_to_kmip_params(&SignatureAlgorithm::Ecdsa, input).unwrap();
+        assert_eq!(data, None);
+        assert_eq!(digested_data.as_deref(), Some(&input[..]));
+    }
+
+    /// Hash-and-sign PSS sends the message as `data`; bare PSS keeps sending a digest.
+    #[test]
+    fn rsa_pss_hashed_sends_the_message_and_bare_pss_the_digest() {
+        let input = b"message or digest";
+        let hashed = SignatureAlgorithm::RsaPssHashed {
+            digest: DigestType::Sha256,
+            mask_generation_function: DigestType::Sha512,
+            salt_length: 32,
+        };
+        let (cp, data, digested_data) = signature_algorithm_to_kmip_params(&hashed, input).unwrap();
+        assert_eq!(data.as_deref(), Some(&input[..]));
+        assert_eq!(digested_data, None);
+        let cp = cp.unwrap();
+        assert_eq!(
+            cp.digital_signature_algorithm,
+            Some(DigitalSignatureAlgorithm::RSASSAPSS)
+        );
+        assert_eq!(cp.hashing_algorithm, Some(HashingAlgorithm::SHA256));
+        assert_eq!(cp.mask_generator, Some(MaskGenerator::MFG1));
+        assert_eq!(
+            cp.mask_generator_hashing_algorithm,
+            Some(HashingAlgorithm::SHA512)
+        );
+        assert_eq!(cp.salt_length, Some(32));
+
+        let bare = SignatureAlgorithm::RsaPss {
+            digest: DigestType::Sha256,
+            mask_generation_function: DigestType::Sha256,
+            salt_length: 32,
+        };
+        let (_, data, digested_data) = signature_algorithm_to_kmip_params(&bare, input).unwrap();
+        assert_eq!(data, None);
+        assert_eq!(digested_data.as_deref(), Some(&input[..]));
+    }
 
     #[test]
     fn only_server_denials_are_skippable_export_errors() {

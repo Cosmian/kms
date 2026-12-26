@@ -50,8 +50,6 @@ static ONCE_VECTOR_HSM_KEK: OnceCell<TestsContext> = OnceCell::const_new();
 static ONCE_VECTOR_HSM_KEK_UNCREATED: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests requiring `SoftHSM2` **without** a KEK.
 static ONCE_VECTOR_HSM: OnceCell<TestsContext> = OnceCell::const_new();
-/// Plain server with `[kmip] json_spec_names = true` (KMIP Profiles names in `/kmip` JSON).
-static ONCE_VECTOR_KMIP_JSON_SPEC_NAMES: OnceCell<TestsContext> = OnceCell::const_new();
 /// JWT server with `jwt_subject_auth = true` (`auth/jwt_subject.toml`): email-less tokens are
 /// identified by their `sub`, which must not leak into other vectors.
 static ONCE_VECTOR_JWT_SUBJECT: OnceCell<TestsContext> = OnceCell::const_new();
@@ -1409,11 +1407,6 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
                 }
                 "test_configs/server/test/tsp.toml" => {
                     ONCE_VECTOR_TSP
-                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
-                        .await?
-                }
-                "test_configs/server/test/kmip_json_spec_names.toml" => {
-                    ONCE_VECTOR_KMIP_JSON_SPEC_NAMES
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }

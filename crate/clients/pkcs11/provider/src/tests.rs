@@ -33,6 +33,7 @@ use cosmian_config_utils::ConfigUtils;
 use cosmian_logger::{debug, log_init};
 use cosmian_pkcs11_module::{
     ModuleError,
+    core::{attribute::AttributeType, object::Object as Pkcs11Object},
     pkcs11::{
         C_CloseSession, C_Finalize, C_FindObjects, C_FindObjectsFinal, C_FindObjectsInit,
         C_GetAttributeValue, C_Initialize, C_Login, C_LoginUser, C_OpenSession,
@@ -40,10 +41,12 @@ use cosmian_pkcs11_module::{
     },
     test_decrypt, test_encrypt,
     traits::{
-        AES_GMAC_IV_SIZE, Backend, KeyAlgorithm, MacAlgorithm, MacUsage, SignatureAlgorithm,
-        backend as registered_backend,
+        AES_GMAC_IV_SIZE, Backend, DigestType, KeyAlgorithm, KeyProtection, MacAlgorithm, MacUsage,
+        PrivateKey as _, SearchOptions, SignatureAlgorithm, backend as registered_backend,
+        register_backend,
     },
 };
+use openssl::hash::MessageDigest;
 use pkcs11_sys::{
     CK_ATTRIBUTE, CK_FUNCTION_LIST, CK_INTERFACE, CK_INVALID_HANDLE, CK_MECHANISM, CK_OBJECT_CLASS,
     CK_PROFILE_ID, CK_ULONG, CK_USER_TYPE, CK_UTF8CHAR, CK_VERSION, CKA_CLASS, CKA_ID, CKA_LABEL,
@@ -69,6 +72,7 @@ use crate::{
         get_kms_disk_encryption_data_objects_async, get_kms_object, kms_import_object_async,
         kms_import_symmetric_key_async, kms_revoke_object_async,
     },
+    pkcs11_private_key::Pkcs11PrivateKey,
 };
 
 pub(crate) fn save_pkcs11_client_config() -> String {
@@ -1009,6 +1013,153 @@ fn test_ssh_rsa_sign() -> Pkcs11Result<()> {
     Ok(())
 }
 
+/// `CKM_SHA{256,384,512}_RSA_PKCS_PSS` (PKCS#11 v3.1 §6.1.17, used by TLS 1.3 through
+/// `pkcs11-provider`): the KMS signs the message with RSASSA-PSS. The signature verifies as bare
+/// `CKM_RSA_PKCS_PSS` over the message digest, so the message was hashed exactly once.
+#[test]
+#[serial]
+fn test_rsa_pss_hash_and_sign() -> Pkcs11Result<()> {
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (owner_client_conf, sk_id, pk_id) = rt.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        let kms_rest_client = ctx.get_owner_client();
+        let (sk_id, pk_id) = create_rsa_ssh_keypair(&kms_rest_client, 2048).await;
+        (ctx.owner_client_config.clone(), sk_id, pk_id)
+    });
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?)?;
+    let message = b"TLS 1.3 CertificateVerify content";
+    let hashed = |digest: DigestType, salt_length: u64| SignatureAlgorithm::RsaPssHashed {
+        mask_generation_function: digest.clone(),
+        digest,
+        salt_length,
+    };
+
+    for (digest, md) in [
+        (DigestType::Sha256, MessageDigest::sha256()),
+        (DigestType::Sha384, MessageDigest::sha384()),
+        (DigestType::Sha512, MessageDigest::sha512()),
+    ] {
+        let salt_length = u64::try_from(md.size())?;
+        let algorithm = hashed(digest.clone(), salt_length);
+        let signature = backend.remote_sign(&sk_id, &algorithm, message, KeyAlgorithm::Rsa)?;
+        assert_eq!(signature.len(), 256, "RSA-2048 signature must be 256 bytes");
+        backend.remote_verify(&pk_id, &algorithm, message, &signature, KeyAlgorithm::Rsa)?;
+
+        let bare = SignatureAlgorithm::RsaPss {
+            digest: digest.clone(),
+            mask_generation_function: digest,
+            salt_length,
+        };
+        let message_digest =
+            openssl::hash::hash(md, message).map_err(|e| Pkcs11Error::Default(e.to_string()))?;
+        backend.remote_verify(
+            &pk_id,
+            &bare,
+            &message_digest,
+            &signature,
+            KeyAlgorithm::Rsa,
+        )?;
+
+        let mut tampered = signature.clone();
+        if let Some(first_byte) = tampered.first_mut() {
+            *first_byte ^= 0xFF;
+        }
+        for (data, signature) in [
+            (&message[..], &tampered[..]),
+            (b"another message", &signature[..]),
+        ] {
+            let error = backend
+                .remote_verify(&pk_id, &algorithm, data, signature, KeyAlgorithm::Rsa)
+                .expect_err("invalid signature must be rejected");
+            assert!(matches!(error, ModuleError::SignatureInvalid), "{error:?}");
+        }
+        // bare PSS takes a digest: the message itself is not what was signed
+        backend
+            .remote_verify(&pk_id, &bare, message, &signature, KeyAlgorithm::Rsa)
+            .expect_err("bare PSS over the message must not verify");
+    }
+
+    // edges: empty message, no salt, largest salt for RSA-2048/SHA-256 (k - 2 - hLen = 222)
+    for (data, salt_length) in [(&b""[..], 32), (&message[..], 0), (&message[..], 222)] {
+        let algorithm = hashed(DigestType::Sha256, salt_length);
+        let signature = backend.remote_sign(&sk_id, &algorithm, data, KeyAlgorithm::Rsa)?;
+        backend.remote_verify(&pk_id, &algorithm, data, &signature, KeyAlgorithm::Rsa)?;
+    }
+    let too_long_salt = hashed(DigestType::Sha256, 223);
+    backend
+        .remote_sign(&sk_id, &too_long_salt, message, KeyAlgorithm::Rsa)
+        .expect_err("a salt longer than k - 2 - hLen must be rejected");
+    Ok(())
+}
+
+/// `CKM_ECDSA_SHA{256,384,512}` (#1833): the KMS hashes the message and signs; the raw `r || s`
+/// signature verifies with the same mechanism and with bare `CKM_ECDSA` over the digest, and a
+/// tampered signature or another message is rejected.
+#[test]
+#[serial]
+fn test_ecdsa_hash_and_sign() -> Pkcs11Result<()> {
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (owner_client_conf, p256, p384) = rt.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        let client = ctx.get_owner_client();
+        let p256 = create_ec_ssh_keypair(&client, RecommendedCurve::P256).await;
+        let p384 = create_ec_ssh_keypair(&client, RecommendedCurve::P384).await;
+        (ctx.owner_client_config.clone(), p256, p384)
+    });
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?)?;
+    let message = b"TLS 1.3 CertificateVerify content";
+
+    for ((sk_id, pk_id), key_algorithm, signature_len) in [
+        (&p256, KeyAlgorithm::EccP256, 64),
+        (&p384, KeyAlgorithm::EccP384, 96),
+    ] {
+        for (digest, md) in [
+            (DigestType::Sha256, MessageDigest::sha256()),
+            (DigestType::Sha384, MessageDigest::sha384()),
+            (DigestType::Sha512, MessageDigest::sha512()),
+        ] {
+            let algorithm = SignatureAlgorithm::EcdsaHashed { digest };
+            let signature = backend.remote_sign(sk_id, &algorithm, message, key_algorithm)?;
+            assert_eq!(signature.len(), signature_len, "raw r || s length");
+            backend.remote_verify(pk_id, &algorithm, message, &signature, key_algorithm)?;
+
+            let message_digest = openssl::hash::hash(md, message)
+                .map_err(|e| Pkcs11Error::Default(e.to_string()))?;
+            backend.remote_verify(
+                pk_id,
+                &SignatureAlgorithm::Ecdsa,
+                &message_digest,
+                &signature,
+                key_algorithm,
+            )?;
+
+            let mut tampered = signature.clone();
+            if let Some(last_byte) = tampered.last_mut() {
+                *last_byte ^= 0xFF;
+            }
+            for (data, signature) in [
+                (&message[..], &tampered[..]),
+                (b"another message", &signature[..]),
+            ] {
+                let error = backend
+                    .remote_verify(pk_id, &algorithm, data, signature, key_algorithm)
+                    .expect_err("invalid signature must be rejected");
+                assert!(matches!(error, ModuleError::SignatureInvalid), "{error:?}");
+            }
+        }
+    }
+
+    // edge: an empty message is hashed and signed like any other
+    let algorithm = SignatureAlgorithm::EcdsaHashed {
+        digest: DigestType::Sha256,
+    };
+    let signature = backend.remote_sign(&p256.0, &algorithm, b"", KeyAlgorithm::EccP256)?;
+    backend.remote_verify(&p256.1, &algorithm, b"", &signature, KeyAlgorithm::EccP256)?;
+    Ok(())
+}
+
 /// Test that a remote ECDSA P-256 signature can be produced for an
 /// `ssh-auth`-tagged EC P-256 private key stored in the KMS.
 /// The data passed is a pre-computed 32-byte SHA-256 digest, matching
@@ -1038,6 +1189,95 @@ fn test_ssh_ecdsa_p256_sign() -> Pkcs11Result<()> {
         !signature.is_empty(),
         "ECDSA P-256 signature must not be empty"
     );
+    Ok(())
+}
+
+/// Issue #1833: OpenSSL's `pkcs11-provider` loads an EC key only if the private key object
+/// serves `CKA_EC_POINT`. It must equal the public key's, come from the linked public key (so
+/// sensitive keys work), and fall back to the private key material when no key is linked.
+#[test]
+#[serial]
+fn test_ec_private_key_serves_the_public_key_ec_point() -> Pkcs11Result<()> {
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (owner_client_conf, pairs, sensitive_sk_id) = rt.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        let client = ctx.get_owner_client();
+        let p256 = create_ec_ssh_keypair(&client, RecommendedCurve::P256).await;
+        let p384 = create_ec_ssh_keypair(&client, RecommendedCurve::P384).await;
+        let req = create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            [COSMIAN_PKCS11_SSH_KEY_TAG],
+            RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
+            true,
+            None,
+        )
+        .expect("failed to build sensitive EC key pair request");
+        let sensitive = client
+            .create_key_pair(req)
+            .await
+            .expect("failed to create sensitive EC key pair");
+        let sensitive_pair = (
+            sensitive.private_key_unique_identifier.to_string(),
+            sensitive.public_key_unique_identifier.to_string(),
+        );
+        (
+            ctx.owner_client_config.clone(),
+            [(p256, 65), (p384, 97), (sensitive_pair.clone(), 65)],
+            sensitive_pair.0,
+        )
+    });
+
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf.clone())?)?;
+    // `Pkcs11PrivateKey::ec_point` reaches the KMS through the registered backend.
+    register_backend(Box::new(CliBackend::instantiate(
+        KmsClient::new_with_config(owner_client_conf)?,
+    )?));
+    let private_keys = backend.find_all_private_keys()?;
+    let (p256_sk_id, p256_pk_id) = pairs[0].0.clone();
+    for ((sk_id, pk_id), point_len) in pairs {
+        let sk = private_keys
+            .iter()
+            .find(|k| k.remote_id() == sk_id)
+            .expect("private key listed")
+            .clone();
+        let pk = backend.find_public_key(SearchOptions::Id(pk_id))?;
+        let point = pk.ec_point()?;
+        assert_eq!(point.len(), point_len);
+        assert_eq!(sk.ec_point()?, point, "{sk_id}");
+        let private_attr = Pkcs11Object::PrivateKey(sk).attribute(AttributeType::EcPoint)?;
+        assert!(private_attr.is_some(), "{sk_id}");
+        assert_eq!(
+            private_attr,
+            Pkcs11Object::PublicKey(pk).attribute(AttributeType::EcPoint)?
+        );
+    }
+
+    // No `PublicKeyLink`: derived from the exportable private key...
+    let unlinked = Pkcs11PrivateKey::new(
+        p256_sk_id,
+        KeyAlgorithm::EccP256,
+        256,
+        KeyProtection::default(),
+        None,
+    );
+    assert_eq!(
+        unlinked.ec_point()?,
+        backend
+            .find_public_key(SearchOptions::Id(p256_pk_id))?
+            .ec_point()?
+    );
+    // ...and unavailable (not an error) when the private key cannot be exported.
+    let unlinked_sensitive = Pkcs11Object::PrivateKey(std::sync::Arc::new(Pkcs11PrivateKey::new(
+        sensitive_sk_id,
+        KeyAlgorithm::EccP256,
+        256,
+        KeyProtection::default(),
+        None,
+    )));
+    assert_eq!(unlinked_sensitive.attribute(AttributeType::EcPoint)?, None);
     Ok(())
 }
 

@@ -9,14 +9,14 @@
 #   1. A KMS (test_data fixtures) creates an RSA-2048 key pair and a self-signed server certificate.
 #   2. stunnel is configured with the certificate file and, as `key`, a PEM file that contains only a
 #      `pkcs11:` URI (pkcs11_tls_provision_key_cert). No private key is on disk.
-#   3. curl completes a verified TLS handshake through stunnel and receives the backend's response,
-#      and the KMS server log shows the KMIP `Sign` operation(s) that served the handshake.
-#   4. After the KMS is stopped, a new handshake fails: stunnel cannot sign without the KMS.
+#   3. curl and openssl s_client complete verified TLS 1.2 (s_client restricted to RSA PKCS#1 v1.5)
+#      and TLS 1.3 (RSA-PSS, CKM_SHA256_RSA_PKCS_PSS, #1584) handshakes through stunnel, curl
+#      receives the backend's response, and the KMS server log shows the KMIP `Sign` operation(s)
+#      that served them.
+#   4. After the KMS is stopped, new TLS 1.2 and TLS 1.3 handshakes fail: stunnel cannot sign
+#      without the KMS.
 #
-# Constraints of the current provider stack, reflected in the stunnel configuration below:
-#   - TLS 1.2 with RSA PKCS#1 v1.5 signatures (#1584): `sslVersion = TLSv1.2`, and
-#     `SignatureAlgorithms = RSA+SHA256` in the OpenSSL configuration (stunnel 5.73 has no `sigalgs`
-#     option; OpenSSL applies the `system_default` ssl_conf section to every SSL_CTX).
+# Constraint of the current provider stack, reflected in the stunnel configuration below:
 #   - libcosmian_pkcs11 does not survive fork() (#1583): stunnel must serve every connection from a
 #     thread of one process. A stunnel built with the pthread model (the default on Linux and in
 #     nixpkgs) does; the script refuses a fork-model build. `foreground = yes` keeps stunnel from
@@ -54,7 +54,7 @@ require_cmd openssl
 require_cmd python3
 
 # A fork-model stunnel would hang in libcosmian_pkcs11 (#1583): fail early with the reason.
-if stunnel -version 2>&1 | grep -qi "FORK"; then
+if grep -qi "FORK" <<<"$(stunnel -version 2>&1)"; then
   echo "ERROR: this stunnel is built with the fork threading model; a pthread build is required (#1583)" >&2
   exit 1
 fi
@@ -84,7 +84,7 @@ if grep -rq "PRIVATE KEY" "${PKI_DIR}"; then
   echo "ERROR: a private key was written to ${PKI_DIR}" >&2
   exit 1
 fi
-openssl asn1parse -in "${PKI_DIR}/stunnel-tls.key.pem" | grep -q "pkcs11:id=${PKCS11_TLS_KEY_ID};type=private"
+grep -q "pkcs11:id=${PKCS11_TLS_KEY_ID};type=private" <<<"$(openssl asn1parse -in "${PKI_DIR}/stunnel-tls.key.pem")"
 
 # ── Plain-HTTP backend that stunnel protects ─────────────────────────────────
 mkdir -p "${STUNNEL_DIR}/www"
@@ -98,9 +98,6 @@ wait_for_port 127.0.0.1 "${BACKEND_PORT}" 30
 # ── stunnel, with pkcs11-provider activated for this process only ────────────
 OPENSSL_CONF_FILE="${WORK_DIR}/openssl-pkcs11.cnf"
 pkcs11_tls_write_openssl_conf "${OPENSSL_CONF_FILE}"
-awk '{print} /^providers = provider_sect$/ {print "ssl_conf = ssl_sect"}' "${OPENSSL_CONF_FILE}" >"${OPENSSL_CONF_FILE}.tmp"
-mv "${OPENSSL_CONF_FILE}.tmp" "${OPENSSL_CONF_FILE}"
-printf '\n[ssl_sect]\nsystem_default = system_default_sect\n\n[system_default_sect]\nSignatureAlgorithms = RSA+SHA256\n' >>"${OPENSSL_CONF_FILE}"
 
 STUNNEL_PORT="$(kms_pick_free_port)"
 STUNNEL_CONF_FILE="${STUNNEL_DIR}/stunnel.conf"
@@ -115,7 +112,7 @@ accept = 127.0.0.1:${STUNNEL_PORT}
 connect = 127.0.0.1:${BACKEND_PORT}
 cert = ${PKI_DIR}/stunnel-tls.crt
 key = ${PKI_DIR}/stunnel-tls.key.pem
-sslVersion = TLSv1.2
+sslVersionMin = TLSv1.2
 EOF
 
 # stunnel runs against its own OpenSSL 3: drop the shell's OpenSSL library/module paths (they take
@@ -130,28 +127,14 @@ wait_for_port 127.0.0.1 "${STUNNEL_PORT}" 30 || {
   exit 1
 }
 
-# ── TLS handshake served by the KMS ──────────────────────────────────────────
-sign_ops() { { grep -c '\[Sign\]' "${KMS_LOG_FILE}" || true; }; }
-signs_before="$(sign_ops)"
-
-response="$(curl --silent --show-error --max-time 30 --cacert "${PKI_DIR}/stunnel-tls.crt" \
-  "https://localhost:${STUNNEL_PORT}/")"
-echo "stunnel answered: ${response}"
-[ "${response}" = "hello from the stunnel backend, TLS key held by the KMS" ]
-
-signs_after="$(sign_ops)"
-if [ "${signs_after}" -le "${signs_before}" ]; then
-  echo "ERROR: no KMIP Sign operation reached the KMS during the TLS handshake" >&2
-  exit 1
-fi
-echo "OK: verified TLS handshake; the KMS served $((signs_after - signs_before)) KMIP Sign operation(s)."
+# ── TLS handshakes served by the KMS ─────────────────────────────────────────
+BODY="hello from the stunnel backend, TLS key held by the KMS"
+pkcs11_tls_check_handshake "${STUNNEL_PORT}" "${PKI_DIR}/stunnel-tls.crt" "${BODY}" 1.2 'rsa_pkcs1|RSA$' RSA+SHA256
+pkcs11_tls_check_handshake "${STUNNEL_PORT}" "${PKI_DIR}/stunnel-tls.crt" "${BODY}" 1.3 'rsa_pss|RSA-PSS'
 
 # ── Negative control: without the KMS, stunnel cannot complete a handshake ───
 kms_stop
-if curl --silent --max-time 30 --cacert "${PKI_DIR}/stunnel-tls.crt" "https://localhost:${STUNNEL_PORT}/" >/dev/null 2>&1; then
-  echo "ERROR: stunnel completed a TLS handshake with the KMS stopped" >&2
-  exit 1
-fi
+pkcs11_tls_check_handshakes_fail "${STUNNEL_PORT}" "${PKI_DIR}/stunnel-tls.crt" stunnel
 # The refusal must come from the module, not from a crash: stunnel runs the PKCS#11 calls on its
 # per-connection threads, whose stack (64 KiB by default) the module must not overflow.
 # The listening port, not the PID: a crashed stunnel may not be reaped yet when curl returns.
@@ -160,7 +143,7 @@ if ! wait_for_port 127.0.0.1 "${STUNNEL_PORT}" 5; then
   echo "ERROR: stunnel died during the TLS handshake with the KMS stopped" >&2
   exit 1
 fi
-echo "OK: with the KMS stopped, the TLS handshake fails and stunnel keeps running."
+echo "OK: stunnel keeps running."
 
 echo "========================================="
 echo "stunnel PKCS#11 TLS integration test passed!"
