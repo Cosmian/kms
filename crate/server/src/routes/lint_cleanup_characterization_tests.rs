@@ -98,7 +98,7 @@ crypto_officer_require_ceremony = false
 aws_xks_enable = false
 
 [kmip]
-json_spec_names = false
+json_spec_names = true
 
 [kmip.allowlists]
 

@@ -287,9 +287,9 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         .prompt_err()?;
     let json_spec_names: bool = Confirm::with_theme(&theme)
         .with_prompt(
-            "Use KMIP Profiles 2.1 tag and enumeration names in /kmip JSON responses? (clients up to 5.31 cannot decode them)",
+            "Use KMIP Profiles 2.1 tag and enumeration names in /kmip JSON responses? (turn off only for clients up to 5.31 that post JSON to /kmip)",
         )
-        .default(false)
+        .default(true)
         .interact()
         .prompt_err()?;
     let kmip_policy = KmipPolicyConfig {

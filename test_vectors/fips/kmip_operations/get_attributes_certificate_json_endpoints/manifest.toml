@@ -30,7 +30,13 @@ CertificateIssuerCN = "Vector Test CA"
 operation = "RawHttp"
 request = "step3_get_attributes_kmip_json.json"
 assert_success = true
-assert_fields_absent = ["X509CertificateIssuer", "X509CertificateSubject"]
+# `/kmip` names tags with the KMIP Profiles names by default (`X_509CertificateIssuer`)
+assert_fields_absent = [
+  "X509CertificateIssuer",
+  "X509CertificateSubject",
+  "X_509CertificateIssuer",
+  "X_509CertificateSubject",
+]
 
 [steps.assert_fields]
 ResultStatus = "Success"
