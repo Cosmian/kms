@@ -1,16 +1,16 @@
 configuration	table	row	expected
 2.0 TTLV/TLS	Operations by KMIP version	Activate	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Activate	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Activate	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Activate	OK
 2.1 TTLV/TLS	Operations by KMIP version	Activate	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Activate	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Activate	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Activate	OK
 2.0 TTLV/TLS	Operations by KMIP version	Add Attribute	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Add Attribute	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Add Attribute	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Add Attribute	OK
 2.1 TTLV/TLS	Operations by KMIP version	Add Attribute	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Add Attribute	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Add Attribute	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Add Attribute	OK
 2.0 TTLV/TLS	Operations by KMIP version	Adjust Attribute	FAIL
 2.0 TTLV/HTTPS	Operations by KMIP version	Adjust Attribute	FAIL
 2.0 JSON/HTTPS	Operations by KMIP version	Adjust Attribute	FAIL
@@ -37,16 +37,16 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Certify	FAIL
 2.0 TTLV/TLS	Operations by KMIP version	Check	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Check	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Check	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Check	OK
 2.1 TTLV/TLS	Operations by KMIP version	Check	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Check	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Check	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Check	OK
 2.0 TTLV/TLS	Operations by KMIP version	Create	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Create	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Create	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Create	OK
 2.1 TTLV/TLS	Operations by KMIP version	Create	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Create	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Create	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Create	OK
 2.0 TTLV/TLS	Operations by KMIP version	Create Credential	N/A
 2.0 TTLV/HTTPS	Operations by KMIP version	Create Credential	N/A
 2.0 JSON/HTTPS	Operations by KMIP version	Create Credential	N/A
@@ -61,10 +61,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Create Group	N/A
 2.0 TTLV/TLS	Operations by KMIP version	Create Key Pair	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Create Key Pair	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Create Key Pair	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Create Key Pair	OK
 2.1 TTLV/TLS	Operations by KMIP version	Create Key Pair	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Create Key Pair	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Create Key Pair	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Create Key Pair	OK
 2.0 TTLV/TLS	Operations by KMIP version	Create Split Key	FAIL
 2.0 TTLV/HTTPS	Operations by KMIP version	Create Split Key	FAIL
 2.0 JSON/HTTPS	Operations by KMIP version	Create Split Key	FAIL
@@ -91,10 +91,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Decapsulate	N/A
 2.0 TTLV/TLS	Operations by KMIP version	Decrypt	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Decrypt	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Decrypt	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Decrypt	OK
 2.1 TTLV/TLS	Operations by KMIP version	Decrypt	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Decrypt	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Decrypt	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Decrypt	OK
 2.0 TTLV/TLS	Operations by KMIP version	Delegated Login	FAIL
 2.0 TTLV/HTTPS	Operations by KMIP version	Delegated Login	FAIL
 2.0 JSON/HTTPS	Operations by KMIP version	Delegated Login	FAIL
@@ -103,22 +103,22 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Delegated Login	FAIL
 2.0 TTLV/TLS	Operations by KMIP version	Delete Attribute	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Delete Attribute	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Delete Attribute	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Delete Attribute	OK
 2.1 TTLV/TLS	Operations by KMIP version	Delete Attribute	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Delete Attribute	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Delete Attribute	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Delete Attribute	OK
 2.0 TTLV/TLS	Operations by KMIP version	Derive Key	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Derive Key	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Derive Key	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Derive Key	OK
 2.1 TTLV/TLS	Operations by KMIP version	Derive Key	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Derive Key	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Derive Key	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Derive Key	OK
 2.0 TTLV/TLS	Operations by KMIP version	Destroy	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Destroy	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Destroy	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Destroy	OK
 2.1 TTLV/TLS	Operations by KMIP version	Destroy	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Destroy	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Destroy	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Destroy	OK
 2.0 TTLV/TLS	Operations by KMIP version	Discover Versions	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Discover Versions	OK
 2.0 JSON/HTTPS	Operations by KMIP version	Discover Versions	OK
@@ -133,34 +133,34 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Encapsulate	N/A
 2.0 TTLV/TLS	Operations by KMIP version	Encrypt	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Encrypt	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Encrypt	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Encrypt	OK
 2.1 TTLV/TLS	Operations by KMIP version	Encrypt	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Encrypt	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Encrypt	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Encrypt	OK
 2.0 TTLV/TLS	Operations by KMIP version	Export	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Export	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Export	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Export	OK
 2.1 TTLV/TLS	Operations by KMIP version	Export	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Export	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Export	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Export	OK
 2.0 TTLV/TLS	Operations by KMIP version	Get	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Get	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Get	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Get	OK
 2.1 TTLV/TLS	Operations by KMIP version	Get	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Get	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Get	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Get	OK
 2.0 TTLV/TLS	Operations by KMIP version	Get Attribute List	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Get Attribute List	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Get Attribute List	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Get Attribute List	OK
 2.1 TTLV/TLS	Operations by KMIP version	Get Attribute List	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Get Attribute List	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Get Attribute List	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Get Attribute List	OK
 2.0 TTLV/TLS	Operations by KMIP version	Get Attributes	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Get Attributes	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Get Attributes	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Get Attributes	OK
 2.1 TTLV/TLS	Operations by KMIP version	Get Attributes	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Get Attributes	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Get Attributes	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Get Attributes	OK
 2.0 TTLV/TLS	Operations by KMIP version	Get Constraints	N/A
 2.0 TTLV/HTTPS	Operations by KMIP version	Get Constraints	N/A
 2.0 JSON/HTTPS	Operations by KMIP version	Get Constraints	N/A
@@ -181,10 +181,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Hash	OK
 2.0 TTLV/TLS	Operations by KMIP version	Import	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Import	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Import	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Import	OK
 2.1 TTLV/TLS	Operations by KMIP version	Import	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Import	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Import	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Import	OK
 2.0 TTLV/TLS	Operations by KMIP version	Interop	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Interop	OK
 2.0 JSON/HTTPS	Operations by KMIP version	Interop	OK
@@ -199,7 +199,7 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Join Split Key	FAIL
 2.0 TTLV/TLS	Operations by KMIP version	Locate	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Locate	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Locate	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Locate	OK
 2.1 TTLV/TLS	Operations by KMIP version	Locate	FLEX
 2.1 TTLV/HTTPS	Operations by KMIP version	Locate	FLEX
 2.1 JSON/HTTPS	Operations by KMIP version	Locate	FLEX
@@ -211,34 +211,34 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Log	OK
 2.0 TTLV/TLS	Operations by KMIP version	Login	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Login	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Login	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Login	OK
 2.1 TTLV/TLS	Operations by KMIP version	Login	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Login	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Login	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Login	OK
 2.0 TTLV/TLS	Operations by KMIP version	Logout	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Logout	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Logout	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Logout	OK
 2.1 TTLV/TLS	Operations by KMIP version	Logout	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Logout	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Logout	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Logout	OK
 2.0 TTLV/TLS	Operations by KMIP version	MAC	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	MAC	OK
-2.0 JSON/HTTPS	Operations by KMIP version	MAC	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	MAC	OK
 2.1 TTLV/TLS	Operations by KMIP version	MAC	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	MAC	OK
-2.1 JSON/HTTPS	Operations by KMIP version	MAC	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	MAC	OK
 2.0 TTLV/TLS	Operations by KMIP version	MAC Verify	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	MAC Verify	OK
-2.0 JSON/HTTPS	Operations by KMIP version	MAC Verify	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	MAC Verify	OK
 2.1 TTLV/TLS	Operations by KMIP version	MAC Verify	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	MAC Verify	OK
-2.1 JSON/HTTPS	Operations by KMIP version	MAC Verify	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	MAC Verify	OK
 2.0 TTLV/TLS	Operations by KMIP version	Modify Attribute	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Modify Attribute	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Modify Attribute	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Modify Attribute	OK
 2.1 TTLV/TLS	Operations by KMIP version	Modify Attribute	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Modify Attribute	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Modify Attribute	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Modify Attribute	OK
 2.0 TTLV/TLS	Operations by KMIP version	Notify	FAIL
 2.0 TTLV/HTTPS	Operations by KMIP version	Notify	FAIL
 2.0 JSON/HTTPS	Operations by KMIP version	Notify	FAIL
@@ -319,22 +319,22 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Re-Provision	FAIL
 2.0 TTLV/TLS	Operations by KMIP version	Re-certify	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Re-certify	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Re-certify	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Re-certify	OK
 2.1 TTLV/TLS	Operations by KMIP version	Re-certify	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Re-certify	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Re-certify	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Re-certify	OK
 2.0 TTLV/TLS	Operations by KMIP version	Re-key	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Re-key	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Re-key	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Re-key	OK
 2.1 TTLV/TLS	Operations by KMIP version	Re-key	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Re-key	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Re-key	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Re-key	OK
 2.0 TTLV/TLS	Operations by KMIP version	Re-key Key Pair	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Re-key Key Pair	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Re-key Key Pair	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Re-key Key Pair	OK
 2.1 TTLV/TLS	Operations by KMIP version	Re-key Key Pair	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Re-key Key Pair	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Re-key Key Pair	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Re-key Key Pair	OK
 2.0 TTLV/TLS	Operations by KMIP version	Recover	FAIL
 2.0 TTLV/HTTPS	Operations by KMIP version	Recover	FAIL
 2.0 JSON/HTTPS	Operations by KMIP version	Recover	FAIL
@@ -343,22 +343,22 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Recover	FAIL
 2.0 TTLV/TLS	Operations by KMIP version	Register	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Register	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Register	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Register	OK
 2.1 TTLV/TLS	Operations by KMIP version	Register	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Register	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Register	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Register	OK
 2.0 TTLV/TLS	Operations by KMIP version	Revoke	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Revoke	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Revoke	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Revoke	OK
 2.1 TTLV/TLS	Operations by KMIP version	Revoke	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Revoke	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Revoke	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Revoke	OK
 2.0 TTLV/TLS	Operations by KMIP version	Set Attribute	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Set Attribute	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Set Attribute	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Set Attribute	OK
 2.1 TTLV/TLS	Operations by KMIP version	Set Attribute	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Set Attribute	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Set Attribute	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Set Attribute	OK
 2.0 TTLV/TLS	Operations by KMIP version	Set Constraints	N/A
 2.0 TTLV/HTTPS	Operations by KMIP version	Set Constraints	N/A
 2.0 JSON/HTTPS	Operations by KMIP version	Set Constraints	N/A
@@ -379,34 +379,34 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Operations by KMIP version	Set Endpoint Role	FAIL
 2.0 TTLV/TLS	Operations by KMIP version	Sign	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Sign	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Sign	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Sign	OK
 2.1 TTLV/TLS	Operations by KMIP version	Sign	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Sign	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Sign	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Sign	OK
 2.0 TTLV/TLS	Operations by KMIP version	Signature Verify	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Signature Verify	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Signature Verify	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Signature Verify	OK
 2.1 TTLV/TLS	Operations by KMIP version	Signature Verify	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Signature Verify	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Signature Verify	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Signature Verify	OK
 2.0 TTLV/TLS	Operations by KMIP version	Validate	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Validate	OK
-2.0 JSON/HTTPS	Operations by KMIP version	Validate	FLEX
+2.0 JSON/HTTPS	Operations by KMIP version	Validate	OK
 2.1 TTLV/TLS	Operations by KMIP version	Validate	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Validate	OK
-2.1 JSON/HTTPS	Operations by KMIP version	Validate	FLEX
+2.1 JSON/HTTPS	Operations by KMIP version	Validate	OK
 2.0 TTLV/TLS	Messages: batches and the Asynchronous Indicator	Batch: several operations in one message	OK
 2.0 TTLV/HTTPS	Messages: batches and the Asynchronous Indicator	Batch: several operations in one message	OK
-2.0 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Batch: several operations in one message	FLEX
+2.0 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Batch: several operations in one message	OK
 2.1 TTLV/TLS	Messages: batches and the Asynchronous Indicator	Batch: several operations in one message	OK
 2.1 TTLV/HTTPS	Messages: batches and the Asynchronous Indicator	Batch: several operations in one message	OK
-2.1 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Batch: several operations in one message	FLEX
+2.1 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Batch: several operations in one message	OK
 2.0 TTLV/TLS	Messages: batches and the Asynchronous Indicator	Batch: ID Placeholder	OK
 2.0 TTLV/HTTPS	Messages: batches and the Asynchronous Indicator	Batch: ID Placeholder	OK
-2.0 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Batch: ID Placeholder	FLEX
+2.0 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Batch: ID Placeholder	OK
 2.1 TTLV/TLS	Messages: batches and the Asynchronous Indicator	Batch: ID Placeholder	OK
 2.1 TTLV/HTTPS	Messages: batches and the Asynchronous Indicator	Batch: ID Placeholder	OK
-2.1 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Batch: ID Placeholder	FLEX
+2.1 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Batch: ID Placeholder	OK
 2.0 TTLV/TLS	Messages: batches and the Asynchronous Indicator	Batch Error Continuation Option: Stop (and the default)	OK
 2.0 TTLV/HTTPS	Messages: batches and the Asynchronous Indicator	Batch Error Continuation Option: Stop (and the default)	OK
 2.0 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Batch Error Continuation Option: Stop (and the default)	OK
@@ -427,16 +427,16 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Batch Error Continuation Option: Undo	OK
 2.0 TTLV/TLS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Prohibited	OK
 2.0 TTLV/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Prohibited	OK
-2.0 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Prohibited	FLEX
+2.0 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Prohibited	OK
 2.1 TTLV/TLS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Prohibited	OK
 2.1 TTLV/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Prohibited	OK
-2.1 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Prohibited	FLEX
+2.1 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Prohibited	OK
 2.0 TTLV/TLS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Optional	OK
 2.0 TTLV/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Optional	OK
-2.0 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Optional	FLEX
+2.0 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Optional	OK
 2.1 TTLV/TLS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Optional	OK
 2.1 TTLV/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Optional	OK
-2.1 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Optional	FLEX
+2.1 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Optional	OK
 2.0 TTLV/TLS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Mandatory	FAIL
 2.0 TTLV/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Mandatory	FAIL
 2.0 JSON/HTTPS	Messages: batches and the Asynchronous Indicator	Asynchronous Indicator: Mandatory	FAIL
@@ -481,22 +481,22 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Managed objects	Certificate Request	FAIL
 2.0 TTLV/TLS	Managed objects	Symmetric Key	OK
 2.0 TTLV/HTTPS	Managed objects	Symmetric Key	OK
-2.0 JSON/HTTPS	Managed objects	Symmetric Key	FLEX
+2.0 JSON/HTTPS	Managed objects	Symmetric Key	OK
 2.1 TTLV/TLS	Managed objects	Symmetric Key	OK
 2.1 TTLV/HTTPS	Managed objects	Symmetric Key	OK
-2.1 JSON/HTTPS	Managed objects	Symmetric Key	FLEX
+2.1 JSON/HTTPS	Managed objects	Symmetric Key	OK
 2.0 TTLV/TLS	Managed objects	Public Key	OK
 2.0 TTLV/HTTPS	Managed objects	Public Key	OK
-2.0 JSON/HTTPS	Managed objects	Public Key	FLEX
+2.0 JSON/HTTPS	Managed objects	Public Key	OK
 2.1 TTLV/TLS	Managed objects	Public Key	OK
 2.1 TTLV/HTTPS	Managed objects	Public Key	OK
-2.1 JSON/HTTPS	Managed objects	Public Key	FLEX
+2.1 JSON/HTTPS	Managed objects	Public Key	OK
 2.0 TTLV/TLS	Managed objects	Private Key	OK
 2.0 TTLV/HTTPS	Managed objects	Private Key	OK
-2.0 JSON/HTTPS	Managed objects	Private Key	FLEX
+2.0 JSON/HTTPS	Managed objects	Private Key	OK
 2.1 TTLV/TLS	Managed objects	Private Key	OK
 2.1 TTLV/HTTPS	Managed objects	Private Key	OK
-2.1 JSON/HTTPS	Managed objects	Private Key	FLEX
+2.1 JSON/HTTPS	Managed objects	Private Key	OK
 2.0 TTLV/TLS	Managed objects	Split Key	FAIL
 2.0 TTLV/HTTPS	Managed objects	Split Key	FAIL
 2.0 JSON/HTTPS	Managed objects	Split Key	FAIL
@@ -505,10 +505,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Managed objects	Split Key	FAIL
 2.0 TTLV/TLS	Managed objects	Secret Data	OK
 2.0 TTLV/HTTPS	Managed objects	Secret Data	OK
-2.0 JSON/HTTPS	Managed objects	Secret Data	FLEX
+2.0 JSON/HTTPS	Managed objects	Secret Data	OK
 2.1 TTLV/TLS	Managed objects	Secret Data	OK
 2.1 TTLV/HTTPS	Managed objects	Secret Data	OK
-2.1 JSON/HTTPS	Managed objects	Secret Data	FLEX
+2.1 JSON/HTTPS	Managed objects	Secret Data	OK
 2.0 TTLV/TLS	Managed objects	Opaque Object	OK
 2.0 TTLV/HTTPS	Managed objects	Opaque Object	OK
 2.0 JSON/HTTPS	Managed objects	Opaque Object	OK
@@ -517,10 +517,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Managed objects	Opaque Object	OK
 2.0 TTLV/TLS	Managed objects	PGP Key	OK
 2.0 TTLV/HTTPS	Managed objects	PGP Key	OK
-2.0 JSON/HTTPS	Managed objects	PGP Key	FLEX
+2.0 JSON/HTTPS	Managed objects	PGP Key	OK
 2.1 TTLV/TLS	Managed objects	PGP Key	OK
 2.1 TTLV/HTTPS	Managed objects	PGP Key	OK
-2.1 JSON/HTTPS	Managed objects	PGP Key	FLEX
+2.1 JSON/HTTPS	Managed objects	PGP Key	OK
 2.0 TTLV/TLS	Managed objects	User	N/A
 2.0 TTLV/HTTPS	Managed objects	User	N/A
 2.0 JSON/HTTPS	Managed objects	User	N/A
@@ -559,40 +559,40 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Managed objects	Hashed Password Credential	N/A
 2.0 TTLV/TLS	Base objects	Attribute	OK
 2.0 TTLV/HTTPS	Base objects	Attribute	OK
-2.0 JSON/HTTPS	Base objects	Attribute	FLEX
+2.0 JSON/HTTPS	Base objects	Attribute	OK
 2.1 TTLV/TLS	Base objects	Attribute	OK
 2.1 TTLV/HTTPS	Base objects	Attribute	OK
-2.1 JSON/HTTPS	Base objects	Attribute	FLEX
+2.1 JSON/HTTPS	Base objects	Attribute	OK
 2.0 TTLV/TLS	Base objects	Credential	OK
 2.0 TTLV/HTTPS	Base objects	Credential	OK
-2.0 JSON/HTTPS	Base objects	Credential	FLEX
+2.0 JSON/HTTPS	Base objects	Credential	OK
 2.1 TTLV/TLS	Base objects	Credential	OK
 2.1 TTLV/HTTPS	Base objects	Credential	OK
-2.1 JSON/HTTPS	Base objects	Credential	FLEX
+2.1 JSON/HTTPS	Base objects	Credential	OK
 2.0 TTLV/TLS	Base objects	Key Block	OK
 2.0 TTLV/HTTPS	Base objects	Key Block	OK
-2.0 JSON/HTTPS	Base objects	Key Block	FLEX
+2.0 JSON/HTTPS	Base objects	Key Block	OK
 2.1 TTLV/TLS	Base objects	Key Block	OK
 2.1 TTLV/HTTPS	Base objects	Key Block	OK
-2.1 JSON/HTTPS	Base objects	Key Block	FLEX
+2.1 JSON/HTTPS	Base objects	Key Block	OK
 2.0 TTLV/TLS	Base objects	Key Value	OK
 2.0 TTLV/HTTPS	Base objects	Key Value	OK
-2.0 JSON/HTTPS	Base objects	Key Value	FLEX
+2.0 JSON/HTTPS	Base objects	Key Value	OK
 2.1 TTLV/TLS	Base objects	Key Value	OK
 2.1 TTLV/HTTPS	Base objects	Key Value	OK
-2.1 JSON/HTTPS	Base objects	Key Value	FLEX
+2.1 JSON/HTTPS	Base objects	Key Value	OK
 2.0 TTLV/TLS	Base objects	Key Wrapping Data	OK
 2.0 TTLV/HTTPS	Base objects	Key Wrapping Data	OK
-2.0 JSON/HTTPS	Base objects	Key Wrapping Data	FLEX
+2.0 JSON/HTTPS	Base objects	Key Wrapping Data	OK
 2.1 TTLV/TLS	Base objects	Key Wrapping Data	OK
 2.1 TTLV/HTTPS	Base objects	Key Wrapping Data	OK
-2.1 JSON/HTTPS	Base objects	Key Wrapping Data	FLEX
+2.1 JSON/HTTPS	Base objects	Key Wrapping Data	OK
 2.0 TTLV/TLS	Base objects	Key Wrapping Specification	OK
 2.0 TTLV/HTTPS	Base objects	Key Wrapping Specification	OK
-2.0 JSON/HTTPS	Base objects	Key Wrapping Specification	FLEX
+2.0 JSON/HTTPS	Base objects	Key Wrapping Specification	OK
 2.1 TTLV/TLS	Base objects	Key Wrapping Specification	OK
 2.1 TTLV/HTTPS	Base objects	Key Wrapping Specification	OK
-2.1 JSON/HTTPS	Base objects	Key Wrapping Specification	FLEX
+2.1 JSON/HTTPS	Base objects	Key Wrapping Specification	OK
 2.0 TTLV/TLS	Base objects	Server Information	OK
 2.0 TTLV/HTTPS	Base objects	Server Information	OK
 2.0 JSON/HTTPS	Base objects	Server Information	OK
@@ -607,10 +607,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Base objects	Extension Information	OK
 2.0 TTLV/TLS	Base objects	Data	OK
 2.0 TTLV/HTTPS	Base objects	Data	OK
-2.0 JSON/HTTPS	Base objects	Data	FLEX
+2.0 JSON/HTTPS	Base objects	Data	OK
 2.1 TTLV/TLS	Base objects	Data	OK
 2.1 TTLV/HTTPS	Base objects	Data	OK
-2.1 JSON/HTTPS	Base objects	Data	FLEX
+2.1 JSON/HTTPS	Base objects	Data	OK
 2.0 TTLV/TLS	Base objects	Data Length	OK
 2.0 TTLV/HTTPS	Base objects	Data Length	OK
 2.0 JSON/HTTPS	Base objects	Data Length	OK
@@ -619,40 +619,40 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Base objects	Data Length	OK
 2.0 TTLV/TLS	Base objects	Signature Data	OK
 2.0 TTLV/HTTPS	Base objects	Signature Data	OK
-2.0 JSON/HTTPS	Base objects	Signature Data	FLEX
+2.0 JSON/HTTPS	Base objects	Signature Data	OK
 2.1 TTLV/TLS	Base objects	Signature Data	OK
 2.1 TTLV/HTTPS	Base objects	Signature Data	OK
-2.1 JSON/HTTPS	Base objects	Signature Data	FLEX
+2.1 JSON/HTTPS	Base objects	Signature Data	OK
 2.0 TTLV/TLS	Base objects	MAC Data	OK
 2.0 TTLV/HTTPS	Base objects	MAC Data	OK
-2.0 JSON/HTTPS	Base objects	MAC Data	FLEX
+2.0 JSON/HTTPS	Base objects	MAC Data	OK
 2.1 TTLV/TLS	Base objects	MAC Data	OK
 2.1 TTLV/HTTPS	Base objects	MAC Data	OK
-2.1 JSON/HTTPS	Base objects	MAC Data	FLEX
+2.1 JSON/HTTPS	Base objects	MAC Data	OK
 2.0 TTLV/TLS	Base objects	Nonce	OK
 2.0 TTLV/HTTPS	Base objects	Nonce	OK
-2.0 JSON/HTTPS	Base objects	Nonce	FLEX
+2.0 JSON/HTTPS	Base objects	Nonce	OK
 2.1 TTLV/TLS	Base objects	Nonce	OK
 2.1 TTLV/HTTPS	Base objects	Nonce	OK
-2.1 JSON/HTTPS	Base objects	Nonce	FLEX
+2.1 JSON/HTTPS	Base objects	Nonce	OK
 2.0 TTLV/TLS	Base objects	Correlation Value	OK
 2.0 TTLV/HTTPS	Base objects	Correlation Value	OK
-2.0 JSON/HTTPS	Base objects	Correlation Value	FLEX
+2.0 JSON/HTTPS	Base objects	Correlation Value	OK
 2.1 TTLV/TLS	Base objects	Correlation Value	OK
 2.1 TTLV/HTTPS	Base objects	Correlation Value	OK
-2.1 JSON/HTTPS	Base objects	Correlation Value	FLEX
+2.1 JSON/HTTPS	Base objects	Correlation Value	OK
 2.0 TTLV/TLS	Base objects	Init Indicator	OK
 2.0 TTLV/HTTPS	Base objects	Init Indicator	OK
-2.0 JSON/HTTPS	Base objects	Init Indicator	FLEX
+2.0 JSON/HTTPS	Base objects	Init Indicator	OK
 2.1 TTLV/TLS	Base objects	Init Indicator	OK
 2.1 TTLV/HTTPS	Base objects	Init Indicator	OK
-2.1 JSON/HTTPS	Base objects	Init Indicator	FLEX
+2.1 JSON/HTTPS	Base objects	Init Indicator	OK
 2.0 TTLV/TLS	Base objects	Final Indicator	OK
 2.0 TTLV/HTTPS	Base objects	Final Indicator	OK
-2.0 JSON/HTTPS	Base objects	Final Indicator	FLEX
+2.0 JSON/HTTPS	Base objects	Final Indicator	OK
 2.1 TTLV/TLS	Base objects	Final Indicator	OK
 2.1 TTLV/HTTPS	Base objects	Final Indicator	OK
-2.1 JSON/HTTPS	Base objects	Final Indicator	FLEX
+2.1 JSON/HTTPS	Base objects	Final Indicator	OK
 2.0 TTLV/TLS	Base objects	RNG Parameters	OK
 2.0 TTLV/HTTPS	Base objects	RNG Parameters	OK
 2.0 JSON/HTTPS	Base objects	RNG Parameters	OK
@@ -671,54 +671,54 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Base objects	Validation Information	FAIL
 2.1 TTLV/HTTPS	Base objects	Validation Information	FAIL
 2.1 JSON/HTTPS	Base objects	Validation Information	FAIL
-2.0 TTLV/TLS	Base objects	Capability Information	FAIL
-2.0 TTLV/HTTPS	Base objects	Capability Information	FAIL
-2.0 JSON/HTTPS	Base objects	Capability Information	FAIL
-2.1 TTLV/TLS	Base objects	Capability Information	FAIL
-2.1 TTLV/HTTPS	Base objects	Capability Information	FAIL
-2.1 JSON/HTTPS	Base objects	Capability Information	FAIL
+2.0 TTLV/TLS	Base objects	Capability Information	OK
+2.0 TTLV/HTTPS	Base objects	Capability Information	OK
+2.0 JSON/HTTPS	Base objects	Capability Information	OK
+2.1 TTLV/TLS	Base objects	Capability Information	OK
+2.1 TTLV/HTTPS	Base objects	Capability Information	OK
+2.1 JSON/HTTPS	Base objects	Capability Information	OK
 2.0 TTLV/TLS	Base objects	Authenticated Encryption Additional Data	OK
 2.0 TTLV/HTTPS	Base objects	Authenticated Encryption Additional Data	OK
-2.0 JSON/HTTPS	Base objects	Authenticated Encryption Additional Data	FLEX
+2.0 JSON/HTTPS	Base objects	Authenticated Encryption Additional Data	OK
 2.1 TTLV/TLS	Base objects	Authenticated Encryption Additional Data	OK
 2.1 TTLV/HTTPS	Base objects	Authenticated Encryption Additional Data	OK
-2.1 JSON/HTTPS	Base objects	Authenticated Encryption Additional Data	FLEX
+2.1 JSON/HTTPS	Base objects	Authenticated Encryption Additional Data	OK
 2.0 TTLV/TLS	Base objects	Authenticated Encryption Tag	OK
 2.0 TTLV/HTTPS	Base objects	Authenticated Encryption Tag	OK
-2.0 JSON/HTTPS	Base objects	Authenticated Encryption Tag	FLEX
+2.0 JSON/HTTPS	Base objects	Authenticated Encryption Tag	OK
 2.1 TTLV/TLS	Base objects	Authenticated Encryption Tag	OK
 2.1 TTLV/HTTPS	Base objects	Authenticated Encryption Tag	OK
-2.1 JSON/HTTPS	Base objects	Authenticated Encryption Tag	FLEX
+2.1 JSON/HTTPS	Base objects	Authenticated Encryption Tag	OK
 2.0 TTLV/TLS	Transparent key structures	Symmetric Key	OK
 2.0 TTLV/HTTPS	Transparent key structures	Symmetric Key	OK
-2.0 JSON/HTTPS	Transparent key structures	Symmetric Key	FLEX
+2.0 JSON/HTTPS	Transparent key structures	Symmetric Key	OK
 2.1 TTLV/TLS	Transparent key structures	Symmetric Key	OK
 2.1 TTLV/HTTPS	Transparent key structures	Symmetric Key	OK
-2.1 JSON/HTTPS	Transparent key structures	Symmetric Key	FLEX
+2.1 JSON/HTTPS	Transparent key structures	Symmetric Key	OK
 2.0 TTLV/TLS	Transparent key structures	DSA Private Key	OK
 2.0 TTLV/HTTPS	Transparent key structures	DSA Private Key	OK
-2.0 JSON/HTTPS	Transparent key structures	DSA Private Key	FLEX
+2.0 JSON/HTTPS	Transparent key structures	DSA Private Key	OK
 2.1 TTLV/TLS	Transparent key structures	DSA Private Key	OK
 2.1 TTLV/HTTPS	Transparent key structures	DSA Private Key	OK
-2.1 JSON/HTTPS	Transparent key structures	DSA Private Key	FLEX
+2.1 JSON/HTTPS	Transparent key structures	DSA Private Key	OK
 2.0 TTLV/TLS	Transparent key structures	DSA Public Key	OK
 2.0 TTLV/HTTPS	Transparent key structures	DSA Public Key	OK
-2.0 JSON/HTTPS	Transparent key structures	DSA Public Key	FLEX
+2.0 JSON/HTTPS	Transparent key structures	DSA Public Key	OK
 2.1 TTLV/TLS	Transparent key structures	DSA Public Key	OK
 2.1 TTLV/HTTPS	Transparent key structures	DSA Public Key	OK
-2.1 JSON/HTTPS	Transparent key structures	DSA Public Key	FLEX
+2.1 JSON/HTTPS	Transparent key structures	DSA Public Key	OK
 2.0 TTLV/TLS	Transparent key structures	RSA Private Key	OK
 2.0 TTLV/HTTPS	Transparent key structures	RSA Private Key	OK
-2.0 JSON/HTTPS	Transparent key structures	RSA Private Key	FLEX
+2.0 JSON/HTTPS	Transparent key structures	RSA Private Key	OK
 2.1 TTLV/TLS	Transparent key structures	RSA Private Key	OK
 2.1 TTLV/HTTPS	Transparent key structures	RSA Private Key	OK
-2.1 JSON/HTTPS	Transparent key structures	RSA Private Key	FLEX
+2.1 JSON/HTTPS	Transparent key structures	RSA Private Key	OK
 2.0 TTLV/TLS	Transparent key structures	RSA Public Key	OK
 2.0 TTLV/HTTPS	Transparent key structures	RSA Public Key	OK
-2.0 JSON/HTTPS	Transparent key structures	RSA Public Key	FLEX
+2.0 JSON/HTTPS	Transparent key structures	RSA Public Key	OK
 2.1 TTLV/TLS	Transparent key structures	RSA Public Key	OK
 2.1 TTLV/HTTPS	Transparent key structures	RSA Public Key	OK
-2.1 JSON/HTTPS	Transparent key structures	RSA Public Key	FLEX
+2.1 JSON/HTTPS	Transparent key structures	RSA Public Key	OK
 2.0 TTLV/TLS	Transparent key structures	DH Private Key	FAIL
 2.0 TTLV/HTTPS	Transparent key structures	DH Private Key	FAIL
 2.0 JSON/HTTPS	Transparent key structures	DH Private Key	FAIL
@@ -733,28 +733,28 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Transparent key structures	DH Public Key	FAIL
 2.0 TTLV/TLS	Transparent key structures	EC Private Key	OK
 2.0 TTLV/HTTPS	Transparent key structures	EC Private Key	OK
-2.0 JSON/HTTPS	Transparent key structures	EC Private Key	FLEX
+2.0 JSON/HTTPS	Transparent key structures	EC Private Key	OK
 2.1 TTLV/TLS	Transparent key structures	EC Private Key	OK
 2.1 TTLV/HTTPS	Transparent key structures	EC Private Key	OK
-2.1 JSON/HTTPS	Transparent key structures	EC Private Key	FLEX
+2.1 JSON/HTTPS	Transparent key structures	EC Private Key	OK
 2.0 TTLV/TLS	Transparent key structures	EC Public Key	OK
 2.0 TTLV/HTTPS	Transparent key structures	EC Public Key	OK
-2.0 JSON/HTTPS	Transparent key structures	EC Public Key	FLEX
+2.0 JSON/HTTPS	Transparent key structures	EC Public Key	OK
 2.1 TTLV/TLS	Transparent key structures	EC Public Key	OK
 2.1 TTLV/HTTPS	Transparent key structures	EC Public Key	OK
-2.1 JSON/HTTPS	Transparent key structures	EC Public Key	FLEX
+2.1 JSON/HTTPS	Transparent key structures	EC Public Key	OK
 2.0 TTLV/TLS	Key format types	Symmetric Key: Raw	OK
 2.0 TTLV/HTTPS	Key format types	Symmetric Key: Raw	OK
-2.0 JSON/HTTPS	Key format types	Symmetric Key: Raw	FLEX
+2.0 JSON/HTTPS	Key format types	Symmetric Key: Raw	OK
 2.1 TTLV/TLS	Key format types	Symmetric Key: Raw	OK
 2.1 TTLV/HTTPS	Key format types	Symmetric Key: Raw	OK
-2.1 JSON/HTTPS	Key format types	Symmetric Key: Raw	FLEX
+2.1 JSON/HTTPS	Key format types	Symmetric Key: Raw	OK
 2.0 TTLV/TLS	Key format types	Symmetric Key: Transparent Symmetric Key	OK
 2.0 TTLV/HTTPS	Key format types	Symmetric Key: Transparent Symmetric Key	OK
-2.0 JSON/HTTPS	Key format types	Symmetric Key: Transparent Symmetric Key	FLEX
+2.0 JSON/HTTPS	Key format types	Symmetric Key: Transparent Symmetric Key	OK
 2.1 TTLV/TLS	Key format types	Symmetric Key: Transparent Symmetric Key	OK
 2.1 TTLV/HTTPS	Key format types	Symmetric Key: Transparent Symmetric Key	OK
-2.1 JSON/HTTPS	Key format types	Symmetric Key: Transparent Symmetric Key	FLEX
+2.1 JSON/HTTPS	Key format types	Symmetric Key: Transparent Symmetric Key	OK
 2.0 TTLV/TLS	Key format types	Symmetric Key: Opaque	FAIL
 2.0 TTLV/HTTPS	Key format types	Symmetric Key: Opaque	FAIL
 2.0 JSON/HTTPS	Key format types	Symmetric Key: Opaque	FAIL
@@ -763,10 +763,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Key format types	Symmetric Key: Opaque	FAIL
 2.0 TTLV/TLS	Key format types	Secret Data: Raw	OK
 2.0 TTLV/HTTPS	Key format types	Secret Data: Raw	OK
-2.0 JSON/HTTPS	Key format types	Secret Data: Raw	FLEX
+2.0 JSON/HTTPS	Key format types	Secret Data: Raw	OK
 2.1 TTLV/TLS	Key format types	Secret Data: Raw	OK
 2.1 TTLV/HTTPS	Key format types	Secret Data: Raw	OK
-2.1 JSON/HTTPS	Key format types	Secret Data: Raw	FLEX
+2.1 JSON/HTTPS	Key format types	Secret Data: Raw	OK
 2.0 TTLV/TLS	Key format types	Secret Data: Opaque	OK
 2.0 TTLV/HTTPS	Key format types	Secret Data: Opaque	OK
 2.0 JSON/HTTPS	Key format types	Secret Data: Opaque	OK
@@ -775,100 +775,100 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Key format types	Secret Data: Opaque	OK
 2.0 TTLV/TLS	Key format types	RSA Private Key: PKCS#1	OK
 2.0 TTLV/HTTPS	Key format types	RSA Private Key: PKCS#1	OK
-2.0 JSON/HTTPS	Key format types	RSA Private Key: PKCS#1	FLEX
+2.0 JSON/HTTPS	Key format types	RSA Private Key: PKCS#1	OK
 2.1 TTLV/TLS	Key format types	RSA Private Key: PKCS#1	OK
 2.1 TTLV/HTTPS	Key format types	RSA Private Key: PKCS#1	OK
-2.1 JSON/HTTPS	Key format types	RSA Private Key: PKCS#1	FLEX
+2.1 JSON/HTTPS	Key format types	RSA Private Key: PKCS#1	OK
 2.0 TTLV/TLS	Key format types	RSA Private Key: PKCS#8	OK
 2.0 TTLV/HTTPS	Key format types	RSA Private Key: PKCS#8	OK
-2.0 JSON/HTTPS	Key format types	RSA Private Key: PKCS#8	FLEX
+2.0 JSON/HTTPS	Key format types	RSA Private Key: PKCS#8	OK
 2.1 TTLV/TLS	Key format types	RSA Private Key: PKCS#8	OK
 2.1 TTLV/HTTPS	Key format types	RSA Private Key: PKCS#8	OK
-2.1 JSON/HTTPS	Key format types	RSA Private Key: PKCS#8	FLEX
+2.1 JSON/HTTPS	Key format types	RSA Private Key: PKCS#8	OK
 2.0 TTLV/TLS	Key format types	RSA Private Key: Transparent RSA Private Key	OK
 2.0 TTLV/HTTPS	Key format types	RSA Private Key: Transparent RSA Private Key	OK
-2.0 JSON/HTTPS	Key format types	RSA Private Key: Transparent RSA Private Key	FLEX
+2.0 JSON/HTTPS	Key format types	RSA Private Key: Transparent RSA Private Key	OK
 2.1 TTLV/TLS	Key format types	RSA Private Key: Transparent RSA Private Key	OK
 2.1 TTLV/HTTPS	Key format types	RSA Private Key: Transparent RSA Private Key	OK
-2.1 JSON/HTTPS	Key format types	RSA Private Key: Transparent RSA Private Key	FLEX
+2.1 JSON/HTTPS	Key format types	RSA Private Key: Transparent RSA Private Key	OK
 2.0 TTLV/TLS	Key format types	RSA Public Key: PKCS#1	OK
 2.0 TTLV/HTTPS	Key format types	RSA Public Key: PKCS#1	OK
-2.0 JSON/HTTPS	Key format types	RSA Public Key: PKCS#1	FLEX
+2.0 JSON/HTTPS	Key format types	RSA Public Key: PKCS#1	OK
 2.1 TTLV/TLS	Key format types	RSA Public Key: PKCS#1	OK
 2.1 TTLV/HTTPS	Key format types	RSA Public Key: PKCS#1	OK
-2.1 JSON/HTTPS	Key format types	RSA Public Key: PKCS#1	FLEX
+2.1 JSON/HTTPS	Key format types	RSA Public Key: PKCS#1	OK
 2.0 TTLV/TLS	Key format types	RSA Public Key: PKCS#8	OK
 2.0 TTLV/HTTPS	Key format types	RSA Public Key: PKCS#8	OK
-2.0 JSON/HTTPS	Key format types	RSA Public Key: PKCS#8	FLEX
+2.0 JSON/HTTPS	Key format types	RSA Public Key: PKCS#8	OK
 2.1 TTLV/TLS	Key format types	RSA Public Key: PKCS#8	OK
 2.1 TTLV/HTTPS	Key format types	RSA Public Key: PKCS#8	OK
-2.1 JSON/HTTPS	Key format types	RSA Public Key: PKCS#8	FLEX
+2.1 JSON/HTTPS	Key format types	RSA Public Key: PKCS#8	OK
 2.0 TTLV/TLS	Key format types	RSA Public Key: Transparent RSA Public Key	OK
 2.0 TTLV/HTTPS	Key format types	RSA Public Key: Transparent RSA Public Key	OK
-2.0 JSON/HTTPS	Key format types	RSA Public Key: Transparent RSA Public Key	FLEX
+2.0 JSON/HTTPS	Key format types	RSA Public Key: Transparent RSA Public Key	OK
 2.1 TTLV/TLS	Key format types	RSA Public Key: Transparent RSA Public Key	OK
 2.1 TTLV/HTTPS	Key format types	RSA Public Key: Transparent RSA Public Key	OK
-2.1 JSON/HTTPS	Key format types	RSA Public Key: Transparent RSA Public Key	FLEX
+2.1 JSON/HTTPS	Key format types	RSA Public Key: Transparent RSA Public Key	OK
 2.0 TTLV/TLS	Key format types	RSA Public Key: X.509	OK
 2.0 TTLV/HTTPS	Key format types	RSA Public Key: X.509	OK
-2.0 JSON/HTTPS	Key format types	RSA Public Key: X.509	FLEX
+2.0 JSON/HTTPS	Key format types	RSA Public Key: X.509	OK
 2.1 TTLV/TLS	Key format types	RSA Public Key: X.509	OK
 2.1 TTLV/HTTPS	Key format types	RSA Public Key: X.509	OK
-2.1 JSON/HTTPS	Key format types	RSA Public Key: X.509	FLEX
+2.1 JSON/HTTPS	Key format types	RSA Public Key: X.509	OK
 2.0 TTLV/TLS	Key format types	EC Private Key: Transparent EC Private Key	OK
 2.0 TTLV/HTTPS	Key format types	EC Private Key: Transparent EC Private Key	OK
-2.0 JSON/HTTPS	Key format types	EC Private Key: Transparent EC Private Key	FLEX
+2.0 JSON/HTTPS	Key format types	EC Private Key: Transparent EC Private Key	OK
 2.1 TTLV/TLS	Key format types	EC Private Key: Transparent EC Private Key	OK
 2.1 TTLV/HTTPS	Key format types	EC Private Key: Transparent EC Private Key	OK
-2.1 JSON/HTTPS	Key format types	EC Private Key: Transparent EC Private Key	FLEX
+2.1 JSON/HTTPS	Key format types	EC Private Key: Transparent EC Private Key	OK
 2.0 TTLV/TLS	Key format types	EC Private Key: PKCS#8	OK
 2.0 TTLV/HTTPS	Key format types	EC Private Key: PKCS#8	OK
-2.0 JSON/HTTPS	Key format types	EC Private Key: PKCS#8	FLEX
+2.0 JSON/HTTPS	Key format types	EC Private Key: PKCS#8	OK
 2.1 TTLV/TLS	Key format types	EC Private Key: PKCS#8	OK
 2.1 TTLV/HTTPS	Key format types	EC Private Key: PKCS#8	OK
-2.1 JSON/HTTPS	Key format types	EC Private Key: PKCS#8	FLEX
+2.1 JSON/HTTPS	Key format types	EC Private Key: PKCS#8	OK
 2.0 TTLV/TLS	Key format types	EC Private Key: ECPrivateKey	OK
 2.0 TTLV/HTTPS	Key format types	EC Private Key: ECPrivateKey	OK
-2.0 JSON/HTTPS	Key format types	EC Private Key: ECPrivateKey	FLEX
+2.0 JSON/HTTPS	Key format types	EC Private Key: ECPrivateKey	OK
 2.1 TTLV/TLS	Key format types	EC Private Key: ECPrivateKey	OK
 2.1 TTLV/HTTPS	Key format types	EC Private Key: ECPrivateKey	OK
-2.1 JSON/HTTPS	Key format types	EC Private Key: ECPrivateKey	FLEX
+2.1 JSON/HTTPS	Key format types	EC Private Key: ECPrivateKey	OK
 2.0 TTLV/TLS	Key format types	EC Public Key: Transparent EC Public Key	OK
 2.0 TTLV/HTTPS	Key format types	EC Public Key: Transparent EC Public Key	OK
-2.0 JSON/HTTPS	Key format types	EC Public Key: Transparent EC Public Key	FLEX
+2.0 JSON/HTTPS	Key format types	EC Public Key: Transparent EC Public Key	OK
 2.1 TTLV/TLS	Key format types	EC Public Key: Transparent EC Public Key	OK
 2.1 TTLV/HTTPS	Key format types	EC Public Key: Transparent EC Public Key	OK
-2.1 JSON/HTTPS	Key format types	EC Public Key: Transparent EC Public Key	FLEX
+2.1 JSON/HTTPS	Key format types	EC Public Key: Transparent EC Public Key	OK
 2.0 TTLV/TLS	Key format types	EC Public Key: PKCS#8	OK
 2.0 TTLV/HTTPS	Key format types	EC Public Key: PKCS#8	OK
-2.0 JSON/HTTPS	Key format types	EC Public Key: PKCS#8	FLEX
+2.0 JSON/HTTPS	Key format types	EC Public Key: PKCS#8	OK
 2.1 TTLV/TLS	Key format types	EC Public Key: PKCS#8	OK
 2.1 TTLV/HTTPS	Key format types	EC Public Key: PKCS#8	OK
-2.1 JSON/HTTPS	Key format types	EC Public Key: PKCS#8	FLEX
+2.1 JSON/HTTPS	Key format types	EC Public Key: PKCS#8	OK
 2.0 TTLV/TLS	Key format types	EC Public Key: X.509	OK
 2.0 TTLV/HTTPS	Key format types	EC Public Key: X.509	OK
-2.0 JSON/HTTPS	Key format types	EC Public Key: X.509	FLEX
+2.0 JSON/HTTPS	Key format types	EC Public Key: X.509	OK
 2.1 TTLV/TLS	Key format types	EC Public Key: X.509	OK
 2.1 TTLV/HTTPS	Key format types	EC Public Key: X.509	OK
-2.1 JSON/HTTPS	Key format types	EC Public Key: X.509	FLEX
+2.1 JSON/HTTPS	Key format types	EC Public Key: X.509	OK
 2.0 TTLV/TLS	Key format types	DSA Private Key: Transparent DSA Private Key	OK
 2.0 TTLV/HTTPS	Key format types	DSA Private Key: Transparent DSA Private Key	OK
-2.0 JSON/HTTPS	Key format types	DSA Private Key: Transparent DSA Private Key	FLEX
+2.0 JSON/HTTPS	Key format types	DSA Private Key: Transparent DSA Private Key	OK
 2.1 TTLV/TLS	Key format types	DSA Private Key: Transparent DSA Private Key	OK
 2.1 TTLV/HTTPS	Key format types	DSA Private Key: Transparent DSA Private Key	OK
-2.1 JSON/HTTPS	Key format types	DSA Private Key: Transparent DSA Private Key	FLEX
+2.1 JSON/HTTPS	Key format types	DSA Private Key: Transparent DSA Private Key	OK
 2.0 TTLV/TLS	Key format types	DSA Public Key: Transparent DSA Public Key	OK
 2.0 TTLV/HTTPS	Key format types	DSA Public Key: Transparent DSA Public Key	OK
-2.0 JSON/HTTPS	Key format types	DSA Public Key: Transparent DSA Public Key	FLEX
+2.0 JSON/HTTPS	Key format types	DSA Public Key: Transparent DSA Public Key	OK
 2.1 TTLV/TLS	Key format types	DSA Public Key: Transparent DSA Public Key	OK
 2.1 TTLV/HTTPS	Key format types	DSA Public Key: Transparent DSA Public Key	OK
-2.1 JSON/HTTPS	Key format types	DSA Public Key: Transparent DSA Public Key	FLEX
+2.1 JSON/HTTPS	Key format types	DSA Public Key: Transparent DSA Public Key	OK
 2.0 TTLV/TLS	Key format types	Certificate: X.509	OK
 2.0 TTLV/HTTPS	Key format types	Certificate: X.509	OK
-2.0 JSON/HTTPS	Key format types	Certificate: X.509	FLEX
+2.0 JSON/HTTPS	Key format types	Certificate: X.509	OK
 2.1 TTLV/TLS	Key format types	Certificate: X.509	OK
 2.1 TTLV/HTTPS	Key format types	Certificate: X.509	OK
-2.1 JSON/HTTPS	Key format types	Certificate: X.509	FLEX
+2.1 JSON/HTTPS	Key format types	Certificate: X.509	OK
 2.0 TTLV/TLS	Key format types	Certificate Request: PKCS#10	FAIL
 2.0 TTLV/HTTPS	Key format types	Certificate Request: PKCS#10	FAIL
 2.0 JSON/HTTPS	Key format types	Certificate Request: PKCS#10	FAIL
@@ -877,10 +877,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Key format types	Certificate Request: PKCS#10	FAIL
 2.0 TTLV/TLS	Key format types	Private Key: PKCS#12	OK
 2.0 TTLV/HTTPS	Key format types	Private Key: PKCS#12	OK
-2.0 JSON/HTTPS	Key format types	Private Key: PKCS#12	FLEX
+2.0 JSON/HTTPS	Key format types	Private Key: PKCS#12	OK
 2.1 TTLV/TLS	Key format types	Private Key: PKCS#12	OK
 2.1 TTLV/HTTPS	Key format types	Private Key: PKCS#12	OK
-2.1 JSON/HTTPS	Key format types	Private Key: PKCS#12	FLEX
+2.1 JSON/HTTPS	Key format types	Private Key: PKCS#12	OK
 2.0 TTLV/TLS	Key format types	ML-KEM Private Key: Seed Private Key	N/A
 2.0 TTLV/HTTPS	Key format types	ML-KEM Private Key: Seed Private Key	N/A
 2.0 JSON/HTTPS	Key format types	ML-KEM Private Key: Seed Private Key	N/A
@@ -889,10 +889,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Key format types	ML-KEM Private Key: Seed Private Key	N/A
 2.0 TTLV/TLS	Key format types	Key Compression Type: EC Public Key Type Uncompressed	OK
 2.0 TTLV/HTTPS	Key format types	Key Compression Type: EC Public Key Type Uncompressed	OK
-2.0 JSON/HTTPS	Key format types	Key Compression Type: EC Public Key Type Uncompressed	FLEX
+2.0 JSON/HTTPS	Key format types	Key Compression Type: EC Public Key Type Uncompressed	OK
 2.1 TTLV/TLS	Key format types	Key Compression Type: EC Public Key Type Uncompressed	OK
 2.1 TTLV/HTTPS	Key format types	Key Compression Type: EC Public Key Type Uncompressed	OK
-2.1 JSON/HTTPS	Key format types	Key Compression Type: EC Public Key Type Uncompressed	FLEX
+2.1 JSON/HTTPS	Key format types	Key Compression Type: EC Public Key Type Uncompressed	OK
 2.0 TTLV/TLS	Key format types	Key Compression Type: EC Public Key Type X9.62 Compressed Prime	FAIL
 2.0 TTLV/HTTPS	Key format types	Key Compression Type: EC Public Key Type X9.62 Compressed Prime	FAIL
 2.0 JSON/HTTPS	Key format types	Key Compression Type: EC Public Key Type X9.62 Compressed Prime	FAIL
@@ -901,88 +901,88 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Key format types	Key Compression Type: EC Public Key Type X9.62 Compressed Prime	FAIL
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	AES-128	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	AES-128	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-128	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-128	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	AES-128	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	AES-128	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-128	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-128	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	AES-192	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	AES-192	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-192	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-192	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	AES-192	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	AES-192	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-192	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-192	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	AES-256	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	AES-256	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-256	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-256	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	AES-256	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	AES-256	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-256	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-256	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	AES-512 (for XTS)	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	AES-512 (for XTS)	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-512 (for XTS)	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-512 (for XTS)	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	AES-512 (for XTS)	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	AES-512 (for XTS)	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-512 (for XTS)	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	AES-512 (for XTS)	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	ChaCha20-256	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	ChaCha20-256	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	ChaCha20-256	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	ChaCha20-256	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	ChaCha20-256	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	ChaCha20-256	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	ChaCha20-256	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	ChaCha20-256	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	ChaCha20-Poly1305-256	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	ChaCha20-Poly1305-256	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	ChaCha20-Poly1305-256	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	ChaCha20-Poly1305-256	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	ChaCha20-Poly1305-256	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	ChaCha20-Poly1305-256	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	ChaCha20-Poly1305-256	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	ChaCha20-Poly1305-256	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA1	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA1	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA1	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA1	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA1	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA1	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA1	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA1	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA224	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA224	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA224	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA224	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA224	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA224	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA224	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA224	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA256	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA256	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA256	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA256	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA256	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA256	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA256	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA256	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA384	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA384	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA384	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA384	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA384	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA384	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA384	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA384	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA512	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA512	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA512	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA512	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA512	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA512	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA512	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA512	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-256	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-256	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-256	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-256	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-256	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-256	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-256	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-256	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-512	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-512	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-512	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-512	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-512	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-512	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-512	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-512	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	3DES-168	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	3DES-168	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	Camellia-256	FAIL
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	Camellia-256	FAIL
 2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	Camellia-256	FAIL
@@ -1009,70 +1009,70 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	Twofish-256	FAIL
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	Secret Data (Create)	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	Secret Data (Create)	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	Secret Data (Create)	FLEX
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	Secret Data (Create)	OK
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	Secret Data (Create)	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	Secret Data (Create)	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	Secret Data (Create)	FLEX
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	Secret Data (Create)	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	RSA-1024	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-1024	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-1024	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-1024	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	RSA-1024	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-1024	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-1024	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-1024	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	RSA-2048	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-2048	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-2048	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-2048	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	RSA-2048	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-2048	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-2048	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-2048	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	RSA-3072	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-3072	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-3072	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-3072	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	RSA-3072	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-3072	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-3072	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-3072	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	RSA-4096	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-4096	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-4096	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-4096	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	RSA-4096	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-4096	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-4096	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	RSA-4096	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC P-192	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-192	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-192	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-192	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC P-192	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-192	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-192	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-192	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC P-224	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-224	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-224	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-224	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC P-224	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-224	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-224	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-224	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC P-256	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-256	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-256	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-256	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC P-256	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-256	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-256	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-256	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC P-384	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-384	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-384	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-384	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC P-384	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-384	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-384	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-384	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC P-521	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-521	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-521	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-521	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC P-521	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-521	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-521	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC P-521	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC secp256k1	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC secp256k1	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC secp256k1	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC secp256k1	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC secp256k1	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC secp256k1	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC secp256k1	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC secp256k1	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	FAIL
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	FAIL
 2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	FAIL
@@ -1081,28 +1081,28 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	FAIL
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	X25519	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	X25519	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	X25519	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	X25519	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	X25519	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	X25519	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	X25519	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	X25519	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	X448	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	X448	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	X448	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	X448	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	X448	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	X448	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	X448	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	X448	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	Ed25519	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed25519	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed25519	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed25519	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	Ed25519	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed25519	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed25519	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed25519	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	Ed448	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed448	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed448	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed448	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	Ed448	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed448	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed448	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed448	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	DSA-2048	FAIL
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	DSA-2048	FAIL
 2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	DSA-2048	FAIL
@@ -1117,46 +1117,46 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	DH-2048	FAIL
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	ML-KEM-768	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-KEM-768	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-KEM-768	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-KEM-768	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	ML-KEM-768	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-KEM-768	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-KEM-768	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-KEM-768	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	ML-DSA-65	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-DSA-65	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-DSA-65	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-DSA-65	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	ML-DSA-65	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-DSA-65	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-DSA-65	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-DSA-65	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	SLH-DSA-SHA2-128s	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	SLH-DSA-SHA2-128s	OK
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	SLH-DSA-SHA2-128s	FLEX
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	SLH-DSA-SHA2-128s	OK
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	SLH-DSA-SHA2-128s	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	SLH-DSA-SHA2-128s	OK
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	SLH-DSA-SHA2-128s	FLEX
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	SLH-DSA-SHA2-128s	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-GCM	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-GCM	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-GCM	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-GCM	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-GCM	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-GCM	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-GCM	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-GCM	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (PKCS#5 padding)	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (PKCS#5 padding)	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (PKCS#5 padding)	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (PKCS#5 padding)	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (PKCS#5 padding)	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (PKCS#5 padding)	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (PKCS#5 padding)	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (PKCS#5 padding)	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (no padding)	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (no padding)	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (no padding)	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (no padding)	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (no padding)	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (no padding)	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (no padding)	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CBC (no padding)	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-ECB	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-ECB	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-ECB	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-ECB	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-ECB	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-ECB	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-ECB	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-ECB	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	FAIL
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	FAIL
 2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	FAIL
@@ -1183,40 +1183,40 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	FAIL
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-XTS	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-XTS	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-XTS	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-XTS	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-XTS	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-XTS	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-XTS	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-XTS	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-GCM-SIV	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-GCM-SIV	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-GCM-SIV	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-GCM-SIV	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-GCM-SIV	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-GCM-SIV	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-GCM-SIV	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-GCM-SIV	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap (RFC 3394) as a mode of Encrypt	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap (RFC 3394) as a mode of Encrypt	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap (RFC 3394) as a mode of Encrypt	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap (RFC 3394) as a mode of Encrypt	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap (RFC 3394) as a mode of Encrypt	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap (RFC 3394) as a mode of Encrypt	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap (RFC 3394) as a mode of Encrypt	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap (RFC 3394) as a mode of Encrypt	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap with Padding (RFC 5649) as a mode of Encrypt	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap with Padding (RFC 5649) as a mode of Encrypt	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap with Padding (RFC 5649) as a mode of Encrypt	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap with Padding (RFC 5649) as a mode of Encrypt	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap with Padding (RFC 5649) as a mode of Encrypt	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap with Padding (RFC 5649) as a mode of Encrypt	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap with Padding (RFC 5649) as a mode of Encrypt	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES Key Wrap with Padding (RFC 5649) as a mode of Encrypt	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	ChaCha20-Poly1305	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	ChaCha20-Poly1305	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	ChaCha20-Poly1305	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	ChaCha20-Poly1305	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	ChaCha20-Poly1305	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	ChaCha20-Poly1305	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	ChaCha20-Poly1305	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	ChaCha20-Poly1305	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	ChaCha20	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	ChaCha20	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	ChaCha20	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	ChaCha20	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	ChaCha20	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	ChaCha20	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	ChaCha20	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	ChaCha20	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	3DES-CBC	FAIL
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	3DES-CBC	FAIL
 2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	3DES-CBC	FAIL
@@ -1225,16 +1225,16 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	3DES-CBC	FAIL
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	RSA-OAEP	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA-OAEP	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA-OAEP	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA-OAEP	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	RSA-OAEP	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA-OAEP	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA-OAEP	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA-OAEP	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	RSA PKCS#1 v1.5	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA PKCS#1 v1.5	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA PKCS#1 v1.5	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA PKCS#1 v1.5	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	RSA PKCS#1 v1.5	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA PKCS#1 v1.5	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA PKCS#1 v1.5	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA PKCS#1 v1.5	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	RSA-OAEP with AES-128-GCM (hybrid)	FAIL
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA-OAEP with AES-128-GCM (hybrid)	FAIL
 2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA-OAEP with AES-128-GCM (hybrid)	FAIL
@@ -1243,112 +1243,112 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	RSA-OAEP with AES-128-GCM (hybrid)	FAIL
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	ECIES (NIST curves)	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	ECIES (NIST curves)	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	ECIES (NIST curves)	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	ECIES (NIST curves)	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	ECIES (NIST curves)	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	ECIES (NIST curves)	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	ECIES (NIST curves)	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	ECIES (NIST curves)	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	Salsa sealed box (X25519)	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	Salsa sealed box (X25519)	OK
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	Salsa sealed box (X25519)	FLEX
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	Salsa sealed box (X25519)	OK
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	Salsa sealed box (X25519)	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	Salsa sealed box (X25519)	OK
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	Salsa sealed box (X25519)	FLEX
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	Salsa sealed box (X25519)	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-256	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-256	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-256	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-256	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-256	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-256	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-256	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-256	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-384	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-384	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-384	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-384	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-384	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-384	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-384	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-384	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-512	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-512	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-512	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-512	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-512	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-512	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-512	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSASSA-PSS, SHA-512	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-1	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-256	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-384	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	RSA PKCS#1 v1.5, SHA-512	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-256, SHA-256	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-384, SHA-384	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA P-521, SHA-512	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA secp256k1, SHA-256	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA secp256k1, SHA-256	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA secp256k1, SHA-256	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA secp256k1, SHA-256	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	ECDSA secp256k1, SHA-256	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ECDSA secp256k1, SHA-256	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA secp256k1, SHA-256	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ECDSA secp256k1, SHA-256	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	Ed25519	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	Ed25519	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	Ed25519	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	Ed25519	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	Ed25519	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	Ed25519	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	Ed25519	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	Ed25519	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	Ed448	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	Ed448	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	Ed448	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	Ed448	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	Ed448	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	Ed448	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	Ed448	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	Ed448	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	Digested Data (RSASSA-PSS, SHA-256)	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	Digested Data (RSASSA-PSS, SHA-256)	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	Digested Data (RSASSA-PSS, SHA-256)	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	Digested Data (RSASSA-PSS, SHA-256)	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	Digested Data (RSASSA-PSS, SHA-256)	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	Digested Data (RSASSA-PSS, SHA-256)	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	Digested Data (RSASSA-PSS, SHA-256)	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	Digested Data (RSASSA-PSS, SHA-256)	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	Digested Data (ECDSA P-256, SHA-256)	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	Digested Data (ECDSA P-256, SHA-256)	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	Digested Data (ECDSA P-256, SHA-256)	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	Digested Data (ECDSA P-256, SHA-256)	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	Digested Data (ECDSA P-256, SHA-256)	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	Digested Data (ECDSA P-256, SHA-256)	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	Digested Data (ECDSA P-256, SHA-256)	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	Digested Data (ECDSA P-256, SHA-256)	OK
 2.0 TTLV/TLS	Algorithms: Sign and Signature Verify	ML-DSA-65	OK
 2.0 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ML-DSA-65	OK
-2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ML-DSA-65	FLEX
+2.0 JSON/HTTPS	Algorithms: Sign and Signature Verify	ML-DSA-65	OK
 2.1 TTLV/TLS	Algorithms: Sign and Signature Verify	ML-DSA-65	OK
 2.1 TTLV/HTTPS	Algorithms: Sign and Signature Verify	ML-DSA-65	OK
-2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ML-DSA-65	FLEX
+2.1 JSON/HTTPS	Algorithms: Sign and Signature Verify	ML-DSA-65	OK
 2.0 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-MD5	FAIL
 2.0 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-MD5	FAIL
 2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-MD5	FAIL
@@ -1357,70 +1357,70 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-MD5	FAIL
 2.0 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA1	OK
 2.0 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA1	OK
-2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA1	FLEX
+2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA1	OK
 2.1 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA1	OK
 2.1 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA1	OK
-2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA1	FLEX
+2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA1	OK
 2.0 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA224	OK
 2.0 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA224	OK
-2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA224	FLEX
+2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA224	OK
 2.1 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA224	OK
 2.1 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA224	OK
-2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA224	FLEX
+2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA224	OK
 2.0 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA256	OK
 2.0 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA256	OK
-2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA256	FLEX
+2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA256	OK
 2.1 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA256	OK
 2.1 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA256	OK
-2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA256	FLEX
+2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA256	OK
 2.0 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA384	OK
 2.0 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA384	OK
-2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA384	FLEX
+2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA384	OK
 2.1 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA384	OK
 2.1 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA384	OK
-2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA384	FLEX
+2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA384	OK
 2.0 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA512	OK
 2.0 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA512	OK
-2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA512	FLEX
+2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA512	OK
 2.1 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA512	OK
 2.1 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA512	OK
-2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA512	FLEX
+2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA512	OK
 2.0 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA3-224	OK
 2.0 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-224	OK
-2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-224	FLEX
+2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-224	OK
 2.1 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA3-224	OK
 2.1 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-224	OK
-2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-224	FLEX
+2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-224	OK
 2.0 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA3-256	OK
 2.0 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-256	OK
-2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-256	FLEX
+2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-256	OK
 2.1 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA3-256	OK
 2.1 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-256	OK
-2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-256	FLEX
+2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-256	OK
 2.0 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA3-384	OK
 2.0 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-384	OK
-2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-384	FLEX
+2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-384	OK
 2.1 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA3-384	OK
 2.1 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-384	OK
-2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-384	FLEX
+2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-384	OK
 2.0 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA3-512	OK
 2.0 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-512	OK
-2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-512	FLEX
+2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-512	OK
 2.1 TTLV/TLS	Algorithms: MAC and MAC Verify	HMAC-SHA3-512	OK
 2.1 TTLV/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-512	OK
-2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-512	FLEX
+2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	HMAC-SHA3-512	OK
 2.0 TTLV/TLS	Algorithms: MAC and MAC Verify	AES-CMAC	OK
 2.0 TTLV/HTTPS	Algorithms: MAC and MAC Verify	AES-CMAC	OK
-2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	AES-CMAC	FLEX
+2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	AES-CMAC	OK
 2.1 TTLV/TLS	Algorithms: MAC and MAC Verify	AES-CMAC	OK
 2.1 TTLV/HTTPS	Algorithms: MAC and MAC Verify	AES-CMAC	OK
-2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	AES-CMAC	FLEX
+2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	AES-CMAC	OK
 2.0 TTLV/TLS	Algorithms: MAC and MAC Verify	AES-GMAC	OK
 2.0 TTLV/HTTPS	Algorithms: MAC and MAC Verify	AES-GMAC	OK
-2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	AES-GMAC	FLEX
+2.0 JSON/HTTPS	Algorithms: MAC and MAC Verify	AES-GMAC	OK
 2.1 TTLV/TLS	Algorithms: MAC and MAC Verify	AES-GMAC	OK
 2.1 TTLV/HTTPS	Algorithms: MAC and MAC Verify	AES-GMAC	OK
-2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	AES-GMAC	FLEX
+2.1 JSON/HTTPS	Algorithms: MAC and MAC Verify	AES-GMAC	OK
 2.0 TTLV/TLS	Algorithms: Hash	MD5	FAIL
 2.0 TTLV/HTTPS	Algorithms: Hash	MD5	FAIL
 2.0 JSON/HTTPS	Algorithms: Hash	MD5	FAIL
@@ -1457,18 +1457,18 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Algorithms: Hash	SHA-512	OK
 2.1 TTLV/HTTPS	Algorithms: Hash	SHA-512	OK
 2.1 JSON/HTTPS	Algorithms: Hash	SHA-512	OK
-2.0 TTLV/TLS	Algorithms: Hash	SHA-512/224	FAIL
-2.0 TTLV/HTTPS	Algorithms: Hash	SHA-512/224	FAIL
-2.0 JSON/HTTPS	Algorithms: Hash	SHA-512/224	FAIL
-2.1 TTLV/TLS	Algorithms: Hash	SHA-512/224	FAIL
-2.1 TTLV/HTTPS	Algorithms: Hash	SHA-512/224	FAIL
-2.1 JSON/HTTPS	Algorithms: Hash	SHA-512/224	FAIL
-2.0 TTLV/TLS	Algorithms: Hash	SHA-512/256	FAIL
-2.0 TTLV/HTTPS	Algorithms: Hash	SHA-512/256	FAIL
-2.0 JSON/HTTPS	Algorithms: Hash	SHA-512/256	FAIL
-2.1 TTLV/TLS	Algorithms: Hash	SHA-512/256	FAIL
-2.1 TTLV/HTTPS	Algorithms: Hash	SHA-512/256	FAIL
-2.1 JSON/HTTPS	Algorithms: Hash	SHA-512/256	FAIL
+2.0 TTLV/TLS	Algorithms: Hash	SHA-512/224	OK
+2.0 TTLV/HTTPS	Algorithms: Hash	SHA-512/224	OK
+2.0 JSON/HTTPS	Algorithms: Hash	SHA-512/224	OK
+2.1 TTLV/TLS	Algorithms: Hash	SHA-512/224	OK
+2.1 TTLV/HTTPS	Algorithms: Hash	SHA-512/224	OK
+2.1 JSON/HTTPS	Algorithms: Hash	SHA-512/224	OK
+2.0 TTLV/TLS	Algorithms: Hash	SHA-512/256	OK
+2.0 TTLV/HTTPS	Algorithms: Hash	SHA-512/256	OK
+2.0 JSON/HTTPS	Algorithms: Hash	SHA-512/256	OK
+2.1 TTLV/TLS	Algorithms: Hash	SHA-512/256	OK
+2.1 TTLV/HTTPS	Algorithms: Hash	SHA-512/256	OK
+2.1 JSON/HTTPS	Algorithms: Hash	SHA-512/256	OK
 2.0 TTLV/TLS	Algorithms: Hash	SHA3-224	OK
 2.0 TTLV/HTTPS	Algorithms: Hash	SHA3-224	OK
 2.0 JSON/HTTPS	Algorithms: Hash	SHA3-224	OK
@@ -1501,46 +1501,46 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms: Hash	RIPEMD-160	FAIL
 2.0 TTLV/TLS	Algorithms: Derive Key	PBKDF2, SHA-1	OK
 2.0 TTLV/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-1	OK
-2.0 JSON/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-1	FLEX
+2.0 JSON/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-1	OK
 2.1 TTLV/TLS	Algorithms: Derive Key	PBKDF2, SHA-1	OK
 2.1 TTLV/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-1	OK
-2.1 JSON/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-1	FLEX
+2.1 JSON/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-1	OK
 2.0 TTLV/TLS	Algorithms: Derive Key	PBKDF2, SHA-256	OK
 2.0 TTLV/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-256	OK
-2.0 JSON/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-256	FLEX
+2.0 JSON/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-256	OK
 2.1 TTLV/TLS	Algorithms: Derive Key	PBKDF2, SHA-256	OK
 2.1 TTLV/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-256	OK
-2.1 JSON/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-256	FLEX
+2.1 JSON/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-256	OK
 2.0 TTLV/TLS	Algorithms: Derive Key	PBKDF2, SHA-512	OK
 2.0 TTLV/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-512	OK
-2.0 JSON/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-512	FLEX
+2.0 JSON/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-512	OK
 2.1 TTLV/TLS	Algorithms: Derive Key	PBKDF2, SHA-512	OK
 2.1 TTLV/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-512	OK
-2.1 JSON/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-512	FLEX
+2.1 JSON/HTTPS	Algorithms: Derive Key	PBKDF2, SHA-512	OK
 2.0 TTLV/TLS	Algorithms: Derive Key	HKDF, SHA-256	OK
 2.0 TTLV/HTTPS	Algorithms: Derive Key	HKDF, SHA-256	OK
-2.0 JSON/HTTPS	Algorithms: Derive Key	HKDF, SHA-256	FLEX
+2.0 JSON/HTTPS	Algorithms: Derive Key	HKDF, SHA-256	OK
 2.1 TTLV/TLS	Algorithms: Derive Key	HKDF, SHA-256	OK
 2.1 TTLV/HTTPS	Algorithms: Derive Key	HKDF, SHA-256	OK
-2.1 JSON/HTTPS	Algorithms: Derive Key	HKDF, SHA-256	FLEX
+2.1 JSON/HTTPS	Algorithms: Derive Key	HKDF, SHA-256	OK
 2.0 TTLV/TLS	Algorithms: Derive Key	HKDF, SHA-512	OK
 2.0 TTLV/HTTPS	Algorithms: Derive Key	HKDF, SHA-512	OK
-2.0 JSON/HTTPS	Algorithms: Derive Key	HKDF, SHA-512	FLEX
+2.0 JSON/HTTPS	Algorithms: Derive Key	HKDF, SHA-512	OK
 2.1 TTLV/TLS	Algorithms: Derive Key	HKDF, SHA-512	OK
 2.1 TTLV/HTTPS	Algorithms: Derive Key	HKDF, SHA-512	OK
-2.1 JSON/HTTPS	Algorithms: Derive Key	HKDF, SHA-512	FLEX
+2.1 JSON/HTTPS	Algorithms: Derive Key	HKDF, SHA-512	OK
 2.0 TTLV/TLS	Algorithms: Derive Key	HASH, SHA-256	OK
 2.0 TTLV/HTTPS	Algorithms: Derive Key	HASH, SHA-256	OK
-2.0 JSON/HTTPS	Algorithms: Derive Key	HASH, SHA-256	FLEX
+2.0 JSON/HTTPS	Algorithms: Derive Key	HASH, SHA-256	OK
 2.1 TTLV/TLS	Algorithms: Derive Key	HASH, SHA-256	OK
 2.1 TTLV/HTTPS	Algorithms: Derive Key	HASH, SHA-256	OK
-2.1 JSON/HTTPS	Algorithms: Derive Key	HASH, SHA-256	FLEX
+2.1 JSON/HTTPS	Algorithms: Derive Key	HASH, SHA-256	OK
 2.0 TTLV/TLS	Algorithms: Derive Key	HMAC, SHA-256	OK
 2.0 TTLV/HTTPS	Algorithms: Derive Key	HMAC, SHA-256	OK
-2.0 JSON/HTTPS	Algorithms: Derive Key	HMAC, SHA-256	FLEX
+2.0 JSON/HTTPS	Algorithms: Derive Key	HMAC, SHA-256	OK
 2.1 TTLV/TLS	Algorithms: Derive Key	HMAC, SHA-256	OK
 2.1 TTLV/HTTPS	Algorithms: Derive Key	HMAC, SHA-256	OK
-2.1 JSON/HTTPS	Algorithms: Derive Key	HMAC, SHA-256	FLEX
+2.1 JSON/HTTPS	Algorithms: Derive Key	HMAC, SHA-256	OK
 2.0 TTLV/TLS	Algorithms: Derive Key	ENCRYPT	FAIL
 2.0 TTLV/HTTPS	Algorithms: Derive Key	ENCRYPT	FAIL
 2.0 JSON/HTTPS	Algorithms: Derive Key	ENCRYPT	FAIL
@@ -1567,10 +1567,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-DPI	FAIL
 2.0 TTLV/TLS	Algorithms: Derive Key	Asymmetric Key	OK
 2.0 TTLV/HTTPS	Algorithms: Derive Key	Asymmetric Key	OK
-2.0 JSON/HTTPS	Algorithms: Derive Key	Asymmetric Key	FLEX
+2.0 JSON/HTTPS	Algorithms: Derive Key	Asymmetric Key	OK
 2.1 TTLV/TLS	Algorithms: Derive Key	Asymmetric Key	OK
 2.1 TTLV/HTTPS	Algorithms: Derive Key	Asymmetric Key	OK
-2.1 JSON/HTTPS	Algorithms: Derive Key	Asymmetric Key	FLEX
+2.1 JSON/HTTPS	Algorithms: Derive Key	Asymmetric Key	OK
 2.0 TTLV/TLS	Algorithms: Derive Key	AWS Signature Version 4	FAIL
 2.0 TTLV/HTTPS	Algorithms: Derive Key	AWS Signature Version 4	FAIL
 2.0 JSON/HTTPS	Algorithms: Derive Key	AWS Signature Version 4	FAIL
@@ -1579,58 +1579,58 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms: Derive Key	AWS Signature Version 4	FAIL
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap (RFC 3394)	OK
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap (RFC 3394)	OK
-2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap (RFC 3394)	FLEX
+2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap (RFC 3394)	OK
 2.1 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap (RFC 3394)	OK
 2.1 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap (RFC 3394)	OK
-2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap (RFC 3394)	FLEX
+2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap (RFC 3394)	OK
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap with Padding (RFC 5649)	OK
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap with Padding (RFC 5649)	OK
-2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap with Padding (RFC 5649)	FLEX
+2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap with Padding (RFC 5649)	OK
 2.1 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap with Padding (RFC 5649)	OK
 2.1 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap with Padding (RFC 5649)	OK
-2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap with Padding (RFC 5649)	FLEX
+2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap with Padding (RFC 5649)	OK
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	AES-GCM	OK
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES-GCM	OK
-2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES-GCM	FLEX
+2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES-GCM	OK
 2.1 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	AES-GCM	OK
 2.1 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES-GCM	OK
-2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES-GCM	FLEX
+2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES-GCM	OK
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-OAEP	OK
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-OAEP	OK
-2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-OAEP	FLEX
+2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-OAEP	OK
 2.1 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-OAEP	OK
 2.1 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-OAEP	OK
-2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-OAEP	FLEX
+2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-OAEP	OK
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	OK
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	OK
-2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	FLEX
+2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	OK
 2.1 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	OK
 2.1 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	OK
-2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	FLEX
+2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	OK
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-AES Key Wrap (CKM_RSA_AES_KEY_WRAP)	OK
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-AES Key Wrap (CKM_RSA_AES_KEY_WRAP)	OK
-2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-AES Key Wrap (CKM_RSA_AES_KEY_WRAP)	FLEX
+2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-AES Key Wrap (CKM_RSA_AES_KEY_WRAP)	OK
 2.1 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-AES Key Wrap (CKM_RSA_AES_KEY_WRAP)	OK
 2.1 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-AES Key Wrap (CKM_RSA_AES_KEY_WRAP)	OK
-2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-AES Key Wrap (CKM_RSA_AES_KEY_WRAP)	FLEX
+2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-AES Key Wrap (CKM_RSA_AES_KEY_WRAP)	OK
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	ECIES (NIST curves)	OK
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	ECIES (NIST curves)	OK
-2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	ECIES (NIST curves)	FLEX
+2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	ECIES (NIST curves)	OK
 2.1 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	ECIES (NIST curves)	OK
 2.1 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	ECIES (NIST curves)	OK
-2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	ECIES (NIST curves)	FLEX
+2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	ECIES (NIST curves)	OK
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	Salsa sealed box (X25519)	OK
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Salsa sealed box (X25519)	OK
-2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Salsa sealed box (X25519)	FLEX
+2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Salsa sealed box (X25519)	OK
 2.1 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	Salsa sealed box (X25519)	OK
 2.1 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Salsa sealed box (X25519)	OK
-2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Salsa sealed box (X25519)	FLEX
+2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Salsa sealed box (X25519)	OK
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	Encoding Option: TTLV Encoding	OK
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Encoding Option: TTLV Encoding	OK
-2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Encoding Option: TTLV Encoding	FLEX
+2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Encoding Option: TTLV Encoding	OK
 2.1 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	Encoding Option: TTLV Encoding	OK
 2.1 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Encoding Option: TTLV Encoding	OK
-2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Encoding Option: TTLV Encoding	FLEX
+2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Encoding Option: TTLV Encoding	OK
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	Wrapping Method: MAC/sign	FAIL
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Wrapping Method: MAC/sign	FAIL
 2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Wrapping Method: MAC/sign	FAIL
@@ -1639,28 +1639,28 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	Wrapping Method: MAC/sign	FAIL
 2.0 TTLV/TLS	Attributes	Activation Date	OK
 2.0 TTLV/HTTPS	Attributes	Activation Date	OK
-2.0 JSON/HTTPS	Attributes	Activation Date	FLEX
+2.0 JSON/HTTPS	Attributes	Activation Date	OK
 2.1 TTLV/TLS	Attributes	Activation Date	OK
 2.1 TTLV/HTTPS	Attributes	Activation Date	OK
-2.1 JSON/HTTPS	Attributes	Activation Date	FLEX
+2.1 JSON/HTTPS	Attributes	Activation Date	OK
 2.0 TTLV/TLS	Attributes	Alternative Name	OK
 2.0 TTLV/HTTPS	Attributes	Alternative Name	OK
-2.0 JSON/HTTPS	Attributes	Alternative Name	FLEX
+2.0 JSON/HTTPS	Attributes	Alternative Name	OK
 2.1 TTLV/TLS	Attributes	Alternative Name	OK
 2.1 TTLV/HTTPS	Attributes	Alternative Name	OK
-2.1 JSON/HTTPS	Attributes	Alternative Name	FLEX
+2.1 JSON/HTTPS	Attributes	Alternative Name	OK
 2.0 TTLV/TLS	Attributes	Always Sensitive	OK
 2.0 TTLV/HTTPS	Attributes	Always Sensitive	OK
-2.0 JSON/HTTPS	Attributes	Always Sensitive	FLEX
+2.0 JSON/HTTPS	Attributes	Always Sensitive	OK
 2.1 TTLV/TLS	Attributes	Always Sensitive	OK
 2.1 TTLV/HTTPS	Attributes	Always Sensitive	OK
-2.1 JSON/HTTPS	Attributes	Always Sensitive	FLEX
+2.1 JSON/HTTPS	Attributes	Always Sensitive	OK
 2.0 TTLV/TLS	Attributes	Application Specific Information	OK
 2.0 TTLV/HTTPS	Attributes	Application Specific Information	OK
-2.0 JSON/HTTPS	Attributes	Application Specific Information	FLEX
+2.0 JSON/HTTPS	Attributes	Application Specific Information	OK
 2.1 TTLV/TLS	Attributes	Application Specific Information	OK
 2.1 TTLV/HTTPS	Attributes	Application Specific Information	OK
-2.1 JSON/HTTPS	Attributes	Application Specific Information	FLEX
+2.1 JSON/HTTPS	Attributes	Application Specific Information	OK
 2.0 TTLV/TLS	Attributes	Archive Date	FAIL
 2.0 TTLV/HTTPS	Attributes	Archive Date	FAIL
 2.0 JSON/HTTPS	Attributes	Archive Date	FAIL
@@ -1669,22 +1669,22 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Attributes	Archive Date	FAIL
 2.0 TTLV/TLS	Attributes	Certificate Attributes	OK
 2.0 TTLV/HTTPS	Attributes	Certificate Attributes	OK
-2.0 JSON/HTTPS	Attributes	Certificate Attributes	FLEX
+2.0 JSON/HTTPS	Attributes	Certificate Attributes	OK
 2.1 TTLV/TLS	Attributes	Certificate Attributes	OK
 2.1 TTLV/HTTPS	Attributes	Certificate Attributes	OK
-2.1 JSON/HTTPS	Attributes	Certificate Attributes	FLEX
+2.1 JSON/HTTPS	Attributes	Certificate Attributes	OK
 2.0 TTLV/TLS	Attributes	Certificate Length	OK
 2.0 TTLV/HTTPS	Attributes	Certificate Length	OK
-2.0 JSON/HTTPS	Attributes	Certificate Length	FLEX
+2.0 JSON/HTTPS	Attributes	Certificate Length	OK
 2.1 TTLV/TLS	Attributes	Certificate Length	OK
 2.1 TTLV/HTTPS	Attributes	Certificate Length	OK
-2.1 JSON/HTTPS	Attributes	Certificate Length	FLEX
+2.1 JSON/HTTPS	Attributes	Certificate Length	OK
 2.0 TTLV/TLS	Attributes	Certificate Type	OK
 2.0 TTLV/HTTPS	Attributes	Certificate Type	OK
-2.0 JSON/HTTPS	Attributes	Certificate Type	FLEX
+2.0 JSON/HTTPS	Attributes	Certificate Type	OK
 2.1 TTLV/TLS	Attributes	Certificate Type	OK
 2.1 TTLV/HTTPS	Attributes	Certificate Type	OK
-2.1 JSON/HTTPS	Attributes	Certificate Type	FLEX
+2.1 JSON/HTTPS	Attributes	Certificate Type	OK
 2.0 TTLV/TLS	Attributes	Certify Counter	N/A
 2.0 TTLV/HTTPS	Attributes	Certify Counter	N/A
 2.0 JSON/HTTPS	Attributes	Certify Counter	N/A
@@ -1693,28 +1693,28 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Attributes	Certify Counter	N/A
 2.0 TTLV/TLS	Attributes	Comment	OK
 2.0 TTLV/HTTPS	Attributes	Comment	OK
-2.0 JSON/HTTPS	Attributes	Comment	FLEX
+2.0 JSON/HTTPS	Attributes	Comment	OK
 2.1 TTLV/TLS	Attributes	Comment	OK
 2.1 TTLV/HTTPS	Attributes	Comment	OK
-2.1 JSON/HTTPS	Attributes	Comment	FLEX
+2.1 JSON/HTTPS	Attributes	Comment	OK
 2.0 TTLV/TLS	Attributes	Compromise Date	OK
 2.0 TTLV/HTTPS	Attributes	Compromise Date	OK
-2.0 JSON/HTTPS	Attributes	Compromise Date	FLEX
+2.0 JSON/HTTPS	Attributes	Compromise Date	OK
 2.1 TTLV/TLS	Attributes	Compromise Date	OK
 2.1 TTLV/HTTPS	Attributes	Compromise Date	OK
-2.1 JSON/HTTPS	Attributes	Compromise Date	FLEX
+2.1 JSON/HTTPS	Attributes	Compromise Date	OK
 2.0 TTLV/TLS	Attributes	Compromise Occurrence Date	OK
 2.0 TTLV/HTTPS	Attributes	Compromise Occurrence Date	OK
-2.0 JSON/HTTPS	Attributes	Compromise Occurrence Date	FLEX
+2.0 JSON/HTTPS	Attributes	Compromise Occurrence Date	OK
 2.1 TTLV/TLS	Attributes	Compromise Occurrence Date	OK
 2.1 TTLV/HTTPS	Attributes	Compromise Occurrence Date	OK
-2.1 JSON/HTTPS	Attributes	Compromise Occurrence Date	FLEX
+2.1 JSON/HTTPS	Attributes	Compromise Occurrence Date	OK
 2.0 TTLV/TLS	Attributes	Contact Information	OK
 2.0 TTLV/HTTPS	Attributes	Contact Information	OK
-2.0 JSON/HTTPS	Attributes	Contact Information	FLEX
+2.0 JSON/HTTPS	Attributes	Contact Information	OK
 2.1 TTLV/TLS	Attributes	Contact Information	OK
 2.1 TTLV/HTTPS	Attributes	Contact Information	OK
-2.1 JSON/HTTPS	Attributes	Contact Information	FLEX
+2.1 JSON/HTTPS	Attributes	Contact Information	OK
 2.0 TTLV/TLS	Attributes	Credential Link	N/A
 2.0 TTLV/HTTPS	Attributes	Credential Link	N/A
 2.0 JSON/HTTPS	Attributes	Credential Link	N/A
@@ -1723,40 +1723,40 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Attributes	Credential Link	N/A
 2.0 TTLV/TLS	Attributes	Cryptographic Algorithm	OK
 2.0 TTLV/HTTPS	Attributes	Cryptographic Algorithm	OK
-2.0 JSON/HTTPS	Attributes	Cryptographic Algorithm	FLEX
+2.0 JSON/HTTPS	Attributes	Cryptographic Algorithm	OK
 2.1 TTLV/TLS	Attributes	Cryptographic Algorithm	OK
 2.1 TTLV/HTTPS	Attributes	Cryptographic Algorithm	OK
-2.1 JSON/HTTPS	Attributes	Cryptographic Algorithm	FLEX
+2.1 JSON/HTTPS	Attributes	Cryptographic Algorithm	OK
 2.0 TTLV/TLS	Attributes	Cryptographic Domain Parameters	OK
 2.0 TTLV/HTTPS	Attributes	Cryptographic Domain Parameters	OK
-2.0 JSON/HTTPS	Attributes	Cryptographic Domain Parameters	FLEX
+2.0 JSON/HTTPS	Attributes	Cryptographic Domain Parameters	OK
 2.1 TTLV/TLS	Attributes	Cryptographic Domain Parameters	OK
 2.1 TTLV/HTTPS	Attributes	Cryptographic Domain Parameters	OK
-2.1 JSON/HTTPS	Attributes	Cryptographic Domain Parameters	FLEX
+2.1 JSON/HTTPS	Attributes	Cryptographic Domain Parameters	OK
 2.0 TTLV/TLS	Attributes	Cryptographic Length	OK
 2.0 TTLV/HTTPS	Attributes	Cryptographic Length	OK
-2.0 JSON/HTTPS	Attributes	Cryptographic Length	FLEX
+2.0 JSON/HTTPS	Attributes	Cryptographic Length	OK
 2.1 TTLV/TLS	Attributes	Cryptographic Length	OK
 2.1 TTLV/HTTPS	Attributes	Cryptographic Length	OK
-2.1 JSON/HTTPS	Attributes	Cryptographic Length	FLEX
+2.1 JSON/HTTPS	Attributes	Cryptographic Length	OK
 2.0 TTLV/TLS	Attributes	Cryptographic Parameters	OK
 2.0 TTLV/HTTPS	Attributes	Cryptographic Parameters	OK
-2.0 JSON/HTTPS	Attributes	Cryptographic Parameters	FLEX
+2.0 JSON/HTTPS	Attributes	Cryptographic Parameters	OK
 2.1 TTLV/TLS	Attributes	Cryptographic Parameters	OK
 2.1 TTLV/HTTPS	Attributes	Cryptographic Parameters	OK
-2.1 JSON/HTTPS	Attributes	Cryptographic Parameters	FLEX
+2.1 JSON/HTTPS	Attributes	Cryptographic Parameters	OK
 2.0 TTLV/TLS	Attributes	Cryptographic Usage Mask	OK
 2.0 TTLV/HTTPS	Attributes	Cryptographic Usage Mask	OK
-2.0 JSON/HTTPS	Attributes	Cryptographic Usage Mask	FLEX
+2.0 JSON/HTTPS	Attributes	Cryptographic Usage Mask	OK
 2.1 TTLV/TLS	Attributes	Cryptographic Usage Mask	OK
 2.1 TTLV/HTTPS	Attributes	Cryptographic Usage Mask	OK
-2.1 JSON/HTTPS	Attributes	Cryptographic Usage Mask	FLEX
+2.1 JSON/HTTPS	Attributes	Cryptographic Usage Mask	OK
 2.0 TTLV/TLS	Attributes	Deactivation Date	OK
 2.0 TTLV/HTTPS	Attributes	Deactivation Date	OK
-2.0 JSON/HTTPS	Attributes	Deactivation Date	FLEX
+2.0 JSON/HTTPS	Attributes	Deactivation Date	OK
 2.1 TTLV/TLS	Attributes	Deactivation Date	OK
 2.1 TTLV/HTTPS	Attributes	Deactivation Date	OK
-2.1 JSON/HTTPS	Attributes	Deactivation Date	FLEX
+2.1 JSON/HTTPS	Attributes	Deactivation Date	OK
 2.0 TTLV/TLS	Attributes	Deactivation Reason	N/A
 2.0 TTLV/HTTPS	Attributes	Deactivation Reason	N/A
 2.0 JSON/HTTPS	Attributes	Deactivation Reason	N/A
@@ -1771,28 +1771,28 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Attributes	Decrypt Counter	N/A
 2.0 TTLV/TLS	Attributes	Description	OK
 2.0 TTLV/HTTPS	Attributes	Description	OK
-2.0 JSON/HTTPS	Attributes	Description	FLEX
+2.0 JSON/HTTPS	Attributes	Description	OK
 2.1 TTLV/TLS	Attributes	Description	OK
 2.1 TTLV/HTTPS	Attributes	Description	OK
-2.1 JSON/HTTPS	Attributes	Description	FLEX
+2.1 JSON/HTTPS	Attributes	Description	OK
 2.0 TTLV/TLS	Attributes	Destroy Date	OK
 2.0 TTLV/HTTPS	Attributes	Destroy Date	OK
-2.0 JSON/HTTPS	Attributes	Destroy Date	FLEX
+2.0 JSON/HTTPS	Attributes	Destroy Date	OK
 2.1 TTLV/TLS	Attributes	Destroy Date	OK
 2.1 TTLV/HTTPS	Attributes	Destroy Date	OK
-2.1 JSON/HTTPS	Attributes	Destroy Date	FLEX
+2.1 JSON/HTTPS	Attributes	Destroy Date	OK
 2.0 TTLV/TLS	Attributes	Digest	OK
 2.0 TTLV/HTTPS	Attributes	Digest	OK
-2.0 JSON/HTTPS	Attributes	Digest	FLEX
+2.0 JSON/HTTPS	Attributes	Digest	OK
 2.1 TTLV/TLS	Attributes	Digest	OK
 2.1 TTLV/HTTPS	Attributes	Digest	OK
-2.1 JSON/HTTPS	Attributes	Digest	FLEX
+2.1 JSON/HTTPS	Attributes	Digest	OK
 2.0 TTLV/TLS	Attributes	Digital Signature Algorithm	OK
 2.0 TTLV/HTTPS	Attributes	Digital Signature Algorithm	OK
-2.0 JSON/HTTPS	Attributes	Digital Signature Algorithm	FLEX
+2.0 JSON/HTTPS	Attributes	Digital Signature Algorithm	OK
 2.1 TTLV/TLS	Attributes	Digital Signature Algorithm	OK
 2.1 TTLV/HTTPS	Attributes	Digital Signature Algorithm	OK
-2.1 JSON/HTTPS	Attributes	Digital Signature Algorithm	FLEX
+2.1 JSON/HTTPS	Attributes	Digital Signature Algorithm	OK
 2.0 TTLV/TLS	Attributes	Encrypt Counter	N/A
 2.0 TTLV/HTTPS	Attributes	Encrypt Counter	N/A
 2.0 JSON/HTTPS	Attributes	Encrypt Counter	N/A
@@ -1801,16 +1801,16 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Attributes	Encrypt Counter	N/A
 2.0 TTLV/TLS	Attributes	Extractable	OK
 2.0 TTLV/HTTPS	Attributes	Extractable	OK
-2.0 JSON/HTTPS	Attributes	Extractable	FLEX
+2.0 JSON/HTTPS	Attributes	Extractable	OK
 2.1 TTLV/TLS	Attributes	Extractable	OK
 2.1 TTLV/HTTPS	Attributes	Extractable	OK
-2.1 JSON/HTTPS	Attributes	Extractable	FLEX
+2.1 JSON/HTTPS	Attributes	Extractable	OK
 2.0 TTLV/TLS	Attributes	Fresh	OK
 2.0 TTLV/HTTPS	Attributes	Fresh	OK
-2.0 JSON/HTTPS	Attributes	Fresh	FLEX
+2.0 JSON/HTTPS	Attributes	Fresh	OK
 2.1 TTLV/TLS	Attributes	Fresh	OK
 2.1 TTLV/HTTPS	Attributes	Fresh	OK
-2.1 JSON/HTTPS	Attributes	Fresh	FLEX
+2.1 JSON/HTTPS	Attributes	Fresh	OK
 2.0 TTLV/TLS	Attributes	Group Link	N/A
 2.0 TTLV/HTTPS	Attributes	Group Link	N/A
 2.0 JSON/HTTPS	Attributes	Group Link	N/A
@@ -1819,34 +1819,34 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Attributes	Group Link	N/A
 2.0 TTLV/TLS	Attributes	Initial Date	OK
 2.0 TTLV/HTTPS	Attributes	Initial Date	OK
-2.0 JSON/HTTPS	Attributes	Initial Date	FLEX
+2.0 JSON/HTTPS	Attributes	Initial Date	OK
 2.1 TTLV/TLS	Attributes	Initial Date	OK
 2.1 TTLV/HTTPS	Attributes	Initial Date	OK
-2.1 JSON/HTTPS	Attributes	Initial Date	FLEX
+2.1 JSON/HTTPS	Attributes	Initial Date	OK
 2.0 TTLV/TLS	Attributes	Key Format Type	OK
 2.0 TTLV/HTTPS	Attributes	Key Format Type	OK
-2.0 JSON/HTTPS	Attributes	Key Format Type	FLEX
+2.0 JSON/HTTPS	Attributes	Key Format Type	OK
 2.1 TTLV/TLS	Attributes	Key Format Type	OK
 2.1 TTLV/HTTPS	Attributes	Key Format Type	OK
-2.1 JSON/HTTPS	Attributes	Key Format Type	FLEX
+2.1 JSON/HTTPS	Attributes	Key Format Type	OK
 2.0 TTLV/TLS	Attributes	Key Value Location	OK
 2.0 TTLV/HTTPS	Attributes	Key Value Location	OK
-2.0 JSON/HTTPS	Attributes	Key Value Location	FLEX
+2.0 JSON/HTTPS	Attributes	Key Value Location	OK
 2.1 TTLV/TLS	Attributes	Key Value Location	OK
 2.1 TTLV/HTTPS	Attributes	Key Value Location	OK
-2.1 JSON/HTTPS	Attributes	Key Value Location	FLEX
+2.1 JSON/HTTPS	Attributes	Key Value Location	OK
 2.0 TTLV/TLS	Attributes	Key Value Present	OK
 2.0 TTLV/HTTPS	Attributes	Key Value Present	OK
-2.0 JSON/HTTPS	Attributes	Key Value Present	FLEX
+2.0 JSON/HTTPS	Attributes	Key Value Present	OK
 2.1 TTLV/TLS	Attributes	Key Value Present	OK
 2.1 TTLV/HTTPS	Attributes	Key Value Present	OK
-2.1 JSON/HTTPS	Attributes	Key Value Present	FLEX
+2.1 JSON/HTTPS	Attributes	Key Value Present	OK
 2.0 TTLV/TLS	Attributes	Last Change Date	OK
 2.0 TTLV/HTTPS	Attributes	Last Change Date	OK
-2.0 JSON/HTTPS	Attributes	Last Change Date	FLEX
+2.0 JSON/HTTPS	Attributes	Last Change Date	OK
 2.1 TTLV/TLS	Attributes	Last Change Date	OK
 2.1 TTLV/HTTPS	Attributes	Last Change Date	OK
-2.1 JSON/HTTPS	Attributes	Last Change Date	FLEX
+2.1 JSON/HTTPS	Attributes	Last Change Date	OK
 2.0 TTLV/TLS	Attributes	Lease Time	FAIL
 2.0 TTLV/HTTPS	Attributes	Lease Time	FAIL
 2.0 JSON/HTTPS	Attributes	Lease Time	FAIL
@@ -1855,28 +1855,28 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Attributes	Lease Time	FAIL
 2.0 TTLV/TLS	Attributes	Link	OK
 2.0 TTLV/HTTPS	Attributes	Link	OK
-2.0 JSON/HTTPS	Attributes	Link	FLEX
+2.0 JSON/HTTPS	Attributes	Link	OK
 2.1 TTLV/TLS	Attributes	Link	OK
 2.1 TTLV/HTTPS	Attributes	Link	OK
-2.1 JSON/HTTPS	Attributes	Link	FLEX
+2.1 JSON/HTTPS	Attributes	Link	OK
 2.0 TTLV/TLS	Attributes	Name	OK
 2.0 TTLV/HTTPS	Attributes	Name	OK
-2.0 JSON/HTTPS	Attributes	Name	FLEX
+2.0 JSON/HTTPS	Attributes	Name	OK
 2.1 TTLV/TLS	Attributes	Name	OK
 2.1 TTLV/HTTPS	Attributes	Name	OK
-2.1 JSON/HTTPS	Attributes	Name	FLEX
+2.1 JSON/HTTPS	Attributes	Name	OK
 2.0 TTLV/TLS	Attributes	Never Extractable	OK
 2.0 TTLV/HTTPS	Attributes	Never Extractable	OK
-2.0 JSON/HTTPS	Attributes	Never Extractable	FLEX
+2.0 JSON/HTTPS	Attributes	Never Extractable	OK
 2.1 TTLV/TLS	Attributes	Never Extractable	OK
 2.1 TTLV/HTTPS	Attributes	Never Extractable	OK
-2.1 JSON/HTTPS	Attributes	Never Extractable	FLEX
+2.1 JSON/HTTPS	Attributes	Never Extractable	OK
 2.0 TTLV/TLS	Attributes	NIST Key Type	OK
 2.0 TTLV/HTTPS	Attributes	NIST Key Type	OK
-2.0 JSON/HTTPS	Attributes	NIST Key Type	FLEX
+2.0 JSON/HTTPS	Attributes	NIST Key Type	OK
 2.1 TTLV/TLS	Attributes	NIST Key Type	OK
 2.1 TTLV/HTTPS	Attributes	NIST Key Type	OK
-2.1 JSON/HTTPS	Attributes	NIST Key Type	FLEX
+2.1 JSON/HTTPS	Attributes	NIST Key Type	OK
 2.0 TTLV/TLS	Attributes	NIST Security Category	N/A
 2.0 TTLV/HTTPS	Attributes	NIST Security Category	N/A
 2.0 JSON/HTTPS	Attributes	NIST Security Category	N/A
@@ -1891,112 +1891,112 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Attributes	Object Class	N/A
 2.0 TTLV/TLS	Attributes	Object Group	OK
 2.0 TTLV/HTTPS	Attributes	Object Group	OK
-2.0 JSON/HTTPS	Attributes	Object Group	FLEX
+2.0 JSON/HTTPS	Attributes	Object Group	OK
 2.1 TTLV/TLS	Attributes	Object Group	OK
 2.1 TTLV/HTTPS	Attributes	Object Group	OK
-2.1 JSON/HTTPS	Attributes	Object Group	FLEX
+2.1 JSON/HTTPS	Attributes	Object Group	OK
 2.0 TTLV/TLS	Attributes	Object Type	OK
 2.0 TTLV/HTTPS	Attributes	Object Type	OK
-2.0 JSON/HTTPS	Attributes	Object Type	FLEX
+2.0 JSON/HTTPS	Attributes	Object Type	OK
 2.1 TTLV/TLS	Attributes	Object Type	OK
 2.1 TTLV/HTTPS	Attributes	Object Type	OK
-2.1 JSON/HTTPS	Attributes	Object Type	FLEX
+2.1 JSON/HTTPS	Attributes	Object Type	OK
 2.0 TTLV/TLS	Attributes	Opaque Data Type	OK
 2.0 TTLV/HTTPS	Attributes	Opaque Data Type	OK
-2.0 JSON/HTTPS	Attributes	Opaque Data Type	FLEX
+2.0 JSON/HTTPS	Attributes	Opaque Data Type	OK
 2.1 TTLV/TLS	Attributes	Opaque Data Type	OK
 2.1 TTLV/HTTPS	Attributes	Opaque Data Type	OK
-2.1 JSON/HTTPS	Attributes	Opaque Data Type	FLEX
+2.1 JSON/HTTPS	Attributes	Opaque Data Type	OK
 2.0 TTLV/TLS	Attributes	Original Creation Date	OK
 2.0 TTLV/HTTPS	Attributes	Original Creation Date	OK
-2.0 JSON/HTTPS	Attributes	Original Creation Date	FLEX
+2.0 JSON/HTTPS	Attributes	Original Creation Date	OK
 2.1 TTLV/TLS	Attributes	Original Creation Date	OK
 2.1 TTLV/HTTPS	Attributes	Original Creation Date	OK
-2.1 JSON/HTTPS	Attributes	Original Creation Date	FLEX
+2.1 JSON/HTTPS	Attributes	Original Creation Date	OK
 2.0 TTLV/TLS	Attributes	PKCS#12 Friendly Name	OK
 2.0 TTLV/HTTPS	Attributes	PKCS#12 Friendly Name	OK
-2.0 JSON/HTTPS	Attributes	PKCS#12 Friendly Name	FLEX
+2.0 JSON/HTTPS	Attributes	PKCS#12 Friendly Name	OK
 2.1 TTLV/TLS	Attributes	PKCS#12 Friendly Name	OK
 2.1 TTLV/HTTPS	Attributes	PKCS#12 Friendly Name	OK
-2.1 JSON/HTTPS	Attributes	PKCS#12 Friendly Name	FLEX
+2.1 JSON/HTTPS	Attributes	PKCS#12 Friendly Name	OK
 2.0 TTLV/TLS	Attributes	Process Start Date	OK
 2.0 TTLV/HTTPS	Attributes	Process Start Date	OK
-2.0 JSON/HTTPS	Attributes	Process Start Date	FLEX
+2.0 JSON/HTTPS	Attributes	Process Start Date	OK
 2.1 TTLV/TLS	Attributes	Process Start Date	OK
 2.1 TTLV/HTTPS	Attributes	Process Start Date	OK
-2.1 JSON/HTTPS	Attributes	Process Start Date	FLEX
+2.1 JSON/HTTPS	Attributes	Process Start Date	OK
 2.0 TTLV/TLS	Attributes	Protect Stop Date	OK
 2.0 TTLV/HTTPS	Attributes	Protect Stop Date	OK
-2.0 JSON/HTTPS	Attributes	Protect Stop Date	FLEX
+2.0 JSON/HTTPS	Attributes	Protect Stop Date	OK
 2.1 TTLV/TLS	Attributes	Protect Stop Date	OK
 2.1 TTLV/HTTPS	Attributes	Protect Stop Date	OK
-2.1 JSON/HTTPS	Attributes	Protect Stop Date	FLEX
+2.1 JSON/HTTPS	Attributes	Protect Stop Date	OK
 2.0 TTLV/TLS	Attributes	Protection Level	OK
 2.0 TTLV/HTTPS	Attributes	Protection Level	OK
-2.0 JSON/HTTPS	Attributes	Protection Level	FLEX
+2.0 JSON/HTTPS	Attributes	Protection Level	OK
 2.1 TTLV/TLS	Attributes	Protection Level	OK
 2.1 TTLV/HTTPS	Attributes	Protection Level	OK
-2.1 JSON/HTTPS	Attributes	Protection Level	FLEX
+2.1 JSON/HTTPS	Attributes	Protection Level	OK
 2.0 TTLV/TLS	Attributes	Protection Period	OK
 2.0 TTLV/HTTPS	Attributes	Protection Period	OK
-2.0 JSON/HTTPS	Attributes	Protection Period	FLEX
+2.0 JSON/HTTPS	Attributes	Protection Period	OK
 2.1 TTLV/TLS	Attributes	Protection Period	OK
 2.1 TTLV/HTTPS	Attributes	Protection Period	OK
-2.1 JSON/HTTPS	Attributes	Protection Period	FLEX
+2.1 JSON/HTTPS	Attributes	Protection Period	OK
 2.0 TTLV/TLS	Attributes	Protection Storage Mask	OK
 2.0 TTLV/HTTPS	Attributes	Protection Storage Mask	OK
-2.0 JSON/HTTPS	Attributes	Protection Storage Mask	FLEX
+2.0 JSON/HTTPS	Attributes	Protection Storage Mask	OK
 2.1 TTLV/TLS	Attributes	Protection Storage Mask	OK
 2.1 TTLV/HTTPS	Attributes	Protection Storage Mask	OK
-2.1 JSON/HTTPS	Attributes	Protection Storage Mask	FLEX
+2.1 JSON/HTTPS	Attributes	Protection Storage Mask	OK
 2.0 TTLV/TLS	Attributes	Quantum Safe	OK
 2.0 TTLV/HTTPS	Attributes	Quantum Safe	OK
-2.0 JSON/HTTPS	Attributes	Quantum Safe	FLEX
+2.0 JSON/HTTPS	Attributes	Quantum Safe	OK
 2.1 TTLV/TLS	Attributes	Quantum Safe	OK
 2.1 TTLV/HTTPS	Attributes	Quantum Safe	OK
-2.1 JSON/HTTPS	Attributes	Quantum Safe	FLEX
+2.1 JSON/HTTPS	Attributes	Quantum Safe	OK
 2.0 TTLV/TLS	Attributes	Random Number Generator	OK
 2.0 TTLV/HTTPS	Attributes	Random Number Generator	OK
-2.0 JSON/HTTPS	Attributes	Random Number Generator	FLEX
+2.0 JSON/HTTPS	Attributes	Random Number Generator	OK
 2.1 TTLV/TLS	Attributes	Random Number Generator	OK
 2.1 TTLV/HTTPS	Attributes	Random Number Generator	OK
-2.1 JSON/HTTPS	Attributes	Random Number Generator	FLEX
+2.1 JSON/HTTPS	Attributes	Random Number Generator	OK
 2.0 TTLV/TLS	Attributes	Revocation Reason	OK
 2.0 TTLV/HTTPS	Attributes	Revocation Reason	OK
-2.0 JSON/HTTPS	Attributes	Revocation Reason	FLEX
+2.0 JSON/HTTPS	Attributes	Revocation Reason	OK
 2.1 TTLV/TLS	Attributes	Revocation Reason	OK
 2.1 TTLV/HTTPS	Attributes	Revocation Reason	OK
-2.1 JSON/HTTPS	Attributes	Revocation Reason	FLEX
+2.1 JSON/HTTPS	Attributes	Revocation Reason	OK
 2.0 TTLV/TLS	Attributes	Rotate Automatic	N/A
 2.0 TTLV/HTTPS	Attributes	Rotate Automatic	N/A
 2.0 JSON/HTTPS	Attributes	Rotate Automatic	N/A
 2.1 TTLV/TLS	Attributes	Rotate Automatic	OK
 2.1 TTLV/HTTPS	Attributes	Rotate Automatic	OK
-2.1 JSON/HTTPS	Attributes	Rotate Automatic	FLEX
+2.1 JSON/HTTPS	Attributes	Rotate Automatic	OK
 2.0 TTLV/TLS	Attributes	Rotate Date	N/A
 2.0 TTLV/HTTPS	Attributes	Rotate Date	N/A
 2.0 JSON/HTTPS	Attributes	Rotate Date	N/A
 2.1 TTLV/TLS	Attributes	Rotate Date	OK
 2.1 TTLV/HTTPS	Attributes	Rotate Date	OK
-2.1 JSON/HTTPS	Attributes	Rotate Date	FLEX
+2.1 JSON/HTTPS	Attributes	Rotate Date	OK
 2.0 TTLV/TLS	Attributes	Rotate Generation	N/A
 2.0 TTLV/HTTPS	Attributes	Rotate Generation	N/A
 2.0 JSON/HTTPS	Attributes	Rotate Generation	N/A
 2.1 TTLV/TLS	Attributes	Rotate Generation	OK
 2.1 TTLV/HTTPS	Attributes	Rotate Generation	OK
-2.1 JSON/HTTPS	Attributes	Rotate Generation	FLEX
+2.1 JSON/HTTPS	Attributes	Rotate Generation	OK
 2.0 TTLV/TLS	Attributes	Rotate Interval	N/A
 2.0 TTLV/HTTPS	Attributes	Rotate Interval	N/A
 2.0 JSON/HTTPS	Attributes	Rotate Interval	N/A
 2.1 TTLV/TLS	Attributes	Rotate Interval	OK
 2.1 TTLV/HTTPS	Attributes	Rotate Interval	OK
-2.1 JSON/HTTPS	Attributes	Rotate Interval	FLEX
+2.1 JSON/HTTPS	Attributes	Rotate Interval	OK
 2.0 TTLV/TLS	Attributes	Rotate Latest	N/A
 2.0 TTLV/HTTPS	Attributes	Rotate Latest	N/A
 2.0 JSON/HTTPS	Attributes	Rotate Latest	N/A
 2.1 TTLV/TLS	Attributes	Rotate Latest	OK
 2.1 TTLV/HTTPS	Attributes	Rotate Latest	OK
-2.1 JSON/HTTPS	Attributes	Rotate Latest	FLEX
+2.1 JSON/HTTPS	Attributes	Rotate Latest	OK
 2.0 TTLV/TLS	Attributes	Rotate Name	N/A
 2.0 TTLV/HTTPS	Attributes	Rotate Name	N/A
 2.0 JSON/HTTPS	Attributes	Rotate Name	N/A
@@ -2008,19 +2008,19 @@ configuration	table	row	expected
 2.0 JSON/HTTPS	Attributes	Rotate Offset	N/A
 2.1 TTLV/TLS	Attributes	Rotate Offset	OK
 2.1 TTLV/HTTPS	Attributes	Rotate Offset	OK
-2.1 JSON/HTTPS	Attributes	Rotate Offset	FLEX
+2.1 JSON/HTTPS	Attributes	Rotate Offset	OK
 2.0 TTLV/TLS	Attributes	Sensitive	OK
 2.0 TTLV/HTTPS	Attributes	Sensitive	OK
-2.0 JSON/HTTPS	Attributes	Sensitive	FLEX
+2.0 JSON/HTTPS	Attributes	Sensitive	OK
 2.1 TTLV/TLS	Attributes	Sensitive	OK
 2.1 TTLV/HTTPS	Attributes	Sensitive	OK
-2.1 JSON/HTTPS	Attributes	Sensitive	FLEX
+2.1 JSON/HTTPS	Attributes	Sensitive	OK
 2.0 TTLV/TLS	Attributes	Short Unique Identifier	OK
 2.0 TTLV/HTTPS	Attributes	Short Unique Identifier	OK
-2.0 JSON/HTTPS	Attributes	Short Unique Identifier	FLEX
+2.0 JSON/HTTPS	Attributes	Short Unique Identifier	OK
 2.1 TTLV/TLS	Attributes	Short Unique Identifier	OK
 2.1 TTLV/HTTPS	Attributes	Short Unique Identifier	OK
-2.1 JSON/HTTPS	Attributes	Short Unique Identifier	FLEX
+2.1 JSON/HTTPS	Attributes	Short Unique Identifier	OK
 2.0 TTLV/TLS	Attributes	Sign Counter	N/A
 2.0 TTLV/HTTPS	Attributes	Sign Counter	N/A
 2.0 JSON/HTTPS	Attributes	Sign Counter	N/A
@@ -2035,46 +2035,46 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Attributes	Signature Verify Counter	N/A
 2.0 TTLV/TLS	Attributes	State	OK
 2.0 TTLV/HTTPS	Attributes	State	OK
-2.0 JSON/HTTPS	Attributes	State	FLEX
+2.0 JSON/HTTPS	Attributes	State	OK
 2.1 TTLV/TLS	Attributes	State	OK
 2.1 TTLV/HTTPS	Attributes	State	OK
-2.1 JSON/HTTPS	Attributes	State	FLEX
+2.1 JSON/HTTPS	Attributes	State	OK
 2.0 TTLV/TLS	Attributes	Unique Identifier	OK
 2.0 TTLV/HTTPS	Attributes	Unique Identifier	OK
-2.0 JSON/HTTPS	Attributes	Unique Identifier	FLEX
+2.0 JSON/HTTPS	Attributes	Unique Identifier	OK
 2.1 TTLV/TLS	Attributes	Unique Identifier	OK
 2.1 TTLV/HTTPS	Attributes	Unique Identifier	OK
-2.1 JSON/HTTPS	Attributes	Unique Identifier	FLEX
+2.1 JSON/HTTPS	Attributes	Unique Identifier	OK
 2.0 TTLV/TLS	Attributes	Usage Limits	OK
 2.0 TTLV/HTTPS	Attributes	Usage Limits	OK
-2.0 JSON/HTTPS	Attributes	Usage Limits	FLEX
+2.0 JSON/HTTPS	Attributes	Usage Limits	OK
 2.1 TTLV/TLS	Attributes	Usage Limits	OK
 2.1 TTLV/HTTPS	Attributes	Usage Limits	OK
-2.1 JSON/HTTPS	Attributes	Usage Limits	FLEX
+2.1 JSON/HTTPS	Attributes	Usage Limits	OK
 2.0 TTLV/TLS	Attributes	Vendor Attribute	OK
 2.0 TTLV/HTTPS	Attributes	Vendor Attribute	OK
-2.0 JSON/HTTPS	Attributes	Vendor Attribute	FLEX
+2.0 JSON/HTTPS	Attributes	Vendor Attribute	OK
 2.1 TTLV/TLS	Attributes	Vendor Attribute	OK
 2.1 TTLV/HTTPS	Attributes	Vendor Attribute	OK
-2.1 JSON/HTTPS	Attributes	Vendor Attribute	FLEX
+2.1 JSON/HTTPS	Attributes	Vendor Attribute	OK
 2.0 TTLV/TLS	Attributes	X.509 Certificate Identifier	OK
 2.0 TTLV/HTTPS	Attributes	X.509 Certificate Identifier	OK
-2.0 JSON/HTTPS	Attributes	X.509 Certificate Identifier	FAIL
+2.0 JSON/HTTPS	Attributes	X.509 Certificate Identifier	OK
 2.1 TTLV/TLS	Attributes	X.509 Certificate Identifier	OK
 2.1 TTLV/HTTPS	Attributes	X.509 Certificate Identifier	OK
-2.1 JSON/HTTPS	Attributes	X.509 Certificate Identifier	FAIL
+2.1 JSON/HTTPS	Attributes	X.509 Certificate Identifier	OK
 2.0 TTLV/TLS	Attributes	X.509 Certificate Issuer	OK
 2.0 TTLV/HTTPS	Attributes	X.509 Certificate Issuer	OK
-2.0 JSON/HTTPS	Attributes	X.509 Certificate Issuer	FAIL
+2.0 JSON/HTTPS	Attributes	X.509 Certificate Issuer	OK
 2.1 TTLV/TLS	Attributes	X.509 Certificate Issuer	OK
 2.1 TTLV/HTTPS	Attributes	X.509 Certificate Issuer	OK
-2.1 JSON/HTTPS	Attributes	X.509 Certificate Issuer	FAIL
+2.1 JSON/HTTPS	Attributes	X.509 Certificate Issuer	OK
 2.0 TTLV/TLS	Attributes	X.509 Certificate Subject	OK
 2.0 TTLV/HTTPS	Attributes	X.509 Certificate Subject	OK
-2.0 JSON/HTTPS	Attributes	X.509 Certificate Subject	FAIL
+2.0 JSON/HTTPS	Attributes	X.509 Certificate Subject	OK
 2.1 TTLV/TLS	Attributes	X.509 Certificate Subject	OK
 2.1 TTLV/HTTPS	Attributes	X.509 Certificate Subject	OK
-2.1 JSON/HTTPS	Attributes	X.509 Certificate Subject	FAIL
+2.1 JSON/HTTPS	Attributes	X.509 Certificate Subject	OK
 2.0 TTLV/TLS	What each KMIP version defines	Query Operations: only operations of the version	OK
 2.0 TTLV/HTTPS	What each KMIP version defines	Query Operations: only operations of the version	OK
 2.0 JSON/HTTPS	What each KMIP version defines	Query Operations: only operations of the version	OK
@@ -2089,22 +2089,22 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	What each KMIP version defines	Query Objects: only object types of the version	OK
 2.0 TTLV/TLS	What each KMIP version defines	Get Attributes: every attribute as the version defines it	OK
 2.0 TTLV/HTTPS	What each KMIP version defines	Get Attributes: every attribute as the version defines it	OK
-2.0 JSON/HTTPS	What each KMIP version defines	Get Attributes: every attribute as the version defines it	FLEX
+2.0 JSON/HTTPS	What each KMIP version defines	Get Attributes: every attribute as the version defines it	OK
 2.1 TTLV/TLS	What each KMIP version defines	Get Attributes: every attribute as the version defines it	OK
 2.1 TTLV/HTTPS	What each KMIP version defines	Get Attributes: every attribute as the version defines it	OK
-2.1 JSON/HTTPS	What each KMIP version defines	Get Attributes: every attribute as the version defines it	FLEX
+2.1 JSON/HTTPS	What each KMIP version defines	Get Attributes: every attribute as the version defines it	OK
 2.0 TTLV/TLS	What each KMIP version defines	Links: Link (2.0, 2.1), an attribute for each type (3.0)	OK
 2.0 TTLV/HTTPS	What each KMIP version defines	Links: Link (2.0, 2.1), an attribute for each type (3.0)	OK
-2.0 JSON/HTTPS	What each KMIP version defines	Links: Link (2.0, 2.1), an attribute for each type (3.0)	FLEX
+2.0 JSON/HTTPS	What each KMIP version defines	Links: Link (2.0, 2.1), an attribute for each type (3.0)	OK
 2.1 TTLV/TLS	What each KMIP version defines	Links: Link (2.0, 2.1), an attribute for each type (3.0)	OK
 2.1 TTLV/HTTPS	What each KMIP version defines	Links: Link (2.0, 2.1), an attribute for each type (3.0)	OK
-2.1 JSON/HTTPS	What each KMIP version defines	Links: Link (2.0, 2.1), an attribute for each type (3.0)	FLEX
+2.1 JSON/HTTPS	What each KMIP version defines	Links: Link (2.0, 2.1), an attribute for each type (3.0)	OK
 2.0 TTLV/TLS	What each KMIP version defines	Groups: Object Group (2.0, 2.1), Group Link (3.0)	OK
 2.0 TTLV/HTTPS	What each KMIP version defines	Groups: Object Group (2.0, 2.1), Group Link (3.0)	OK
-2.0 JSON/HTTPS	What each KMIP version defines	Groups: Object Group (2.0, 2.1), Group Link (3.0)	FLEX
+2.0 JSON/HTTPS	What each KMIP version defines	Groups: Object Group (2.0, 2.1), Group Link (3.0)	OK
 2.1 TTLV/TLS	What each KMIP version defines	Groups: Object Group (2.0, 2.1), Group Link (3.0)	OK
 2.1 TTLV/HTTPS	What each KMIP version defines	Groups: Object Group (2.0, 2.1), Group Link (3.0)	OK
-2.1 JSON/HTTPS	What each KMIP version defines	Groups: Object Group (2.0, 2.1), Group Link (3.0)	FLEX
+2.1 JSON/HTTPS	What each KMIP version defines	Groups: Object Group (2.0, 2.1), Group Link (3.0)	OK
 2.0 TTLV/TLS	What each KMIP version defines	Unique Identifier: a Name Reference (3.0)	N/A
 2.0 TTLV/HTTPS	What each KMIP version defines	Unique Identifier: a Name Reference (3.0)	N/A
 2.0 JSON/HTTPS	What each KMIP version defines	Unique Identifier: a Name Reference (3.0)	N/A
@@ -2113,16 +2113,16 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	What each KMIP version defines	Unique Identifier: a Name Reference (3.0)	N/A
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Re-key: the Name moves to the new key	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the Name moves to the new key	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the Name moves to the new key	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the Name moves to the new key	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Re-key: the Name moves to the new key	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the Name moves to the new key	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the Name moves to the new key	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the Name moves to the new key	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Re-key: the old key still decrypts	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the old key still decrypts	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the old key still decrypts	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the old key still decrypts	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Re-key: the old key still decrypts	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the old key still decrypts	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the old key still decrypts	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the old key still decrypts	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	FAIL
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	FAIL
 2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	FAIL
@@ -2131,10 +2131,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	FAIL
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Locate by Name and State: the key in use after Re-key	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Locate by Name and State: the key in use after Re-key	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Locate by Name and State: the key in use after Re-key	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Locate by Name and State: the key in use after Re-key	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Locate by Name and State: the key in use after Re-key	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Locate by Name and State: the key in use after Re-key	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Locate by Name and State: the key in use after Re-key	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Locate by Name and State: the key in use after Re-key	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Locate by Rotate Name and Rotate Latest	N/A
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Locate by Rotate Name and Rotate Latest	N/A
 2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Locate by Rotate Name and Rotate Latest	N/A
@@ -2149,10 +2149,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	FAIL
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Replacement links written by the client	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Replacement links written by the client	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Replacement links written by the client	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Replacement links written by the client	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Replacement links written by the client	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Replacement links written by the client	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Replacement links written by the client	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Replacement links written by the client	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Rotate Automatic: a short interval rotates the key	N/A
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Rotate Automatic: a short interval rotates the key	N/A
 2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Rotate Automatic: a short interval rotates the key	N/A
@@ -2161,28 +2161,28 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Rotate Automatic: a short interval rotates the key	FAIL
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Quantum Safe: AES-128 for 13 years is refused (QS-M-2)	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Quantum Safe: AES-128 for 13 years is refused (QS-M-2)	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Quantum Safe: AES-128 for 13 years is refused (QS-M-2)	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Quantum Safe: AES-128 for 13 years is refused (QS-M-2)	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Quantum Safe: AES-128 for 13 years is refused (QS-M-2)	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Quantum Safe: AES-128 for 13 years is refused (QS-M-2)	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Quantum Safe: AES-128 for 13 years is refused (QS-M-2)	FLEX
-2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Opaque Object: Last Change Date follows a change	FAIL
-2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Opaque Object: Last Change Date follows a change	FAIL
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Opaque Object: Last Change Date follows a change	FAIL
-2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Opaque Object: Last Change Date follows a change	FAIL
-2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Opaque Object: Last Change Date follows a change	FAIL
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Opaque Object: Last Change Date follows a change	FAIL
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Quantum Safe: AES-128 for 13 years is refused (QS-M-2)	OK
+2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Opaque Object: Last Change Date follows a change	OK
+2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Opaque Object: Last Change Date follows a change	OK
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Opaque Object: Last Change Date follows a change	OK
+2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Opaque Object: Last Change Date follows a change	OK
+2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Opaque Object: Last Change Date follows a change	OK
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Opaque Object: Last Change Date follows a change	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Protect Stop Date: past it, Encrypt is refused	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Protect Stop Date: past it, Encrypt is refused	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Protect Stop Date: past it, Encrypt is refused	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Protect Stop Date: past it, Encrypt is refused	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Protect Stop Date: past it, Encrypt is refused	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Protect Stop Date: past it, Encrypt is refused	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Protect Stop Date: past it, Encrypt is refused	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Protect Stop Date: past it, Encrypt is refused	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Set Constraints: a Create outside them is refused	N/A
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Set Constraints: a Create outside them is refused	N/A
 2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Set Constraints: a Create outside them is refused	N/A
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Set Constraints: a Create outside them is refused	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Set Constraints: a Create outside them is refused	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Set Constraints: a Create outside them is refused	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Set Constraints: a Create outside them is refused	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	FAIL
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	FAIL
 2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	FAIL
@@ -2191,46 +2191,46 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	FAIL
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: 1024 characters of Application Data	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: 1024 characters of Application Data	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: 1024 characters of Application Data	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: 1024 characters of Application Data	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: 1024 characters of Application Data	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: 1024 characters of Application Data	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: 1024 characters of Application Data	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: 1024 characters of Application Data	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: in the common attributes of Create Key Pair	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: in the common attributes of Create Key Pair	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: in the common attributes of Create Key Pair	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: in the common attributes of Create Key Pair	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: in the common attributes of Create Key Pair	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: in the common attributes of Create Key Pair	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: in the common attributes of Create Key Pair	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: in the common attributes of Create Key Pair	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: kept by Register	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: kept by Register	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: kept by Register	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: kept by Register	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: kept by Register	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: kept by Register	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: kept by Register	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: kept by Register	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: Re-key gives it to the new key	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: Re-key gives it to the new key	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: Re-key gives it to the new key	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: Re-key gives it to the new key	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: Re-key gives it to the new key	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: Re-key gives it to the new key	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: Re-key gives it to the new key	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: Re-key gives it to the new key	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key by recipe	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key by recipe	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key by recipe	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key by recipe	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key by recipe	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key by recipe	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key by recipe	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key by recipe	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key pair by recipe	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key pair by recipe	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key pair by recipe	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key pair by recipe	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key pair by recipe	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key pair by recipe	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key pair by recipe	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key pair by recipe	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: whether the server can make its keys	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: whether the server can make its keys	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: whether the server can make its keys	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: whether the server can make its keys	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: whether the server can make its keys	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: whether the server can make its keys	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: whether the server can make its keys	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: whether the server can make its keys	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: what a rule refuses is not sent	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: what a rule refuses is not sent	OK
 2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: what a rule refuses is not sent	OK
@@ -2239,58 +2239,58 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: what a rule refuses is not sent	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a field a rule fills in	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a field a rule fills in	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a field a rule fills in	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a field a rule fills in	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a field a rule fills in	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a field a rule fills in	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a field a rule fills in	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a field a rule fills in	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: warn mode sends and reports	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: warn mode sends and reports	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: warn mode sends and reports	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: warn mode sends and reports	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: warn mode sends and reports	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: warn mode sends and reports	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: warn mode sends and reports	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: warn mode sends and reports	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: the mark of the policies in a key	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: the mark of the policies in a key	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: the mark of the policies in a key	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: the mark of the policies in a key	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: the mark of the policies in a key	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: the mark of the policies in a key	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: the mark of the policies in a key	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: the mark of the policies in a key	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: the inventory	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: the inventory	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: the inventory	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: the inventory	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: the inventory	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: the inventory	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: the inventory	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: the inventory	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a new version while the program runs	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a new version while the program runs	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a new version while the program runs	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a new version while the program runs	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a new version while the program runs	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a new version while the program runs	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a new version while the program runs	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a new version while the program runs	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key rotated by its name	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key rotated by its name	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key rotated by its name	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key rotated by its name	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key rotated by its name	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key rotated by its name	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key rotated by its name	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key rotated by its name	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key pair rotated by its name	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key pair rotated by its name	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key pair rotated by its name	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key pair rotated by its name	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key pair rotated by its name	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key pair rotated by its name	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key pair rotated by its name	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key pair rotated by its name	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key that is not due is not rotated	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key that is not due is not rotated	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key that is not due is not rotated	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key that is not due is not rotated	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key that is not due is not rotated	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key that is not due is not rotated	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key that is not due is not rotated	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key that is not due is not rotated	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key migrated to what the recipe says now	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key migrated to what the recipe says now	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key migrated to what the recipe says now	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key migrated to what the recipe says now	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key migrated to what the recipe says now	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key migrated to what the recipe says now	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key migrated to what the recipe says now	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key migrated to what the recipe says now	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	FAIL
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	FAIL
 2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	FAIL
@@ -2299,13 +2299,13 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	FAIL
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again through the program	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again through the program	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again through the program	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again through the program	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again through the program	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again through the program	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again through the program	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again through the program	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: two signatures of a document	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: two signatures of a document	OK
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: two signatures of a document	FLEX
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: two signatures of a document	OK
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: two signatures of a document	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: two signatures of a document	OK
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: two signatures of a document	FLEX
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: two signatures of a document	OK
