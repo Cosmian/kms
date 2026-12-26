@@ -59,7 +59,7 @@ An EC P-256 key works the same way. Create it with:
 ckms ec keys create --curve nist-p256 --tag nginx-tls
 ```
 
-and certify its public key with `keyUsage=digitalSignature` in `nginx-tls.ext` (an EC certificate must not allow `keyEncipherment`). TLS 1.2 and TLS 1.3 both work; nginx signs its handshakes with ECDSA (`ecdsa_secp256r1_sha256` in TLS 1.3). `pkcs11-provider` hashes the handshake data and the KMS signs the digest (`CKM_ECDSA`). It can load the key because `libcosmian_pkcs11` serves `CKA_EC_POINT` on EC private keys (see [EC private key attributes](../pkcs11_provider.md#ec-private-key-attributes)).
+and certify its public key with `keyUsage=digitalSignature` in `nginx-tls.ext` (an EC certificate must not allow `keyEncipherment`). TLS 1.2 and TLS 1.3 both work; nginx signs its handshakes with ECDSA (`ecdsa_secp256r1_sha256` in TLS 1.3). The KMS hashes and signs the handshake data (`CKM_ECDSA_SHA256`). It can load the key because `libcosmian_pkcs11` serves `CKA_EC_POINT` on EC private keys (see [EC private key attributes](../pkcs11_provider.md#ec-private-key-attributes)).
 
 ## Step 2 — Wrap the key URI in a PEM file
 
@@ -147,4 +147,4 @@ Each new handshake adds a `[Sign]` operation to the KMS log.
 mise run test:pkcs11:nginx --variant non-fips
 ```
 
-The task runs inside the nix shell (`WITH_NGINX=1` adds nginx, curl and `pkcs11-provider`). It starts a KMS from the `test_data` fixtures, runs the steps above with the helper functions of `.mise/lib/pkcs11_tls.sh` for an RSA-2048 key and an EC P-256 key (one nginx port each), and asserts that no `PRIVATE KEY` is written to disk, that `curl` and `openssl s_client` complete verified handshakes (RSA: TLS 1.2, with `openssl s_client` restricted to RSA PKCS#1 v1.5, and TLS 1.3 with RSA-PSS; EC: TLS 1.2 and TLS 1.3 with ECDSA P-256), that `pkcs11-provider` never falls back to its own hashing for RSA, that the KMS logged new `Sign` operations, and that new TLS 1.2 and TLS 1.3 handshakes fail on both ports once the KMS is stopped. See the [test task reference](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).
+The task runs inside the nix shell (`WITH_NGINX=1` adds nginx, curl and `pkcs11-provider`). It starts a KMS from the `test_data` fixtures, runs the steps above with the helper functions of `.mise/lib/pkcs11_tls.sh` for an RSA-2048 key and an EC P-256 key (one nginx port each), and asserts that no `PRIVATE KEY` is written to disk, that `curl` and `openssl s_client` complete verified handshakes (RSA: TLS 1.2, with `openssl s_client` restricted to RSA PKCS#1 v1.5, and TLS 1.3 with RSA-PSS; EC: TLS 1.2 and TLS 1.3 with ECDSA P-256), that `pkcs11-provider` never falls back to its own hashing, that the KMS logged new `Sign` operations, and that new TLS 1.2 and TLS 1.3 handshakes fail on both ports once the KMS is stopped. See the [test task reference](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).

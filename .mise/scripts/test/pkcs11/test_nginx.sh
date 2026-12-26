@@ -15,11 +15,10 @@
 #      KMIP `Sign` operations in the KMS log:
 #        - TLS 1.2: openssl s_client restricted to RSA+SHA256 gets a PKCS#1 v1.5 signature
 #          (CKM_SHA256_RSA_PKCS); curl is not restricted;
-#        - TLS 1.3: RSA-PSS signature through CKM_SHA256_RSA_PKCS_PSS (#1584).
-#      The pkcs11-provider log must show no sign fallback (OpenSSL hashing, then a bare mechanism)
-#      for RSA;
-#        - EC port, TLS 1.2 and TLS 1.3: ECDSA P-256 signature (ecdsa_secp256r1_sha256). OpenSSL
-#          hashes the message and libcosmian_pkcs11 signs the digest with CKM_ECDSA.
+#        - TLS 1.3: RSA-PSS signature through CKM_SHA256_RSA_PKCS_PSS (#1584);
+#        - EC port, TLS 1.2 and TLS 1.3: ECDSA P-256 signature (ecdsa_secp256r1_sha256) through
+#          CKM_ECDSA_SHA256 (#1833).
+#      The pkcs11-provider log must show no sign fallback (OpenSSL hashing, then a bare mechanism).
 #   4. After the KMS is stopped, new TLS 1.2 and TLS 1.3 handshakes fail on both ports: nginx cannot
 #      sign without the KMS.
 #
@@ -170,18 +169,19 @@ wait_for_port 127.0.0.1 "${NGINX_EC_PORT}" 30
 # ── TLS handshakes served by the KMS ─────────────────────────────────────────
 pkcs11_tls_check_handshake "${NGINX_PORT}" "${PKI_DIR}/nginx-tls.crt" "${BODY}" 1.2 'rsa_pkcs1|RSA$' RSA+SHA256
 pkcs11_tls_check_handshake "${NGINX_PORT}" "${PKI_DIR}/nginx-tls.crt" "${BODY}" 1.3 'rsa_pss|RSA-PSS'
-# RSA-PSS goes through CKM_SHA256_RSA_PKCS_PSS, not the pkcs11-provider sign fallback that fails with
-# "Failure in sigver fallback" (#1584).
-if grep -q "Enable fallback for mechanism" "${NGINX_PREFIX}/provider.log"; then
-  echo "ERROR: pkcs11-provider fell back to OpenSSL hashing for an RSA signature" >&2
-  exit 1
-fi
-# ECDSA P-256 (#1833); `ECDSA` is how OpenSSL < 3.5 names the signature type. The sign fallback is
-# expected here: the library offers CKM_ECDSA (sign a digest), not CKM_ECDSA_SHA256.
+# ECDSA P-256 (#1833); `ECDSA` is how OpenSSL < 3.5 names the signature type.
 for tls_version in 1.2 1.3; do
   pkcs11_tls_check_handshake "${NGINX_EC_PORT}" "${PKI_DIR}/nginx-tls-ec.crt" "${BODY}" "${tls_version}" \
     'ecdsa_secp256r1_sha256|ECDSA$' ECDSA+SHA256
 done
+# RSA-PSS and ECDSA go through CKM_SHA256_RSA_PKCS_PSS and CKM_ECDSA_SHA256, not the
+# pkcs11-provider sign fallback: it fails with "Failure in sigver fallback" for RSA-PSS (#1584)
+# and, for ECDSA, leaves the failed C_GetMechanismInfo on the OpenSSL error queue, which makes
+# nginx abort the handshake (#1833).
+if grep -q "Enable fallback for mechanism" "${NGINX_PREFIX}/provider.log"; then
+  echo "ERROR: pkcs11-provider fell back to OpenSSL hashing for a signature" >&2
+  exit 1
+fi
 
 # ── Negative control: without the KMS, nginx cannot complete a handshake ─────
 kms_stop

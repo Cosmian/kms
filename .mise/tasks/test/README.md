@@ -2013,7 +2013,7 @@ sequenceDiagram
 
 ### `test:pkcs11:nginx`
 
-[`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh) starts a plain-HTTP KMS from the `test_data` fixtures `server/auth/none.toml` and `client/default.toml` (only the port, host and `sqlite_path` / `server_url` values change), creates an RSA-2048 key pair and an EC P-256 key pair, each with a self-signed `localhost` certificate, with `ckms`, and starts nginx with one TLS port per key: the certificate file and, as `ssl_certificate_key`, a PEM file that holds only a `pkcs11:` URI. The OpenSSL configuration that loads `pkcs11-provider` is passed to the nginx process only. The test asserts that the key directory holds no `PRIVATE KEY`; that `pkcs11_tls_check_handshake` (`curl --cacert` gets nginx's response, `openssl s_client` reports the negotiated version and server signature type, the KMS log shows at least one new KMIP `Sign`) passes on the RSA port for TLS 1.2 (`openssl s_client` restricted to `RSA+SHA256`: RSA PKCS#1 v1.5) and for TLS 1.3 (RSA-PSS through `CKM_SHA256_RSA_PKCS_PSS`, #1584); that the `pkcs11-provider` log then holds no `Enable fallback for mechanism` line (the RSA fallback fails with `Failure in sigver fallback`); that it passes on the EC port for TLS 1.2 and TLS 1.3 (`openssl s_client` restricted to `ECDSA+SHA256`; `pkcs11-provider` loads the key from the `CKA_EC_POINT` of the private key, #1833, hashes the data and signs the digest with `CKM_ECDSA`); and that, once the KMS is stopped, new TLS 1.2 and TLS 1.3 handshakes fail on both ports (`pkcs11_tls_check_handshakes_fail`). nginx runs with `master_process off`: see the constraints in the script header. The helper functions live in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) and are shared by the other PKCS#11 TLS tests.
+[`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh) starts a plain-HTTP KMS from the `test_data` fixtures `server/auth/none.toml` and `client/default.toml` (only the port, host and `sqlite_path` / `server_url` values change), creates an RSA-2048 key pair and an EC P-256 key pair, each with a self-signed `localhost` certificate, with `ckms`, and starts nginx with one TLS port per key: the certificate file and, as `ssl_certificate_key`, a PEM file that holds only a `pkcs11:` URI. The OpenSSL configuration that loads `pkcs11-provider` is passed to the nginx process only. The test asserts that the key directory holds no `PRIVATE KEY`; that `pkcs11_tls_check_handshake` (`curl --cacert` gets nginx's response, `openssl s_client` reports the negotiated version and server signature type, the KMS log shows at least one new KMIP `Sign`) passes on the RSA port for TLS 1.2 (`openssl s_client` restricted to `RSA+SHA256`: RSA PKCS#1 v1.5) and for TLS 1.3 (RSA-PSS through `CKM_SHA256_RSA_PKCS_PSS`, #1584); that it passes on the EC port for TLS 1.2 and TLS 1.3 (`openssl s_client` restricted to `ECDSA+SHA256`; `pkcs11-provider` loads the key from the `CKA_EC_POINT` of the private key and signs with `CKM_ECDSA_SHA256`, #1833); that the `pkcs11-provider` log then holds no `Enable fallback for mechanism` line (the fallback fails with `Failure in sigver fallback` for RSA-PSS and makes nginx abort the ECDSA handshake); and that, once the KMS is stopped, new TLS 1.2 and TLS 1.3 handshakes fail on both ports (`pkcs11_tls_check_handshakes_fail`). nginx runs with `master_process off`: see the constraints in the script header. The helper functions live in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) and are shared by the other PKCS#11 TLS tests.
 
 ```mermaid
 sequenceDiagram
@@ -2037,16 +2037,16 @@ sequenceDiagram
         Nginx-->>Curl: handshake done + HTTP 200
         Test->>Test: assert version, signature type<br/>and Sign logged by the KMS
     end
-    Test->>Test: assert no pkcs11-provider<br/>sign fallback
     loop EC port: TLS 1.2, then TLS 1.3
         Curl->>Nginx: handshake (curl, then openssl s_client,<br/>ECDSA+SHA256 only)
         Nginx->>Prov: sign ServerKeyExchange<br/>or CertificateVerify
-        Prov->>KMS: KMIP Sign (ECDSA over<br/>the SHA-256 digest)
+        Prov->>KMS: KMIP Sign (ECDSA-SHA256<br/>over the message)
         KMS-->>Prov: signature
         Prov-->>Nginx: signature
         Nginx-->>Curl: handshake done + HTTP 200
         Test->>Test: assert ecdsa_secp256r1_sha256<br/>and Sign logged by the KMS
     end
+    Test->>Test: assert no pkcs11-provider<br/>sign fallback
     Test->>KMS: stop
     Test->>Curl: new TLS 1.2 and 1.3 handshakes<br/>must fail on both ports
 ```
@@ -2310,7 +2310,7 @@ sequenceDiagram
 
 ### `test:pkcs11:conformance`
 
-Non-FIPS only. Independent PKCS#11 v2/v3 conformance suite for `cosmian_pkcs11` ([`test_pkcs11_conformance.sh`](../../scripts/test/pkcs11/test_pkcs11_conformance.sh)) against a plain SQLite KMS: every mechanism the module implements is run against every PKCS#11 function it applies to with `pkcs11-tool`, and a `ctypes` harness ([`pkcs11_raw_abi_check.py`](../../scripts/test/pkcs11/pkcs11_raw_abi_check.py)) covers functions `pkcs11-tool` cannot reach. Each check prints one PASS/FAIL line. The hash-and-sign `CKM_SHA{256,384,512}_RSA_PKCS_PSS` rows (#1584) sign the message itself; ckms cross-verifies their signatures as bare RSASSA-PSS over the message digest.
+Non-FIPS only. Independent PKCS#11 v2/v3 conformance suite for `cosmian_pkcs11` ([`test_pkcs11_conformance.sh`](../../scripts/test/pkcs11/test_pkcs11_conformance.sh)) against a plain SQLite KMS: every mechanism the module implements is run against every PKCS#11 function it applies to with `pkcs11-tool`, and a `ctypes` harness ([`pkcs11_raw_abi_check.py`](../../scripts/test/pkcs11/pkcs11_raw_abi_check.py)) covers functions `pkcs11-tool` cannot reach. Each check prints one PASS/FAIL line. The hash-and-sign `CKM_SHA{256,384,512}_RSA_PKCS_PSS` rows (#1584) and `CKM_ECDSA_SHA{256,384,512}` rows (P-256, #1833) sign the message itself; ckms cross-verifies their signatures as bare RSASSA-PSS or ECDSA over the message digest.
 
 ```mermaid
 sequenceDiagram
