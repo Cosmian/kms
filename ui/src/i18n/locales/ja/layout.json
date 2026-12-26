@@ -40,6 +40,9 @@
         "spiffe": "SPIFFE JWT-SVID",
         "spiffeGatewayNotice": "このサーバーは SPIFFE JWT-SVID でブラウザーセッションを認証します。セッションは KMS の前段にあるイングレスゲートウェイによって確立されるため、そのゲートウェイ経由で Web UI を開いてください。",
         "accessKms": "KMS にアクセス",
+        "realmPlaceholder": "レルムを選択",
+        "noBrowserAuth": "認証が必要です",
+        "noBrowserAuthDescription": "この KMS サーバーには、ブラウザーの外部で設定された API トークンまたはクライアント証明書が必要です。サーバーのドキュメントを参照してください。",
         "certErrorDescription": "クライアント証明書が提供されていないか、無効です。問題が解決しない場合は、ブラウザーをすべて閉じ、正しいクライアント証明書を読み込んだ状態で再起動してください。"
     }
 }

@@ -4,7 +4,7 @@
 #
 # Configures the Authentication Verifier for use with the Cosmian KMS
 # OPA RBAC integration.  The five role names declared here match exactly
-# the roles evaluated by `test_data/opa/kms.rego`.
+# the roles evaluated by `test_configs/opa/kms.rego`.
 #
 # Start from the `authentication/` directory:
 #
@@ -25,7 +25,7 @@ host_name = "127.0.0.1"
 host_port = 8443
 
 # ---------------------------------------------------------------------------
-# RBAC role names — must match the role names used in test_data/opa/kms.rego.
+# RBAC role names — must match the role names used in test_configs/opa/kms.rego.
 # Exposed at GET /public/roles so the KMS admin UI can list available roles.
 # ---------------------------------------------------------------------------
 roles = [

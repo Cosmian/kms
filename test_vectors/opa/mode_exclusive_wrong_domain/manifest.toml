@@ -14,7 +14,7 @@ backends = ["sqlite"]
 
 # JWT-based identity: the env var is set by setup_auth_server_for_opa()
 # before any vector step runs.
-ignore = "not run before auto-discovery: enable once verified"
+custom_test = true
 [identities.other_domain]
 access_token_env = "KMS_TEST_OPA_OTHER_DOMAIN_JWT"
 

@@ -182,6 +182,7 @@ async fn seed(db: &Database, n: usize, extra_attrs: usize) {
                     object,
                     attributes,
                     tags,
+                    String::new(),
                 ))
             })
             .collect();
@@ -488,7 +489,7 @@ fn bench_locate(c: &mut Criterion) {
                 let db = &db;
                 async move {
                     let tags = attributes.get_tags(VENDOR_ID_COSMIAN);
-                    db.create(Some(uid), &owner, &object, &attributes, &tags)
+                    db.create(Some(uid), &owner, &object, &attributes, &tags, "")
                         .await
                         .expect("create")
                 }

@@ -14,13 +14,17 @@ CREATE TABLE IF NOT EXISTS objects (
         state VARCHAR(32),
         owner VARCHAR(255),
         wrapping_key_id VARCHAR(128),
+        domain VARCHAR(255) NOT NULL DEFAULT '',
         version INTEGER NOT NULL DEFAULT 0
 );
 
 -- name: select-object
-SELECT objects.id, objects.object, objects.attributes, objects.owner, objects.state, objects.version
+SELECT objects.id, objects.object, objects.attributes, objects.owner, objects.state, objects.domain, objects.version
         FROM objects
         WHERE objects.id=$1;
+
+-- name: add-column-domain
+ALTER TABLE objects ADD COLUMN domain VARCHAR(255) NOT NULL DEFAULT '';
 
 -- name: update-object-with-object
 UPDATE objects SET object=$1, attributes=$2, wrapping_key_id=$3, version=version+1 WHERE id=$4;
@@ -31,8 +35,9 @@ UPDATE objects SET object=$1, attributes=$2, wrapping_key_id=$3, version=version
 -- name: update-object-with-state
 UPDATE objects SET state=$1, version=version+1 WHERE id=$2;
 
+-- `domain` ($7) is set only on insert: an upsert of an existing object keeps its stored domain.
 -- name: upsert-object
-INSERT INTO objects (id, object, attributes, state, owner, wrapping_key_id) VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO objects (id, object, attributes, state, owner, wrapping_key_id, domain) VALUES ($1, $2, $3, $4, $5, $6, $7)
         ON CONFLICT(id)
         DO UPDATE SET object=$2, attributes=$3, state=$4, owner=$5, wrapping_key_id=$6, version=objects.version+1
         WHERE objects.owner=$5;

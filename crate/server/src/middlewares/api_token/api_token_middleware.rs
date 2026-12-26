@@ -58,6 +58,8 @@ where
                         req.extensions_mut().insert(AuthenticatedUser {
                             username: UserId::from(kms_server.params.default_username.as_str()),
                             auth_method: AuthMethod::ApiToken,
+                            roles: Vec::new(),
+                            domain: None,
                         });
                     }
                     Err(KmsError::Database(e)) => {
@@ -155,6 +157,7 @@ mod tests {
             _: &Object,
             _: &Attributes,
             _: &HashSet<String>,
+            _: &str,
         ) -> InterfaceResult<String> {
             self.fail()
         }
@@ -290,6 +293,8 @@ mod tests {
     ) -> Result<ServiceResponse<BoxBody>, actix_web::Error> {
         req.extensions_mut().insert(AuthenticatedUser {
             username: UserId::from("alice"),
+            roles: Vec::new(),
+            domain: None,
             auth_method: AuthMethod::OidcJwt,
         });
         next.call(req)

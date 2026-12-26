@@ -57,7 +57,7 @@ ignore = '''
 rust = '^crate/ | ^kmip$ | ^documentation/docs/google_cse/test_wrapped_private_key$ | ^pkg/kms\.toml$'
 
 # Code linked into cosmian_kms or the ckms / test_kms_server harness: triggers the units that still run on any
-# server change (forward-proxy, spire). The negative lookaheads carve out feature-owned paths.
+# server change (forward-proxy, opa_rbac, spire). The negative lookaheads carve out feature-owned paths.
 # sql/query.sql stays core: SQLite loads it under its query_sqlite.sql overrides (server_database/src/stores/mod.rs).
 server_core = '''
   ^crate/(kmip|kmip-derive|access|interfaces|crypto|test_kms_server)/
@@ -363,6 +363,11 @@ variants = ["fips", "non-fips"]
 [units.pki]
 sets = ["pki"]
 variants = ["fips", "non-fips"]
+
+[units.opa_rbac]
+sets = ["server_core"]
+files = '^\.mise/tasks/test/opa_rbac$ | ^\.mise/scripts/test/test_opa_rbac\.sh$ | ^test_configs/opa/'
+variants = ["non-fips"]
 
 [units.pki-macos]
 sets = ["pki", "ci_setup"]

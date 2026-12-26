@@ -8,7 +8,7 @@
 #     Gate 1 — OPA evaluates kms.rego:  role hierarchy, domain scoping, owner override
 #     Gate 2 — Native KMS: object ownership, per-object grants, HSM admin
 #
-# Role hierarchy (defined in test_data/opa/kms.rego):
+# Role hierarchy (defined in test_configs/opa/kms.rego):
 #   SuperAdmin    > DomainAdmin > CryptoOfficer > User
 #                              > Auditor
 #
@@ -93,11 +93,11 @@ crypto_officer_require_ceremony = false
 # ---------------------------------------------------------------------------
 # Authorization — Open Policy Agent (Mode 3: enforcing)
 #
-# OPA evaluates test_data/opa/kms.rego on every KMIP operation.
+# OPA evaluates test_configs/opa/kms.rego on every KMIP operation.
 # In "enforcing" mode OPA is Gate 1; the native KMS grant check is Gate 2.
 # In "exclusive" mode the native KMS check is bypassed entirely.
 #
-# Reference: test_data/opa/kms.rego
+# Reference: test_configs/opa/kms.rego
 # ---------------------------------------------------------------------------
 [opa]
 opa_url  = "http://localhost:8181"

@@ -275,6 +275,8 @@ pub struct WrapResponse {
 fn record_cse_user(req_http: &HttpRequest, user: &str, kms: &KMS) {
     req_http.extensions_mut().insert(AuthenticatedUser {
         username: UserId::from(user),
+        roles: Vec::new(),
+        domain: None,
         auth_method: if kms.params.google_cse.disable_tokens_validation {
             AuthMethod::DefaultUser
         } else {

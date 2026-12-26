@@ -73,6 +73,7 @@ pub(crate) mod issue_940_repro {
             object.attributes()?.clone(),
             tags,
             State::PreActive,
+            String::new(),
         )))
     }
 
@@ -97,6 +98,7 @@ pub(crate) mod issue_940_repro {
                 &first_key,
                 first_key.attributes()?,
                 &old_tags,
+                "",
             )
             .await?;
         Ok(TagCase {
@@ -148,6 +150,7 @@ pub(crate) mod issue_940_repro {
                 &object,
                 object.attributes()?,
                 &old_tags,
+                "",
             )
             .await?;
         let operations = [upsert(&uid, &object, Some(new_tags.clone()))?];
@@ -233,6 +236,7 @@ pub(crate) mod issue_940_repro {
                     object.clone(),
                     object.attributes()?.clone(),
                     HashSet::new(),
+                    String::new(),
                 )),
             ])
         };
@@ -296,6 +300,7 @@ pub(crate) mod issue_940_repro {
                 object.clone(),
                 object.attributes()?.clone(),
                 HashSet::from([format!("tag-{uid}")]),
+                String::new(),
             )))
         };
         store.atomic(&owner, &[create()?]).await?;
@@ -316,6 +321,7 @@ pub(crate) mod issue_940_repro {
                 object.clone(),
                 object.attributes()?.clone(),
                 HashSet::new(),
+                String::new(),
             )),
         ];
         let error = store
@@ -348,6 +354,7 @@ pub(crate) mod issue_940_repro {
                 &object,
                 object.attributes()?,
                 &HashSet::new(),
+                "",
             )
             .await?;
         let current = store.objects_db().object_get_raw(&uid).await?;
@@ -393,6 +400,7 @@ pub(crate) mod issue_940_repro {
                     object.clone(),
                     object.attributes()?.clone(),
                     HashSet::new(),
+                    String::new(),
                 )),
                 AtomicOperation::Delete(uid.clone()),
             ])
@@ -454,6 +462,7 @@ pub(crate) mod issue_940_repro {
                 &object,
                 object.attributes()?,
                 &HashSet::new(),
+                "",
             )
             .await
             .err()
@@ -599,6 +608,46 @@ pub(crate) async fn test_objects_db() -> DbResult<()> {
     o_db.object_delete(uid).await?;
     assert!(o_db.object_get(uid).await?.is_none());
 
+    Ok(())
+}
+
+pub(crate) async fn test_object_domain() -> DbResult<()> {
+    let mut rng = KmsRng::new().seeded_csrng()?;
+    let master_key = Secret::<REDIS_WITH_FINDEX_MASTER_KEY_LENGTH>::random(&mut rng);
+    let store = RedisWithFindex::instantiate(&get_redis_url(), master_key, true).await?;
+    let object = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &[7_u8; 32],
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )?;
+    let owner = UserId::from("domain-owner");
+    let uid = store
+        .create(
+            None,
+            &owner,
+            &object,
+            object.attributes()?,
+            &HashSet::new(),
+            "domain-a",
+        )
+        .await?;
+    let stored = store
+        .retrieve(&uid)
+        .await?
+        .ok_or_else(|| DbError::ItemNotFound(uid.clone()))?;
+    assert_eq!(stored.domain(), "domain-a");
+
+    store
+        .update_object(&uid, &object, object.attributes()?, None)
+        .await?;
+    let updated = store
+        .retrieve(&uid)
+        .await?
+        .ok_or_else(|| DbError::ItemNotFound(uid))?;
+    assert_eq!(updated.domain(), "domain-a");
     Ok(())
 }
 
@@ -936,6 +985,7 @@ pub(crate) async fn test_live_count_counter() -> DbResult<()> {
             &key1,
             key1.attributes()?,
             &HashSet::new(),
+            "",
         )
         .await?;
     let uid2 = db
@@ -945,6 +995,7 @@ pub(crate) async fn test_live_count_counter() -> DbResult<()> {
             &key2,
             key2.attributes()?,
             &HashSet::new(),
+            "",
         )
         .await?;
     let uid3 = db
@@ -954,6 +1005,7 @@ pub(crate) async fn test_live_count_counter() -> DbResult<()> {
             &key3,
             key3.attributes()?,
             &HashSet::new(),
+            "",
         )
         .await?;
 
@@ -1056,6 +1108,7 @@ pub(crate) async fn test_active_key_count_counter() -> DbResult<()> {
             &key1,
             key1.attributes()?,
             &HashSet::new(),
+            "",
         )
         .await?;
     let uid_key2 = db
@@ -1065,6 +1118,7 @@ pub(crate) async fn test_active_key_count_counter() -> DbResult<()> {
             &key2,
             key2.attributes()?,
             &HashSet::new(),
+            "",
         )
         .await?;
 
@@ -1083,6 +1137,7 @@ pub(crate) async fn test_active_key_count_counter() -> DbResult<()> {
             &opaque,
             &Attributes::default(),
             &HashSet::new(),
+            "",
         )
         .await?;
     let raw: Option<i64> = db.mgr.clone().get(ACTIVE_KEY_COUNT_KEY).await?;
@@ -1240,6 +1295,7 @@ pub(crate) async fn test_certificate_serial_tag_backfill() -> DbResult<()> {
             &crate::tests::legacy_certificate_object(),
             &Attributes::default(),
             &HashSet::from(["_cert".to_owned()]),
+            "",
         )
         .await?;
 

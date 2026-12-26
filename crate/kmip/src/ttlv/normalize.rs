@@ -719,6 +719,7 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                             "Y",
                             "X",
                             "D",
+                            "PrimeFieldSize",
                         ];
                         if BIGINT_FIELD_TAGS.contains(&&*ttlv.tag) {
                             if let Some(val) = try_collapse_digits_run(&ttlv.tag, 1) {
@@ -791,6 +792,7 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                         "Y",
                         "X",
                         "D",
+                        "PrimeFieldSize",
                         "BigIntNeg",
                         "BigIntPos",
                         "TheBigUint",

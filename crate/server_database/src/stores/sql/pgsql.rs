@@ -987,6 +987,7 @@ impl ObjectsStore for PgPool {
         object: &Object,
         attributes: &Attributes,
         tags: &HashSet<String>,
+        domain: &str,
     ) -> InterfaceResult<String> {
         async fn transact(
             tx: &deadpool_postgres::Transaction<'_>,
@@ -995,6 +996,7 @@ impl ObjectsStore for PgPool {
             object: &Object,
             attributes: &Attributes,
             tags: &HashSet<String>,
+            domain: &str,
         ) -> DbResult<String> {
             let object_json = serde_json::to_string(object).map_err(DbError::from)?;
             let attrs_param = Json(attributes);
@@ -1016,6 +1018,7 @@ impl ObjectsStore for PgPool {
                     &state,
                     &owner,
                     &wrapping_key_id,
+                    &domain,
                 ],
             )
             .await
@@ -1038,7 +1041,7 @@ impl ObjectsStore for PgPool {
 
         let uid = uid.unwrap_or_else(|| Uuid::new_v4().to_string());
         pg_retry_tx!(self.pool, |tx| {
-            transact(&tx, &uid, owner, object, attributes, tags).await
+            transact(&tx, &uid, owner, object, attributes, tags, domain).await
         })
     }
 
@@ -1063,11 +1066,12 @@ impl ObjectsStore for PgPool {
                     .map_err(|e| InterfaceError::from(DbError::from(e)))?;
                 let owner: String = row.get(3);
                 let state_str: String = row.get(4);
+                let domain: String = row.try_get(5).unwrap_or_default();
+                let version: i64 = row.get(6);
                 let state = State::try_from(state_str.as_str())
                     .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-                let version: i64 = row.get(5);
                 Ok(Some(
-                    ObjectWithMetadata::new(id, object, owner, state, attributes)
+                    ObjectWithMetadata::new(id, object, owner, state, attributes, domain)
                         .with_version(u64::try_from(version).unwrap_or_default()),
                 ))
             } else {
@@ -1215,7 +1219,7 @@ impl ObjectsStore for PgPool {
             let mut uids = Vec::with_capacity(operations.len());
             for op in operations {
                 match op {
-                    AtomicOperation::Create((uid, owner, object, attributes, tags)) => {
+                    AtomicOperation::Create((uid, owner, object, attributes, tags, domain)) => {
                         // inline create within same transaction
                         let object_json = serde_json::to_string(object).map_err(DbError::from)?;
                         let attrs_param = Json(attributes);
@@ -1238,6 +1242,7 @@ impl ObjectsStore for PgPool {
                                 &state,
                                 &owner_s,
                                 &wrapping_key_id,
+                                &domain,
                             ],
                         )
                         .await
@@ -1389,7 +1394,7 @@ impl ObjectsStore for PgPool {
                         insert_state_event(tx, uid, *state).await?;
                         uids.push(uid.clone());
                     }
-                    AtomicOperation::Upsert((uid, object, attributes, tags, state)) => {
+                    AtomicOperation::Upsert((uid, object, attributes, tags, state, domain)) => {
                         let object_json = serde_json::to_string(object).map_err(DbError::from)?;
                         let attrs_param = Json(attributes);
                         let wrapping_key_id = object.wrapping_key_uid();
@@ -1409,6 +1414,7 @@ impl ObjectsStore for PgPool {
                                     &st,
                                     &user,
                                     &wrapping_key_id,
+                                    &domain,
                                 ],
                             )
                             .await
@@ -1994,6 +2000,11 @@ impl Migrate for PgPool {
             .batch_execute(self.get_query("add-column-version")?)
             .await
             .map_err(DbError::from)?;
+        // Authorization domain for OPA domain-scoped policies (idempotent).
+        client
+            .batch_execute(self.get_query("add-column-domain")?)
+            .await
+            .map_err(DbError::from)?;
         // Row write clock read by the lifecycle derive trigger (idempotent).
         client
             .batch_execute(self.get_query("add-column-written-at")?)
@@ -2359,11 +2370,11 @@ impl PermissionsStore for PgPool {
                 .prepare(pgsql_query("select-active-crypto-officer-activation-by")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-            let rows = client
-                .query(&stmt, &[&user])
+            let row = client
+                .query_opt(&stmt, &[&user])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-            Ok(rows.first().map(|row| row.get(0)))
+            Ok(row.map(|row| row.get(0)))
         })
     }
 
@@ -2373,11 +2384,11 @@ impl PermissionsStore for PgPool {
                 .prepare(pgsql_query("select-any-active-crypto-officer-activation")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-            let rows = client
-                .query(&stmt, &[])
+            let row = client
+                .query_one(&stmt, &[])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-            let count: i64 = rows.first().map_or(0, |row| row.get(0));
+            let count: i64 = row.get(0);
             Ok(count > 0)
         })
     }

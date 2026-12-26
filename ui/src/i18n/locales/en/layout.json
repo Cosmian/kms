@@ -40,6 +40,9 @@
         "spiffe": "SPIFFE JWT-SVID",
         "spiffeGatewayNotice": "This server authenticates browser sessions with SPIFFE JWT-SVIDs. The session is established by the ingress gateway in front of the KMS; open the Web UI through that gateway.",
         "accessKms": "ACCESS KMS",
+        "realmPlaceholder": "Select realm",
+        "noBrowserAuth": "Authentication required",
+        "noBrowserAuthDescription": "This KMS server requires an API token or client certificate configured outside the browser. Please refer to the server documentation.",
         "certErrorDescription": "No client certificate was provided or it is invalid. If the problem persists, close all instances of your browser and relaunch with the correct client certificate previously loaded."
     }
 }

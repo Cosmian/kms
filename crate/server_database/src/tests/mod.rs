@@ -5,6 +5,10 @@ use tempfile::TempDir;
 
 use self::{
     database_tests::{crud, get_or_insert_parameter, tx_and_list, upsert},
+    domain_migration_test::{
+        atomic_operations_stamp_domain, mysql_domain_column_upgrade, pgsql_domain_column_upgrade,
+        sqlite_domain_column_upgrade,
+    },
     find_attributes_test::find_attributes,
     json_access_test::json_access,
     locate_index_test::{
@@ -21,7 +25,8 @@ use crate::stores::RedisWithFindex;
 use crate::stores::additional_redis_findex_tests::{
     issue_940_repro::test_issue_940, test_active_key_count_counter,
     test_certificate_serial_tag_backfill, test_corner_case, test_live_count_counter,
-    test_objects_db, test_permissions_db, test_protected_parameters, test_wrapped_by_backfill,
+    test_object_domain, test_objects_db, test_permissions_db, test_protected_parameters,
+    test_wrapped_by_backfill,
 };
 use crate::{
     error::{DbError, DbResult},
@@ -40,6 +45,7 @@ use crate::{
 };
 
 mod database_tests;
+mod domain_migration_test;
 mod find_attributes_test;
 mod json_access_test;
 mod list_uids_for_tags_test;
@@ -66,21 +72,26 @@ async fn get_sqlite(db_file: &Path) -> DbResult<SqlitePool> {
     SqlitePool::instantiate(db_file, true, None).await
 }
 
+fn pgsql_url() -> &'static str {
+    option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms")
+}
+
 // To run local tests with a Postgres in Docker, run
 // docker run --name postgres -e POSTGRES_USER=kms -e POSTGRES_PASSWORD=kms -e POSTGRES_DB=kms -p 5432:5432  -d postgres
 async fn get_pgsql() -> DbResult<PgPool> {
-    let postgres_url =
-        option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms");
-    let pg = PgPool::instantiate(postgres_url, true, None).await?;
+    let pg = PgPool::instantiate(pgsql_url(), true, None).await?;
     Ok(pg)
+}
+
+fn mysql_url() -> &'static str {
+    option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms")
 }
 
 // To run local tests with a MariaDB in Docker, run
 // docker run --name mariadb --env MARIADB_DATABASE=kms  --env MARIADB_USER=kms --env MARIADB_PASSWORD=kms --env MARIADB_ROOT_PASSWORD=cosmian -p 3306:3306 -d mariadb
 // docker run --name mysql --env MYSQL_DATABASE=kms  --env MYSQL_USER=kms --env MYSQL_PASSWORD=kms --env MYSQL_ROOT_PASSWORD=cosmian -p 3306:3306 -d mysql:8.0.42
 async fn get_mysql() -> DbResult<MySqlPool> {
-    let mysql_url = option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms");
-    let my_sql = MySqlPool::instantiate(mysql_url, true, None).await?;
+    let my_sql = MySqlPool::instantiate(mysql_url(), true, None).await?;
     Ok(my_sql)
 }
 
@@ -121,6 +132,7 @@ async fn get_redis_fixed_key(clear_database: bool) -> DbResult<RedisWithFindex> 
 pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
     test_objects_db().await?;
+    test_object_domain().await?;
     test_permissions_db().await?;
     test_corner_case().await?;
     test_live_count_counter().await?;
@@ -130,6 +142,7 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     Box::pin(test_issue_940()).await?;
     test_protected_parameters().await?;
     Box::pin(json_access(&get_redis_with_findex().await?)).await?;
+    atomic_operations_stamp_domain(&get_redis_with_findex().await?).await?;
     Box::pin(find_attributes(&get_redis_with_findex().await?)).await?;
     locate_index(&get_redis_with_findex().await?).await?;
     locate_each_attribute(&get_redis_with_findex().await?).await?;
@@ -204,6 +217,7 @@ pub(crate) async fn test_db_sqlite() -> DbResult<()> {
         std::fs::remove_file(&db_file)?;
     }
     Box::pin(json_access(&get_sqlite(&db_file).await?)).await?;
+    atomic_operations_stamp_domain(&get_sqlite(&db_file).await?).await?;
     Box::pin(find_attributes(&get_sqlite(&db_file).await?)).await?;
     locate_index(&get_sqlite(&db_file).await?).await?;
     locate_each_attribute(&get_sqlite(&db_file).await?).await?;
@@ -293,7 +307,10 @@ pub(crate) fn legacy_certificate_object() -> cosmian_kmip::kmip_2_1::kmip_object
 pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
     // log_init(Some("trace"));
+    // This drops a column in the shared test database, so run before the other DB tests.
+    pgsql_domain_column_upgrade(pgsql_url()).await?;
     Box::pin(json_access(&get_pgsql().await?)).await?;
+    atomic_operations_stamp_domain(&get_pgsql().await?).await?;
     Box::pin(find_attributes(&get_pgsql().await?)).await?;
     locate_index(&get_pgsql().await?).await?;
     locate_each_attribute(&get_pgsql().await?).await?;
@@ -422,6 +439,15 @@ async fn gcm_invocations_purge_plan_test_mysql(url: &str) -> DbResult<()> {
     Ok(())
 }
 
+/// A SQLite database created before the RBAC `domain` attribute has no
+/// `objects.domain` column: opening it must add the column and keep the data.
+#[tokio::test]
+async fn test_sqlite_domain_column_migration() -> DbResult<()> {
+    log_init(Some("info"));
+    let dir = TempDir::new()?;
+    sqlite_domain_column_upgrade(&dir.path().join("test_domain_migration.db")).await
+}
+
 // Multi-host PostgreSQL tests — require two running PostgreSQL instances:
 //   Port 5432: docker run --name pg1 -e POSTGRES_USER=kms -e POSTGRES_PASSWORD=kms -e POSTGRES_DB=kms -p 5432:5432 -d postgres
 //   Port 5433: docker run --name pg2 -e POSTGRES_USER=kms -e POSTGRES_PASSWORD=kms -e POSTGRES_DB=kms -p 5433:5432 -d postgres
@@ -517,7 +543,7 @@ pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
     let attrs = Attributes::default();
 
     let new_object = || async {
-        pg.create(None, &owner, &key_obj, &attrs, &HashSet::new())
+        pg.create(None, &owner, &key_obj, &attrs, &HashSet::new(), "")
             .await
     };
     let expect_state = |label: &str, got: Option<State>, want: State| {
@@ -886,6 +912,7 @@ pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
         &key_obj,
         &attrs,
         &HashSet::new(),
+        "",
     )
     .await?;
     expect_state("h", state_of(reused.clone()).await?, State::PreActive)?;
@@ -911,6 +938,7 @@ pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
             key_obj.clone(),
             attrs.clone(),
             HashSet::new(),
+            String::new(),
         ))],
     )
     .await?;
@@ -1350,6 +1378,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
                     key_obj.clone(),
                     Attributes::default(),
                     HashSet::new(),
+                    String::new(),
                 ))],
             )
             .await?;
@@ -1658,8 +1687,15 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         let uid = Uuid::new_v4().to_string();
         set_replication(&pg1, &pg2, false).await?;
         for (pg, object) in [(first, &key_obj), (second, &other_key)] {
-            pg.create(Some(uid.clone()), &owner, object, &attrs, &HashSet::new())
-                .await?;
+            pg.create(
+                Some(uid.clone()),
+                &owner,
+                object,
+                &attrs,
+                &HashSet::new(),
+                "",
+            )
+            .await?;
         }
         set_replication(&pg1, &pg2, true).await?;
         sync_both(&pg1, &pg2).await?;
@@ -1694,7 +1730,14 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
             let uid = Uuid::new_v4().to_string();
             set_replication(&pg1, &pg2, false).await?;
             first
-                .create(Some(uid.clone()), &owner, &key_obj, &attrs, &HashSet::new())
+                .create(
+                    Some(uid.clone()),
+                    &owner,
+                    &key_obj,
+                    &attrs,
+                    &HashSet::new(),
+                    "",
+                )
                 .await?;
             match case {
                 "a" => {
@@ -1750,6 +1793,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
                     &other_key,
                     &attrs,
                     &HashSet::new(),
+                    "",
                 )
                 .await?;
             if case == "c" {
@@ -1882,7 +1926,10 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
 #[tokio::test]
 pub(crate) async fn test_db_mysql() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
+    // This drops a column in the shared test database, so run before the other DB tests.
+    mysql_domain_column_upgrade(mysql_url()).await?;
     Box::pin(json_access(&get_mysql().await?)).await?;
+    atomic_operations_stamp_domain(&get_mysql().await?).await?;
     Box::pin(find_attributes(&get_mysql().await?)).await?;
     locate_index(&get_mysql().await?).await?;
     locate_each_attribute(&get_mysql().await?).await?;
@@ -2008,6 +2055,7 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
                     key_obj.clone(),
                     Attributes::default(),
                     HashSet::new(),
+                    String::new(),
                 ))],
             )
             .await?;

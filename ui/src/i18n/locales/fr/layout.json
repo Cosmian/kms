@@ -40,6 +40,9 @@
         "spiffe": "SPIFFE JWT-SVID",
         "spiffeGatewayNotice": "Ce serveur authentifie les sessions du navigateur avec des JWT-SVID SPIFFE. La session est établie par la passerelle d'entrée placée devant le KMS ; ouvrez l'interface web via cette passerelle.",
         "accessKms": "ACCÉDER AU KMS",
+        "realmPlaceholder": "Sélectionner un domaine",
+        "noBrowserAuth": "Authentification requise",
+        "noBrowserAuthDescription": "Ce serveur KMS exige un jeton d'API ou un certificat client configuré en dehors du navigateur. Consultez la documentation du serveur.",
         "certErrorDescription": "Aucun certificat client n'a été fourni ou il est invalide. Si le problème persiste, fermez toutes les instances de votre navigateur et relancez-le avec le certificat client correct préalablement chargé."
     }
 }

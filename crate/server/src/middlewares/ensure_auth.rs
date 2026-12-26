@@ -16,9 +16,26 @@ use actix_web::{
 use cosmian_logger::{debug, error, warn};
 
 use crate::{
-    core::KMS,
+    core::{
+        KMS,
+        opa::{OPA_USER_CONTEXT, OpaUserContext},
+    },
     middlewares::{AuthMethod, AuthenticatedUser, UserId, names_reserved_identity},
 };
+
+/// OPA context (roles and domain) of the request's authenticated user. Empty when the server
+/// forces `default_username`, since the request is then not acting as that user.
+fn opa_user_context(kms_server: &KMS, req: &ServiceRequest) -> OpaUserContext {
+    if kms_server.params.force_default_username {
+        return OpaUserContext::default();
+    }
+    req.extensions()
+        .get::<AuthenticatedUser>()
+        .map_or_else(OpaUserContext::default, |user| OpaUserContext {
+            roles: user.roles.clone(),
+            domain: user.domain.clone(),
+        })
+}
 
 /// Creates the authentication fallback middleware.
 ///
@@ -26,6 +43,10 @@ use crate::{
 /// - Rejects external identities colliding with `default_username`; otherwise passes them through.
 /// - Returns 401 Unauthorized if authentication is required but was not provided.
 /// - Injects the server's `default_username` if no authentication is configured at all.
+///
+/// It also runs the rest of the request inside `OPA_USER_CONTEXT.scope(..)` with the user's
+/// roles and domain: it wraps every natively authenticated scope, so every route behind it
+/// (KMIP, access, KV, tokenize, MS DKE…) is evaluated by OPA with the caller's context.
 pub(crate) fn ensure_auth_middleware<S, B>(
     kms_server: Arc<KMS>,
     auth_is_configured: bool,
@@ -61,8 +82,9 @@ where
                         .map_into_boxed_body());
                 }
                 debug!("Request already authenticated, skipping Ensure Auth middleware");
-                return next
-                    .call(req)
+                let opa_context = opa_user_context(&kms_server, &req);
+                return OPA_USER_CONTEXT
+                    .scope(opa_context, next.call(req))
                     .await
                     .map(ServiceResponse::map_into_boxed_body);
             }
@@ -78,9 +100,12 @@ where
             // No authentication configured — inject the default username.
             req.extensions_mut().insert(AuthenticatedUser {
                 username: UserId::from(kms_server.params.default_username.as_str()),
+                roles: Vec::new(),
+                domain: None,
                 auth_method: AuthMethod::DefaultUser,
             });
-            next.call(req)
+            OPA_USER_CONTEXT
+                .scope(OpaUserContext::default(), next.call(req))
                 .await
                 .map(ServiceResponse::map_into_boxed_body)
         }
@@ -150,6 +175,8 @@ mod tests {
             App::new()
                 .app_data(web::Data::new(AuthenticatedUser {
                     username: UserId::from(username),
+                    roles: Vec::new(),
+                    domain: None,
                     auth_method,
                 }))
                 // `wrap` order: the last one runs first, so the user is injected before
@@ -209,5 +236,70 @@ mod tests {
     async fn external_identity_distinct_from_default_username_is_accepted() {
         let (status, body) = call_as(&admin_kms().await, "alice", AuthMethod::OidcJwt).await;
         assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    /// `roles|domain` seen through `get_opa_user_context()` by a handler behind
+    /// `ensure_auth_middleware`, for a user authenticated with `roles` in `domain`
+    /// (`None` user: no authentication configured, the default user is injected).
+    async fn opa_context_seen_by_handler(kms: Arc<KMS>, user: Option<AuthenticatedUser>) -> String {
+        let auth_is_configured = user.is_some();
+        let mut app = App::new();
+        if let Some(user) = user {
+            app = app.app_data(web::Data::new(user));
+        }
+        let app = init_service(
+            app.wrap(ensure_auth_middleware(kms, auth_is_configured))
+                .wrap(from_fn(inject_user))
+                .route(
+                    "/",
+                    web::get().to(|| async {
+                        let ctx = crate::core::opa::get_opa_user_context();
+                        HttpResponse::Ok().body(format!(
+                            "{}|{}",
+                            ctx.roles.join(","),
+                            ctx.domain.unwrap_or_default()
+                        ))
+                    }),
+                ),
+        )
+        .await;
+        let resp = call_service(&app, TestRequest::get().uri("/").to_request()).await;
+        String::from_utf8(read_body(resp).await.to_vec()).unwrap()
+    }
+
+    fn officer() -> AuthenticatedUser {
+        AuthenticatedUser {
+            username: UserId::from("alice"),
+            roles: vec!["CryptoOfficer".to_owned(), "Auditor".to_owned()],
+            domain: Some("acme".to_owned()),
+            auth_method: AuthMethod::OidcJwt,
+        }
+    }
+
+    /// S7: every route behind `ensure_auth_middleware` sees the caller's OPA roles and domain.
+    #[actix_web::test]
+    async fn handler_sees_the_authenticated_user_opa_context() {
+        let seen = opa_context_seen_by_handler(admin_kms().await, Some(officer())).await;
+        assert_eq!(seen, "CryptoOfficer,Auditor|acme");
+    }
+
+    /// A forced `default_username`, or the injected default user, carries no OPA context.
+    #[actix_web::test]
+    async fn forced_or_default_user_has_an_empty_opa_context() {
+        let forced = test_kms_with_config(ClapConfig {
+            default_username: "admin".to_owned(),
+            force_default_username: true,
+            ..https_clap_config()
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            opa_context_seen_by_handler(forced, Some(officer())).await,
+            "|"
+        );
+        assert_eq!(
+            opa_context_seen_by_handler(admin_kms().await, None).await,
+            "|"
+        );
     }
 }

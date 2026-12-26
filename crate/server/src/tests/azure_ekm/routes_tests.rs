@@ -71,6 +71,8 @@ async fn ekm_app(
     if let Some(user) = user {
         app = app.app_data(Data::new(AuthenticatedUser {
             username: UserId::from(user),
+            roles: Vec::new(),
+            domain: None,
             auth_method: AuthMethod::Mtls,
         }));
     }

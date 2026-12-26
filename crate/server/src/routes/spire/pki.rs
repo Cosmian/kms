@@ -980,6 +980,8 @@ mod mount_policy_tests {
         if let Some(user) = req.headers().get(USER_HEADER).and_then(|v| v.to_str().ok()) {
             req.extensions_mut().insert(AuthenticatedUser {
                 username: UserId::from(user),
+                roles: Vec::new(),
+                domain: None,
                 auth_method: AuthMethod::DefaultUser,
             });
         }

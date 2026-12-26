@@ -45,6 +45,7 @@ use crate::core::operations::rekey::versioned_update_op;
 use crate::{
     core::{
         KMS,
+        opa::request_domain,
         operations::{
             disable_key::ensure_enabled,
             key_ops::crypto_op::ObjectLifecycleExt,
@@ -658,6 +659,7 @@ async fn derive_key_asymmetric(
             derived_object,
             attributes,
             tags,
+            request_domain(),
         )),
         versioned_update_op(
             &private_link_owm,
@@ -747,6 +749,7 @@ async fn persist_single_base_derived_object(
             &derived_object,
             attributes,
             &tags,
+            &request_domain(),
         )
         .await
         .map_err(|e| {

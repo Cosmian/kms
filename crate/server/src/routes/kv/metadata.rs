@@ -58,7 +58,10 @@ use uuid::Uuid;
 
 use super::error::{KvApiError, KvResult};
 use crate::{
-    core::{KMS, retrieve_object_utils::user_has_permission, wrapping::wrap_and_cache},
+    core::{
+        KMS, opa::request_domain, retrieve_object_utils::user_has_permission,
+        wrapping::wrap_and_cache,
+    },
     middlewares::UserId,
 };
 
@@ -363,6 +366,7 @@ pub(crate) fn create_object_operation(
         object,
         attributes,
         tags,
+        request_domain(),
     )))
 }
 
@@ -395,6 +399,7 @@ pub(crate) async fn create_version_operation(
         object,
         attributes,
         tags,
+        request_domain(),
     )))
 }
 

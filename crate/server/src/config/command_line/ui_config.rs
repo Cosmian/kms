@@ -132,6 +132,15 @@ pub struct OidcConfig {
     )]
     #[serde(rename = "ui_oidc_logout_url")]
     pub logout_url: Option<String>,
+
+    /// Trust administrator-controlled roles and realm claims in this issuer's ID tokens.
+    #[clap(
+        long = "ui-oidc-trust-authorization-claims",
+        id = "ui_oidc_trust_authorization_claims",
+        env = "UI_OIDC_TRUST_AUTHORIZATION_CLAIMS"
+    )]
+    #[serde(rename = "ui_oidc_trust_authorization_claims")]
+    pub trust_authorization_claims: bool,
 }
 
 /// OIDC endpoints discovered at server startup from the `IdP`'s
@@ -176,7 +185,8 @@ pub struct OidcRuntimeConfig {
 ///
 /// `auth_verifier` is the *same* validator built for the bearer-token `AuthVerifier`
 /// middleware (see `prepare_kms_server`) — no second JWKS fetch, one session cache.
-#[derive(Clone, Debug)]
+/// Its embedded JWKS manager is shared with the UI login and SAML session checks.
+#[derive(Clone, Debug, Default)]
 pub struct AuthVerifierRuntimeConfig {
     /// The static Auth Verifier configuration (server URL, realm, TLS options).
     pub config: crate::config::AuthVerifierConfig,
@@ -192,16 +202,55 @@ impl fmt::Debug for OidcConfig {
         if let Some(ui_oidc_client_id) = &self.client_id {
             debug_struct.field("ui_oidc_client_id", ui_oidc_client_id);
         }
+
         if self.client_secret.is_some() {
             debug_struct.field("ui_oidc_client_secret", &"****");
         }
+
         if let Some(ui_oidc_issuer_url) = &self.issuer_url {
             debug_struct.field("ui_oidc_issuer_url", ui_oidc_issuer_url);
         }
         if let Some(ui_oidc_logout_url) = &self.logout_url {
             debug_struct.field("ui_oidc_logout_url", ui_oidc_logout_url);
         }
+        debug_struct.field(
+            "ui_oidc_trust_authorization_claims",
+            &self.trust_authorization_claims,
+        );
 
         debug_struct.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct TestArgs {
+        #[command(flatten)]
+        oidc: OidcConfig,
+    }
+
+    #[test]
+    fn oidc_claim_trust_is_explicitly_opt_in() {
+        let default: OidcConfig = serde_json::from_value(serde_json::json!({})).expect("config");
+        assert!(!default.trust_authorization_claims);
+        let enabled: OidcConfig =
+            serde_json::from_value(serde_json::json!({"ui_oidc_trust_authorization_claims": true}))
+                .expect("config");
+        assert!(enabled.trust_authorization_claims);
+        assert!(
+            !TestArgs::parse_from(["kms"])
+                .oidc
+                .trust_authorization_claims
+        );
+        assert!(
+            TestArgs::parse_from(["kms", "--ui-oidc-trust-authorization-claims"])
+                .oidc
+                .trust_authorization_claims
+        );
     }
 }

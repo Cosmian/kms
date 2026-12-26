@@ -1,0 +1,39 @@
+# =============================================================================
+# Authentication Verifier — OPA RBAC integration tests (Phase 3 of the opa_rbac test task)
+# =============================================================================
+#
+# Loaded by .mise/scripts/test/test_opa_rbac.sh (Phase 3), which copies this file to a
+# temporary path, substitutes the per-run values of `host_port`, `connection_url` and
+# `allowed_origins`, and starts auth_verifier from the authentication/ directory so that
+# the relative certificate paths below resolve. The KMS servers it pairs with are started
+# by crate/test_kms_server/src/vector_runner.rs (`test_vec_opa_*`), which read its URL
+# from KMS_AUTH_SERVER_URL.
+#
+# The five role names match test_configs/opa/kms.rego.
+#
+# Bound port (replaced at run time): 18451.
+# =============================================================================
+
+host_name = "127.0.0.1"
+host_port = 18451
+roles = ["SuperAdmin", "DomainAdmin", "CryptoOfficer", "Auditor", "User"]
+admin_ui_path = "admin-ui/dist"
+allowed_origins = ["http://127.0.0.1:19981"]
+
+[log]
+level = "error"
+
+[tls_params]
+server_private_key = "server/src/tests/certificates/ec/auth.server.key.pem"
+server_certificate = "server/src/tests/certificates/ec/auth.server.cert.pem"
+server_ca_chain    = "server/src/tests/certificates/ec/auth.ca.pem"
+
+[session_jwt_params]
+jwt_ec_private_key = "server/src/tests/certificates/ec/auth.server.key.pem"
+jwt_ec_public_key  = "server/src/tests/certificates/ec/auth.server.cert.pem"
+
+# Ephemeral database: the script points it at a fresh temporary directory.
+[database_params]
+auto_init_schema = true
+backend = "sqlite"
+connection_url = "sqlite:///tmp/kms_opa_rbac_integration_auth.db"

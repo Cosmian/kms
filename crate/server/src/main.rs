@@ -214,6 +214,8 @@ mod tests {
                 // Set to true only when the provider(s) above are SPIFFE-aware (e.g. a
                 // SPIRE OIDC Discovery Provider) issuing JWT-SVIDs with no `email` claim.
                 jwt_svid_auth: false,
+                // Issuers whose `roles` / `as_rid` claims feed OPA authorization.
+                trust_authorization_claims: Some(vec!["jwt issuer uri 1".to_owned()]),
             },
             ui_config: UiConfig {
                 enable: true,
@@ -224,6 +226,7 @@ mod tests {
                     client_secret: Some("[client secret]".to_owned()),
                     issuer_url: Some("[issuer url]".to_owned()),
                     logout_url: Some("[logout url]".to_owned()),
+                    trust_authorization_claims: false,
                 },
             },
             google_cse_config: GoogleCseConfig {
@@ -321,6 +324,7 @@ proxy_exclusion_list = ["domain1", "domain2"]
 [idp_auth]
 jwt_auth_provider = ["jwt issuer uri 1,jwks uri 1,jwt audience 1", "jwt issuer uri 2,jwks uri 2,jwt audience 2"]
 jwt_svid_auth = false
+jwt_trust_authorization_claims = ["jwt issuer uri 1"]
 
 [auth_verifier]
 auth_verifier_accept_invalid_certs = false
@@ -334,6 +338,7 @@ ui_oidc_client_id = "[client id]"
 ui_oidc_client_secret = "[client secret]"
 ui_oidc_issuer_url = "[issuer url]"
 ui_oidc_logout_url = "[logout url]"
+ui_oidc_trust_authorization_claims = false
 
 [google_cse_config]
 google_cse_enable = false
@@ -369,6 +374,9 @@ aws_xks_region = "us-east-1"
 aws_xks_service = "kms-xks-proxy"
 aws_xks_sigv4_access_key_id = "AKIAIOSFODNN7EXAMPLE"
 aws_xks_sigv4_secret_access_key = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+
+[opa]
+opa_mode = "disabled"
 
 [kmip]
 json_spec_names = true

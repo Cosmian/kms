@@ -23,7 +23,8 @@ cooperate to activate it.
     - [Walkthrough: a 3-person ceremony](#walkthrough-a-3-person-ceremony)
         - [Phase 1: Provisioning](#phase-1-provisioning)
         - [Phase 2: Activate Crypto Officer Role (JoinSplitKey)](#phase-2-activate-crypto-officer-role-joinsplitkey)
-    - [Revoking](#revoking)
+        - [Phase 3: Active use](#phase-3-active-use)
+        - [Phase 4: Revocation](#phase-4-revocation)
         - [Emergency revocation (config path)](#emergency-revocation-config-path)
     - [Quick reference](#quick-reference)
         - [Permission model](#permission-model)
@@ -83,7 +84,8 @@ crypto_officer_users = [
     "co-auditor@example.com",
 ]
 crypto_officer_require_ceremony = true
-ceremony_secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+# Prefer the KMS_CEREMONY_SECRET environment variable: a secret in a file is persisted to disk.
+ceremony_secret = "<output of: openssl rand -hex 32>"
 ```
 
 CryptoOfficer privileges are **inactive** at startup. At least **3** users must be listed
@@ -92,6 +94,9 @@ Each configured CO candidate activates **independently** by running their own ce
 (`JoinSplitKey` with a fresh set of shares). Multiple COs can be simultaneously active
 at any time — activating your own ceremony does **not** revoke any other currently active
 CO.
+
+!!! warning "Protect the ceremony secret"
+    The ceremony secret seals the ceremony records, which protects the participant identities at rest and prevents forging an activation by writing directly to the database. Generate a fresh random value with `openssl rand -hex 32`, never reuse the example, keep it out of version control, and give it to the server through the `KMS_CEREMONY_SECRET` environment variable or through `ceremony_key_id` (see the [configuration reference](#configuration)).
 
 ---
 
@@ -133,6 +138,12 @@ is kept.
 
 ![CO candidate creates a ceremony key and receives its split shares](diagrams/key_ceremony_share-distribution.svg)
 
+!!! note "Source key is destroyed"
+    The server destroys the ceremony source key immediately after all shares are stored.
+
+!!! note "Shares are Sensitive"
+    The shares are created with the KMIP `Sensitive` attribute, so a plain `Get` (without key wrapping) of a share is refused, even for its owner and for a user who was granted `Get`. `JoinSplitKey` reads the shares on the server side and still requires the `Get` permission on each of them, so the custodian flow below is unchanged.
+
 ### Phase 2: Activate Crypto Officer Role (JoinSplitKey)
 
 The CO candidate assembles all $n$ share UIDs (after each other CO grants GET access to
@@ -148,11 +159,13 @@ the Web UI:
 
 Both run the same checks first:
 
-1. Retrieves each share (the candidate must have `Get` on each) and validates them: same
-   ceremony tag, same source key, correct count, and the candidate listed in
-   `crypto_officer_users`.
-2. Checks that at least one share belongs to a **different** CO: the activating candidate
-   may own shares, but not all of them. This is what prevents solo self-activation.
+1. Retrieves every share (the candidate must have `Get` on each) and validates the ceremony
+   tag, source key, and share count.
+2. Verifies the candidate and every share owner are listed in `crypto_officer_users`, and
+   that each share has a distinct owner.
+3. Verifies at least one share belongs to a **different** CO candidate, preventing solo
+   self-activation. Because share owners must be distinct, the activating candidate owns at
+   most one share.
 
 Either way, the server persists the `crypto_officer_activations` record and the candidate
 is now an **active CryptoOfficer**.
@@ -165,7 +178,16 @@ is now an **active CryptoOfficer**.
 
 ![Alice joins the split key and becomes an active Crypto Officer](diagrams/key_ceremony_join-split-key.svg)
 
-## Revoking
+### Phase 3: Active use
+
+While the ceremony is active, the CryptoOfficer can manage all keys in the KMS:
+
+![An active CryptoOfficer gets and locates keys owned by another user](diagrams/key_ceremony_active-use.svg)
+
+!!! warning "An active CryptoOfficer is outside the OPA policy"
+    An active CryptoOfficer is granted every operation on every non-HSM object, **across domains**, and `Locate` returns every matching object of the database. With OPA in `enforcing` mode the Rego policy cannot restrict these users (see [Mode 3](mode3.md)), and Locate, which never reaches OPA, is always checked natively. Each use is logged as `CRYPTO_OFFICER_ACCESS` on the `audit` log target, so monitor it and keep `crypto_officer_users` small and trusted.
+
+### Phase 4: Revocation
 
 Any configured CO candidate may revoke the active CO's ceremony:
 
@@ -198,6 +220,24 @@ When all CO candidates are unavailable:
 ## Quick reference
 
 ### Permission model
+
+| Property | Guarantee |
+|---|---|
+| **Information-theoretic secrecy** | $< n$ shares reveal zero bits about the secret |
+| **Single-point-of-failure elimination** | No single custodian can activate the role alone |
+| **Insider threat mitigation** | A CO candidate cannot escalate without all custodians cooperating (n ≥ 3 prevents dealer computing other shares) |
+| **Dealer-colluder resistance** | With n ≥ 3, the key creator knows one share; deriving any other individual share is impossible without that custodian's cooperation |
+| **Audit trail** | Every activation records: activator, participant list, SHA-256 key fingerprint, timestamp |
+| **Self-revocability** | The active CO can revoke their own ceremony immediately in one call |
+| **Peer revocability** | Any CO candidate can revoke the active CO — enables compromise recovery without server restart |
+| **Reconstructed key independent** | Revoking the CO role does NOT destroy the reconstructed key — it remains accessible to its owner as an Operator |
+| **Tag-based escalation prevention** | CO role is determined by `crypto_officer_activations` table only. The `x-cosmian-crypto-officer-ceremony` tag on KMS objects is used only as validation input, never for privilege checks. |
+| **Dual-control enforcement** | Every share has a distinct owner listed in `crypto_officer_users`, and at least one share is owned by a CO other than the activating candidate, so no single user can activate the role alone |
+| **Replay prevention** | Re-activation requires re-running the full ceremony (JoinSplitKey with new ceremony-tagged shares) |
+| **Secret handling** | The ceremony secret is reconstructed in RAM and zeroized after validation; only the JoinSplitKey path stores the reconstructed key object |
+| **Ceremony key destruction** | The source key is automatically destroyed after all shares are stored, removing any direct reconstruction path |
+| **HSM key exclusion** | Ownership bypass does not apply to HSM-backed keys (governed by HSM admin rules) |
+| **Emergency recovery** | If all CO candidates unavailable: remove from `crypto_officer_users` and restart |
 
 ```text
 Request: operation OP by user U
@@ -249,12 +289,14 @@ crypto_officer_users = ["key-mgr@example.com"]
 crypto_officer_require_ceremony = true
 
 # Hex-encoded 32-byte secret for ceremony record encryption (AES-256-GCM).
-# Required when crypto_officer_require_ceremony = true.
+# Required when crypto_officer_require_ceremony = true, unless ceremony_key_id is set.
 # Generate with: openssl rand -hex 32
-ceremony_secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+# Prefer the KMS_CEREMONY_SECRET environment variable: a secret in a file is persisted to disk.
+ceremony_secret = "<output of: openssl rand -hex 32>"
 
-# (planned) UID of a KMS symmetric key to use as the ceremony sealing key.
-# When set, takes precedence over ceremony_secret. Enables key rotation and HSM backing.
+# UID of a KMS symmetric key (AES-256) to use as the ceremony sealing key instead of ceremony_secret.
+# When set, takes precedence over ceremony_secret and satisfies crypto_officer_require_ceremony on its own.
+# The key is read once at startup, so restart the server after changing it.
 # The key must be created before enabling require_ceremony (use config-only mode first).
 # ceremony_key_id = "ceremony-seal-2026"
 ```
@@ -359,6 +401,6 @@ standard mandates a specific implementation.
 
 ## Related pages
 
-- [Authorization and access rights](../authorization.md)
+- [Authorization and access rights](./index.md)
 - [Configuration file reference](../server_configuration_file.md)
 - [FIPS 140-3 compliance](../../certifications_and_compliance/fips.md)

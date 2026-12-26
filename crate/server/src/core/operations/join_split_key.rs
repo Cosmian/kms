@@ -33,7 +33,7 @@ use super::create_split_key::{
 };
 use crate::{
     core::{
-        KMS, operations::disable_key::ensure_enabled,
+        KMS, opa::request_domain, operations::disable_key::ensure_enabled,
         retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
         wrapping::wrap_and_cache,
     },
@@ -452,6 +452,7 @@ pub(crate) async fn join_split_key(
             &reconstructed_object,
             &reconstructed_attrs,
             &tags,
+            &request_domain(),
         )
         .await?;
 

@@ -91,6 +91,32 @@ impl Database {
         })
         .await
     }
+}
+
+/// Private helpers for ceremony record encryption.
+impl Database {
+    /// Seal a ceremony payload for a given role.
+    ///
+    /// Returns `Err` when `ceremony_keys` is not configured (server misconfiguration).
+    fn seal_ceremony_record(
+        &self,
+        activated_by: &str,
+        participants: &[String],
+        key_hash: &str,
+        role: &str,
+    ) -> DbResult<String> {
+        let keys = self.ceremony_keys.as_ref().ok_or_else(|| {
+            DbError::DatabaseError(
+                "ceremony_secret not configured: cannot seal ceremony record".to_owned(),
+            )
+        })?;
+        let payload = CeremonyPayload {
+            activated_by: activated_by.to_owned(),
+            participants: participants.to_vec(),
+            key_hash: key_hash.to_owned(),
+        };
+        keys.seal(&payload, role)
+    }
 
     /// Record that the Crypto Officer split-key ceremony has been completed.
     ///
@@ -210,29 +236,6 @@ impl Database {
 
 /// Private helpers for ceremony record encryption.
 impl Database {
-    /// Seal a ceremony payload for a given role.
-    ///
-    /// Returns `Err` when `ceremony_keys` is not configured (server misconfiguration).
-    fn seal_ceremony_record(
-        &self,
-        activated_by: &str,
-        participants: &[String],
-        key_hash: &str,
-        role: &str,
-    ) -> DbResult<String> {
-        let keys = self.ceremony_keys.as_ref().ok_or_else(|| {
-            DbError::DatabaseError(
-                "ceremony_secret not configured: cannot seal ceremony record".to_owned(),
-            )
-        })?;
-        let payload = CeremonyPayload {
-            activated_by: activated_by.to_owned(),
-            participants: participants.to_vec(),
-            key_hash: key_hash.to_owned(),
-        };
-        keys.seal(&payload, role)
-    }
-
     /// Verify sealed record integrity. Returns `true` if a valid sealed record exists and
     /// verifies against this node's `ceremony_keys` and was sealed for `user`, `false` if no
     /// record exists, **or** if the record fails GCM verification (a tampered record, or — in a

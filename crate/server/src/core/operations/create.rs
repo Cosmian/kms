@@ -18,7 +18,7 @@ use super::{
     pgp_ops,
 };
 use crate::{
-    core::{KMS, uid_utils::ObjectHandle, wrapping::wrap_and_cache},
+    core::{KMS, opa::request_domain, uid_utils::ObjectHandle, wrapping::wrap_and_cache},
     error::KmsError,
     kms_bail,
     middlewares::UserId,
@@ -184,6 +184,10 @@ pub(crate) async fn create_with_system_tags(
     );
     // Wrap the object if requested by the user or on the server params
     Box::pin(wrap_and_cache(kms, owner, &unique_identifier, &mut object)).await?;
+
+    // Stamp the object with the creator's domain (from OPA user context) so that
+    // domain-scoped role checks (e.g. Auditor, DomainAdmin) can be evaluated later.
+    let creator_domain = request_domain();
     // If the object was wrapped, record the WrappingKeyLink in the stored attributes
     // so KMIP GetAttributes returns it correctly (KMIP 2.1 §4.31 Link).
     object.copy_wrapping_key_link_to(&mut attributes);
@@ -198,6 +202,7 @@ pub(crate) async fn create_with_system_tags(
             &object,
             &attributes,
             &tags,
+            &creator_domain,
         )
         .await?;
     debug!(

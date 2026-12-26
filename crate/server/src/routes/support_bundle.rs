@@ -800,6 +800,8 @@ mod tests {
             .to_request();
         request.extensions_mut().insert(AuthenticatedUser {
             username: UserId::from(alice),
+            roles: Vec::new(),
+            domain: None,
             auth_method: AuthMethod::Session,
         });
         let response = actix_test::call_service(&app, request).await;

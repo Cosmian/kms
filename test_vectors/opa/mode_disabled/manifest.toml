@@ -1,7 +1,7 @@
 name = "OPA Mode 1 (Disabled): owner key lifecycle"
 description = "OPA not configured; KMS legacy permission logic applies. Creates an AES key, retrieves it, and destroys it."
 backends = ["sqlite"]
-ignore = "not run before auto-discovery: enable once verified"
+custom_test = true
 
 [[steps]]
 operation = "Create"

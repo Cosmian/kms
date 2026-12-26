@@ -650,6 +650,7 @@ async fn test_google_cse_custom_jwt() -> KResult<()> {
             jwt_audience: Some(vec!["kacls-migration".to_owned()]),
             jwks: Arc::new(jwks_manager),
             accept_spiffe_subject: false,
+            trust_authorization_claims: false,
         }]),
         authorization: HashMap::new(),
     };
@@ -739,6 +740,7 @@ async fn test_google_cse_custom_jwt_multi_audience_match() -> KResult<()> {
             jwt_audience: Some(vec!["wrong-aud".to_owned(), "kacls-migration".to_owned()]),
             jwks: Arc::new(jwks_manager),
             accept_spiffe_subject: false,
+            trust_authorization_claims: false,
         }]),
         authorization: HashMap::new(),
     };
@@ -827,6 +829,7 @@ async fn test_google_cse_custom_jwt_multi_audience_nomatch() -> KResult<()> {
         jwt_audience: Some(vec!["wrong1".to_owned(), "wrong2".to_owned()]),
         jwks: Arc::new(jwks_manager),
         accept_spiffe_subject: false,
+        trust_authorization_claims: false,
     };
 
     wrong_audience_config

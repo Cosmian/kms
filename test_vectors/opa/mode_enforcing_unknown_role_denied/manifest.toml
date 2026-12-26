@@ -14,7 +14,7 @@ requires_env = ["KMS_OPA_URL", "KMS_AUTH_SERVER_URL", "KMS_TEST_OPA_UNKNOWN_ROLE
 backends = ["sqlite"]
 
 # Token with a role name that does not appear in kms.rego's allow rules.
-ignore = "not run before auto-discovery: enable once verified"
+custom_test = true
 [identities.unknown_role]
 access_token_env = "KMS_TEST_OPA_UNKNOWN_ROLE_JWT"
 

@@ -1428,6 +1428,7 @@ mod tests {
             "owner",
             State::Active,
             Attributes::default(),
+            String::new(),
         ))
     }
 
@@ -1488,6 +1489,7 @@ mod tests {
             "owner",
             State::Active,
             Attributes::default(),
+            String::new(),
         );
         let params = custom_policy(KmipAllowlistsConfig {
             block_cipher_modes: Some(vec![BlockCipherMode::GCM]),
@@ -1551,6 +1553,7 @@ mod tests {
             "owner",
             State::Active,
             Attributes::default(),
+            String::new(),
         );
         let mut conf = ClapConfig::default();
         conf.kmip_policy.policy_id = Some("PQC".to_owned());

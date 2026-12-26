@@ -603,6 +603,7 @@ impl SqlitePool {
         let table_info_objects_sql = sqlite_query("table-info-objects")?;
         let table_info_attributes_sql = sqlite_query("table-info-object_attributes")?;
         let drop_attributes_sql = sqlite_query("drop-table-object_attributes")?;
+        let add_domain_sql = sqlite_query("add-column-domain")?;
         let add_version_sql = sqlite_query("add-column-version")?;
         retry_on_transient_lock(|| async {
             self.writer
@@ -622,19 +623,24 @@ impl SqlitePool {
                         for query in ddl {
                             tx.execute(query, [])?;
                         }
-                        let has_version: bool = {
+                        let (has_domain, has_version) = {
                             let mut stmt = tx.prepare(table_info_objects_sql)?;
                             let mut rows = stmt.query([])?;
-                            let mut found = false;
+                            let mut has_domain = false;
+                            let mut has_version = false;
                             while let Some(row) = rows.next()? {
                                 let col_name: String = row.get(1)?;
-                                if col_name == "version" {
-                                    found = true;
-                                    break;
+                                if col_name == "domain" {
+                                    has_domain = true;
+                                } else if col_name == "version" {
+                                    has_version = true;
                                 }
                             }
-                            found
+                            (has_domain, has_version)
                         };
+                        if !has_domain {
+                            tx.execute_batch(add_domain_sql)?;
+                        }
                         if !has_version {
                             tx.execute_batch(add_version_sql)?;
                         }
@@ -988,12 +994,13 @@ fn sqlite_row_to_owm(row: &Row<'_>) -> Result<ObjectWithMetadata, DbError> {
     let attributes_json: String = row.get(2)?;
     let owner: String = row.get(3)?;
     let state_str: String = row.get(4)?;
+    let domain: String = row.get::<_, String>(5).unwrap_or_default();
     let object: Object = serde_json::from_str(&object_json)?;
     let object = migrate_block_cipher_mode_if_needed(object);
     let attributes: Attributes = serde_json::from_str(&attributes_json)?;
     let state = State::try_from(state_str.as_str()).map_err(|e| db_error!(e))?;
-    let version: i64 = row.get(5)?;
-    let owm = ObjectWithMetadata::new(id, object, owner, state, attributes);
+    let version: i64 = row.get(6)?;
+    let owm = ObjectWithMetadata::new(id, object, owner, state, attributes, domain);
     Ok(owm.with_version(u64::try_from(version).unwrap_or_default()))
 }
 
@@ -1006,6 +1013,7 @@ impl ObjectsStore for SqlitePool {
         object: &Object,
         attributes: &Attributes,
         tags: &HashSet<String>,
+        domain: &str,
     ) -> InterfaceResult<String> {
         let uid = uid.unwrap_or_else(|| Uuid::new_v4().to_string());
         let object_json = serde_json::to_string(object)
@@ -1015,6 +1023,7 @@ impl ObjectsStore for SqlitePool {
         let state_s = attributes.state.unwrap_or(State::PreActive).to_string();
         let owner_s: String = owner.as_str().to_owned();
         let wrapping_key_id = object.wrapping_key_uid();
+        let domain_s = domain.to_owned();
 
         let insert_object = sqlite_query("insert-objects")?;
         let insert_tag = sqlite_query("insert-tags")?;
@@ -1034,6 +1043,7 @@ impl ObjectsStore for SqlitePool {
                         state_s,
                         owner_s,
                         wrapping_key_id,
+                        domain_s,
                     ],
                 )
                 .map_err(map_insert_error)?;
@@ -2311,6 +2321,7 @@ enum OwnedOp {
         state_s: String,
         tags: HashSet<String>,
         index: Vec<IndexEntry>,
+        domain: String,
     },
     Upsert {
         uid: String,
@@ -2320,6 +2331,7 @@ enum OwnedOp {
         tags: Option<HashSet<String>>,
         state_s: String,
         index: Vec<IndexEntry>,
+        domain: String,
     },
     UpdateObject {
         uid: String,
@@ -2349,7 +2361,7 @@ enum OwnedOp {
 impl OwnedOp {
     fn from_atomic(op: &AtomicOperation) -> DbResult<Self> {
         match op {
-            AtomicOperation::Create((uid, _owner, obj, attrs, tags)) => {
+            AtomicOperation::Create((uid, _owner, obj, attrs, tags, domain)) => {
                 let object_json = serde_json::to_string(obj).map_err(|e| {
                     DbError::DatabaseError(format!("failed serializing the object to JSON: {e}"))
                 })?;
@@ -2368,9 +2380,10 @@ impl OwnedOp {
                     state_s,
                     tags: tags.clone(),
                     index: index_entries(attrs)?.into_iter().collect(),
+                    domain: domain.clone(),
                 })
             }
-            AtomicOperation::Upsert((uid, obj, attrs, tags, state)) => {
+            AtomicOperation::Upsert((uid, obj, attrs, tags, state, domain)) => {
                 let object_json = serde_json::to_string(obj).map_err(|e| {
                     DbError::DatabaseError(format!("failed serializing the object to JSON: {e}"))
                 })?;
@@ -2389,6 +2402,7 @@ impl OwnedOp {
                     tags: tags.clone(),
                     state_s,
                     index: index_entries(attrs)?.into_iter().collect(),
+                    domain: domain.clone(),
                 })
             }
             AtomicOperation::UpdateObject((uid, obj, attrs, tags)) => {
@@ -2492,6 +2506,7 @@ fn apply_owned_ops(
                 state_s,
                 tags,
                 index,
+                domain,
             } => {
                 let mut stmt = tx.prepare_cached(exists_obj_sql)?;
                 let exists = stmt.exists(params_from_iter([uid]))?;
@@ -2510,6 +2525,7 @@ fn apply_owned_ops(
                         state_s,
                         owner,
                         wrapping_key_id,
+                        domain,
                     ],
                 )?;
                 for tag in tags {
@@ -2526,6 +2542,7 @@ fn apply_owned_ops(
                 tags,
                 state_s,
                 index,
+                domain,
             } => {
                 let rows_affected = tx.execute(
                     ups_obj_sql,
@@ -2536,6 +2553,7 @@ fn apply_owned_ops(
                         state_s,
                         owner,
                         wrapping_key_id,
+                        domain,
                     ],
                 )?;
                 if rows_affected == 0 {
@@ -2848,6 +2866,7 @@ mod tests {
             &object,
             &attributes,
             &std::collections::HashSet::new(),
+            "",
         )
         .await?)
     }
@@ -2899,6 +2918,7 @@ mod tests {
                 object.clone(),
                 attributes.clone(),
                 std::collections::HashSet::new(),
+                String::new(),
             )),
             AtomicOperation::Create((
                 "dup".to_owned(),
@@ -2906,6 +2926,7 @@ mod tests {
                 object,
                 attributes,
                 std::collections::HashSet::new(),
+                String::new(),
             )),
         ];
         let creates =

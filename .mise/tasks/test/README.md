@@ -247,7 +247,7 @@ Schema invariants are checked against the running databases, not the location of
 [Task](db/backup-restore), backed by [run_db_backup_restore.sh](../../scripts/test/db/run_db_backup_restore.sh): accepts `--variant fips|non-fips`, `--backend sqlite|postgresql|pgbackrest|mysql|galera|spock|all` (default `all`, one process per backend in parallel), `--kms` and `--ckms` (default: the cargo-built branch binaries) and `--artifacts-dir` (default `target/db-backup-restore/<variant>`). The PostgreSQL, pgBackRest, MySQL, Galera and Spock backends need a running Docker daemon (Spock also needs GNU `timeout`, from coreutils on macOS); without one the task is skipped (exit 77). It proves the procedures of [Back up and restore](../../../documentation/docs/installation/backup_restore.md) end to end:
 
 - **SQLite**: online backup through the SQLite backup API while the server runs.
-- **PostgreSQL**: `pg_basebackup` plus continuous WAL archiving (`archive_timeout` 5 s). Three restores into a fresh data directory: the base backup alone, point-in-time recovery to a chosen time, and recovery to the end of the archive.
+- **PostgreSQL**: `pg_basebackup` plus continuous WAL archiving (`archive_timeout` 5 s, each segment copied to a temporary name and renamed, so killing the server mid-copy never archives a truncated segment). Three restores into a fresh data directory: the base backup alone, point-in-time recovery to a chosen time, and recovery to the end of the archive.
 - **pgBackRest**: the PostgreSQL image plus the `pgbackrest` package of its signed PGDG apt repository (a derived image built by the script and removed on exit), `archive_command = pgbackrest ... archive-push`, a full backup into a repository on a volume, then three restores with `pgbackrest restore`: `--type=immediate`, `--type=time --target=...` and the default replay of the whole archive.
 - **MySQL**: `mysqldump --single-transaction` plus the binary log streamed with `mysqlbinlog --stop-never` (run from the Percona XtraDB Cluster image, the `mysql` image has no `mysqlbinlog`). Three restores into a new server: the dump alone, replay up to a chosen position, and replay to the end of the archive.
 - **Galera**: a two-node Percona XtraDB Cluster started with `docker run` on a private network (cluster-traffic TLS from `target/galera-certs`, as the `galera` compose profile), backed up on one node with the XtraBackup bundled in the image (`--backup`, then `--prepare`). Scenarios: `node-loss` (one node removed with its data and restarted empty: it rejoins by SST and serves every object, markers included), then, after destroying both nodes, `cluster-restore` (`--copy-back` on a new volume, bootstrap of one node) and `sst-second-node` (the second node starts empty and receives the restored data by SST).
@@ -3056,6 +3056,12 @@ sequenceDiagram
     end
     Gen-->>Task: N added, M existing left untouched
 ```
+
+---
+
+### `test:opa_rbac`
+
+**Description:** OPA RBAC end-to-end tests (non-FIPS by default; Docker required). The task first builds `auth_verifier` from the `authentication` submodule with the host toolchain, before entering the nix shell, whose rustc is older than the one the submodule needs. `.mise/scripts/test/test_opa_rbac.sh` starts an OPA container loading `test_configs/opa/kms.rego` and runs the policy checks that pin its rules (Phase 1), starts a KMS from the fixture `test_configs/server/rbac/opa_rbac_integration.toml` and checks KMIP requests against OPA (Phase 2), then starts the Authentication Verifier from the fixture `test_configs/auth_verifier/opa_rbac_integration.toml`, provisions its users and realms with `test_configs/auth_verifier/provision_opa_users.sh` and runs the `test_vectors/opa/*` vectors (hand-written tests in `crate/test_kms_server/src/vector_runner.rs`, `custom_test = true`) (Phase 3). Phase 3 is skipped with a warning when the `auth_verifier` binary cannot be built.
 
 ---
 

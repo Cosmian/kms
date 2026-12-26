@@ -309,7 +309,7 @@ Only the API token or the non-authenticated mode can act as `default_username`. 
 
 ### Auth Verifier bearer tokens
 
-Auth Verifier bearer tokens are only accepted when issued for the realm set in `auth_verifier_realm` (when it is set). Tokens of the admin realm (`_`) are always rejected: create a dedicated realm and users for the KMS.
+Auth Verifier bearer tokens are only accepted when issued for one of the realms listed in `auth_verifier_realm` (when it is set). Tokens of the admin realm (`_`) are always rejected: create a dedicated realm and users for the KMS.
 
 ### Auth Verifier and Vault Token Verifier
 

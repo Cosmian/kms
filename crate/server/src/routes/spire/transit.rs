@@ -1520,6 +1520,8 @@ pub(crate) mod tests {
                         req.extensions_mut().insert(AuthenticatedUser {
                             username: u.clone(),
                             auth_method: AuthMethod::SpireToken,
+                            roles: Vec::new(),
+                            domain: None,
                         });
                         srv.call(req)
                     }

@@ -18,7 +18,7 @@ requires_env = ["KMS_OPA_URL"]
 backends = ["sqlite"]
 
 # mTLS cert client — in crypto_officer_users → KMS bypasses OPA Gate 1.
-ignore = "not run before auto-discovery: enable once verified"
+custom_test = true
 [identities.co_cert]
 client_cert = "test_data/certificates/client_server/owner/owner.client.acme.com.crt"
 client_key  = "test_data/certificates/client_server/owner/owner.client.acme.com.key"

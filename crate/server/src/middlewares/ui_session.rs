@@ -5,7 +5,9 @@
 //! The browser can neither read nor forge it. The server enforces an absolute lifetime, an
 //! idle timeout (sliding, refreshed by [`UiSessionCookie::read_with_refresh`]) and a logout
 //! revocation list kept in the KMS database ([`SessionRevocations`]), so that a logout on
-//! one instance is honored by every instance sharing the database.
+//! one instance is honored by every instance sharing the database. With OPA authorization
+//! on, the absolute lifetime drops from 24 hours to 1 hour, because the session caches the
+//! identity-provider roles and domain that OPA decides on.
 //!
 //! The IV is generated inside the `OpenSSL` provider DRBG (mandatory in FIPS mode, and
 //! fork-safe), never by this module.
@@ -31,6 +33,11 @@ const UI_SESSION_COOKIE: &str = "auth_session";
 /// Lifetime of a session, enforced by the server (sealed `exp`) and advertised as `Max-Age`.
 const UI_SESSION_TTL_SECS: i64 = 24 * 60 * 60;
 
+/// Session lifetime when OPA authorization is on. The session caches the identity-provider
+/// `roles` and domain sent to OPA, so a role revoked there keeps granting access until the session
+/// ends: one hour bounds that window instead of [`UI_SESSION_TTL_SECS`].
+const UI_SESSION_OPA_TTL_SECS: i64 = 60 * 60;
+
 /// A session unused for longer than this is rejected, whatever its remaining lifetime.
 const UI_SESSION_IDLE_SECS: i64 = 60 * 60;
 
@@ -54,6 +61,12 @@ pub(crate) struct UiSession {
     /// The authenticated user, once logged in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) user_id: Option<UserId>,
+    /// RBAC roles from a trusted, validated login.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) roles: Vec<String>,
+    /// Domain from a trusted, validated login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) domain: Option<String>,
     /// OIDC PKCE verifier of the login in progress.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pkce_verifier: Option<String>,
@@ -117,6 +130,9 @@ pub(crate) struct UiSessionCookie {
     key: Zeroizing<[u8; 32]>,
     secure: bool,
     revocations: Arc<dyn SessionRevocations>,
+    /// Absolute session lifetime in seconds: [`UI_SESSION_TTL_SECS`] or, with OPA,
+    /// [`UI_SESSION_OPA_TTL_SECS`].
+    max_lifetime: i64,
 }
 
 fn now() -> i64 {
@@ -141,20 +157,44 @@ impl UiSessionCookie {
             key,
             secure,
             revocations,
+            max_lifetime: UI_SESSION_TTL_SECS,
         }
     }
 
-    /// `Set-Cookie` value carrying `session` in a new session, valid for 24 hours.
+    /// With `opa_enabled`, sessions last [`UI_SESSION_OPA_TTL_SECS`] instead of 24 hours,
+    /// so the `roles` / domain they cache for OPA cannot outlive an identity-provider revocation by long.
+    /// Sessions issued earlier with a longer lifetime are cut to it when read.
+    pub(crate) const fn with_opa_session_lifetime(mut self, opa_enabled: bool) -> Self {
+        if opa_enabled {
+            self.max_lifetime = UI_SESSION_OPA_TTL_SECS;
+        }
+        self
+    }
+
+    /// `Set-Cookie` value carrying `session` in a new session, valid for the session lifetime
+    /// (24 hours, 1 hour with OPA).
     pub(crate) fn set_cookie(&self, session: &UiSession) -> KResult<String> {
+        self.set_cookie_until(session, i64::MAX)
+    }
+
+    /// Issue a new session expiring no later than `deadline` (Unix seconds) and the normal
+    /// session lifetime.
+    pub(crate) fn set_cookie_until(&self, session: &UiSession, deadline: i64) -> KResult<String> {
         let now = now();
+        let exp = now.saturating_add(self.max_lifetime).min(deadline);
+        if exp <= now {
+            return Err(KmsError::ServerError(
+                "the UI session has expired".to_owned(),
+            ));
+        }
         let sealed = SealedSession {
-            exp: now.saturating_add(UI_SESSION_TTL_SECS),
+            exp,
             sid: new_sid()?,
             iat: now,
             last: now,
             session: session.clone(),
         };
-        self.set_cookie_value(&sealed, UI_SESSION_TTL_SECS)
+        self.set_cookie_value(&sealed, exp - now)
     }
 
     /// `Set-Cookie` value of `sealed`, advertised for `max_age` seconds.
@@ -299,9 +339,11 @@ impl UiSessionCookie {
     }
 
     /// Inverse of [`Self::seal`], refusing an expired or idle session. Revocation is checked
-    /// by [`Self::read_sealed`].
+    /// by [`Self::read_sealed`]. `exp` is capped at `iat` plus this instance's lifetime: a
+    /// session issued before OPA was enabled (same key) must not keep its 24 hours.
     fn open(&self, value: &str) -> Result<SealedSession, &'static str> {
-        let sealed = self.unseal(value)?;
+        let mut sealed = self.unseal(value)?;
+        sealed.exp = sealed.exp.min(sealed.iat.saturating_add(self.max_lifetime));
         let now = now();
         if sealed.exp <= now {
             return Err("expired");
@@ -441,6 +483,125 @@ mod tests {
             read_value(&codec, value_of(&set_cookie)).await,
             Some(alice()),
             "the sealed session is read back unchanged"
+        );
+    }
+
+    /// `Max-Age` of a `Set-Cookie` value.
+    fn max_age_of(set_cookie: &str) -> i64 {
+        set_cookie
+            .split("; ")
+            .find_map(|attr| attr.strip_prefix("Max-Age="))
+            .and_then(|v| v.parse().ok())
+            .expect("Max-Age attribute")
+    }
+
+    /// Sealed payload of a `Set-Cookie` value.
+    fn sealed_of(codec: &UiSessionCookie, set_cookie: &str) -> SealedSession {
+        codec.unseal(value_of(set_cookie)).expect("sealed session")
+    }
+
+    /// Seals a session issued `age` seconds ago with the 24 h lifetime and `last = now`.
+    fn aged_24h_value(codec: &UiSessionCookie, age: i64) -> String {
+        let now = now();
+        codec
+            .seal(&SealedSession {
+                exp: now - age + UI_SESSION_TTL_SECS,
+                sid: new_sid().expect("sid"),
+                iat: now - age,
+                last: now,
+                session: alice(),
+            })
+            .expect("seal")
+    }
+
+    #[test]
+    fn default_session_lifetime_is_24_hours() {
+        for opa_enabled in [None, Some(false)] {
+            let codec = opa_enabled.map_or_else(test_ui_session_cookie, |enabled| {
+                test_ui_session_cookie().with_opa_session_lifetime(enabled)
+            });
+            let set_cookie = codec.set_cookie(&alice()).expect("set_cookie");
+            let max_age = max_age_of(&set_cookie);
+            assert!(
+                (UI_SESSION_TTL_SECS - 5..=UI_SESSION_TTL_SECS).contains(&max_age),
+                "{max_age}"
+            );
+            let sealed = sealed_of(&codec, &set_cookie);
+            assert_eq!(sealed.exp - sealed.iat, UI_SESSION_TTL_SECS);
+        }
+    }
+
+    #[test]
+    fn opa_session_lifetime_is_one_hour() {
+        let codec = test_ui_session_cookie().with_opa_session_lifetime(true);
+        let set_cookie = codec.set_cookie(&alice()).expect("set_cookie");
+        assert!(max_age_of(&set_cookie) <= UI_SESSION_OPA_TTL_SECS);
+        let sealed = sealed_of(&codec, &set_cookie);
+        assert!(sealed.exp - sealed.iat <= UI_SESSION_OPA_TTL_SECS);
+        // A later caller deadline never extends the OPA lifetime.
+        let until = codec
+            .set_cookie_until(&alice(), now() + UI_SESSION_TTL_SECS)
+            .expect("set_cookie_until");
+        assert!(max_age_of(&until) <= UI_SESSION_OPA_TTL_SECS);
+        let sealed = sealed_of(&codec, &until);
+        assert!(sealed.exp - sealed.iat <= UI_SESSION_OPA_TTL_SECS);
+    }
+
+    /// A 24 h session sealed under the same key (issued before OPA was enabled) is refused
+    /// once older than the OPA lifetime, and a refresh never advertises more than what is left
+    /// of that lifetime.
+    #[actix_web::test]
+    async fn opa_lifetime_caps_sessions_issued_with_24_hours() {
+        let codec = test_ui_session_cookie().with_opa_session_lifetime(true);
+        let old = aged_24h_value(&codec, UI_SESSION_OPA_TTL_SECS + 1);
+        assert_eq!(read_value(&codec, &old).await, None);
+        // The same cookie is still valid on a codec without OPA.
+        assert_eq!(
+            read_value(&test_ui_session_cookie(), &old).await,
+            Some(alice())
+        );
+
+        let young = aged_24h_value(&codec, UI_SESSION_REFRESH_SECS + 60);
+        let mut sealed = codec.unseal(&young).expect("unseal");
+        sealed.last = now() - UI_SESSION_REFRESH_SECS - 1;
+        let young = codec.seal(&sealed).expect("seal");
+        let (session, refreshed) = codec
+            .read_with_refresh(&headers(&format!("{UI_SESSION_COOKIE}={young}")))
+            .await
+            .expect("young session accepted");
+        assert_eq!(session, alice());
+        let refreshed = refreshed.expect("refreshed cookie");
+        assert!(max_age_of(&refreshed) <= UI_SESSION_OPA_TTL_SECS - UI_SESSION_REFRESH_SECS);
+        assert!(sealed_of(&codec, &refreshed).exp - sealed.iat <= UI_SESSION_OPA_TTL_SECS);
+    }
+
+    /// A session sealed without the `roles` / `domain` fields (issued before they existed)
+    /// is still read back, with no roles and no domain.
+    #[actix_web::test]
+    async fn identity_only_payload_remains_readable() {
+        let codec = test_ui_session_cookie();
+        let now = now();
+        let json = serde_json::json!({
+            "exp": now + 60,
+            "sid": "00112233445566778899aabbccddeeff",
+            "iat": now,
+            "last": now,
+            "user_id": "alice@example.com",
+        })
+        .to_string();
+        let (iv, ciphertext, tag) = aes_gcm_encrypt_generated_iv(
+            SymCipher::Aes256Gcm,
+            &*codec.key,
+            UI_SESSION_COOKIE.as_bytes(),
+            json.as_bytes(),
+        )
+        .expect("seal legacy session");
+        let mut raw = iv;
+        raw.extend_from_slice(&ciphertext);
+        raw.extend_from_slice(&tag);
+        assert_eq!(
+            read_value(&codec, &URL_SAFE_NO_PAD.encode(raw)).await,
+            Some(alice())
         );
     }
 
@@ -626,6 +787,32 @@ mod tests {
             .await
             .expect("live session");
         assert_eq!(not_refreshed, None, "a recent session is not re-issued");
+    }
+
+    #[actix_web::test]
+    async fn token_deadline_caps_cookie_and_expiry() {
+        let codec = test_ui_session_cookie();
+        let now = now();
+        let cookie = codec.set_cookie_until(&alice(), now + 60).expect("cookie");
+        let max_age: i64 = cookie
+            .split("Max-Age=")
+            .nth(1)
+            .expect("max age")
+            .split(';')
+            .next()
+            .expect("value")
+            .parse()
+            .expect("seconds");
+        assert!((1..=60).contains(&max_age));
+        assert_eq!(read_value(&codec, value_of(&cookie)).await, Some(alice()));
+        let error = codec
+            .set_cookie_until(&alice(), now - 1)
+            .expect_err("expired deadline must not issue a cookie");
+        assert!(error.to_string().contains("the UI session has expired"));
+        let long = codec
+            .set_cookie_until(&alice(), now + UI_SESSION_TTL_SECS * 2)
+            .expect("cookie");
+        assert!(long.contains("Max-Age=86400"));
     }
 
     #[test]

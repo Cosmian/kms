@@ -40,6 +40,9 @@
         "spiffe": "SPIFFE JWT-SVID",
         "spiffeGatewayNotice": "此服务器使用 SPIFFE JWT-SVID 对浏览器会话进行身份验证。会话由 KMS 前端的入口网关建立，请通过该网关打开 Web 界面。",
         "accessKms": "访问 KMS",
+        "realmPlaceholder": "选择域",
+        "noBrowserAuth": "需要身份认证",
+        "noBrowserAuthDescription": "此 KMS 服务器需要在浏览器之外配置的 API 令牌或客户端证书。请参阅服务器文档。",
         "certErrorDescription": "未提供客户端证书或证书无效。如果问题持续存在，请关闭浏览器的所有实例，并使用之前加载的正确客户端证书重新启动。"
     }
 }

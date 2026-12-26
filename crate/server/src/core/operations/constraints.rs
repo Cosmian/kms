@@ -106,8 +106,8 @@ impl ConstraintStore {
     /// [`Self::check`] for every object a list of database operations creates or replaces.
     pub(crate) fn check_new_objects(&self, operations: &[AtomicOperation]) -> KResult<()> {
         for operation in operations {
-            if let AtomicOperation::Create((_, _, object, attributes, _))
-            | AtomicOperation::Upsert((_, object, attributes, _, _)) = operation
+            if let AtomicOperation::Create((_, _, object, attributes, _, _))
+            | AtomicOperation::Upsert((_, object, attributes, _, _, _)) = operation
             {
                 self.check(object.object_type(), attributes)?;
             }

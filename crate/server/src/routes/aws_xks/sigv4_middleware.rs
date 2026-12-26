@@ -222,6 +222,8 @@ where
                     .extensions_mut()
                     .insert(AuthenticatedUser {
                         username: UserId::from(AWS_XKS_SERVICE_USER),
+                        roles: Vec::new(),
+                        domain: None,
                         auth_method: AuthMethod::Sigv4,
                     });
                 Ok::<Bytes, Error>(body_bytes)

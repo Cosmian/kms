@@ -79,6 +79,12 @@ You may also need to register the following URIs in your Identity Provider (IdP)
 !!! note
     The UI login flow always uses PKCE (`code_challenge_method=S256`). The client secret is optional — see the [PKCE Authentication guide](pkce_authentication.md) for per-provider configuration instructions.
 
+#### OIDC roles and domain for OPA
+
+The UI does not trust ID-token authorization claims by default. To use them for OPA, enable `ui_oidc_trust_authorization_claims` under `[ui_config.ui_oidc_auth]` and configure the provider to include the `roles` array and `as_rid` domain in the signed ID token. The legacy `as_domain` claim is also accepted; a bare `domain` claim is not. Missing claims leave roles or domain empty.
+
+Enable this only when the configured identity provider issues these claims from administrator-controlled assignments: users must not be able to edit their own roles or domain. The UI session expires no later than the ID token or 24 hours, whichever is earlier. Role or domain changes do not immediately revoke an existing session; sign in again to obtain updated claims.
+
 !!! note
     API Token authentication is not supported by the UI.
 
@@ -161,23 +167,18 @@ When the KMS is deployed alongside a [Cosmian authentication server](https://git
 
 The AS's session token is validated by the KMS server and never forwarded to the browser: only the resulting user identity is kept in the KMS's own session cookie.
 
-#### 1. Using the Configuration File (`.toml`)
+#### Using the Configuration File (`.toml`)
 
 ```toml
-[cosmian_auth]
-cosmian_auth_server_url = "https://your-auth-server:8443"
-cosmian_auth_realm = "your_realm"
-cosmian_auth_accept_invalid_certs = false  # set true only for dev/test self-signed certs
+[auth_verifier]
+auth_verifier_url = "https://your-auth-server:8443"
+auth_verifier_realm = "your_realm"
+auth_verifier_accept_invalid_certs = false  # set true only for dev/test self-signed certs
 ```
 
-Both `cosmian_auth_server_url` and `cosmian_auth_realm` must be set for the UI login form to appear — `cosmian_auth_server_url` alone only enables validation of bearer tokens already issued by the AS for direct API access.
+Both `auth_verifier_url` and `auth_verifier_realm` must be set for the UI login form to appear — `auth_verifier_url` alone only enables validation of bearer tokens already issued by the AS for direct API access.
 
-#### 2. Using Command-Line Arguments
-
-```bash
---cosmian-auth-server-url "https://your-auth-server:8443" \
---cosmian-auth-realm "your_realm"
-```
+The `[auth_verifier]` table is read from the configuration file only: it has no command-line flag and no environment variable.
 
 !!! note
     If the account requires a password change or has an expired password, the UI surfaces the Cosmian authentication server's message directly; the password must be changed through the Cosmian authentication server (or its own admin UI), not through the KMS.

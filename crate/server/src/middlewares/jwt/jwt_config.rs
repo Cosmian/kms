@@ -139,12 +139,21 @@ pub(crate) struct UserClaim {
     pub email_verified: Option<bool>,
     pub iss: Option<String>,
     pub sub: Option<String>,
-    #[serde(deserialize_with = "deserialize_aud")]
+    #[serde(default, deserialize_with = "deserialize_aud")]
     pub aud: Option<Vec<String>>,
     pub iat: Option<usize>,
     pub exp: Option<usize>,
     pub nbf: Option<usize>,
     pub jti: Option<String>,
+    // OPA RBAC: roles claim emitted by auth server
+    pub roles: Option<Vec<String>>,
+    // OPA RBAC: domain claim — read from `as_rid` (auth server realm ID).
+    // `as_domain` is accepted as a legacy alias for tokens issued before the
+    // domain field was removed from AuthPrivateClaims. A bare `domain` claim is
+    // deliberately NOT read: it is a common IdP attribute name with unrelated
+    // semantics and must not be able to scope a user to a tenant.
+    #[serde(rename = "as_rid", alias = "as_domain")]
+    pub domain: Option<String>,
     // Google CSE
     pub role: Option<String>,
     // Google CSE
@@ -272,6 +281,12 @@ pub struct JwtConfig {
     /// Defaults to `false` so existing OIDC/IdP issuers keep requiring `email`. Only set
     /// from the operator-controlled `--jwt-svid-auth` flag; Google CSE issuers never set it.
     pub accept_spiffe_subject: bool,
+    /// When `true`, the `roles` and `as_rid` claims of this issuer's tokens become the
+    /// caller's OPA roles and object domain. Defaults to `false`: a generic `IdP` often
+    /// lets users or tenant admins set arbitrary claims, so trusting it would let them grant
+    /// themselves roles. Only set from `--jwt-trust-authorization-claims`; Google CSE and
+    /// KACLS issuers never set it.
+    pub trust_authorization_claims: bool,
 }
 
 impl JwtConfig {
@@ -323,6 +338,10 @@ impl JwtConfig {
     /// Fully validate a JWT: algorithm allow-list, `kid` lookup in the JWKS, signature,
     /// issuer, expiry and (when configured) audience.
     ///
+    /// The validated claims are also required: a token without `exp`, without `iss` (unless
+    /// SPIFFE JWT-SVIDs are accepted) or, when an audience is configured, without `aud` is
+    /// rejected rather than skipping the corresponding check.
+    ///
     /// This is the production validation path. It is compiled in every build except
     /// `insecure` so that unit tests can exercise it directly even though
     /// [`Self::validate_authentication_token`] short-circuits to an unverified decode
@@ -348,22 +367,27 @@ impl JwtConfig {
         validation.algorithms = vec![header.alg];
         validation.set_issuer(&[&self.jwt_issuer_uri]);
         validation.validate_exp = true;
-        validation.required_spec_claims.clear();
+        // `jsonwebtoken` compares `iss` and `aud` only when the token carries them, so a token
+        // that omits a claim the server is configured to check would skip that check. Every
+        // claim validated below is therefore also required.
+        let mut required_claims = vec!["exp"];
         if validate_subject {
-            // Require both subject and expiration in production
-            validation.set_required_spec_claims(&["sub", "exp"]);
-        } else {
-            // At minimum, always require expiration
-            validation.set_required_spec_claims(&["exp"]);
+            required_claims.push("sub");
+        }
+        // SPIFFE JWT-SVIDs are not required to carry `iss`; their `aud` is enforced instead.
+        if !self.accept_spiffe_subject {
+            required_claims.push("iss");
         }
         if let Some(jwt_audience) = &self.jwt_audience {
             validation.set_audience(jwt_audience.as_slice());
+            required_claims.push("aud");
         } else {
             // jsonwebtoken 10.x rejects tokens that carry an `aud` claim when no
             // expected audience is configured in the Validation struct (InvalidAudience).
             // When the server does not restrict by audience, skip audience validation.
             validation.validate_aud = false;
         }
+        validation.set_required_spec_claims(&required_claims);
 
         // OIDC/IdP tokens are required to carry a `kid` so we can look up the exact
         // signing key in the JWKS.  Auth-verifier tokens intentionally omit `kid`

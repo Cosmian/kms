@@ -37,7 +37,7 @@ WORKSPACE = {
     'windows-cargo-test',
 }
 # Units that additionally run on any change of code linked into the server.
-SERVER_WIDE = WORKSPACE | {'forward-proxy', 'spire'}
+SERVER_WIDE = WORKSPACE | {'forward-proxy', 'opa_rbac', 'spire'}
 # Strict units: never forced by `full` or an unmatched path (see ci-paths.toml).
 WINDOWS_PLATFORM = {
     'windows-ui',
@@ -154,6 +154,7 @@ FULL_SUITES = [
     *leg('pkcs11', 'non-fips'),
     *leg('obs', *BOTH),
     *leg('pki', *BOTH),
+    *leg('opa_rbac', 'non-fips'),
     *leg('pki-macos', 'fips', runner='macos-15', setup='plain', timeout=60),
     *leg('spire', 'non-fips'),
     *leg('ui', *BOTH),
@@ -686,7 +687,7 @@ class Matrices(unittest.TestCase):
     def test_everything_runs_every_leg_in_toml_order(self) -> None:
         for legs in (self.legs([]), self.everything('pull_request')):
             self.assertEqual(legs, FULL_SUITES)
-            self.assertEqual(len(legs), 75)
+            self.assertEqual(len(legs), 76)
 
     def test_no_nix_legs_come_runner_major(self) -> None:
         legs = [g for g in FULL_SUITES if g['suite'] == 'no-nix']
@@ -763,7 +764,7 @@ class Matrices(unittest.TestCase):
     def test_nightly_runs_every_unit(self) -> None:
         legs = self.everything('schedule')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 80)
+        self.assertEqual(len(legs), 81)
         self.assertEqual(suites, set(EVERYTHING))
         self.assertEqual(
             [g['lock'] for g in legs if g['suite'].startswith('hsm:')],
@@ -773,26 +774,26 @@ class Matrices(unittest.TestCase):
     def test_tag_runs_the_real_publish_instead_of_the_dry_run(self) -> None:
         legs = self.everything('tag')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 79)
+        self.assertEqual(len(legs), 80)
         self.assertEqual(suites, set(EVERYTHING) - {'cargo-publish-dry-run'})
         self.assertIn('xks-remote', suites)
 
     def test_dispatch_runs_every_leg(self) -> None:
         legs = self.everything('workflow_dispatch')
-        self.assertEqual(len(legs), 80)
+        self.assertEqual(len(legs), 81)
         self.assertEqual({g['suite'] for g in legs}, set(EVERYTHING))
 
     def test_nightly_of_a_fork_repository(self) -> None:
         legs = self.everything('schedule', secrets=False)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 75)
+        self.assertEqual(len(legs), 76)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
         self.assertTrue(suites >= {'cargo-publish-dry-run', 'windows-est'})
 
     def test_fork_pull_request(self) -> None:
         legs = self.legs([], secrets=False, fork_pr=True)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 65)
+        self.assertEqual(len(legs), 66)
         self.assertFalse(suites & {'cloud', 'xks-remote', 'cargo-publish-dry-run'})
         self.assertFalse({u for u in suites if u.startswith('windows-')})
 
@@ -987,6 +988,7 @@ UNIT_SAMPLES = {
     'pkcs11': 'crate/clients/pkcs11/module/src/pkcs11.rs',
     'obs': 'crate/server/src/core/otel_metrics.rs',
     'pki': 'crate/server/src/routes/est/mod.rs',
+    'opa_rbac': '.mise/tasks/test/opa_rbac',
     'pki-macos': 'crate/server/src/routes/est/mod.rs',
     'spire': '.mise/tasks/test/spire/_default',
     'ui': 'ui/src/App.tsx',
@@ -1426,7 +1428,7 @@ class Main(unittest.TestCase):
     def test_nightly_never_reads_the_diff_and_runs_xks(self) -> None:
         text, legs = self.run_all('--event', 'schedule')
         self.assertIn('not a pull request: run everything', text)
-        self.assertEqual(len(legs), 80)
+        self.assertEqual(len(legs), 81)
         self.assertIn('xks-remote', {g['suite'] for g in legs})
         self.assertIn('RUN  hsm:proteccio', text)
         self.assertIn('RUN  xks-remote', text)
@@ -1434,14 +1436,14 @@ class Main(unittest.TestCase):
     def test_nightly_without_secrets_keeps_windows_but_not_upstream_units(self) -> None:
         _, legs = self.run_all('--event', 'schedule', '--no-secrets')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 75)
+        self.assertEqual(len(legs), 76)
         self.assertIn('windows-cargo-test', suites)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
 
     def test_tag_and_dispatch_runs(self) -> None:
         _, tag = self.run_all('--event', 'tag')
         _, dispatch = self.run_all('--event', 'workflow_dispatch')
-        self.assertEqual((len(tag), len(dispatch)), (79, 80))
+        self.assertEqual((len(tag), len(dispatch)), (80, 81))
 
     def test_fork_pr_without_secrets_drops_cloud_and_windows(self) -> None:
         self.run_main(

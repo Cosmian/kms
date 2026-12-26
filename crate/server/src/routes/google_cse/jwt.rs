@@ -85,6 +85,7 @@ pub async fn list_jwt_configurations(
             // the token instead of rejecting it with InvalidAudience.
             jwt_audience: Some(vec!["kacls-migration".to_owned()]),
             accept_spiffe_subject: false,
+            trust_authorization_claims: false,
         });
     }
     Ok(configurations)
@@ -117,6 +118,7 @@ fn jwt_authorization_config_application(
         jwks: jwks_manager,
         jwt_audience,
         accept_spiffe_subject: false,
+        trust_authorization_claims: false,
     })
 }
 
@@ -763,6 +765,7 @@ mod tests {
             jwks: jwks_manager,
             jwt_audience: Some(vec!["cse-authorization".to_owned()]),
             accept_spiffe_subject: false,
+            trust_authorization_claims: false,
         });
 
         let now = now_usize();
@@ -830,6 +833,7 @@ mod tests {
             jwks: jwks_manager,
             jwt_audience: Some(vec!["cse-authorization".to_owned()]),
             accept_spiffe_subject: false,
+            trust_authorization_claims: false,
         });
 
         let now = now_usize();
@@ -868,6 +872,7 @@ mod tests {
             jwks: jwks_manager,
             jwt_audience: None,
             accept_spiffe_subject: false,
+            trust_authorization_claims: false,
         });
 
         let now = now_usize();
@@ -907,6 +912,7 @@ mod tests {
             jwks: jwks_manager,
             jwt_audience: Some(vec!["cse-authorization".to_owned()]),
             accept_spiffe_subject: false,
+            trust_authorization_claims: false,
         });
 
         let now = now_usize();
@@ -937,6 +943,7 @@ mod tests {
             jwks: build_jwks_manager_with_key(kid, &rsa),
             jwt_audience: Some(vec!["cse-authorization".to_owned()]),
             accept_spiffe_subject: false,
+            trust_authorization_claims: false,
         });
         let now = now_usize();
         let claims = MinimalClaims {
@@ -1096,6 +1103,7 @@ mod tests {
                 jwks: build_jwks_manager_with_key(kid, rsa),
                 jwt_audience: Some(vec!["kacls-migration".to_owned()]),
                 accept_spiffe_subject: false,
+                trust_authorization_claims: false,
             }]),
             authorization: HashMap::new(),
         }
@@ -1254,7 +1262,7 @@ mod tests {
                 "{},{},{}",
                 JWT_ISSUER_URI, JWKS_URI, client_id
             )]),
-            jwt_svid_auth: false,
+            ..IdpAuthConfig::default()
         };
         let idp_configs = jwt_authentication_config
             .extract_idp_configs()
@@ -1266,6 +1274,7 @@ mod tests {
             jwks: jwks_manager.clone(),
             jwt_audience: idp_configs[0].jwt_audience.clone(),
             accept_spiffe_subject: false,
+            trust_authorization_claims: false,
         };
 
         let authentication_token = jwt_authentication_config
@@ -1483,6 +1492,7 @@ mod tests {
                 jwks,
                 jwt_audience: None,
                 accept_spiffe_subject: false,
+                trust_authorization_claims: false,
             }]
             .into(),
             migration_authentication: Arc::new(vec![]),
@@ -1551,6 +1561,7 @@ mod tests {
                     jwks,
                     jwt_audience: Some(vec!["cse-authorization".to_owned()]),
                     accept_spiffe_subject: false,
+                    trust_authorization_claims: false,
                 }),
             )]),
         };

@@ -16,7 +16,7 @@ requires_env = ["KMS_OPA_URL", "KMS_AUTH_SERVER_URL"]
 backends = ["sqlite"]
 
 # DomainAdmin JWT in kms-opa-other — wrong domain for the key.
-ignore = "not run before auto-discovery: enable once verified"
+custom_test = true
 [identities.domain_admin_other]
 access_token_env = "KMS_TEST_OPA_DOMAIN_ADMIN_OTHER_JWT"
 

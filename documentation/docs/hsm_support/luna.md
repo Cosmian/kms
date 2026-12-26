@@ -570,7 +570,7 @@ log file: enable it for diagnostics only.
 
 ## References
 
-- [Thales Luna HSM Documentation](https://thalesdocs.com/luna/7.9/NetworkHSM/Content/Home.htm)
+- [Thales Luna HSM Documentation](https://thalesdocs.com/gphsm/luna/7/docs/network/Content/Home_Luna.htm)
 - [PKCS#11 Standard (RSA Labs)](http://docs.oasis-open.org/pkcs11/pkcs11-base/v2.40/)
 - [Keys stored in the HSM](hsm_operations.md)
 

@@ -220,6 +220,7 @@ impl Database {
         object: &Object,
         attributes: &Attributes,
         tags: &HashSet<String>,
+        domain: &str,
     ) -> DbResult<String> {
         if let Some(ref uid) = uid {
             reject_reserved_uid(uid)?;
@@ -229,7 +230,9 @@ impl Database {
                 let db = self
                     .get_object_store(uid.as_deref().unwrap_or_default())
                     .await?;
-                Ok(db.create(uid, owner, object, attributes, tags).await?)
+                Ok(db
+                    .create(uid, owner, object, attributes, tags, domain)
+                    .await?)
             })
             .await?;
         if let Some(name) = attributes.rotate_name.as_ref().and_then(RotateName::value) {
@@ -1317,6 +1320,7 @@ mod tests {
                 &key,
                 &attributes,
                 &HashSet::new(),
+                "",
             )
             .await;
         let err = result.expect_err("creating an object with uid '*' must fail");
@@ -1340,6 +1344,7 @@ mod tests {
             key,
             attributes,
             HashSet::new(),
+            String::new(),
         ))];
         let result = db.atomic(&owner, &operations).await;
         let err = result.expect_err("atomic Create with uid '*' must fail");
@@ -1363,6 +1368,7 @@ mod tests {
             attributes,
             Some(HashSet::new()),
             State::Active,
+            String::new(),
         ))];
         let result = db.atomic(&owner, &operations).await;
         let err = result.expect_err("atomic Upsert with uid '*' must fail");
@@ -1657,7 +1663,7 @@ mod tests {
             ..Default::default()
         };
         let uid = db
-            .create(None, &owner, &cert_object, &attributes, &HashSet::new())
+            .create(None, &owner, &cert_object, &attributes, &HashSet::new(), "")
             .await
             .expect("failed to create certificate object");
 
@@ -1690,7 +1696,7 @@ mod tests {
             object_type: Some(ObjectType::Certificate),
             ..Default::default()
         };
-        db.create(None, &owner, &cert_object, &attributes, &HashSet::new())
+        db.create(None, &owner, &cert_object, &attributes, &HashSet::new(), "")
             .await
             .expect("failed to create certificate object");
 
@@ -1758,7 +1764,7 @@ mod tests {
 
         // Create key via Node A
         let uid = node_a
-            .create(None, &owner, &key, &attributes, &HashSet::new())
+            .create(None, &owner, &key, &attributes, &HashSet::new(), "")
             .await
             .expect("create key failed");
 
@@ -1845,7 +1851,7 @@ mod tests {
         };
 
         let uid = node_a
-            .create(None, &owner, &key, &attributes, &HashSet::new())
+            .create(None, &owner, &key, &attributes, &HashSet::new(), "")
             .await
             .expect("create key failed");
 
@@ -1913,7 +1919,7 @@ mod tests {
         let key = test_key();
         let attributes = key.attributes().expect("key has attributes").clone();
         let uid = node_a
-            .create(None, &owner, &key, &attributes, &HashSet::new())
+            .create(None, &owner, &key, &attributes, &HashSet::new(), "")
             .await
             .expect("create key failed");
 
@@ -1995,8 +2001,11 @@ mod tests {
             object: &Object,
             attributes: &Attributes,
             tags: &HashSet<String>,
+            domain: &str,
         ) -> InterfaceResult<String> {
-            self.0.create(uid, owner, object, attributes, tags).await
+            self.0
+                .create(uid, owner, object, attributes, tags, domain)
+                .await
         }
 
         async fn retrieve(&self, uid: &str) -> InterfaceResult<Option<ObjectWithMetadata>> {
@@ -2166,7 +2175,7 @@ mod tests {
         let key = test_key();
         let attributes = key.attributes().expect("key has attributes").clone();
         let uid = db
-            .create(None, &owner, &key, &attributes, &HashSet::new())
+            .create(None, &owner, &key, &attributes, &HashSet::new(), "")
             .await
             .expect("create key");
         let real = db.get_object_store("").await.expect("default store");
@@ -2189,7 +2198,7 @@ mod tests {
         let key = test_key();
         let attributes = key.attributes().expect("key has attributes").clone();
         let uid = db
-            .create(None, owner, &key, &attributes, &HashSet::new())
+            .create(None, owner, &key, &attributes, &HashSet::new(), "")
             .await
             .expect("create key");
         db.retrieve_object(&uid)
@@ -2425,6 +2434,7 @@ mod characterization_tests {
                 k1.clone(),
                 attrs(&k1),
                 HashSet::new(),
+                String::new(),
             )),
             AtomicOperation::Create((
                 "char-a".to_owned(),
@@ -2432,6 +2442,7 @@ mod characterization_tests {
                 k2.clone(),
                 attrs(&k2),
                 HashSet::from(["tag-1".to_owned()]),
+                String::new(),
             )),
         ];
         let ids = db.atomic(&owner, &operations).await.unwrap();
@@ -2463,6 +2474,7 @@ mod characterization_tests {
                         k1.clone(),
                         attrs(&k1),
                         HashSet::new(),
+                        String::new(),
                     )),
                     AtomicOperation::Create((
                         "char-2".to_owned(),
@@ -2470,6 +2482,7 @@ mod characterization_tests {
                         k2.clone(),
                         attrs(&k2),
                         HashSet::new(),
+                        String::new(),
                     )),
                 ],
             )
@@ -2499,6 +2512,7 @@ mod characterization_tests {
                         attrs(&k3),
                         Some(HashSet::new()),
                         State::Active,
+                        String::new(),
                     )),
                     AtomicOperation::Delete("char-2".to_owned()),
                 ],
@@ -2538,6 +2552,7 @@ mod characterization_tests {
                 k.clone(),
                 attrs(&k),
                 HashSet::new(),
+                String::new(),
             )),
         ];
         let err = db.atomic(&owner, &operations).await.unwrap_err();
@@ -2597,6 +2612,7 @@ mod characterization_tests {
             &k,
             &attrs(&k),
             &HashSet::new(),
+            "",
         )
         .await
         .unwrap();
@@ -2637,6 +2653,7 @@ mod characterization_tests {
             &k,
             &attrs(&k),
             &HashSet::new(),
+            "",
         )
         .await
         .unwrap();
