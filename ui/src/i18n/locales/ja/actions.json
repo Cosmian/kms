@@ -2419,6 +2419,24 @@
         "roleSaved": "ロール {{name}} を保存しました",
         "roleResponseTitle": "署名ロール"
     },
+    "certificateExpiry": {
+        "title": "証明書の有効期限",
+        "intro": "指定した日数以内に有効期限が切れる、参照可能な証明書を期限の近い順に一覧表示します。赤: 1 週間以内 (または期限切れ)、オレンジ: 1 か月以内、黄: それ以降。",
+        "filters": "フィルター",
+        "days": "有効期限までの日数",
+        "daysHelp": "すでに期限切れの証明書も一覧に含まれます。",
+        "issuer": "発行者証明書 ID",
+        "subjectContains": "サブジェクトに含む文字列",
+        "list": "証明書を一覧表示",
+        "results": "証明書 ({{total}})",
+        "colUid": "ID",
+        "colSubject": "サブジェクト",
+        "colExpiry": "有効期限",
+        "colDays": "残り日数",
+        "colIssuer": "発行者",
+        "colState": "状態",
+        "responseTitle": "レスポンス"
+    },
     "events": {
         "title": "イベント通知",
         "intro": "鍵のライフサイクルイベント(作成、有効化、ローテーション、失効、破棄、有効期限間近)を、サーバーをポーリングせずに署名付き CloudEvents として HTTPS Webhook へプッシュします。",

@@ -29,7 +29,7 @@ use crate::{
         KmipPolicyId, KvConfig, PkiMountConfig, ScepConfig, TlsConfig, TspConfig, UiConfig,
         VaultConfig, VaultPkiConfig, WorkspaceConfig,
     },
-    core::operations::certify::template::CertTemplate,
+    core::{events::MAX_EXPIRY_WARNING_DAYS, operations::certify::template::CertTemplate},
     error::KmsError,
     result::KResult,
     routes::aws_xks::AwsXksConfig,
@@ -405,6 +405,18 @@ fn configure_events(theme: &ColorfulTheme) -> KResult<EventsConfig> {
         .interact_text()
         .prompt_err()?;
     let webhook = webhook.trim();
+    let defaults = EventsConfig::default();
+    let warning_days: String = Input::with_theme(theme)
+        .with_prompt("Days before expiry at which a certificate warning is sent (comma-separated)")
+        .default("30,7,1".to_owned())
+        .validate_with(|days: &String| parse_warning_days(days).map(drop))
+        .interact_text()
+        .prompt_err()?;
+    let scan_hours: u32 = Input::with_theme(theme)
+        .with_prompt("Hours between two certificate expiry scans (0 disables the scan)")
+        .default(defaults.events_certificate_expiry_scan_hours)
+        .interact_text()
+        .prompt_err()?;
 
     Ok(EventsConfig {
         events_enable: true,
@@ -414,8 +426,24 @@ fn configure_events(theme: &ColorfulTheme) -> KResult<EventsConfig> {
         } else {
             vec![webhook.to_owned()]
         },
-        ..EventsConfig::default()
+        events_certificate_expiry_warning_days: parse_warning_days(&warning_days)
+            .map_err(KmsError::InvalidRequest)?,
+        events_certificate_expiry_scan_hours: scan_hours,
+        ..defaults
     })
+}
+
+/// Parse the comma-separated certificate expiry thresholds, each a number of days the server
+/// accepts, so the wizard never writes a configuration the server refuses at startup.
+fn parse_warning_days(days: &str) -> Result<Vec<u32>, String> {
+    days.split(',')
+        .map(|d| match d.trim().parse::<u32>() {
+            Ok(d) if (1..=MAX_EXPIRY_WARNING_DAYS).contains(&d) => Ok(d),
+            _ => Err(format!(
+                "expected whole days between 1 and {MAX_EXPIRY_WARNING_DAYS}, comma-separated"
+            )),
+        })
+        .collect()
 }
 
 /// Bind certificate issuance profiles to CA key tags: every `Certify` / `ReCertify` signed by an
@@ -1043,4 +1071,21 @@ fn default_tmp_path(_root: &Path) -> String {
 #[cfg(windows)]
 fn default_tmp_path(root: &Path) -> String {
     root.join("tmp").display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_EXPIRY_WARNING_DAYS, parse_warning_days};
+
+    #[test]
+    fn warning_days_accept_only_what_the_server_accepts() {
+        assert_eq!(parse_warning_days(" 30, 7,1"), Ok(vec![30, 7, 1]));
+        assert_eq!(
+            parse_warning_days(&MAX_EXPIRY_WARNING_DAYS.to_string()),
+            Ok(vec![MAX_EXPIRY_WARNING_DAYS])
+        );
+        for bad in ["", "30,,7", "0", "30,0", "-1", "7d", "3651"] {
+            assert!(parse_warning_days(bad).is_err(), "{bad:?} must be refused");
+        }
+    }
 }
