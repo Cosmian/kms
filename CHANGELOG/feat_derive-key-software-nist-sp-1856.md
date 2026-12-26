@@ -10,6 +10,10 @@
   - The 30 KMIPKit `Algorithms: Derive Key` rows for these methods now pass.
   - The Cryptographic Parameters of a Derive Key request (PRF, hashing algorithm, block cipher mode, padding) are now checked against the configured KMIP algorithm allow-lists, as for Encrypt.
 
+### CLI
+
+- `ckms derive-key --derivation-method` accepts `nist800-108-c` on a database key (software), `nist800-108-f`, `nist800-108-dpi`, `encrypt` and `aws-sigv4`, with the new `--cmac` (CMAC-AES PRF) and `--block-cipher-mode cbc|ecb` flags; `--info` gets the `--derivation-data` alias and is the Derivation Data of every method but PBKDF2.
+
 ---
 
 Closes #1856
