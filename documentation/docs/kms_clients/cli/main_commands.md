@@ -3251,11 +3251,11 @@ Possible values:  `"chacha20", "aes", "sha3", "shake"` [default: `"aes"`]
 
 `--derived-key-id <DERIVED_KEY_ID>` Optional unique identifier for the derived key
 
-`--counter <COUNTER>` NIST800-108-C only: the operator counter of the derived key (0 to 4294967295). Two derivations with the same master key generation, label, counter, length and wrapping key give the same key, so the KMS refuses a second one
+`--counter <COUNTER>` HSM NIST800-108-C only (selects the HSM path): the operator counter of the derived key (0 to 4294967295). Two derivations with the same master key generation, label, counter, length and wrapping key give the same key, so the KMS refuses a second one
 
-`--label <LABEL>` NIST800-108-C only: the label of the derived key, UTF-8, at most 64 bytes, no NUL byte. Empty by default
+`--label <LABEL>` HSM NIST800-108-C only (selects the HSM path): the label of the derived key, UTF-8, at most 64 bytes, no NUL byte. Empty by default. For a software derivation, put the label in --derivation-data instead
 
-`--wrapping-key-id <WRAPPING_KEY_ID>` NIST800-108-C only: the distribution key that wraps the derived key, on the same HSM slot as the master key (`hsm::<model>::<slot>::<id>`)
+`--wrapping-key-id <WRAPPING_KEY_ID>` HSM NIST800-108-C only (selects the HSM path): the distribution key that wraps the derived key, on the same HSM slot as the master key (`hsm::<model>::<slot>::<id>`)
 
 
 

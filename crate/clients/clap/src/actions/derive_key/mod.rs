@@ -134,19 +134,21 @@ pub struct DeriveKeyAction {
     #[clap(long)]
     pub derived_key_id: Option<String>,
 
-    /// NIST800-108-C only: the operator counter of the derived key (0 to 4294967295).
+    /// HSM NIST800-108-C only (selects the HSM path): the operator counter of the derived key
+    /// (0 to 4294967295).
     /// Two derivations with the same master key generation, label, counter, length and
     /// wrapping key give the same key, so the KMS refuses a second one.
     #[clap(long)]
     pub counter: Option<u32>,
 
-    /// NIST800-108-C only: the label of the derived key, UTF-8, at most 64 bytes,
-    /// no NUL byte. Empty by default.
+    /// HSM NIST800-108-C only (selects the HSM path): the label of the derived key, UTF-8, at
+    /// most 64 bytes, no NUL byte. Empty by default. For a software derivation, put the label
+    /// in --derivation-data instead.
     #[clap(long)]
     pub label: Option<String>,
 
-    /// NIST800-108-C only: the distribution key that wraps the derived key, on the same HSM
-    /// slot as the master key (`hsm::<model>::<slot>::<id>`).
+    /// HSM NIST800-108-C only (selects the HSM path): the distribution key that wraps the
+    /// derived key, on the same HSM slot as the master key (`hsm::<model>::<slot>::<id>`).
     #[clap(long)]
     pub wrapping_key_id: Option<String>,
 }

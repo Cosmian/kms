@@ -831,19 +831,21 @@ pub(crate) async fn test_derive_dpi_encrypt_aws_sigv4() -> CosmianResult<()> {
     assert_eq!(key_bytes(&kms_client, &dpi).await?.len(), 32);
 
     let data = "00112233445566778899aabbccddeeff";
-    let encrypt = |mode: Option<DerivationBlockCipherMode>| {
+    let encrypt_with_iv = |mode: Option<DerivationBlockCipherMode>, iv: Option<&str>| {
         derive_key(
             &conf,
             DeriveKeyAction {
                 key_id: Some(base_key_id.clone()),
                 derivation_method: "encrypt".to_owned(),
                 block_cipher_mode: mode,
+                initialization_vector: iv.map(ToOwned::to_owned),
                 info: Some(data.to_owned()),
                 cryptographic_length: 128,
                 ..Default::default()
             },
         )
     };
+    let encrypt = |mode| encrypt_with_iv(mode, None);
     let derived = encrypt(Some(DerivationBlockCipherMode::Ecb))?;
     let base = key_bytes(&kms_client, &base_key_id).await?;
     let expected = openssl::symm::encrypt(
@@ -856,6 +858,24 @@ pub(crate) async fn test_derive_dpi_encrypt_aws_sigv4() -> CosmianResult<()> {
     assert_eq!(key_bytes(&kms_client, &derived).await?, expected[..16]);
     let err = encrypt(None).expect_err("ENCRYPT without block cipher mode");
     assert!(err.to_string().contains("block cipher mode"), "{err}");
+
+    // CBC with an IV: the first block of OpenSSL's (padded) AES-256-CBC output.
+    let iv = "000102030405060708090a0b0c0d0e0f";
+    let derived = encrypt_with_iv(Some(DerivationBlockCipherMode::Cbc), Some(iv))?;
+    let expected = openssl::symm::encrypt(
+        openssl::symm::Cipher::aes_256_cbc(),
+        &base,
+        Some(&hex::decode(iv)?),
+        &hex::decode(data)?,
+    )
+    .map_err(|e| CosmianError::Default(e.to_string()))?;
+    assert_eq!(key_bytes(&kms_client, &derived).await?, expected[..16]);
+    let err = encrypt_with_iv(
+        Some(DerivationBlockCipherMode::Cbc),
+        Some("000102030405060708090a0b0c0d0e"),
+    )
+    .expect_err("ENCRYPT CBC with a 15-byte IV");
+    assert!(err.to_string().contains("16-byte IV"), "{err}");
 
     let aws = derive_key(
         &conf,
