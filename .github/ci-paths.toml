@@ -37,7 +37,7 @@ full = '''
 ignore = '''
   \.md$
 | ^CHANGELOG/
-| ^\.github/(dependabot\.yml|\.markdownlint\.yaml|scripts/patch-kube-apiserver\.py)$
+| ^\.github/(dependabot\.yml|\.markdownlint\.yaml|scripts/(patch-kube-apiserver\.py|release/[a-z_]+\.sh))$
 | ^\.github/(workflows|actions)/  # CI wiring triggers no leg; the ci_setup set catches the shared setup first
 | ^(supply-chain|sbom|cbom|charts|pkg|ansible|nix)/
 | ^(deny\.toml|_typos\.toml|lychee\.toml|\.pre-commit-config\.yaml|\.gitignore|\.gitattributes|LICENSE|\.cargo/audit\.toml)$
