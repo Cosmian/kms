@@ -177,6 +177,114 @@ fn run_in_savepoint(
     Ok(uids)
 }
 
+/// Index rows of created objects, written in batches instead of in each create's commit
+/// (#1777): every create would otherwise rewrite the tail leaf of about 20 `(name, value)`
+/// ranges of the attribute index, while a batch rewrites each of them once.
+#[derive(Default)]
+struct DeferredIndex {
+    pending: std::sync::Mutex<Vec<PendingIndex>>,
+    /// Held until a flush's rows are committed (by its blocking task, even if the flushing
+    /// caller is dropped), so that a Locate flushing after another flush took the queue waits
+    /// for those rows.
+    flushing: Arc<tokio::sync::Mutex<()>>,
+    /// Wakes the background flusher once `INDEX_FLUSH_OBJECTS` objects are queued.
+    full: tokio::sync::Notify,
+}
+
+/// The index rows of one created object.
+struct PendingIndex {
+    uid: String,
+    /// The `objects.attributes` the rows were derived from: an object rewritten (and indexed
+    /// by its writer) or deleted since its create no longer stores it, and is skipped.
+    attributes_json: Arc<str>,
+    entries: Vec<IndexEntry>,
+}
+
+impl DeferredIndex {
+    /// Queues the index rows of created objects. Called inside their group-commit write, so
+    /// the rows are queued even if the creating caller is dropped (its write still commits).
+    /// A write that then rolls back leaves no object, and the flush skips its rows.
+    fn push(&self, rows: impl IntoIterator<Item = PendingIndex>) {
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        pending.extend(rows);
+        if pending.len() >= INDEX_FLUSH_OBJECTS {
+            self.full.notify_one();
+        }
+    }
+}
+
+/// Writes every queued index row in one transaction; on failure the rows are queued again.
+async fn flush_deferred_index(writer: &Connection, deferred: &Arc<DeferredIndex>) -> DbResult<()> {
+    let index_sql = AttributeIndexSql::load()?;
+    let stored_sql = sqlite_query("select-object-attributes-json")?;
+    let flushing = Arc::clone(&deferred.flushing).lock_owned().await;
+    let batch = std::mem::take(
+        &mut *deferred
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+    );
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let deferred = Arc::clone(deferred);
+    writer
+        .call(
+            move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                let _flushing = flushing;
+                let written = write_index_batch(c, index_sql, stored_sql, &batch);
+                if written.is_err() {
+                    deferred
+                        .pending
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend(batch);
+                }
+                written
+            },
+        )
+        .await
+}
+
+fn write_index_batch(
+    c: &mut rusqlite::Connection,
+    index_sql: AttributeIndexSql,
+    stored_sql: &str,
+    batch: &[PendingIndex],
+) -> Result<(), rusqlite::Error> {
+    let tx = c.transaction()?;
+    {
+        let mut stored = tx.prepare_cached(stored_sql)?;
+        for p in batch {
+            let attributes: Option<String> = stored.query_row([&p.uid], |r| r.get(0)).optional()?;
+            if attributes.as_deref() == Some(&*p.attributes_json) {
+                index_sql.write(&tx, &p.uid, &p.entries)?;
+            }
+        }
+    }
+    tx.commit()
+}
+
+/// Flushes the deferred index every `INDEX_FLUSH_INTERVAL`, or as soon as it is full. Holds
+/// only `Weak`s, like the checkpointer: it ends once the pool is dropped.
+fn spawn_index_flusher(writer: &Connection, deferred: &Arc<DeferredIndex>) {
+    let writer = Arc::downgrade(&writer.0);
+    let deferred = Arc::downgrade(deferred);
+    tokio::spawn(async move {
+        loop {
+            let Some(d) = deferred.upgrade() else { break };
+            tokio::select! {
+                () = tokio::time::sleep(INDEX_FLUSH_INTERVAL) => {}
+                () = d.full.notified() => {}
+            }
+            let Some(w) = writer.upgrade() else { break };
+            if let Err(e) = flush_deferred_index(&Connection(w), &d).await {
+                tracing::warn!("attribute index: deferred flush failed, retrying: {e}");
+            }
+        }
+    });
+}
+
 /// Runs a PASSIVE checkpoint on `checkpointer` for each request the writer's WAL hook sends.
 /// The task holds only a `Weak`, so dropping the pool closes every handle, at the latest when
 /// an in-flight checkpoint returns; it ends when the writer (owner of the sender) is dropped.
@@ -308,6 +416,8 @@ pub(crate) struct SqlitePool {
     migration_lock_path: PathBuf,
     /// Writes waiting for the next group commit on `writer`.
     write_queue: Arc<std::sync::Mutex<Vec<QueuedWrite>>>,
+    /// Index rows of created objects not written yet (see `DeferredIndex`).
+    deferred_index: Arc<DeferredIndex>,
 }
 
 /// Closing the owned handle releases the OS lock without deleting the shared sidecar.
@@ -429,10 +539,18 @@ impl SqlitePool {
             _checkpointer: checkpointer,
             migration_lock_path: PathBuf::from(migration_lock_path),
             write_queue: Arc::default(),
+            deferred_index: Arc::default(),
         };
         let applied = pool.bootstrap(clear_database, target).await?;
         pool.reconcile_attribute_index().await?;
+        spawn_index_flusher(&pool.writer, &pool.deferred_index);
         Ok((pool, applied))
+    }
+
+    /// Writes the queued index rows: every query that reads `object_attributes` calls it
+    /// first, so that it finds every object this pool created.
+    async fn flush_index(&self) -> DbResult<()> {
+        flush_deferred_index(&self.writer, &self.deferred_index).await
     }
 
     /// Runs `run` on the writer in a group commit: one transaction for every write queued while
@@ -1010,8 +1128,9 @@ impl ObjectsStore for SqlitePool {
         let uid = uid.unwrap_or_else(|| Uuid::new_v4().to_string());
         let object_json = serde_json::to_string(object)
             .map_err(|e| InterfaceError::Db(format!("failed serializing object: {e}")))?;
-        let attributes_json = serde_json::to_string(attributes)
-            .map_err(|e| InterfaceError::Db(format!("failed serializing attributes: {e}")))?;
+        let attributes_json: Arc<str> = serde_json::to_string(attributes)
+            .map_err(|e| InterfaceError::Db(format!("failed serializing attributes: {e}")))?
+            .into();
         let state_s = attributes.state.unwrap_or(State::PreActive).to_string();
         let owner_s: String = owner.as_str().to_owned();
         let wrapping_key_id = object.wrapping_key_uid();
@@ -1020,9 +1139,13 @@ impl ObjectsStore for SqlitePool {
         let insert_tag = sqlite_query("insert-tags")?;
 
         let tags_owned: HashSet<String> = tags.clone();
-        let index_sql = AttributeIndexSql::load()?;
-        let index: Vec<IndexEntry> = index_entries(attributes)?.into_iter().collect();
+        let pending = PendingIndex {
+            uid: uid.clone(),
+            attributes_json: Arc::clone(&attributes_json),
+            entries: index_entries(attributes)?.into_iter().collect(),
+        };
         let uid_for_closure = uid.clone();
+        let deferred = Arc::clone(&self.deferred_index);
         self.group_write(Box::new(
             move |c: &rusqlite::Connection| -> DbResult<Vec<String>> {
                 c.execute(
@@ -1030,7 +1153,7 @@ impl ObjectsStore for SqlitePool {
                     rusqlite::params![
                         uid_for_closure,
                         object_json,
-                        attributes_json,
+                        &*attributes_json,
                         state_s,
                         owner_s,
                         wrapping_key_id,
@@ -1044,9 +1167,7 @@ impl ObjectsStore for SqlitePool {
                     )
                     .map_err(map_insert_error)?;
                 }
-                index_sql
-                    .write(c, &uid_for_closure, &index)
-                    .map_err(map_insert_error)?;
+                deferred.push([pending]);
                 Ok(Vec::new())
             },
         ))
@@ -1206,12 +1327,16 @@ impl ObjectsStore for SqlitePool {
     ) -> InterfaceResult<Vec<String>> {
         let user_s: String = user.as_str().to_owned();
         let mut ops_owned = Vec::with_capacity(operations.len());
+        let mut pending = Vec::new();
         for op in operations {
-            ops_owned.push(OwnedOp::from_atomic(op)?);
+            ops_owned.push(OwnedOp::from_atomic(op, &mut pending)?);
         }
+        let deferred = Arc::clone(&self.deferred_index);
         let v = self
             .group_write(Box::new(move |c: &rusqlite::Connection| {
-                apply_owned_ops(c, &user_s, &ops_owned)
+                let uids = apply_owned_ops(c, &user_s, &ops_owned)?;
+                deferred.push(pending);
+                Ok(uids)
             }))
             .await?;
         Ok(v)
@@ -2185,6 +2310,7 @@ impl SqlitePool {
         &self,
         locate: LocateQuery,
     ) -> DbResult<Vec<(String, State, Attributes)>> {
+        self.flush_index().await?;
         let sql = replace_dollars_with_qn(&locate.sql);
         let values: Vec<rusqlite::types::Value> = locate
             .params
@@ -2260,6 +2386,13 @@ const WAL_CHECKPOINT_FRAMES: std::ffi::c_int = 1000;
 /// the checkpointer falls behind or stops.
 const WAL_WRITER_CHECKPOINT_FRAMES: std::ffi::c_int = 4 * WAL_CHECKPOINT_FRAMES;
 
+/// Queued objects that wake the background flusher before `INDEX_FLUSH_INTERVAL`.
+const INDEX_FLUSH_OBJECTS: usize = 512;
+
+/// Pause between two background flushes: about how long another KMS process sharing the
+/// database file waits before Locate finds a new object.
+const INDEX_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// The statements keeping `object_attributes` in step with `objects` (all `'static`, so they
 /// move into the `'static` closures of the connection thread).
 #[derive(Clone, Copy)]
@@ -2303,14 +2436,14 @@ impl AttributeIndexSql {
 
 #[derive(Clone)]
 enum OwnedOp {
+    /// Its index rows are deferred (see `DeferredIndex`).
     Create {
         uid: String,
         object_json: String,
-        attributes_json: String,
+        attributes_json: Arc<str>,
         wrapping_key_id: Option<String>,
         state_s: String,
         tags: HashSet<String>,
-        index: Vec<IndexEntry>,
     },
     Upsert {
         uid: String,
@@ -2347,19 +2480,27 @@ enum OwnedOp {
 }
 
 impl OwnedOp {
-    fn from_atomic(op: &AtomicOperation) -> DbResult<Self> {
+    /// The index rows of a `Create` go to `deferred`, to be queued once the operations commit.
+    fn from_atomic(op: &AtomicOperation, deferred: &mut Vec<PendingIndex>) -> DbResult<Self> {
         match op {
             AtomicOperation::Create((uid, _owner, obj, attrs, tags)) => {
                 let object_json = serde_json::to_string(obj).map_err(|e| {
                     DbError::DatabaseError(format!("failed serializing the object to JSON: {e}"))
                 })?;
-                let attributes_json = serde_json::to_string(attrs).map_err(|e| {
-                    DbError::DatabaseError(format!(
-                        "failed serializing the attributes to JSON: {e}"
-                    ))
-                })?;
+                let attributes_json: Arc<str> = serde_json::to_string(attrs)
+                    .map_err(|e| {
+                        DbError::DatabaseError(format!(
+                            "failed serializing the attributes to JSON: {e}"
+                        ))
+                    })?
+                    .into();
                 let wrapping_key_id = obj.wrapping_key_uid();
                 let state_s = attrs.state.unwrap_or(State::PreActive).to_string();
+                deferred.push(PendingIndex {
+                    uid: uid.clone(),
+                    attributes_json: Arc::clone(&attributes_json),
+                    entries: index_entries(attrs)?.into_iter().collect(),
+                });
                 Ok(Self::Create {
                     uid: uid.clone(),
                     object_json,
@@ -2367,7 +2508,6 @@ impl OwnedOp {
                     wrapping_key_id,
                     state_s,
                     tags: tags.clone(),
-                    index: index_entries(attrs)?.into_iter().collect(),
                 })
             }
             AtomicOperation::Upsert((uid, obj, attrs, tags, state)) => {
@@ -2491,7 +2631,6 @@ fn apply_owned_ops(
                 wrapping_key_id,
                 state_s,
                 tags,
-                index,
             } => {
                 let mut stmt = tx.prepare_cached(exists_obj_sql)?;
                 let exists = stmt.exists(params_from_iter([uid]))?;
@@ -2506,7 +2645,7 @@ fn apply_owned_ops(
                     rusqlite::params![
                         uid,
                         object_json,
-                        attributes_json,
+                        &**attributes_json,
                         state_s,
                         owner,
                         wrapping_key_id,
@@ -2515,7 +2654,6 @@ fn apply_owned_ops(
                 for tag in tags {
                     tx.execute(ins_tag_sql, params_from_iter([uid, tag.as_str()]))?;
                 }
-                index_sql.write(tx, uid, index)?;
                 uids.push(uid.clone());
             }
             OwnedOp::Upsert {
@@ -2647,6 +2785,8 @@ fn apply_owned_ops(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use cosmian_kms_interfaces::PermissionsStore;
     use tempfile::TempDir;
 
@@ -2866,6 +3006,256 @@ mod tests {
             .await
     }
 
+    /// Number of `object_attributes` rows of `uid`, its `_version` marker included.
+    async fn index_rows(pool: &SqlitePool, uid: &str) -> DbResult<i64> {
+        let uid = uid.to_owned();
+        pool.writer
+            .call(move |c: &mut rusqlite::Connection| {
+                c.query_row(
+                    "SELECT COUNT(*) FROM object_attributes WHERE id = ?1",
+                    [uid],
+                    |r| r.get(0),
+                )
+            })
+            .await
+    }
+
+    /// UIDs of the AES keys of `owner` (of `length` bits when given), through the index.
+    async fn locate_aes(pool: &SqlitePool, length: Option<i32>) -> DbResult<HashSet<String>> {
+        use cosmian_kmip::kmip_2_1::{
+            extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+            kmip_types::CryptographicAlgorithm,
+        };
+        let filter = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: length,
+            ..Attributes::default()
+        };
+        Ok(cosmian_kms_interfaces::ObjectsStore::find(
+            pool,
+            Some(&filter),
+            None,
+            &cosmian_kms_interfaces::UserId::from("owner"),
+            true,
+            VENDOR_ID_COSMIAN,
+        )
+        .await?
+        .into_iter()
+        .map(|(uid, _, _)| uid)
+        .collect())
+    }
+
+    /// Creates an AES key under `uid` whose stored attributes say `length` bits.
+    async fn create_key_of_length(pool: &SqlitePool, uid: &str, length: i32) -> DbResult<()> {
+        let (object, mut attributes) = key_object()?;
+        attributes.cryptographic_length = Some(length);
+        cosmian_kms_interfaces::ObjectsStore::create(
+            pool,
+            Some(uid.to_owned()),
+            &cosmian_kms_interfaces::UserId::from("owner"),
+            &object,
+            &attributes,
+            &HashSet::new(),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// #1777: a create commits only its `objects` and `tags` rows; its index rows are written
+    /// in a later batch, at the latest by the first Locate, which then finds every key.
+    #[tokio::test]
+    async fn test_create_defers_index_until_locate() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let pool = SqlitePool::instantiate(&dir.path().join("defer.db"), true, Some(1)).await?;
+        let mut uids = HashSet::new();
+        {
+            // keeps the background flusher out until the rows are checked
+            let _flushing = pool.deferred_index.flushing.lock().await;
+            for _ in 0..8 {
+                uids.insert(create_key(&pool, None).await?);
+            }
+            for uid in &uids {
+                crate::db_ensure!(
+                    index_rows(&pool, uid).await? == 0,
+                    "object '{uid}' indexed in its create commit"
+                );
+            }
+        }
+        let found = locate_aes(&pool, None).await?;
+        crate::db_ensure!(found == uids, "Locate missed created keys: {found:?}");
+        for uid in &uids {
+            crate::db_ensure!(
+                version_rows(&pool, uid).await? == 1,
+                "object '{uid}' not indexed by the flush"
+            );
+        }
+        Ok(())
+    }
+
+    /// Without any Locate, the background flusher indexes a created key.
+    #[tokio::test]
+    async fn test_background_flush_indexes_without_locate() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let pool = SqlitePool::instantiate(&dir.path().join("timer.db"), true, Some(1)).await?;
+        let uid = create_key(&pool, None).await?;
+        for _ in 0..100 {
+            if version_rows(&pool, &uid).await? == 1 {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Err(DbError::DatabaseError(format!(
+            "object '{uid}' not indexed within 5 s"
+        )))
+    }
+
+    /// An update or a delete committed before the flush wins: the flush never writes the rows
+    /// of the attributes the object was created with.
+    #[tokio::test]
+    async fn test_flush_skips_objects_rewritten_or_deleted_since_create() -> DbResult<()> {
+        use cosmian_kms_interfaces::ObjectsStore;
+        let dir = TempDir::new()?;
+        let pool = SqlitePool::instantiate(&dir.path().join("race.db"), true, Some(1)).await?;
+
+        // updated before the flush
+        create_key_of_length(&pool, "updated", 256).await?;
+        let (object, mut attributes) = key_object()?;
+        attributes.cryptographic_length = Some(128);
+        pool.update_object("updated", &object, &attributes, None)
+            .await?;
+
+        // deleted before the flush
+        create_key_of_length(&pool, "deleted", 256).await?;
+        pool.delete("deleted").await?;
+
+        // deleted, then created again under the same UID with other attributes
+        create_key_of_length(&pool, "recreated", 256).await?;
+        pool.delete("recreated").await?;
+        create_key_of_length(&pool, "recreated", 128).await?;
+
+        let wide = locate_aes(&pool, Some(256)).await?;
+        crate::db_ensure!(wide.is_empty(), "stale create rows located: {wide:?}");
+        let narrow = locate_aes(&pool, Some(128)).await?;
+        let expected: HashSet<String> = ["updated", "recreated"].map(str::to_owned).into();
+        crate::db_ensure!(narrow == expected, "current rows not located: {narrow:?}");
+        crate::db_ensure!(
+            index_rows(&pool, "deleted").await? == 0,
+            "a deleted object was indexed"
+        );
+        Ok(())
+    }
+
+    /// A create whose caller is dropped while its write waits for the writer still commits,
+    /// and its index rows are still queued: Locate finds the object.
+    #[tokio::test]
+    async fn test_dropped_create_caller_still_indexes() -> DbResult<()> {
+        use cosmian_kms_interfaces::ObjectsStore;
+        let dir = TempDir::new()?;
+        let pool = SqlitePool::instantiate(&dir.path().join("drop.db"), true, Some(1)).await?;
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let writer = std::sync::Arc::clone(&pool.writer.0);
+        let holder = std::thread::spawn(move || {
+            let _guard = writer.lock();
+            locked_tx.send(()).ok();
+            release_rx.recv().ok();
+        });
+        locked_rx
+            .recv()
+            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+        let dropped = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            create_key_of_length(&pool, "dropped", 256),
+        )
+        .await;
+        crate::db_ensure!(dropped.is_err(), "the create did not wait for the writer");
+        release_tx.send(()).ok();
+        holder
+            .join()
+            .map_err(|_e| DbError::DatabaseError("writer holder panicked".to_owned()))?;
+        // the abandoned write commits on its own blocking task
+        for _ in 0..100 {
+            if pool.retrieve("dropped").await?.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let found = locate_aes(&pool, None).await?;
+        crate::db_ensure!(
+            found.contains("dropped"),
+            "an abandoned create was committed but not located: {found:?}"
+        );
+        Ok(())
+    }
+
+    /// A flush that fails keeps its rows queued and fails the Locate; the next flush writes
+    /// them.
+    #[tokio::test]
+    async fn test_failed_flush_requeues_rows() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let file = dir.path().join("requeue.db");
+        let pool = SqlitePool::instantiate(&file, true, Some(1)).await?;
+        rusqlite::Connection::open(&file)?.execute_batch(
+            "CREATE TRIGGER fail_index BEFORE INSERT ON object_attributes \
+             BEGIN SELECT RAISE(ABORT, 'index write refused'); END;",
+        )?;
+        let uid = create_key(&pool, None).await?;
+        crate::db_ensure!(
+            locate_aes(&pool, None).await.is_err(),
+            "Locate succeeded although its flush failed"
+        );
+        rusqlite::Connection::open(&file)?.execute_batch("DROP TRIGGER fail_index;")?;
+        // only rows queued again can index the object before a restart
+        let found = locate_aes(&pool, None).await?;
+        crate::db_ensure!(
+            found == HashSet::from([uid.clone()]),
+            "object '{uid}' not located after a retried flush: {found:?}"
+        );
+        Ok(())
+    }
+
+    /// Index rows still queued when the pool goes away are rebuilt by the next startup.
+    #[tokio::test]
+    async fn test_queued_index_rows_are_rebuilt_after_restart() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let file = dir.path().join("restart.db");
+        let uid = {
+            let pool = SqlitePool::instantiate(&file, true, Some(1)).await?;
+            create_key(&pool, None).await?
+        };
+        let pool = SqlitePool::instantiate(&file, false, Some(1)).await?;
+        let found = locate_aes(&pool, None).await?;
+        crate::db_ensure!(
+            found == HashSet::from([uid.clone()]),
+            "object '{uid}' not located after a restart: {found:?}"
+        );
+        Ok(())
+    }
+
+    /// Both keys of an `atomic` key-pair create are located.
+    #[tokio::test]
+    async fn test_atomic_creates_are_located() -> DbResult<()> {
+        use cosmian_kms_interfaces::{AtomicOperation, ObjectsStore, UserId};
+        let dir = TempDir::new()?;
+        let pool = SqlitePool::instantiate(&dir.path().join("pair.db"), true, Some(1)).await?;
+        let (object, attributes) = key_object()?;
+        let owner = UserId::from("owner");
+        let ops = ["first", "second"].map(|uid| {
+            AtomicOperation::Create((
+                uid.to_owned(),
+                owner.clone(),
+                object.clone(),
+                attributes.clone(),
+                HashSet::new(),
+            ))
+        });
+        pool.atomic(&owner, &ops).await?;
+        let found = locate_aes(&pool, None).await?;
+        let expected: HashSet<String> = ["first", "second"].map(str::to_owned).into();
+        crate::db_ensure!(found == expected, "atomic creates not located: {found:?}");
+        Ok(())
+    }
+
     /// A failing write inside a group commit rolls back alone, the statements it already ran
     /// included (an `atomic` creating a fresh object, then a duplicate UID); the other writes of
     /// its group are committed and indexed.
@@ -2925,13 +3315,14 @@ mod tests {
         holder
             .await
             .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+        pool.flush_index().await?;
 
         crate::db_ensure!(
             matches!(&failed, Err(e) if e.to_string().contains("already exist")),
             "duplicate UID not rejected: {failed:?}"
         );
         crate::db_ensure!(
-            pool.retrieve("partial").await?.is_none(),
+            pool.retrieve("partial").await?.is_none() && index_rows(&pool, "partial").await? == 0,
             "the failed write was partially committed"
         );
         for (uid, result) in uids.iter().zip(created) {

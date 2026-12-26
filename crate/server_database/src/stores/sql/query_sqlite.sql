@@ -144,6 +144,10 @@ CREATE TABLE IF NOT EXISTS cluster_nodes (
 -- name: select-object-version-for-update
 SELECT version FROM objects WHERE id = $1;
 
+-- The stored attributes a deferred attribute-index batch compares with (#1777).
+-- name: select-object-attributes-json
+SELECT attributes FROM objects WHERE id = $1;
+
 -- ── Attribute index: insertion-ordered keys ──
 -- `seq` (rowid alias, assigned in insertion order) is the third key of both indexes, so a new
 -- object appends to the last leaf of each (name, value) instead of a random leaf keyed by its

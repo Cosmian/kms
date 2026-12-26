@@ -1000,6 +1000,7 @@ Crate path: `crate/server_database`
 | `info` | `PostgreSQL lifecycle triggers up to date` | `src/stores/sql/pgsql.rs` | `elapsed` | The lifecycle triggers already match this release: startup skipped their re-creation. |
 | `info` | `PostgreSQL schema ensured` | `src/stores/sql/pgsql.rs` | `elapsed` | Total duration of the PostgreSQL schema check and startup reconcile. |
 | `info` | `PostgreSQL startup step done` | `src/stores/sql/pgsql.rs` | `step`, `elapsed` | Duration of one startup step whose cost grows with the data (orphan purges, state backfill, index creation): use it to see where a slow start goes. |
+| `warn` | `attribute index: deferred flush failed, retrying: {e}` | `src/stores/sql/sqlite.rs` | `e`: the SQLite error | The background batch writing the `object_attributes` rows of newly created objects failed; the rows stay queued and the next batch retries them. Locate calls fail while it keeps failing (disk full, database locked by another process). |
 
 ### `cosmian_kms_crypto`
 
