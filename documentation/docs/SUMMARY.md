@@ -157,6 +157,7 @@
       - [KMS Provider Plugin](integrations/kubernetes/kms-provider-plugin.md)
       - [Secrets Store CSI Driver](integrations/kubernetes/csi-provider.md)
       - [Kubernetes Operator](integrations/kubernetes/operator.md)
+      - [ServiceAccount Token Authentication](integrations/kubernetes/serviceaccount-tokens.md)
     - [Infrastructure as Code]()
       - [Terraform / OpenTofu Provider](integrations/terraform.md)
     - [Network appliances]()

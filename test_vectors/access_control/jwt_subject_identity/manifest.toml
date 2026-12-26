@@ -1,0 +1,65 @@
+name = "Access Control: JWT identified by its sub claim (--jwt-subject-auth)"
+description = """
+Issue #1817: with `jwt_subject_auth = true`, a Kubernetes projected ServiceAccount token (no `email`,
+`sub = system:serviceaccount:velo:svc`, `aud = cosmian-kms`) authenticates as its `sub`, so access
+rights are granted per workload. The owner authenticates with an email token, which keeps the email
+identity. A token with no `sub` is refused with HTTP 401.
+The test server is built with the `insecure` feature: token signatures are not checked, so the
+identity tokens below are unsigned.
+"""
+server_config = "test_configs/server/auth/jwt_subject.toml"
+
+# sub = system:serviceaccount:velo:svc, aud = ["cosmian-kms"], no email
+[identities.workload]
+access_token = "eyJhbGciOiJSUzI1NiIsImtpZCI6Ims4cy10ZXN0LWtleSJ9.eyJpc3MiOiJodHRwczovL2t1YmVybmV0ZXMuZGVmYXVsdC5zdmMuY2x1c3Rlci5sb2NhbCIsInN1YiI6InN5c3RlbTpzZXJ2aWNlYWNjb3VudDp2ZWxvOnN2YyIsImF1ZCI6WyJjb3NtaWFuLWttcyJdLCJpYXQiOjE3NjY0MDAwMDAsImV4cCI6NDEwMjQ0NDgwMCwia3ViZXJuZXRlcy5pbyI6eyJuYW1lc3BhY2UiOiJ2ZWxvIiwic2VydmljZWFjY291bnQiOnsibmFtZSI6InN2YyIsInVpZCI6IjAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMCJ9fX0.dW5zaWduZWQ6IGluc2VjdXJlIHRlc3QgYnVpbGQ"
+
+# Same token without `sub`
+[identities.nosub]
+access_token = "eyJhbGciOiJSUzI1NiIsImtpZCI6Ims4cy10ZXN0LWtleSJ9.eyJpc3MiOiJodHRwczovL2t1YmVybmV0ZXMuZGVmYXVsdC5zdmMuY2x1c3Rlci5sb2NhbCIsImF1ZCI6WyJjb3NtaWFuLWttcyJdLCJpYXQiOjE3NjY0MDAwMDAsImV4cCI6NDEwMjQ0NDgwMCwia3ViZXJuZXRlcy5pbyI6eyJuYW1lc3BhY2UiOiJ2ZWxvIiwic2VydmljZWFjY291bnQiOnsibmFtZSI6InN2YyIsInVpZCI6IjAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMCJ9fX0.dW5zaWduZWQ6IGluc2VjdXJlIHRlc3QgYnVpbGQ"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step2_workload_get_denied.json"
+identity = "workload"
+assert_success = false
+assert_error_reason = "Object_Not_Found"
+assert_error_contains = "not found"
+
+[[steps]]
+operation = "GrantAccess"
+request = "step3_grant_access.json"
+assert_success = true
+
+[[steps]]
+operation = "Get"
+request = "step4_workload_get.json"
+identity = "workload"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "SymmetricKey"
+
+[[steps]]
+operation = "RawHttp"
+request = "step5_no_sub_rejected.json"
+identity = "nosub"
+assert_success = false
+assert_http_status = 401
+
+[[steps]]
+operation = "Revoke"
+request = "owner_revoke_key.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step6_owner_destroy.json"
+assert_success = true

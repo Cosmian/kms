@@ -585,7 +585,7 @@ Crate path: `crate/server`
 | `trace` | `Extractable: {:?}` | `src/core/operations/attributes/add.rs` | - | - |
 | `trace` | `Set Attribute: Extractable: {:?}` | `src/core/operations/attributes/set.rs` | - | - |
 | `debug` | `[crl-refresh-cron] Skipping background CRL refresh on follower region` | `src/cron.rs` | - | - |
-| `warn` | `no email in JWT` | `src/middlewares/jwt/jwt_token_auth.rs` | - | Emitted when a validated JWT has no email claim and `--jwt-svid-auth` is not enabled or sub is not a valid SPIFFE ID |
+| `warn` | `no email in JWT` | `src/middlewares/jwt/jwt_token_auth.rs` | - | Emitted when a validated JWT has no email claim, `--jwt-subject-auth` is not enabled, and `--jwt-svid-auth` is not enabled or sub is not a valid SPIFFE ID |
 | `debug` | `JWT-SVID access granted to {sub}!` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub`: SPIFFE ID (URI) from JWT sub claim | Workload authenticated via SPIFFE JWT-SVID with full URI mapped to KMS UserId |
 | `debug` | `DeriveKey asymmetric operation completed successfully` | `src/core/operations/derive_key.rs` | - | Emitted after a non-FIPS X25519 ECDH `DeriveKey` request has validated both referenced keys, derived the shared secret, and persisted the resulting `SecretData` object. |
 | `warn` | `JWK serialization failed uid={uid}: {e}` | `src/routes/jwks.rs` | `uid`: unique identifier of the key object being published in the JWKS; `e`: the `serde_json` serialization error | Emitted when a typed `Jwk` fails to serialize to JSON; the affected key is skipped and omitted from the JWKS `keys` array rather than emitting an invalid `null` entry. |
@@ -891,6 +891,8 @@ Crate path: `crate/server`
 | `debug` | `CMS open: no certificate for the key: {e}` | `src/core/operations/cms.rs` | `e` | - |
 | `debug` | `CMS verify: invalid message: {e}` | `src/core/operations/cms.rs` | `e` | - |
 | `debug` | `original KACLS is this KACLS: unwrapping locally` | `src/routes/google_cse/operations.rs` | - | - |
+| `warn` | `JWT for subject {sub} rejected: missing or empty 'aud' claim` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub` = `sub` claim of the token | `--jwt-subject-auth`: the token carries no usable audience; mint it for the KMS audience (e.g. a projected ServiceAccount token with `audience: cosmian-kms`). |
+| `debug` | `JWT subject access granted to {sub}` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub` = `sub` claim of the token | - |
 | `debug` | `POST /cmc from {user}: {} byte request` | `src/routes/cmc/mod.rs` | `user` | - |
 | `trace` | `POST /v1/cms/envelope` | `src/routes/cms/mod.rs` | - | - |
 | `trace` | `POST /v1/cms/open` | `src/routes/cms/mod.rs` | - | - |

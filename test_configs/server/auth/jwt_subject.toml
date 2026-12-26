@@ -1,0 +1,30 @@
+# Auth test server — plain HTTP with JWT authentication and `jwt_subject_auth = true`:
+# tokens with no `email` claim (e.g. Kubernetes projected ServiceAccount tokens) are
+# identified by their `sub` claim.
+# Bound to port 12004 (the vector runner replaces it with a free port).
+# Loaded by the test-vector runner (`crate/test_kms_server/src/vector_runner.rs`) for
+# `test_vectors/access_control/jwt_subject_identity`.
+#
+# The JWKS URI is unreachable on purpose: the test server is built with the `insecure`
+# feature, which skips JWT signature validation; startup tolerates a failed JWKS fetch.
+
+default_username = "kms-default-user"
+
+[http]
+port = 12004
+hostname = "127.0.0.1"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "./sqlite-data-jwt-subject"
+clear_database = true
+
+[workspace]
+root_data_path = "/tmp/kms_test_jwt_subject"
+tmp_path = "/tmp"
+
+[idp_auth]
+jwt_auth_provider = [
+  "https://kubernetes.default.svc.cluster.local,http://127.0.0.1:1/openid/v1/jwks,cosmian-kms",
+]
+jwt_subject_auth = true
