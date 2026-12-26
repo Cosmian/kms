@@ -28,6 +28,7 @@ use crate::{
         console::Stdout,
         derive_key::DeriveKeyAction,
         elliptic_curves::EllipticCurveCommands,
+        events::EventsCommands,
         google::GoogleCommands,
         hash::HashAction,
         inventory::InventoryCommands,
@@ -101,6 +102,10 @@ pub enum KmsActions {
     #[command(subcommand)]
     /// Inspect and verify the tamper-evident KMS audit log.
     Audit(AuditCommands),
+
+    /// Manage key lifecycle event notifications (webhooks); Crypto Officers only.
+    #[clap(subcommand)]
+    Events(EventsCommands),
     #[command(subcommand)]
     AccessRights(AccessAction),
     #[command(subcommand)]
@@ -197,6 +202,7 @@ impl KmsActions {
                 action.process()?;
             }
             Self::AccessRights(action) => Box::pin(action.process(kms_rest_client)).await?,
+            Self::Events(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::Attributes(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::Aws(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::Azure(action) => Box::pin(action.process(kms_rest_client)).await?,

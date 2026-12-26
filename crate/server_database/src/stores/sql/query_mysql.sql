@@ -506,6 +506,82 @@ SELECT 1 FROM ui_session_revocations WHERE sid = ?;
 -- name: clean-table-ui_session_revocations
 DELETE FROM ui_session_revocations;
 
+-- Event notifications: webhook subscriptions and the events whose delivery failed.
+
+-- name: create-table-event_subscriptions
+CREATE TABLE IF NOT EXISTS event_subscriptions (
+    id         VARCHAR(64)  NOT NULL PRIMARY KEY,
+    owner      VARCHAR(255) NOT NULL,
+    definition TEXT         NOT NULL,
+    created_at BIGINT       NOT NULL
+);
+
+-- name: create-table-event_dead_letters
+CREATE TABLE IF NOT EXISTS event_dead_letters (
+    id              VARCHAR(64) NOT NULL PRIMARY KEY,
+    subscription_id VARCHAR(64) NOT NULL,
+    payload         TEXT        NOT NULL,
+    attempts        BIGINT      NOT NULL,
+    last_error      TEXT        NOT NULL,
+    failed_at       BIGINT      NOT NULL
+);
+
+-- name: insert-event-subscription
+INSERT INTO event_subscriptions (id, owner, definition, created_at) VALUES (?, ?, ?, ?);
+
+-- name: list-event-subscriptions
+SELECT id, owner, definition, created_at FROM event_subscriptions ORDER BY created_at, id;
+
+-- name: delete-event-subscription
+DELETE FROM event_subscriptions WHERE id = ?;
+
+-- name: delete-event-dead-letters-of-subscription
+DELETE FROM event_dead_letters WHERE subscription_id = ?;
+
+-- name: insert-event-dead-letter
+INSERT INTO event_dead_letters (id, subscription_id, payload, attempts, last_error, failed_at)
+    VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: purge-event-dead-letters
+DELETE FROM event_dead_letters WHERE failed_at < ?;
+
+-- name: list-event-dead-letters
+SELECT id, subscription_id, payload, attempts, last_error, failed_at
+    FROM event_dead_letters ORDER BY failed_at DESC, id LIMIT ?;
+
+-- name: delete-event-dead-letter
+DELETE FROM event_dead_letters WHERE id = ?;
+
+-- name: clean-table-event_subscriptions
+DELETE FROM event_subscriptions;
+
+-- name: clean-table-event_dead_letters
+DELETE FROM event_dead_letters;
+
+-- Rotation warnings already sent: one row per object, the last threshold (in days) warned.
+-- The claim is an INSERT IGNORE then an UPDATE restricted to a different threshold: both
+-- affected-row counts are the same with or without CLIENT_FOUND_ROWS.
+
+-- name: create-table-event_expiry_warnings
+CREATE TABLE IF NOT EXISTS event_expiry_warnings (
+    uid            VARCHAR(128) NOT NULL PRIMARY KEY,
+    threshold_days BIGINT       NOT NULL,
+    warned_at      BIGINT       NOT NULL
+);
+
+-- name: purge-event-expiry-warnings
+DELETE FROM event_expiry_warnings WHERE warned_at < ?;
+
+-- name: insert-event-expiry-warning
+INSERT IGNORE INTO event_expiry_warnings (uid, threshold_days, warned_at) VALUES (?, ?, ?);
+
+-- name: update-event-expiry-warning
+UPDATE event_expiry_warnings SET threshold_days = ?, warned_at = ?
+    WHERE uid = ? AND threshold_days <> ?;
+
+-- name: clean-table-event_expiry_warnings
+DELETE FROM event_expiry_warnings;
+
 -- name: health-check
 SELECT 1;
 

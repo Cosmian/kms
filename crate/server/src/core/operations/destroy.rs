@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use async_recursion::async_recursion;
+use cosmian_kms_access::events::EventType;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         SensitiveBytes,
@@ -142,7 +143,13 @@ pub(crate) async fn recursively_destroy_object(
                 )));
             }
             refuse_destroying_wrapping_key(kms, &uid).await?;
+            // Captured before the delete (a metadata read, no export): the object type and
+            // tags are unreadable afterwards.
+            let destroyed_event = kms
+                .capture_event(EventType::Destroyed, &uid, user, &[])
+                .await;
             kms.database.delete(&uid).await?;
+            kms.publish_prepared(destroyed_event);
             count += 1;
             info!(uid = uid, user = user.as_str(), "Destroyed object");
             continue;
@@ -218,6 +225,7 @@ pub(crate) async fn recursively_destroy_object(
 
         // perform the chain of destroy operations depending on the type of object
         count += 1;
+        let destroyed_event = kms.prepare_event(EventType::Destroyed, &owm, user).await;
 
         match object_type {
             ObjectType::SymmetricKey
@@ -351,6 +359,7 @@ pub(crate) async fn recursively_destroy_object(
             ))),
         }
 
+        kms.publish_prepared(destroyed_event);
         debug!(
             "Object type: {}, with unique identifier: {}, destroyed by user {}",
             owm.object().object_type(),

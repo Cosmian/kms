@@ -1,3 +1,4 @@
+use cosmian_kms_access::events::EventType;
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::{
     Activate, ActivateResponse, AddAttribute, AddAttributeResponse, Certify, CertifyResponse,
     Create, CreateKeyPair, CreateKeyPairResponse, CreateResponse, CreateSplitKey,
@@ -28,9 +29,12 @@ impl KMS {
     ) -> KResult<ActivateResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "activate");
 
-        Box::pin(operations::activate(self, request, user))
+        let response = Box::pin(operations::activate(self, request, user))
             .instrument(span)
-            .await
+            .await?;
+        self.publish_event(EventType::Activated, &response.unique_identifier, user, &[])
+            .await;
+        Ok(response)
     }
 
     /// This operation requests the server to add a new attribute instance to be associated with a
@@ -82,9 +86,12 @@ impl KMS {
     ) -> KResult<CertifyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "certify");
 
-        Box::pin(operations::certify(self, request, user))
+        let response = Box::pin(operations::certify(self, request, user))
             .instrument(span)
-            .await
+            .await?;
+        self.publish_event(EventType::Created, &response.unique_identifier, user, &[])
+            .await;
+        Ok(response)
     }
 
     /// This operation requests the server to generate a new symmetric key or
@@ -96,7 +103,10 @@ impl KMS {
     /// copy the Unique Identifier returned by this operation into the ID
     /// Placeholder variable.
     pub(crate) async fn create(&self, request: Create, user: &UserId) -> KResult<CreateResponse> {
-        Box::pin(operations::create(self, request, user)).await
+        let response = Box::pin(operations::create(self, request, user)).await?;
+        self.publish_event(EventType::Created, &response.unique_identifier, user, &[])
+            .await;
+        Ok(response)
     }
 
     /// Internal `Create` helper that atomically attaches server-owned system tags alongside
@@ -138,9 +148,16 @@ impl KMS {
     ) -> KResult<CreateKeyPairResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "create_key_pair");
 
-        Box::pin(operations::create_key_pair(self, request, user))
+        let response = Box::pin(operations::create_key_pair(self, request, user))
             .instrument(span)
-            .await
+            .await?;
+        for uid in [
+            &response.private_key_unique_identifier,
+            &response.public_key_unique_identifier,
+        ] {
+            self.publish_event(EventType::Created, uid, user, &[]).await;
+        }
+        Ok(response)
     }
 
     /// Internal `CreateKeyPair` helper that atomically attaches server-owned system tags to
@@ -171,7 +188,11 @@ impl KMS {
         request: CreateSplitKey,
         user: &UserId,
     ) -> KResult<CreateSplitKeyResponse> {
-        Box::pin(operations::create_split_key(self, request, user)).await
+        let response = Box::pin(operations::create_split_key(self, request, user)).await?;
+        for uid in &response.unique_identifier {
+            self.publish_event(EventType::Created, uid, user, &[]).await;
+        }
+        Ok(response)
     }
 
     /// This operation reconstructs a Managed Cryptographic Object from split-key shares.
@@ -241,9 +262,12 @@ impl KMS {
     ) -> KResult<DeriveKeyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "derive_key");
 
-        Box::pin(operations::derive_key(self, request, user))
+        let response = Box::pin(operations::derive_key(self, request, user))
             .instrument(span)
-            .await
+            .await?;
+        self.publish_event(EventType::Created, &response.unique_identifier, user, &[])
+            .await;
+        Ok(response)
     }
 
     /// This operation is used to indicate to the server that the key material
@@ -470,9 +494,12 @@ impl KMS {
         let span = tracing::span!(tracing::Level::ERROR, "import");
 
         // Box::pin :: see https://rust-lang.github.io/rust-clippy/master/index.html#large_futures
-        Box::pin(operations::import(self, request, user))
+        let response = Box::pin(operations::import(self, request, user))
             .instrument(span)
-            .await
+            .await?;
+        self.publish_event(EventType::Created, &response.unique_identifier, user, &[])
+            .await;
+        Ok(response)
     }
 
     /// This operation requests that the server search for one or more Managed
@@ -652,9 +679,12 @@ impl KMS {
     ) -> KResult<RegisterResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "register");
 
-        Box::pin(operations::register(self, request, user))
+        let response = Box::pin(operations::register(self, request, user))
             .instrument(span)
-            .await
+            .await?;
+        self.publish_event(EventType::Created, &response.unique_identifier, user, &[])
+            .await;
+        Ok(response)
     }
 
     // This request is used to generate a replacement key pair for an existing
@@ -689,9 +719,15 @@ impl KMS {
     ) -> KResult<ReKeyKeyPairResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "rekey_keypair");
 
-        Box::pin(operations::rekey_keypair(self, request, user))
+        let replaces = request
+            .private_key_unique_identifier
+            .as_ref()
+            .map(ToString::to_string);
+        let response = Box::pin(operations::rekey_keypair(self, request, user))
             .instrument(span)
-            .await
+            .await?;
+        Box::pin(self.publish_keypair_rotated(&response, replaces.as_deref(), user, &[])).await;
+        Ok(response)
     }
 
     /// This request is used to generate a replacement key for an existing symmetric key. It is analogous to the Create operation, except that attributes of the replacement key are copied from the existing key, with the exception of the attributes listed in Re-key Attribute Requirements.
@@ -706,9 +742,22 @@ impl KMS {
     pub(crate) async fn rekey(&self, request: ReKey, user: &UserId) -> KResult<ReKeyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "rekey");
 
-        Box::pin(operations::rekey(self, request, user))
+        let replaces = request.unique_identifier.clone();
+        let response = Box::pin(operations::rekey(self, request, user))
             .instrument(span)
-            .await
+            .await?;
+        let details: Vec<_> = replaces
+            .into_iter()
+            .map(|u| ("replaces", u.to_string()))
+            .collect();
+        self.publish_event(
+            EventType::Rotated,
+            &response.unique_identifier,
+            user,
+            &details,
+        )
+        .await;
+        Ok(response)
     }
 
     /// `ReCertify` — certificate rotation with a new UID.
@@ -723,9 +772,22 @@ impl KMS {
     ) -> KResult<ReCertifyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "recertify");
 
-        Box::pin(operations::recertify(self, request, user))
+        let replaces = request.unique_identifier.clone();
+        let response = Box::pin(operations::recertify(self, request, user))
             .instrument(span)
-            .await
+            .await?;
+        let details: Vec<_> = replaces
+            .into_iter()
+            .map(|u| ("replaces", u.to_string()))
+            .collect();
+        self.publish_event(
+            EventType::Rotated,
+            &response.unique_identifier,
+            user,
+            &details,
+        )
+        .await;
+        Ok(response)
     }
 
     /// This operation requests the server to modify a single attribute on an existing Managed Object.
@@ -821,8 +883,17 @@ impl KMS {
     pub(crate) async fn revoke(&self, request: Revoke, user: &UserId) -> KResult<RevokeResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "revoke");
 
-        Box::pin(operations::revoke_operation(self, request, user))
+        let reason = format!("{:?}", request.revocation_reason.revocation_reason_code);
+        let response = Box::pin(operations::revoke_operation(self, request, user))
             .instrument(span)
-            .await
+            .await?;
+        self.publish_event(
+            EventType::Revoked,
+            &response.unique_identifier,
+            user,
+            &[("reason_code", reason)],
+        )
+        .await;
+        Ok(response)
     }
 }

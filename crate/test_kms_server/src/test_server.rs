@@ -65,6 +65,8 @@ pub(crate) static ONCE_SERVER_WITH_CRYPTO_OFFICER_USERS: OnceCell<TestsContext> 
 /// `ONCE_SERVER_WITH_CRYPTO_OFFICER_USERS` but only register the owner.
 pub(crate) static ONCE_SERVER_WITH_MULTI_CRYPTO_OFFICER_USERS: OnceCell<TestsContext> =
     OnceCell::const_new();
+/// Dedicated cell for the key lifecycle event notification tests.
+pub(crate) static ONCE_SERVER_WITH_EVENTS: OnceCell<TestsContext> = OnceCell::const_new();
 /// Dedicated cell for ceremony-mode tests (`require_ceremony = true`).
 /// Loaded from `test_configs/server/rbac/crypto_officers.toml`.
 pub(crate) static ONCE_SERVER_CEREMONY: OnceCell<TestsContext> = OnceCell::const_new();
@@ -1107,6 +1109,22 @@ pub async fn start_default_test_kms_server_with_crypto_officer_users(
         test_config_path("rbac/crypto_officer_users.toml"),
         |config| config.roles.crypto_officer_users = Some(crypto_officer_users),
         "crypto officer users",
+    )
+    .await
+}
+
+/// Test server with the event notifications enabled (`owner.client@acme.com` is the only
+/// Crypto Officer). Webhooks must be HTTPS and public: nothing is ever delivered to them in
+/// the CLI tests, which only manage the subscriptions.
+///
+/// Configuration: `test_configs/server/rbac/events.toml`.
+pub async fn start_default_test_kms_server_with_events() -> &'static TestsContext {
+    trace!("Starting test server with event notifications");
+    start_singleton_from_toml(
+        &ONCE_SERVER_WITH_EVENTS,
+        test_config_path("rbac/events.toml"),
+        |_| {},
+        "events",
     )
     .await
 }

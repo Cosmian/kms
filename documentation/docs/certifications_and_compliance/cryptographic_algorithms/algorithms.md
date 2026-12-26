@@ -451,6 +451,11 @@ derived key: it stores and exports the wrapped blob. The models that offer it, a
 stores or enforces, are listed in [Algorithms supported by each HSM model](../../hsm_support/algorithm_support.md#key-derivation-and-distribution);
 the workflow is in [Deriving and distributing keys between HSMs](../../hsm_support/hsm_key_derivation_distribution.md).
 
+The webhook signing keys of [event notifications](../../configuration/event-notifications.md) are
+derived in software from the events signing secret with the NIST SP 800-108r1 KDF in counter mode,
+PRF HMAC-SHA256 (FIPS 198-1) through OpenSSL, one 256-bit key per webhook. This is internal to the
+server and is not a KMIP derivation method.
+
 ## Password-based key derivation
 
 The randomness of cryptographic keys is essential for the security of cryptographic applications.
@@ -561,6 +566,8 @@ NIST FIPS 202 (SHA-3 family):
 - NIST.SP.800-108r1-upd1, Key Derivation Using Pseudorandom Functions, *August 2022*
     - Counter-mode KDF with an AES-CMAC pseudorandom function: the `NIST800-108-C` derivation method
       run inside an HSM.
+    - Counter-mode KDF with an HMAC-SHA256 pseudorandom function: the webhook signing keys of event
+      notifications.
 
 - NIST.SP.800-38B, Recommendation for Block Cipher Modes of Operation: the CMAC Mode for
   Authentication

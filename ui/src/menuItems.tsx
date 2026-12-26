@@ -2,6 +2,7 @@ import {
     AmazonOutlined,
     ApartmentOutlined,
     AuditOutlined,
+    BellOutlined,
     CloudOutlined,
     CustomerServiceOutlined,
     DatabaseOutlined,
@@ -344,6 +345,11 @@ const baseMenu: MenuItem[] = [
             { key: "access-rights/obtained", label: "Obtained" },
             { key: "access-rights/crypto-officer", label: "Crypto Officer", feature: "crypto_officer" },
         ],
+    },
+    {
+        key: "events",
+        label: "Events",
+        icon: <BellOutlined />,
     },
     {
         key: "inventory",

@@ -2522,9 +2522,9 @@ async fn test_undo_refuses_ceremony_split_key() -> KResult<()> {
 #[tokio::test]
 async fn test_split_and_join_store_keys_wrapped_by_server_kek() -> KResult<()> {
     let alice = "alice@example.com";
-    let (kms, kek_id) = test_kms_with_kek(alice, || {
+    let (kms, kek_id) = Box::pin(test_kms_with_kek(alice, || {
         base_ceremony_conf(vec![alice.to_owned()], false, None)
-    })
+    }))
     .await?;
     let owner = UserId::from(alice);
 

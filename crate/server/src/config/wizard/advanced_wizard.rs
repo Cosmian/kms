@@ -25,9 +25,9 @@ use strum::{IntoEnumIterator, VariantArray as _};
 use super::PromptResultExt;
 use crate::{
     config::{
-        AzureEkmConfig, CmcConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId,
-        KvConfig, PkiMountConfig, ScepConfig, TlsConfig, TspConfig, UiConfig, VaultConfig,
-        VaultPkiConfig, WorkspaceConfig,
+        AzureEkmConfig, CmcConfig, EstConfig, EventsConfig, GoogleCseConfig, KmipPolicyConfig,
+        KmipPolicyId, KvConfig, PkiMountConfig, ScepConfig, TlsConfig, TspConfig, UiConfig,
+        VaultConfig, VaultPkiConfig, WorkspaceConfig,
     },
     core::operations::certify::template::CertTemplate,
     error::KmsError,
@@ -65,6 +65,7 @@ pub struct AdvancedConfig {
     pub azure_ekm_config: AzureEkmConfig,
     pub aws_xks_config: AwsXksConfig,
     pub kv_config: KvConfig,
+    pub events: EventsConfig,
     pub vault: VaultConfig,
     pub vault_pki: VaultPkiConfig,
     pub est: EstConfig,
@@ -318,6 +319,9 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     let tsp = configure_tsp(&theme)?;
     let (cmc, cmc_template) = configure_cmc(&theme)?;
 
+    // ── Key lifecycle events ──────────────────────────────────────────────────
+    let events = configure_events(&theme)?;
+
     // ── Vault-compatible API (transit + PKI mounts) ──────────────────────────
     let (vault, vault_pki) = configure_vault(&theme)?;
 
@@ -367,6 +371,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         azure_ekm_config,
         aws_xks_config,
         kv_config,
+        events,
         vault,
         vault_pki,
         est,
@@ -376,6 +381,40 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         templates,
         issuer_profiles,
         ui_config: ui,
+    })
+}
+
+fn configure_events(theme: &ColorfulTheme) -> KResult<EventsConfig> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Push key lifecycle events (CloudEvents) to HTTPS webhooks?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+
+    if !enabled {
+        return Ok(EventsConfig::default());
+    }
+
+    let secret: String = dialoguer::Password::with_theme(theme)
+        .with_prompt("Events signing secret: >=32 random bytes as hex, e.g. `openssl rand -hex 32`")
+        .interact()
+        .prompt_err()?;
+    let webhook: String = Input::with_theme(theme)
+        .with_prompt("Webhook URL receiving every event (blank: use `ckms events` subscriptions)")
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    let webhook = webhook.trim();
+
+    Ok(EventsConfig {
+        events_enable: true,
+        events_signing_secret: Some(secret.trim().to_owned()),
+        events_webhook_urls: if webhook.is_empty() {
+            Vec::new()
+        } else {
+            vec![webhook.to_owned()]
+        },
+        ..EventsConfig::default()
     })
 }
 

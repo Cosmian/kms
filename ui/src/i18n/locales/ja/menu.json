@@ -179,5 +179,6 @@
     "cc/keys/destroy": "破棄",
     "cc/encrypt": "暗号化",
     "cc/decrypt": "復号",
-    "cc/access-structure": "アクセス構造"
+    "cc/access-structure": "アクセス構造",
+    "events": "イベント"
 }

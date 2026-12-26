@@ -30,10 +30,10 @@ use crate::{
         database_tests::{
             atomic, block_cipher_mode_migration_after_json_deserialization, compare_and_swap_test,
             count_non_destroyed_keys_test, create_duplicate_uid_test, derivation_reservations_test,
-            find_all_uses_stored_tags_test, find_due_for_rotation_test, find_with_options_test,
-            gcm_invocations_orphan_purge_test, gcm_invocations_test, key_inventory_test,
-            lifecycle_state_contract_test, ui_session_revocation_test, update_if_version_test,
-            wrapping_key_link_test,
+            event_notifications_test, find_all_uses_stored_tags_test, find_due_for_rotation_test,
+            find_with_options_test, gcm_invocations_orphan_purge_test, gcm_invocations_test,
+            key_inventory_test, lifecycle_state_contract_test, ui_session_revocation_test,
+            update_if_version_test, wrapping_key_link_test,
         },
         list_uids_for_tags_test::list_uids_for_tags_test,
     },
@@ -152,6 +152,7 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     Box::pin(update_if_version_test(&get_redis_with_findex().await?)).await?;
     gcm_invocations_test(&get_redis_with_findex().await?).await?;
     ui_session_revocation_test(&get_redis_with_findex().await?).await?;
+    event_notifications_test(&get_redis_with_findex().await?).await?;
     gcm_invocations_orphan_purge_test(&get_redis_fixed_key(true).await?, || {
         get_redis_fixed_key(false)
     })
@@ -177,6 +178,8 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     .await?;
     crate::stores::redis::redis_with_findex::tests::test_db_redis_revoked_ceremony_record_is_tombstoned()
         .await?;
+    crate::stores::redis::redis_with_findex::tests::test_db_redis_event_values_are_sealed().await?;
+    crate::stores::redis::redis_with_findex::tests::test_db_redis_stale_expiry_warning_claimed_once().await?;
     redis_kdf_salt_tests::test_redis_fresh_db_uses_random_salt().await?;
     redis_kdf_salt_tests::test_redis_legacy_db_keeps_legacy_salt().await?;
     redis_kdf_salt_tests::test_redis_clear_keeps_salt().await?;
@@ -229,6 +232,7 @@ pub(crate) async fn test_db_sqlite() -> DbResult<()> {
     Box::pin(update_if_version_test(&get_sqlite(&db_file).await?)).await?;
     gcm_invocations_test(&get_sqlite(&db_file).await?).await?;
     ui_session_revocation_test(&get_sqlite(&db_file).await?).await?;
+    event_notifications_test(&get_sqlite(&db_file).await?).await?;
     gcm_invocations_orphan_purge_test(&get_sqlite(&db_file).await?, || {
         SqlitePool::instantiate(&db_file, false, None)
     })
@@ -318,6 +322,7 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     Box::pin(update_if_version_test(&get_pgsql().await?)).await?;
     gcm_invocations_test(&get_pgsql().await?).await?;
     ui_session_revocation_test(&get_pgsql().await?).await?;
+    event_notifications_test(&get_pgsql().await?).await?;
     lifecycle_state_contract_test(&get_pgsql().await?).await?;
     gcm_invocations_orphan_purge_test(&get_pgsql().await?, || async {
         PgPool::instantiate(
@@ -1205,7 +1210,10 @@ pub(crate) async fn test_db_pgedge_active_active() -> DbResult<()> {
             kmip_types::CryptographicAlgorithm, requests::create_symmetric_key_kmip_object,
         },
     };
-    use cosmian_kms_interfaces::{AtomicOperation, ObjectsStore, PermissionsStore, UserId};
+    use cosmian_kms_interfaces::{
+        AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, ObjectsStore, PermissionsStore,
+        UserId,
+    };
     use uuid::Uuid;
 
     log_init(option_env!("RUST_LOG"));
@@ -1846,6 +1854,73 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         }
     }
 
+    // S13: the event tables replicate: a subscription made in one region applies in the other,
+    // a dead letter is listed and deleted from either region, and a rotation warning claimed in
+    // one region is not sent again by the other once replicated. While partitioned, both regions
+    // can claim the same warning (the lag window); the identical rows then converge.
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let id = Uuid::new_v4().to_string();
+    let subscription = EventSubscriptionRow {
+        id: id.clone(),
+        owner: "alice".to_owned(),
+        definition: r#"{"url":"https://example.com/hook"}"#.to_owned(),
+        created_at: now,
+    };
+    pg1.insert_event_subscription(&subscription).await?;
+    let letter = EventDeadLetterRow {
+        id: id.clone(),
+        subscription_id: id.clone(),
+        event: r#"{"id":"1"}"#.to_owned(),
+        attempts: 1,
+        last_error: "HTTP 503".to_owned(),
+        failed_at: now,
+    };
+    pg2.insert_event_dead_letter(&letter, 0).await?;
+    if !pg1.claim_expiry_warning(&id, 30, now, 0).await? {
+        return Err(DbError::ServerError(
+            "S13 pg1: a fresh expiry warning was refused".to_owned(),
+        ));
+    }
+    sync_both(&pg1, &pg2).await?;
+    if !pg2
+        .list_event_subscriptions()
+        .await?
+        .contains(&subscription)
+    {
+        return Err(DbError::ServerError(
+            "S13: event_subscriptions was not replicated".to_owned(),
+        ));
+    }
+    if !pg1.delete_event_dead_letter(&id).await? {
+        return Err(DbError::ServerError(
+            "S13: event_dead_letters was not replicated".to_owned(),
+        ));
+    }
+    if pg2.claim_expiry_warning(&id, 30, now, 0).await? {
+        return Err(DbError::ServerError(
+            "S13: event_expiry_warnings was not replicated".to_owned(),
+        ));
+    }
+    set_replication(&pg1, &pg2, false).await?;
+    pg1.claim_expiry_warning(&id, 7, now, 0).await?;
+    pg2.claim_expiry_warning(&id, 7, now, 0).await?;
+    set_replication(&pg1, &pg2, true).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        if !pg
+            .list_event_dead_letters(i64::MAX)
+            .await?
+            .iter()
+            .all(|l| l.id != id)
+            || pg.claim_expiry_warning(&id, 7, now, 0).await?
+        {
+            return Err(DbError::ServerError(format!(
+                "S13 {name}: event tables did not converge"
+            )));
+        }
+    }
+    pg1.delete_event_subscription(&id).await?;
+
     // Grants: whole-row last-update-wins is the accepted contract; the nodes must agree and
     // the row is either gone or holds both operations.
     let uid = new_object(false).await?;
@@ -1907,6 +1982,7 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
     Box::pin(update_if_version_test(&get_mysql().await?)).await?;
     gcm_invocations_test(&get_mysql().await?).await?;
     ui_session_revocation_test(&get_mysql().await?).await?;
+    event_notifications_test(&get_mysql().await?).await?;
     lifecycle_state_contract_test(&get_mysql().await?).await?;
     gcm_invocations_orphan_purge_test(&get_mysql().await?, || async {
         MySqlPool::instantiate(
@@ -1966,7 +2042,10 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
             kmip_types::CryptographicAlgorithm, requests::create_symmetric_key_kmip_object,
         },
     };
-    use cosmian_kms_interfaces::{AtomicOperation, ObjectsStore, PermissionsStore, UserId};
+    use cosmian_kms_interfaces::{
+        AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, ObjectsStore, PermissionsStore,
+        UserId,
+    };
     use uuid::Uuid;
 
     use crate::core::MainDbParams;
@@ -2239,6 +2318,58 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
             "G11: a lower CRL Number must not replace the stored CRL".to_owned(),
         ));
     }
+
+    // G12: the event tables replicate synchronously: a subscription made on node 1 is listed on
+    // node 2, a dead letter written on node 2 is deleted from node 1, and a rotation warning is
+    // claimed by exactly one node, also when both claim it at once (certification).
+    let id = Uuid::new_v4().to_string();
+    let subscription = EventSubscriptionRow {
+        id: id.clone(),
+        owner: "alice".to_owned(),
+        definition: r#"{"url":"https://example.com/hook"}"#.to_owned(),
+        created_at: now,
+    };
+    my1.insert_event_subscription(&subscription).await?;
+    if !my2
+        .list_event_subscriptions()
+        .await?
+        .contains(&subscription)
+    {
+        return Err(DbError::ServerError(
+            "G12: event_subscriptions was not replicated".to_owned(),
+        ));
+    }
+    let letter = EventDeadLetterRow {
+        id: id.clone(),
+        subscription_id: id.clone(),
+        event: r#"{"id":"1"}"#.to_owned(),
+        attempts: 1,
+        last_error: "HTTP 503".to_owned(),
+        failed_at: now,
+    };
+    my2.insert_event_dead_letter(&letter, 0).await?;
+    if !my1.delete_event_dead_letter(&id).await? {
+        return Err(DbError::ServerError(
+            "G12: event_dead_letters was not replicated".to_owned(),
+        ));
+    }
+    if !my1.claim_expiry_warning(&id, 30, now, 0).await?
+        || my2.claim_expiry_warning(&id, 30, now, 0).await?
+    {
+        return Err(DbError::ServerError(
+            "G12: event_expiry_warnings was not replicated".to_owned(),
+        ));
+    }
+    let (r1, r2) = tokio::join!(
+        my1.claim_expiry_warning(&id, 7, now, 0),
+        my2.claim_expiry_warning(&id, 7, now, 0)
+    );
+    if !(r1? ^ r2?) {
+        return Err(DbError::ServerError(
+            "G12: a concurrent expiry warning was not claimed by exactly one node".to_owned(),
+        ));
+    }
+    my1.delete_event_subscription(&id).await?;
 
     // G9: scheduled jobs are mutually exclusive across the two Galera nodes.
     let params = |url: &str| MainDbParams::Mysql(url.parse().expect("valid Galera URL"), None);

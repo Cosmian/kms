@@ -162,6 +162,15 @@ impl HsmStore {
         self.hsm_admin.iter().any(|a| a == "*" || a == user)
     }
 
+    /// The state and attributes of a key read from its PKCS#11 attributes, without the key
+    /// material.
+    fn metadata_state(&self, meta: &KeyMetadata) -> (State, Attributes) {
+        let mut attrs = build_sensitive_stub_attributes(meta);
+        set_hsm_label(&mut attrs, &self.vendor_id, meta);
+        let (start, end) = meta.validity();
+        (state_from_validity(start, end, today_utc()), attrs)
+    }
+
     /// Returns the name to use as the owner of HSM objects.
     /// Picks the first non-wildcard admin, falling back to `"admin"`.
     fn owner_name(&self) -> &str {
@@ -555,15 +564,12 @@ impl ObjectsStore for HsmStore {
                     return Ok(None);
                 };
                 if meta.sensitive {
-                    let mut attrs = build_sensitive_stub_attributes(&meta);
-                    set_hsm_label(&mut attrs, &self.vendor_id, &meta);
-                    let object = build_sensitive_stub_object(&meta);
-                    let (start, end) = meta.validity();
+                    let (state, attrs) = self.metadata_state(&meta);
                     Ok(Some(ObjectWithMetadata::new(
                         uid.to_owned(),
-                        object,
+                        build_sensitive_stub_object(&meta),
                         self.owner_name().to_owned(),
-                        state_from_validity(start, end, today_utc()),
+                        state,
                         attrs,
                     )))
                 } else {
@@ -571,6 +577,17 @@ impl ObjectsStore for HsmStore {
                 }
             }
         }
+    }
+
+    /// Read from the PKCS#11 attributes only: the default implementation calls
+    /// [`Self::retrieve`], which exports the key material.
+    async fn retrieve_state(&self, uid: &str) -> InterfaceResult<Option<(State, Attributes)>> {
+        let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        Ok(self
+            .hsm
+            .get_key_metadata(slot_id, key_id.as_bytes())
+            .await?
+            .map(|meta| self.metadata_state(&meta)))
     }
 
     async fn retrieve_tags(&self, uid: &str) -> InterfaceResult<HashSet<String>> {
@@ -1774,8 +1791,8 @@ fn usage_mask_from_flags(key_type: &KeyType, flags: KeyUsageFlags) -> Cryptograp
 
 /// Build a metadata-only `Attributes` struct for a non-extractable (sensitive) HSM key.
 ///
-/// Used when `hsm.export()` fails with a sensitive-key error. The stub allows
-/// attribute-only KMIP operations (`ModifyAttribute`, `GetAttributes`) to succeed
+/// Used when `hsm.export()` fails with a sensitive-key error, and by `retrieve_state`. The
+/// stub allows attribute-only KMIP operations (`ModifyAttribute`, `GetAttributes`) to succeed
 /// without accessing the key material.
 /// See: <https://github.com/Cosmian/kms/issues/933>
 fn build_sensitive_stub_attributes(meta: &KeyMetadata) -> Attributes {
@@ -2625,7 +2642,7 @@ mod tests {
         kmip_objects::Object,
     };
     use cosmian_kmip::{
-        kmip_0::kmip_types::CryptographicUsageMask,
+        kmip_0::kmip_types::{CryptographicUsageMask, State},
         kmip_2_1::{
             extra::{VENDOR_ATTR_HSM_LABEL, tagging::SYSTEM_TAG_SYMMETRIC_KEY},
             kmip_attributes::Attributes,
@@ -3373,6 +3390,41 @@ mod tests {
             result,
             Err(InterfaceError::Default(ref msg)) if msg == "export failed"
         ));
+    }
+
+    /// `retrieve_state` must not export the key: the mock fails the test if `export` is called.
+    #[tokio::test]
+    async fn test_retrieve_state_reads_metadata_only() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_key_metadata().return_once(|_, _| {
+            Ok(Some(KeyMetadata {
+                rotation_schedule: None,
+                key_type: KeyType::AesKey,
+                key_length_in_bits: 256,
+                sensitive: false,
+                id: "key".to_owned(),
+                label: String::new(),
+                tags: HashSet::new(),
+                curve: None,
+                start_date: None,
+                end_date: None,
+                rotate_name: None,
+                rotate_generation: None,
+                usage: None,
+            }))
+        });
+        let store = HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm");
+        let (state, attributes) = store
+            .retrieve_state("hsm::1::key")
+            .await
+            .expect("metadata read")
+            .expect("key exists");
+        assert_eq!(state, State::Active);
+        assert_eq!(attributes.object_type, Some(ObjectType::SymmetricKey));
+        assert_eq!(
+            attributes.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::AES)
+        );
     }
 
     #[tokio::test]
