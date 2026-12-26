@@ -408,8 +408,8 @@ pub(crate) async fn kmip_json(req_http: HttpRequest, body: Bytes, kms: Data<KMS>
                 error!(target: "kmip", "Failed to process request: {error_message}");
                 error_response_ttlv_with_reason(major, minor, reason, &error_message)
             });
-    // KMIP Profiles 2.1 §5.5.1 JSON encoding, opt-in: clients up to 5.31 decode `/kmip` JSON
-    // responses with the server names; `/kmip/2_1` always keeps them
+    // KMIP Profiles 2.1 §5.5.1 JSON encoding, on by default; opt-out for clients up to 5.31 that
+    // decode `/kmip` JSON responses with the server names; `/kmip/2_1` always keeps them
     if spec_names {
         json.normalize_spec_names();
     }

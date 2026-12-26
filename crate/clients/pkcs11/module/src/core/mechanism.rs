@@ -24,10 +24,11 @@ use pkcs11_sys::{
     CK_GCM_PARAMS, CK_MECHANISM, CK_MECHANISM_TYPE, CK_RSA_PKCS_OAEP_PARAMS,
     CK_RSA_PKCS_PSS_PARAMS, CKG_MGF1_SHA1, CKG_MGF1_SHA224, CKG_MGF1_SHA256, CKG_MGF1_SHA384,
     CKG_MGF1_SHA512, CKM_AES_CBC, CKM_AES_CBC_PAD, CKM_AES_CMAC, CKM_AES_GCM, CKM_AES_GMAC,
-    CKM_AES_KEY_GEN, CKM_ECDSA, CKM_EDDSA, CKM_RSA_PKCS, CKM_RSA_PKCS_OAEP, CKM_RSA_PKCS_PSS,
-    CKM_SHA_1, CKM_SHA1_RSA_PKCS, CKM_SHA224, CKM_SHA256, CKM_SHA256_RSA_PKCS,
-    CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384, CKM_SHA384_RSA_PKCS, CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512,
-    CKM_SHA512_RSA_PKCS, CKM_SHA512_RSA_PKCS_PSS, CKZ_DATA_SPECIFIED,
+    CKM_AES_KEY_GEN, CKM_ECDSA, CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512, CKM_EDDSA,
+    CKM_RSA_PKCS, CKM_RSA_PKCS_OAEP, CKM_RSA_PKCS_PSS, CKM_SHA_1, CKM_SHA1_RSA_PKCS, CKM_SHA224,
+    CKM_SHA256, CKM_SHA256_RSA_PKCS, CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384, CKM_SHA384_RSA_PKCS,
+    CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512, CKM_SHA512_RSA_PKCS, CKM_SHA512_RSA_PKCS_PSS,
+    CKZ_DATA_SPECIFIED,
 };
 
 use crate::{
@@ -77,6 +78,9 @@ pub const SUPPORTED_SIGNATURE_MECHANISMS: &[CK_MECHANISM_TYPE] = &[
     CKM_SHA384_RSA_PKCS,
     CKM_SHA512_RSA_PKCS,
     CKM_ECDSA,
+    CKM_ECDSA_SHA256,
+    CKM_ECDSA_SHA384,
+    CKM_ECDSA_SHA512,
     CKM_EDDSA,
     CKM_RSA_PKCS_PSS,
     CKM_SHA256_RSA_PKCS_PSS,
@@ -115,6 +119,11 @@ pub enum Mechanism {
         iv: [u8; AES_GMAC_IV_SIZE],
     },
     Ecdsa,
+    /// `CKM_ECDSA_SHA{256,384,512}`: unlike [`Self::Ecdsa`], the input is the message and the
+    /// token hashes it. pkcs11-provider signs TLS handshakes with these (#1833).
+    EcdsaSha256,
+    EcdsaSha384,
+    EcdsaSha512,
     EdDsa,
     RsaPkcs,
     RsaPkcsSha1,
@@ -162,6 +171,9 @@ impl std::fmt::Debug for Mechanism {
                 .field("iv_len", &iv.len())
                 .finish(),
             Self::Ecdsa => f.write_str("Ecdsa"),
+            Self::EcdsaSha256 => f.write_str("EcdsaSha256"),
+            Self::EcdsaSha384 => f.write_str("EcdsaSha384"),
+            Self::EcdsaSha512 => f.write_str("EcdsaSha512"),
             Self::EdDsa => f.write_str("EdDsa"),
             Self::RsaPkcs => f.write_str("RsaPkcs"),
             Self::RsaPkcsSha1 => f.write_str("RsaPkcsSha1"),
@@ -360,6 +372,9 @@ pub unsafe fn parse_mechanism(mechanism: CK_MECHANISM) -> Result<Mechanism, Modu
             Ok(Mechanism::AesGmac { iv })
         }
         CKM_ECDSA => Ok(Mechanism::Ecdsa),
+        CKM_ECDSA_SHA256 => Ok(Mechanism::EcdsaSha256),
+        CKM_ECDSA_SHA384 => Ok(Mechanism::EcdsaSha384),
+        CKM_ECDSA_SHA512 => Ok(Mechanism::EcdsaSha512),
         CKM_EDDSA => Ok(Mechanism::EdDsa),
         CKM_RSA_PKCS => Ok(Mechanism::RsaPkcs),
         CKM_SHA1_RSA_PKCS => Ok(Mechanism::RsaPkcsSha1),
@@ -523,6 +538,9 @@ impl From<&Mechanism> for CK_MECHANISM_TYPE {
             Mechanism::AesCmac => CKM_AES_CMAC,
             Mechanism::AesGmac { .. } => CKM_AES_GMAC,
             Mechanism::Ecdsa => CKM_ECDSA,
+            Mechanism::EcdsaSha256 => CKM_ECDSA_SHA256,
+            Mechanism::EcdsaSha384 => CKM_ECDSA_SHA384,
+            Mechanism::EcdsaSha512 => CKM_ECDSA_SHA512,
             Mechanism::EdDsa => CKM_EDDSA,
             Mechanism::RsaPkcs => CKM_RSA_PKCS,
             Mechanism::RsaPkcsSha1 => CKM_SHA1_RSA_PKCS,
@@ -550,6 +568,15 @@ impl TryFrom<Mechanism> for SignatureAlgorithm {
     fn try_from(mechanism: Mechanism) -> ModuleResult<Self> {
         match mechanism {
             Mechanism::Ecdsa => Ok(Self::Ecdsa),
+            Mechanism::EcdsaSha256 => Ok(Self::EcdsaHashed {
+                digest: DigestType::Sha256,
+            }),
+            Mechanism::EcdsaSha384 => Ok(Self::EcdsaHashed {
+                digest: DigestType::Sha384,
+            }),
+            Mechanism::EcdsaSha512 => Ok(Self::EcdsaHashed {
+                digest: DigestType::Sha512,
+            }),
             Mechanism::EdDsa => Ok(Self::EdDsa),
             Mechanism::RsaPkcs => Ok(Self::RsaPkcs1v15Raw),
             Mechanism::RsaPkcsSha1 => Ok(Self::RsaPkcs1v15Sha1),
@@ -628,14 +655,17 @@ impl TryFrom<Mechanism> for KeyAlgorithm {
     reason = "Result-returning tests assert with assert!/assert_eq!"
 )]
 mod tests {
-    use pkcs11_sys::{CK_MECHANISM, CKM_AES_CMAC, CKM_AES_GMAC};
+    use pkcs11_sys::{
+        CK_MECHANISM, CKM_AES_CMAC, CKM_AES_GMAC, CKM_ECDSA_SHA1, CKM_ECDSA_SHA224,
+        CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512,
+    };
 
     use super::{
         AES_GCM_MAX_AAD_SIZE, AES_GCM_MAX_IV_SIZE, CK_GCM_PARAMS, CK_MECHANISM_TYPE,
         CK_RSA_PKCS_PSS_PARAMS, CKG_MGF1_SHA256, CKG_MGF1_SHA384, CKG_MGF1_SHA512, CKM_AES_GCM,
         CKM_RSA_PKCS_PSS, CKM_SHA_1, CKM_SHA256, CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384,
         CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512, CKM_SHA512_RSA_PKCS_PSS, DigestType, Mechanism,
-        ModuleError, ModuleResult, parse_mechanism,
+        ModuleError, ModuleResult, SignatureAlgorithm, parse_mechanism,
     };
 
     /// Build a `CK_GCM_PARAMS` for `CKM_AES_GCM` from the given raw `(iv, aad, tag_bits)`
@@ -913,6 +943,41 @@ mod tests {
                     } if *digest_algorithm == digest && *mask_generation_function == digest
                 ),
                 "{mechanism:#x}: {parsed:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// `CKM_ECDSA_SHA{256,384,512}` take no parameter and map to a hash-and-sign ECDSA with the
+    /// mechanism's hash; `CKM_ECDSA_SHA1`/`CKM_ECDSA_SHA224` are rejected.
+    #[test]
+    fn hash_and_sign_ecdsa_maps_the_mechanism_hash() -> ModuleResult<()> {
+        let mechanism = |mechanism| CK_MECHANISM {
+            mechanism,
+            pParameter: std::ptr::null_mut(),
+            ulParameterLen: 0,
+        };
+        for (ck_mechanism, digest) in [
+            (CKM_ECDSA_SHA256, DigestType::Sha256),
+            (CKM_ECDSA_SHA384, DigestType::Sha384),
+            (CKM_ECDSA_SHA512, DigestType::Sha512),
+        ] {
+            // SAFETY: a null `pParameter` with length 0 is valid for every mechanism.
+            let parsed = unsafe { parse_mechanism(mechanism(ck_mechanism)) }?;
+            assert_eq!(CK_MECHANISM_TYPE::from(&parsed), ck_mechanism);
+            let algorithm = SignatureAlgorithm::try_from(parsed)?;
+            assert!(
+                matches!(&algorithm, SignatureAlgorithm::EcdsaHashed { digest: d } if *d == digest),
+                "{ck_mechanism:#x}: {algorithm:?}"
+            );
+        }
+        for ck_mechanism in [CKM_ECDSA_SHA1, CKM_ECDSA_SHA224] {
+            // SAFETY: a null `pParameter` with length 0 is valid for every mechanism.
+            let error = unsafe { parse_mechanism(mechanism(ck_mechanism)) }
+                .expect_err("unsupported ECDSA hash must be rejected");
+            assert!(
+                matches!(error, ModuleError::MechanismInvalid(m) if m == ck_mechanism),
+                "{error:?}"
             );
         }
         Ok(())

@@ -102,7 +102,7 @@ aws_xks_enable = false
 opa_mode = "disabled"
 
 [kmip]
-json_spec_names = false
+json_spec_names = true
 
 [kmip.allowlists]
 

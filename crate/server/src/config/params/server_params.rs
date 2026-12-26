@@ -1911,8 +1911,8 @@ impl fmt::Debug for ServerParams {
             debug_struct.field("default_unwrap_types", unwrap_types);
         }
 
-        if self.kmip_policy.json_spec_names {
-            debug_struct.field("kmip_json_spec_names", &true);
+        if !self.kmip_policy.json_spec_names {
+            debug_struct.field("kmip_json_spec_names", &false);
         }
         debug_struct.field("kmip_policy_id", &self.kmip_policy.policy_id);
         if self.kmip_policy.policy_id.is_none() {

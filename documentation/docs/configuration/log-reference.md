@@ -540,7 +540,6 @@ Crate path: `crate/server`
 | `warn` | `` `force_default_username = true` combined with `privileged_users` is deprecated and will become an error in a future release. All requests run under the same identity, making Crypto Officer dual-control meaningless. Please migrate to `[roles] crypto_officer_users` and remove `force_default_username`. `` | `src/config/params/server_params.rs` | - | - |
 | `info` | `ceremony sealing key loaded from object store` | `src/core/kms/mod.rs` | - | - |
 | `warn` | `SigV4 failure: {sigv4_err}` | `src/routes/aws_xks/sigv4_middleware.rs` | `sigv4_err`: SigV4 validation error detail (signature mismatch, expired timestamp, bad credentials, etc.) | Authentication failure — check client SigV4 credentials, clock skew (±5 min), and signed headers. |
-| `info` | `` AWS XKS: granted usage on {migrated} pre-existing key(s) to the reserved service identity `{AWS_XKS_SERVICE_USER}` `` | `src/start_kms_server.rs` | `migrated`, `AWS_XKS_SERVICE_USER` | - |
 | `warn` | `[{idx}] CRL distribution point unreachable for '{:?}', skipping                          revocation check: {e}` | `src/core/operations/validate.rs` | `idx`, `e` | - |
 | `warn` | `CRL signature could not be verified against chain issuers;                          issuer: {crl_issuer:?}, path: {crl_path}.                          Continuing (trusted local delivery).` | `src/core/operations/validate.rs` | `crl_issuer`, `crl_path` | - |
 | `info` | `GET /certificates/{}/crl` | `src/routes/crl.rs` | - | - |
@@ -572,7 +571,6 @@ Crate path: `crate/server`
 | `info` | `POST /ocsp/ ({} bytes)` | `src/routes/ocsp/handler.rs` | - | - |
 | `debug` | `OCSP cache HIT` | `src/routes/ocsp/handler.rs` | - | - |
 | `debug` | `OCSP GET request path exceeds MAX_OCSP_GET_ENCODED_LEN` | `src/routes/ocsp/handler.rs` | - | - |
-| `warn` | `` AWS XKS: skipping migration for key `{uid}` because its owner could not be                      determined (object missing) `` | `src/start_kms_server.rs` | `uid` | - |
 | `error` | `AWS XKS: failed to spawn key access migration thread: {error}` | `src/start_kms_server.rs` | `error` | - |
 | `error` | `AWS XKS: failed to start key access migration runtime: {error}` | `src/start_kms_server.rs` | `error` | - |
 | `error` | `AWS XKS: pre-existing key access migration failed: {error}` | `src/start_kms_server.rs` | `error` | - |
@@ -911,6 +909,13 @@ Crate path: `crate/server`
 | `error` | `certify audit: the profile refusal event could not be queued` | `src/core/operations/certify/build_certificate.rs` | - | - |
 | `warn` | `` certify audit: `{user}` refused by the issuance profile `{}` of issuer {}: {reason} `` | `src/core/operations/certify/build_certificate.rs` | `user`, `reason` | - |
 | `info` | `CRL {crl_number} for issuer '{issuer_certificate_id}' not stored: the database holds a CRL with a CRL Number greater than or equal to it` | `src/core/operations/generate_crl.rs` | `crl_number`, `issuer_certificate_id` | - |
+| `warn` | `` AWS XKS create: could not stamp `{AWS_XKS_SYSTEM_TAG}` on {uid}: {err} `` | `src/routes/aws_xks/key_metadata.rs` | `AWS_XKS_SYSTEM_TAG`, `uid`, `err` | - |
+| `warn` | `` AWS XKS create: key {uid} already exists with a direct `{AWS_XKS_SERVICE_USER}` grant; stamping `{AWS_XKS_SYSTEM_TAG}` and preserving existing grants. `` | `src/routes/aws_xks/key_metadata.rs` | `uid`, `AWS_XKS_SERVICE_USER`, `AWS_XKS_SYSTEM_TAG` | - |
+| `warn` | `` AWS XKS: failed to backfill `{AWS_XKS_SYSTEM_TAG}` on key `{uid}`: {error} `` | `src/start_kms_server.rs` | `AWS_XKS_SYSTEM_TAG`, `uid`, `error` | - |
+| `warn` | `` AWS XKS: found {} object(s) with mutable legacy tag `{AWS_XKS_LEGACY_TAG}` and no direct `{AWS_XKS_SERVICE_USER}` grant ({}); no ACLs were changed automatically. Verify provenance and grant `{AWS_XKS_SERVICE_USER}` explicitly if any UID is a genuine legacy XKS key. `` | `src/start_kms_server.rs` | `AWS_XKS_LEGACY_TAG`, `AWS_XKS_SERVICE_USER` | - |
+| `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (grant check failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
+| `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (object lookup failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
+| `info` | `` AWS XKS: backfilled `{AWS_XKS_SYSTEM_TAG}` on {stamped} existing key(s) already granted to `{AWS_XKS_SERVICE_USER}` `` | `src/start_kms_server.rs` | `AWS_XKS_SYSTEM_TAG`, `stamped`, `AWS_XKS_SERVICE_USER` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1558,6 +1563,7 @@ Crate path: `crate/clients/pkcs11/module`
 | `debug` | `parse_mechanism: iv: {} bytes` | `src/core/mechanism.rs` | - | - |
 | `trace` | `Attribute::try_from: value: <{} bytes>` | `src/core/attribute.rs` | - | - |
 | `warn` | `private_key {}: CKA_EC_POINT unavailable: {e}` | `src/core/object.rs` | `e` | - |
+| `error` | `parse_mechanism: hashAlg {digest_algorithm:?} does not match the hash of mechanism {mechanism_type:#x} ({mechanism_digest:?})` | `src/core/mechanism.rs` | `digest_algorithm`, `mechanism_type`, `mechanism_digest` | - |
 
 ---
 

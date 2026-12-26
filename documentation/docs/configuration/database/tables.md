@@ -48,6 +48,7 @@ The central table. One row per KMIP object.
 | `wrapping_key_id` | `VARCHAR(128)` | The UID of the key that wraps this object. Self-reference to `objects.id`. |
 | `domain` | `VARCHAR(255) NOT NULL DEFAULT ''` | OPA authorization domain stamped from the creator's identity; empty for legacy or domainless objects. |
 | `version` | `BIGINT NOT NULL DEFAULT 0` (PG/MySQL) / `INTEGER NOT NULL DEFAULT 0` (SQLite) | Optimistic-lock counter, incremented on every write; key rotation commits only if the version it read is still current. |
+| `written_at` | `TIMESTAMPTZ` (PG only, nullable) | Time of the last local write of the row, set by the lifecycle derive trigger and replicated with the row. See **Replication (`written_at`)** below. |
 
 **Downgrade (OPA domain).** The additive column is ignored by older KMS versions and existing object data remains intact. However, older versions do not enforce OPA domain policies; disable OPA and verify that standard access rights provide the required authorization before downgrading.
 
@@ -63,6 +64,10 @@ The following secondary indexes are created on `objects`:
 | `idx_objects_type_state` | `ObjectType` attribute, `state` | PostgreSQL, SQLite |
 
 Indexes are created at server startup. On an existing large database, the first start after an upgrade takes proportionally longer, and PostgreSQL blocks writes to `objects` while each new index builds.
+
+**Replication (`written_at`).** PostgreSQL only; MySQL and SQLite do not have the column (Galera certifies writes instead of keeping the last one). In a cluster the instances share the row. Under Spock the column replicates with the row (whole-row last-update-wins). A replicated update is applied without last-update-wins when the local row was last written by replication from the same region, which a lifecycle re-derivation does to a newer local row; the derive trigger then keeps the local row when the incoming `written_at` is older, so an identifier written in two regions before replication settled converges. Only rows rewritten that way (a `written_at` later than the row's own commit timestamp) are compared, so a region whose clock steps back still replicates its updates. The comparison uses the regions' wall clocks (keep them synchronized) and write times rather than commit times: two writes closer than one transaction's duration can still keep different rows. Rows with a NULL `written_at` are not compared. Existing multi-region deployments must add the column on every node before upgrading any region (see [Multi-region active-active deployment](./multi_region.md#which-tables-are-replicated)).
+
+**Downgrade (`written_at`).** SAFE for single-node and cluster deployments: the previous release writes `objects` with explicit column lists and ignores the column. A previous release that reinstalls its own derive trigger stops maintaining `written_at`; rows it updates keep their previous value and rows it creates have none (NULL, not compared), so in a multi-region deployment the same-identifier case above can diverge again, as documented for the lifecycle triggers below. Upgrade every region before relying on convergence.
 
 **Downgrade (Usage Limits).** The current release consumes the KMIP `Usage Limits` budget of an object by decrementing `UsageLimitsCount` and never changes `UsageLimitsTotal`, the configured budget; both are stored in the `attributes` column and in the key block attributes. The remaining budget is the smaller of the Count and the Total, or the Total when the Count is absent. Releases before it ignore the Count and decrement and enforce the Total only. After an upgrade, objects written by such a release therefore keep their remaining budget, including those carrying a stale Count above their decremented Total. The downgrade verdict is DEGRADED:
 
@@ -326,7 +331,7 @@ PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived
 
 Applying a lifecycle event or a tombstone locally also advances `objects.version`: conditional writes using a snapshot from before that transition fail with a conflict.
 
-**Replication.** Both tables are insert-only and replicated. The apply triggers advance `objects.version` on local writes; in replication apply sessions the `_rederive` constraint triggers re-derive `objects.state` without changing the version. An object created with the same UID in two regions before either creation replicated converges on the later commit in every region (see [Multi-region active-active deployment](./multi_region.md#operating-notes)).
+**Replication.** Both tables are insert-only and replicated. The apply triggers advance `objects.version` on local writes; in replication apply sessions the `_rederive` constraint triggers re-derive `objects.state` without changing the version or `objects.written_at`, and rewrite the row only when the derived state changes or is Destroyed. An object created with the same UID in two regions before either creation replicated converges on the later commit in every region, and on the later write when either region writes it again before replication settles (see `objects.written_at` and [Multi-region active-active deployment](./multi_region.md#operating-notes)).
 
 **Downgrade.** DEGRADED. Release 5.29.0 predates the migration runner's newer-version check: it starts on this database. A binary with that check refuses startup only when the recorded database version exceeds its own version.
 

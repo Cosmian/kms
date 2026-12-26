@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:587c1c8a-52bb-4773-bc4d-8deff48fc112",
+  "serialNumber": "urn:uuid:fa4cd84b-e587-4c91-a828-dda0c1ed4abd",
   "metadata": {
-    "timestamp": "2026-12-24T01:37:32.382052+00:00",
+    "timestamp": "2026-12-26T01:15:07.964811+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,7 +24,7 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/zms4wchs4bdj0i76mkrpv5vpib47shma-cosmian-kms-server-5.31.0.drv",
+      "bom-ref": "/nix/store/wxvy70xdhsj836sd6mhdrk4wgsikv9yp-cosmian-kms-server-5.31.0.drv",
       "name": "cosmian-kms-server",
       "version": "5.31.0",
       "purl": "pkg:nix/cosmian-kms-server@5.31.0",
@@ -32,11 +32,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/72la4yp7ikdac322w25gmkrhsdc3scva-cosmian-kms-server-5.31.0"
+          "value": "/nix/store/d4fjbp51sw7dkkrc4idqq8swf2xc5883-cosmian-kms-server-5.31.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/zms4wchs4bdj0i76mkrpv5vpib47shma-cosmian-kms-server-5.31.0.drv"
+          "value": "/nix/store/wxvy70xdhsj836sd6mhdrk4wgsikv9yp-cosmian-kms-server-5.31.0.drv"
         }
       ]
     },
@@ -24101,17 +24101,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/knip@6.56.0",
+      "bom-ref": "pkg:npm/knip@6.56.2",
       "name": "knip",
-      "version": "6.56.0",
-      "purl": "pkg:npm/knip@6.56.0",
+      "version": "6.56.2",
+      "purl": "pkg:npm/knip@6.56.2",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:knip:knip:6.56.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:knip:knip:6.56.2:*:*:*:*:*:*:*",
       "group": "knip",
       "supplier": {
         "name": "knip"
@@ -24839,17 +24839,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/playwright@1.66.0",
+      "bom-ref": "pkg:npm/playwright@1.66.1",
       "name": "playwright",
-      "version": "1.66.0",
-      "purl": "pkg:npm/playwright@1.66.0",
+      "version": "1.66.1",
+      "purl": "pkg:npm/playwright@1.66.1",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:microsoft:playwright:1.66.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:microsoft:playwright:1.66.1:*:*:*:*:*:*:*",
       "group": "microsoft",
       "supplier": {
         "name": "microsoft"
@@ -24857,17 +24857,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/playwright-core@1.66.0",
+      "bom-ref": "pkg:npm/playwright-core@1.66.1",
       "name": "playwright-core",
-      "version": "1.66.0",
-      "purl": "pkg:npm/playwright-core@1.66.0",
+      "version": "1.66.1",
+      "purl": "pkg:npm/playwright-core@1.66.1",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:playwright-core:playwright-core:1.66.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:playwright-core:playwright-core:1.66.1:*:*:*:*:*:*:*",
       "group": "playwright-core",
       "supplier": {
         "name": "playwright-core"
@@ -26333,17 +26333,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/react-router@7.18.7",
+      "bom-ref": "pkg:npm/react-router@7.18.8",
       "name": "react-router",
-      "version": "7.18.7",
-      "purl": "pkg:npm/react-router@7.18.7",
+      "version": "7.18.8",
+      "purl": "pkg:npm/react-router@7.18.8",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:shopify:react-router:7.18.7:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:shopify:react-router:7.18.8:*:*:*:*:*:*:*",
       "group": "shopify",
       "supplier": {
         "name": "shopify"
@@ -26351,17 +26351,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "bom-ref": "pkg:npm/react-router@7.18.8(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
       "name": "react-router",
-      "version": "7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
-      "purl": "pkg:npm/react-router@7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "version": "7.18.8(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "purl": "pkg:npm/react-router@7.18.8(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:shopify:react-router:7.18.7__types_react_19.3.4__react-dom_19.3.1_react_19.3.1___react_19.3.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:shopify:react-router:7.18.8__types_react_19.3.4__react-dom_19.3.1_react_19.3.1___react_19.3.1:*:*:*:*:*:*:*",
       "group": "shopify",
       "supplier": {
         "name": "shopify"
@@ -26369,17 +26369,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/react-router-dom@7.18.7",
+      "bom-ref": "pkg:npm/react-router-dom@7.18.8",
       "name": "react-router-dom",
-      "version": "7.18.7",
-      "purl": "pkg:npm/react-router-dom@7.18.7",
+      "version": "7.18.8",
+      "purl": "pkg:npm/react-router-dom@7.18.8",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:react-router-dom:react-router-dom:7.18.7:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:react-router-dom:react-router-dom:7.18.8:*:*:*:*:*:*:*",
       "group": "react-router-dom",
       "supplier": {
         "name": "react-router-dom"
@@ -26387,17 +26387,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/react-router-dom@7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "bom-ref": "pkg:npm/react-router-dom@7.18.8(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
       "name": "react-router-dom",
-      "version": "7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
-      "purl": "pkg:npm/react-router-dom@7.18.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "version": "7.18.8(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "purl": "pkg:npm/react-router-dom@7.18.8(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:react-router-dom:react-router-dom:7.18.7__types_react_19.3.4__react-dom_19.3.1_react_19.3.1___react_19.3.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:react-router-dom:react-router-dom:7.18.8__types_react_19.3.4__react-dom_19.3.1_react_19.3.1___react_19.3.1:*:*:*:*:*:*:*",
       "group": "react-router-dom",
       "supplier": {
         "name": "react-router-dom"
@@ -26747,17 +26747,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/strip-json-comments@5.1.0",
+      "bom-ref": "pkg:npm/strip-json-comments@5.0.3",
       "name": "strip-json-comments",
-      "version": "5.1.0",
-      "purl": "pkg:npm/strip-json-comments@5.1.0",
+      "version": "5.0.3",
+      "purl": "pkg:npm/strip-json-comments@5.0.3",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:strip-json-comments:strip-json-comments:5.1.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:strip-json-comments:strip-json-comments:5.0.3:*:*:*:*:*:*:*",
       "group": "strip-json-comments",
       "supplier": {
         "name": "strip-json-comments"
@@ -27576,7 +27576,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/zms4wchs4bdj0i76mkrpv5vpib47shma-cosmian-kms-server-5.31.0.drv",
+      "ref": "/nix/store/wxvy70xdhsj836sd6mhdrk4wgsikv9yp-cosmian-kms-server-5.31.0.drv",
       "dependsOn": [
         "/nix/store/xrg3rjy1s95lpqz413vkihxvcyccam0q-openssl-3.6.5.drv"
       ]

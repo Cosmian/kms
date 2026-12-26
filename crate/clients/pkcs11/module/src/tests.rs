@@ -19,7 +19,8 @@ use pkcs11_sys::{
     CK_ULONG, CK_UNAVAILABLE_INFORMATION, CKA_CLASS, CKA_ID, CKA_KEY_TYPE, CKA_LABEL,
     CKA_SENSITIVE, CKA_VALUE, CKA_VALUE_LEN, CKF_MESSAGE_SIGN, CKF_SERIAL_SESSION, CKF_SIGN,
     CKF_VERIFY, CKG_GENERATE_RANDOM, CKG_MGF1_SHA256, CKG_NO_GENERATE, CKK_AES, CKM_AES_CBC_PAD,
-    CKM_AES_CMAC, CKM_AES_GCM, CKM_AES_GMAC, CKM_AES_KEY_GEN, CKM_DSA, CKM_ECDSA, CKM_EDDSA,
+    CKM_AES_CMAC, CKM_AES_GCM, CKM_AES_GMAC, CKM_AES_KEY_GEN, CKM_DSA, CKM_ECDSA, CKM_ECDSA_SHA1,
+    CKM_ECDSA_SHA224, CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512, CKM_EDDSA,
     CKM_RSA_PKCS_PSS, CKM_SHA1_RSA_PKCS_PSS, CKM_SHA224_RSA_PKCS_PSS, CKM_SHA256,
     CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384, CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512_RSA_PKCS_PSS,
     CKO_PRIVATE_KEY, CKO_PUBLIC_KEY, CKR_ARGUMENTS_BAD, CKR_ATTRIBUTE_SENSITIVE,
@@ -1859,6 +1860,35 @@ fn hash_and_sign_pss_mechanisms_are_advertised() {
         assert_eq!(flags, CKF_SIGN | CKF_VERIFY);
     }
     for mechanism in [CKM_SHA1_RSA_PKCS_PSS, CKM_SHA224_RSA_PKCS_PSS] {
+        let mut info = CK_MECHANISM_INFO::default();
+        // SAFETY: `info` is a valid, writable `CK_MECHANISM_INFO`.
+        assert_eq!(
+            unsafe { C_GetMechanismInfo(SLOT_ID, mechanism, &raw mut info) },
+            CKR_MECHANISM_INVALID
+        );
+    }
+    assert_eq!(C_Finalize(ptr::null_mut()), CKR_OK);
+}
+
+/// `CKM_ECDSA_SHA{256,384,512}` are listed with `CKF_SIGN | CKF_VERIFY` (pkcs11-provider signs
+/// TLS handshakes with them, #1833); `CKM_ECDSA_SHA1`/`CKM_ECDSA_SHA224` are not supported.
+#[test]
+#[serial]
+fn hash_and_sign_ecdsa_mechanisms_are_advertised() {
+    test_init();
+    assert_eq!(C_Initialize(ptr::null_mut()), CKR_OK);
+    for mechanism in [CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512] {
+        assert!(SUPPORTED_SIGNATURE_MECHANISMS.contains(&mechanism));
+        let mut info = CK_MECHANISM_INFO::default();
+        // SAFETY: `info` is a valid, writable `CK_MECHANISM_INFO`.
+        assert_eq!(
+            unsafe { C_GetMechanismInfo(SLOT_ID, mechanism, &raw mut info) },
+            CKR_OK
+        );
+        let flags = info.flags; // by value: `assert_eq!` would take a reference to a packed field
+        assert_eq!(flags, CKF_SIGN | CKF_VERIFY);
+    }
+    for mechanism in [CKM_ECDSA_SHA1, CKM_ECDSA_SHA224] {
         let mut info = CK_MECHANISM_INFO::default();
         // SAFETY: `info` is a valid, writable `CK_MECHANISM_INFO`.
         assert_eq!(
