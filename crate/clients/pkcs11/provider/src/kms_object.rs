@@ -1180,6 +1180,21 @@ fn signature_algorithm_to_kmip_params(
             };
             (Some(cp), None, Some(data.to_vec()))
         }
+        SignatureAlgorithm::EcdsaHashed { digest } => {
+            // CKM_ECDSA_SHA{256,384,512} take the message: the KMS hashes it.
+            let digital_signature_algorithm = match digest {
+                DigestType::Sha1 => DigitalSignatureAlgorithm::ECDSAWithSHA1,
+                DigestType::Sha224 => DigitalSignatureAlgorithm::ECDSAWithSHA224,
+                DigestType::Sha256 => DigitalSignatureAlgorithm::ECDSAWithSHA256,
+                DigestType::Sha384 => DigitalSignatureAlgorithm::ECDSAWithSHA384,
+                DigestType::Sha512 => DigitalSignatureAlgorithm::ECDSAWithSHA512,
+            };
+            let cp = CryptographicParameters {
+                digital_signature_algorithm: Some(digital_signature_algorithm),
+                ..Default::default()
+            };
+            (Some(cp), Some(data.to_vec()), None)
+        }
         SignatureAlgorithm::EdDsa => {
             // CKM_EDDSA: raw message, Ed25519/Ed448 handles hashing internally
             (None, Some(data.to_vec()), None)
@@ -1349,7 +1364,10 @@ pub(crate) async fn kms_sign_async(
 
     // ECDSA signatures from the KMS are DER-encoded, but PKCS#11 expects raw r||s format.
     // Convert DER to raw for EC keys.
-    if matches!(algorithm, SignatureAlgorithm::Ecdsa) {
+    if matches!(
+        algorithm,
+        SignatureAlgorithm::Ecdsa | SignatureAlgorithm::EcdsaHashed { .. }
+    ) {
         let curve_byte_size = match key_algorithm {
             KeyAlgorithm::EccP256 | KeyAlgorithm::Secp256k1 => 32,
             KeyAlgorithm::EccP384 => 48,
@@ -1409,7 +1427,10 @@ pub(crate) async fn kms_verify_async(
         signature_algorithm_to_kmip_params(algorithm, data)?;
 
     // For ECDSA, convert raw r||s format to DER before sending to KMS
-    let signature_data = if matches!(algorithm, SignatureAlgorithm::Ecdsa) {
+    let signature_data = if matches!(
+        algorithm,
+        SignatureAlgorithm::Ecdsa | SignatureAlgorithm::EcdsaHashed { .. }
+    ) {
         match key_algorithm {
             KeyAlgorithm::EccP256 | KeyAlgorithm::Secp256k1 => ecdsa_raw_to_der(signature, 32)?,
             KeyAlgorithm::EccP384 => ecdsa_raw_to_der(signature, 48)?,
@@ -1619,6 +1640,40 @@ pub(crate) fn key_algorithm_from_attributes(attributes: &Attributes) -> Pkcs11Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hash-and-sign ECDSA sends the message as `data` with the mechanism's hash; bare ECDSA
+    /// keeps sending a digest.
+    #[test]
+    fn ecdsa_hashed_sends_the_message_and_bare_ecdsa_the_digest() {
+        let input = b"message or digest";
+        for (digest, expected) in [
+            (
+                DigestType::Sha256,
+                DigitalSignatureAlgorithm::ECDSAWithSHA256,
+            ),
+            (
+                DigestType::Sha384,
+                DigitalSignatureAlgorithm::ECDSAWithSHA384,
+            ),
+            (
+                DigestType::Sha512,
+                DigitalSignatureAlgorithm::ECDSAWithSHA512,
+            ),
+        ] {
+            let (cp, data, digested_data) = signature_algorithm_to_kmip_params(
+                &SignatureAlgorithm::EcdsaHashed { digest },
+                input,
+            )
+            .unwrap();
+            assert_eq!(data.as_deref(), Some(&input[..]));
+            assert_eq!(digested_data, None);
+            assert_eq!(cp.unwrap().digital_signature_algorithm, Some(expected));
+        }
+        let (_, data, digested_data) =
+            signature_algorithm_to_kmip_params(&SignatureAlgorithm::Ecdsa, input).unwrap();
+        assert_eq!(data, None);
+        assert_eq!(digested_data.as_deref(), Some(&input[..]));
+    }
 
     /// Hash-and-sign PSS sends the message as `data`; bare PSS keeps sending a digest.
     #[test]

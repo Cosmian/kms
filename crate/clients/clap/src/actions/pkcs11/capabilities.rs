@@ -1852,32 +1852,37 @@ fn run_rsa_checks(
     }
 }
 
-/// `CKM_ECDSA` sign/verify over every provisioned EC key pair (P-256, P-384,
-/// P-521, and — in a `non-fips` build — secp256k1).
+/// `CKM_ECDSA` and `CKM_ECDSA_SHA{256,384,512}` sign/verify over every provisioned
+/// EC key pair (P-256, P-384, P-521, and — in a `non-fips` build — secp256k1).
 fn run_ecdsa_checks(
     func_list: &CK_FUNCTION_LIST,
     slot_id: CK_SLOT_ID,
     handles: &[(&'static str, (CK_OBJECT_HANDLE, CK_OBJECT_HANDLE))],
     results: &mut Vec<CheckResult>,
 ) {
+    // CKM_ECDSA expects a pre-computed digest; CKM_ECDSA_SHA* hash the message themselves.
+    let digest = [0x24_u8; 32];
+    let message = b"cosmian pkcs11 capabilities ECDSA hash-and-sign test data";
+    let mechanisms: [(&'static str, CK_MECHANISM_TYPE, &[u8]); 4] = [
+        ("CKM_ECDSA", CKM_ECDSA, &digest),
+        ("CKM_ECDSA_SHA256", CKM_ECDSA_SHA256, message),
+        ("CKM_ECDSA_SHA384", CKM_ECDSA_SHA384, message),
+        ("CKM_ECDSA_SHA512", CKM_ECDSA_SHA512, message),
+    ];
     if handles.is_empty() {
-        results.push(CheckResult {
-            name: "CKM_ECDSA",
-            detail: "sign/verify".to_owned(),
-            outcome: Outcome::Fail(
-                "no KMS-provisioned EC key pair was found on the PKCS#11 slot".to_owned(),
-            ),
-        });
+        for (name, _, _) in mechanisms {
+            results.push(CheckResult {
+                name,
+                detail: "sign/verify".to_owned(),
+                outcome: Outcome::Fail(
+                    "no KMS-provisioned EC key pair was found on the PKCS#11 slot".to_owned(),
+                ),
+            });
+        }
         return;
     }
 
-    // CKM_ECDSA expects a pre-computed digest, not the raw message.
-    let digest = [0x24_u8; 32];
     for (label, (sk, pk)) in handles {
-        let outcome = match sign_verify(func_list, slot_id, *sk, *pk, CKM_ECDSA, None, &digest) {
-            Ok(()) => Outcome::Pass,
-            Err(e) => Outcome::Fail(e),
-        };
         let suffix = match *label {
             "P-256" => "sign/verify (P-256)",
             "P-384" => "sign/verify (P-384)",
@@ -1888,11 +1893,18 @@ fn run_ecdsa_checks(
             // a generic label rather than panicking on unexpected input.
             _ => "sign/verify",
         };
-        results.push(CheckResult {
-            name: "CKM_ECDSA",
-            detail: suffix.to_owned(),
-            outcome,
-        });
+        for (name, ck_mechanism, data) in mechanisms {
+            let outcome = match sign_verify(func_list, slot_id, *sk, *pk, ck_mechanism, None, data)
+            {
+                Ok(()) => Outcome::Pass,
+                Err(e) => Outcome::Fail(e),
+            };
+            results.push(CheckResult {
+                name,
+                detail: suffix.to_owned(),
+                outcome,
+            });
+        }
     }
 }
 

@@ -1093,6 +1093,73 @@ fn test_rsa_pss_hash_and_sign() -> Pkcs11Result<()> {
     Ok(())
 }
 
+/// `CKM_ECDSA_SHA{256,384,512}` (#1833): the KMS hashes the message and signs; the raw `r || s`
+/// signature verifies with the same mechanism and with bare `CKM_ECDSA` over the digest, and a
+/// tampered signature or another message is rejected.
+#[test]
+#[serial]
+fn test_ecdsa_hash_and_sign() -> Pkcs11Result<()> {
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (owner_client_conf, p256, p384) = rt.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        let client = ctx.get_owner_client();
+        let p256 = create_ec_ssh_keypair(&client, RecommendedCurve::P256).await;
+        let p384 = create_ec_ssh_keypair(&client, RecommendedCurve::P384).await;
+        (ctx.owner_client_config.clone(), p256, p384)
+    });
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?)?;
+    let message = b"TLS 1.3 CertificateVerify content";
+
+    for ((sk_id, pk_id), key_algorithm, signature_len) in [
+        (&p256, KeyAlgorithm::EccP256, 64),
+        (&p384, KeyAlgorithm::EccP384, 96),
+    ] {
+        for (digest, md) in [
+            (DigestType::Sha256, MessageDigest::sha256()),
+            (DigestType::Sha384, MessageDigest::sha384()),
+            (DigestType::Sha512, MessageDigest::sha512()),
+        ] {
+            let algorithm = SignatureAlgorithm::EcdsaHashed { digest };
+            let signature = backend.remote_sign(sk_id, &algorithm, message, key_algorithm)?;
+            assert_eq!(signature.len(), signature_len, "raw r || s length");
+            backend.remote_verify(pk_id, &algorithm, message, &signature, key_algorithm)?;
+
+            let message_digest = openssl::hash::hash(md, message)
+                .map_err(|e| Pkcs11Error::Default(e.to_string()))?;
+            backend.remote_verify(
+                pk_id,
+                &SignatureAlgorithm::Ecdsa,
+                &message_digest,
+                &signature,
+                key_algorithm,
+            )?;
+
+            let mut tampered = signature.clone();
+            if let Some(last_byte) = tampered.last_mut() {
+                *last_byte ^= 0xFF;
+            }
+            for (data, signature) in [
+                (&message[..], &tampered[..]),
+                (b"another message", &signature[..]),
+            ] {
+                let error = backend
+                    .remote_verify(pk_id, &algorithm, data, signature, key_algorithm)
+                    .expect_err("invalid signature must be rejected");
+                assert!(matches!(error, ModuleError::SignatureInvalid), "{error:?}");
+            }
+        }
+    }
+
+    // edge: an empty message is hashed and signed like any other
+    let algorithm = SignatureAlgorithm::EcdsaHashed {
+        digest: DigestType::Sha256,
+    };
+    let signature = backend.remote_sign(&p256.0, &algorithm, b"", KeyAlgorithm::EccP256)?;
+    backend.remote_verify(&p256.1, &algorithm, b"", &signature, KeyAlgorithm::EccP256)?;
+    Ok(())
+}
+
 /// Test that a remote ECDSA P-256 signature can be produced for an
 /// `ssh-auth`-tagged EC P-256 private key stored in the KMS.
 /// The data passed is a pre-computed 32-byte SHA-256 digest, matching
