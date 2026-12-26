@@ -158,7 +158,7 @@ replays the steps sequentially.
 | KMIP Operations | `discover_versions` | Queries supported KMIP protocol versions from the server | 1 |
 | KMIP Operations | `get_attribute_list` | Creates a key and retrieves the list of its attribute names | 4 |
 | KMIP Operations | `get_attributes` | Creates a symmetric key, retrieves its attributes, then cleans up | 4 |
-| KMIP Operations | `get_attributes_certificate_json_endpoints` | The JSON endpoints /kmip/2_1 and /kmip leave out the X.509 Certificate Issuer and Subject Structures. | 3 |
+| KMIP Operations | `get_attributes_certificate_json_endpoints` | /kmip/2_1 leaves out the X.509 Certificate Issuer and Subject Structures; /kmip returns them unless json_spec_names = false. | 3 |
 | KMIP Operations | `get_attributes_certificate_server_set` | Get Attributes of a registered certificate and opaque object returns the server-set metadata. | 4 |
 | KMIP Operations | `get_deactivated_key` | KMIP 2.1 §6.1.19: Get does not forbid a Deactivated object (§4.57 only forbids applying protection with it). An active AES key revoked with reason Unspecified (Deactivated) is still returned by Get, with its key material and its current State. | 4 |
 | KMIP Operations | `get_x509_public_key` | Non-regression for #1702: Get of a public key with Key Format Type X509 returns the SubjectPublicKeyInfo DER instead of failing. | 4 |
@@ -168,6 +168,8 @@ replays the steps sequentially.
 | KMIP Operations | `hash_sha3_384` | Computes a SHA3_384 hash of data | 1 |
 | KMIP Operations | `hash_sha3_512` | Computes a SHA3_512 hash of data | 1 |
 | KMIP Operations | `hash_sha512` | Computes a SHA512 hash of data | 1 |
+| KMIP Operations | `hash_sha512_224` | Computes the SHA-512/224 hash of "abc" and checks the FIPS 180-4 known answer (#1851) | 1 |
+| KMIP Operations | `hash_sha512_256` | Computes the SHA-512/256 hash of "abc" and checks the FIPS 180-4 known answer (#1851) | 1 |
 | KMIP Operations | `import_key` | Imports an AES-256 key with explicit UID, gets it, revokes, and destroys | 4 |
 | KMIP Operations | `interval_wire_types` | Protection Period, Rotate Interval and Rotate Offset are KMIP Intervals (KMIP 2.1 §4.43, | 6 |
 | KMIP Operations | `join_split_key_ceremony_uid_taken` | Regression for issue #1785. A Crypto Officer stamps a key with the ceremony attribute and | 16 |
@@ -185,6 +187,7 @@ replays the steps sequentially.
 | KMIP Operations | `mac_hmac_sha512` | Creates an HMACSHA512 HMAC key, computes a MAC over data | 2 |
 | KMIP Operations | `nist_key_type_creation_only` | KMIP 2.1 §4.34: NIST Key Type is set by the client at Create or Register; Add Attribute and Set Attribute return Read_Only_Attribute with a read-only (not server-managed) message (#1686) | 4 |
 | KMIP Operations | `opaque_data` | Imports opaque data, retrieves it, then destroys | 4 |
+| KMIP Operations | `opaque_register_last_change_date` | KMIP 2.1 §4.29: the Last Change Date SHALL always have a value and is implicitly set by Register. An Opaque Object has no Key Block, so Register sets it on the request attributes (#1851). | 3 |
 | KMIP Operations | `process_window_encrypt_expired_fails` | Creates an Active symmetric key, then sets its ProtectStopDate to a date in the past via SetAttribute.  An Encrypt attempt must be rejected with Wrong_Key_Lifecycle_State even though the key state is still Active. | 5 |
 | KMIP Operations | `process_window_encrypt_not_yet_active_fails` | Creates an Active symmetric key, then sets its ProcessStartDate to a date far in the future via SetAttribute.  An Encrypt attempt must be rejected with Wrong_Key_Lifecycle_State even though the key state is still Active. | 5 |
 | KMIP Operations | `query` | Queries server information, supported operations, and supported object types | 1 |

@@ -18,6 +18,12 @@ Rust clients up to 5.31 (including the PKCS#11 provider) post JSON to `/kmip` an
 `[kmip] json_spec_names = false` (`--kmip-json-spec-names false`, `KMS_KMIP_JSON_SPEC_NAMES=false`) to restore the server
 names. `/kmip/2_1` responses always keep the server names (`PKCS12FriendlyName`, `PKCS1v15`, `SHA256`, `CURVEED25519`). Both
 endpoints accept either form in requests. From 5.32, the Rust client sends its message batches to `/kmip/2_1`.
+With the normalized names, `/kmip` responses also carry the X.509 Certificate Issuer and X.509 Certificate Subject
+Structures (KMIP 2.1 §4.62, §4.63) as `X_509CertificateIssuer` and `X_509CertificateSubject`. `/kmip/2_1` responses, and
+`/kmip` responses with `json_spec_names = false`, leave them out: clients up to 5.31 decode these tags as Text Strings.
+Requests may also write mask Integers (Cryptographic Usage Mask, Storage Status Mask, Protection Storage Mask) as
+`|`-separated mask components, such as `"Encrypt|Decrypt"` or `"CertificateSign|0x0000000C"` (KMIP Profiles 2.1
+§5.5.1.6.4).
 
 !!!info  "Easily building JSON TTLV messages"
 

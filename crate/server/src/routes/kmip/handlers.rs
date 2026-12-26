@@ -293,9 +293,10 @@ pub(crate) async fn kmip_2_1_json(
 }
 
 /// Remove the KMIP 2.1 §4.62 / §4.63 X.509 Certificate Issuer/Subject Structures from a JSON
-/// response (`/kmip/2_1` and `/kmip`): `ckms`, the Web UI, the PKCS#11 provider and other 5.31 or
-/// earlier clients decode that tag as the historical Text String and would fail on the whole
-/// response. Only binary TTLV keeps them.
+/// response of `/kmip/2_1`, and of `/kmip` when `[kmip] json_spec_names = false`: `ckms`, the Web
+/// UI, the PKCS#11 provider and other 5.31 or earlier clients decode that tag as the historical
+/// Text String and would fail on the whole response. With spec names, `/kmip` targets KMIP
+/// Profiles clients and keeps them, like binary TTLV.
 fn strip_x509_name_structures(ttlv: &mut TTLV) {
     if let TTLValue::Structure(children) = &mut ttlv.value {
         children.retain(|child| {
@@ -474,7 +475,9 @@ async fn kmip_json_inner(
         .instrument(span)
         .await
         .map_err(|error| (error, (major, minor)))?;
-    strip_x509_name_structures(&mut response_ttlv);
+    if !kms.params.kmip_policy.json_spec_names {
+        strip_x509_name_structures(&mut response_ttlv);
+    }
 
     inject_response_uid(&req_http, &response_ttlv, &op_name);
 

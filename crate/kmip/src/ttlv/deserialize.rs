@@ -13,7 +13,10 @@ use tracing::instrument;
 use super::{TTLV, kmip_big_int::KmipBigInt};
 use crate::{
     kmip_1_4, kmip_2_1,
-    ttlv::{KmipEnumerationVariant, TTLValue},
+    ttlv::{
+        KmipEnumerationVariant, TTLValue,
+        mask_components::{MaskKind, parse_mask_components},
+    },
 };
 
 /// Hex string decoded directly into bytes, without an intermediate `String`.
@@ -113,9 +116,12 @@ impl<'de> Deserialize<'de> for TTLV {
                             if value.is_some() {
                                 return Err(de::Error::duplicate_field("value"));
                             }
+                            // An Integer may be a mask string, decoded once the tag is known
                             value = Some(match typ.as_deref() {
-                                Some(t) => Pending::Decoded(map.next_value_seed(TypedValue(t))?),
-                                None => map.next_value::<Pending>()?,
+                                Some(t) if t != "Integer" => {
+                                    Pending::Decoded(map.next_value_seed(TypedValue(t))?)
+                                }
+                                _ => map.next_value::<Pending>()?,
                             });
                         }
                     }
@@ -132,6 +138,15 @@ impl<'de> Deserialize<'de> for TTLV {
                             )));
                         }
                     },
+                    Pending::Scalar(Value::String(s))
+                        if typ.as_deref() == Some("Integer")
+                            && MaskKind::from_tag(&tag).is_some() =>
+                    {
+                        TTLValue::Integer(
+                            parse_mask_components(&s, MaskKind::from_tag(&tag), |c| c == '|')
+                                .map_err(de::Error::custom)?,
+                        )
+                    }
                     Pending::Scalar(v) => TypedValue(typ.as_deref().unwrap_or("Structure"))
                         .deserialize(v)
                         .map_err(de::Error::custom)?,

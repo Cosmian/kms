@@ -1,0 +1,16 @@
+name = "KMIP 2.1 Query Capabilities"
+description = "Query Capabilities returns a Capability Information structure (KMIP 2.1 §7.5, #1851) using KMIP 2.1"
+wire_format = "binary"
+kmip_version = [2, 1]
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+
+[steps.assert_fields]
+StreamingCapability = "true"
+BatchUndoCapability = "true"
+BatchContinueCapability = "true"
+AsynchronousCapability = "false"
+AttestationCapability = "false"
