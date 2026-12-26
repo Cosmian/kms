@@ -384,8 +384,3 @@ Notes:
   Encrypt with a 3DES key returns `Unsupported Cryptographic Parameters`.
 - **Set Constraints requires the Crypto Officer role.** KMIP 2.1 §6.1.52 sets no authorization
   rule for it; requiring a configured Crypto Officer is an implementation choice.
-- **JSON mask strings are not supported yet.** KMIP Profiles 2.1 §5.5.1.6.4: "Integer mask
-  values can also be encoded as a String containing mask components. JSON uses | as the
-  separator." The server accepts only a JSON number or a `0x` hex string for Cryptographic Usage
-  Mask and Storage Status Mask; a string such as `"Encrypt|Decrypt"` fails with
-  `Invalid value for integer hex String`.

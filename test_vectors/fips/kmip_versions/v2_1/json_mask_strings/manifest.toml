@@ -1,0 +1,26 @@
+name = "KMIP 2.1 JSON mask strings"
+description = """
+Non-regression for #1851: KMIP Profiles 2.1 §5.5.1.6.4 mask strings ("Encrypt|Decrypt") \
+are accepted for a Cryptographic Usage Mask in JSON-TTLV requests and stored as the bits they name.
+"""
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+CryptographicUsageMask = "12"
+
+[[steps]]
+operation = "Destroy"
+request = "step3_destroy.json"
+assert_success = true

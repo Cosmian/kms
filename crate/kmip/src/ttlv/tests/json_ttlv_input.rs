@@ -217,3 +217,67 @@ fn unique_identifier_enumeration_and_integer_decode() {
         ))
     );
 }
+
+/// KMIP Profiles 2.1 §5.5.1.6.4: a mask Integer may be written as `|`-separated mask
+/// components, each a normalized bit name or a `0x` hex string of at most 8 digits.
+#[test]
+fn json_mask_strings() {
+    for (tag, value, expected) in [
+        (
+            "CryptographicUsageMask",
+            "Encrypt|Decrypt|CertificateSign",
+            0x100C,
+        ),
+        (
+            "CryptographicUsageMask",
+            "CertificateSign|0x0000000c",
+            0x100C,
+        ),
+        // the Profiles example, with a 7-digit hex component
+        (
+            "CryptographicUsageMask",
+            "CertificateSign|0x00000004|0x0000008",
+            0x100C,
+        ),
+        ("CryptographicUsageMask", "0x0000100c", 0x100C),
+        ("0x42002C", "Encrypt|Decrypt", 0xC),
+        ("StorageStatusMask", "OnLineStorage|DestroyedStorage", 5),
+        ("ProtectionStorageMask", "Software|Hardware", 3),
+        // the high bit gives a negative TTLV Integer
+        ("CryptographicUsageMask", "0x80000000", i32::MIN),
+    ] {
+        let ttlv = json_ttlv(json!({"tag": tag, "type": "Integer", "value": value}));
+        assert_eq!(ttlv.value, TTLValue::Integer(expected), "{tag}: {value}");
+    }
+    // value before type
+    let ttlv: TTLV = serde_json::from_str(
+        r#"{"value":"Encrypt|Decrypt","type":"Integer","tag":"CryptographicUsageMask"}"#,
+    )
+    .unwrap();
+    assert_eq!(ttlv.value, TTLValue::Integer(12));
+    // numbers are unchanged
+    let ttlv = json_ttlv(json!({"tag": "CryptographicUsageMask", "type": "Integer", "value": 12}));
+    assert_eq!(ttlv.value, TTLValue::Integer(12));
+
+    for value in [
+        "Encrypt|Bogus",
+        "",
+        "|",
+        "0x123456789",
+        "0x",
+        "0x+1",
+        "encrypt",
+        "Encrypt,Decrypt",
+    ] {
+        let text =
+            json!({"tag": "CryptographicUsageMask", "type": "Integer", "value": value}).to_string();
+        drop(serde_json::from_str::<TTLV>(&text).expect_err(value));
+    }
+    // mask names on a non-mask Integer tag are refused
+    for text in [
+        r#"{"tag":"CryptographicLength","type":"Integer","value":"Sign"}"#,
+        r#"{"value":"Sign","type":"Integer","tag":"CryptographicLength"}"#,
+    ] {
+        drop(serde_json::from_str::<TTLV>(text).expect_err(text));
+    }
+}
