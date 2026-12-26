@@ -48,6 +48,9 @@ ALTER TABLE objects ADD COLUMN IF NOT EXISTS wrapping_key_id VARCHAR(128);
 -- name: add-column-version
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
 
+-- name: add-column-written-at
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ;
+
 -- name: has-table-objects
 SELECT to_regclass('objects') IS NOT NULL;
 

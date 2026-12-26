@@ -51,12 +51,37 @@ BEGIN
 END;
 $f$;
 
+-- `written_at` is the time of the last local write of the row and replicates with it. A replicated
+-- update carries its origin's clock; it is applied without last-update-wins when the local row was
+-- last written by that origin, which a `_rederive` rewrite does to a newer local row (#1799). Keep
+-- the newer row then. Only such rewrites are compared (a `written_at` later than the row's own
+-- commit time, from the remote origin, or an earlier update of this apply transaction): Spock
+-- already picked the other rows, and a remote node whose clock stepped back keeps replicating.
+-- shortcut: assumes the validated two-region mesh (an apply-written row comes from the applying
+-- origin) and compares write times, not commit times; compare origins for larger meshes.
 CREATE OR REPLACE FUNCTION objects_state_derive() RETURNS trigger
 LANGUAGE plpgsql AS $f$
 DECLARE
   eff text;
   destroyed record;
+  old_xmin xid;
+  rewritten boolean;
 BEGIN
+  IF current_setting('session_replication_role') <> 'replica' THEN
+    NEW.written_at := clock_timestamp();
+  ELSIF TG_OP = 'UPDATE' AND NEW.written_at < OLD.written_at THEN
+    SELECT o.xmin INTO old_xmin FROM objects o WHERE o.id = OLD.id;
+    IF old_xmin = pg_current_xact_id()::xid THEN
+      NEW := OLD;
+    -- Commit timestamps: Spock requires them, plain PostgreSQL may lack them.
+    ELSIF current_setting('track_commit_timestamp') = 'on' THEN
+      SELECT c.roident <> 0 AND OLD.written_at > c.timestamp INTO rewritten
+      FROM pg_xact_commit_timestamp_origin(old_xmin) c;
+      IF rewritten THEN
+        NEW := OLD;
+      END IF;
+    END IF;
+  END IF;
   eff := kms_effective_state(NEW.id);
   IF eff IS NULL THEN
     RETURN NEW;
@@ -106,11 +131,24 @@ ALTER TABLE object_state_events ENABLE ALWAYS TRIGGER trg_object_state_events_ap
 -- Replication apply: re-derive at commit, after every replicated `objects` write of the
 -- transaction, so last-update-wins alone picks the row (an earlier local write in the apply
 -- transaction would make the replicated one win unconditionally). No version bump: the row
--- stays identical to the other regions' one.
+-- stays identical to the other regions' one. Only a change is written: the rewrite takes the
+-- remote origin, so that origin's later writes would skip last-update-wins (#1799). Destroyed
+-- always rewrites, to re-pick the earliest Destroyed payload.
+CREATE OR REPLACE FUNCTION kms_rederive_object(p_object_id varchar) RETURNS void
+LANGUAGE plpgsql AS $f$
+DECLARE
+  eff text := kms_effective_state(p_object_id);
+BEGIN
+  UPDATE objects SET state = state
+  WHERE id = p_object_id AND eff IS NOT NULL
+    AND (state IS DISTINCT FROM eff OR eff IN ('Destroyed', 'Destroyed_Compromised'));
+END;
+$f$;
+
 CREATE OR REPLACE FUNCTION object_state_events_rederive() RETURNS trigger
 LANGUAGE plpgsql AS $f$
 BEGIN
-  UPDATE objects SET state = state WHERE id = NEW.object_id;
+  PERFORM kms_rederive_object(NEW.object_id);
   RETURN NULL;
 END;
 $f$;
@@ -145,8 +183,8 @@ ALTER TABLE object_state_event_tombstones
 CREATE OR REPLACE FUNCTION object_state_event_tombstones_rederive() RETURNS trigger
 LANGUAGE plpgsql AS $f$
 BEGIN
-  UPDATE objects SET state = state
-  WHERE id = (SELECT object_id FROM object_state_events WHERE event_id = NEW.event_id);
+  PERFORM kms_rederive_object(
+    (SELECT object_id FROM object_state_events WHERE event_id = NEW.event_id));
   RETURN NULL;
 END;
 $f$;
