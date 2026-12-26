@@ -8,7 +8,7 @@
     "header": {
         "hsmSlot": "slot",
         "shortTitle": "KMS",
-        "homeLink": "{{name}} — aller à Rechercher",
+        "homeLink": "{{name}} — aller à Localiser",
         "preferences": "Préférences",
         "theme": "Thème",
         "themeLight": "Clair",

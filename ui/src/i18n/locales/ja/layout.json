@@ -8,7 +8,7 @@
     "header": {
         "hsmSlot": "スロット",
         "shortTitle": "KMS",
-        "homeLink": "{{name}} — Locate へ移動",
+        "homeLink": "{{name}} — 検索へ移動",
         "preferences": "設定",
         "theme": "テーマ",
         "themeLight": "ライト",

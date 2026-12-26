@@ -8,7 +8,7 @@
     "header": {
         "hsmSlot": "插槽",
         "shortTitle": "KMS",
-        "homeLink": "{{name}} — 前往查找",
+        "homeLink": "{{name}} — 前往查找对象",
         "preferences": "偏好设置",
         "theme": "主题",
         "themeLight": "浅色",

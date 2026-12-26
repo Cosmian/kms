@@ -61,3 +61,27 @@ test("fails closed when the permissions API errors", async () => {
     const { result } = renderHook(() => useCreateAccess("http://kms"));
     await waitFor(() => expect(result.current).toBe(false));
 });
+
+test("ignores the late answer of the previous server once the URL changed", async () => {
+    let release!: (response: Response) => void;
+    const slow = new Promise<Response>((resolve) => {
+        release = resolve;
+    });
+    const fetchStub = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/ui/auth_method")) return json({ auth_method: "JWT" });
+        if (url === "http://old/access/create") return slow;
+        if (url === "http://new/access/create") return json({ has_create_permission: true });
+        return json({});
+    });
+    vi.stubGlobal("fetch", fetchStub);
+    const { result, rerender } = renderHook(({ url }) => useCreateAccess(url), { initialProps: { url: "http://old" } });
+    await waitFor(() => expect(fetchStub.mock.calls.some(([input]) => String(input) === "http://old/access/create")).toBe(true));
+    rerender({ url: "http://new" });
+    await waitFor(() => expect(fetchStub.mock.calls.some(([input]) => String(input) === "http://new/access/create")).toBe(true));
+    await act(async () => {
+        release(json({ has_create_permission: false }));
+        await slow;
+    });
+    expect(result.current).toBe(true);
+});

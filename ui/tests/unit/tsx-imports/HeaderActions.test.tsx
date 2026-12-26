@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import i18n from "i18next";
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import HeaderActions, { type HeaderActionsProps } from "../../../src/components/layout/HeaderActions";
@@ -89,5 +90,26 @@ describe("HeaderActions", () => {
         await waitFor(() => expect(screen.getByTestId("logout-btn")).toBeInTheDocument());
         fireEvent.click(screen.getByTestId("logout-btn"));
         expect(onCertLogout).toHaveBeenCalledTimes(1);
+    });
+
+    it("narrow overflow menu toggles the theme", async () => {
+        const setIsDarkMode = vi.fn();
+        smokeRender(<HeaderActions {...baseProps({ setIsDarkMode })} />);
+        fireEvent.click(screen.getByTestId("header-overflow-trigger"));
+        fireEvent.click(await screen.findByTestId("overflow-toggle-theme"));
+        expect(setIsDarkMode).toHaveBeenCalledWith(true);
+    });
+
+    it("narrow overflow menu switches the language", async () => {
+        smokeRender(<HeaderActions {...baseProps()} />);
+        fireEvent.click(screen.getByTestId("header-overflow-trigger"));
+        const title = await screen.findByText("Language");
+        const submenuTitle = title.closest(".ant-dropdown-menu-submenu-title");
+        if (!submenuTitle) throw new Error("language submenu title not rendered");
+        fireEvent.mouseEnter(submenuTitle);
+        fireEvent.click(title);
+        fireEvent.click(await screen.findByTestId("overflow-locale-fr"));
+        await waitFor(() => expect(i18n.language).toBe("fr"));
+        await i18n.changeLanguage("en");
     });
 });

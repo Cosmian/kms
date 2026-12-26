@@ -1,8 +1,9 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { MenuItem } from "../../src/menuItems";
 import {
     buildQuickJumpEntries,
+    isApplePlatform,
     isQuickJumpHotkey,
     matchRanges,
     normalizeSearchText,
@@ -235,5 +236,24 @@ describe("matchRanges", () => {
         expect(matchRanges("Encapsulate", queryTokens("ml-kem"))).toEqual([]);
         expect(matchRanges("Encrypt", queryTokens("   "))).toEqual([]);
         expect(matchRanges("", ["a"])).toEqual([]);
+    });
+});
+
+describe("isApplePlatform", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    test("prefers userAgentData, falls back to navigator.platform, and is false elsewhere", () => {
+        vi.stubGlobal("navigator", { userAgentData: { platform: "macOS" }, platform: "Win32" });
+        expect(isApplePlatform()).toBe(true);
+        vi.stubGlobal("navigator", { platform: "MacIntel" });
+        expect(isApplePlatform()).toBe(true);
+        vi.stubGlobal("navigator", { platform: "iPad" });
+        expect(isApplePlatform()).toBe(true);
+        vi.stubGlobal("navigator", { userAgentData: { platform: "Windows" }, platform: "MacIntel" });
+        expect(isApplePlatform()).toBe(false);
+        vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+        expect(isApplePlatform()).toBe(false);
+        vi.stubGlobal("navigator", {});
+        expect(isApplePlatform()).toBe(false);
     });
 });

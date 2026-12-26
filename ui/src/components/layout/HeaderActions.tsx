@@ -126,17 +126,13 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                         { value: "light", label: t("header.themeLight"), icon: <SunOutlined /> },
                         { value: "dark", label: t("header.themeDark"), icon: <MoonOutlined /> },
                     ]}
+                    aria-label={t("header.theme")}
                     data-testid="theme-segmented"
                 />
             </div>
             <div>
                 <div className="mb-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">{t("header.language")}</div>
-                <LanguageSwitcher
-                    className="w-full"
-                    variant="outlined"
-                    size="middle"
-                    getPopupContainer={(node) => node.parentElement ?? document.body}
-                />
+                <LanguageSwitcher />
             </div>
         </div>
     );
@@ -227,7 +223,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
         {
             key: "toggle-theme",
             icon: isDarkMode ? <SunOutlined /> : <MoonOutlined />,
-            label: isDarkMode ? t("header.switchToLight") : t("header.switchToDark"),
+            label: <span data-testid="overflow-toggle-theme">{isDarkMode ? t("header.switchToLight") : t("header.switchToDark")}</span>,
             onClick: () => setIsDarkMode(!isDarkMode),
         },
         {
@@ -235,7 +231,11 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
             label: t("header.language"),
             children: SUPPORTED_LOCALES.map((locale) => ({
                 key: `locale-${locale}`,
-                label: LOCALE_REGISTRY[locale].label + (locale === currentLocale ? " ✓" : ""),
+                label: (
+                    <span data-testid={`overflow-locale-${locale}`}>
+                        {LOCALE_REGISTRY[locale].label + (locale === currentLocale ? " ✓" : "")}
+                    </span>
+                ),
                 onClick: () => {
                     void i18n.changeLanguage(locale);
                 },

@@ -2,7 +2,7 @@
  * PatternFly-style masthead and footer HSM status E2E tests.
  */
 import { expect, test } from "@playwright/test";
-import { UI_READY_TIMEOUT, gotoAndWait } from "./helpers";
+import { UI_READY_TIMEOUT, gotoAndWait, selectOption } from "./helpers";
 
 const LAPTOP_VIEWPORTS = [
     { name: "1280x720", width: 1280, height: 720 },
@@ -36,8 +36,7 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         await page.getByTestId("theme-segmented").getByText("Dark").click();
         await expect(page.locator("html")).toHaveClass(/\bdark\b/);
 
-        await page.getByTestId("language-switcher").click();
-        await page.locator(".ant-select-item-option", { hasText: "Français" }).click();
+        await selectOption(page, "language-switcher", "🇫🇷 Français");
         await expect(page.locator("html")).toHaveAttribute("lang", "fr");
     });
 
@@ -142,14 +141,10 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
             const searchBox = await search.boundingBox();
             const overflowBox = await overflow.boundingBox();
             const userBox = await user.boundingBox();
-            expect(searchBox).not.toBeNull();
-            expect(overflowBox).not.toBeNull();
-            expect(userBox).not.toBeNull();
-            if (searchBox && overflowBox && userBox) {
-                expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(overflowBox.x);
-                expect(overflowBox.x + overflowBox.width).toBeLessThanOrEqual(userBox.x);
-                expect(userBox.x + userBox.width).toBeLessThanOrEqual(width);
-            }
+            if (!searchBox || !overflowBox || !userBox) throw new Error("header control has no layout box");
+            expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(overflowBox.x);
+            expect(overflowBox.x + overflowBox.width).toBeLessThanOrEqual(userBox.x);
+            expect(userBox.x + userBox.width).toBeLessThanOrEqual(width);
 
             // Clicking each control opens its real target instead of hitting a neighbour.
             await search.click();
@@ -172,15 +167,10 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
             const brand = await page.getByTestId("header-home-link").boundingBox();
             const search = await page.getByTestId("quick-jump-trigger").boundingBox();
             const actions = await page.getByTestId("header-actions").boundingBox();
-            expect(brand).not.toBeNull();
-            expect(search).not.toBeNull();
-            expect(actions).not.toBeNull();
-
-            if (brand && search && actions) {
-                expect(brand.x + brand.width).toBeLessThanOrEqual(search.x);
-                expect(search.x + search.width).toBeLessThanOrEqual(actions.x);
-                expect(actions.x + actions.width).toBeLessThanOrEqual(vp.width);
-            }
+            if (!brand || !search || !actions) throw new Error("header region has no layout box");
+            expect(brand.x + brand.width).toBeLessThanOrEqual(search.x);
+            expect(search.x + search.width).toBeLessThanOrEqual(actions.x);
+            expect(actions.x + actions.width).toBeLessThanOrEqual(vp.width);
 
             const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
             expect(overflow).toBe(false);

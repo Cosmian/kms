@@ -1,4 +1,4 @@
-import { Select, type SelectProps } from "antd";
+import { Select } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,19 +10,12 @@ const localeOptions: { value: SupportedLocale; label: string }[] = SUPPORTED_LOC
     label: LOCALE_REGISTRY[value].label,
 }));
 
-interface LanguageSwitcherProps {
-    className?: string;
-    variant?: SelectProps["variant"];
-    size?: SelectProps["size"];
-    getPopupContainer?: SelectProps["getPopupContainer"];
-}
-
 /**
- * Header language switcher. Persists the selection via i18next-browser-
+ * Preferences popover language switcher. Persists the selection via i18next-browser-
  * languagedetector (localStorage key "locale").
  */
-const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({ className, variant = "borderless", size = "small", getPopupContainer }) => {
-    const { i18n } = useTranslation();
+const LanguageSwitcher: React.FC = () => {
+    const { t, i18n } = useTranslation("layout");
     const current = SUPPORTED_LOCALES.includes(i18n.language as SupportedLocale) ? (i18n.language as SupportedLocale) : "en";
 
     const handleChange = (value: SupportedLocale) => {
@@ -34,13 +27,14 @@ const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({ className, variant 
             value={current}
             onChange={handleChange}
             options={localeOptions}
-            size={size}
-            variant={variant}
-            className={className}
+            size="middle"
+            variant="outlined"
+            className="w-full"
             popupMatchSelectWidth={false}
-            getPopupContainer={getPopupContainer}
+            // Inside the Preferences popover, so a click in the list does not close the popover.
+            getPopupContainer={(node) => node.parentElement ?? document.body}
             data-testid="language-switcher"
-            aria-label="Language"
+            aria-label={t("header.language")}
         />
     );
 };

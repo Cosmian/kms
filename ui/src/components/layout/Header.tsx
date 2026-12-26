@@ -17,7 +17,7 @@ const Header: React.FC<HeaderProps> = ({ isDarkMode }) => {
             <Link
                 to="/locate"
                 className="flex shrink-0 items-center text-inherit! hover:text-inherit!"
-                aria-label={t("header.homeLink", { name: branding.logoAlt })}
+                aria-label={t("header.homeLink", { name: `${t("header.shortTitle")} — ${branding.logoAlt}` })}
                 data-testid="header-home-link"
             >
                 {logoUrl && (
