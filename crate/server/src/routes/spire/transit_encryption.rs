@@ -246,20 +246,7 @@ pub(crate) async fn find_owned_symmetric_versions(
 
     let mut candidates: HashMap<String, (State, Attributes)> = HashMap::new();
     for tag in [&system_name_tag, &legacy_name_tag] {
-        let mut filter = Attributes {
-            object_type: Some(ObjectType::SymmetricKey),
-            ..Default::default()
-        };
-        filter
-            .set_tags(kms.vendor_id(), [tag.as_str()])
-            .map_err(|e| {
-                SpireApiError::InternalError(format!("failed to build transit key tag filter: {e}"))
-            })?;
-        let results = kms
-            .database
-            .find(Some(&filter), None, user, true, kms.vendor_id())
-            .await
-            .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+        let results = super::find_owned_tagged(kms, user, tag, ObjectType::SymmetricKey).await?;
         for (uid, state, attributes) in results {
             candidates.entry(uid).or_insert((state, attributes));
         }

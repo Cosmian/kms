@@ -157,10 +157,15 @@ pub(super) enum LocateParam {
 pub(super) struct LocateQuery {
     pub(super) sql: String,
     pub(super) params: Vec<LocateParam>,
+    /// The query reads the `object_attributes` index. On SQLite only such a query waits for
+    /// the deferred index rows; tag, owner and state filters are served by tables written in
+    /// the create transaction.
+    pub(super) uses_attribute_index: bool,
 }
 
 struct LocateQueryBuilder<P: PlaceholderTrait> {
     params: Vec<LocateParam>,
+    uses_attribute_index: bool,
     _phantom: core::marker::PhantomData<P>,
 }
 
@@ -168,6 +173,7 @@ impl<P: PlaceholderTrait> LocateQueryBuilder<P> {
     const fn new() -> Self {
         Self {
             params: Vec::new(),
+            uses_attribute_index: false,
             _phantom: core::marker::PhantomData,
         }
     }
@@ -186,6 +192,7 @@ impl<P: PlaceholderTrait> LocateQueryBuilder<P> {
         LocateQuery {
             sql,
             params: self.params,
+            uses_attribute_index: self.uses_attribute_index,
         }
     }
 }
@@ -278,6 +285,7 @@ fn apply_attribute_conditions<P: PlaceholderTrait>(
         }
         let keyword = if where_added { "AND" } else { "WHERE" };
         where_added = true;
+        qb.uses_attribute_index = true;
         let _ = write!(
             query,
             " {keyword} objects.id IN (SELECT a0.id FROM object_attributes a0{joins} WHERE \
@@ -642,6 +650,7 @@ mod tests {
         assert_eq!(sql.matches('$').count(), query.params.len(), "{sql}");
         // the tags are served by the tags table, not by the attribute index
         assert!(!sql.contains("object_attributes"), "{sql}");
+        assert!(!query.uses_attribute_index);
     }
 
     #[test]

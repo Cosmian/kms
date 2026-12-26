@@ -373,13 +373,8 @@ pub(crate) async fn find_owned_transit_key(
     name: &str,
 ) -> SpireResult<Option<(String, Attributes)>> {
     let system_tag = transit_system_tag_name(name);
-    let system_filter = transit_key_filter_for_tag(kms, &system_tag, ObjectType::PrivateKey)
-        .map_err(SpireApiError::from)?;
-    let system_results = kms
-        .database
-        .find(Some(&system_filter), None, user, true, kms.vendor_id())
-        .await
-        .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+    let system_results =
+        super::find_owned_tagged(kms, user, &system_tag, ObjectType::PrivateKey).await?;
     if let Some((uid, _state, attrs)) = system_results
         .into_iter()
         .min_by(|a, b| (state_rank(a.1), &a.0).cmp(&(state_rank(b.1), &b.0)))
@@ -389,13 +384,8 @@ pub(crate) async fn find_owned_transit_key(
 
     // Legacy compatibility fallback for asymmetric SPIRE keys created by KMS 5.31.0 or earlier.
     let legacy_tag = transit_tag_name(name);
-    let legacy_filter = transit_key_filter_for_tag(kms, &legacy_tag, ObjectType::PrivateKey)
-        .map_err(SpireApiError::from)?;
-    let legacy_results = kms
-        .database
-        .find(Some(&legacy_filter), None, user, true, kms.vendor_id())
-        .await
-        .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+    let legacy_results =
+        super::find_owned_tagged(kms, user, &legacy_tag, ObjectType::PrivateKey).await?;
     if legacy_results.len() > 1 {
         return Err(SpireApiError::InternalError(format!(
             "ambiguous legacy transit key '{name}': {} owned private keys match `{legacy_tag}`",

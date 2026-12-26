@@ -173,21 +173,9 @@ async fn find_ca_private_key_uid(
     label: &str,
     user: &UserId,
 ) -> Result<String, SpireApiError> {
-    let mut filter = Attributes {
-        object_type: Some(ObjectType::PrivateKey),
-        ..Default::default()
-    };
-    filter
-        .set_tags(kms.vendor_id(), [label])
-        .map_err(|e| SpireApiError::InternalError(format!("tag filter error: {e}")))?;
-
-    // `user_must_be_owner = true`: a key merely shared with `default_username`
+    // Owned only: a key merely shared with `default_username`
     // (or with `*`) by another user must never be picked as the CA key.
-    let results = kms
-        .database
-        .find(Some(&filter), None, user, true, kms.vendor_id())
-        .await
-        .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+    let results = super::find_owned_tagged(kms, user, label, ObjectType::PrivateKey).await?;
 
     if results.len() > 1 {
         return Err(SpireApiError::InternalError(format!(

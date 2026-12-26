@@ -2309,7 +2309,9 @@ impl SqlitePool {
         &self,
         locate: LocateQuery,
     ) -> DbResult<Vec<(String, State, Attributes)>> {
-        self.flush_index().await?;
+        if locate.uses_attribute_index {
+            self.flush_index().await?;
+        }
         let sql = replace_dollars_with_qn(&locate.sql);
         let values: Vec<rusqlite::types::Value> = locate
             .params
@@ -3088,6 +3090,75 @@ mod tests {
                 "object '{uid}' not indexed by the flush"
             );
         }
+        Ok(())
+    }
+
+    /// A tag-only Locate (the SPIRE transit and PKI key lookup) is served by the tags table, so it
+    /// never waits for the deferred index, even while a flush holds it. A filter on an indexed
+    /// attribute (here the object type) does wait for that flush.
+    #[tokio::test]
+    async fn test_tag_only_locate_does_not_wait_for_the_index() -> DbResult<()> {
+        use std::time::Duration;
+
+        use cosmian_kmip::kmip_2_1::{
+            extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+            kmip_objects::ObjectType,
+        };
+        use cosmian_kms_interfaces::{ObjectsStore, UserId};
+
+        async fn find(pool: &SqlitePool, filter: &Attributes) -> DbResult<Vec<String>> {
+            Ok(ObjectsStore::find(
+                pool,
+                Some(filter),
+                None,
+                &UserId::from("owner"),
+                true,
+                VENDOR_ID_COSMIAN,
+            )
+            .await?
+            .into_iter()
+            .map(|(uid, _, _)| uid)
+            .collect())
+        }
+
+        let dir = TempDir::new()?;
+        let pool = SqlitePool::instantiate(&dir.path().join("tags.db"), true, Some(1)).await?;
+        let (object, attributes) = key_object()?;
+        let uid = ObjectsStore::create(
+            &pool,
+            None,
+            &UserId::from("owner"),
+            &object,
+            &attributes,
+            &HashSet::from(["transit".to_owned()]),
+        )
+        .await?;
+        let mut tagged = Attributes::default();
+        tagged.set_tags(VENDOR_ID_COSMIAN, ["transit"])?;
+        let typed = Attributes {
+            object_type: Some(ObjectType::SymmetricKey),
+            ..tagged.clone()
+        };
+
+        let flushing = pool.deferred_index.flushing.lock().await;
+        let found = tokio::time::timeout(Duration::from_secs(5), find(&pool, &tagged))
+            .await
+            .ok()
+            .transpose()?;
+        crate::db_ensure!(
+            found == Some(vec![uid.clone()]),
+            "a tag-only Locate waited for the index flush, or found {found:?}"
+        );
+        let waited = tokio::time::timeout(Duration::from_millis(200), find(&pool, &typed))
+            .await
+            .is_err();
+        crate::db_ensure!(
+            waited,
+            "a Locate on an indexed attribute skipped the index flush"
+        );
+        drop(flushing);
+        let found = find(&pool, &typed).await?;
+        crate::db_ensure!(found == [uid], "typed Locate found {found:?}");
         Ok(())
     }
 
