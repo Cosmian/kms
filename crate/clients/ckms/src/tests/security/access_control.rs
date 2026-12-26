@@ -40,8 +40,8 @@ async fn p01_user_cannot_export_ungranted_key() -> CosmianResult<()> {
         extract_uid(&stdout, "Unique identifier").expect("should extract key unique identifier");
 
     // User tries to export → must fail
-    let tmp = tempfile::NamedTempFile::new()?;
-    let path = tmp.path().to_str().unwrap();
+    let tmp = tempfile::NamedTempFile::new()?.into_temp_path();
+    let path = tmp.to_str().unwrap();
     let result = run_ckms_expect_error(&user_conf, &["sym", "keys", "export", path, "-k", key_id]);
     assert!(
         result.is_ok(),
@@ -125,8 +125,8 @@ async fn p04_grant_allows_user_export() -> CosmianResult<()> {
     )?;
 
     // User can now export
-    let tmp = tempfile::NamedTempFile::new()?;
-    let path = tmp.path().to_str().unwrap();
+    let tmp = tempfile::NamedTempFile::new()?.into_temp_path();
+    let path = tmp.to_str().unwrap();
     run_ckms(&user_conf, &["sym", "keys", "export", path, "-k", key_id])?;
 
     Ok(())
@@ -153,8 +153,8 @@ async fn p05_revoke_grant_removes_access() -> CosmianResult<()> {
     )?;
 
     // Confirm user can export
-    let tmp = tempfile::NamedTempFile::new()?;
-    let path = tmp.path().to_str().unwrap();
+    let tmp = tempfile::NamedTempFile::new()?.into_temp_path();
+    let path = tmp.to_str().unwrap();
     run_ckms(&user_conf, &["sym", "keys", "export", path, "-k", key_id])?;
 
     // Revoke
@@ -164,8 +164,8 @@ async fn p05_revoke_grant_removes_access() -> CosmianResult<()> {
     )?;
 
     // User should no longer have access
-    let tmp2 = tempfile::NamedTempFile::new()?;
-    let path2 = tmp2.path().to_str().unwrap();
+    let tmp2 = tempfile::NamedTempFile::new()?.into_temp_path();
+    let path2 = tmp2.to_str().unwrap();
     let result = run_ckms_expect_error(&user_conf, &["sym", "keys", "export", path2, "-k", key_id]);
     assert!(
         result.is_ok(),
