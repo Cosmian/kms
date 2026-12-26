@@ -14,6 +14,10 @@
 
 - `ckms derive-key --derivation-method` accepts `nist800-108-c` on a database key (software), `nist800-108-f`, `nist800-108-dpi`, `encrypt` and `aws-sigv4`, with the new `--cmac` (CMAC-AES PRF) and `--block-cipher-mode cbc|ecb` flags; `--info` gets the `--derivation-data` alias and is the Derivation Data of every method but PBKDF2.
 
+### Web UI
+
+- The Derive Key page offers the software NIST SP 800-108 methods, `ENCRYPT` and `AWS Signature Version 4`.
+
 ---
 
 Closes #1856

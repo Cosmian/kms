@@ -7,13 +7,16 @@
  *   • HKDF key derivation from an existing AES key
  *   • X25519 ECDH key agreement between two X25519 key pairs
  *   • NIST SP 800-108 (counter) form and its refusal of a database master key
+ *   • software NIST SP 800-108 counter (CMAC-AES) and feedback (HMAC) derivations,
+ *     and outside FIPS mode double pipeline, ENCRYPT (ECB) and AWS Signature V4
+ *   • missing derivation data and non-FIPS methods disabled in FIPS mode
  *   • a key created from the UI with the Derive Key usage can be derived from
  *
  * The PBKDF2/HKDF tests create their base key via a direct KMIP API call that sets
  * the `DeriveKey` cryptographic usage mask (0x0000_0200 = 512) required by the
  * server; the Derive Key usage test creates it from the Create Symmetric Key form.
  */
-import { expect, test } from "@playwright/test";
+import { type Page, expect, test } from "@playwright/test";
 import {
     UI_READY_TIMEOUT,
     createDerivableSymKey,
@@ -21,6 +24,7 @@ import {
     extractUuid,
     gotoAndWait,
     selectMultipleOptions,
+    selectOption,
     submitAndWaitForResponse,
 } from "./helpers";
 
@@ -171,6 +175,93 @@ test.describe("Derive Key – NIST SP 800-108 (HSM)", () => {
 
         await expect(page.locator(".ant-form-item-has-error")).toHaveCount(1);
         await expect(page.locator('[data-testid="response-output"]')).toHaveCount(0);
+    });
+});
+
+// ── Software derivations from the Derivation Data ─────────────────────────────
+
+/** `label || 0x00 || context`, hex. */
+const NIST_DATA_HEX = "6c6162656c00636f6e74657874";
+
+test.describe("Derive Key – software NIST SP 800-108, ENCRYPT, AWS Signature V4", () => {
+    const deriveFrom = async (page: Page, method: string, data: string) => {
+        const baseKeyId = await createDerivableSymKey();
+        await gotoAndWait(page, "/ui/derive-key");
+        await page.getByTestId(method).click();
+        await page.fill('input[placeholder="Enter source key ID"]', baseKeyId);
+        await page.getByTestId("derivation-data-input").fill(data);
+    };
+
+    test("NIST SP 800-108 counter mode with CMAC-AES from a database AES key", async ({ page }) => {
+        await deriveFrom(page, "derivation-method-nist800-108-c-software", NIST_DATA_HEX);
+        // A database key: no counter, label or wrapping key, and no salt
+        await expect(page.getByTestId("nist-counter")).toHaveCount(0);
+        await expect(page.getByTestId("salt-input")).toHaveCount(0);
+        await selectOption(page, "prf-select", "CMAC-AES");
+
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/derived key created with id/i);
+    });
+
+    test("NIST SP 800-108 feedback mode with HMAC-SHA-256 and a 32-byte IV", async ({ page }) => {
+        await deriveFrom(page, "derivation-method-nist800-108-f", NIST_DATA_HEX);
+        await page.getByTestId("iv-input").fill("ab".repeat(32));
+
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/derived key created with id/i);
+    });
+
+    test("NIST SP 800-108 double pipeline mode", async ({ page }) => {
+        test.skip(FIPS_MODE, "NIST800-108-DPI is non-FIPS only");
+        await deriveFrom(page, "derivation-method-nist800-108-dpi", NIST_DATA_HEX);
+
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/derived key created with id/i);
+    });
+
+    test("ENCRYPT in ECB mode of two AES blocks", async ({ page }) => {
+        test.skip(FIPS_MODE, "ENCRYPT derivation is non-FIPS only");
+        await deriveFrom(page, "derivation-method-encrypt", "00112233445566778899aabbccddeeff".repeat(2));
+        await selectOption(page, "block-cipher-mode-select", "ECB");
+        await expect(page.getByTestId("iv-input")).toHaveCount(0);
+
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/derived key created with id/i);
+    });
+
+    test("AWS Signature V4 signing key of Date/Region/Service", async ({ page }) => {
+        test.skip(FIPS_MODE, "AWS Signature V4 derivation is non-FIPS only");
+        // "20120215/us-east-1/iam" in hex
+        await deriveFrom(page, "derivation-method-aws-sigv4", "32303132303231352f75732d656173742d312f69616d");
+
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/derived key created with id/i);
+    });
+
+    test("a software derivation without derivation data is refused by the form", async ({ page }) => {
+        await deriveFrom(page, "derivation-method-nist800-108-c-software", "");
+        await page.click('[data-testid="submit-btn"]');
+
+        await expect(page.locator(".ant-form-item-explain-error")).toHaveText(/please enter the derivation data/i);
+        await expect(page.locator('[data-testid="response-output"]')).toHaveCount(0);
+    });
+
+    test("ENCRYPT data that is not whole AES blocks is refused by the form", async ({ page }) => {
+        test.skip(FIPS_MODE, "ENCRYPT derivation is non-FIPS only");
+        await deriveFrom(page, "derivation-method-encrypt", "00112233445566778899aabbccddeeff00");
+        await page.click('[data-testid="submit-btn"]');
+
+        await expect(page.locator(".ant-form-item-explain-error")).toHaveText(/whole 16-byte blocks/i);
+        await expect(page.locator('[data-testid="response-output"]')).toHaveCount(0);
+    });
+
+    test("the non-FIPS methods are disabled in FIPS mode", async ({ page }) => {
+        test.skip(!FIPS_MODE, "FIPS mode only");
+        await gotoAndWait(page, "/ui/derive-key");
+        for (const method of ["nist800-108-dpi", "encrypt", "aws-sigv4"]) {
+            await expect(page.getByTestId(`derivation-method-${method}`).locator("input")).toBeDisabled();
+        }
+        await expect(page.getByTestId("derivation-method-nist800-108-f").locator("input")).toBeEnabled();
     });
 });
 
