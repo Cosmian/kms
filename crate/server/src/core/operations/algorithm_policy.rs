@@ -14,8 +14,8 @@ use cosmian_kms_server_database::reexport::{
                 Sign, SignatureVerify,
             },
             kmip_types::{
-                CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
-                KeyFormatType, OperationEnumeration, RecommendedCurve,
+                CryptographicAlgorithm, CryptographicParameters, DerivationMethod,
+                DigitalSignatureAlgorithm, KeyFormatType, OperationEnumeration, RecommendedCurve,
             },
         },
         ttlv::{TTLV, TtlvDeserializer},
@@ -863,8 +863,28 @@ fn validate_signature_verify(req: &SignatureVerify, wl: &KmipWhitelists) -> KRes
 
 fn validate_derive_key(req: &DeriveKey, wl: &KmipWhitelists) -> KResult<()> {
     validate_attributes(&req.attributes, wl)?;
-    // The PRF, hash, block cipher mode and padding of the derivation are whitelisted too.
-    validate_cryptographic_parameters(&req.derivation_parameters.cryptographic_parameters, wl)
+    let parameters = &req.derivation_parameters.cryptographic_parameters;
+    // Only the parameters a method uses are checked: clients (e.g. KMIPKit) send a Block
+    // Cipher Mode with every method, and only ENCRYPT encrypts.
+    match req.derivation_method {
+        DerivationMethod::ENCRYPT => validate_cryptographic_parameters(parameters, wl),
+        method => {
+            let Some(parameters) = parameters else {
+                return Ok(());
+            };
+            if let Some(alg) = parameters.cryptographic_algorithm {
+                validate_algorithm(alg, wl.algorithms.as_ref())?;
+            }
+            match parameters.hashing_algorithm {
+                Some(hash) if method == DerivationMethod::HASH => {
+                    validate_hashing_algorithm(hash, wl.hashes.as_ref())
+                }
+                // The other methods use the hash in an HMAC, as MAC does.
+                Some(hash) => validate_hashing_algorithm_for_mac(hash, wl.hashes.as_ref()),
+                None => Ok(()),
+            }
+        }
+    }
 }
 
 fn validate_create(req: &Create, wl: &KmipWhitelists) -> KResult<()> {
@@ -1546,14 +1566,15 @@ mod tests {
             block_cipher_modes: Some(vec![BlockCipherMode::GCM]),
             ..KmipAllowlistsConfig::default()
         })?;
-        let derive = |mode| {
+        let derive = |method, mode, hashing_algorithm| {
             Operation::DeriveKey(Box::new(DeriveKey::new_single_base(
                 ObjectType::SymmetricKey,
                 UniqueIdentifier::TextString("base".to_owned()),
-                DerivationMethod::ENCRYPT,
+                method,
                 DerivationParameters {
                     cryptographic_parameters: Some(CryptographicParameters {
                         block_cipher_mode: Some(mode),
+                        hashing_algorithm,
                         ..CryptographicParameters::default()
                     }),
                     ..DerivationParameters::default()
@@ -1561,10 +1582,46 @@ mod tests {
                 Attributes::default(),
             )))
         };
-        let result =
-            enforce_kmip_algorithm_policy_for_request(&params, &derive(BlockCipherMode::ECB));
+        let result = enforce_kmip_algorithm_policy_for_request(
+            &params,
+            &derive(DerivationMethod::ENCRYPT, BlockCipherMode::ECB, None),
+        );
         assert!(is_denied(&result), "{result:?}");
-        enforce_kmip_algorithm_policy_for_request(&params, &derive(BlockCipherMode::GCM))
+        enforce_kmip_algorithm_policy_for_request(
+            &params,
+            &derive(DerivationMethod::ENCRYPT, BlockCipherMode::GCM, None),
+        )?;
+        // A method that does not encrypt ignores the Block Cipher Mode: not checked.
+        enforce_kmip_algorithm_policy_for_request(
+            &params,
+            &derive(DerivationMethod::HKDF, BlockCipherMode::CBC, None),
+        )?;
+        // The PRF hash is checked as for a MAC (HMAC-SHA-1 allowed when listed), HASH strictly.
+        let sha1_params = custom_policy(KmipAllowlistsConfig {
+            hashes: Some(vec![HashingAlgorithm::SHA1]),
+            ..KmipAllowlistsConfig::default()
+        })?;
+        let sha1 = Some(HashingAlgorithm::SHA1);
+        enforce_kmip_algorithm_policy_for_request(
+            &sha1_params,
+            &derive(DerivationMethod::NIST800_108F, BlockCipherMode::CBC, sha1),
+        )?;
+        let result = enforce_kmip_algorithm_policy_for_request(
+            &sha1_params,
+            &derive(DerivationMethod::HASH, BlockCipherMode::CBC, sha1),
+        );
+        assert!(is_denied(&result), "{result:?}");
+        // A hash outside the allow-list is still refused.
+        let result = enforce_kmip_algorithm_policy_for_request(
+            &sha1_params,
+            &derive(
+                DerivationMethod::PBKDF2,
+                BlockCipherMode::CBC,
+                Some(HashingAlgorithm::SHA384),
+            ),
+        );
+        assert!(is_denied(&result), "{result:?}");
+        Ok(())
     }
 
     /// The strict `PQC` preset is enforced on every use: a stored AES-128 key is refused.

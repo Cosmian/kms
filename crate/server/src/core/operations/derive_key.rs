@@ -410,7 +410,7 @@ async fn derive_key_symmetric(
                 .map_or(&[][..], Vec::as_slice);
             Zeroizing::new(compute_hmac(base_key_bytes, data, prf)?)
         }
-        // A FIPS build refuses NIST800-108-DPI in `derive_sp800_108`.
+        // A FIPS build refuses NIST800-108-DPI earlier, in the catch-all arm of `derive_key`.
         DerivationMethod::NIST800_108C
         | DerivationMethod::NIST800_108F
         | DerivationMethod::NIST800_108DPI => derive_sp800_108(

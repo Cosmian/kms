@@ -664,8 +664,8 @@ MAC, or derived-key values.
 | Derive Key | `kat/derive_key/hkdf_sha256` | RFC 5869 §A.1 | Import, DeriveKey, Get | `KeyMaterial` |
 | Derive Key | `kat/derive_key/hkdf_sha384` | RFC 5869 §A.1 | Import, DeriveKey, Get | `KeyMaterial` |
 | Derive Key | `kat/derive_key/hkdf_sha512` | RFC 5869 §A.1 | Import, DeriveKey, Get | `KeyMaterial` |
-| Derive Key | `kat/derive_key/nist800_108c_cmac_aes256` |  | Import, DeriveKey, Get | `KeyMaterial` |
-| Derive Key | `kat/derive_key/nist800_108f_hmac_sha256` | RFC 4231 §4.2 | Import, DeriveKey, Get | `KeyMaterial` |
+| Derive Key | `kat/derive_key/nist800_108c_cmac_aes256` | NIST SP 800-108r1 (OpenSSL KBKDF) | Import, DeriveKey, Get | `KeyMaterial` |
+| Derive Key | `kat/derive_key/nist800_108f_hmac_sha256` | NIST SP 800-108r1 (OpenSSL KBKDF) | Import, DeriveKey, Get | `KeyMaterial` |
 | Derive Key | `kat/derive_key/pbkdf2_sha256` | RFC 8018 §5.2 | Import, DeriveKey, Get | `KeyMaterial` |
 | Derive Key | `kat/derive_key/pbkdf2_sha256_salt16` | RFC 8018 §5.2 | Import, DeriveKey, Get | `KeyMaterial` |
 | Derive Key | `kat/derive_key/pbkdf2_sha384` | RFC 8018 §5.2 | Import, DeriveKey, Get | `KeyMaterial` |
