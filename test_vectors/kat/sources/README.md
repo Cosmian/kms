@@ -27,6 +27,7 @@ Pins: NIST ACVP-Server `975de31` (`gen-val/json-files/*/internalProjection.json`
 | `ed448.json` | Wycheproof ed448, ACVP EDDSA-SigVer-1.0 | 92 | `elliptic_curves/verify.rs` `test_ed448_official_vectors` (non-fips) |
 | `hkdf.json` | Wycheproof hkdf_*, OpenSSL evpkdf_hkdf (RFC 5869) | 348 | server `derive_key.rs` `test_hkdf_official_vectors` |
 | `hmac.json` | ACVP HMAC-SHA-1/2/3-2.0, Wycheproof hmac_*, OpenSSL evpmac_common | 735 | server `mac.rs` `test_hmac_official_vectors` |
+| `hss_lms_verify.json` | ACVP LMS-sigVer-1.0, LMS-sigGen-1.0 (LMS wrapped as HSS `L = 1`), RFC 8554 Appendix F Test Cases 1 and 2 (HSS `L = 2`) | 30 | `pqc/hss_lms.rs` `test_hss_lms_verify_official_vectors` (non-fips) |
 | `ml_dsa_keygen.json` | ACVP ML-DSA-keyGen-FIPS204 | 15 | `pqc/mod.rs` `test_ml_dsa_keygen_official_vectors` (non-fips) |
 | `ml_dsa_verify.json` | Wycheproof mldsa_*_verify, ACVP ML-DSA-sigVer-FIPS204 | 63 | `pqc/mod.rs` `test_ml_dsa_verify_official_vectors` (non-fips) |
 | `ml_kem_decaps.json` | Wycheproof mlkem_* | 180 | `pqc/mod.rs` `test_ml_kem_decaps_official_vectors` (non-fips) |
@@ -40,6 +41,8 @@ Pins: NIST ACVP-Server `975de31` (`gen-val/json-files/*/internalProjection.json`
 | `shake256.json` | OpenSSL 3.1.2 | 5 | `server_database` `shake256_matches_official_vectors` |
 | `slh_dsa_verify.json` | ACVP SLH-DSA-sigVer-FIPS205 | 12 | `pqc/mod.rs` `test_slh_dsa_verify_official_vectors` (non-fips) |
 | `x25519.json` | Wycheproof x25519 | 264 | `elliptic_curves/operation.rs` `test_x25519_official_vectors` (non-fips) |
+
+`hss_lms_verify.json` is not produced by the importer yet: it was built from these pinned downloads with the same rules (ACVP `975de31` `LMS-sigVer-1.0` SHA-256 `298bf08f3dab576483b731dc58a4feab18b93e1e741bc6192133285962cf77dd`, `LMS-sigGen-1.0` SHA-256 `32c6d19ce7af41eac61f2cb005c63a2eaaf5bbed2d6942954e23cece4bc2cbdc`, `https://www.rfc-editor.org/rfc/rfc8554.txt` SHA-256 `d5bfdbd457dfe7bc5f67cc1f62482999c2f55bf8033f2af56da323f2ffc2c055`); an ACVP LMS key or signature gets the 4-byte HSS header `00000001` or `00000000`.
 
 Regenerate with `python3 test_data/scripts/import_kat_sources.py` (first run downloads into `target/kat_downloads`; reruns are offline and byte-identical; a cached file that no longer matches its pin is an error). `slh_dsa_sigGen` is downloaded only so its pin stays verified; it produces no file (see gaps).
 

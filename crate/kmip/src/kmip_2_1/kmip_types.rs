@@ -270,6 +270,13 @@ pub enum CryptographicAlgorithm {
     X448MLKEM1024 = 0x8880_0007,
     // SecP256r1MLKEM768 (0x8880_0008) and SecP384r1MLKEM1024 (0x8880_0009)
     // are not supported: OpenSSL 3.6.5 cannot serialize/deserialize their private keys.
+    /// HSS/LMS stateful hash-based signatures (NIST SP 800-208, RFC 8554), verify-only.
+    ///
+    /// Neither KMIP 2.1 nor 3.0 defines LMS or HSS, hence the extension value. Public keys use
+    /// key format `Raw` with the RFC 8554 §6.1 HSS encoding (`u32str(L) || pub[0]`); a plain
+    /// LMS key is HSS with `L = 1`. The KMS never holds the private key and never signs:
+    /// stateful one-time keys cannot be reused safely across replicated servers.
+    HSS_LMS = 0x8880_000A,
 }
 
 impl CryptographicAlgorithm {
@@ -2833,5 +2840,41 @@ mod mask_serde_tests {
         serde_json::from_str::<CryptographicUsageMask>("-1").unwrap_err();
         serde_json::from_str::<ProtectionStorageMasks>("-1").unwrap_err();
         serde_json::from_str::<StorageStatusMask>("-1").unwrap_err();
+    }
+}
+
+#[cfg(test)]
+mod hss_lms_wire_tests {
+    use super::{CryptographicAlgorithm, CryptographicParameters, Tag};
+    use crate::ttlv::{TTLV, TTLVBytesDeserializer, TTLVBytesSerializer, from_ttlv, to_ttlv};
+
+    /// The extension value `0x8880000A` survives binary TTLV, and its hex form decodes.
+    #[test]
+    fn hss_lms_round_trips_binary_and_hex() {
+        let parameters = CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::HSS_LMS),
+            ..Default::default()
+        };
+        let mut buffer = Vec::new();
+        TTLVBytesSerializer::new(&mut buffer)
+            .write_ttlv::<Tag>(&to_ttlv(&parameters).unwrap())
+            .unwrap();
+        assert!(buffer.windows(4).any(|w| w == [0x88, 0x80, 0x00, 0x0A]));
+        let (decoded, _) = TTLVBytesDeserializer::new(buffer.as_slice())
+            .read_ttlv::<Tag>()
+            .unwrap();
+        assert_eq!(
+            from_ttlv::<CryptographicParameters>(&decoded).unwrap(),
+            parameters
+        );
+
+        let hex: TTLV = serde_json::from_str(
+            r#"{"tag":"CryptographicAlgorithm","type":"Enumeration","value":"0x8880000A"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            from_ttlv::<CryptographicAlgorithm>(&hex).unwrap(),
+            CryptographicAlgorithm::HSS_LMS
+        );
     }
 }

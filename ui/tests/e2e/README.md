@@ -5,15 +5,16 @@ End-to-end tests validating the UI → WASM → KMIP → KMS pipeline.
 ## FIPS mode
 
 Run `mise run test:ui --variant fips` to execute the suite
-against a FIPS-mode KMS server. Four spec files are automatically skipped in
+against a FIPS-mode KMS server. Five spec files are automatically skipped in
 FIPS mode because they exercise algorithms that are not NIST-approved:
 
-| Skipped spec      | Reason                                    |
-| ----------------- | ----------------------------------------- |
-| `covercrypt-flow` | Covercrypt is a non-FIPS algorithm        |
-| `fpe`             | FPE-FF1 is a non-FIPS algorithm           |
-| `tokenize`        | Anonymization endpoints are non-FIPS only |
-| `pgp-key-flow`    | OpenPGP is not available in FIPS mode     |
+| Skipped spec         | Reason                                                                            |
+| -------------------- | --------------------------------------------------------------------------------- |
+| `covercrypt-flow`    | Covercrypt is a non-FIPS algorithm                                                |
+| `fpe`                | FPE-FF1 is a non-FIPS algorithm                                                   |
+| `tokenize`           | Anonymization endpoints are non-FIPS only                                         |
+| `pgp-key-flow`       | OpenPGP is not available in FIPS mode                                             |
+| `pqc-hss-lms-verify` | HSS/LMS verification is non-FIPS only (no LMS in the OpenSSL FIPS provider 3.5.9) |
 
 In addition, specific individual tests inside otherwise-FIPS-compatible spec files
 are skipped because the underlying algorithm is not FIPS 140-3 approved:
@@ -566,6 +567,23 @@ Covers:
 - Hybrid KEM X25519MLKEM768 encapsulate → decapsulate
 - SLH-DSA-SHA2-128s sign → verify (signatures > 1 000 bytes)
 - Configurable hybrid KEMs (ML-KEM-512-P256, ML-KEM-768-P256, ML-KEM-512-Curve25519, ML-KEM-768-Curve25519) key creation with mocked `branding.json`
+
+### pqc-hss-lms-verify
+
+```mermaid
+graph LR
+    A[Import RFC 8554 TC1<br/>public key<br/>format hss-lms-pub] --> B[Verify TC1 signature]
+    B --> C{Valid}
+    A --> D[Verify tampered signature]
+    D --> E{Invalid}
+    F[Import a non-HSS file] --> G[Error]
+```
+
+Covers HSS/LMS (NIST SP 800-208) verification with the RFC 8554 Appendix F Test Case 1 fixtures
+(`fixtures/hss-lms-rfc8554-tc1.{pub,msg,sig}`): import in the `hss-lms-pub` format, `Valid` for the RFC
+signature, `Invalid` for a signature with one flipped bit, and refusal of a file that is not an HSS
+public key. On Windows the Valid and Invalid tests are skipped: the vcpkg OpenSSL of Windows builds has
+no LMS, so the server refuses the import.
 
 ## Cloud Integrations
 

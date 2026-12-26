@@ -619,6 +619,7 @@
         "formatAes": "AES",
         "formatChacha20": "ChaCha20",
         "formatPgp": "OpenPGP (.asc またはバイナリ)",
+        "formatHssLmsPub": "HSS/LMS 公開鍵 (RFC 8554、検証専用)",
         "usageSign": "署名",
         "usageVerify": "検証",
         "usageEncrypt": "暗号化",
@@ -1837,7 +1838,7 @@
     },
     "pqcVerify": {
         "title": "PQC 署名の検証",
-        "intro": "指定したデータファイルに対する PQC 署名 (ML-DSA または SLH-DSA) を検証します。",
+        "intro": "指定したデータファイルに対する PQC 署名 (ML-DSA、SLH-DSA または HSS/LMS) を検証します。",
         "introKey": "鍵は ID または関連付けられたタグで識別できます。",
         "dataFile": "データファイル",
         "pleaseSelectDataFile": "データファイルを選択してください",

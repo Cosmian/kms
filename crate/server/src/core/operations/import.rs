@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 
-#[cfg(feature = "non-fips")]
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::CryptographicUsageMask;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         self, creation_time,
-        kmip_0::kmip_types::{CertificateType, KeyWrapType, State},
+        kmip_0::kmip_types::{
+            CertificateType, CryptographicUsageMask, ErrorReason, KeyWrapType, State,
+        },
         kmip_2_1::{
             KmipOperation,
             extra::tagging::{
@@ -75,6 +75,54 @@ const fn default_usage_mask_unrestricted(attributes: &mut Attributes) {
 /// FIPS mode keeps the usage mask as supplied.
 #[cfg(not(feature = "non-fips"))]
 const fn default_usage_mask_unrestricted(_attributes: &mut Attributes) {}
+
+/// Validate an unwrapped HSS/LMS public key (RFC 8554 §6.1) and return its cryptographic
+/// length (`8 * m`); `None` for any other key.
+#[cfg(feature = "non-fips")]
+fn hss_lms_public_key_length(object: &Object) -> KResult<Option<i32>> {
+    use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::pqc::hss_lms::{
+        HssLmsPublicKey, lms_available,
+    };
+    let key_block = object.key_block()?;
+    if key_block.cryptographic_algorithm != Some(CryptographicAlgorithm::HSS_LMS)
+        || key_block.key_wrapping_data.is_some()
+    {
+        return Ok(None);
+    }
+    if key_block.key_format_type != KeyFormatType::Raw {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            format!(
+                "HSS/LMS public keys are imported in Raw format, not {:?}",
+                key_block.key_format_type
+            ),
+        ));
+    }
+    let key = HssLmsPublicKey::parse(key_block.key_bytes_ref()?)
+        .map_err(|e| KmsError::Kmip21Error(ErrorReason::Invalid_Field, e.to_string()))?;
+    // A key this server could never verify with is refused at import (Windows vcpkg OpenSSL).
+    if !lms_available() {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Feature_Not_Supported,
+            "HSS/LMS verification is not available: this server's OpenSSL has no LMS".to_owned(),
+        ));
+    }
+    Ok(Some(key.cryptographic_length()))
+}
+
+/// FIPS builds refuse HSS/LMS keys: the OpenSSL FIPS provider 3.5.9 has no LMS.
+#[cfg(not(feature = "non-fips"))]
+fn hss_lms_public_key_length(object: &Object) -> KResult<Option<i32>> {
+    if object.key_block()?.cryptographic_algorithm == Some(CryptographicAlgorithm::HSS_LMS) {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Feature_Not_Supported,
+            "HSS/LMS verification is available in non-FIPS builds only: the OpenSSL FIPS \
+             provider 3.5.9 has no LMS"
+                .to_owned(),
+        ));
+    }
+    Ok(None)
+}
 
 /// Collect the issuers of an imported certificate by following the `CertificateLink` of the
 /// import attributes, then that of each stored certificate, up to the root. The result is
@@ -560,11 +608,23 @@ pub(super) async fn process_public_key(
     }
     attributes.reset_usage_limits_count();
 
+    // HSS/LMS keys have no SPKI form: validated and stored as Raw, with a server-set length.
+    if let Some(length) = hss_lms_public_key_length(&object)? {
+        object.key_block_mut()?.cryptographic_length = Some(length);
+        attributes.cryptographic_algorithm = Some(CryptographicAlgorithm::HSS_LMS);
+        attributes.cryptographic_length = Some(length);
+        attributes.key_format_type = Some(KeyFormatType::Raw);
+        // A verify-only key: without a client mask, Unrestricted would let Encrypt reach it.
+        attributes
+            .cryptographic_usage_mask
+            .get_or_insert(CryptographicUsageMask::Verify);
+    }
+
     // If the key is not wrapped and has no generic OpenSSL/PKCS8 representation (CoverCrypt,
-    // ConfigurableKEM, or a native hybrid KEM group), skip OpenSSL normalization and store it in
-    // its original KeyFormatType. Encrypt/Decrypt dispatch on these formats directly from the
-    // stored raw bytes (see core/operations/{encrypt,decrypt}.rs), so no PKCS8 form is needed or
-    // possible: OpenSSL 3.6 cannot serialize X25519MLKEM768/X448MLKEM1024 to DER at all.
+    // ConfigurableKEM, a native hybrid KEM group or HSS/LMS), skip OpenSSL normalization and
+    // store it in its original KeyFormatType. Encrypt/Decrypt dispatch on these formats directly
+    // from the stored raw bytes (see core/operations/{encrypt,decrypt}.rs), so no PKCS8 form is
+    // needed or possible: OpenSSL 3.6 cannot serialize X25519MLKEM768/X448MLKEM1024 to DER at all.
     {
         let object_key_block = object.key_block()?;
         if object_key_block.key_wrapping_data.is_none()
@@ -575,6 +635,7 @@ pub(super) async fn process_public_key(
                         | CryptographicAlgorithm::ConfigurableKEM
                         | CryptographicAlgorithm::X25519MLKEM768
                         | CryptographicAlgorithm::X448MLKEM1024
+                        | CryptographicAlgorithm::HSS_LMS
                 )
             )
         {
@@ -653,6 +714,18 @@ pub(super) async fn process_private_key(
     let mut object = request.object;
     if request.key_wrap_type == Some(KeyWrapType::NotWrapped) {
         Box::pin(unwrap_object(&mut object, kms, user)).await?;
+    }
+
+    // Verify-only: an HSS/LMS private key is stateful (SP 800-208) and is never held.
+    if object.key_block()?.cryptographic_algorithm == Some(CryptographicAlgorithm::HSS_LMS)
+        || request.attributes.cryptographic_algorithm == Some(CryptographicAlgorithm::HSS_LMS)
+    {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Feature_Not_Supported,
+            "the KMS is verify-only for stateful hash-based signatures (SP 800-208): HSS/LMS \
+             private keys are not accepted"
+                .to_owned(),
+        ));
     }
 
     // PKCS12 has its own processing

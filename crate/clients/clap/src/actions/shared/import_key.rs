@@ -31,6 +31,7 @@ use crate::{actions::console, error::result::KmsCliResult};
 ///   * aes: the bytes of an AES symmetric key
 ///   * chacha20: the bytes of a `ChaCha20` symmetric key
 ///   * pgp: a `GnuPG`/`OpenPGP` transferable public key or unprotected secret key in ASCII armor or binary form
+///   * hss-lms-pub: an HSS/LMS public key (NIST SP 800-208, RFC 8554 §6.1 encoding), for signature verification only (non-FIPS servers)
 ///
 /// Tags can later be used to retrieve the key. Tags are optional.
 #[derive(Parser, Default, Debug)]

@@ -86,6 +86,7 @@ pub(crate) fn import_key(params: ImportKeyParams) -> CosmianResult<String> {
             ImportKeyFormat::Aes => "aes",
             ImportKeyFormat::Chacha20 => "chacha20",
             ImportKeyFormat::Pgp => "pgp",
+            ImportKeyFormat::HssLmsPub => "hss-lms-pub",
         };
         args.push(kfs.to_owned());
     }

@@ -136,6 +136,10 @@ read. Without a KEK, objects are stored in clear and are not bound.
 
 **Replication (key disable).** The flag is part of the `objects` row (attributes and tags), so it is visible to every instance of a cluster as soon as it is committed. An instance caches objects in memory; it revalidates a cached object at most every 2 seconds against the database and drops it when its state, `sensitive` flag or disabled flag changed, so a disable takes effect on every cluster node within about 2 seconds. Conflict class: last-update-wins on the `objects` row, accepted because disable and enable are both explicit administrator decisions on one key (the later commit wins). Under Spock or Galera the flag crosses regions with the row, so a region can still use a disabled key for the replication lag; do not claim cross-region immediacy. No new table: nothing to add to the replication set.
 
+**Downgrade (HSS/LMS keys).** DEGRADED. HSS/LMS public keys (non-FIPS builds) store the Cryptographic Algorithm `HSS_LMS` (`0x8880000A`) in the `object` and `attributes` columns. No table, column or index changes. Releases before 5.32.0 cannot deserialize these rows: Get, Export and Signature Verify of an HSS/LMS key fail, and so does any Locate whose result includes one (for example an unfiltered `ckms locate` by the key owner), also on the older nodes while releases are mixed in a rolling upgrade. The older release never rewrites these rows, so they are intact after upgrading again. Before downgrading, export each HSS/LMS key (`ckms locate --algorithm HSS_LMS`, then `ckms pqc keys export -f raw`), destroy it, and re-import it with `ckms pqc keys import -f hss-lms-pub` after upgrading again.
+
+**Replication (HSS/LMS keys).** The keys are ordinary rows of the replicated `objects` table. Verification writes nothing: there is no LMS state counter to keep consistent across instances or regions, which is why the KMS is verify-only.
+
 ## read_access
 
 Stores the operations that a given user is allowed to perform on a given object.

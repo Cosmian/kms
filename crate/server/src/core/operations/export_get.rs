@@ -413,19 +413,8 @@ pub(crate) async fn export_get_with_protocol_version(
         }
         ObjectType::Certificate => {
             if let Some(key_format_type) = &request.key_format_type {
-                #[cfg(not(feature = "non-fips"))]
-                let is_pkcs12 = *key_format_type == KeyFormatType::PKCS12;
-                #[cfg(feature = "non-fips")]
-                let is_pkcs12 = *key_format_type == KeyFormatType::PKCS12 || {
-                    #[cfg(feature = "non-fips")]
-                    {
-                        *key_format_type == KeyFormatType::Pkcs12Legacy
-                    }
-                    #[cfg(not(feature = "non-fips"))]
-                    {
-                        false
-                    }
-                };
+                let is_pkcs12 =
+                    *key_format_type == KeyFormatType::PKCS12 || is_legacy_pkcs12(*key_format_type);
                 if is_pkcs12 {
                     // retrieve the private key
                     owm = retrieve_private_key_for_certificate(
@@ -461,24 +450,9 @@ pub(crate) async fn export_get_with_protocol_version(
                     owm = Box::pin(post_process_pkcs7(kms, operation_type, user, owm)).await?;
                 }
 
-                #[cfg(not(feature = "non-fips"))]
                 let is_wrong_format = *key_format_type != KeyFormatType::X509
                     && *key_format_type != KeyFormatType::PKCS7
-                    && *key_format_type != KeyFormatType::PKCS12;
-                #[cfg(feature = "non-fips")]
-                let is_wrong_format = *key_format_type != KeyFormatType::X509
-                    && *key_format_type != KeyFormatType::PKCS7
-                    && *key_format_type != KeyFormatType::PKCS12
-                    && {
-                        #[cfg(feature = "non-fips")]
-                        {
-                            *key_format_type != KeyFormatType::Pkcs12Legacy
-                        }
-                        #[cfg(not(feature = "non-fips"))]
-                        {
-                            true
-                        }
-                    };
+                    && !is_pkcs12;
                 if is_wrong_format {
                     return Err(KmsError::Kmip21Error(
                         ErrorReason::Key_Format_Type_Not_Supported,
@@ -633,20 +607,9 @@ async fn post_process_private_key(
     // Both the plain and the PKCS#12 export of a private key come through here.
     ensure_tsa_key_is_not_exported(kms, owm).await?;
     // determine if the user wants a PKCS#12
-    #[cfg(feature = "non-fips")]
-    let is_pkcs12 = request.key_format_type == Some(KeyFormatType::PKCS12) || {
-        #[cfg(feature = "non-fips")]
-        {
-            request.key_format_type == Some(KeyFormatType::Pkcs12Legacy)
-        }
-        #[cfg(not(feature = "non-fips"))]
-        {
-            false
-        }
-    };
-
-    #[cfg(not(feature = "non-fips"))]
-    let is_pkcs12 = request.key_format_type == Some(KeyFormatType::PKCS12);
+    let is_pkcs12 = request
+        .key_format_type
+        .is_some_and(|f| f == KeyFormatType::PKCS12 || is_legacy_pkcs12(f));
     if is_pkcs12 {
         check_extractable_and_sensitive(owm, &request.key_wrapping_specification, true)?;
     }
@@ -1182,6 +1145,28 @@ const fn is_legacy_pkcs12(_key_format_type: KeyFormatType) -> bool {
     false
 }
 
+/// Legacy PKCS#12 uses the old RC2/3DES PBE algorithms and a SHA-1 MAC.
+#[cfg(feature = "non-fips")]
+fn apply_legacy_pkcs12_algorithms(
+    builder: &mut openssl::pkcs12::Pkcs12Builder,
+    key_format_type: Option<KeyFormatType>,
+) {
+    if key_format_type == Some(KeyFormatType::Pkcs12Legacy) {
+        builder
+            .cert_algorithm(Nid::PBE_WITHSHA1AND40BITRC2_CBC)
+            .key_algorithm(Nid::PBE_WITHSHA1AND3_KEY_TRIPLEDES_CBC)
+            .mac_md(MessageDigest::sha1());
+    }
+}
+
+/// The legacy PKCS#12 format does not exist in FIPS builds.
+#[cfg(not(feature = "non-fips"))]
+const fn apply_legacy_pkcs12_algorithms(
+    _builder: &mut openssl::pkcs12::Pkcs12Builder,
+    _key_format_type: Option<KeyFormatType>,
+) {
+}
+
 /// The private key in the requested Key Format Type, the default format when none is requested.
 fn private_key_object(
     openssl_key: &PKey<Private>,
@@ -1335,6 +1320,7 @@ const fn is_pqc_algorithm(algo: Option<CryptographicAlgorithm>) -> bool {
                 | CryptographicAlgorithm::ConfigurableKEM
                 | CryptographicAlgorithm::X25519MLKEM768
                 | CryptographicAlgorithm::X448MLKEM1024
+                | CryptographicAlgorithm::HSS_LMS
                 | CryptographicAlgorithm::SLHDSA_SHA2_128s
                 | CryptographicAlgorithm::SLHDSA_SHA2_128f
                 | CryptographicAlgorithm::SLHDSA_SHA2_192s
@@ -1634,17 +1620,7 @@ async fn build_pkcs12_for_private_key(
         .cert(&certificate)
         .ca(chain);
 
-    #[cfg(feature = "non-fips")]
-    {
-        // support for OLD PKCS#12 formats
-        #[cfg(feature = "non-fips")]
-        if request.key_format_type == Some(KeyFormatType::Pkcs12Legacy) {
-            pkcs12_builder
-                .cert_algorithm(Nid::PBE_WITHSHA1AND40BITRC2_CBC)
-                .key_algorithm(Nid::PBE_WITHSHA1AND3_KEY_TRIPLEDES_CBC)
-                .mac_md(MessageDigest::sha1());
-        }
-    }
+    apply_legacy_pkcs12_algorithms(&mut pkcs12_builder, request.key_format_type);
     let pkcs12 = pkcs12_builder
         .build2(&password)
         .context("export: unable to build the PKCS12")?;

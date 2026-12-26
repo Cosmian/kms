@@ -28,6 +28,8 @@ pub enum ImportKeyFormat {
     Aes,
     Chacha20,
     Pgp,
+    // An HSS/LMS public key (NIST SP 800-208), RFC 8554 §6.1 encoding, verify-only.
+    HssLmsPub,
 }
 
 #[derive(Deserialize, Debug, Clone, EnumIter, PartialEq, Eq, EnumString, ValueEnum)]
@@ -140,6 +142,29 @@ fn build_public_key_from_der_bytes(
             // Also it should not be specified if the cryptographic length is not specified.
             cryptographic_algorithm: None,
             // See comment above
+            cryptographic_length: None,
+            key_wrapping_data: None,
+        },
+    })
+}
+
+/// Wrap HSS/LMS public key bytes (RFC 8554 §6.1) into a `Raw` public key. The algorithm is set
+/// here because the bytes carry no OID; the server validates them and sets the length.
+fn build_hss_lms_public_key_from_bytes(bytes: Zeroizing<Vec<u8>>) -> Object {
+    Object::PublicKey(PublicKey {
+        key_block: KeyBlock {
+            key_format_type: KeyFormatType::Raw,
+            key_compression_type: None,
+            key_value: Some(KeyValue::Structure {
+                key_material: KeyMaterial::ByteString(bytes.into()),
+                attributes: Some(Box::new(Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::HSS_LMS),
+                    key_format_type: Some(KeyFormatType::Raw),
+                    object_type: Some(ObjectType::PublicKey),
+                    ..Attributes::default()
+                })),
+            }),
+            cryptographic_algorithm: Some(CryptographicAlgorithm::HSS_LMS),
             cryptographic_length: None,
             key_wrapping_data: None,
         },
@@ -416,6 +441,7 @@ pub fn prepare_key_import_elements(
             build_symmetric_key_from_bytes(CryptographicAlgorithm::ChaCha20, bytes)?
         }
         ImportKeyFormat::Pgp => build_pgp_key_from_bytes(bytes),
+        ImportKeyFormat::HssLmsPub => build_hss_lms_public_key_from_bytes(bytes),
     };
 
     // Generate the import attributes if links are specified.

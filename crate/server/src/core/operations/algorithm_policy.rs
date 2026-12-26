@@ -717,26 +717,15 @@ pub(crate) fn enforce_ecies_fixed_suite_for_pkey_id(
             );
         }
     } else if pkey_id == openssl::pkey::Id::ED25519 {
-        #[cfg(feature = "non-fips")]
-        {
-            if let Some(set) = allowed
-                && !set.contains(&RecommendedCurve::CURVEED25519)
-                && !set.contains(&RecommendedCurve::CURVE25519)
-            {
-                return deny(
-                    ErrorReason::Constraint_Violation,
-                    format!(
-                        "{operation_tag}: ECIES curve not allowed by policy: ED25519 (key={key_id})"
-                    ),
-                );
-            }
-        }
-
-        #[cfg(not(feature = "non-fips"))]
+        if let Some(set) = allowed
+            && !set.contains(&RecommendedCurve::CURVEED25519)
+            && !set.contains(&RecommendedCurve::CURVE25519)
         {
             return deny(
                 ErrorReason::Constraint_Violation,
-                format!("{operation_tag}: ECIES not allowed for key type: ED25519 (key={key_id})"),
+                format!(
+                    "{operation_tag}: ECIES curve not allowed by policy: ED25519 (key={key_id})"
+                ),
             );
         }
     } else {
@@ -949,13 +938,9 @@ fn validate_cryptographic_parameters(
     }
 
     // AES-XTS uses two keys and KMIP typically encodes the total key length (e.g., 512 bits).
-    // This is exercised by non-FIPS integration tests and is permitted there.
-    #[cfg(feature = "non-fips")]
-    if params.cryptographic_algorithm == Some(CryptographicAlgorithm::AES)
-        && params.block_cipher_mode == Some(BlockCipherMode::XTS)
-    {
-        // Skip the strict AES single-key length enforcement here; key sizes are validated
-        // on object creation/import via attributes.
+    // Skip the strict AES single-key length enforcement here; key sizes are validated on
+    // object creation/import via attributes.
+    if is_aes_xts(params) {
         return Ok(());
     }
     if let Some(padding) = params.padding_method {
@@ -1087,8 +1072,11 @@ fn validate_algorithm(
             // If an allowlist is configured, they must still be explicitly allowed.
         }
         #[cfg(feature = "non-fips")]
-        CryptographicAlgorithm::ConfigurableKEM | CryptographicAlgorithm::X448MLKEM1024 => {
-            // Configurable KEM and X448MLKEM1024 are in-scope in non-FIPS mode only.
+        CryptographicAlgorithm::ConfigurableKEM
+        | CryptographicAlgorithm::X448MLKEM1024
+        | CryptographicAlgorithm::HSS_LMS => {
+            // Configurable KEM, X448MLKEM1024 and HSS/LMS (verify-only) are in-scope in
+            // non-FIPS mode only.
         }
         _ => {
             return deny(
@@ -1221,12 +1209,57 @@ fn validate_signature_algorithm(
     Ok(())
 }
 
+/// AES-XTS (two keys, total length in KMIP) exists in non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+fn is_aes_xts(params: &CryptographicParameters) -> bool {
+    params.cryptographic_algorithm == Some(CryptographicAlgorithm::AES)
+        && params.block_cipher_mode == Some(BlockCipherMode::XTS)
+}
+
+/// AES-XTS is not available in FIPS builds.
+#[cfg(not(feature = "non-fips"))]
+const fn is_aes_xts(_params: &CryptographicParameters) -> bool {
+    false
+}
+
+/// P-256/P-384/P-521, the Curve25519/Curve448 family and, in non-FIPS builds, secp224k1 and
+/// secp256k1.
+#[cfg(feature = "non-fips")]
+const fn is_recommended_curve(curve: RecommendedCurve) -> bool {
+    matches!(
+        curve,
+        RecommendedCurve::P256
+            | RecommendedCurve::P384
+            | RecommendedCurve::P521
+            | RecommendedCurve::SECP224K1
+            | RecommendedCurve::SECP256K1
+            | RecommendedCurve::CURVE25519
+            | RecommendedCurve::CURVEED25519
+            | RecommendedCurve::CURVEED448
+            | RecommendedCurve::CURVE448
+    )
+}
+
+/// P-256/P-384/P-521 and the Curve25519/Curve448 family.
+#[cfg(not(feature = "non-fips"))]
+const fn is_recommended_curve(curve: RecommendedCurve) -> bool {
+    matches!(
+        curve,
+        RecommendedCurve::P256
+            | RecommendedCurve::P384
+            | RecommendedCurve::P521
+            | RecommendedCurve::CURVE25519
+            | RecommendedCurve::CURVEED25519
+            | RecommendedCurve::CURVEED448
+            | RecommendedCurve::CURVE448
+    )
+}
+
 fn validate_curve(
     curve: RecommendedCurve,
     whitelist: Option<&HashSet<RecommendedCurve>>,
 ) -> KResult<()> {
     // Default reject deprecated/weak curves.
-    #[cfg(feature = "non-fips")]
     match curve {
         RecommendedCurve::ANSIX9P192V2
         | RecommendedCurve::ANSIX9P192V3
@@ -1241,57 +1274,12 @@ fn validate_curve(
         _ => {}
     }
 
-    #[cfg(not(feature = "non-fips"))]
-    match curve {
-        RecommendedCurve::ANSIX9P192V2
-        | RecommendedCurve::ANSIX9P192V3
-        | RecommendedCurve::ANSIX9P239V1
-        | RecommendedCurve::ANSIX9P239V2
-        | RecommendedCurve::ANSIX9P239V3 => {
-            return deny(
-                ErrorReason::Constraint_Violation,
-                format!("Deprecated curve: {curve}"),
-            );
-        }
-        _ => {}
-    }
-
-    // Allow P-256/P-384/P-521 and Curve25519 family.
-    #[cfg(feature = "non-fips")]
-    match curve {
-        RecommendedCurve::P256
-        | RecommendedCurve::P384
-        | RecommendedCurve::P521
-        | RecommendedCurve::SECP224K1
-        | RecommendedCurve::SECP256K1
-        | RecommendedCurve::CURVE25519
-        | RecommendedCurve::CURVEED25519
-        | RecommendedCurve::CURVEED448
-        | RecommendedCurve::CURVE448 => {}
-        _ => {
-            return deny(
-                ErrorReason::Constraint_Violation,
-                format!("Curve not in recommended set: {curve}"),
-            );
-        }
-    }
-
-    #[cfg(not(feature = "non-fips"))]
-    match curve {
-        RecommendedCurve::P256
-        | RecommendedCurve::P384
-        | RecommendedCurve::P521
-        | RecommendedCurve::CURVE25519
-        | RecommendedCurve::CURVEED25519
-        | RecommendedCurve::CURVEED448
-        | RecommendedCurve::CURVE448 => {}
-        _ => {
-            // Many named curves exist; keep it conservative.
-            return deny(
-                ErrorReason::Constraint_Violation,
-                format!("Curve not in recommended set: {curve}"),
-            );
-        }
+    // Many named curves exist; keep it conservative.
+    if !is_recommended_curve(curve) {
+        return deny(
+            ErrorReason::Constraint_Violation,
+            format!("Curve not in recommended set: {curve}"),
+        );
     }
 
     // Curve allowlist semantics are consistent with other allowlists:

@@ -1,0 +1,75 @@
+{
+  "tag": "Import",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": ""
+    },
+    {
+      "tag": "ObjectType",
+      "type": "Enumeration",
+      "value": "PublicKey"
+    },
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "CryptographicAlgorithm",
+          "type": "Enumeration",
+          "value": "HSS_LMS"
+        },
+        {
+          "tag": "CryptographicUsageMask",
+          "type": "Integer",
+          "value": 2
+        },
+        {
+          "tag": "ObjectType",
+          "type": "Enumeration",
+          "value": "PublicKey"
+        },
+        {
+          "tag": "ActivationDate",
+          "type": "DateTime",
+          "value": "2024-01-01T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "tag": "PublicKey",
+      "value": [
+        {
+          "tag": "KeyBlock",
+          "value": [
+            {
+              "tag": "KeyFormatType",
+              "type": "Enumeration",
+              "value": "Raw"
+            },
+            {
+              "tag": "KeyValue",
+              "value": [
+                {
+                  "tag": "KeyMaterial",
+                  "type": "ByteString",
+                  "value": "00000009000000050000000461A5D57D37F5E46BFB7520806B07A1B850650E3B31FE4A773EA29A07F09CF2EA30E579F0DF58EF8E298DA0434CB2B878"
+                }
+              ]
+            },
+            {
+              "tag": "CryptographicAlgorithm",
+              "type": "Enumeration",
+              "value": "HSS_LMS"
+            },
+            {
+              "tag": "CryptographicLength",
+              "type": "Integer",
+              "value": 256
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

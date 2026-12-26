@@ -69,6 +69,43 @@ the same flow with another algorithm name:
 ckms pqc keys create --algorithm slh-dsa-shake-256f --tag my-hash-signer
 ```
 
+## Verifying LMS/HSS signatures (firmware and code signing)
+
+Firmware and code signers often use LMS or its multi-tree form HSS (NIST SP 800-208, RFC 8554): stateful
+hash-based signatures. The KMS verifies these signatures but never signs with them, and refuses HSS/LMS
+private keys: each LMS one-time key must be used once, which a replicated KMS cannot guarantee. Keep the
+signing key in the signer (an HSM or an offline tool that manages the state).
+
+1. Prepare the public key in the RFC 8554 §6.1 HSS encoding: a 4-byte level count followed by the
+   top-level LMS public key. A plain LMS public key is an HSS key with one level: prepend `00000001`.
+   A plain LMS signature likewise gets the 4-byte prefix `00000000`.
+
+   ```shell
+   # plain LMS public key and signature to HSS (L = 1)
+   { printf '\000\000\000\001'; cat lms.pub; } > hss.pub
+   { printf '\000\000\000\000'; cat firmware.lms.sig; } > firmware.sig
+   ```
+
+2. Import the public key in `hss-lms-pub` format. The server checks the encoding and sets the
+   algorithm (`HSS_LMS`) and the length (192 or 256 bits).
+
+   ```shell
+   ckms pqc keys import -f hss-lms-pub hss.pub --tag firmware-signer
+   ```
+
+3. Verify a file against its signature with the imported public key:
+
+   ```shell
+   ckms pqc sign-verify firmware.bin firmware.sig --key-id <public_key_id>
+   ```
+
+   `sign-verify` prints `Signature verification is Valid` or `Signature verification is Invalid`.
+   The KMIP `SignatureVerify` operation also accepts large files in several parts (multi-part).
+
+Limits: non-FIPS builds only (the OpenSSL FIPS provider 3.5.9 has no LMS) and not on Windows builds; keys in
+raw HSS encoding only (no PEM, SubjectPublicKeyInfo or X.509 certificate); no XMSS. See
+[HSS/LMS](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#hsslms--stateful-hash-based-signature-verification).
+
 ## Post-quantum certificate authority
 
 An ML-DSA certificate authority issues certificates for ML-DSA, SLH-DSA and ML-KEM keys. The commands

@@ -619,6 +619,7 @@
         "formatAes": "AES",
         "formatChacha20": "ChaCha20",
         "formatPgp": "OpenPGP (.asc ou binaire)",
+        "formatHssLmsPub": "Clé publique HSS/LMS (RFC 8554, vérification uniquement)",
         "usageSign": "Signer",
         "usageVerify": "Vérifier",
         "usageEncrypt": "Chiffrer",
@@ -1837,7 +1838,7 @@
     },
     "pqcVerify": {
         "title": "Vérification de signature PQC",
-        "intro": "Vérifier une signature PQC (ML-DSA ou SLH-DSA) pour un fichier de données donné.",
+        "intro": "Vérifier une signature PQC (ML-DSA, SLH-DSA ou HSS/LMS) pour un fichier de données donné.",
         "introKey": "La clé peut être identifiée soit par son ID, soit par ses tags associés.",
         "dataFile": "Fichier de données",
         "pleaseSelectDataFile": "Veuillez sélectionner le fichier de données",

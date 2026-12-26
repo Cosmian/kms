@@ -4,7 +4,7 @@ In [chapter 4](https://docs.oasis-open.org/kmip/kmip-spec/v2.1/os/kmip-spec-v2.1
 
 Extensions in KMIP consist mostly in augmenting enumerations with new values and attributing a specific prefix values, usually `0x8880` to the new variants.
 
-To support [Covercrypt](https://github.com/Cosmian/cover_crypt), Cosmian is using a few extensions listed below.
+To support [Covercrypt](https://github.com/Cosmian/cover_crypt) and HSS/LMS signature verification, Cosmian is using a few extensions listed below.
 
 ![Attribute extensions: Covercrypt values added to KMIP 2.1 attributes](diagrams/attributes_overview.svg)
 
@@ -43,7 +43,10 @@ In the Eviden KMS, `IV Length` is in bits, a multiple of 8 and at most 1024; it 
 
 ```c
 CoverCrypt = 0x8880_0004,
+HSS_LMS = 0x8880_000A,
 ```
+
+`HSS_LMS` identifies HSS/LMS public keys (NIST SP 800-208, RFC 8554), stored in `Raw` format for signature verification only, in non-FIPS builds only (see [HSS/LMS](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#hsslms--stateful-hash-based-signature-verification)).
 
 ## Vendor Attributes
 

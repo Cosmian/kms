@@ -619,6 +619,7 @@
         "formatAes": "AES",
         "formatChacha20": "ChaCha20",
         "formatPgp": "OpenPGP（.asc 或二进制）",
+        "formatHssLmsPub": "HSS/LMS 公钥（RFC 8554，仅用于验证）",
         "usageSign": "签名",
         "usageVerify": "验证",
         "usageEncrypt": "加密",
@@ -1837,7 +1838,7 @@
     },
     "pqcVerify": {
         "title": "PQC 验证",
-        "intro": "验证给定数据文件的 PQC 签名（ML-DSA 或 SLH-DSA）。",
+        "intro": "验证给定数据文件的 PQC 签名（ML-DSA、SLH-DSA 或 HSS/LMS）。",
         "introKey": "可以使用密钥的 ID 或关联标签来标识密钥。",
         "dataFile": "数据文件",
         "pleaseSelectDataFile": "请选择数据文件",

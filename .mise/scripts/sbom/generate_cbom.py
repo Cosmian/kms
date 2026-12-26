@@ -107,7 +107,7 @@ LIBRARIES: dict[str, dict[str, str]] = {
 #   padding          padding scheme: oaep pkcs1v15 pss raw none (optional)
 #   key_size         key size in bits; None = variable / curve-dependent
 #   classical_security  classical security level in bits
-#   nist_pqc_level   NIST PQC category (0 = classical, 1/3/5 = PQC)
+#   nist_pqc_level   NIST PQC category (0 = classical, 1/3/5 = PQC, None = PQC without category)
 #   fips             True = FIPS 140-3 approved
 #                    False = non-FIPS only (feature-flagged at compile time)
 #                    "restricted" = conditionally approved (e.g. SHA-1)
@@ -1086,6 +1086,22 @@ ALGORITHMS: list[dict[str, Any]] = [
         'usage': 'Native OpenSSL hybrid KEM X448 + ML-KEM-1024; KMIP Encrypt/Decrypt (non-FIPS only)',
         'patterns': [r'"X448MLKEM1024"'],
     },
+    # Stateful hash-based signatures (NIST SP 800-208, RFC 8554): verification only. SP 800-208
+    # assigns no NIST PQC category; SHA-256/192 (m = 24) to SHA-256/256 (m = 32) parameter sets.
+    {
+        'bom_ref': 'algo-hss-lms',
+        'name': 'HSS/LMS',
+        'primitive': 'signature',
+        'parameter_set': 'LMS SHA-256/192, SHA-256/256, SHAKE-256/192, SHAKE-256/256; H5-H25; W1-W8',
+        'key_size': None,
+        'classical_security': 192,
+        'nist_pqc_level': None,
+        'fips': False,
+        'functions': ['verify'],
+        'implementing_libs': ['openssl'],
+        'usage': 'KMIP Import/Register of HSS/LMS public keys and Signature Verify (NIST SP 800-208, RFC 8554; verify-only, non-FIPS only)',
+        'patterns': [r'c"LMS"'],
+    },
 ]
 
 # Post-quantum signatures implemented by the OpenSSL provider in crate/crypto `pqc`
@@ -1252,8 +1268,9 @@ def build_algorithm_component(
         'certificationLevel': certification_level(algo),
         'cryptoFunctions': functions,
         'classicalSecurityLevel': algo['classical_security'],
-        'nistQuantumSecurityLevel': algo['nist_pqc_level'],
     }
+    if algo['nist_pqc_level'] is not None:
+        algo_props['nistQuantumSecurityLevel'] = algo['nist_pqc_level']
     exact: list[dict[str, str]] = []
     if functions != algo['functions']:
         exact.append(
