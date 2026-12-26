@@ -1,0 +1,12 @@
+name = "KMIP 2.0 Query Profiles"
+description = "Query Profiles returns one Profile Information with the Baseline Server profile (#1853) using KMIP 2.0"
+wire_format = "binary"
+kmip_version = [2, 0]
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+
+[steps.assert_fields]
+ProfileName = "0x0000012B"

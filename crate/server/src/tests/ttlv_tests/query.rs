@@ -149,8 +149,11 @@ fn test_query_(major: i32, minor: i32) {
     }
 }
 
-/// Operations listed by a KMIP 2.`minor` `QueryOperations` request.
-fn query_operations_2_x(minor: i32) -> Vec<kmip_2_1::kmip_types::OperationEnumeration> {
+/// Binary TTLV KMIP 2.`minor` Query with the given Query Functions.
+fn query_2_x(
+    minor: i32,
+    query_function: Vec<kmip_2_1::kmip_types::QueryFunction>,
+) -> kmip_2_1::kmip_operations::QueryResponse {
     let request_message = RequestMessage {
         request_header: RequestMessageHeader {
             protocol_version: ProtocolVersion {
@@ -167,9 +170,7 @@ fn query_operations_2_x(minor: i32) -> Vec<kmip_2_1::kmip_types::OperationEnumer
                 unique_batch_item_id: None,
                 request_payload: kmip_2_1::kmip_operations::Operation::Query(
                     kmip_2_1::kmip_operations::Query {
-                        query_function: Some(vec![
-                            kmip_2_1::kmip_types::QueryFunction::QueryOperations,
-                        ]),
+                        query_function: Some(query_function),
                         ..Default::default()
                     },
                 ),
@@ -180,19 +181,48 @@ fn query_operations_2_x(minor: i32) -> Vec<kmip_2_1::kmip_types::OperationEnumer
     let response = get_client()
         .send_request::<RequestMessage, ResponseMessage>(KmipFlavor::Kmip2, &request_message)
         .expect("Failed to send request");
-    let Some(ResponseMessageBatchItemVersioned::V21(batch_item)) = response.batch_item.first()
+    let Some(ResponseMessageBatchItemVersioned::V21(batch_item)) =
+        response.batch_item.into_iter().next()
     else {
         panic!("Expected a V21 response batch item");
     };
     let Some(kmip_2_1::kmip_operations::Operation::QueryResponse(query_response)) =
-        &batch_item.response_payload
+        batch_item.response_payload
     else {
         panic!("Expected QueryResponse");
     };
-    query_response
-        .operation
-        .clone()
-        .expect("Expected operations")
+    *query_response
+}
+
+/// Operations listed by a KMIP 2.`minor` `QueryOperations` request.
+fn query_operations_2_x(minor: i32) -> Vec<kmip_2_1::kmip_types::OperationEnumeration> {
+    query_2_x(
+        minor,
+        vec![kmip_2_1::kmip_types::QueryFunction::QueryOperations],
+    )
+    .operation
+    .expect("Expected operations")
+}
+
+/// KMIP 2.0 and 2.1 Query Profiles return the Baseline Server profile; a non-FIPS build
+/// returns no Validation Information.
+#[test]
+fn test_query_profiles_and_validations_2_x_binary() {
+    use kmip_2_1::kmip_types::{ProfileName, QueryFunction};
+    log_init(option_env!("RUST_LOG"));
+    for minor in [0, 1] {
+        let response = query_2_x(
+            minor,
+            vec![
+                QueryFunction::QueryProfiles,
+                QueryFunction::QueryValidations,
+            ],
+        );
+        let profiles = response.profiles_information.expect("Profile Information");
+        let names: Vec<_> = profiles.iter().map(|p| p.profile_name).collect();
+        assert_eq!(names, [ProfileName::BaselineServer], "KMIP 2.{minor}");
+        assert!(response.validation_information.is_none(), "KMIP 2.{minor}");
+    }
 }
 
 /// Ping, Set Constraints and Get Constraints are KMIP 2.1 operations: they do not occur in the

@@ -659,12 +659,13 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Base objects	RNG Parameters	OK
 2.1 TTLV/HTTPS	Base objects	RNG Parameters	OK
 2.1 JSON/HTTPS	Base objects	RNG Parameters	OK
-2.0 TTLV/TLS	Base objects	Profile Information	FAIL
-2.0 TTLV/HTTPS	Base objects	Profile Information	FAIL
-2.0 JSON/HTTPS	Base objects	Profile Information	FAIL
-2.1 TTLV/TLS	Base objects	Profile Information	FAIL
-2.1 TTLV/HTTPS	Base objects	Profile Information	FAIL
-2.1 JSON/HTTPS	Base objects	Profile Information	FAIL
+2.0 TTLV/TLS	Base objects	Profile Information	OK
+2.0 TTLV/HTTPS	Base objects	Profile Information	OK
+2.0 JSON/HTTPS	Base objects	Profile Information	OK
+2.1 TTLV/TLS	Base objects	Profile Information	OK
+2.1 TTLV/HTTPS	Base objects	Profile Information	OK
+2.1 JSON/HTTPS	Base objects	Profile Information	OK
+# Deliberate FAIL (#1853): this gate runs a non-FIPS build, which loads no validated module and returns no Validation Information (KMIP 2.1 §6.1.40); FIPS builds return CMVP #5586.
 2.0 TTLV/TLS	Base objects	Validation Information	FAIL
 2.0 TTLV/HTTPS	Base objects	Validation Information	FAIL
 2.0 JSON/HTTPS	Base objects	Validation Information	FAIL
