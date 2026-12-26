@@ -21,10 +21,10 @@ When a stream or by-parts operation is requested:
 
 The Eviden KMS server supports the following hashing algorithms:
 
-- SHA-224, SHA-256, SHA-384, SHA-512
+- SHA-224, SHA-256, SHA-384, SHA-512, SHA-512/224, SHA-512/256
 - SHA3-224, SHA3-256, SHA3-384, SHA3-512
 
-Other algorithms return `Feature_Not_Supported`.
+Other algorithms, including SHA-1, MD5 and RIPEMD-160, return `Feature_Not_Supported`.
 
 For the complete list of supported hashing algorithms, please check the [algorithms page](../certifications_and_compliance/cryptographic_algorithms/algorithms.md).
 

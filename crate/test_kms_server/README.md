@@ -168,6 +168,8 @@ replays the steps sequentially.
 | KMIP Operations | `hash_sha3_384` | Computes a SHA3_384 hash of data | 1 |
 | KMIP Operations | `hash_sha3_512` | Computes a SHA3_512 hash of data | 1 |
 | KMIP Operations | `hash_sha512` | Computes a SHA512 hash of data | 1 |
+| KMIP Operations | `hash_sha512_224` | Computes the SHA-512/224 hash of "abc" and checks the FIPS 180-4 known answer (#1851) | 1 |
+| KMIP Operations | `hash_sha512_256` | Computes the SHA-512/256 hash of "abc" and checks the FIPS 180-4 known answer (#1851) | 1 |
 | KMIP Operations | `import_key` | Imports an AES-256 key with explicit UID, gets it, revokes, and destroys | 4 |
 | KMIP Operations | `interval_wire_types` | Protection Period, Rotate Interval and Rotate Offset are KMIP Intervals (KMIP 2.1 §4.43, | 6 |
 | KMIP Operations | `join_split_key_ceremony_uid_taken` | Regression for issue #1785. A Crypto Officer stamps a key with the ceremony attribute and | 16 |
