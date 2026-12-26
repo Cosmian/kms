@@ -1,6 +1,8 @@
 import { Button, Card, Form, Input, Select, Space } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
+import { useOutletContext } from "react-router-dom";
+import type { LayoutOutletContext } from "../../components/layout/NonFipsRoute";
 import KeyIdInput from "../../components/common/KeyIdInput";
 import { FormUploadDragger } from "../../components/common/FormUpload";
 import { getMimeType, saveDecryptedFile, sendKmipRequest } from "../../utils/utils";
@@ -13,7 +15,7 @@ interface SymmetricDecryptFormData {
     fileName: string;
     keyId?: string;
     tags?: string[];
-    dataEncryptionAlgorithm: "AesGcm" | "AesXts" | "AesGcmSiv" | "Chacha20Poly1305" | "AesCbc";
+    dataEncryptionAlgorithm: "AesGcm" | "AesXts" | "AesGcmSiv" | "Chacha20Poly1305" | "AesCbc" | "AesCtr" | "AesCfb" | "AesOfb" | "AesCcm";
     outputFile?: string;
     authenticationData?: Uint8Array;
 }
@@ -23,13 +25,24 @@ const SymmetricDecryptForm: React.FC = () => {
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const selectedEncryptionAlgorithm = Form.useWatch("dataEncryptionAlgorithm", form);
     const { t } = useTranslation("actions");
+    // Fail closed: FIPS is assumed until the layout reports otherwise.
+    const isFips = useOutletContext<LayoutOutletContext | undefined>()?.isFips ?? true;
     const DATA_ENCRYPTION_ALGORITHMS = [
         { label: t("symmetricDecrypt.algorithmDefault", { algorithm: "AES-GCM" }), value: "AesGcm" },
         { label: "AES-CBC", value: "AesCbc" },
         { label: "AES-XTS", value: "AesXts" },
         { label: "AES-GCM-SIV", value: "AesGcmSiv" },
         { label: "ChaCha20-Poly1305", value: "Chacha20Poly1305" },
+        ...(isFips
+            ? []
+            : [
+                  { label: "AES-CTR", value: "AesCtr" },
+                  { label: "AES-CFB", value: "AesCfb" },
+                  { label: "AES-OFB", value: "AesOfb" },
+                  { label: "AES-CCM", value: "AesCcm" },
+              ]),
     ];
+    const unauthenticatedMode = ["AesXts", "AesCbc", "AesCtr", "AesCfb", "AesOfb"].includes(selectedEncryptionAlgorithm);
 
     const onFinish = async (values: SymmetricDecryptFormData) => {
         const id = values.keyId ? values.keyId : values.tags ? JSON.stringify(values.tags) : undefined;
@@ -119,16 +132,16 @@ const SymmetricDecryptForm: React.FC = () => {
                             rules={[{ required: true }]}
                             help={t("symmetricDecrypt.algorithmHelp")}
                         >
-                            <Select options={DATA_ENCRYPTION_ALGORITHMS} />
+                            <Select options={DATA_ENCRYPTION_ALGORITHMS} data-testid="sym-decrypt-algorithm" />
                         </Form.Item>
 
-                        {selectedEncryptionAlgorithm !== "AesXts" && selectedEncryptionAlgorithm !== "AesCbc" && (
+                        {!unauthenticatedMode && (
                             <Form.Item
                                 name="authenticationData"
                                 label={t("symmetricDecrypt.authenticationData")}
                                 help={t("symmetricDecrypt.authenticationDataHelp")}
                             >
-                                <Input placeholder={t("symmetricDecrypt.enterAuthenticationData")} />
+                                <Input placeholder={t("symmetricDecrypt.enterAuthenticationData")} data-testid="sym-decrypt-aad" />
                             </Form.Item>
                         )}
                     </Card>

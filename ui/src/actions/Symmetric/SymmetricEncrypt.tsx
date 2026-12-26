@@ -15,7 +15,7 @@ interface SymmetricEncryptFormData {
     fileName: string;
     keyId?: string;
     tags?: string[];
-    dataEncryptionAlgorithm: "AesGcm" | "AesGcmSiv" | "Chacha20Poly1305" | "AesXts" | "AesCbc";
+    dataEncryptionAlgorithm: "AesGcm" | "AesGcmSiv" | "Chacha20Poly1305" | "AesXts" | "AesCbc" | "AesCtr" | "AesCfb" | "AesOfb" | "AesCcm";
     outputFile?: string;
     nonce?: Uint8Array;
     authenticationData?: Uint8Array;
@@ -30,6 +30,8 @@ const SymmetricEncryptForm: React.FC = () => {
     // Fail closed: FIPS is assumed until the layout reports otherwise.
     const isFips = useOutletContext<LayoutOutletContext | undefined>()?.isFips ?? true;
     const callerChoosesNonce = !(isFips && selectedEncryptionAlgorithm === "AesGcm");
+    // AES-CBC, XTS, CTR, CFB and OFB authenticate nothing: no AAD field (the nonce is server-generated).
+    const unauthenticatedMode = ["AesXts", "AesCbc", "AesCtr", "AesCfb", "AesOfb"].includes(selectedEncryptionAlgorithm);
 
     const onFinish = async (values: SymmetricEncryptFormData) => {
         const id = values.keyId ? values.keyId : values.tags ? JSON.stringify(values.tags) : undefined;
@@ -47,7 +49,11 @@ const SymmetricEncryptForm: React.FC = () => {
             );
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
-                const { IVCounterNonce, Data, AuthenticatedEncryptionTag } = await parse_encrypt_ttlv_response(result_str);
+                const response = await parse_encrypt_ttlv_response(result_str);
+                const Data: Uint8Array = response.Data;
+                // Absent when the mode has none (CBC, XTS, CTR, CFB, OFB have no tag).
+                const IVCounterNonce: Uint8Array = response.IVCounterNonce ?? new Uint8Array();
+                const AuthenticatedEncryptionTag: Uint8Array = response.AuthenticatedEncryptionTag ?? new Uint8Array();
                 const combinedData = new Uint8Array(IVCounterNonce.length + Data.length + AuthenticatedEncryptionTag.length);
                 combinedData.set(IVCounterNonce, 0);
                 combinedData.set(Data, IVCounterNonce.length);
@@ -128,20 +134,24 @@ const SymmetricEncryptForm: React.FC = () => {
                             rules={[{ required: true }]}
                             help={t("symmetricEncrypt.algorithmHelp")}
                         >
-                            <Select>
+                            <Select data-testid="sym-encrypt-algorithm">
                                 <Select.Option value="AesGcm">AES-GCM</Select.Option>
                                 <Select.Option value="AesGcmSiv">AES-GCM-SIV</Select.Option>
                                 <Select.Option value="AesCbc">AES-CBC</Select.Option>
                                 <Select.Option value="Chacha20Poly1305">ChaCha20-Poly1305</Select.Option>
                                 <Select.Option value="AesXts">AES-XTS</Select.Option>
+                                {!isFips && <Select.Option value="AesCtr">AES-CTR</Select.Option>}
+                                {!isFips && <Select.Option value="AesCfb">AES-CFB</Select.Option>}
+                                {!isFips && <Select.Option value="AesOfb">AES-OFB</Select.Option>}
+                                {!isFips && <Select.Option value="AesCcm">AES-CCM</Select.Option>}
                             </Select>
                         </Form.Item>
 
-                        {selectedEncryptionAlgorithm !== "AesXts" && selectedEncryptionAlgorithm !== "AesCbc" && (
+                        {!unauthenticatedMode && (
                             <>
                                 {callerChoosesNonce && (
                                     <Form.Item name="nonce" label={t("symmetricEncrypt.nonceIv")} help={t("symmetricEncrypt.nonceHelp")}>
-                                        <Input placeholder={t("symmetricEncrypt.enterNonce")} />
+                                        <Input placeholder={t("symmetricEncrypt.enterNonce")} data-testid="sym-encrypt-nonce" />
                                     </Form.Item>
                                 )}
 
@@ -150,7 +160,7 @@ const SymmetricEncryptForm: React.FC = () => {
                                     label={t("symmetricEncrypt.authenticationData")}
                                     help={t("symmetricEncrypt.authenticationDataHelp")}
                                 >
-                                    <Input placeholder={t("symmetricEncrypt.enterAuthenticationData")} />
+                                    <Input placeholder={t("symmetricEncrypt.enterAuthenticationData")} data-testid="sym-encrypt-aad" />
                                 </Form.Item>
                             </>
                         )}

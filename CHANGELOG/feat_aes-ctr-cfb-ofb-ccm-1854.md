@@ -8,11 +8,19 @@
 
 - `ckms sym encrypt|decrypt --data-encryption-algorithm` accepts `aes-ctr`, `aes-cfb`, `aes-ofb` and `aes-ccm` in non-FIPS builds. `aes-ccm` is server side only: client-side file encryption refuses it because CCM cannot stream.
 
+### Web UI
+
+- The symmetric Encrypt and Decrypt forms offer AES-CTR, AES-CFB, AES-OFB and AES-CCM when the server is not FIPS.
+
 ## Bug Fixes
 
 ### CLI
 
 - `ckms sym encrypt --nonce` (server side) writes the caller's nonce into the output file: the server only returns an IV it generated, so the file used to miss it and could not be decrypted.
+
+### Web UI
+
+- The symmetric Encrypt form no longer fails when the response carries no IV or tag (AES-CBC, AES-XTS and the new unauthenticated modes).
 
 ---
 
