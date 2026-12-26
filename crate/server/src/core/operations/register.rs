@@ -293,7 +293,11 @@ mod tests {
             .ok_or_else(|| {
                 KmsError::Default("Add Attribute left no Last Change Date".to_owned())
             })?;
-        assert!(changed >= registered, "{changed} < {registered}");
+        if changed < registered {
+            return Err(KmsError::Default(format!(
+                "Last Change Date moved back: {changed} < {registered}"
+            )));
+        }
         Ok(())
     }
 
