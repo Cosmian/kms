@@ -158,7 +158,7 @@ replays the steps sequentially.
 | KMIP Operations | `discover_versions` | Queries supported KMIP protocol versions from the server | 1 |
 | KMIP Operations | `get_attribute_list` | Creates a key and retrieves the list of its attribute names | 4 |
 | KMIP Operations | `get_attributes` | Creates a symmetric key, retrieves its attributes, then cleans up | 4 |
-| KMIP Operations | `get_attributes_certificate_json_endpoints` | The JSON endpoints /kmip/2_1 and /kmip leave out the X.509 Certificate Issuer and Subject Structures. | 3 |
+| KMIP Operations | `get_attributes_certificate_json_endpoints` | /kmip/2_1 leaves out the X.509 Certificate Issuer and Subject Structures; /kmip returns them unless json_spec_names = false. | 3 |
 | KMIP Operations | `get_attributes_certificate_server_set` | Get Attributes of a registered certificate and opaque object returns the server-set metadata. | 4 |
 | KMIP Operations | `get_deactivated_key` | KMIP 2.1 §6.1.19: Get does not forbid a Deactivated object (§4.57 only forbids applying protection with it). An active AES key revoked with reason Unspecified (Deactivated) is still returned by Get, with its key material and its current State. | 4 |
 | KMIP Operations | `get_x509_public_key` | Non-regression for #1702: Get of a public key with Key Format Type X509 returns the SubjectPublicKeyInfo DER instead of failing. | 4 |
