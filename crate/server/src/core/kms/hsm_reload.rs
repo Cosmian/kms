@@ -33,6 +33,7 @@ use crate::{
 pub(crate) const HSM_RELOAD_AUDIT_OPERATION: &str = "hsm:config-reload";
 
 /// Audit user of a reload triggered by `SIGHUP`: the process cannot know who sent the signal.
+#[cfg(any(unix, test))]
 const SIGHUP_ACTOR: &str = "system:sighup";
 
 /// An HSM instance shared by the runtime, its object store and crypto oracle.
@@ -56,7 +57,8 @@ pub(crate) struct HsmRuntime {
 /// What asked for a reload; recorded in its audit event.
 #[derive(Clone, Copy)]
 pub(crate) enum ReloadTrigger<'a> {
-    /// `SIGHUP` sent to the server process.
+    /// `SIGHUP` sent to the server process; there is no `SIGHUP` outside Unix.
+    #[cfg(any(unix, test))]
     Signal,
     /// `POST /hsm/reload` by this Crypto Officer.
     Api(&'a UserId),
@@ -65,6 +67,7 @@ pub(crate) enum ReloadTrigger<'a> {
 impl ReloadTrigger<'_> {
     const fn name(self) -> &'static str {
         match self {
+            #[cfg(any(unix, test))]
             Self::Signal => "sighup",
             Self::Api(_) => "api",
         }
@@ -72,6 +75,7 @@ impl ReloadTrigger<'_> {
 
     fn user(self) -> String {
         match self {
+            #[cfg(any(unix, test))]
             Self::Signal => SIGHUP_ACTOR.to_owned(),
             Self::Api(user) => user.as_str().to_owned(),
         }
