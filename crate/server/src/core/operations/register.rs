@@ -67,6 +67,10 @@ pub(crate) async fn register(
     // whatever the client supplied.
     let initial_date = creation_time()?;
     request.attributes.initial_date = Some(initial_date);
+    // KMIP 2.1 §4.29: Last Change Date SHALL always have a value, implicitly set by Register; an
+    // Opaque Object has no key block, so only these request attributes are stored for it
+    let now_stored = time_normalize()?;
+    request.attributes.last_change_date = Some(now_stored);
 
     // KMIP 2.1 §4.28: Key Value Present SHALL be created by the server (false) when the Key
     // Value is absent from the registered Key Block (the Key Value Location may say where it is).
@@ -97,7 +101,6 @@ pub(crate) async fn register(
     request.attributes.fresh.get_or_insert(true);
 
     // Also set it in the object's attributes for consistency
-    let now_stored = time_normalize()?;
     if let Ok(object_attributes) = request.object.attributes_mut() {
         object_attributes.state = Some(desired_state);
         object_attributes.initial_date = Some(initial_date);
@@ -230,6 +233,67 @@ mod tests {
                 converted.err()
             )));
         }
+        Ok(())
+    }
+
+    /// KMIP 2.1 §4.29: Register sets the Last Change Date of an Opaque Object (no key block), and
+    /// a later change never moves it back.
+    #[tokio::test]
+    async fn register_opaque_object_sets_last_change_date() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_attributes::Attribute,
+            kmip_objects::OpaqueObject,
+            kmip_operations::AddAttribute,
+            kmip_types::{Name, NameType, OpaqueDataType},
+        };
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("opaque-owner@example.com");
+        let uid = kms
+            .register(
+                Register {
+                    object_type: ObjectType::OpaqueObject,
+                    attributes: Attributes {
+                        object_type: Some(ObjectType::OpaqueObject),
+                        ..Attributes::default()
+                    },
+                    object: Object::OpaqueObject(OpaqueObject {
+                        opaque_data_type: OpaqueDataType::Unknown,
+                        opaque_data_value: b"hello".to_vec(),
+                    }),
+                    protection_storage_masks: None,
+                },
+                &owner,
+            )
+            .await?
+            .unique_identifier;
+        let registered = kms
+            .get_attributes(GetAttributes::from(uid.to_string()), &owner)
+            .await?
+            .attributes
+            .last_change_date
+            .ok_or_else(|| KmsError::Default("Register left no Last Change Date".to_owned()))?;
+
+        kms.add_attribute(
+            AddAttribute {
+                unique_identifier: uid.clone(),
+                new_attribute: Attribute::Name(Name {
+                    name_value: "opaque-last-change".to_owned(),
+                    name_type: NameType::UninterpretedTextString,
+                }),
+            },
+            &owner,
+        )
+        .await?;
+        let changed = kms
+            .get_attributes(GetAttributes::from(uid.to_string()), &owner)
+            .await?
+            .attributes
+            .last_change_date
+            .ok_or_else(|| {
+                KmsError::Default("Add Attribute left no Last Change Date".to_owned())
+            })?;
+        assert!(changed >= registered, "{changed} < {registered}");
         Ok(())
     }
 

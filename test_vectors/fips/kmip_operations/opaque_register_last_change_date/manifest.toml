@@ -1,0 +1,26 @@
+name = "Register of an Opaque Object sets its Last Change Date"
+description = """
+KMIP 2.1 §4.29: the Last Change Date SHALL always have a value and is implicitly set by Register. \
+An Opaque Object has no Key Block, so Register sets it on the request attributes (#1851).
+"""
+
+[[steps]]
+operation = "Register"
+request = "step1_register_opaque_object.json"
+assert_success = true
+
+[steps.capture]
+opaque_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+
+[steps.assert_count]
+LastChangeDate = 1
+
+[[steps]]
+operation = "Destroy"
+request = "step3_destroy.json"
+assert_success = true

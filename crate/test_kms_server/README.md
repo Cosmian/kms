@@ -185,6 +185,7 @@ replays the steps sequentially.
 | KMIP Operations | `mac_hmac_sha512` | Creates an HMACSHA512 HMAC key, computes a MAC over data | 2 |
 | KMIP Operations | `nist_key_type_creation_only` | KMIP 2.1 §4.34: NIST Key Type is set by the client at Create or Register; Add Attribute and Set Attribute return Read_Only_Attribute with a read-only (not server-managed) message (#1686) | 4 |
 | KMIP Operations | `opaque_data` | Imports opaque data, retrieves it, then destroys | 4 |
+| KMIP Operations | `opaque_register_last_change_date` | KMIP 2.1 §4.29: the Last Change Date SHALL always have a value and is implicitly set by Register. An Opaque Object has no Key Block, so Register sets it on the request attributes (#1851). | 3 |
 | KMIP Operations | `process_window_encrypt_expired_fails` | Creates an Active symmetric key, then sets its ProtectStopDate to a date in the past via SetAttribute.  An Encrypt attempt must be rejected with Wrong_Key_Lifecycle_State even though the key state is still Active. | 5 |
 | KMIP Operations | `process_window_encrypt_not_yet_active_fails` | Creates an Active symmetric key, then sets its ProcessStartDate to a date far in the future via SetAttribute.  An Encrypt attempt must be rejected with Wrong_Key_Lifecycle_State even though the key state is still Active. | 5 |
 | KMIP Operations | `query` | Queries server information, supported operations, and supported object types | 1 |
