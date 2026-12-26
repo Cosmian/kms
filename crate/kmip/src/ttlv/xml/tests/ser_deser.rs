@@ -167,6 +167,12 @@ mod inner {
         let mask = r#"<CryptographicUsageMask type="Integer" value="CertificateSign 0x0000000c"/>"#;
         let ttlv = TTLVXMLDeserializer::from_xml(mask).expect("xml->ttlv");
         assert_eq!(ttlv.value, TTLValue::Integer(0x100C));
+        // a name of another mask is refused on a mask tag
+        let mask = r#"<CryptographicUsageMask type="Integer" value="Sign Software"/>"#;
+        drop(
+            TTLVXMLDeserializer::from_xml(mask)
+                .expect_err("Software is a Protection Storage Mask bit"),
+        );
         for (name, code) in [("NotWrapped", 1), ("AsRegistered", 2)] {
             let xml = format!(r#"<KeyWrapType type="Enumeration" value="{name}"/>"#);
             let ttlv = TTLVXMLDeserializer::from_xml(&xml).expect("xml->ttlv");

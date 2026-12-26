@@ -10,8 +10,10 @@ use time::OffsetDateTime;
 use crate::{
     KmipError,
     ttlv::{
-        KmipEnumerationVariant, TTLV, TTLValue, enum_lookup::lookup_enum_code,
-        locate_date_ranges::is_locate_batch_item, mask_components::parse_mask_components,
+        KmipEnumerationVariant, TTLV, TTLValue,
+        enum_lookup::lookup_enum_code,
+        locate_date_ranges::is_locate_batch_item,
+        mask_components::{MaskKind, parse_mask_components},
     },
 };
 
@@ -260,9 +262,11 @@ impl TTLVXMLDeserializer {
                     let ty = ty.ok_or_else(|| {
                         KmipError::Default(format!("missing type attribute for element '{tag}'"))
                     })?;
+                    let value =
+                        Self::parse_primitive(&tag, &ty, value.as_deref(), name.as_deref())?;
                     let mut ttlv = TTLV {
                         tag: tag.into(),
-                        value: Self::parse_primitive(&ty, value.as_deref(), name.as_deref())?,
+                        value,
                     };
                     // Root empty element case
                     if stack.is_empty() {
@@ -310,6 +314,7 @@ impl TTLVXMLDeserializer {
     }
 
     fn parse_primitive(
+        tag: &str,
         ty: &str,
         value: Option<&str>,
         name: Option<&str>,
@@ -325,8 +330,10 @@ impl TTLVXMLDeserializer {
                     v
                 } else {
                     // Mask components separated by ',', '|' or whitespace
-                    parse_mask_components(raw, |c| c == ',' || c == '|' || c.is_whitespace())
-                        .map_err(KmipError::Default)?
+                    parse_mask_components(raw, MaskKind::from_tag(tag), |c| {
+                        c == ',' || c == '|' || c.is_whitespace()
+                    })
+                    .map_err(KmipError::Default)?
                 };
                 Integer(parsed_i32)
             }

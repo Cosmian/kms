@@ -273,6 +273,19 @@ fn json_mask_strings() {
             json!({"tag": "CryptographicUsageMask", "type": "Integer", "value": value}).to_string();
         drop(serde_json::from_str::<TTLV>(&text).expect_err(value));
     }
+    // each mask accepts only its own names, not those of another mask sharing the bit value
+    for (tag, value) in [
+        ("CryptographicUsageMask", "Software"),
+        ("CryptographicUsageMask", "Sign|Hardware"),
+        ("CryptographicUsageMask", "OnLineStorage"),
+        ("StorageStatusMask", "Encrypt"),
+        ("StorageStatusMask", "Sign"),
+        ("ProtectionStorageMask", "Encrypt"),
+        ("ProtectionStorageMask", "DestroyedStorage"),
+    ] {
+        let text = json!({"tag": tag, "type": "Integer", "value": value}).to_string();
+        drop(serde_json::from_str::<TTLV>(&text).expect_err(&text));
+    }
     // mask names on a non-mask Integer tag are refused
     for text in [
         r#"{"tag":"CryptographicLength","type":"Integer","value":"Sign"}"#,

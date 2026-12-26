@@ -13,7 +13,10 @@ use tracing::instrument;
 use super::{TTLV, kmip_big_int::KmipBigInt};
 use crate::{
     kmip_1_4, kmip_2_1,
-    ttlv::{KmipEnumerationVariant, TTLValue, mask_components::parse_mask_components},
+    ttlv::{
+        KmipEnumerationVariant, TTLValue,
+        mask_components::{MaskKind, parse_mask_components},
+    },
 };
 
 /// Hex string decoded directly into bytes, without an intermediate `String`.
@@ -136,10 +139,12 @@ impl<'de> Deserialize<'de> for TTLV {
                         }
                     },
                     Pending::Scalar(Value::String(s))
-                        if typ.as_deref() == Some("Integer") && is_mask_tag(&tag) =>
+                        if typ.as_deref() == Some("Integer")
+                            && MaskKind::from_tag(&tag).is_some() =>
                     {
                         TTLValue::Integer(
-                            parse_mask_components(&s, |c| c == '|').map_err(de::Error::custom)?,
+                            parse_mask_components(&s, MaskKind::from_tag(&tag), |c| c == '|')
+                                .map_err(de::Error::custom)?,
                         )
                     }
                     Pending::Scalar(v) => TypedValue(typ.as_deref().unwrap_or("Structure"))
@@ -153,14 +158,6 @@ impl<'de> Deserialize<'de> for TTLV {
         const FIELDS: &[&str] = &["tag", "value"];
         deserializer.deserialize_struct("TTLV", FIELDS, TTLVVisitor)
     }
-}
-
-/// Integer tags whose JSON value may be a mask string (KMIP Profiles 2.1 §5.5.1.6.4).
-fn is_mask_tag(tag: &str) -> bool {
-    matches!(
-        tag,
-        "CryptographicUsageMask" | "StorageStatusMask" | "ProtectionStorageMask"
-    )
 }
 
 /// Decodes a JSON `value` as the TTLV `type` that names it.
