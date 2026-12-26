@@ -161,6 +161,12 @@ The following ciphers are available for server-side encryption and decryption:
 | aes-xts           | AES XTS                    | yes             |
 | aes-gcm-siv       | AES GCM SIV                | no              |
 | chacha20-poly1305 | ChaCha20 Poly1305          | no              |
+| aes-ctr           | AES CTR (NIST SP 800-38A)  | no (non-FIPS build only) |
+| aes-cfb           | AES CFB-128 (NIST SP 800-38A) | no (non-FIPS build only) |
+| aes-ofb           | AES OFB (NIST SP 800-38A)  | no (non-FIPS build only) |
+| aes-ccm           | AES CCM (NIST SP 800-38C)  | no (non-FIPS build only) |
+
+AES CTR, CFB and OFB do not authenticate the data: a modified ciphertext decrypts without error.
 
 When in doubt, use AES GCM with a 256-bit key. AES GCM is NIST-certified (as NIST SP
 800–38D) and well suited for arbitrary data encryption with a length of up to 2^39–256 bits ~ 64 GB.
@@ -191,6 +197,10 @@ The table below shows the size of the IV (tweak for XTS) and the MAC in bytes.
 | aes-xts           | 16      | 0        |
 | aes-gcm-siv       | 12      | 16       |
 | chacha20-poly1305 | 12      | 16       |
+| aes-ctr           | 16      | 0        |
+| aes-cfb           | 16      | 0        |
+| aes-ofb           | 16      | 0        |
+| aes-ccm           | 12      | 16       |
 
 ### Client-side encryption and decryption
 
@@ -245,6 +255,12 @@ The following ciphers are available for client-side encryption and decryption:
 | aes-gcm           | AES in Galois Counter Mode | yes             |
 | aes-xts           | AES XTS                    | yes             |
 | chacha20-poly1305 | ChaCha20 Poly1305          | no              |
+| aes-ctr           | AES CTR (NIST SP 800-38A)  | no (non-FIPS build only) |
+| aes-cfb           | AES CFB-128 (NIST SP 800-38A) | no (non-FIPS build only) |
+| aes-ofb           | AES OFB (NIST SP 800-38A)  | no (non-FIPS build only) |
+
+`aes-ccm` cannot be the client-side data encryption algorithm: CCM needs the whole message length
+before it starts, so it cannot stream a file.
 
 - Key Wrapping (Encryption)
 
