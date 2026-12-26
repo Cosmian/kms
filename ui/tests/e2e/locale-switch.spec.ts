@@ -29,6 +29,8 @@ test.describe("default en-US browser", () => {
         await expect(menuLocate).toHaveText(LOCATE_EN, { timeout: UI_READY_TIMEOUT });
         await expect(page.locator("html")).toHaveAttribute("lang", "en");
 
+        // The language switcher lives in the masthead Preferences popover.
+        await page.getByTestId("preferences-menu-trigger").click();
         await selectOption(page, "language-switcher", "🇯🇵 日本語");
         await expect(menuLocate).toHaveText(LOCATE_JA);
         await expect(page.locator("html")).toHaveAttribute("lang", "ja");

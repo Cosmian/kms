@@ -895,7 +895,7 @@ Tests the Japanese (`ja`) locale. Expected menu labels are read from the locale 
 ```mermaid
 graph LR
     A["en-US browser"] --> B["Locate menu in English,<br/>html lang=en"]
-    B --> C["Pick 日本語 in the<br/>language switcher"]
+    B --> C["Open Preferences,<br/>pick 日本語 in the<br/>language switcher"]
     C --> D["Menu in Japanese,<br/>html lang=ja"]
     D --> E["Empty search: antd<br/>empty state in Japanese"]
     E --> F["Reload keeps Japanese"]

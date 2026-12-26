@@ -1,10 +1,26 @@
 {
     "footer": {
         "version": "KMS サーバーバージョン: {{version}}",
-        "apiDocumentation": "API ドキュメント"
+        "apiDocumentation": "API ドキュメント",
+        "hsmSummary_one": "HSM: {{instances}}（{{count}} スロット）",
+        "hsmSummary_other": "HSM: {{instances}}（{{count}} スロット）"
     },
     "header": {
-        "hsmSlot": "スロット"
+        "hsmSlot": "スロット",
+        "shortTitle": "KMS",
+        "homeLink": "{{name}} — Locate へ移動",
+        "preferences": "設定",
+        "theme": "テーマ",
+        "themeLight": "ライト",
+        "themeDark": "ダーク",
+        "language": "言語",
+        "help": "ヘルプ",
+        "documentation": "ドキュメント",
+        "userMenu": "ユーザーメニュー",
+        "authNone": "認証なし",
+        "moreActions": "その他の操作",
+        "switchToLight": "ライトモードに切り替え",
+        "switchToDark": "ダークモードに切り替え"
     },
     "main": {
         "devUnrestricted": "DEV 無制限モードで実行中",
@@ -41,5 +57,17 @@
         "spiffeGatewayNotice": "このサーバーは SPIFFE JWT-SVID でブラウザーセッションを認証します。セッションは KMS の前段にあるイングレスゲートウェイによって確立されるため、そのゲートウェイ経由で Web UI を開いてください。",
         "accessKms": "KMS にアクセス",
         "certErrorDescription": "クライアント証明書が提供されていないか、無効です。問題が解決しない場合は、ブラウザーをすべて閉じ、正しいクライアント証明書を読み込んだ状態で再起動してください。"
+    },
+    "quickJump": {
+        "triggerLabel": "ページやツールへクイックジャンプ…",
+        "dialogTitle": "クイックジャンプ",
+        "inputLabel": "ページとツールを検索",
+        "inputPlaceholder": "操作またはツール名を入力（例: encrypt、rekey、csr）",
+        "resultsLabel": "一致するページとツール",
+        "resultsCount_one": "{{count}} 件",
+        "resultsCount_other": "{{count}} 件",
+        "noResults": "一致するページまたはツールはありません。",
+        "truncated": "最初の {{count}} 件を表示しています。さらに表示するには検索を絞り込んでください。",
+        "hint": "↑ ↓ で移動 · Enter で開く · Esc で閉じる"
     }
 }

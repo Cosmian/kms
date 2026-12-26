@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ConfigProvider } from "antd";
 import React, { useState } from "react";
 import { useLocation } from "react-router-dom";
 import { describe, expect, test } from "vitest";
@@ -12,10 +13,11 @@ type RenderOptions = { isFips?: boolean; hasCreateAccess?: boolean };
 
 const renderQuickJump = ({ isFips = false, hasCreateAccess = true }: RenderOptions = {}) =>
     smokeRender(
-        <>
+        // jsdom fires no transitionend, so a closing Modal would stay mounted: disable antd motion.
+        <ConfigProvider theme={{ token: { motion: false } }}>
             <QuickJump isFips={isFips} features={undefined} hasCreateAccess={hasCreateAccess} />
             <LocationProbe />
-        </>,
+        </ConfigProvider>,
     );
 
 const openWithShortcut = async () => {
