@@ -127,8 +127,9 @@ Handled **natively** by the KMS. Caller: SPIRE server (`KeyManager "hashicorp_va
 Requires `X-Vault-Token`; the `entity_id` from the token becomes
 the KMIP object owner, enforcing per-AppRole isolation.
 
-Each transit key is stored as a KMIP `PrivateKey`+`PublicKey` pair tagged
-`vault_transit:{name}`, with `sensitive=true` set at creation time — the private key is
+Each transit key is stored as a KMIP `PrivateKey`+`PublicKey` pair tagged with the protected
+system tags `_vault_transit` and `_vault_transit:{name}` (plus the `vault_transit:{name}`
+alias), with `sensitive=true` set at creation time — the private key is
 permanently non-exportable at every API surface.
 
 | Method | Path | KMIP op | Purpose | Output type |
@@ -1119,19 +1120,20 @@ when the auth-verifier uses a self-signed/private CA. SPIRE performs the data-pl
 
 Each transit key is stored as an asymmetric **key pair** (`PrivateKey` + `PublicKey`) in
 the KMS.
-Both objects carry the tag `vault_transit:{name}`.
+Both objects carry the protected tags `_vault_transit` and `_vault_transit:{name}` and the
+`vault_transit:{name}` alias.
 `sensitive=true` is set at creation time so the private key is permanently non-exportable
 at every API surface (Vault HTTP, KMIP, `ckms`).
 Signing is always performed server-side.
 
-| Method   | Path                             | KMIP operation                                          | KMS object(s)                                                                             | Tag / identifier                       | Key types                                                                                                    |
-| -------- | -------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `POST`   | `/v1/{mount}/keys/{name}`        | `CreateKeyPair`                                         | `PrivateKey` + `PublicKey` **created**; `sensitive=true`                                  | `vault_transit:{name}` on both objects | `ecdsa-p256`, `ecdsa-p384`, `rsa-2048`, `rsa-4096` (FIPS + non-FIPS); `ed25519`, `ml-dsa-65` (non-FIPS only) |
-| `GET`    | `/v1/{mount}/keys/{name}`        | `Find` → `Get`                                          | `PrivateKey` **read** (by tag) → follows `PublicKeyLink` → `PublicKey` **read** (for PEM) | `vault_transit:{name}`                 | —                                                                                                            |
-| `GET`    | `/v1/{mount}/keys`               | `Find` (all `PrivateKey`)                               | All `PrivateKey` objects **read**, filtered by tag prefix                                 | prefix `vault_transit:`                | —                                                                                                            |
-| `POST`   | `/v1/{mount}/keys/{name}/config` | *(no-op)*                                               | none                                                                                      | —                                      | —                                                                                                            |
-| `DELETE` | `/v1/{mount}/keys/{name}`        | `Revoke` (cascade) + `Destroy` (cascade, `remove=true`) | `PrivateKey` + linked `PublicKey` **permanently deleted**                                 | `vault_transit:{name}`                 | —                                                                                                            |
-| `POST`   | `/v1/{mount}/sign/{name}/{alg}`  | `Sign`                                                  | `PrivateKey` **used** (never exported); signature prefixed `vault:v1:`                    | `vault_transit:{name}`                 | —                                                                                                            |
+| Method   | Path                             | KMIP operation                                          | KMS object(s)                                                                              | Tag / identifier                                                                  | Key types                                                                                                    |
+| -------- | -------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `POST`   | `/v1/{mount}/keys/{name}`        | `CreateKeyPair`                                         | `PrivateKey` + `PublicKey` **created**; `sensitive=true`                                   | `_vault_transit`, `_vault_transit:{name}`, `vault_transit:{name}` on both objects | `ecdsa-p256`, `ecdsa-p384`, `rsa-2048`, `rsa-4096` (FIPS + non-FIPS); `ed25519`, `ml-dsa-65` (non-FIPS only) |
+| `GET`    | `/v1/{mount}/keys/{name}`        | `Find` → `Get`                                          | `PrivateKey` **read** (by tag) → follows `PublicKeyLink` → `PublicKey` **read** (for PEM)  | `_vault_transit:{name}` (fallback `vault_transit:{name}`)                         | —                                                                                                            |
+| `GET`    | `/v1/{mount}/keys`               | `Find` (all `PrivateKey`)                               | All `PrivateKey` objects **read**, filtered by tag prefix                                  | prefix `vault_transit:`                                                           | —                                                                                                            |
+| `POST`   | `/v1/{mount}/keys/{name}/config` | *(no-op)*                                               | none                                                                                       | —                                                                                 | —                                                                                                            |
+| `DELETE` | `/v1/{mount}/keys/{name}`        | `Revoke` (cascade) + `Destroy` (cascade, `remove=true`) | Every owned `PrivateKey` (+ linked `PublicKey`) and `SymmetricKey` **permanently deleted** | `_vault_transit:{name}` or `vault_transit:{name}`                                 | —                                                                                                            |
+| `POST`   | `/v1/{mount}/sign/{name}/{alg}`  | `Sign`                                                  | `PrivateKey` **used** (never exported); signature prefixed `vault:v1:`                     | `_vault_transit:{name}` (fallback `vault_transit:{name}`)                         | —                                                                                                            |
 
 **Eviden KMS — PKI engine** (mount: `{vault_pki_mount}`, default `pki`):
 

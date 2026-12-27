@@ -6,7 +6,7 @@ use std::{
 
 use clap::Parser;
 use cosmian_config_utils::{ConfigUtils, location};
-use cosmian_kms_cli_actions::reexport::cosmian_kms_client::{KmsClientConfig, create_private_file};
+use cosmian_kms_cli_actions::reexport::cosmian_kms_client::{KmsClientConfig, restrict_to_owner};
 use cosmian_kms_secret_backends::{
     AwsSsmBackendConfig, AzureKvBackendConfig, CosmianKmsSecretConfig, SecretBackendConfig,
     SecretBackendKind, VaultBackendConfig, resolve_config,
@@ -96,8 +96,19 @@ impl ClientConfig {
         let tmp_str = tmp.to_str().ok_or_else(|| {
             CosmianError::Default("Unable to convert the configuration path to a string".to_owned())
         })?;
-        // `to_toml` truncates in place, so the temporary file keeps this owner-only mode.
-        drop(create_private_file(&tmp)?);
+        // `to_toml` truncates in place, so the temporary file keeps this owner-only mode;
+        // `create_new` refuses a file or symlink planted at the temporary path after the removal
+        // of a leftover of an interrupted save.
+        drop(fs::remove_file(&tmp));
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        restrict_to_owner(&mut options, true);
+        drop(options.open(&tmp).map_err(|e| {
+            CosmianError::Default(format!(
+                "Unable to create the temporary configuration file {}: {e}",
+                tmp.display()
+            ))
+        })?);
         let written = self
             .to_toml(tmp_str)
             .map_err(CosmianError::from)

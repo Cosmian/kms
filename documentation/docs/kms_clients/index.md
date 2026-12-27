@@ -43,6 +43,34 @@ then writes the result to `~/.cosmian/ckms.toml`.
 For a full description of all authentication methods and the manual configuration format,
 see the [CLI authentication guide](./authentication.md).
 
+## Output files
+
+The `ckms` commands that write a file (`-o`, `--output-file`, exported keys, decrypted data,
+certificates, CSRs, CRLs, BYOK files…) follow the same rules. Benchmark reports and the
+`ckms markdown` generator are not covered; the SSH key files of `ckms ssh` are only ever created,
+never overwritten.
+
+- **Atomic replacement.** The output is written to a temporary file in the destination
+  directory, flushed to disk, then renamed over the destination. A command that fails, including
+  a decryption whose authentication tag does not match, leaves the previous file as it was, or no
+  file at all. The destination directory must therefore be writable. A `ckms` process that is
+  killed (`Ctrl-C`, `SIGKILL`) can leave a hidden `.ckms-XXXXXX.tmp` file in that directory; for
+  secret outputs it is readable by its owner only. Delete it.
+- **Permissions.** Secret outputs (decrypted data, exported keys, PKCS#12 files, KMIP JSON
+  objects, shared secrets, support bundles) are readable by their owner only (`0600` on Unix).
+  Other new files get the default `umask` mode; a replaced file keeps its permission bits. The
+  file belongs to the user running `ckms`.
+- **Symbolic links are refused.** When the destination is a symbolic link, `ckms` stops with
+  `refusing to write <path>: it is a symbolic link; pass the path of its target`; neither the link
+  nor its target is changed. Pass the path of the target instead. Standard output paths such as
+  `/dev/stdout` are symbolic links and are refused too.
+- **Read-only files are refused**, as they were when outputs were written in place.
+- **Hard links.** Only the name passed to `ckms` receives the new content; the other names of a
+  hard-linked file, an input file included, keep the previous content.
+- **Character devices** such as `/dev/null` are written directly, without a temporary file. A
+  FIFO (named pipe) receives non-secret outputs only: a secret output to a FIFO is refused, since
+  anyone able to create files in the directory could have planted it.
+
 <!-- Warning: this doc is merged in the repository `public_documentation`. -->
 {!kms_clients/usage.md!}
 

@@ -73,20 +73,24 @@ impl KMS {
             return Ok(());
         };
         let owner = UserId::from(owm.owner());
+        // Keep the tag copy in the attributes in step with the index.
+        let mut attributes = owm.attributes().clone();
+        attributes.set_tags(self.vendor_id(), &tags)?;
+        let mut object = owm.object().clone();
+        if let Ok(object_attributes) = object.attributes_mut() {
+            object_attributes.set_tags(self.vendor_id(), &tags)?;
+        }
         let op = match owm.version() {
             Some(version) => AtomicOperation::UpdateObjectIfVersion((
                 owm.id().to_owned(),
-                owm.object().clone(),
-                owm.attributes().clone(),
+                object,
+                attributes,
                 Some(tags),
                 version,
             )),
-            None => AtomicOperation::UpdateObject((
-                owm.id().to_owned(),
-                owm.object().clone(),
-                owm.attributes().clone(),
-                Some(tags),
-            )),
+            None => {
+                AtomicOperation::UpdateObject((owm.id().to_owned(), object, attributes, Some(tags)))
+            }
         };
         match self
             .database

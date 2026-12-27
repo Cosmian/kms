@@ -1,11 +1,12 @@
-use std::{io::prelude::*, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::Parser;
 use cosmian_kms_client::{
     KmsClient,
     cosmian_kmip::kmip_2_1::{kmip_operations::Decrypt, kmip_types::UniqueIdentifier},
-    create_private_file, read_bytes_from_file,
+    read_bytes_from_file,
     reexport::cosmian_kms_client_utils::rsa_utils::{HashFn, RsaEncryptionAlgorithm},
+    write_private_bytes_to_file,
 };
 
 use crate::{
@@ -83,10 +84,7 @@ impl DecryptCertificateAction {
             .output_file
             .clone()
             .unwrap_or_else(|| self.input_file.clone().with_extension("plain"));
-        let mut buffer = create_private_file(&output_file)?;
-        buffer
-            .write_all(&plaintext)
-            .with_context(|| "Fail to write the plaintext file")?;
+        write_private_bytes_to_file(&plaintext, &output_file)?;
 
         console::Stdout::new(&format!(
             "The decrypted file is available at {}",

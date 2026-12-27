@@ -432,22 +432,38 @@ The `Sign` operation is used to perform digital signature operations on provided
 
 The KMS exposes the KMIP `DeriveKey` operation, which derives a new symmetric key or secret data
 from an existing key material. The method names are those of the KMIP 2.1 Derivation Method
-enumeration (KMIP 2.1, Section 11.14, "Derivation Method"). Five symmetric methods are supported:
+enumeration (KMIP 2.1, Section 11.14, "Derivation Method"). Nine symmetric methods are supported:
 
 | Method         | Hash / PRF                     | FIPS mode              | Standard                                                                                       | Notes                                                                                                                              |
 | -------------- | ------------------------------ | ---------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | PBKDF2         | SHA-{1,224,256,384,512}        | Yes                    | NIST SP 800-132; [RFC 8018](https://www.rfc-editor.org/rfc/rfc8018) (PKCS #5 v2.1)             | Default: SHA-256, 600 000 iterations (OWASP). Salt is mandatory.                                                                   |
 | HKDF           | SHA-{1,224,256,384,512}        | Yes                    | [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869); NIST SP 800-56Cr2                           | Default: SHA-256. Salt is optional; info (context) is optional.                                                                    |
-| HASH           | SHA-{1,224,256,384,512}        | Yes                    | KMIP 2.1 Section 11.14; NIST FIPS 180-4                                                         | Hash of the base key, truncated. Hashing Algorithm mandatory; Derivation Data refused.                                             |
-| HMAC           | SHA-{1,224,256,384,512}, SHA-3 | Yes                    | KMIP 2.1 Section 11.14; NIST FIPS 198-1                                                         | HMAC of the mandatory Derivation Data under the base key, truncated. Default: SHA-256.                                             |
-| NIST800-108-C  | AES-CMAC (AES-256 base key)    | Depends on the HSM     | NIST SP 800-108r1 ("KDF in Counter Mode"); NIST SP 800-38B; PKCS#11 v3.0 `CKM_SP800_108_COUNTER_KDF` | **HSM only.** The base key is an HSM master key; the derived key (128 or 256 bits) is returned wrapped by AES-KWP ([RFC 5649](https://www.rfc-editor.org/rfc/rfc5649)) and never leaves the HSM in clear. |
+| HASH           | SHA-{1,224,256,384,512}        | No                     | KMIP 2.1 Section 11.14; NIST FIPS 180-4                                                         | Non-FIPS builds only. Hash of the base key, truncated. Hashing Algorithm mandatory; Derivation Data refused.                                             |
+| HMAC           | SHA-{1,224,256,384,512}, SHA-3 | No                     | KMIP 2.1 Section 11.14; NIST FIPS 198-1                                                         | Non-FIPS builds only. HMAC of the mandatory Derivation Data under the base key, truncated. Default: SHA-256.                                             |
+| NIST800-108-C  | HSM: AES-CMAC (AES-256 base key); software: AES-CMAC or HMAC-SHA-{1,224,256,384,512} | HSM: depends on the HSM; software: Yes | NIST SP 800-108r1 ("KDF in Counter Mode"); NIST SP 800-38B; NIST FIPS 198-1; PKCS#11 v3.0 `CKM_SP800_108_COUNTER_KDF` | **HSM base key:** the derived key (128 or 256 bits) is returned wrapped by AES-KWP ([RFC 5649](https://www.rfc-editor.org/rfc/rfc5649)) and never leaves the HSM in clear. **Database base key:** derived in software; a `wrapping_key_id` is refused. |
+| NIST800-108-F  | AES-CMAC or HMAC-SHA-{1,224,256,384,512} | Yes                 | NIST SP 800-108r1 ("KDF in Feedback Mode"); NIST SP 800-38B; NIST FIPS 198-1                | Software. `K(0)` is the Initialization Vector: empty when absent, else as long as the PRF output.                                  |
+| NIST800-108-DPI | AES-CMAC or HMAC-SHA-{1,224,256,384,512} | No                  | NIST SP 800-108r1 ("KDF in Double-Pipeline Mode"); NIST SP 800-38B; NIST FIPS 198-1 | Software, non-FIPS builds only. The Initialization Vector is ignored.                                                              |
+| ENCRYPT        | AES-CBC or AES-ECB             | No                     | KMIP 2.1 Section 11.14; NIST FIPS 197; NIST SP 800-38A                                         | Non-FIPS builds only. The mandatory Derivation Data encrypted under the AES base key; Block Cipher Mode mandatory; no padding by default; CBC uses the IV (16 zero bytes when absent). |
+| AWS Signature Version 4 | HMAC-SHA-256          | No                     | [AWS Signature Version 4, "Derive a signing key"](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-create-signed-request.html) | Non-FIPS builds only. Derivation Data `Date/Region/Service` (1 to 3 parts separated by `/`); output 256 bits.                       |
 
 PBKDF2, HKDF, HASH and HMAC are implemented via OpenSSL.
 
-`NIST800-108-C` runs the counter-mode KDF of NIST SP 800-108r1 inside an HSM, with the PKCS#11 v3.0
-mechanism `CKM_SP800_108_COUNTER_KDF` and AES-CMAC (NIST SP 800-38B) as the pseudorandom function.
-There is no software path: a database key as the base key is refused. The server never holds the
-derived key: it stores and exports the wrapped blob. The models that offer it, and what each one
+The three software NIST SP 800-108r1 modes use a 32-bit big-endian counter `[i]_32` placed before the
+fixed input data, which is the caller's Derivation Data (`Label || 0x00 || Context`, taken as is) followed
+by `[L]_32`, the derived length in bits: `[i]_32 || Derivation Data || [L]_32`. The Cryptographic
+Parameters select the pseudorandom function: a Cryptographic Algorithm `AES` selects AES-CMAC, an
+`HMAC_SHA*` one that HMAC, else a Hashing Algorithm selects HMAC with it; without them, an AES base key
+selects AES-CMAC, an HMAC base key its HMAC, any other base HMAC-SHA-256; AES-CMAC on a base key of
+another algorithm is refused, and the Cryptographic Length must be a multiple of 8. Counter and feedback modes run
+in the OpenSSL provider's `KBKDF` (the FIPS provider in a FIPS build, which also needs a base key of at
+least 112 bits); OpenSSL has no double-pipeline mode, so `NIST800-108-DPI` is computed over the provider
+PRFs and is offered in non-FIPS builds only. Salt and Iteration Count are refused with these methods.
+
+`NIST800-108-C` with an HSM master key as base runs the counter-mode KDF of NIST SP 800-108r1 inside the
+HSM, with the PKCS#11 v3.0 mechanism `CKM_SP800_108_COUNTER_KDF` and AES-CMAC (NIST SP 800-38B) as the
+pseudorandom function. With the HSM-format Derivation Data `Label || 0x00 || [counter]_32`, a database
+AES key derives in software the same bytes the HSM derives. For an HSM base key the server never holds
+the derived key: it stores and exports the wrapped blob. The models that offer it, and what each one
 stores or enforces, are listed in [Algorithms supported by each HSM model](../../hsm_support/algorithm_support.md#key-derivation-and-distribution);
 the workflow is in [Deriving and distributing keys between HSMs](../../hsm_support/hsm_key_derivation_distribution.md).
 
@@ -477,7 +493,7 @@ which follows FIPS recommendations as well. An additional random 128-bit salt is
 
 | Algorithm | Standard         | FIPS mode | Notes                                                                                                   |
 | --------- | ---------------- | --------- | ------------------------------------------------------------------------------------------------------- |
-| HMAC      | FIPS 198-1       | Yes       | SHA-{1,224,256,384,512}, SHA-3                                                                          |
+| HMAC      | FIPS 198-1       | No        | SHA-{1,224,256,384,512}, SHA-3                                                                          |
 | AES-CMAC  | NIST SP 800-38B  | Yes       | AES-128/192/256 keys, 16-byte tag. Selected by Block Cipher Mode `CMAC`.                                |
 | AES-GMAC  | NIST SP 800-38D  | Yes       | AES-128/192/256 keys. Selected by Block Cipher Mode `GCM`. MAC value is a random 12-byte IV followed by the 16-byte tag. |
 
@@ -493,6 +509,7 @@ FIPS 180-4 (SHA-2 family):
 - SHA-256
 - SHA-384
 - SHA-512
+- SHA-512/224 and SHA-512/256 (KMIP Hash only)
 
 NIST FIPS 202 (SHA-3 family):
 
@@ -564,17 +581,28 @@ NIST FIPS 202 (SHA-3 family):
   *December 2011*
 
 - NIST.SP.800-108r1-upd1, Key Derivation Using Pseudorandom Functions, *August 2022*
-    - Counter-mode KDF with an AES-CMAC pseudorandom function: the `NIST800-108-C` derivation method
-      run inside an HSM.
+    - Counter, feedback and double-pipeline modes with an AES-CMAC or
+      HMAC pseudorandom function: the `NIST800-108-C`, `NIST800-108-F` and `NIST800-108-DPI`
+      derivation methods.
     - Counter-mode KDF with an HMAC-SHA256 pseudorandom function: the webhook signing keys of event
       notifications.
 
+- NIST.SP.800-38A, Recommendation for Block Cipher Modes of Operation: Methods and Techniques
+    - AES-CBC and AES-ECB, used by the `ENCRYPT` derivation method.
+
+- AWS Signature Version 4 for API requests, "Create a signed AWS API request"
+  (<https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-create-signed-request.html>)
+    - The signing key chain of the `AWS Signature Version 4` derivation method (KMIP 2.1 normative
+      reference `[AWS-SIGV4]`).
+
 - NIST.SP.800-38B, Recommendation for Block Cipher Modes of Operation: the CMAC Mode for
   Authentication
-    - AES-CMAC, the pseudorandom function of `NIST800-108-C` and the MAC of the KMIP `MAC` operation.
+    - AES-CMAC, a pseudorandom function of the `NIST800-108-*` methods and the MAC of the KMIP `MAC`
+      operation.
 
 - NIST.FIPS.198-1, The Keyed-Hash Message Authentication Code (HMAC)
-    - HMAC, used by the HMAC derivation method and the KMIP `MAC` operation.
+    - HMAC, used by the HMAC, `NIST800-108-*` and `AWS Signature Version 4` derivation methods and
+      the KMIP `MAC` operation.
 
 - RFC 5649, Advanced Encryption Standard (AES) Key Wrap with Padding Algorithm
     - AES-KWP, used to wrap a key derived in an HSM.

@@ -1,0 +1,10 @@
+name = "Query Validations (non-FIPS)"
+description = "A non-FIPS build loads no validated cryptographic module and returns no Validation Information (KMIP 2.1 §6.1.40 allows it) (#1853)"
+wire_format = "binary"
+kmip_version = [2, 1]
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+assert_fields_absent = ["ValidationInformation"]

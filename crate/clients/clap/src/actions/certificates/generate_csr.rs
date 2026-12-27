@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use clap::{Parser, ValueEnum};
 use cosmian_kms_client::{
     KmsClient, reexport::cosmian_kms_client_utils::certificate_utils::Algorithm,
+    write_bytes_to_file,
 };
 use serde::{Deserialize, Serialize};
 
@@ -94,7 +95,7 @@ impl GenerateCsrAction {
                 "the server did not return a PEM-encoded CSR".to_owned(),
             ));
         }
-        std::fs::write(&self.output_file, response.csr_pem.as_bytes())?;
+        write_bytes_to_file(response.csr_pem.as_bytes(), &self.output_file)?;
         let saved = format!(
             "CSR successfully generated and saved to {}",
             self.output_file.display()

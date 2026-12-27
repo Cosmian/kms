@@ -1,4 +1,4 @@
-use std::{fs::File, io::Write, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::Parser;
 use cosmian_kms_client::{
@@ -6,6 +6,7 @@ use cosmian_kms_client::{
     kmip_2_1::requests::encrypt_request,
     read_bytes_from_file,
     reexport::cosmian_kms_client_utils::rsa_utils::{HashFn, RsaEncryptionAlgorithm},
+    write_bytes_to_file,
 };
 
 use crate::{
@@ -129,11 +130,7 @@ impl EncryptAction {
             .output_file
             .clone()
             .unwrap_or_else(|| self.input_file.with_extension("enc"));
-        let mut buffer =
-            File::create(&output_file).with_context(|| "failed to write the encrypted file")?;
-        buffer
-            .write_all(&data)
-            .with_context(|| "failed to write the encrypted file")?;
+        write_bytes_to_file(&data, &output_file)?;
 
         let stdout = format!(
             "The encrypted file is available at {}",

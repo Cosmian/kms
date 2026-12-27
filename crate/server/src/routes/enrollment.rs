@@ -465,14 +465,8 @@ pub(crate) async fn issue_from_csr(
         .to_bn()?
         .to_hex_str()?
         .to_string();
-    let mut tags = kms
-        .database
-        .retrieve_tags(&uid)
-        .await
-        .context("retrieve issued certificate tags")?;
-    tags.insert(serial_tag(ca_uid, &serial_hex));
-    kms.database
-        .update_object(&uid, owm.object(), owm.attributes(), Some(&tags))
+    let tag = serial_tag(ca_uid, &serial_hex);
+    kms.update_tags(&uid, |tags| tags.insert(tag.clone()))
         .await
         .context("index issued certificate by serial")?;
     debug!("enrollment: issued certificate {uid} (serial {serial_hex}) from CA {ca_uid}");

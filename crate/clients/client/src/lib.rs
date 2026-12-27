@@ -7,7 +7,7 @@ pub use export_utils::{
     ExportObjectParams, batch_export_objects, export_object, get_unrevoked_object,
 };
 pub use file_utils::{
-    create_private_file, read_bytes_from_file, read_bytes_from_files_to_bulk, read_from_json_file,
+    OutputFile, read_bytes_from_file, read_bytes_from_files_to_bulk, read_from_json_file,
     read_object_from_json_ttlv_bytes, read_object_from_json_ttlv_file, restrict_to_owner,
     write_bulk_decrypted_data, write_bulk_encrypted_data, write_bytes_to_file,
     write_json_object_to_file, write_kmip_object_to_file, write_private_bytes_to_file,

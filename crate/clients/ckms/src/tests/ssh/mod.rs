@@ -297,8 +297,8 @@ async fn test_ssh_ca_create_options() -> CosmianResult<()> {
     let key_id = key_id_of(&created);
     let located = run_ckms(&owner, &["locate", "--tag", &tag])?;
     assert!(located.contains(key_id), "{located}");
-    let attributes_file = NamedTempFile::new()?;
-    let attributes_path = attributes_file.path().to_string_lossy().to_string();
+    let attributes_file = NamedTempFile::new()?.into_temp_path();
+    let attributes_path = attributes_file.to_string_lossy().to_string();
     let sensitive = Tag::Sensitive.to_string();
     run_ckms(
         &owner,
@@ -314,7 +314,7 @@ async fn test_ssh_ca_create_options() -> CosmianResult<()> {
         ],
     )?;
     let attributes: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(attributes_file.path())?)?;
+        serde_json::from_str(&std::fs::read_to_string(&attributes_file)?)?;
     assert_eq!(
         attributes
             .get(&sensitive)

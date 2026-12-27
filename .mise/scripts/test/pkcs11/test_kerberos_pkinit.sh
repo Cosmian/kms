@@ -26,7 +26,7 @@
 # Constraints of the current provider stack:
 #   - kinit loads the PKINIT plugin and libcosmian_pkcs11 in its own process and never forks:
 #     libcosmian_pkcs11 does not survive fork() (#1583).
-#   - PKINIT signs the AuthPack with RSA PKCS#1 v1.5; RSA-PSS is not advertised (#1584).
+#   - PKINIT signs the AuthPack with RSA PKCS#1 v1.5.
 #
 # Needs Docker; runs non-fips only.
 #

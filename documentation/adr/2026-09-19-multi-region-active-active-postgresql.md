@@ -254,6 +254,10 @@ leader region and leaves it on a follower.
   `mise run test:db:multi-region-guards` detects both. Delta-apply is a Spock feature; other extensions need their
   own conflict-free counter mechanism.
 - **NEG-009**: A follower started before the leader's internal identifier key has replicated can serve ordinary KMIP traffic, but KV/SSH requests return a retry error until the key arrives. Existing divergent keys and records are not repaired automatically; operators must reconcile them before enabling traffic.
+- **NEG-010**: A lifecycle re-derivation in a replication apply session takes the remote origin, and Spock applies
+  same-origin updates without last-update-wins. The derive trigger settles those updates with the replicated
+  `objects.written_at` wall clock (#1799): it assumes the two-node topology, compares write times rather than commit
+  times, and adding the column needs an operator `ALTER TABLE` on every node before the first region upgrades.
 
 ## Alternatives Considered
 

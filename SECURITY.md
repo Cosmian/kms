@@ -5,6 +5,7 @@
   - [Severity Rating](#severity-rating)
   - [Known Vulnerabilities](#known-vulnerabilities)
     - [2026](#2026)
+      - [COSMIAN-2026-092 — `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption](#cosmian-2026-092--ckms-wrote-outputs-in-place-symbolic-links-followed-partial-plaintext-left-by-a-failed-decryption)
       - [COSMIAN-2026-090 — Same UID created concurrently in two PostgreSQL multi-region regions kept different key material](#cosmian-2026-090--same-uid-created-concurrently-in-two-postgresql-multi-region-regions-kept-different-key-material)
       - [COSMIAN-2026-089 — CRL Number could decrease when several nodes or regions generated CRLs](#cosmian-2026-089--crl-number-could-decrease-when-several-nodes-or-regions-generated-crls)
       - [COSMIAN-2026-088 — Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed](#cosmian-2026-088--vault-pki-sign-intermediate-checked-a-different-pem-block-than-the-csr-it-signed)
@@ -150,6 +151,23 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 ## Known Vulnerabilities
 
 ### 2026
+
+#### COSMIAN-2026-092 — `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Low |
+| Published  | Pending |
+| Affected   | before 5.32.0 |
+| Fixed in   | 5.32.0 |
+| Found by   | Adversarial review of #1694, December 2026 |
+| References | [#1837](https://github.com/Cosmian/kms/issues/1837), [Branch changelog](CHANGELOG/feat_ckms-write-command-outputs-atomically-1837.md) |
+
+**Summary:** `ckms` truncated each output file and wrote it in place. When the output path was a symbolic link, the data was written to the link target and, for secret outputs (decrypted data, exported keys) from 5.30.0, the target was changed to mode 0600. Before 5.30.0, a FIFO planted at the output path also received secret outputs. A client-side `ckms sym decrypt` streamed the plaintext to the output before checking the authentication tag, so a tampered ciphertext left unauthenticated partial plaintext on disk. An output hard-linked to (or equal to) the input destroyed the input.
+
+**Impact:** A local user able to create files in a shared directory where another user runs `ckms` (for example a predictable `<input>.plain` output, on systems without `fs.protected_symlinks` such as macOS) could have that user's decrypted data written to, or the permissions of, a file the attacker chose. A forged ciphertext could make `ckms sym decrypt` leave attacker-influenced, unauthenticated plaintext behind after a failed command.
+
+**Mitigation:** Upgrade to 5.32.0: outputs go to a temporary file in the destination directory that is renamed over the destination only once the command succeeded; a symbolic-link output is refused, and so is a secret output to a FIFO. Until then, write `ckms` outputs to directories only you can write to, pass an explicit `-o` path that does not exist yet, and delete the output of a failed decryption.
 
 #### COSMIAN-2026-090 — Same UID created concurrently in two PostgreSQL multi-region regions kept different key material
 
@@ -2129,6 +2147,7 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 
 | ID                  | Severity | Affected                                                                | Fixed in | Title                                                                                               |
 | ------------------- | -------- | ----------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| COSMIAN-2026-092    | Low | before 5.32.0 | 5.32.0 | `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption |
 | COSMIAN-2026-090    | Moderate | from 5.30.0 before 5.32.0 | 5.32.0 | Same UID created concurrently in two PostgreSQL multi-region regions kept different key material |
 | COSMIAN-2026-089    | Moderate | from 5.27.0 before 5.32.0 | 5.32.0 | CRL Number could decrease when several nodes or regions generated CRLs |
 | COSMIAN-2026-088    | Low | 5.28.0, 5.29.0, 5.30.0, 5.31.0 | Unreleased (PR #1596) | Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed |

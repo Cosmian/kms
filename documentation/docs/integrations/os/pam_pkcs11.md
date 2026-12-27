@@ -11,7 +11,7 @@
 Read these before deploying: they describe what the current provider stack supports.
 
 - **Only tagged certificates are exposed as token objects.** `libcosmian_pkcs11` lists the KMS certificates that carry the tag `gnupg-card` (or `disk-encryption`). To use another tag, set `COSMIAN_PKCS11_GNUPG_KEY_TAG=<tag>` in the environment of the PAM application; the variable name comes from the GnuPG smartcard integration.
-- **RSA keys only.** `pam_pkcs11` signs its challenge with `CKM_SHA1_RSA_PKCS`; `libcosmian_pkcs11` does not advertise RSA-PSS ([#1584](https://github.com/Cosmian/kms/issues/1584)).
+- **RSA keys only.** `pam_pkcs11` signs its challenge with `CKM_SHA1_RSA_PKCS`.
 - **One process per PAM transaction.** `libcosmian_pkcs11` does not survive `fork()`: in a forked process the first PKCS#11 call hangs ([#1583](https://github.com/Cosmian/kms/issues/1583)). In the tested setup `pam_pkcs11` loads the module in the process that runs the PAM stack (`pamtester`) and does not fork. A PAM application that forks after the module is loaded and keeps using it would hang [INFERENCE: not tested; `sshd`, `login` and `sudo` were not exercised].
 - **The KMS must be reachable at login.** Each login lists the certificates and signs in the KMS; with the KMS down, nobody can log in with the certificate. Keep a second authentication method (for example a password `auth sufficient` line after `pam_pkcs11`) for emergency access.
 - **No PIN.** The module advertises a protected authentication path, so `pam_pkcs11` asks no PIN and the login is not a two-factor one: access control is that of the KMS account in `ckms.toml`. The module reads `CKMS_CONF` or `~/.cosmian/ckms.toml` of the user that runs the PAM application (root for `login`, `sshd`).

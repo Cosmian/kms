@@ -18,8 +18,8 @@ fn get_attributes(
     key_id: &str,
     attributes: &[&str],
 ) -> CosmianResult<serde_json::Value> {
-    let output_file = NamedTempFile::new()?;
-    let output_path = output_file.path().to_string_lossy().to_string();
+    let output_file = NamedTempFile::new()?.into_temp_path();
+    let output_path = output_file.to_string_lossy().to_string();
     let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
     cmd.arg(SUB_COMMAND)
@@ -34,7 +34,7 @@ fn get_attributes(
         ));
     }
     Ok(serde_json::from_str(&std::fs::read_to_string(
-        output_file.path(),
+        &output_file,
     )?)?)
 }
 

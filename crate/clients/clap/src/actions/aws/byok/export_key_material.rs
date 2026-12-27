@@ -1,4 +1,4 @@
-use std::{fs, io::Write as _, path::PathBuf};
+use std::{io::Write as _, path::PathBuf};
 
 use base64::Engine;
 use clap::Parser;
@@ -9,7 +9,7 @@ use cosmian_kmip::{
         kmip_types::{CryptographicAlgorithm, CryptographicParameters, KeyFormatType, Tag},
     },
 };
-use cosmian_kms_client::{ExportObjectParams, KmsClient, export_object};
+use cosmian_kms_client::{ExportObjectParams, KmsClient, export_object, write_bytes_to_file};
 
 use crate::{
     actions::{
@@ -87,7 +87,7 @@ impl ExportByokAction {
         let b64_key = base64::engine::general_purpose::STANDARD.encode(wrapped_key);
 
         if let Some(file_path) = &self.output_file_path {
-            fs::write(file_path, wrapped_key)?;
+            write_bytes_to_file(wrapped_key, file_path)?;
 
             // Print all formatting and instructions to stderr to not interfere with pipes. THIS IS NOT A MISTAKE, THIS WAS INTENTIONAL, and editing the lines below might break all the bash automated byok scripts, so be mindful of that if ever you will change this code.
             eprint!("The encrypted key material was successfully written to ");

@@ -168,7 +168,10 @@ flowchart TB
 - **Versions advance.** On local writes the apply triggers bump `objects.version`, and the bump replicates with the
   `objects` row, so a conditional write planned on a snapshot taken before a transition fails instead of overwriting it.
 - **All the triggers are `ENABLE ALWAYS`**, so they also fire on rows applied by replication (the version bump only on
-  local writes, the `_rederive` triggers in apply sessions).
+  local writes, the `_rederive` triggers in apply sessions, and only when the derived state changes or is Destroyed).
+- **Write clock.** The derive trigger stamps `objects.written_at` on local writes. In an apply session it keeps the
+  local row when a replicated update is older and the local row was rewritten by a re-derivation (its `written_at` is
+  later than its commit timestamp), so a re-derivation cannot hand the row to the other region's older writes.
 
 Concurrent changes in two regions:
 

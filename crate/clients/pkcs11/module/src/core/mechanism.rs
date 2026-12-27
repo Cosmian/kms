@@ -24,9 +24,11 @@ use pkcs11_sys::{
     CK_GCM_PARAMS, CK_MECHANISM, CK_MECHANISM_TYPE, CK_RSA_PKCS_OAEP_PARAMS,
     CK_RSA_PKCS_PSS_PARAMS, CKG_MGF1_SHA1, CKG_MGF1_SHA224, CKG_MGF1_SHA256, CKG_MGF1_SHA384,
     CKG_MGF1_SHA512, CKM_AES_CBC, CKM_AES_CBC_PAD, CKM_AES_CMAC, CKM_AES_GCM, CKM_AES_GMAC,
-    CKM_AES_KEY_GEN, CKM_ECDSA, CKM_EDDSA, CKM_RSA_PKCS, CKM_RSA_PKCS_OAEP, CKM_RSA_PKCS_PSS,
-    CKM_SHA_1, CKM_SHA1_RSA_PKCS, CKM_SHA224, CKM_SHA256, CKM_SHA256_RSA_PKCS, CKM_SHA384,
-    CKM_SHA384_RSA_PKCS, CKM_SHA512, CKM_SHA512_RSA_PKCS, CKZ_DATA_SPECIFIED,
+    CKM_AES_KEY_GEN, CKM_ECDSA, CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512, CKM_EDDSA,
+    CKM_RSA_PKCS, CKM_RSA_PKCS_OAEP, CKM_RSA_PKCS_PSS, CKM_SHA_1, CKM_SHA1_RSA_PKCS, CKM_SHA224,
+    CKM_SHA256, CKM_SHA256_RSA_PKCS, CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384, CKM_SHA384_RSA_PKCS,
+    CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512, CKM_SHA512_RSA_PKCS, CKM_SHA512_RSA_PKCS_PSS,
+    CKZ_DATA_SPECIFIED,
 };
 
 use crate::{
@@ -76,8 +78,14 @@ pub const SUPPORTED_SIGNATURE_MECHANISMS: &[CK_MECHANISM_TYPE] = &[
     CKM_SHA384_RSA_PKCS,
     CKM_SHA512_RSA_PKCS,
     CKM_ECDSA,
+    CKM_ECDSA_SHA256,
+    CKM_ECDSA_SHA384,
+    CKM_ECDSA_SHA512,
     CKM_EDDSA,
     CKM_RSA_PKCS_PSS,
+    CKM_SHA256_RSA_PKCS_PSS,
+    CKM_SHA384_RSA_PKCS_PSS,
+    CKM_SHA512_RSA_PKCS_PSS,
     CKM_AES_KEY_GEN,
     CKM_AES_CBC,
     CKM_AES_CBC_PAD,
@@ -111,6 +119,11 @@ pub enum Mechanism {
         iv: [u8; AES_GMAC_IV_SIZE],
     },
     Ecdsa,
+    /// `CKM_ECDSA_SHA{256,384,512}`: unlike [`Self::Ecdsa`], the input is the message and the
+    /// token hashes it. pkcs11-provider signs TLS handshakes with these (#1833).
+    EcdsaSha256,
+    EcdsaSha384,
+    EcdsaSha512,
     EdDsa,
     RsaPkcs,
     RsaPkcsSha1,
@@ -118,6 +131,14 @@ pub enum Mechanism {
     RsaPkcsSha384,
     RsaPkcsSha512,
     RsaPss {
+        digest_algorithm: DigestType,
+        mask_generation_function: DigestType,
+        salt_length: u64,
+    },
+    /// `CKM_SHA{256,384,512}_RSA_PKCS_PSS` (PKCS#11 v3.1 §6.1.17): unlike [`Self::RsaPss`],
+    /// the input is the message and the token hashes it with `digest_algorithm`, which the
+    /// parser checked equals the mechanism's hash.
+    RsaPssHashed {
         digest_algorithm: DigestType,
         mask_generation_function: DigestType,
         salt_length: u64,
@@ -150,6 +171,9 @@ impl std::fmt::Debug for Mechanism {
                 .field("iv_len", &iv.len())
                 .finish(),
             Self::Ecdsa => f.write_str("Ecdsa"),
+            Self::EcdsaSha256 => f.write_str("EcdsaSha256"),
+            Self::EcdsaSha384 => f.write_str("EcdsaSha384"),
+            Self::EcdsaSha512 => f.write_str("EcdsaSha512"),
             Self::EdDsa => f.write_str("EdDsa"),
             Self::RsaPkcs => f.write_str("RsaPkcs"),
             Self::RsaPkcsSha1 => f.write_str("RsaPkcsSha1"),
@@ -162,6 +186,16 @@ impl std::fmt::Debug for Mechanism {
                 salt_length,
             } => f
                 .debug_struct("RsaPss")
+                .field("digest_algorithm", digest_algorithm)
+                .field("mask_generation_function", mask_generation_function)
+                .field("salt_length", salt_length)
+                .finish(),
+            Self::RsaPssHashed {
+                digest_algorithm,
+                mask_generation_function,
+                salt_length,
+            } => f
+                .debug_struct("RsaPssHashed")
                 .field("digest_algorithm", digest_algorithm)
                 .field("mask_generation_function", mask_generation_function)
                 .field("salt_length", salt_length)
@@ -338,6 +372,9 @@ pub unsafe fn parse_mechanism(mechanism: CK_MECHANISM) -> Result<Mechanism, Modu
             Ok(Mechanism::AesGmac { iv })
         }
         CKM_ECDSA => Ok(Mechanism::Ecdsa),
+        CKM_ECDSA_SHA256 => Ok(Mechanism::EcdsaSha256),
+        CKM_ECDSA_SHA384 => Ok(Mechanism::EcdsaSha384),
+        CKM_ECDSA_SHA512 => Ok(Mechanism::EcdsaSha512),
         CKM_EDDSA => Ok(Mechanism::EdDsa),
         CKM_RSA_PKCS => Ok(Mechanism::RsaPkcs),
         CKM_SHA1_RSA_PKCS => Ok(Mechanism::RsaPkcsSha1),
@@ -345,61 +382,37 @@ pub unsafe fn parse_mechanism(mechanism: CK_MECHANISM) -> Result<Mechanism, Modu
         CKM_SHA384_RSA_PKCS => Ok(Mechanism::RsaPkcsSha384),
         CKM_SHA512_RSA_PKCS => Ok(Mechanism::RsaPkcsSha512),
         CKM_RSA_PKCS_PSS => {
-            //  Bind to locals to prevent unaligned reads https://github.com/rust-lang/rust/issues/82523
+            // SAFETY: forwarded from this function's contract on `pParameter`.
+            let (digest_algorithm, mask_generation_function, salt_length) =
+                unsafe { read_pss_params(mechanism) }?;
+            Ok(Mechanism::RsaPss {
+                digest_algorithm,
+                mask_generation_function,
+                salt_length,
+            })
+        }
+        CKM_SHA256_RSA_PKCS_PSS | CKM_SHA384_RSA_PKCS_PSS | CKM_SHA512_RSA_PKCS_PSS => {
             let mechanism_type = mechanism.mechanism;
-            let parameter_ptr = mechanism.pParameter;
-            let parameter_len = mechanism.ulParameterLen;
-            not_null!(parameter_ptr, "parse_mechanism: parameter_ptr");
-            if (usize::try_from(parameter_len)?) != std::mem::size_of::<CK_RSA_PKCS_PSS_PARAMS>() {
+            let mechanism_digest = match mechanism_type {
+                CKM_SHA256_RSA_PKCS_PSS => DigestType::Sha256,
+                CKM_SHA384_RSA_PKCS_PSS => DigestType::Sha384,
+                _ => DigestType::Sha512,
+            };
+            // SAFETY: forwarded from this function's contract on `pParameter`.
+            let (digest_algorithm, mask_generation_function, salt_length) =
+                unsafe { read_pss_params(mechanism) }?;
+            // PKCS#11 v3.1 §6.1.9: with a hashing mechanism, `hashAlg` must match its hash.
+            if digest_algorithm != mechanism_digest {
                 error!(
-                    "pParameter incorrect: {} != {}",
-                    parameter_len,
-                    std::mem::size_of::<CK_RSA_PKCS_PSS_PARAMS>()
+                    "parse_mechanism: hashAlg {digest_algorithm:?} does not match the hash of \
+                     mechanism {mechanism_type:#x} ({mechanism_digest:?})"
                 );
                 return Err(ModuleError::MechanismInvalid(mechanism_type));
             }
-            //  Bind to locals to prevent unaligned reads https://github.com/rust-lang/rust/issues/82523
-            // `read_unaligned` is used instead of `read` because PKCS#11 callers are C code and
-            // may pass a pointer with no alignment guarantee.
-            // SAFETY: `parameter_ptr` is non-null and `parameter_len` equals
-            // `size_of::<CK_RSA_PKCS_PSS_PARAMS>()` (both checked above).
-            let params: CK_RSA_PKCS_PSS_PARAMS = unsafe {
-                parameter_ptr
-                    .cast::<CK_RSA_PKCS_PSS_PARAMS>()
-                    .read_unaligned()
-            };
-            let mgf = params.mgf;
-            let hash_alg = params.hashAlg;
-            let salt_len = params.sLen;
-
-            let mgf = match mgf {
-                CKG_MGF1_SHA1 => DigestType::Sha1,
-                CKG_MGF1_SHA224 => DigestType::Sha224,
-                CKG_MGF1_SHA256 => DigestType::Sha256,
-                CKG_MGF1_SHA384 => DigestType::Sha384,
-                CKG_MGF1_SHA512 => DigestType::Sha512,
-                _ => {
-                    error!("Unsupported mgf: {}", mgf);
-                    return Err(ModuleError::MechanismInvalid(mechanism_type));
-                }
-            };
-
-            let hash_alg = match hash_alg {
-                CKM_SHA_1 => DigestType::Sha1,
-                CKM_SHA224 => DigestType::Sha224,
-                CKM_SHA256 => DigestType::Sha256,
-                CKM_SHA384 => DigestType::Sha384,
-                CKM_SHA512 => DigestType::Sha512,
-                _ => {
-                    error!("Unsupported hashAlg: {}", hash_alg);
-                    return Err(ModuleError::MechanismInvalid(mechanism_type));
-                }
-            };
-
-            Ok(Mechanism::RsaPss {
-                digest_algorithm: hash_alg,
-                mask_generation_function: mgf,
-                salt_length: ck_ulong_to_u64(salt_len),
+            Ok(Mechanism::RsaPssHashed {
+                digest_algorithm,
+                mask_generation_function,
+                salt_length,
             })
         }
         CKM_RSA_PKCS_OAEP => {
@@ -450,6 +463,71 @@ pub unsafe fn parse_mechanism(mechanism: CK_MECHANISM) -> Result<Mechanism, Modu
     }
 }
 
+/// Reads the `CK_RSA_PKCS_PSS_PARAMS` of a PSS mechanism and returns its
+/// `(hashAlg, MGF1 hash, sLen)`. An unknown hash or MGF, a null `pParameter` or a
+/// `ulParameterLen` other than the structure size is rejected before or instead of the read.
+///
+/// # Safety
+///
+/// `mechanism.pParameter` must be null or point to `mechanism.ulParameterLen` readable bytes.
+#[expect(
+    unsafe_code,
+    reason = "dereferences the C caller's mechanism parameter pointer"
+)]
+unsafe fn read_pss_params(mechanism: CK_MECHANISM) -> ModuleResult<(DigestType, DigestType, u64)> {
+    //  Bind to locals to prevent unaligned reads https://github.com/rust-lang/rust/issues/82523
+    let mechanism_type = mechanism.mechanism;
+    let parameter_ptr = mechanism.pParameter;
+    let parameter_len = mechanism.ulParameterLen;
+    not_null!(parameter_ptr, "parse_mechanism: parameter_ptr");
+    if (usize::try_from(parameter_len)?) != std::mem::size_of::<CK_RSA_PKCS_PSS_PARAMS>() {
+        error!(
+            "pParameter incorrect: {} != {}",
+            parameter_len,
+            std::mem::size_of::<CK_RSA_PKCS_PSS_PARAMS>()
+        );
+        return Err(ModuleError::MechanismInvalid(mechanism_type));
+    }
+    // `read_unaligned` is used instead of `read` because PKCS#11 callers are C code and
+    // may pass a pointer with no alignment guarantee.
+    // SAFETY: `parameter_ptr` is non-null and `parameter_len` equals
+    // `size_of::<CK_RSA_PKCS_PSS_PARAMS>()` (both checked above).
+    let params: CK_RSA_PKCS_PSS_PARAMS = unsafe {
+        parameter_ptr
+            .cast::<CK_RSA_PKCS_PSS_PARAMS>()
+            .read_unaligned()
+    };
+    let mgf = params.mgf;
+    let hash_alg = params.hashAlg;
+    let salt_len = params.sLen;
+
+    let mgf = match mgf {
+        CKG_MGF1_SHA1 => DigestType::Sha1,
+        CKG_MGF1_SHA224 => DigestType::Sha224,
+        CKG_MGF1_SHA256 => DigestType::Sha256,
+        CKG_MGF1_SHA384 => DigestType::Sha384,
+        CKG_MGF1_SHA512 => DigestType::Sha512,
+        _ => {
+            error!("Unsupported mgf: {}", mgf);
+            return Err(ModuleError::MechanismInvalid(mechanism_type));
+        }
+    };
+
+    let hash_alg = match hash_alg {
+        CKM_SHA_1 => DigestType::Sha1,
+        CKM_SHA224 => DigestType::Sha224,
+        CKM_SHA256 => DigestType::Sha256,
+        CKM_SHA384 => DigestType::Sha384,
+        CKM_SHA512 => DigestType::Sha512,
+        _ => {
+            error!("Unsupported hashAlg: {}", hash_alg);
+            return Err(ModuleError::MechanismInvalid(mechanism_type));
+        }
+    };
+
+    Ok((hash_alg, mgf, ck_ulong_to_u64(salt_len)))
+}
+
 impl From<&Mechanism> for CK_MECHANISM_TYPE {
     fn from(mechanism: &Mechanism) -> Self {
         match mechanism {
@@ -460,6 +538,9 @@ impl From<&Mechanism> for CK_MECHANISM_TYPE {
             Mechanism::AesCmac => CKM_AES_CMAC,
             Mechanism::AesGmac { .. } => CKM_AES_GMAC,
             Mechanism::Ecdsa => CKM_ECDSA,
+            Mechanism::EcdsaSha256 => CKM_ECDSA_SHA256,
+            Mechanism::EcdsaSha384 => CKM_ECDSA_SHA384,
+            Mechanism::EcdsaSha512 => CKM_ECDSA_SHA512,
             Mechanism::EdDsa => CKM_EDDSA,
             Mechanism::RsaPkcs => CKM_RSA_PKCS,
             Mechanism::RsaPkcsSha1 => CKM_SHA1_RSA_PKCS,
@@ -468,6 +549,15 @@ impl From<&Mechanism> for CK_MECHANISM_TYPE {
             Mechanism::RsaPkcsSha512 => CKM_SHA512_RSA_PKCS,
             Mechanism::RsaOaep => CKM_RSA_PKCS_OAEP,
             Mechanism::RsaPss { .. } => CKM_RSA_PKCS_PSS,
+            Mechanism::RsaPssHashed {
+                digest_algorithm, ..
+            } => match digest_algorithm {
+                DigestType::Sha256 => CKM_SHA256_RSA_PKCS_PSS,
+                DigestType::Sha384 => CKM_SHA384_RSA_PKCS_PSS,
+                DigestType::Sha512 => CKM_SHA512_RSA_PKCS_PSS,
+                // The parser only builds `RsaPssHashed` with SHA-256/384/512.
+                DigestType::Sha1 | DigestType::Sha224 => CKM_RSA_PKCS_PSS,
+            },
         }
     }
 }
@@ -478,6 +568,15 @@ impl TryFrom<Mechanism> for SignatureAlgorithm {
     fn try_from(mechanism: Mechanism) -> ModuleResult<Self> {
         match mechanism {
             Mechanism::Ecdsa => Ok(Self::Ecdsa),
+            Mechanism::EcdsaSha256 => Ok(Self::EcdsaHashed {
+                digest: DigestType::Sha256,
+            }),
+            Mechanism::EcdsaSha384 => Ok(Self::EcdsaHashed {
+                digest: DigestType::Sha384,
+            }),
+            Mechanism::EcdsaSha512 => Ok(Self::EcdsaHashed {
+                digest: DigestType::Sha512,
+            }),
             Mechanism::EdDsa => Ok(Self::EdDsa),
             Mechanism::RsaPkcs => Ok(Self::RsaPkcs1v15Raw),
             Mechanism::RsaPkcsSha1 => Ok(Self::RsaPkcs1v15Sha1),
@@ -489,6 +588,15 @@ impl TryFrom<Mechanism> for SignatureAlgorithm {
                 mask_generation_function,
                 salt_length,
             } => Ok(Self::RsaPss {
+                digest: digest_algorithm,
+                mask_generation_function,
+                salt_length,
+            }),
+            Mechanism::RsaPssHashed {
+                digest_algorithm,
+                mask_generation_function,
+                salt_length,
+            } => Ok(Self::RsaPssHashed {
                 digest: digest_algorithm,
                 mask_generation_function,
                 salt_length,
@@ -542,12 +650,22 @@ impl TryFrom<Mechanism> for KeyAlgorithm {
     unsafe_code,
     reason = "tests call the unsafe `parse_mechanism` with in-scope buffers"
 )]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result-returning tests assert with assert!/assert_eq!"
+)]
 mod tests {
-    use pkcs11_sys::{CK_MECHANISM, CKM_AES_CMAC, CKM_AES_GMAC};
+    use pkcs11_sys::{
+        CK_MECHANISM, CKM_AES_CMAC, CKM_AES_GMAC, CKM_ECDSA_SHA1, CKM_ECDSA_SHA224,
+        CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512,
+    };
 
     use super::{
-        AES_GCM_MAX_AAD_SIZE, AES_GCM_MAX_IV_SIZE, CK_GCM_PARAMS, CKM_AES_GCM, Mechanism,
-        ModuleResult, parse_mechanism,
+        AES_GCM_MAX_AAD_SIZE, AES_GCM_MAX_IV_SIZE, CK_GCM_PARAMS, CK_MECHANISM_TYPE,
+        CK_RSA_PKCS_PSS_PARAMS, CKG_MGF1_SHA256, CKG_MGF1_SHA384, CKG_MGF1_SHA512, CKM_AES_GCM,
+        CKM_RSA_PKCS_PSS, CKM_SHA_1, CKM_SHA256, CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384,
+        CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512, CKM_SHA512_RSA_PKCS_PSS, DigestType, Mechanism,
+        ModuleError, ModuleResult, SignatureAlgorithm, parse_mechanism,
     };
 
     /// Build a `CK_GCM_PARAMS` for `CKM_AES_GCM` from the given raw `(iv, aad, tag_bits)`
@@ -767,6 +885,262 @@ mod tests {
             };
             unsafe { parse_mechanism(null) }.unwrap_err();
         }
+    }
+
+    /// `CK_MECHANISM` with a `CK_RSA_PKCS_PSS_PARAMS` at `params`, which must outlive it.
+    fn pss_mechanism(
+        mechanism: pkcs11_sys::CK_MECHANISM_TYPE,
+        params: &CK_RSA_PKCS_PSS_PARAMS,
+    ) -> ModuleResult<CK_MECHANISM> {
+        Ok(CK_MECHANISM {
+            mechanism,
+            pParameter: std::ptr::from_ref(params)
+                .cast::<std::ffi::c_void>()
+                .cast_mut(),
+            ulParameterLen: pkcs11_sys::CK_ULONG::try_from(std::mem::size_of::<
+                CK_RSA_PKCS_PSS_PARAMS,
+            >())?,
+        })
+    }
+
+    #[test]
+    fn hash_and_sign_pss_is_parsed_and_round_trips() -> ModuleResult<()> {
+        for (mechanism, hash_alg, mgf, digest) in [
+            (
+                CKM_SHA256_RSA_PKCS_PSS,
+                CKM_SHA256,
+                CKG_MGF1_SHA256,
+                DigestType::Sha256,
+            ),
+            (
+                CKM_SHA384_RSA_PKCS_PSS,
+                CKM_SHA384,
+                CKG_MGF1_SHA384,
+                DigestType::Sha384,
+            ),
+            (
+                CKM_SHA512_RSA_PKCS_PSS,
+                CKM_SHA512,
+                CKG_MGF1_SHA512,
+                DigestType::Sha512,
+            ),
+        ] {
+            let params = CK_RSA_PKCS_PSS_PARAMS {
+                hashAlg: hash_alg,
+                mgf,
+                sLen: 32,
+            };
+            // SAFETY: `params` outlives the call and `ulParameterLen` is its size.
+            let parsed = unsafe { parse_mechanism(pss_mechanism(mechanism, &params)?) }?;
+            assert_eq!(CK_MECHANISM_TYPE::from(&parsed), mechanism);
+            assert!(
+                matches!(
+                    &parsed,
+                    Mechanism::RsaPssHashed {
+                        digest_algorithm,
+                        mask_generation_function,
+                        salt_length: 32,
+                    } if *digest_algorithm == digest && *mask_generation_function == digest
+                ),
+                "{mechanism:#x}: {parsed:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// `CKM_ECDSA_SHA{256,384,512}` take no parameter and map to a hash-and-sign ECDSA with the
+    /// mechanism's hash; `CKM_ECDSA_SHA1`/`CKM_ECDSA_SHA224` are rejected.
+    #[test]
+    fn hash_and_sign_ecdsa_maps_the_mechanism_hash() -> ModuleResult<()> {
+        let mechanism = |mechanism| CK_MECHANISM {
+            mechanism,
+            pParameter: std::ptr::null_mut(),
+            ulParameterLen: 0,
+        };
+        for (ck_mechanism, digest) in [
+            (CKM_ECDSA_SHA256, DigestType::Sha256),
+            (CKM_ECDSA_SHA384, DigestType::Sha384),
+            (CKM_ECDSA_SHA512, DigestType::Sha512),
+        ] {
+            // SAFETY: a null `pParameter` with length 0 is valid for every mechanism.
+            let parsed = unsafe { parse_mechanism(mechanism(ck_mechanism)) }?;
+            assert_eq!(CK_MECHANISM_TYPE::from(&parsed), ck_mechanism);
+            let algorithm = SignatureAlgorithm::try_from(parsed)?;
+            assert!(
+                matches!(&algorithm, SignatureAlgorithm::EcdsaHashed { digest: d } if *d == digest),
+                "{ck_mechanism:#x}: {algorithm:?}"
+            );
+        }
+        for ck_mechanism in [CKM_ECDSA_SHA1, CKM_ECDSA_SHA224] {
+            // SAFETY: a null `pParameter` with length 0 is valid for every mechanism.
+            let error = unsafe { parse_mechanism(mechanism(ck_mechanism)) }
+                .expect_err("unsupported ECDSA hash must be rejected");
+            assert!(
+                matches!(error, ModuleError::MechanismInvalid(m) if m == ck_mechanism),
+                "{error:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// PKCS#11 v3.1 §6.1.9 lets the MGF1 hash differ from `hashAlg`; `sLen = 0` is valid PSS.
+    #[test]
+    fn hash_and_sign_pss_accepts_independent_mgf_and_zero_salt() -> ModuleResult<()> {
+        let params = CK_RSA_PKCS_PSS_PARAMS {
+            hashAlg: CKM_SHA256,
+            mgf: CKG_MGF1_SHA512,
+            sLen: 0,
+        };
+        // SAFETY: `params` outlives the call and `ulParameterLen` is its size.
+        let parsed = unsafe { parse_mechanism(pss_mechanism(CKM_SHA256_RSA_PKCS_PSS, &params)?) }?;
+        assert!(
+            matches!(
+                parsed,
+                Mechanism::RsaPssHashed {
+                    digest_algorithm: DigestType::Sha256,
+                    mask_generation_function: DigestType::Sha512,
+                    salt_length: 0,
+                }
+            ),
+            "{parsed:?}"
+        );
+        Ok(())
+    }
+
+    /// A `hashAlg` other than the mechanism's hash is rejected, including `0`, the value the
+    /// `pkcs11-provider` sign fallback sends.
+    #[test]
+    fn hash_and_sign_pss_rejects_mismatched_hash() -> ModuleResult<()> {
+        for (mechanism, hash_alg) in [
+            (CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384),
+            (CKM_SHA256_RSA_PKCS_PSS, CKM_SHA_1),
+            (CKM_SHA384_RSA_PKCS_PSS, CKM_SHA256),
+            (CKM_SHA512_RSA_PKCS_PSS, CKM_SHA384),
+            (CKM_SHA256_RSA_PKCS_PSS, 0),
+        ] {
+            let params = CK_RSA_PKCS_PSS_PARAMS {
+                hashAlg: hash_alg,
+                mgf: CKG_MGF1_SHA256,
+                sLen: 32,
+            };
+            // SAFETY: `params` outlives the call and `ulParameterLen` is its size.
+            let result = unsafe { parse_mechanism(pss_mechanism(mechanism, &params)?) };
+            assert!(
+                matches!(result, Err(ModuleError::MechanismInvalid(m)) if m == mechanism),
+                "{mechanism:#x}/{hash_alg:#x}: {result:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hash_and_sign_pss_rejects_bad_parameter_buffer() -> ModuleResult<()> {
+        let params = CK_RSA_PKCS_PSS_PARAMS {
+            hashAlg: CKM_SHA256,
+            mgf: 0,
+            sLen: 32,
+        };
+        // SAFETY: `params` outlives the call and `ulParameterLen` is its size.
+        let unknown_mgf =
+            unsafe { parse_mechanism(pss_mechanism(CKM_SHA256_RSA_PKCS_PSS, &params)?) };
+        assert!(
+            matches!(unknown_mgf, Err(ModuleError::MechanismInvalid(_))),
+            "{unknown_mgf:?}"
+        );
+
+        let params = CK_RSA_PKCS_PSS_PARAMS {
+            hashAlg: CKM_SHA256,
+            mgf: CKG_MGF1_SHA256,
+            sLen: 32,
+        };
+        let size = std::mem::size_of::<CK_RSA_PKCS_PSS_PARAMS>();
+        for length in [size - 1, size + 1, 0] {
+            let mut mechanism = pss_mechanism(CKM_SHA256_RSA_PKCS_PSS, &params)?;
+            mechanism.ulParameterLen = pkcs11_sys::CK_ULONG::try_from(length)?;
+            // SAFETY: a length other than the structure size is rejected before any read.
+            let result = unsafe { parse_mechanism(mechanism) };
+            assert!(
+                matches!(result, Err(ModuleError::MechanismInvalid(_))),
+                "length {length}: {result:?}"
+            );
+        }
+
+        let null = CK_MECHANISM {
+            mechanism: CKM_SHA256_RSA_PKCS_PSS,
+            pParameter: std::ptr::null_mut(),
+            ulParameterLen: pkcs11_sys::CK_ULONG::try_from(size)?,
+        };
+        // SAFETY: the null parameter is rejected before any read.
+        let result = unsafe { parse_mechanism(null) };
+        assert!(
+            matches!(&result, Err(ModuleError::BadArguments(m)) if m.contains("null pointer")),
+            "{result:?}"
+        );
+        Ok(())
+    }
+
+    /// C callers may pass a parameter pointer with no alignment guarantee.
+    #[test]
+    fn hash_and_sign_pss_reads_an_unaligned_parameter() -> ModuleResult<()> {
+        let params = CK_RSA_PKCS_PSS_PARAMS {
+            hashAlg: CKM_SHA384,
+            mgf: CKG_MGF1_SHA384,
+            sLen: 48,
+        };
+        let size = std::mem::size_of::<CK_RSA_PKCS_PSS_PARAMS>();
+        let mut buffer = vec![0_u8; size + 1];
+        // SAFETY: `params` is `size` readable bytes; `buffer[1..]` is `size` writable bytes.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                std::ptr::from_ref(&params).cast::<u8>(),
+                buffer.as_mut_ptr().add(1),
+                size,
+            );
+        }
+        let mechanism = CK_MECHANISM {
+            mechanism: CKM_SHA384_RSA_PKCS_PSS,
+            pParameter: buffer[1..].as_mut_ptr().cast::<std::ffi::c_void>(),
+            ulParameterLen: pkcs11_sys::CK_ULONG::try_from(size)?,
+        };
+        // SAFETY: `buffer[1..]` holds `size` readable bytes and outlives the call.
+        let parsed = unsafe { parse_mechanism(mechanism) }?;
+        assert!(
+            matches!(
+                parsed,
+                Mechanism::RsaPssHashed {
+                    digest_algorithm: DigestType::Sha384,
+                    salt_length: 48,
+                    ..
+                }
+            ),
+            "{parsed:?}"
+        );
+        Ok(())
+    }
+
+    /// Bare `CKM_RSA_PKCS_PSS` still parses to `RsaPss` (digest input), with any `hashAlg`.
+    #[test]
+    fn bare_pss_is_unchanged() -> ModuleResult<()> {
+        let params = CK_RSA_PKCS_PSS_PARAMS {
+            hashAlg: CKM_SHA384,
+            mgf: CKG_MGF1_SHA256,
+            sLen: 20,
+        };
+        // SAFETY: `params` outlives the call and `ulParameterLen` is its size.
+        let parsed = unsafe { parse_mechanism(pss_mechanism(CKM_RSA_PKCS_PSS, &params)?) }?;
+        assert_eq!(CK_MECHANISM_TYPE::from(&parsed), CKM_RSA_PKCS_PSS);
+        assert!(
+            matches!(
+                parsed,
+                Mechanism::RsaPss {
+                    digest_algorithm: DigestType::Sha384,
+                    mask_generation_function: DigestType::Sha256,
+                    salt_length: 20,
+                }
+            ),
+            "{parsed:?}"
+        );
+        Ok(())
     }
 
     #[test]

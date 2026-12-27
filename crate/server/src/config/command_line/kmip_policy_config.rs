@@ -48,13 +48,17 @@ pub struct KmipPolicyConfig {
     /// Name tags and enumerations in `POST /kmip` JSON responses with the KMIP Profiles 2.1
     /// §5.5.1.1 normalized names (e.g. `PKCS_12FriendlyName`, `PKCS1V1_5`, `SHA_256`) and send
     /// extension values (0x80000000-0x8FFFFFFF) as hex (e.g. `0x80000001`).
-    /// Off by default for one release: Rust clients up to 5.31 (e.g. the PKCS#11 provider)
-    /// post JSON to `/kmip` and cannot decode these names. The default flips in a later release.
+    /// On by default since 5.32. Set it to `false` for Rust clients up to 5.31 (e.g. the PKCS#11
+    /// provider) that post JSON to `/kmip` and cannot decode these names.
     /// `/kmip/2_1` and binary TTLV responses are not affected.
+    /// The bare flag `--kmip-json-spec-names` still means `true`.
     #[clap(
         long = "kmip-json-spec-names",
         env = "KMS_KMIP_JSON_SPEC_NAMES",
-        default_value = "false",
+        default_value_t = true,
+        action = clap::ArgAction::Set,
+        num_args = 0..=1,
+        default_missing_value = "true",
         verbatim_doc_comment
     )]
     pub json_spec_names: bool,
@@ -87,7 +91,7 @@ impl Default for KmipPolicyConfig {
         Self {
             policy_id: None,
             allowlists: Self::unrestricted_allowlists(),
-            json_spec_names: false,
+            json_spec_names: true,
         }
     }
 }
@@ -435,6 +439,30 @@ impl KmipAllowlistsConfig {
             mgf_hashes: Some(Vec::new()),
             mask_generators: Some(Vec::new()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KmipPolicyConfig;
+
+    /// `/kmip` JSON responses use the KMIP Profiles names unless the operator opts out (#1687).
+    #[test]
+    fn json_spec_names_defaults_on_and_toml_opts_out() {
+        assert!(KmipPolicyConfig::default().json_spec_names);
+        let parse = |toml: &str| toml::from_str::<KmipPolicyConfig>(toml);
+        assert!(parse("").expect("empty [kmip]").json_spec_names);
+        assert!(
+            parse("json_spec_names = true")
+                .expect("true")
+                .json_spec_names
+        );
+        assert!(
+            !parse("json_spec_names = false")
+                .expect("false")
+                .json_spec_names
+        );
+        parse("json_spec_names = \"false\"").expect_err("a string is not a boolean");
     }
 }
 
