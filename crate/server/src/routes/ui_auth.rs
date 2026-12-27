@@ -2166,6 +2166,7 @@ mod tests {
             accept_spiffe_subject: true,
             // The issuer is trusted with `roles`/`as_rid`, which the session must keep.
             trust_authorization_claims: true,
+            accept_any_subject: false,
         }]);
         let app = test::init_service(
             App::new()

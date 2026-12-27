@@ -651,6 +651,7 @@ async fn test_google_cse_custom_jwt() -> KResult<()> {
             jwks: Arc::new(jwks_manager),
             accept_spiffe_subject: false,
             trust_authorization_claims: false,
+            accept_any_subject: false,
         }]),
         authorization: HashMap::new(),
     };
@@ -741,6 +742,7 @@ async fn test_google_cse_custom_jwt_multi_audience_match() -> KResult<()> {
             jwks: Arc::new(jwks_manager),
             accept_spiffe_subject: false,
             trust_authorization_claims: false,
+            accept_any_subject: false,
         }]),
         authorization: HashMap::new(),
     };
@@ -830,6 +832,7 @@ async fn test_google_cse_custom_jwt_multi_audience_nomatch() -> KResult<()> {
         jwks: Arc::new(jwks_manager),
         accept_spiffe_subject: false,
         trust_authorization_claims: false,
+        accept_any_subject: false,
     };
 
     wrong_audience_config

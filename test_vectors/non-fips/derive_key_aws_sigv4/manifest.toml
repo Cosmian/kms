@@ -1,0 +1,23 @@
+name = "KAT: DeriveKey AWS Signature Version 4 signing key"
+description = "Known-Answer Test: the AWS documentation example Deriving a signing key: secret wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY, Derivation Data 20120215/us-east-1/iam, HMAC-SHA256 chain from AWS4 || secret over each part then aws4_request"
+
+[[steps]]
+operation = "Register"
+request = "step1_register_base_secret.json"
+assert_success = true
+[steps.capture]
+base_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "DeriveKey"
+request = "step2_derive.json"
+assert_success = true
+[steps.capture]
+derived_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step3_get.json"
+assert_success = true
+[steps.assert_fields]
+KeyMaterial = "F4780E2D9F65FA895F9C67B32CE1BAF0B0D8A43505A000A1A9E090D414DB404D"

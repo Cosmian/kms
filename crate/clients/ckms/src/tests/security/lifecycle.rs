@@ -25,8 +25,8 @@ async fn l01_new_key_is_exportable() -> CosmianResult<()> {
     let key_id =
         extract_uid(&stdout, "Unique identifier").expect("should extract key unique identifier");
 
-    let tmp = tempfile::NamedTempFile::new()?;
-    let path = tmp.path().to_str().unwrap();
+    let tmp = tempfile::NamedTempFile::new()?.into_temp_path();
+    let path = tmp.to_str().unwrap();
     run_ckms(&conf, &["sym", "keys", "export", path, "-k", key_id])?;
 
     Ok(())
@@ -45,8 +45,8 @@ async fn l02_revoked_key_exportable_by_owner() -> CosmianResult<()> {
     run_ckms(&conf, &["sym", "keys", "revoke", "test", "-k", key_id])?;
 
     // Owner can export with --allow-revoked
-    let tmp = tempfile::NamedTempFile::new()?;
-    let path = tmp.path().to_str().unwrap();
+    let tmp = tempfile::NamedTempFile::new()?.into_temp_path();
+    let path = tmp.to_str().unwrap();
     run_ckms(
         &conf,
         &[
@@ -78,8 +78,8 @@ async fn l03_destroyed_key_not_exportable() -> CosmianResult<()> {
     run_ckms(&conf, &["sym", "keys", "destroy", "-k", key_id, "--remove"])?;
 
     // Export must fail now
-    let tmp = tempfile::NamedTempFile::new()?;
-    let path = tmp.path().to_str().unwrap();
+    let tmp = tempfile::NamedTempFile::new()?.into_temp_path();
+    let path = tmp.to_str().unwrap();
     let result = run_ckms_expect_error(
         &conf,
         &[

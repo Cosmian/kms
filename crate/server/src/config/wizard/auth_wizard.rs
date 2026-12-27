@@ -105,6 +105,7 @@ pub(crate) fn configure_auth(
     let mut jwt_providers: Vec<String> = Vec::new();
     let mut jwt_trusted_issuers: Vec<String> = Vec::new();
     let mut jwt_svid_auth = false;
+    let mut jwt_subject_auth = false;
     let mut ui_oidc = OidcConfig::default();
     let mut auth_verifier = AuthVerifierConfig::default();
 
@@ -156,16 +157,27 @@ pub(crate) fn configure_auth(
             .interact()
             .prompt_err()?;
 
-        // The server refuses to start with `jwt_svid_auth` unless every provider has an
-        // audience: ask for the missing ones rather than writing a config that cannot start.
-        if jwt_svid_auth {
+        jwt_subject_auth = Confirm::with_theme(&theme)
+            .with_prompt(
+                "Do these provider(s) issue tokens with no 'email' claim to be identified by \
+                 their 'sub' claim (e.g. Kubernetes ServiceAccount tokens)?",
+            )
+            .default(false)
+            .interact()
+            .prompt_err()?;
+
+        // The server refuses to start with `jwt_svid_auth` or `jwt_subject_auth` unless every
+        // provider has an audience: ask for the missing ones rather than writing a config
+        // that cannot start.
+        if jwt_svid_auth || jwt_subject_auth {
             for provider in &mut jwt_providers {
                 if provider_has_audience(provider) {
                     continue;
                 }
                 let audience: String = Input::with_theme(&theme)
                     .with_prompt(format!(
-                        "Audience required for SPIFFE JWT-SVIDs, provider `{provider}`"
+                        "Audience required for tokens identified by their 'sub' claim, \
+                         provider `{provider}`"
                     ))
                     .interact_text()
                     .prompt_err()?;
@@ -339,6 +351,7 @@ pub(crate) fn configure_auth(
             } else {
                 Some(jwt_trusted_issuers)
             },
+            subject_auth: jwt_subject_auth,
         },
         auth_verifier,
         opa,

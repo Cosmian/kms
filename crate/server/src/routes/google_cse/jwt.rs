@@ -86,6 +86,7 @@ pub async fn list_jwt_configurations(
             jwt_audience: Some(vec!["kacls-migration".to_owned()]),
             accept_spiffe_subject: false,
             trust_authorization_claims: false,
+            accept_any_subject: false,
         });
     }
     Ok(configurations)
@@ -119,6 +120,7 @@ fn jwt_authorization_config_application(
         jwt_audience,
         accept_spiffe_subject: false,
         trust_authorization_claims: false,
+        accept_any_subject: false,
     })
 }
 
@@ -766,6 +768,7 @@ mod tests {
             jwt_audience: Some(vec!["cse-authorization".to_owned()]),
             accept_spiffe_subject: false,
             trust_authorization_claims: false,
+            accept_any_subject: false,
         });
 
         let now = now_usize();
@@ -834,6 +837,7 @@ mod tests {
             jwt_audience: Some(vec!["cse-authorization".to_owned()]),
             accept_spiffe_subject: false,
             trust_authorization_claims: false,
+            accept_any_subject: false,
         });
 
         let now = now_usize();
@@ -873,6 +877,7 @@ mod tests {
             jwt_audience: None,
             accept_spiffe_subject: false,
             trust_authorization_claims: false,
+            accept_any_subject: false,
         });
 
         let now = now_usize();
@@ -913,6 +918,7 @@ mod tests {
             jwt_audience: Some(vec!["cse-authorization".to_owned()]),
             accept_spiffe_subject: false,
             trust_authorization_claims: false,
+            accept_any_subject: false,
         });
 
         let now = now_usize();
@@ -944,6 +950,7 @@ mod tests {
             jwt_audience: Some(vec!["cse-authorization".to_owned()]),
             accept_spiffe_subject: false,
             trust_authorization_claims: false,
+            accept_any_subject: false,
         });
         let now = now_usize();
         let claims = MinimalClaims {
@@ -1104,6 +1111,7 @@ mod tests {
                 jwt_audience: Some(vec!["kacls-migration".to_owned()]),
                 accept_spiffe_subject: false,
                 trust_authorization_claims: false,
+                accept_any_subject: false,
             }]),
             authorization: HashMap::new(),
         }
@@ -1275,6 +1283,7 @@ mod tests {
             jwt_audience: idp_configs[0].jwt_audience.clone(),
             accept_spiffe_subject: false,
             trust_authorization_claims: false,
+            accept_any_subject: false,
         };
 
         let authentication_token = jwt_authentication_config
@@ -1493,6 +1502,7 @@ mod tests {
                 jwt_audience: None,
                 accept_spiffe_subject: false,
                 trust_authorization_claims: false,
+                accept_any_subject: false,
             }]
             .into(),
             migration_authentication: Arc::new(vec![]),
@@ -1562,6 +1572,7 @@ mod tests {
                     jwt_audience: Some(vec!["cse-authorization".to_owned()]),
                     accept_spiffe_subject: false,
                     trust_authorization_claims: false,
+                    accept_any_subject: false,
                 }),
             )]),
         };

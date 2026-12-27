@@ -76,6 +76,29 @@ pub struct IdpAuthConfig {
     )]
     #[serde(rename = "jwt_trust_authorization_claims")]
     pub trust_authorization_claims: Option<Vec<String>>,
+
+    /// Accept JWTs with no `email` claim from the configured `--jwt-auth-provider` issuers,
+    /// identified by their `sub` claim (e.g. Kubernetes projected service account tokens,
+    /// whose `sub` is `system:serviceaccount:<namespace>:<name>`).
+    ///
+    /// A token that validates successfully (signature, issuer, audience, expiry) and has no
+    /// `email` claim is authenticated as its `sub`, suffixed `#<issuer>` for every provider
+    /// but the first one. A verified `email` still takes priority, and SPIFFE subjects keep
+    /// the JWT-SVID path when `--jwt-svid-auth` is also set. The token MUST carry a non-empty
+    /// `aud` claim and a non-blank `sub`.
+    ///
+    /// The flag is global: it applies to every `--jwt-auth-provider`, so enable it only when
+    /// every provider's `sub` values can be trusted as KMS user ids. Every provider MUST
+    /// specify an audience (`issuer,jwks_uri,audience`), since a token minted for another
+    /// service could otherwise be replayed against the KMS, and a distinct issuer, since
+    /// subjects are only unique per issuer; otherwise the server refuses to start.
+    #[clap(
+        long = "jwt-subject-auth",
+        id = "jwt_subject_auth",
+        env = "KMS_JWT_SUBJECT_AUTH"
+    )]
+    #[serde(rename = "jwt_subject_auth")]
+    pub subject_auth: bool,
 }
 
 impl IdpAuthConfig {
@@ -235,6 +258,20 @@ mod tests {
         assert!(!idp_auth_config.jwt_svid_auth);
     }
 
+    /// `--jwt-subject-auth` is opt-in: absent from the TOML file it stays off, and
+    /// `jwt_subject_auth = true` turns it on.
+    #[test]
+    fn jwt_subject_auth_defaults_to_false_and_parses_from_toml() {
+        assert!(!IdpAuthConfig::default().subject_auth);
+        let parsed: IdpAuthConfig =
+            toml::from_str(r#"jwt_auth_provider = ["https://issuer1.com,,kms"]"#).unwrap();
+        assert!(!parsed.subject_auth);
+        let parsed: IdpAuthConfig = toml::from_str("jwt_subject_auth = true").unwrap();
+        assert!(parsed.subject_auth);
+        toml::from_str::<IdpAuthConfig>(r#"jwt_subject_auth = "yes""#)
+            .expect_err("a non-boolean value must be refused");
+    }
+
     /// `jwt_svid_auth` is a server-wide opt-in flag; it must not influence how
     /// `--jwt-auth-provider` entries are parsed/deduplicated (non-regression).
     #[test]
@@ -245,6 +282,7 @@ mod tests {
             ]),
             jwt_svid_auth: true,
             trust_authorization_claims: None,
+            subject_auth: true,
         };
         let extracted = idp_list.extract_idp_configs().unwrap().unwrap();
         assert_eq!(extracted.len(), 1);

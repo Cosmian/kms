@@ -216,6 +216,9 @@ mod tests {
                 jwt_svid_auth: false,
                 // Issuers whose `roles` / `as_rid` claims feed OPA authorization.
                 trust_authorization_claims: Some(vec!["jwt issuer uri 1".to_owned()]),
+                // Set to true only to identify email-less tokens (e.g. Kubernetes
+                // ServiceAccount tokens) by their `sub` claim.
+                subject_auth: false,
             },
             ui_config: UiConfig {
                 enable: true,
@@ -325,6 +328,7 @@ proxy_exclusion_list = ["domain1", "domain2"]
 jwt_auth_provider = ["jwt issuer uri 1,jwks uri 1,jwt audience 1", "jwt issuer uri 2,jwks uri 2,jwt audience 2"]
 jwt_svid_auth = false
 jwt_trust_authorization_claims = ["jwt issuer uri 1"]
+jwt_subject_auth = false
 
 [auth_verifier]
 auth_verifier_accept_invalid_certs = false

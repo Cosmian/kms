@@ -1,0 +1,23 @@
+name = "KAT: DeriveKey ENCRYPT with AES-256-CBC"
+description = "Known-Answer Test: DeriveKey ENCRYPT encrypts the Derivation Data under the base key with AES-CBC, no padding (ACVP AES-CBC-1.0 tg27/tc2099, test_vectors/kat/sources/aes_cbc.json)"
+
+[[steps]]
+operation = "Import"
+request = "step1_import_base_key.json"
+assert_success = true
+[steps.capture]
+base_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "DeriveKey"
+request = "step2_derive.json"
+assert_success = true
+[steps.capture]
+derived_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step3_get.json"
+assert_success = true
+[steps.assert_fields]
+KeyMaterial = "F67EB79A3F13815581FAE519ADC5CA29"

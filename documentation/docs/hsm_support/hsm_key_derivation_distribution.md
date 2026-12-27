@@ -47,7 +47,7 @@ L       = key length in bits, 128 or 256
 
 `[i]_32` is SP 800-108's own iteration counter, not your counter. The derived key exists in the HSM only as a session object, wrapped under `KEK_S` with AES-KWP (RFC 5649) and destroyed right after. The KMS keeps the wrapped blob, marked `hsm-bound`, with its derivation metadata (`derivation-counter`, `derivation-label`, a link to the master key generation and the `_derived_from` tag, which lists a master key's derived keys in a Locate by tag). These are KMIP vendor attributes because the server must stamp them and refuse client rewrites, and no KMIP attribute is server-owned in that way; see [Vendor Attributes](../kmip_support/vendor_attributes.md).
 
-A database key as the base is refused (`NIST800-108-C is only supported for HSM base keys`): there is no software SP 800-108 path.
+A database key as the base derives in software instead (see [Key derivation](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#key-derivation-kmip-derivekey)): the derived key is an ordinary database key, with no `hsm-bound` marking and no reservation. A software derivation with a distribution key is refused (`NIST800-108-C with a distribution key (wrapping_key_id) is only supported for HSM base keys`), because the KMS would hold the key in the clear.
 
 ### The counter and uniqueness
 

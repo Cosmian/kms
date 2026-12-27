@@ -1,5 +1,10 @@
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::kmip_0::kmip_types::{BlockCipherMode, PaddingMethod},
+    cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::{SymCipher, encrypt},
+};
+#[cfg(feature = "non-fips")]
+use cosmian_kms_server_database::reexport::{
     cosmian_kmip::kmip_2_1::{
         kmip_objects::{PrivateKey, PublicKey},
         kmip_types::RecommendedCurve,
@@ -20,13 +25,19 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             extra::tagging::{SYSTEM_TAG_SECRET_DATA, SYSTEM_TAG_SYMMETRIC_KEY},
             kmip_attributes::Attributes,
-            kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
+            kmip_data_structures::{DerivationParameters, KeyBlock, KeyMaterial, KeyValue},
             kmip_objects::{Object, ObjectType, SecretData, SymmetricKey},
             kmip_operations::{DeriveKey, DeriveKeyResponse},
-            kmip_types::{DerivationMethod, KeyFormatType, LinkType, UniqueIdentifier},
+            kmip_types::{
+                CryptographicAlgorithm, CryptographicParameters, DerivationMethod, KeyFormatType,
+                LinkType, UniqueIdentifier,
+            },
         },
     },
-    cosmian_kms_crypto::crypto::{FIPS_MIN_SALT_SIZE, is_fips_build},
+    cosmian_kms_crypto::crypto::{
+        FIPS_MIN_SALT_SIZE, is_fips_build,
+        kdf::sp800_108::{FixedInput, Sp800108Mode, Sp800108Prf, sp800_108_derive},
+    },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::debug;
@@ -80,14 +91,48 @@ pub(crate) async fn derive_key(
     super::attributes::policy::check_attributes_rotate_name_type("DeriveKey", &request.attributes)?;
     super::attributes::policy::check_generation_attributes(kms.vendor_id(), &request.attributes)?;
     debug!("DeriveKey operation starting");
+    let hsm_base = request
+        .object_unique_identifier
+        .first()
+        .is_some_and(|uid| ObjectHandle::try_from(uid).is_ok_and(ObjectHandle::is_hsm));
     match request.derivation_method {
-        DerivationMethod::PBKDF2 | DerivationMethod::HKDF => {
+        // An HSM master key derives in the HSM and the key leaves it wrapped (issue #1715).
+        DerivationMethod::NIST800_108C if hsm_base => {
+            Box::pin(super::derive_key_hsm::derive_key_nist800_108c(
+                kms, request, user,
+            ))
+            .await
+        }
+        // For NIST800-108-C, `wrapping_key_id` names the HSM distribution KEK: deriving in
+        // software would hand out a key the KMS held in the clear, so the request is refused.
+        DerivationMethod::NIST800_108C
+            if request
+                .attributes
+                .get_vendor_attribute_value(kms.vendor_id(), "wrapping_key_id")
+                .is_some() =>
+        {
+            kms_bail!(KmsError::Kmip21Error(
+                ErrorReason::Feature_Not_Supported,
+                "NIST800-108-C with a distribution key (wrapping_key_id) is only supported for \
+                 HSM base keys"
+                    .to_owned()
+            ))
+        }
+        DerivationMethod::PBKDF2
+        | DerivationMethod::HKDF
+        | DerivationMethod::NIST800_108C
+        | DerivationMethod::NIST800_108F => {
             Box::pin(derive_key_symmetric(kms, request, user)).await
         }
-        // A bare digest or single HMAC of the key is not an approved KDF (SP 800-108/56C):
+        // A bare digest or single HMAC of the key, a block encryption and the AWS signing key
+        // chain are not approved KDFs, and double-pipeline mode is not a FIPS provider service:
         // offered outside FIPS mode only.
         #[cfg(feature = "non-fips")]
-        DerivationMethod::HASH | DerivationMethod::HMAC => {
+        DerivationMethod::HASH
+        | DerivationMethod::HMAC
+        | DerivationMethod::NIST800_108DPI
+        | DerivationMethod::ENCRYPT
+        | DerivationMethod::AWS_Signature_Version_4 => {
             Box::pin(derive_key_symmetric(kms, request, user)).await
         }
         #[cfg(feature = "non-fips")]
@@ -98,12 +143,7 @@ pub(crate) async fn derive_key(
         DerivationMethod::Asymmetric_Key => kms_bail!(KmsError::NotSupported(
             "DeriveKey: asymmetric derivation is not supported in FIPS mode".to_owned(),
         )),
-        DerivationMethod::NIST800_108C => {
-            Box::pin(super::derive_key_hsm::derive_key_nist800_108c(
-                kms, request, user,
-            ))
-            .await
-        }
+        #[cfg(not(feature = "non-fips"))]
         _ => kms_bail!(KmsError::Kmip21Error(
             ErrorReason::Feature_Not_Supported,
             format!(
@@ -187,13 +227,12 @@ async fn derive_key_symmetric(
         .cloned()
         .ok_or_else(|| {
             KmsError::InvalidRequest(
-                "DeriveKey: exactly one base object identifier is required for PBKDF2/HKDF"
-                    .to_owned(),
+                "DeriveKey: exactly one base object identifier is required".to_owned(),
             )
         })?;
     if request.object_unique_identifier.len() != 1 {
         kms_bail!(KmsError::InvalidRequest(
-            "DeriveKey: exactly one base object identifier is required for PBKDF2/HKDF".to_owned()
+            "DeriveKey: exactly one base object identifier is required".to_owned()
         ));
     }
 
@@ -372,6 +411,27 @@ async fn derive_key_symmetric(
                 .map_or(&[][..], Vec::as_slice);
             Zeroizing::new(compute_hmac(base_key_bytes, data, prf)?)
         }
+        // A FIPS build refuses NIST800-108-DPI earlier, in the catch-all arm of `derive_key`.
+        DerivationMethod::NIST800_108C
+        | DerivationMethod::NIST800_108F
+        | DerivationMethod::NIST800_108DPI => derive_sp800_108(
+            request.derivation_method,
+            &request.derivation_parameters,
+            base_key_owm.attributes().cryptographic_algorithm,
+            base_key_bytes,
+            cryptographic_length_bits,
+        )?,
+        #[cfg(feature = "non-fips")]
+        DerivationMethod::ENCRYPT => derive_encrypt(
+            &request.derivation_parameters,
+            base_key_owm.attributes().cryptographic_algorithm,
+            base_key_bytes,
+        )?,
+        #[cfg(feature = "non-fips")]
+        DerivationMethod::AWS_Signature_Version_4 => derive_aws_sigv4(
+            base_key_bytes,
+            required_derivation_data(&request.derivation_parameters, "AWS Signature Version 4")?,
+        )?,
         _ => kms_bail!(KmsError::InvalidRequest(format!(
             "DeriveKey: unsupported derivation method: {:?}",
             request.derivation_method
@@ -383,7 +443,8 @@ async fn derive_key_symmetric(
             "DeriveKey: specified length exceeds the output of the derivation method".to_owned()
         ));
     }
-    // HASH and HMAC produce a full digest; the derived object keeps its leading bytes.
+    // HASH, HMAC, ENCRYPT and AWS Signature V4 produce a fixed-size output; the derived object
+    // keeps its leading bytes.
     derived_key_bytes.truncate(cryptographic_length);
 
     let uid = requested_derived_object_id(&request.attributes);
@@ -1125,18 +1186,7 @@ fn derive_hkdf(
     length: usize,
     hashing_algorithm: HashingAlgorithm,
 ) -> KResult<Zeroizing<Vec<u8>>> {
-    // Security Policy #5586 Table 9 / SP 800-131A r2: HKDF with a key under 112 bits is refused.
-    const FIPS_MIN_HKDF_KEY_LENGTH: usize = 14;
-    if is_fips_build() && key.len() < FIPS_MIN_HKDF_KEY_LENGTH {
-        kms_bail!(KmsError::Kmip21Error(
-            ErrorReason::Bad_Cryptographic_Parameters,
-            format!(
-                "DeriveKey: HKDF in FIPS mode needs a base key of at least \
-                 {FIPS_MIN_HKDF_KEY_LENGTH} bytes (112 bits); got {} bytes",
-                key.len()
-            )
-        ));
-    }
+    ensure_fips_kdf_key_length("HKDF", key)?;
     // Get the message digest for the hashing algorithm
     let md = get_md(hashing_algorithm)?;
 
@@ -1178,6 +1228,233 @@ fn derive_hkdf(
     Ok(output)
 }
 
+/// Security Policy #5586 Table 9 / SP 800-131A r2: a FIPS build refuses a key-based KDF (HKDF,
+/// SP 800-108) with a base key under 112 bits. `method` only names the KDF in the error.
+fn ensure_fips_kdf_key_length(method: &str, key: &[u8]) -> KResult<()> {
+    const FIPS_MIN_KDF_KEY_LENGTH: usize = 14;
+    if is_fips_build() && key.len() < FIPS_MIN_KDF_KEY_LENGTH {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Bad_Cryptographic_Parameters,
+            format!(
+                "DeriveKey: {method} in FIPS mode needs a base key of at least \
+                 {FIPS_MIN_KDF_KEY_LENGTH} bytes (112 bits); got {} bytes",
+                key.len()
+            )
+        ));
+    }
+    Ok(())
+}
+
+/// The Derivation Data a method cannot do without: absent or empty is `Invalid_Field`.
+fn required_derivation_data<'a>(
+    parameters: &'a DerivationParameters,
+    method: &str,
+) -> KResult<&'a [u8]> {
+    parameters
+        .derivation_data
+        .as_deref()
+        .map(Vec::as_slice)
+        .filter(|data| !data.is_empty())
+        .ok_or_else(|| {
+            KmsError::Kmip21Error(
+                ErrorReason::Invalid_Field,
+                format!("DeriveKey: {method} requires a non-empty Derivation Data"),
+            )
+        })
+}
+
+const fn bad_parameters(message: String) -> KmsError {
+    KmsError::Kmip21Error(ErrorReason::Bad_Cryptographic_Parameters, message)
+}
+
+/// The SP 800-108 PRF (KMIP 2.1 §7.12: the Cryptographic Parameters identify it): a
+/// Cryptographic Algorithm `AES` selects CMAC-AES and an `HMAC_SHA*` one that HMAC, else the
+/// Hashing Algorithm selects HMAC with it. Without either, an AES base key selects CMAC-AES (the
+/// HSM `NIST800-108-C` profile), an `HMAC_SHA*` base key its HMAC, anything else HMAC-SHA-256.
+fn sp800_108_prf(
+    parameters: Option<&CryptographicParameters>,
+    base_algorithm: Option<CryptographicAlgorithm>,
+) -> KResult<Sp800108Prf> {
+    let hmac = |hash: HashingAlgorithm| {
+        get_message_digest(hash)
+            .map(Sp800108Prf::Hmac)
+            .map_err(|e| bad_parameters(format!("DeriveKey: SP 800-108 PRF: {e}")))
+    };
+    let hmac_of = |algorithm: CryptographicAlgorithm| {
+        hmac_algorithm_to_hashing(algorithm)
+            .map_err(|_e| {
+                bad_parameters(format!(
+                    "DeriveKey: SP 800-108 takes CMAC-AES or HMAC as PRF, not {algorithm:?}"
+                ))
+            })
+            .and_then(hmac)
+    };
+    match (
+        parameters.and_then(|cp| cp.cryptographic_algorithm),
+        parameters.and_then(|cp| cp.hashing_algorithm),
+        base_algorithm,
+    ) {
+        (Some(CryptographicAlgorithm::AES), _, Some(base))
+            if base != CryptographicAlgorithm::AES =>
+        {
+            Err(bad_parameters(format!(
+                "DeriveKey: SP 800-108 with CMAC-AES needs an AES base key, not {base:?}"
+            )))
+        }
+        (Some(CryptographicAlgorithm::AES), _, _)
+        | (None, None, Some(CryptographicAlgorithm::AES)) => Ok(Sp800108Prf::CmacAes),
+        (Some(algorithm), _, _) => hmac_of(algorithm),
+        (None, Some(hash), _) => hmac(hash),
+        (None, None, Some(algorithm)) if hmac_algorithm_to_hashing(algorithm).is_ok() => {
+            hmac_of(algorithm)
+        }
+        (None, None, _) => hmac(HashingAlgorithm::SHA256),
+    }
+}
+
+/// `NIST800-108-C`, `-F` and `-DPI` in software: the fixed input is the caller's Derivation Data
+/// (`Label || 0x00 || Context`) followed by `[L]_32`, the 32-bit counter before it. Feedback
+/// mode starts from the Initialization Vector, or an empty one (§7.12); the other modes ignore it.
+/// `[L]_32` encodes the requested length, so it must be whole bytes.
+fn derive_sp800_108(
+    method: DerivationMethod,
+    parameters: &DerivationParameters,
+    base_algorithm: Option<CryptographicAlgorithm>,
+    key: &[u8],
+    length_in_bits: i32,
+) -> KResult<Zeroizing<Vec<u8>>> {
+    if length_in_bits % 8 != 0 {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute_Value,
+            format!(
+                "DeriveKey: {method} derives whole bytes: the Cryptographic Length \
+                 {length_in_bits} is not a multiple of 8"
+            )
+        ));
+    }
+    let length = usize::try_from(length_in_bits / 8)?;
+    if parameters.salt.is_some() || parameters.iteration_count.is_some() {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            format!("DeriveKey: {method} takes no Salt and no Iteration Count")
+        ));
+    }
+    let name = method.to_string();
+    let data = required_derivation_data(parameters, &name)?;
+    ensure_fips_kdf_key_length(&name, key)?;
+    let prf = sp800_108_prf(parameters.cryptographic_parameters.as_ref(), base_algorithm)?;
+    let iv = parameters
+        .initialization_vector
+        .as_deref()
+        .map_or(&[][..], Vec::as_slice);
+    let mode = match method {
+        DerivationMethod::NIST800_108C => Sp800108Mode::Counter,
+        DerivationMethod::NIST800_108F => Sp800108Mode::Feedback { iv },
+        #[cfg(feature = "non-fips")]
+        DerivationMethod::NIST800_108DPI => Sp800108Mode::DoublePipeline,
+        _ => kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Feature_Not_Supported,
+            format!("DeriveKey: Unsupported derivation method: {method:?}")
+        )),
+    };
+    Ok(sp800_108_derive(
+        prf,
+        mode,
+        key,
+        &FixedInput::new(data, length)?,
+    )?)
+}
+
+/// `ENCRYPT`: the Derivation Data encrypted under the base key with AES in the Block Cipher Mode
+/// the client must name (§7.12): `CBC` with the Initialization Vector (16 zero bytes when absent)
+/// or `ECB`, padding as the Padding Method says, none by default.
+#[cfg(feature = "non-fips")]
+fn derive_encrypt(
+    parameters: &DerivationParameters,
+    base_algorithm: Option<CryptographicAlgorithm>,
+    key: &[u8],
+) -> KResult<Zeroizing<Vec<u8>>> {
+    const ZERO_IV: [u8; 16] = [0; 16];
+    let cp = parameters.cryptographic_parameters.as_ref();
+    let mode = cp.and_then(|cp| cp.block_cipher_mode).ok_or_else(|| {
+        KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            "DeriveKey: ENCRYPT requires a Block Cipher Mode in the Cryptographic Parameters"
+                .to_owned(),
+        )
+    })?;
+    let algorithm = cp
+        .and_then(|cp| cp.cryptographic_algorithm)
+        .or(base_algorithm);
+    let iv = match (algorithm, mode) {
+        (Some(CryptographicAlgorithm::AES), BlockCipherMode::CBC) => {
+            let iv = parameters
+                .initialization_vector
+                .as_deref()
+                .map_or(&ZERO_IV[..], Vec::as_slice);
+            if iv.len() != ZERO_IV.len() {
+                kms_bail!(KmsError::Kmip21Error(
+                    ErrorReason::Invalid_Field,
+                    format!(
+                        "DeriveKey: ENCRYPT in CBC mode needs a 16-byte IV, got {} bytes",
+                        iv.len()
+                    )
+                ));
+            }
+            iv
+        }
+        (Some(CryptographicAlgorithm::AES), BlockCipherMode::ECB) => &[],
+        _ => kms_bail!(bad_parameters(format!(
+            "DeriveKey: ENCRYPT supports AES in CBC or ECB mode, not {algorithm:?} {mode:?}"
+        ))),
+    };
+    if base_algorithm.is_some_and(|base| base != CryptographicAlgorithm::AES) {
+        kms_bail!(bad_parameters(format!(
+            "DeriveKey: ENCRYPT encrypts with AES: the base key is a {base_algorithm:?} key"
+        )));
+    }
+    let data = required_derivation_data(parameters, "ENCRYPT")?;
+    let cipher =
+        SymCipher::from_algorithm_and_key_size(CryptographicAlgorithm::AES, Some(mode), key.len())
+            .map_err(|e| bad_parameters(format!("DeriveKey: ENCRYPT: {e}")))?;
+    let padding = cp
+        .and_then(|cp| cp.padding_method)
+        .unwrap_or(PaddingMethod::None);
+    if padding == PaddingMethod::None && !data.len().is_multiple_of(ZERO_IV.len()) {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            format!(
+                "DeriveKey: ENCRYPT without padding needs whole 16-byte blocks of Derivation \
+                 Data, got {} bytes",
+                data.len()
+            )
+        ));
+    }
+    let (ciphertext, _tag) = encrypt(cipher, key, iv, &[], data, Some(padding))?;
+    Ok(Zeroizing::new(ciphertext))
+}
+
+/// `AWS Signature Version 4`: the signing key chain of the AWS documentation ("Deriving a signing
+/// key"), `HMAC-SHA256` from `"AWS4" || secret` over each `/`-separated part of the Derivation
+/// Data (`Date/Region/Service`; 1 to 3 non-empty parts), then over `aws4_request`.
+#[cfg(feature = "non-fips")]
+fn derive_aws_sigv4(secret: &[u8], derivation_data: &[u8]) -> KResult<Zeroizing<Vec<u8>>> {
+    let scope: Vec<&[u8]> = derivation_data.split(|byte| *byte == b'/').collect();
+    if scope.len() > 3 || scope.iter().any(|part| part.is_empty()) {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            "DeriveKey: AWS Signature Version 4 takes Date/Region/Service as Derivation Data: 1 \
+             to 3 non-empty parts separated by '/'"
+                .to_owned()
+        ));
+    }
+    let mut key = Zeroizing::new([b"AWS4".as_slice(), secret].concat());
+    for part in scope.into_iter().chain([b"aws4_request".as_slice()]) {
+        key = Zeroizing::new(compute_hmac(&key, part, HashingAlgorithm::SHA256)?);
+    }
+    Ok(key)
+}
+
 #[cfg(test)]
 mod tests {
     use cosmian_kms_server_database::reexport::cosmian_kms_crypto::{
@@ -1188,6 +1465,32 @@ mod tests {
     use super::{
         ErrorReason, HashingAlgorithm, KmsError, derive_hkdf, derive_pbkdf2, derive_pbkdf2_blocking,
     };
+
+    /// The signing key of the AWS documentation example "Deriving a signing key"
+    /// (Signature Version 4), and the refused scopes.
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn test_derive_aws_sigv4() {
+        let secret = b"wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
+        let key = super::derive_aws_sigv4(secret, b"20120215/us-east-1/iam").unwrap();
+        assert_eq!(
+            hex::encode(key.as_slice()),
+            "f4780e2d9f65fa895f9c67b32ce1baf0b0d8a43505a000a1a9e090d414db404d"
+        );
+        assert_eq!(
+            super::derive_aws_sigv4(secret, b"20120215").unwrap().len(),
+            32
+        );
+        for scope in [&b""[..], b"a/b/c/d", b"a//b", b"/a", b"a/"] {
+            assert!(
+                matches!(
+                    super::derive_aws_sigv4(secret, scope),
+                    Err(KmsError::Kmip21Error(ErrorReason::Invalid_Field, _))
+                ),
+                "{scope:?}"
+            );
+        }
+    }
 
     /// PBKDF2 runs on the blocking pool: the async runtime keeps scheduling other tasks while
     /// it computes (see `runtime_turns_during`).

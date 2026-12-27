@@ -667,6 +667,7 @@ mod tests {
                 jwks: std::sync::Arc::new(jwks),
                 accept_spiffe_subject: false,
                 trust_authorization_claims: false,
+                accept_any_subject: false,
             }
         }
         let rotated = std::sync::Arc::new(AtomicBool::new(false));

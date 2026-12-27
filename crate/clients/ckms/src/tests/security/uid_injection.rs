@@ -23,8 +23,8 @@ async fn u01_sql_injection_in_uid() -> CosmianResult<()> {
     let ctx = start_default_test_kms_server().await;
     let conf = owner_config(ctx);
 
-    let tmp = tempfile::NamedTempFile::new()?;
-    let path = tmp.path().to_str().unwrap();
+    let tmp = tempfile::NamedTempFile::new()?.into_temp_path();
+    let path = tmp.to_str().unwrap();
     let uid = "' OR '1'='1' -- ";
 
     let result = run_ckms_expect_error(&conf, &["sym", "keys", "export", path, "-k", uid]);
@@ -42,8 +42,8 @@ async fn u02_path_traversal_in_uid() -> CosmianResult<()> {
     let ctx = start_default_test_kms_server().await;
     let conf = owner_config(ctx);
 
-    let tmp = tempfile::NamedTempFile::new()?;
-    let path = tmp.path().to_str().unwrap();
+    let tmp = tempfile::NamedTempFile::new()?.into_temp_path();
+    let path = tmp.to_str().unwrap();
     let uid = "../../etc/passwd";
 
     let result = run_ckms_expect_error(&conf, &["sym", "keys", "export", path, "-k", uid]);
@@ -61,8 +61,8 @@ async fn u05_wildcard_uid_no_bulk_exposure() -> CosmianResult<()> {
     let ctx = start_default_test_kms_server().await;
     let conf = owner_config(ctx);
 
-    let tmp = tempfile::NamedTempFile::new()?;
-    let path = tmp.path().to_str().unwrap();
+    let tmp = tempfile::NamedTempFile::new()?.into_temp_path();
+    let path = tmp.to_str().unwrap();
 
     let result = run_ckms_expect_error(&conf, &["sym", "keys", "export", path, "-k", "*"]);
     assert!(

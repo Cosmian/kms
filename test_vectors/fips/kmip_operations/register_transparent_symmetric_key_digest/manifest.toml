@@ -1,0 +1,31 @@
+name = "Register of a Transparent Symmetric Key sets the Raw-format Digest"
+description = """
+KMIP 2.1 §4.21: the mandatory Digest is the SHA-256 of the key in its default Key Format Type
+(Raw for a Symmetric Key, Table 81), not of the TTLV-encoded transparent structure (#1865).
+The key is the 32 bytes 0x00..0x1F, so the expected value is sha256(bytes(range(32))).
+"""
+
+[[steps]]
+operation = "Register"
+request = "step1_register.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+DigestValue = "630DCD2966C4336691125448BBB25B4FF412A49C732DB2C8ABC1B8581BD710DD"
+KeyFormatType = "Raw"
+
+[steps.assert_count]
+DigestValue = 1
+
+[[steps]]
+operation = "Destroy"
+request = "step3_destroy.json"
+assert_success = true
