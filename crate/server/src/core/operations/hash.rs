@@ -22,6 +22,8 @@ fn message_digest(algorithm: HashingAlgorithm) -> KResult<MessageDigest> {
         HashingAlgorithm::SHA256 => MessageDigest::sha256(),
         HashingAlgorithm::SHA384 => MessageDigest::sha384(),
         HashingAlgorithm::SHA512 => MessageDigest::sha512(),
+        HashingAlgorithm::SHA512224 => sha512_t("SHA512-224")?,
+        HashingAlgorithm::SHA512256 => sha512_t("SHA512-256")?,
         HashingAlgorithm::SHA3224 => MessageDigest::sha3_224(),
         HashingAlgorithm::SHA3256 => MessageDigest::sha3_256(),
         HashingAlgorithm::SHA3384 => MessageDigest::sha3_384(),
@@ -32,6 +34,13 @@ fn message_digest(algorithm: HashingAlgorithm) -> KResult<MessageDigest> {
             )))
         }
     })
+}
+
+/// SHA-512/224 and SHA-512/256 (FIPS 180-4 §6.7): rust-openssl has no constructor for them, so
+/// they are fetched by their OpenSSL name.
+fn sha512_t(name: &str) -> KResult<MessageDigest> {
+    MessageDigest::from_name(name)
+        .ok_or_else(|| KmsError::NotSupported(format!("Unsupported hashing algorithm: {name}")))
 }
 
 /// KMIP Hash, single-part or multi-part (KMIP 2.1 §6.1.24): the running digest state of a
@@ -290,6 +299,46 @@ mod tests {
         assert_eq!(
             response.data,
             Some(hex::decode("23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7").unwrap())
+        );
+        Ok(())
+    }
+
+    /// SHA-512/224 and SHA-512/256: FIPS 180-4 known answers for "abc"; SHA-1 stays refused
+    /// (deprecated by the algorithm policy).
+    #[tokio::test]
+    async fn test_server_hash_sha512_t_known_answers() -> KResult<()> {
+        let kms = test_kms().await?;
+        let hash = |algorithm| Hash {
+            cryptographic_parameters: CryptographicParameters {
+                hashing_algorithm: Some(algorithm),
+                ..Default::default()
+            },
+            data: Some(b"abc".to_vec()),
+            ..Default::default()
+        };
+        for (algorithm, expected) in [
+            (
+                HashingAlgorithm::SHA512224,
+                "4634270f707b6a54daae7530460842e20e37ed265ceee9a43e8924aa",
+            ),
+            (
+                HashingAlgorithm::SHA512256,
+                "53048e2681941ef99b2e29b76b4c7dabe4c2d0c634fc6d46e0e2f13107e7af23",
+            ),
+        ] {
+            let response = kms.hash(hash(algorithm), &UserId::from("test")).await?;
+            assert_eq!(
+                response.data,
+                Some(hex::decode(expected).unwrap()),
+                "{algorithm:?}"
+            );
+        }
+        let refused = kms
+            .hash(hash(HashingAlgorithm::SHA1), &UserId::from("test"))
+            .await;
+        assert!(
+            matches!(refused, Err(KmsError::NotSupported(_))),
+            "{refused:?}"
         );
         Ok(())
     }

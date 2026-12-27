@@ -230,7 +230,7 @@ The following table shows base object support across all KMIP versions.
 | RNG Parameters                           |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |
 | Profile Information                      |   N/A   |   N/A   |   N/A   |    ❌    |    ❌    |    ❌    |    ❌    |
 | Validation Information                   |   N/A   |   N/A   |   N/A   |    ❌    |    ❌    |    ❌    |    ❌    |
-| Capability Information                   |   N/A   |   N/A   |   N/A   |    ❌    |    ❌    |    ❌    |    ❌    |
+| Capability Information                   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |
 | Authenticated Encryption Additional Data |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |
 | Authenticated Encryption Tag             |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |
 
@@ -430,8 +430,3 @@ Notes:
   Object MAY be archived." The server only records the Archive Date; a Locate with only
   Archival Storage in its Storage Status Mask returns no object.
 - **Adjust Attribute does not adjust vendor attributes.** They return `Feature Not Supported`.
-- **JSON mask strings are not supported yet.** KMIP Profiles 2.1 §5.5.1.6.4: "Integer mask
-  values can also be encoded as a String containing mask components. JSON uses | as the
-  separator." The server accepts only a JSON number or a `0x` hex string for Cryptographic Usage
-  Mask and Storage Status Mask; a string such as `"Encrypt|Decrypt"` fails with
-  `Invalid value for integer hex String`.

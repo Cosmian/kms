@@ -1104,6 +1104,16 @@ async fn process_operation(
                         )
                     });
                 }
+                // Capability Information is a KMIP 1.3 structure: a 1.0-1.2 client cannot parse it.
+                if matches!(
+                    protocol_version,
+                    Some(ProtocolVersion {
+                        protocol_version_major: 1,
+                        protocol_version_minor: 0..=2,
+                    })
+                ) {
+                    response.capability_information = None;
+                }
                 Operation::QueryResponse(Box::new(response))
             }
             Operation::Register(kmip_request) => Operation::RegisterResponse(
