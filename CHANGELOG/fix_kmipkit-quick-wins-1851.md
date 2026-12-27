@@ -10,5 +10,5 @@
 
 ### KMIP
 
-- Query Capabilities returns a Capability Information structure (KMIP 2.1 §7.5): streaming, Batch Undo and Batch Continue supported; asynchronous operations and attestation not supported ([#1851](https://github.com/Cosmian/kms/issues/1851)).
+- Query Capabilities returns a Capability Information structure (KMIP 2.1 §7.5): streaming, Batch Undo and Batch Continue supported; asynchronous operations and attestation not supported. KMIP 1.0 to 1.2 clients, such as PyKMIP, get no Capability Information: the structure was added in KMIP 1.3 ([#1851](https://github.com/Cosmian/kms/issues/1851)).
 - Hash supports SHA-512/224 and SHA-512/256 (FIPS 180-4). SHA-1, MD5 and RIPEMD-160 stay refused ([#1851](https://github.com/Cosmian/kms/issues/1851)).
