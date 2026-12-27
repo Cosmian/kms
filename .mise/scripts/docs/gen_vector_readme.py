@@ -266,6 +266,8 @@ def kat_reference(basename):
     """Determine the standard reference for a KAT vector by its directory name."""
     if 'hkdf' in basename:
         return 'RFC 5869 §A.1'
+    if 'nist800_108' in basename:
+        return 'NIST SP 800-108r1 (OpenSSL KBKDF)'
     if 'pbkdf2' in basename:
         return 'RFC 8018 §5.2'
     if 'ed25519' in basename:

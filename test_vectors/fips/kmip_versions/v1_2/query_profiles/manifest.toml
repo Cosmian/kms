@@ -1,0 +1,10 @@
+name = "KMIP 1.2 Query Profiles"
+description = "Query Profiles and Query Validations return no Profile or Validation Information: both appear in KMIP 1.3, and a KMIP 1.2 client such as Synology DSM cannot decode them (#1853) using KMIP 1.2"
+wire_format = "binary"
+kmip_version = [1, 2]
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+assert_fields_absent = ["ProfileInformation", "ValidationInformation"]

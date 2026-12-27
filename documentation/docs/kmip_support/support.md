@@ -123,10 +123,21 @@ The following table shows operation support across all KMIP versions.
 
 PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when both are configured.
 
+- **Query Profiles** returns one Profile Information: Baseline Server (KMIP 2.0, 2.1); KMIP
+  1.3/1.4 clients receive the vendor extension `KMIP21` (`0x80000001`) instead. KMIP 1.0–1.2
+  clients receive neither Profile nor Validation Information, which those versions do not define.
+- **Query Validations** returns, in FIPS builds, the NIST CMVP certificate #5586 of the OpenSSL
+  FIPS Provider 3.5.9 (FIPS 140-3, level 1, software), fixed at build time even when
+  `OPENSSL_MODULES` points to another FIPS provider; non-FIPS builds return no Validation
+  Information (KMIP 2.1 §6.1.40 allows it).
 - **Ping** (KMIP 2.1 only) answers with an empty response; **Log** (KMIP 2.0 and 2.1) records
   the message in the server log.
 - **Derive Key** with Derivation Method `Asymmetric Key` is available in non-FIPS builds only;
   FIPS builds refuse it with `Feature Not Supported`.
+- **Derive Key** Derivation Methods: FIPS builds support `PBKDF2`, `HKDF`, `NIST800-108-C` (in the HSM
+  for an HSM base key, else in software) and `NIST800-108-F`; non-FIPS builds also support
+  `NIST800-108-DPI`, `ENCRYPT`, `AWS Signature Version 4`, `HASH`, `HMAC` and `Asymmetric Key`. See
+  [Key derivation](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#key-derivation-kmip-derivekey).
 
 ### Methodology
 
@@ -188,8 +199,8 @@ The following table shows base object support across all KMIP versions.
 | Init Indicator                           |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |
 | Final Indicator                          |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |
 | RNG Parameters                           |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |
-| Profile Information                      |   N/A   |   N/A   |   N/A   |    ❌    |    ❌    |    ❌    |    ❌    |
-| Validation Information                   |   N/A   |   N/A   |   N/A   |    ❌    |    ❌    |    ❌    |    ❌    |
+| Profile Information                      |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |
+| Validation Information                   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |
 | Capability Information                   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |
 | Authenticated Encryption Additional Data |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |
 | Authenticated Encryption Tag             |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |
