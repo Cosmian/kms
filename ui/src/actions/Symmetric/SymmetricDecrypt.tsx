@@ -7,28 +7,44 @@ import { getMimeType, saveDecryptedFile, sendKmipRequest } from "../../utils/uti
 import { decrypt_sym_ttlv_request, parse_decrypt_ttlv_response } from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
+import { useOutletContext } from "react-router-dom";
+import type { LayoutOutletContext } from "../../components/layout/NonFipsRoute";
 
 interface SymmetricDecryptFormData {
     inputFile: Uint8Array;
     fileName: string;
     keyId?: string;
     tags?: string[];
-    dataEncryptionAlgorithm: "AesGcm" | "AesXts" | "AesGcmSiv" | "Chacha20Poly1305" | "AesCbc";
+    dataEncryptionAlgorithm:
+        "AesGcm" | "AesGcmSiv" | "Chacha20Poly1305" | "AesXts" | "AesCbc" | "CamelliaCbc" | "AriaCbc" | "AriaGcm" | "Sm4Cbc";
     outputFile?: string;
     authenticationData?: Uint8Array;
 }
+
+// Modes without authenticated data.
+const NO_NONCE_OR_AAD = ["AesXts", "AesCbc", "CamelliaCbc", "AriaCbc", "Sm4Cbc"];
 
 const SymmetricDecryptForm: React.FC = () => {
     const [form] = Form.useForm<SymmetricDecryptFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const selectedEncryptionAlgorithm = Form.useWatch("dataEncryptionAlgorithm", form);
     const { t } = useTranslation("actions");
+    const isFips = useOutletContext<LayoutOutletContext | undefined>()?.isFips ?? true;
     const DATA_ENCRYPTION_ALGORITHMS = [
         { label: t("symmetricDecrypt.algorithmDefault", { algorithm: "AES-GCM" }), value: "AesGcm" },
         { label: "AES-CBC", value: "AesCbc" },
         { label: "AES-XTS", value: "AesXts" },
         { label: "AES-GCM-SIV", value: "AesGcmSiv" },
         { label: "ChaCha20-Poly1305", value: "Chacha20Poly1305" },
+        // Server-side only: never offered by FIPS builds.
+        ...(isFips
+            ? []
+            : [
+                  { label: "Camellia-CBC", value: "CamelliaCbc" },
+                  { label: "ARIA-CBC", value: "AriaCbc" },
+                  { label: "ARIA-GCM", value: "AriaGcm" },
+                  { label: "SM4-CBC", value: "Sm4Cbc" },
+              ]),
     ];
 
     const onFinish = async (values: SymmetricDecryptFormData) => {
@@ -119,10 +135,10 @@ const SymmetricDecryptForm: React.FC = () => {
                             rules={[{ required: true }]}
                             help={t("symmetricDecrypt.algorithmHelp")}
                         >
-                            <Select options={DATA_ENCRYPTION_ALGORITHMS} />
+                            <Select options={DATA_ENCRYPTION_ALGORITHMS} data-testid="sym-decrypt-algorithm-select" />
                         </Form.Item>
 
-                        {selectedEncryptionAlgorithm !== "AesXts" && selectedEncryptionAlgorithm !== "AesCbc" && (
+                        {!NO_NONCE_OR_AAD.includes(selectedEncryptionAlgorithm) && (
                             <Form.Item
                                 name="authenticationData"
                                 label={t("symmetricDecrypt.authenticationData")}

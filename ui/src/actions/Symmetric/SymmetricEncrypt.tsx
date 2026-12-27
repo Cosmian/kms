@@ -15,11 +15,15 @@ interface SymmetricEncryptFormData {
     fileName: string;
     keyId?: string;
     tags?: string[];
-    dataEncryptionAlgorithm: "AesGcm" | "AesGcmSiv" | "Chacha20Poly1305" | "AesXts" | "AesCbc";
+    dataEncryptionAlgorithm:
+        "AesGcm" | "AesGcmSiv" | "Chacha20Poly1305" | "AesXts" | "AesCbc" | "CamelliaCbc" | "AriaCbc" | "AriaGcm" | "Sm4Cbc";
     outputFile?: string;
     nonce?: Uint8Array;
     authenticationData?: Uint8Array;
 }
+
+// Modes with neither a caller nonce nor authenticated data.
+const NO_NONCE_OR_AAD = ["AesXts", "AesCbc", "CamelliaCbc", "AriaCbc", "Sm4Cbc"];
 
 const SymmetricEncryptForm: React.FC = () => {
     const [form] = Form.useForm<SymmetricEncryptFormData>();
@@ -128,16 +132,20 @@ const SymmetricEncryptForm: React.FC = () => {
                             rules={[{ required: true }]}
                             help={t("symmetricEncrypt.algorithmHelp")}
                         >
-                            <Select>
+                            <Select data-testid="sym-encrypt-algorithm-select">
                                 <Select.Option value="AesGcm">AES-GCM</Select.Option>
                                 <Select.Option value="AesGcmSiv">AES-GCM-SIV</Select.Option>
                                 <Select.Option value="AesCbc">AES-CBC</Select.Option>
                                 <Select.Option value="Chacha20Poly1305">ChaCha20-Poly1305</Select.Option>
                                 <Select.Option value="AesXts">AES-XTS</Select.Option>
+                                {!isFips && <Select.Option value="CamelliaCbc">Camellia-CBC</Select.Option>}
+                                {!isFips && <Select.Option value="AriaCbc">ARIA-CBC</Select.Option>}
+                                {!isFips && <Select.Option value="AriaGcm">ARIA-GCM</Select.Option>}
+                                {!isFips && <Select.Option value="Sm4Cbc">SM4-CBC</Select.Option>}
                             </Select>
                         </Form.Item>
 
-                        {selectedEncryptionAlgorithm !== "AesXts" && selectedEncryptionAlgorithm !== "AesCbc" && (
+                        {!NO_NONCE_OR_AAD.includes(selectedEncryptionAlgorithm) && (
                             <>
                                 {callerChoosesNonce && (
                                     <Form.Item name="nonce" label={t("symmetricEncrypt.nonceIv")} help={t("symmetricEncrypt.nonceHelp")}>

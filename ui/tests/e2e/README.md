@@ -8,12 +8,13 @@ Run `mise run test:ui --variant fips` to execute the suite
 against a FIPS-mode KMS server. Four spec files are automatically skipped in
 FIPS mode because they exercise algorithms that are not NIST-approved:
 
-| Skipped spec      | Reason                                    |
-| ----------------- | ----------------------------------------- |
-| `covercrypt-flow` | Covercrypt is a non-FIPS algorithm        |
-| `fpe`             | FPE-FF1 is a non-FIPS algorithm           |
-| `tokenize`        | Anonymization endpoints are non-FIPS only |
-| `pgp-key-flow`    | OpenPGP is not available in FIPS mode     |
+| Skipped spec          | Reason                                              |
+| --------------------- | --------------------------------------------------- |
+| `covercrypt-flow`     | Covercrypt is a non-FIPS algorithm                  |
+| `fpe`                 | FPE-FF1 is a non-FIPS algorithm                     |
+| `tokenize`            | Anonymization endpoints are non-FIPS only           |
+| `pgp-key-flow`        | OpenPGP is not available in FIPS mode               |
+| `non-fips-algorithms` | Camellia, ARIA, SM4 and Brainpool are non-FIPS only |
 
 In addition, specific individual tests inside otherwise-FIPS-compatible spec files
 are skipped because the underlying algorithm is not FIPS 140-3 approved:
@@ -80,6 +81,17 @@ graph LR
 ```
 
 Covers AES-GCM 128/256, nonce sizes, and authenticated data.
+
+### non-fips-algorithms
+
+_Skipped in FIPS mode (`PLAYWRIGHT_FIPS_MODE=true`)._
+
+```mermaid
+graph LR
+    A[Create Camellia key] --> B[SM4 bits fixed to 128]
+    B --> C[Create ARIA key] --> D[ARIA-GCM encrypt] --> E[Decrypt and compare]
+    E --> F[Create Brainpool P-256r1 key pair]
+```
 
 ## RSA Keys
 
