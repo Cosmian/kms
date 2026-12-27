@@ -1,0 +1,23 @@
+name = "KAT: software NIST SP 800-108 feedback mode, HMAC-SHA-256"
+description = "Known-Answer Test: DeriveKey NIST800_108F with HMAC-SHA-256 (Hashing Algorithm), a 32-byte IV and the Derivation Data label || 0x00 || context, 256 bits. Expected value from the OpenSSL 3.6.5 provider: openssl kdf -keylen 32 -kdfopt mode:FEEDBACK -kdfopt mac:HMAC -kdfopt digest:SHA256 -kdfopt hexkey:000102...1F -kdfopt hexsalt:6C6162656C00636F6E7465787400000100 -kdfopt hexseed:E0E1...FEFF -kdfopt use-l:0 -kdfopt use-separator:0 KBKDF"
+
+[[steps]]
+operation = "Import"
+request = "step1_import_base_key.json"
+assert_success = true
+[steps.capture]
+base_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "DeriveKey"
+request = "step2_derive.json"
+assert_success = true
+[steps.capture]
+derived_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step3_get.json"
+assert_success = true
+[steps.assert_fields]
+KeyMaterial = "BB45EE651112022BF70F8EEDFD2B62F437AFCE04C106BC85F0D7668147E1C8DD"

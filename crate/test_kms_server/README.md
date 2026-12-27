@@ -194,6 +194,7 @@ replays the steps sequentially.
 | KMIP Operations | `process_window_encrypt_expired_fails` | Creates an Active symmetric key, then sets its ProtectStopDate to a date in the past via SetAttribute.  An Encrypt attempt must be rejected with Wrong_Key_Lifecycle_State even though the key state is still Active. | 5 |
 | KMIP Operations | `process_window_encrypt_not_yet_active_fails` | Creates an Active symmetric key, then sets its ProcessStartDate to a date far in the future via SetAttribute.  An Encrypt attempt must be rejected with Wrong_Key_Lifecycle_State even though the key state is still Active. | 5 |
 | KMIP Operations | `query` | Queries server information, supported operations, and supported object types | 1 |
+| KMIP Operations | `query_validations` | A FIPS build returns the NIST CMVP certificate #5586 of the OpenSSL FIPS Provider 3.5.9 (FIPS 140-3, level 1, software) in Validation Information (#1853) | 1 |
 | KMIP Operations | `recertify_chain` | Creates a root CA (self-signed) and a leaf certificate signed by the root, then performs ReCertify on the leaf certificate. Verifies the new leaf cert has proper replacement links and Active state. | 17 |
 | KMIP Operations | `recertify_old_cert_stays_active` | After ReCertify, the old certificate transitions to Deactivated state per KMIP §4.57 transition 6 (same path as ReKey). The new certificate is Active. | 12 |
 | KMIP Operations | `recertify_self_signed` | Creates a self-signed certificate, performs ReCertify to rotate it, and verifies the new certificate has a fresh UID and Active state. | 11 |
@@ -201,6 +202,7 @@ replays the steps sequentially.
 | KMIP Operations | `recertify_with_offset` | Verifies that ReCertify with Offset=0 produces an Active certificate, and ReCertify with Offset=86400 (24h future) produces a PreActive certificate. | 21 |
 | KMIP Operations | `register_certificate_derives_metadata` | Register with a supplied CertificateSubjectCN stores the CN of the certificate, not the supplied one. | 4 |
 | KMIP Operations | `register_export` | Registers a pre-existing AES key, retrieves it with Get, exports it, then destroys | 5 |
+| KMIP Operations | `register_transparent_symmetric_key_digest` | KMIP 2.1 §4.21: the mandatory Digest is the SHA-256 of the key in its default Key Format Type | 3 |
 | KMIP Operations | `rekey` | Creates an AES key, re-keys it, and verifies the new key works for encryption | 5 |
 | KMIP Operations | `rekey_change_length` | Re-key of an AES-128 key with Cryptographic Length 256 generates a 256-bit replacement (KMIP 2.1 §6.1.44); changing the algorithm is still refused | 9 |
 | KMIP Operations | `rekey_change_length_policy` | Under a CUSTOM KMIP policy allowing only 256-bit AES keys, Re-key of an AES-256 key to Cryptographic Length 128 is refused | 4 |
@@ -464,11 +466,12 @@ replays the steps sequentially.
 | Negative / Decrypt | `negative/decrypt/wrong_key_lifecycle_state` | Tests that Decrypt expects Wrong_Key_Lifecycle_State | 2 |
 | Negative / DeleteAttribute | `negative/delete_attribute/item_not_found` | Tests that Delete Attribute expects Object_Not_Found | 1 |
 | Negative / DeriveKey | `negative/derive_key/derive_key_negative_iterations` | Tests that PBKDF2 key derivation fails when IterationCount is negative | 2 |
-| Negative / DeriveKey | `negative/derive_key/derive_key_nist800_108c_database_key` | Tests that DeriveKey with the NIST800-108-C method is refused for a base key stored in the database: the method only runs inside an HSM (no software SP 800-108 path) | 2 |
+| Negative / DeriveKey | `negative/derive_key/derive_key_nist800_108_salt` | Tests that DeriveKey with a software NIST SP 800-108 method refuses a Salt (the method takes only the Derivation Data and, in feedback mode, an IV) with Invalid_Field | 2 |
+| Negative / DeriveKey | `negative/derive_key/derive_key_nist800_108c_database_key` | Tests that DeriveKey with the NIST800-108-C method and a distribution KEK (wrapping_key_id vendor attribute) is refused for a base key stored in the database: the wrapped distribution only runs inside an HSM (a database key derives in software only without wrapping_key_id) | 2 |
 | Negative / DeriveKey | `negative/derive_key/derive_key_no_usage_mask` | Tests that DeriveKey refuses a base key whose Cryptographic Usage Mask lacks Derive Key with Incompatible_Cryptographic_Usage_Mask (KMIP 2.1 Table 207) | 2 |
 | Negative / DeriveKey | `negative/derive_key/derive_key_pbkdf2_no_salt` | Tests that PBKDF2 key derivation fails when Salt is not provided | 2 |
 | Negative / DeriveKey | `negative/derive_key/derive_key_preactive_base` | Tests that DeriveKey refuses a Pre-Active base key with Wrong_Key_Lifecycle_State (KMIP 2.1 Table 207) | 2 |
-| Negative / DeriveKey | `negative/derive_key/derive_key_unsupported_method` | Tests that DeriveKey rejects an unsupported Derivation Method with Feature_Not_Supported (KMIP 2.1 Table 207) | 2 |
+| Negative / DeriveKey | `negative/derive_key/derive_key_unsupported_method` | Tests that a FIPS build rejects NIST800_108DPI, a Derivation Method it does not support (not a FIPS provider service), with Feature_Not_Supported (KMIP 2.1 Table 207); non-FIPS builds support every Derivation Method | 2 |
 | Negative / Destroy | `negative/destroy/item_not_found` | Tests that Destroy expects Object_Not_Found | 1 |
 | Negative / Destroy | `negative/destroy/wrong_key_lifecycle_state` | Tests that Destroy expects Wrong_Key_Lifecycle_State | 3 |
 | Negative / Protocol | `negative/destroy_then_encrypt` | Tests that encrypt fails when the key has been destroyed | 5 |
@@ -619,7 +622,11 @@ replays the steps sequentially.
 | non-FIPS / ChaCha20 | `non-fips/chacha20_server_generated_nonce` | Creates a ChaCha20 key, encrypts without specifying a nonce (server generates an 8-byte nonce), captures the nonce from the response, then decrypts and verifies the plaintext | 3 |
 | non-FIPS / ChaCha20 | `non-fips/chacha20_with_explicit_cryptographic_params` | Creates a ChaCha20 key, encrypts with an explicit CryptographicParameters block specifying the ChaCha20 algorithm and a client-provided 8-byte nonce, then decrypts and verifies the plaintext | 3 |
 | non-FIPS | `non-fips/covercrypt_bulk_encrypt_decrypt` | A Covercrypt Encrypt whose plaintext is a serialized BulkData (0x8787 prefix) returns a BulkData of ciphertexts sharing one encapsulation; Decrypt of that BulkData returns the BulkData of plaintexts, including an empty item. A BulkData item too short to hold an encapsulation is rejected. A single plaintext that only starts with a valid BulkData prefix, or with an overlong LEB128 count, round-trips whole. | 9 |
+| non-FIPS | `non-fips/derive_key_aws_sigv4` | Known-Answer Test: the AWS documentation example Deriving a signing key: secret wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY, Derivation Data 20120215/us-east-1/iam, HMAC-SHA256 chain from AWS4 || secret over each part then aws4_request | 3 |
+| non-FIPS | `non-fips/derive_key_encrypt_aes_cbc` | Known-Answer Test: DeriveKey ENCRYPT encrypts the Derivation Data under the base key with AES-CBC, no padding (ACVP AES-CBC-1.0 tg27/tc2099, test_vectors/kat/sources/aes_cbc.json) | 3 |
+| non-FIPS | `non-fips/derive_key_nist800_108dpi` | DeriveKey NIST800_108DPI with the parameters KMIPKit sends (AES, CBC, SHA-256, an IV, 16 bytes of Derivation Data): AES selects CMAC-AES-256, the IV is ignored, 128 bits. Expected value: A(1) = CMAC(K, DD || [128]_32), K(1) = CMAC(K, A(1) || [1]_32 || DD || [128]_32), computed with openssl mac -cipher AES-256-CBC CMAC | 3 |
 | non-FIPS | `non-fips/derive_key_x25519` | Creates two X25519 key pairs, derives a non-exportable shared secret with DeriveKey, and verifies the stored SecretData attributes | 14 |
+| non-FIPS | `non-fips/query_validations_none` | A non-FIPS build loads no validated cryptographic module and returns no Validation Information (KMIP 2.1 §6.1.40 allows it) (#1853) | 1 |
 | non-FIPS | `non-fips/rsa2048_pss_verify_explicit_mgf1` | Signs data with RSASSA-PSS (SHA-256, MGF1 SHA-1); SignatureVerify naming MGF1 SHA-256 is Invalid (no SHA-1 retry), naming none or SHA-1 is Valid (issue #1834) | 5 |
 | **Keyset Resolution** | | | |
 | Keyset | `keyset_chain_skips_expired_window` | Creates a symmetric key (gen-0), sets a rotate_name, encrypts with the gen-0 UID, then performs a ReKey to create gen-1.  Sets ProtectStopDate in the past on gen-1 (the newest key in the chain).  Decrypts with the bare keyset name. | 9 |
@@ -670,6 +677,8 @@ MAC, or derived-key values.
 | Derive Key | `kat/derive_key/hkdf_sha256` | RFC 5869 §A.1 | Import, DeriveKey, Get | `KeyMaterial` |
 | Derive Key | `kat/derive_key/hkdf_sha384` | RFC 5869 §A.1 | Import, DeriveKey, Get | `KeyMaterial` |
 | Derive Key | `kat/derive_key/hkdf_sha512` | RFC 5869 §A.1 | Import, DeriveKey, Get | `KeyMaterial` |
+| Derive Key | `kat/derive_key/nist800_108c_cmac_aes256` | NIST SP 800-108r1 (OpenSSL KBKDF) | Import, DeriveKey, Get | `KeyMaterial` |
+| Derive Key | `kat/derive_key/nist800_108f_hmac_sha256` | NIST SP 800-108r1 (OpenSSL KBKDF) | Import, DeriveKey, Get | `KeyMaterial` |
 | Derive Key | `kat/derive_key/pbkdf2_sha256` | RFC 8018 §5.2 | Import, DeriveKey, Get | `KeyMaterial` |
 | Derive Key | `kat/derive_key/pbkdf2_sha256_salt16` | RFC 8018 §5.2 | Import, DeriveKey, Get | `KeyMaterial` |
 | Derive Key | `kat/derive_key/pbkdf2_sha384` | RFC 8018 §5.2 | Import, DeriveKey, Get | `KeyMaterial` |

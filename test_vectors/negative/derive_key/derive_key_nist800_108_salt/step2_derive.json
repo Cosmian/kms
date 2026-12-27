@@ -1,0 +1,55 @@
+{
+  "tag": "DeriveKey",
+  "value": [
+    {
+      "tag": "ObjectType",
+      "type": "Enumeration",
+      "value": "SymmetricKey"
+    },
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key_id}}"
+    },
+    {
+      "tag": "DerivationMethod",
+      "type": "Enumeration",
+      "value": "NIST800_108F"
+    },
+    {
+      "tag": "DerivationParameters",
+      "value": [
+        {
+          "tag": "DerivationData",
+          "type": "ByteString",
+          "value": "6C6162656C00636F6E74657874"
+        },
+        {
+          "tag": "Salt",
+          "type": "ByteString",
+          "value": "DEADBEEFDEADBEEFDEADBEEFDEADBEEF"
+        }
+      ]
+    },
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "CryptographicAlgorithm",
+          "type": "Enumeration",
+          "value": "AES"
+        },
+        {
+          "tag": "CryptographicLength",
+          "type": "Integer",
+          "value": 256
+        },
+        {
+          "tag": "CryptographicUsageMask",
+          "type": "Integer",
+          "value": 12
+        }
+      ]
+    }
+  ]
+}

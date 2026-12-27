@@ -1,13 +1,20 @@
+#[cfg(not(feature = "non-fips"))]
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::{
+    kmip_data_structures::ValidationInformation,
+    kmip_types::{ValidationAuthorityType, ValidationType},
+};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{DRBGAlgorithm, ErrorReason, RNGAlgorithm},
     kmip_2_1::{
         kmip_data_structures::{
-            CapabilityInformation, ExtensionInformation, RNGParameters, ServerInformation,
-            SupportedProtectionStorageMasks,
+            CapabilityInformation, ExtensionInformation, ProfileInformation, RNGParameters,
+            ServerInformation, SupportedProtectionStorageMasks,
         },
         kmip_objects::ObjectType,
         kmip_operations::{Query, QueryResponse},
-        kmip_types::{CryptographicAlgorithm, ItemType, OperationEnumeration, QueryFunction},
+        kmip_types::{
+            CryptographicAlgorithm, ItemType, OperationEnumeration, ProfileName, QueryFunction,
+        },
     },
 };
 use cosmian_logger::trace;
@@ -27,6 +34,28 @@ pub(super) const SUPPORTED_QUERY_OBJECT_TYPES: &[ObjectType] = &[
     #[cfg(feature = "non-fips")]
     ObjectType::PGPKey,
 ];
+
+/// Validation of the module that runs the cryptography of a FIPS build (KMIP 2.1 §7.41):
+/// the OpenSSL FIPS Provider pinned in `crate/crypto/openssl_versions.json` (3.5.9),
+/// NIST CMVP certificate #5586 (FIPS 140-3, overall level 1, software module).
+/// Re-check the certificate whenever that pinned version changes.
+#[cfg(not(feature = "non-fips"))]
+fn cmvp_validation() -> ValidationInformation {
+    const CMVP_URI: &str = "https://csrc.nist.gov/projects/cryptographic-module-validation-program";
+    ValidationInformation {
+        validation_authority_type: ValidationAuthorityType::NISTCMVP,
+        validation_authority_country: Some("US".to_owned()),
+        validation_authority_uri: Some(CMVP_URI.to_owned()),
+        validation_version_major: Some(3),
+        validation_version_minor: None,
+        validation_type: Some(ValidationType::Software),
+        validation_level: Some(1),
+        validation_certificate_identifier: Some("5586".to_owned()),
+        validation_certificate_uri: Some(format!("{CMVP_URI}/certificate/5586")),
+        validation_vendor_uri: None,
+        validation_profile: None,
+    }
+}
 
 /// This operation is used by the client to interrogate the server
 /// to determine its capabilities and/or protocol mechanisms.
@@ -173,13 +202,30 @@ pub(crate) async fn query(
                         ),
                     }]);
                 }
+                // Only Baseline Server is claimed (support.md, BL-M-* vectors): claiming a
+                // profile the server does not fully meet misleads clients. Version, URI and
+                // port are optional and unknown to the handler (proxies).
+                QueryFunction::QueryProfiles => {
+                    response.profiles_information = Some(vec![ProfileInformation {
+                        profile_name: ProfileName::BaselineServer,
+                        profile_version: None,
+                        server_uri: None,
+                        server_port: None,
+                    }]);
+                }
+                #[cfg(not(feature = "non-fips"))]
+                QueryFunction::QueryValidations => {
+                    response.validation_information = Some(vec![cmvp_validation()]);
+                }
+                // Non-FIPS builds load the non-validated default and legacy providers;
+                // KMIP 2.1 §6.1.40 lets a server return no Validation Information.
+                #[cfg(feature = "non-fips")]
+                QueryFunction::QueryValidations => {}
                 QueryFunction::QueryCapabilities => {
                     response.capability_information = Some(vec![capability_information()]);
                 }
                 QueryFunction::QueryApplicationNamespaces
                 | QueryFunction::QueryAttestationTypes
-                | QueryFunction::QueryValidations
-                | QueryFunction::QueryProfiles
                 | QueryFunction::QueryClientRegistrationMethods
                 // Server state: filled in by `KMS::query` from the Set Defaults store.
                 | QueryFunction::QueryDefaultsInformation => {}
@@ -211,13 +257,18 @@ const fn capability_information() -> CapabilityInformation {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(feature = "non-fips"))]
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::{
+        ValidationAuthorityType, ValidationType,
+    };
     #[cfg(feature = "non-fips")]
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_objects::ObjectType;
     use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_0::kmip_types::{DRBGAlgorithm, ErrorReason, RNGAlgorithm},
         kmip_2_1::{
+            kmip_data_structures::ProfileInformation,
             kmip_operations::Query,
-            kmip_types::{OperationEnumeration, QueryFunction},
+            kmip_types::{OperationEnumeration, ProfileName, QueryFunction},
         },
     };
 
@@ -338,6 +389,109 @@ mod tests {
             groups,
             Err(KmsError::Kmip21Error(ErrorReason::Feature_Not_Supported, _))
         ));
+    }
+
+    #[tokio::test]
+    async fn query_profiles_returns_baseline_server() {
+        let response = query(request(QueryFunction::QueryProfiles), "Cosmian", false)
+            .await
+            .expect("query");
+        assert_eq!(
+            response.profiles_information,
+            Some(vec![ProfileInformation {
+                profile_name: ProfileName::BaselineServer,
+                profile_version: None,
+                server_uri: None,
+                server_port: None,
+            }])
+        );
+    }
+
+    #[tokio::test]
+    async fn profiles_and_validations_absent_unless_requested() {
+        for functions in [Some(vec![QueryFunction::QueryObjects]), Some(vec![]), None] {
+            let response = query(
+                Query {
+                    query_function: functions,
+                    ..Default::default()
+                },
+                "Cosmian",
+                false,
+            )
+            .await
+            .expect("query");
+            assert!(response.profiles_information.is_none());
+            assert!(response.validation_information.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn query_profiles_repeated_function_returns_one_entry() {
+        let response = query(
+            Query {
+                query_function: Some(vec![
+                    QueryFunction::QueryProfiles,
+                    QueryFunction::QueryValidations,
+                    QueryFunction::QueryProfiles,
+                ]),
+                ..Default::default()
+            },
+            "Cosmian",
+            false,
+        )
+        .await
+        .expect("query");
+        assert_eq!(response.profiles_information.map(|p| p.len()), Some(1));
+    }
+
+    #[cfg(not(feature = "non-fips"))]
+    #[tokio::test]
+    async fn query_validations_names_cmvp_certificate() {
+        let response = query(request(QueryFunction::QueryValidations), "Cosmian", false)
+            .await
+            .expect("query");
+        let validations = response.validation_information.expect("validations");
+        let [validation] = validations.as_slice() else {
+            panic!("expected exactly one validation, got {validations:?}");
+        };
+        // KMIP 2.1 Table 393 required fields
+        assert_eq!(
+            validation.validation_authority_type,
+            ValidationAuthorityType::NISTCMVP
+        );
+        assert_eq!(validation.validation_version_major, Some(3));
+        assert_eq!(validation.validation_type, Some(ValidationType::Software));
+        assert_eq!(validation.validation_level, Some(1));
+        assert_eq!(
+            validation.validation_certificate_identifier.as_deref(),
+            Some("5586")
+        );
+        assert_eq!(
+            validation.validation_certificate_uri.as_deref(),
+            Some(
+                "https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5586"
+            )
+        );
+    }
+
+    /// CMVP #5586 certifies the OpenSSL FIPS Provider 3.5.9: bumping the pinned provider
+    /// must fail here until the certificate returned by Query Validations is re-checked.
+    #[cfg(not(feature = "non-fips"))]
+    #[test]
+    fn validation_certificate_matches_pinned_fips_provider() {
+        let versions: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../crypto/openssl_versions.json"))
+                .expect("openssl_versions.json");
+        assert_eq!(versions["fips"]["version"], "3.5.9");
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn query_validations_is_empty_without_fips_provider() {
+        let response = query(request(QueryFunction::QueryValidations), "Cosmian", false)
+            .await
+            .expect("query");
+        assert!(response.validation_information.is_none());
     }
 
     #[cfg(feature = "non-fips")]
