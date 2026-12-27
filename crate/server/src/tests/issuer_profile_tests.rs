@@ -42,14 +42,14 @@ const PROFILED: &str = "profiled-ca";
 const OWNER: &str = "pki-admin@example.com";
 
 /// Compliant request parameters: `(basicConstraints, EKU, DNS SAN)`.
-const GOOD: (&str, &str, &str) = ("CA:FALSE", "serverAuth", "host.example.org");
+pub(super) const GOOD: (&str, &str, &str) = ("CA:FALSE", "serverAuth", "host.example.org");
 
 fn owner() -> UserId {
     UserId::from(OWNER)
 }
 
 /// serverAuth only, 30 days at most, DNS SANs under `example.org`, no CA.
-fn web_profile() -> CertTemplate {
+pub(super) fn web_profile() -> CertTemplate {
     CertTemplate {
         name: "web".to_owned(),
         allowed_ekus: vec!["serverAuth".to_owned()],
@@ -75,7 +75,7 @@ async fn kms_with_profile() -> KResult<Arc<KMS>> {
 }
 
 /// Add `tag` to the object `uid`, as a later `ckms` tag update would.
-async fn tag_object(kms: &KMS, uid: &str, tag: &str) -> KResult<()> {
+pub(super) async fn tag_object(kms: &KMS, uid: &str, tag: &str) -> KResult<()> {
     let owm = kms.database.retrieve_object(uid).await?.unwrap();
     let mut tags = kms.database.retrieve_tags(uid).await?;
     tags.insert(tag.to_owned());
@@ -219,7 +219,7 @@ async fn issue_public_key(
 }
 
 /// A PKCS#10 request (P-256 key) with the given extensions.
-fn csr(request: (&str, &str, &str), key_cert_sign: bool) -> Vec<u8> {
+pub(super) fn csr(request: (&str, &str, &str), key_cert_sign: bool) -> Vec<u8> {
     let (basic, eku, san) = request;
     let key = PKey::from_ec_key(
         EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),

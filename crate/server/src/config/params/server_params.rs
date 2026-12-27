@@ -1164,6 +1164,8 @@ impl ServerParams {
 
         let hsm_transport_key =
             parse_hsm_transport_key(conf.hsm_transport_key, conf.key_encryption_key.as_deref())?;
+        let certify_default_ca_uid =
+            parse_certify_default_ca_uid(conf.kmip_policy.certify_default_ca_uid)?;
 
         let res = Self {
             identity_provider_configurations,
@@ -1345,6 +1347,7 @@ impl ServerParams {
             kmip_policy: KmipPolicyParams {
                 policy_id: kmip_policy_id,
                 json_spec_names: conf.kmip_policy.json_spec_names,
+                certify_default_ca_uid,
                 allowlists: KmipAllowlistsParams {
                     algorithms: kmip_allowlists.algorithms,
                     hashes: kmip_allowlists.hashes,
@@ -1710,6 +1713,20 @@ fn parse_previous_kek(previous: Option<String>, kek: Option<&str>) -> KResult<Op
     Ok(Some(p))
 }
 
+/// Validate `[kmip] certify_default_ca_uid`: a padded or empty UID loads but never matches an
+/// object, so every CSR without issuer would fail at request time instead of at startup.
+fn parse_certify_default_ca_uid(value: Option<String>) -> KResult<Option<String>> {
+    if let Some(uid) = &value
+        && (uid.is_empty() || uid.trim() != uid)
+    {
+        return Err(KmsError::ServerError(format!(
+            "[kmip] certify_default_ca_uid \"{uid}\" must not be empty or start or end with \
+             whitespace"
+        )));
+    }
+    Ok(value)
+}
+
 /// Validate `hsm_transport_key`: the UID of one key or certificate of the KMS database, not the
 /// server key encryption key (the KEK never leaves the HSM, it cannot also be a transport key).
 /// The value is trimmed and a blank one means unset, as the wizard's "leave blank". A `,` is
@@ -1892,6 +1909,9 @@ impl fmt::Debug for ServerParams {
 
         if !self.kmip_policy.json_spec_names {
             debug_struct.field("kmip_json_spec_names", &false);
+        }
+        if let Some(uid) = &self.kmip_policy.certify_default_ca_uid {
+            debug_struct.field("kmip_certify_default_ca_uid", uid);
         }
         debug_struct.field("kmip_policy_id", &self.kmip_policy.policy_id);
         if self.kmip_policy.policy_id.is_none() {
@@ -2860,7 +2880,7 @@ mod hsm_debug_tests {
 
 #[cfg(test)]
 mod kmip_policy_id_tests {
-    use super::parse_kmip_policy;
+    use super::{parse_certify_default_ca_uid, parse_kmip_policy};
     use crate::config::ClapConfig;
 
     fn conf(policy_id: &str) -> ClapConfig {
@@ -2887,5 +2907,21 @@ mod kmip_policy_id_tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("DEFAULT, CUSTOM, PQC"), "{err}");
+    }
+
+    /// An empty or padded default CA UID would never match an object: refused at startup.
+    #[test]
+    fn certify_default_ca_uid_is_validated() {
+        for invalid in ["", "   ", " ca", "ca ", "\tca"] {
+            let err = parse_certify_default_ca_uid(Some(invalid.to_owned()))
+                .expect_err(invalid)
+                .to_string();
+            assert!(err.contains("certify_default_ca_uid"), "{err}");
+        }
+        assert_eq!(
+            parse_certify_default_ca_uid(Some("ca".to_owned())).expect("valid"),
+            Some("ca".to_owned())
+        );
+        assert_eq!(parse_certify_default_ca_uid(None).expect("unset"), None);
     }
 }
