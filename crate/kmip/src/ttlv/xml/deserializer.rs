@@ -10,8 +10,10 @@ use time::OffsetDateTime;
 use crate::{
     KmipError,
     ttlv::{
-        KmipEnumerationVariant, TTLV, TTLValue, enum_lookup::lookup_enum_code,
+        KmipEnumerationVariant, TTLV, TTLValue,
+        enum_lookup::lookup_enum_code,
         locate_date_ranges::is_locate_batch_item,
+        mask_components::{MaskKind, parse_mask_components},
     },
 };
 
@@ -27,39 +29,6 @@ const ALLOW_IMPLICIT_STRUCTURE: bool = true; // keep acceptance of existing vect
 /// exhausting heap memory (`DoS`). Limiting to 64 levels is far above any legitimate
 /// KMIP XML depth (typical maximum ~8 levels) while preventing the attack.
 const MAX_XML_STACK_DEPTH: usize = 64;
-
-/// Lookup table: `CryptographicUsageMask` / `ProtectionStorageMask` token name → bit value.
-/// Generated from KMIP `kmip_0::kmip_types::CryptographicUsageMask` and related mask fields.
-macro_rules! define_usage_mask_lookup {
-    ($($($name:literal)|+ => $value:expr),+ $(,)?) => {
-        fn lookup_usage_mask_token(token: &str) -> Option<i32> {
-            match token {
-                $( $($name)|+ => Some($value), )+
-                _ => None,
-            }
-        }
-    };
-}
-
-define_usage_mask_lookup! {
-    "Sign" | "Software" => 0x0000_0001,
-    "Verify" | "Hardware" => 0x0000_0002,
-    "Encrypt" | "OnProcessor" => 0x0000_0004,
-    "Decrypt" | "OnSystem" => 0x0000_0008,
-    "WrapKey" | "OffSystem" => 0x0000_0010,
-    "UnwrapKey" | "Hypervisor" => 0x0000_0020,
-    "OperatingSystem" => 0x0000_0040,
-    "MACGenerate" | "Container" => 0x0000_0080,
-    "MACVerify" | "OnPremises" => 0x0000_0100,
-    "DeriveKey" | "OffPremises" => 0x0000_0200,
-    // KMIP 1.4 Table 325 "Content Commitment (Non Repudiation)"; reserved since KMIP 2.0
-    "SelfManaged" | "ContentCommitment" => 0x0000_0400,
-    "KeyAgreement" | "Outsourced" => 0x0000_0800,
-    "CertificateSign" | "Validated" => 0x0000_1000,
-    "CRLSign" | "SameJurisdiction" => 0x0000_2000,
-    "Authenticate" => 0x0010_0000,
-    "Unrestricted" => 0x0020_0000,
-}
 
 /// Lookup table: KMIP attribute/tag names → Tag codes (`0x42_XXXX`).
 /// Used for resolving `AttributeReference` enumerations in test vectors.
@@ -293,9 +262,11 @@ impl TTLVXMLDeserializer {
                     let ty = ty.ok_or_else(|| {
                         KmipError::Default(format!("missing type attribute for element '{tag}'"))
                     })?;
+                    let value =
+                        Self::parse_primitive(&tag, &ty, value.as_deref(), name.as_deref())?;
                     let mut ttlv = TTLV {
                         tag: tag.into(),
-                        value: Self::parse_primitive(&ty, value.as_deref(), name.as_deref())?,
+                        value,
                     };
                     // Root empty element case
                     if stack.is_empty() {
@@ -343,6 +314,7 @@ impl TTLVXMLDeserializer {
     }
 
     fn parse_primitive(
+        tag: &str,
         ty: &str,
         value: Option<&str>,
         name: Option<&str>,
@@ -357,34 +329,11 @@ impl TTLVXMLDeserializer {
                 let parsed_i32: i32 = if let Ok(v) = raw.parse::<i32>() {
                     v
                 } else {
-                    // Attempt textual CryptographicUsageMask (bit field) tokens separated by ',' or '|'
-                    let mut acc: i32 = 0;
-                    let mut any = false;
-                    let mut unknown_tokens: Vec<String> = Vec::new();
-                    for token in raw.split(|c: char| c == ',' || c == '|' || c.is_whitespace()) {
-                        if token.is_empty() {
-                            continue;
-                        }
-                        let bit = lookup_usage_mask_token(token);
-                        if let Some(b) = bit {
-                            acc |= b;
-                            any = true;
-                        } else {
-                            unknown_tokens.push(token.to_owned());
-                        }
-                    }
-                    if !unknown_tokens.is_empty() {
-                        return Err(KmipError::Default(format!(
-                            "unknown CryptographicUsageMask tokens: {unknown_tokens:?}"
-                        )));
-                    }
-                    if any {
-                        acc
-                    } else {
-                        return Err(KmipError::Default(format!(
-                            "invalid Integer value '{raw}' for CryptographicUsageMask"
-                        )));
-                    }
+                    // Mask components separated by ',', '|' or whitespace
+                    parse_mask_components(raw, MaskKind::from_tag(tag), |c| {
+                        c == ',' || c == '|' || c.is_whitespace()
+                    })
+                    .map_err(KmipError::Default)?
                 };
                 Integer(parsed_i32)
             }

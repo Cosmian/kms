@@ -7,6 +7,7 @@ pub mod interval;
 mod kmip_big_int;
 mod kmip_ttlv_deserializer;
 mod locate_date_ranges;
+mod mask_components;
 mod normalize;
 mod serialize;
 pub mod short_uid;

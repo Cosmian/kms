@@ -488,6 +488,7 @@ FIPS 180-4 (SHA-2 family):
 - SHA-256
 - SHA-384
 - SHA-512
+- SHA-512/224 and SHA-512/256 (KMIP Hash only)
 
 NIST FIPS 202 (SHA-3 family):
 
